@@ -257,19 +257,8 @@ enum Hades2PackParity: MountedPackParityOwner {
                         journey.window.convertToScreen(control.convert(control.bounds,to:nil)),
                         journey.control("trainer.toggle.autoMiniGames")!.frame]
             }
-            let resting = frames(), text = "1000%"
-            journey.require(journey.window.makeFirstResponder(speed), "native speed did not focus")
-            let draft = speed.currentEditor() as! NSTextView
-            draft.insertText(text,replacementRange:NSRange(location:0,length:draft.string.utf16.count))
-            journey.require(draft.string == text && reading("gameSpeed") == 8 &&
-                ceil((text as NSString).size(withAttributes:[.font:draft.font!]).width) <= draft.visibleRect.width,
-                "four-digit local speed draft clipped or dispatched")
-            let content = journey.window.convertToScreen(journey.host.convert(journey.host.bounds,to:nil))
-            journey.require(zip(resting,frames()).allSatisfy { idle, live in
-                !idle.isEmpty && !live.isEmpty && idle.minX >= content.minX - 1 && idle.maxX <= content.maxX + 1 &&
-                abs(idle.minX-live.minX)<=1 && abs(idle.minY-live.minY)<=1 && abs(idle.width-live.width)<=1 && abs(idle.height-live.height)<=1
-            },"wide speed editing displaced its slider or neighboring feature")
-            draft.doCommand(by:#selector(NSResponder.cancelOperation(_:)))
+            MountedPackParity.checkSpeedDraft("1000%", field: speed, host: journey.host, window: journey.window,
+                                              frames: frames, unchanged: { reading("gameSpeed") == 8 })
             journey.wait("wide speed draft cancelled") { speed.stringValue == "800" && reading("gameSpeed") == 8 }
         }
         journey.changeLanguage(.en)

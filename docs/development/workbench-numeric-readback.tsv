@@ -110,3 +110,27 @@ hades2	values	specialRange	trainer target / default	hades.lua returns M.statRunt
 hades2	values	spellCharge	snapshot	observation.spellCharge	explicit unavailable clears; absent patch leaves last known
 hades2	values	spellChargeCost	snapshot	observation.spellChargeCost	explicit unavailable clears; absent patch leaves last known
 hades2	values	sprintSpeed	target + measurement	stats[sprintSpeed].target/value + independent observedPercent	absent measurement shows dash; never writes measurement into target
+lies_of_p	common	gameSpeed	setting + configured coefficient	settings.speed + speed	absent coefficient leaves only the saved setting
+lies_of_p	values	advance	snapshot	player attributes[advance]	unavailable without the complete attribute vector
+lies_of_p	values	attackSpeedMultiplier	setting + configured factor	attackSpeedMultiplier setting and event capability reading	missing reading leaves only the setting
+lies_of_p	values	capacity	snapshot	player attributes[capacity]	unavailable without the complete attribute vector
+lies_of_p	values	damageMultiplier	setting + configured factor	damageMultiplier setting and event capability reading	missing reading leaves only the setting
+lies_of_p	values	defenseMultiplier	setting + configured factor	defenseMultiplier setting and event capability reading	missing reading leaves only the setting
+lies_of_p	values	durability	current and maximum	player durability gauge	unavailable without an eligible gauge
+lies_of_p	values	enemyAnimationMultiplier	setting + configured factor	enemyAnimationMultiplier setting and event capability reading	missing reading leaves only the setting
+lies_of_p	values	ergo	snapshot	player ergo	unavailable without a current player reading
+lies_of_p	values	ergoGainMultiplier	setting + configured factor	ergoGainMultiplier setting and event capability reading	missing reading leaves only the setting
+lies_of_p	values	fable	current and maximum	player fable gauge	unavailable without an eligible gauge
+lies_of_p	values	health	current and maximum	player health gauge	unavailable without an eligible gauge
+lies_of_p	values	humanity	snapshot	player humanity	unavailable without a current player reading
+lies_of_p	values	humanityLevel	snapshot	player humanityLevel	unavailable without a current player reading
+lies_of_p	values	legion	current and maximum	player legion gauge	unavailable without an eligible gauge
+lies_of_p	values	level	snapshot	player level	unavailable without a current player reading
+lies_of_p	values	motivity	snapshot	player attributes[motivity]	unavailable without the complete attribute vector
+lies_of_p	values	movementSpeedMultiplier	setting + configured factor	movementSpeedMultiplier setting and event capability reading	missing reading leaves only the setting
+lies_of_p	values	nextLevelErgo	snapshot	player nextLevelErgo	unavailable without a current player reading
+lies_of_p	values	perfectGuardMultiplier	setting + configured factor	perfectGuardMultiplier setting and event capability reading	missing reading leaves only the setting
+lies_of_p	values	stamina	current and maximum	player stamina gauge	unavailable without an eligible gauge
+lies_of_p	values	technique	snapshot	player attributes[technique]	unavailable without the complete attribute vector
+lies_of_p	values	vigor	snapshot	player attributes[vigor]	unavailable without the complete attribute vector
+lies_of_p	values	vitality	snapshot	player attributes[vitality]	unavailable without the complete attribute vector

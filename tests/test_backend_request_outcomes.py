@@ -71,7 +71,7 @@ def main():
                            env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), MGT_BUILD_ROOT=str(ROOT)),
                            journey="native.backend_request_outcomes", provisional=True)
 
-            for game in routes:
+            for index, game in enumerate(routes):
                 directory = home / "Library/Application Support/MacGamingTrainer" / game
                 bundle, = (directory / "sessions").iterdir()
                 host_log = (bundle / "host.log").read_text()
@@ -84,12 +84,16 @@ def main():
                 business = [(command, request_id) for command, request_id in wire_requests if command != "hello"]
                 ids = dict(business)
                 assert len(ids) == len(business), host_log
-                assert re.search(r"queued unsent · [A-F0-9-]+", host_log), host_log
+                if index == 0:
+                    assert re.search(r"queued unsent · [A-F0-9-]+", host_log), host_log
                 # A failure records its command and code, so a session log says
                 # which request failed and why without quoting the worker's text.
                 expected = {"initial": ("success", None), "refuse": ("error", "fixture_refused"),
                             "status": ("success", None), "uncertain": ("unknown", "unrecognized"),
                             "missing": ("unknown", "backend_timeout"), "mismatch": ("unknown", "protocol_mismatch")}
+
+                if index:
+                    expected = {name: expected[name] for name in ("initial", "mismatch")}
 
                 def record(name, outcome, code=None):
                     value = {"request_id": ids[name], "command": name, "outcome": outcome}

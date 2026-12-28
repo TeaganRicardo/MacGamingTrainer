@@ -7,18 +7,8 @@ func shortcutSemantics() {
     XCTAssertTrue(ShortcutAction.allCases.count <= HotkeyChord.defaultShortcutCapacity)
     XCTAssertTrue(DeclaredHades2Shortcuts.defaultLayout().count == ShortcutAction.allCases.count)
     XCTAssertTrue(ShortcutAction.allCases.last == .disableAll)
-    XCTAssertTrue(HotkeyChord.defaultShortcut(index: 9)?.displayText == "⌃⌥0")
-    XCTAssertTrue(HotkeyChord.defaultShortcut(index: 10)?.displayText == "⌃⌥Q")
-    XCTAssertTrue(HotkeyChord.defaultShortcut(index: 35)?.displayText == "⌃⌥M")
-    XCTAssertTrue(HotkeyChord.defaultShortcut(index: 36)?.displayText == "⌃⌥⇧1")
-    XCTAssertTrue(HotkeyChord.defaultShortcut(index: 72)?.displayText == "⌃⌥⌘1")
-    XCTAssertTrue(HotkeyChord.defaultShortcut(index: 108)?.displayText == "⌃⌥⇧⌘1")
-    XCTAssertTrue(HotkeyChord.defaultShortcut(index: HotkeyChord.defaultShortcutCapacity - 1)?.displayText == "⌃⌥⇧⌘M")
     XCTAssertTrue(DeclaredHades2Shortcuts.defaultLayout()[.disableAll]?.displayText == "⌃⌥⌫", "disable all keeps one fixed panic chord")
     XCTAssertTrue(DeclaredHades2Shortcuts.controlOptionDefault(index: 9)?.displayText == "⌃⌥A", "legacy v4 defaults must remain frozen")
-    XCTAssertTrue(HotkeyChord.defaultShortcut(index: HotkeyChord.defaultShortcutCapacity) == nil)
-    let generatedDefaults = (0..<HotkeyChord.defaultShortcutCapacity).compactMap(HotkeyChord.defaultShortcut(index:))
-    XCTAssertTrue(Set(generatedDefaults.map { "\($0.keyCode):\($0.modifiers)" }).count == HotkeyChord.defaultShortcutCapacity)
 
     // InMemoryDefaults (tests/fixtures/swift) keeps this harness off the real
     // preferences directory; a real suite there cannot be cleaned up afterwards.

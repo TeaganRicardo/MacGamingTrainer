@@ -391,6 +391,118 @@ final class MountedPackParity {
     }
 }
 
+extension MountedPackParity {
+    func checkSaveQuitVeto(_ context: TrainerGameContext<TrainerPackGame>,
+                           first: TrainerSaveEditorModel, firstWindow: NSWindow, row a: TrainerSaveEditorRow,
+                           later: TrainerSaveEditorModel, laterWindow: NSWindow, otherRow b: TrainerSaveEditorRow) {
+        first.updateTextDraft("first unsent draft", row: a, workspace: first.workspaceID)
+        later.updateTextDraft("second unsent draft", row: b, workspace: later.workspaceID)
+        func vote(_ key: String, editor: TrainerSaveEditorModel, window: NSWindow) {
+            wait("native close vote for " + key) { editor.confirmingClose }
+            answer("host.saveEditor.discardPrompt." + key, on: window)
+        }
+        firstWindow.performClose(nil)
+        wait("first existing native close question") { first.confirmingClose }
+        var unanimous: Bool?
+        context.toolWindows.approveApplicationClose(keeping: [:]) { unanimous = $0 != nil }
+        vote("discard", editor: first, window: firstWindow)
+        vote("keep", editor: later, window: laterWindow)
+        wait("later veto leaves both native windows") { unanimous == false && !first.confirmingClose && !later.confirmingClose }
+        require(firstWindow.isVisible && laterWindow.isVisible && first.textDraft(a) == "first unsent draft"
+                        && later.textDraft(b) == "second unsent draft",
+                        "one approval or later veto discarded an unapproved physical document")
+        firstWindow.performClose(nil)
+        vote("discard", editor: first, window: firstWindow)
+        wait("explicit first close releases workspace") { first.workspaceID == nil && !firstWindow.isVisible && !context.session.currentStatus.busy }
+        laterWindow.performClose(nil)
+        vote("discard", editor: later, window: laterWindow)
+        wait("explicit second close releases workspace") { later.workspaceID == nil && !laterWindow.isVisible && !context.session.currentStatus.busy }
+    }
+
+    func pressSaveControl(_ key: String, in root: NSView, role: String = "AXButton") {
+        let title = localization.string(key)
+        wait("native Save control " + title) {
+            root.layoutSubtreeIfNeeded()
+            return namedNativeControl(root, role: role, name: title)?.enabled == true
+        }
+        require(namedNativeControl(root, role: role, name: title)?.press() == true, "could not press " + title)
+    }
+    func saveTextEditor(_ title: String, in view: NSView) -> NSTextView? {
+        if let text = view as? NSTextView, text.accessibilityIdentifier() == title { return text }
+        return view.subviews.lazy.compactMap { self.saveTextEditor(title, in: $0) }.first
+    }
+    func typeSaveDraft(_ text: String, into field: NSTextView, in window: NSWindow) {
+        require(window.makeFirstResponder(field), "could not focus actual typed Save editor")
+        field.insertText(text, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+    }
+    func checkTypedSaveCancellation(_ context: TrainerGameContext<TrainerPackGame>, save: TrainerSaveEditorModel,
+                                    tool: NSWindow, appendable: TrainerSaveEditorRow) {
+        save.detail(appendable.id, baseline: appendable.baselineGeneration)
+        wait("native Advanced typed editor mounted") { tool.attachedSheet?.contentView != nil && save.editingRow?.id == appendable.id }
+        let sheet = tool.attachedSheet!, sheetRoot = sheet.contentView!
+        wait("the actual typed text view") { saveTextEditor(appendable.name, in: sheetRoot) != nil }
+        let invalid = saveTextEditor(appendable.name, in: sheetRoot)!
+        typeSaveDraft("invalid JSON draft", into: invalid, in: sheet)
+        let selection = NSRange(location: 3, length: 4)
+        invalid.setSelectedRange(selection)
+        wait("native sheet protects its unsent draft") { save.hasUnsavedDrafts }
+        var quitApproved: Bool?
+        context.toolWindows.approveApplicationClose(keeping: [:]) { quitApproved = $0 != nil }
+        wait("close approval requires a typed-draft decision") { save.confirmingClose }
+        answer("host.saveEditor.discardPrompt.keep", on: sheet)
+        wait("quit refusal keeps original native typed sheet and draft") {
+            quitApproved == false && !save.confirmingClose && tool.attachedSheet === sheet &&
+                sheet.firstResponder === invalid && invalid.selectedRange() == selection && invalid.string == "invalid JSON draft"
+        }
+        pressSaveControl("host.done", in: sheetRoot)
+        wait("invalid JSON cannot stage a physical table") {
+            save.failures[appendable.id] != nil && tool.attachedSheet === sheet && save.review.count == 0
+        }
+        pressSaveControl("host.cancel", in: sheetRoot)
+        wait("native Cancel discards invalid draft") {
+            tool.attachedSheet == nil && !save.hasUnsavedDrafts && !save.busy && save.failures[appendable.id] == nil
+        }
+    }
+
+    static func checkSpeedDraft(_ text: String, field: NSTextField, host: NSView, window: NSWindow,
+                                frames: () -> [NSRect], unchanged: () -> Bool) {
+        let resting = frames()
+        precondition(window.makeFirstResponder(field))
+        let draft = field.currentEditor() as! NSTextView
+        draft.insertText(text, replacementRange: NSRange(location: 0, length: draft.string.utf16.count))
+        precondition(draft.string == text && unchanged() &&
+            ceil((text as NSString).size(withAttributes: [.font: draft.font!]).width) <= draft.visibleRect.width,
+            "local speed draft clipped or dispatched")
+        let bounds = window.convertToScreen(host.convert(host.bounds, to: nil))
+        let editing = frames()
+        precondition(resting.count == 3 && editing.count == resting.count && zip(resting, editing).allSatisfy { idle, live in
+            !idle.isEmpty && !live.isEmpty && idle.minX >= bounds.minX - 1 && idle.maxX <= bounds.maxX + 1
+                && abs(idle.minX - live.minX) <= 1 && abs(idle.minY - live.minY) <= 1
+                && abs(idle.width - live.width) <= 1 && abs(idle.height - live.height) <= 1
+        }, "speed editing displaced its slider or neighboring feature")
+        draft.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    }
+
+    static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerGameContext<TrainerPackGame>,
+                                      localization: TrainerLocalizationStore, alternate: TrainerPresentationLanguage,
+                                      expected: [String]) {
+        let actions = context.managementGroups(localization: localization).flatMap(\.actions)
+        let projected = search.search("", localization).filter { $0.sectionID == "management" }
+        precondition(actions.map(\.id) == expected && projected.map(\.id) == expected.map { "management." + $0 })
+        let baseline = context.model.state
+        for (result, action) in zip(projected, actions) {
+            precondition(result.title == action.title && result.icon == action.icon && result.canNavigate
+                         && result.isAvailable == action.isEnabled
+                         && result.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { localization.string($0) }))
+            precondition(search.search(localization.string(action.searchTitleKey!, language: alternate), localization)
+                .contains { $0.id == result.id })
+            search.query.wrappedValue = result.title
+            search.reveal(result, navigate: { precondition($0 == "management") })
+            precondition(search.query.wrappedValue.isEmpty && context.model.state == baseline && !context.session.currentStatus.busy)
+        }
+    }
+}
+
 /// Where the declared compound editors draw their controls. Each game says which of its controls share a line.
 extension MountedPackParity {
     /// The lines of each editor by its ID, from top to bottom and from left to right: input and action IDs,

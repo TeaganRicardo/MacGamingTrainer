@@ -133,13 +133,19 @@ def check_swift_no_cjk(
     worker: bool = False,
     native_identities: dict[str, set[str]] | None = None,
 ) -> None:
+    from operator_diagnostic_checks import chinese_diagnostics
+
     allowed = native_identities or {}
     for path in sorted(swift_dir.rglob("*.swift")):
         if any(path.is_relative_to(excluded) for excluded in excluded_subdirs):
             continue
         # Unlike localization-key checking, Worker text checking also inspects
         # literals in identifier contexts; only module-declared exact native identities are exempt.
-        literals = (m.group().strip('"') for m in SWIFT_TOKENS.finditer(path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        if path.is_relative_to(root / "Modules"):
+            hits = chinese_diagnostics(source)
+            assert not hits, f"{path.relative_to(root)} has authored Chinese operator messages at lines {hits}"
+        literals = (m.group().strip('"') for m in SWIFT_TOKENS.finditer(source)
                     if not m.group().startswith(("//", "/*"))) if worker else extract_code_literals(path)
         declared = allowed.get(path.relative_to(swift_dir).as_posix(), set())
         for token in literals:
@@ -679,3 +685,26 @@ def check_module_test_isolation(root: Path, module_id: str) -> list[str]:
                         errors.append(f"{rel}: references sibling Swift module {swift_module}")
                         break
     return errors
+
+
+def check_pack_contract(game_id: str, *, swift_module: str, namespace: str, lua: tuple[str, ...] = (),
+                        worker_native_identities: dict[str, set[str]] | None = None):
+    """One set of ownership, packaging and localization rules for every Pack."""
+    check_module_layout(game_id, expected_swift_module=swift_module, expected_lua=lua)
+    assert_no_global_defaults_mutation(ROOT / "Modules" / game_id / "tests")
+    errors = check_single_module_production_isolation(ROOT, game_id) + check_module_test_isolation(ROOT, game_id)
+    assert not errors, errors
+    # The lane validates the generator. This spy independently observes
+    # the WorkerBinding.swift handed to the production Swift compiler.
+    check_command_contract_codegen(game_id)
+    _, tables = check_module_localization(game_id, expected_namespace=namespace, check_swift_cjk=True,
+                                          worker_native_identities=worker_native_identities)
+    pair = tables[namespace]
+    # These are standard Core labels, not game concepts or arbitrary repeated verbs.
+    for suffix in ("section.values", "section.runData", "section.common", "section.management", "section.expand",
+                   "section.collapse", "workbench.search", "workbench.searchEmpty", "search.placeholder", "search.empty",
+                   "manage.profiles", "manage.diagnostics", "diagnostics.title", "diagnostics.rerun", "diagnostics.export",
+                   "saveEditor.title", "manage.daily", "manage.settings", "manage.maintenance",
+                   "shortcut.decreaseGameSpeed", "shortcut.increaseGameSpeed"):
+        assert f"{namespace}.{suffix}" not in pair["en"], (namespace, suffix)
+    return tables

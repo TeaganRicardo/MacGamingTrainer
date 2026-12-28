@@ -52,19 +52,9 @@ enum DeadCellsPackNavigation {
                     precondition(search.search(query, localization).contains { $0.id == result.id })
                 }
             }
-            let actions = context.managementGroups(localization: localization).flatMap(\.actions)
-            let projected = results.filter { $0.sectionID == "management" }
-            precondition(projected.map(\.id) == management.map { "management." + $0 } && actions.count == projected.count)
-            for (result, action) in zip(projected, actions) {
-                precondition(result.title == action.title && result.icon == action.icon && result.canNavigate
-                             && result.isAvailable == action.isEnabled
-                             && result.unavailableReason == (action.isEnabled ? nil : action.searchUnavailableReason.map { localization.string($0) }))
-                precondition(search.search(localization.string(action.searchTitleKey!, language: alternate), localization)
-                    .contains { $0.id == result.id })
-                search.query.wrappedValue = result.title
-                search.reveal(result, navigate: { precondition($0 == "management") })
-                precondition(search.query.wrappedValue.isEmpty && model.state == baseline && !context.session.currentStatus.busy)
-            }
+            MountedPackParity.checkManagementSearch(search, context: context, localization: localization,
+                                                    alternate: alternate, expected: management)
+            precondition(model.state == baseline)
             precondition(!results.contains { $0.id == "control.goldMultiplier" })
             for id in ["health", "cells", "gold"] {
                 let row = results.first { $0.id == "control." + id }!

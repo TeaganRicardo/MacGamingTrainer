@@ -357,15 +357,6 @@ enum HadesPackParity: MountedPackParityOwner {
             tool.performClose(nil)
             journey.wait("the real Save workspace closes") { save.workspaceID == nil && !context.session.currentStatus.busy && !tool.isVisible }
         }
-        func press(_ key: String, in root: NSView) {
-            let title = journey.localization.string(key)
-            journey.wait("native recovery control " + title) {
-                root.layoutSubtreeIfNeeded()
-                return namedNativeControl(root, role: "AXButton", name: title)?.enabled == true
-            }
-            journey.require(namedNativeControl(root, role: "AXButton", name: title)?.press() == true, "could not press " + title)
-        }
-
         // A genuine validation marker selects the current checkpoint, not the
         // first lexical file. Inventory refresh must not replace a loaded document.
         let (checkpoint, checkpointWindow, _) = open("hades-pack-checkpoint")
@@ -435,7 +426,7 @@ enum HadesPackParity: MountedPackParityOwner {
                         "the damaged active save silently selected a different file")
         journey.require(recovery.sourceIssues.contains { $0.id == "main/Profile3.sav" &&
                             $0.presentation.key == "hades.saveEditor.error.checksumMismatch" }, "native damaged-source diagnosis missing")
-        press("host.saveEditor.recovery.title", in: nativeRoot)
+        journey.pressSaveControl("host.saveEditor.recovery.title", in: nativeRoot)
         journey.wait("native recovery sheet opens") { recoveryWindow.attachedSheet?.contentView != nil }
         let sheet = recoveryWindow.attachedSheet!.contentView!
         journey.require(recovery.repairSourceID.isEmpty && recovery.repairTargetID.isEmpty && !recovery.canPreviewRepair,
@@ -443,11 +434,11 @@ enum HadesPackParity: MountedPackParityOwner {
         recovery.selectRepairSource("main/Profile1.sav")
         journey.require(!recovery.canPreviewRepair, "recovery admitted a partial selection")
         recovery.selectRepairTarget("main/Profile3.sav")
-        press("host.saveEditor.recovery.preview", in: sheet)
+        journey.pressSaveControl("host.saveEditor.recovery.preview", in: sheet)
         journey.wait("actual native recovery preview", timeout: 35) { !recovery.busy && recovery.repairPlan != nil }
         journey.require(recovery.repairPlan?.sourceSHA256 == sourceDigest && recovery.repairPlan?.targetSHA256 == targetDigest,
                         "the actual recovery receipt did not bind the two files")
-        press("host.saveEditor.recovery.confirm", in: sheet)
+        journey.pressSaveControl("host.saveEditor.recovery.confirm", in: sheet)
         journey.wait("verified native recovery", timeout: 35) { !recovery.busy && recovery.repairReceipt != nil }
         let receipt = recovery.repairReceipt!
         let whole = journey.localization.string("host.saveEditor.recovery.wholeSetRestore")
@@ -460,7 +451,7 @@ enum HadesPackParity: MountedPackParityOwner {
         let installedDigest = try GamePackValidator.sha256Hex(fileAt: target)
         journey.require(installedDigest == sourceDigest, "verified recovery installed different bytes")
         try Data(receipt.previousSnapshotID.utf8).write(to: journey.home.appendingPathComponent("hades-pack-recovery-id"))
-        press("host.done", in: sheet)
+        journey.pressSaveControl("host.done", in: sheet)
         journey.wait("recovery receipt dismissed") { recoveryWindow.attachedSheet == nil }
         close(recovery, recoveryWindow)
         try originalMarker.write(to: marker)
@@ -481,28 +472,8 @@ enum HadesPackParity: MountedPackParityOwner {
         }
         let a = first.rows.first { $0.id == "resource:MetaPoints" }!
         let b = later.rows.first { $0.id == "resource:MetaPoints" }!
-        first.updateTextDraft("first unsent draft", row: a, workspace: first.workspaceID)
-        later.updateTextDraft("second unsent draft", row: b, workspace: later.workspaceID)
-        func vote(_ key: String, editor: TrainerSaveEditorModel, window: NSWindow) {
-            journey.wait("native close vote for " + key) { editor.confirmingClose }
-            journey.answer("host.saveEditor.discardPrompt." + key, on: window)
-        }
-        firstWindow.performClose(nil)
-        journey.wait("first existing native close question") { first.confirmingClose }
-        var unanimous: Bool?
-        context.toolWindows.approveApplicationClose(keeping: [:]) { unanimous = $0 != nil }
-        vote("discard", editor: first, window: firstWindow)
-        vote("keep", editor: later, window: laterWindow)
-        journey.wait("later veto leaves both native windows") { unanimous == false && !first.confirmingClose && !later.confirmingClose }
-        journey.require(firstWindow.isVisible && laterWindow.isVisible && first.textDraft(a) == "first unsent draft"
-                        && later.textDraft(b) == "second unsent draft",
-                        "one approval or later veto discarded an unapproved physical document")
-        firstWindow.performClose(nil)
-        vote("discard", editor: first, window: firstWindow)
-        journey.wait("explicit first close releases workspace") { first.workspaceID == nil && !firstWindow.isVisible && !context.session.currentStatus.busy }
-        laterWindow.performClose(nil)
-        vote("discard", editor: later, window: laterWindow)
-        journey.wait("explicit second close releases workspace") { later.workspaceID == nil && !laterWindow.isVisible && !context.session.currentStatus.busy }
+        journey.checkSaveQuitVeto(context, first: first, firstWindow: firstWindow, row: a,
+                                  later: later, laterWindow: laterWindow, otherRow: b)
     }
 
     private static func save(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
@@ -516,22 +487,6 @@ enum HadesPackParity: MountedPackParityOwner {
             save.windowContent(domainIcons: icons)
         }
         guard let nativeRoot = tool.contentView else { journey.fail("The real Hades Save window was not mounted") }
-        func press(_ key: String, in root: NSView, role: String = "AXButton") {
-            let title = journey.localization.string(key)
-            journey.wait("native Save control " + title) {
-                root.layoutSubtreeIfNeeded()
-                return namedNativeControl(root, role: role, name: title)?.enabled == true
-            }
-            journey.require(namedNativeControl(root, role: role, name: title)?.press() == true, "could not press " + title)
-        }
-        func editor(_ title: String, in view: NSView) -> NSTextView? {
-            if let text = view as? NSTextView, text.accessibilityIdentifier() == title { return text }
-            return view.subviews.lazy.compactMap { editor(title, in: $0) }.first
-        }
-        func type(_ text: String, into field: NSTextView, in window: NSWindow) {
-            journey.require(window.makeFirstResponder(field), "could not focus actual typed Save editor")
-            field.insertText(text, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
-        }
         journey.wait("Hades real Save inventory and default workspace", timeout: 20) {
             save.workspaceID != nil && !save.busy && !save.queryLoading && save.canEditRows
         }
@@ -552,52 +507,27 @@ enum HadesPackParity: MountedPackParityOwner {
         // Actual native JSON sheet, focus, close-refusal, invalid-draft and
         // append-key/value paths on a real physical Hades table.
         let appendable = save.rows.first { $0.operations.contains("append") }!
-        save.detail(appendable.id, baseline: appendable.baselineGeneration)
-        journey.wait("native Advanced typed editor mounted") { tool.attachedSheet?.contentView != nil && save.editingRow?.id == appendable.id }
-        let sheet = tool.attachedSheet!, sheetRoot = sheet.contentView!
-        journey.wait("the actual typed text view") { editor(appendable.name, in: sheetRoot) != nil }
-        let invalid = editor(appendable.name, in: sheetRoot)!
-        type("invalid JSON draft", into: invalid, in: sheet)
-        let selection = NSRange(location: 3, length: 4)
-        invalid.setSelectedRange(selection)
-        journey.wait("native sheet protects its unsent draft") { save.hasUnsavedDrafts }
-        var quitApproved: Bool?
-        context.toolWindows.approveApplicationClose(keeping: [:]) { quitApproved = $0 != nil }
-        journey.wait("close approval requires a typed-draft decision") { save.confirmingClose }
-        journey.answer("host.saveEditor.discardPrompt.keep", on: sheet)
-        journey.wait("quit refusal keeps original native typed sheet and draft") {
-            quitApproved == false && !save.confirmingClose && tool.attachedSheet === sheet &&
-                sheet.firstResponder === invalid && invalid.selectedRange() == selection && invalid.string == "invalid JSON draft"
-        }
-        press("host.done", in: sheetRoot)
-        journey.wait("invalid JSON cannot stage a physical table") {
-            save.failures[appendable.id] != nil && tool.attachedSheet === sheet && save.review.count == 0
-        }
-        press("host.cancel", in: sheetRoot)
-        journey.wait("native Cancel discards invalid draft") {
-            tool.attachedSheet == nil && !save.hasUnsavedDrafts && !save.busy && save.failures[appendable.id] == nil
-        }
-
+        journey.checkTypedSaveCancellation(context, save: save, tool: tool, appendable: appendable)
         save.detail(appendable.id, baseline: appendable.baselineGeneration)
         journey.wait("reopened the same physical table") { tool.attachedSheet?.contentView != nil && save.editingRow?.id == appendable.id }
         let appendedSheet = tool.attachedSheet!, appendedRoot = appendedSheet.contentView!
         let appendKey = journey.localization.string("host.saveEditor.appendKey")
         if appendable.operations.contains("set") {
-            press("host.saveEditor.append", in: appendedRoot, role: "AXCheckBox")
+            journey.pressSaveControl("host.saveEditor.append", in: appendedRoot, role: "AXCheckBox")
         }
         journey.wait("the native append key and value editors") {
-            editor(appendKey, in: appendedRoot) != nil && editor(appendable.name, in: appendedRoot) != nil
+            journey.saveTextEditor(appendKey, in: appendedRoot) != nil && journey.saveTextEditor(appendable.name, in: appendedRoot) != nil
         }
-        type("\"mountedPackProbe\"", into: editor(appendKey, in: appendedRoot)!, in: appendedSheet)
-        type("\"typed-value\"", into: editor(appendable.name, in: appendedRoot)!, in: appendedSheet)
-        press("host.done", in: appendedRoot)
+        journey.typeSaveDraft("\"mountedPackProbe\"", into: journey.saveTextEditor(appendKey, in: appendedRoot)!, in: appendedSheet)
+        journey.typeSaveDraft("\"typed-value\"", into: journey.saveTextEditor(appendable.name, in: appendedRoot)!, in: appendedSheet)
+        journey.pressSaveControl("host.done", in: appendedRoot)
         journey.wait("actual typed append review receipt") { tool.attachedSheet == nil && save.review.count == 1 && !save.busy }
         let appended = save.review.actions.first { $0.id == appendable.id }
         if case .object(let pair)? = appended?.value {
             journey.require(pair["key"]?.scalarText == "mountedPackProbe" && pair["value"]?.scalarText == "typed-value",
                             "native append key/value lost typed identity")
         } else { journey.fail("actual append receipt did not preserve both typed fields") }
-        press("host.saveEditor.discardPrompt.discard", in: nativeRoot)
+        journey.pressSaveControl("host.saveEditor.discardPrompt.discard", in: nativeRoot)
         journey.wait("native Review discard removed the real stage") { save.review.count == 0 && !save.hasUnsavedDrafts && !save.busy }
 
         save.selectDomain("resources")
@@ -608,7 +538,7 @@ enum HadesPackParity: MountedPackParityOwner {
         // The balance shares its name with the amounts gained and spent.
         journey.type("123", in: row.name, root: nativeRoot, showing: "12")
         journey.wait("review and valid native draft") { save.review.count == 1 && save.canApply }
-        press("host.saveEditor.applyChanges", in: nativeRoot)
+        journey.pressSaveControl("host.saveEditor.applyChanges", in: nativeRoot)
         journey.wait("verified separate target receipt", timeout: 20) { save.receipt?.verified == true && !save.applying && !save.busy }
         let sourceAfter = try Data(contentsOf: sourceURL), targetAfter = try Data(contentsOf: targetURL)
         journey.require(sourceAfter == original && targetAfter != before,

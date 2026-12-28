@@ -18,11 +18,7 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 from build_support_fixture import compile_build_tool
-from module_contract_helpers import (
-    assert_no_global_defaults_mutation, check_command_contract_codegen,
-    check_module_layout, check_module_localization, check_module_test_isolation,
-    check_single_module_production_isolation,
-)
+from module_contract_helpers import check_pack_contract
 from portable_worker_fixture import worker_exchange
 from supported_build import validate_supported_build
 
@@ -83,18 +79,13 @@ def page(receipt):
 
 class ModuleContracts(unittest.TestCase):
     def test_shared_source_contracts(self):
-        # Existing canonical per-module checks, in the existing portable test
-        # entry rather than another job. The stock rules are bound by the
-        # generic supported-build validator, not a synthetic backend/symbols.json
-        # resource: this native module compiles its own build-pinned headers.
-        check_module_layout("lies_of_p", expected_swift_module="LiesOfP", expected_lua=())
+        check_pack_contract("lies_of_p", swift_module="LiesOfP", namespace="liesOfP")
         self.assertEqual(validate_supported_build(MODULE / "module.json"),
                          read(MODULE / "module.json")["supportedBuild"])
-        check_module_localization("lies_of_p", expected_namespace="liesOfP", check_swift_cjk=True)
-        check_command_contract_codegen("lies_of_p")
-        self.assertEqual(check_module_test_isolation(ROOT, "lies_of_p"), [])
-        self.assertEqual(check_single_module_production_isolation(ROOT, "lies_of_p"), [])
-        assert_no_global_defaults_mutation(MODULE / "tests")
+        from numeric_catalog_fixtures import verify_readback_inventory
+        values, = [section for section in read(MODULE / "workbench.json")["sections"] if section["id"] == "values"]
+        verify_readback_inventory(MODULE, values={metric["id"] for group in values["groups"]
+                                                  for metric in group.get("metrics", [])})
 
 
 class LocalizationContract(unittest.TestCase):
