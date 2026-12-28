@@ -1,7 +1,7 @@
-# mgt-test: macos
 """Exercise the Swift Host and Worker without the Python adapter or runtime package."""
 
 from pathlib import Path
+import os
 import shutil
 import sys
 import tempfile
@@ -22,7 +22,7 @@ def build_offline_fixture(root):
     compile_offline_host("deadcells_worker_offline_contract", modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
 
 
-if __name__ == "__main__":
+def check_isolated_contract(products):
     with tempfile.TemporaryDirectory(prefix="mgt-deadcells-contract-") as temporary:
         root = Path(temporary)
         module = ROOT / "Modules/deadcells"
@@ -33,11 +33,11 @@ if __name__ == "__main__":
         for locale in ("deadcells.en.json", "deadcells.zh-CN.json"):
             shutil.copy2(root / "resources" / locale, isolated / locale)
         shutil.copyfile(module / "module.json", isolated / "module.json")
-        build_offline_fixture(root)
         for name in ("host", "worker"):
-            shutil.copy2(root / name, isolated / name)
+            shutil.copy2(products / name, isolated / name)
         driver = shutil.copy2(Path(__file__).with_name("fixtures") / "offline_contract.py", isolated)
         # The isolated interpreter keeps only fixture-owned staged helpers.
         shutil.copy2(ROOT / "tests/diagnostics_report_contract.py", isolated)
         launch_fixture([sys.executable, "-I", "-S", driver, FixtureWorker(str(isolated / "worker"))],
-                       journey="deadcells_swift_offline_contract", provisional=True, cwd=isolated, check=True)
+                       journey="deadcells_swift_offline_contract", provisional=True, cwd=isolated, check=True,
+                       env=dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root)))

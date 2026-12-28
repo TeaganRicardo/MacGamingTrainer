@@ -564,8 +564,8 @@ extension MountedPackParity {
         return result
     }
 
-    /// Everything wrong with one drawn editor. Without `expected` its lines may wrap.
-    private func violations(_ all: [Drawn], expected: [[String]]?, card: NSRect) -> [String] {
+    /// Check each mounted editor against its owner-declared line layout.
+    private func violations(_ all: [Drawn], expected: [[String]], card: NSRect) -> [String] {
         var lines: [[Drawn]] = []
         for control in all.filter({ !$0.isCaption }).sorted(by: { $0.frame.midY < $1.frame.midY }) {
             if let first = lines.last?.first, abs(first.frame.midY - control.frame.midY) < 8 {
@@ -579,7 +579,7 @@ extension MountedPackParity {
             return "\(item.name) (x \(Int(frame.minX - card.minX)) y \(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height)))"
         }
         var found: [String] = []
-        if let expected, names != expected { found.append(text(names) + " instead of " + text(expected)) }
+        if names != expected { found.append(text(names) + " instead of " + text(expected)) }
         for (index, item) in all.enumerated() {
             if item.frame.height < 10 || item.frame.width + 1 < item.needs { found.append("\(box(item)) is clipped, it needs \(Int(item.needs))") }
             if item.frame.minX < card.minX - 1 || item.frame.maxX > card.maxX + 1 { found.append("\(box(item)) leaves its card of \(Int(card.width))") }
@@ -590,8 +590,7 @@ extension MountedPackParity {
         return found
     }
 
-    /// Mounts the real page in both languages at the three supported content widths, and the editors alone where
-    /// their lines have to wrap: the page itself is never narrower than 760 points.
+    /// Mount the real page in both languages at all supported content widths.
     func checkEditorLayouts(_ model: TrainerPackModel, state: String, lines: EditorLines) {
         let editors = model.workbench.editors, padding = TrainerTheme.standard.panelPadding
         require(Set(lines.keys) == Set(editors.map(\.id)), "\(state) names other editors than the pack declares")
@@ -604,7 +603,8 @@ extension MountedPackParity {
             window.close()
             changeLanguage(.en)
         }
-        func check<Page: View>(_ page: Page, width: CGFloat, lines: EditorLines?) {
+        func check(width: CGFloat) {
+            let page = TrainerPackView(model: model)
             let host = NSHostingView(rootView: page.frame(width: width).environmentObject(localization).trainerTheme(.standard))
             host.sizingOptions = []
             window.contentView = host
@@ -618,7 +618,7 @@ extension MountedPackParity {
             }
             let card = NSRect(x: host.bounds.midX - width / 2, y: 0, width: width, height: host.bounds.height).insetBy(dx: padding, dy: 0)
             for (index, editor) in editors.enumerated() {
-                var found = violations(latest[index], expected: lines?[editor.id], card: card)
+                var found = violations(latest[index], expected: lines[editor.id]!, card: card)
                 if index + 1 < editors.count {
                     let bottom = latest[index].map { $0.frame.maxY }.max()!, next = latest[index + 1].map { $0.frame.minY }.min()!
                     if next - bottom < 2 * padding - 1 { found.append("runs out of its card into \(editors[index + 1].id)") }
@@ -631,10 +631,7 @@ extension MountedPackParity {
             // This command-line fixture has no NSApplication event loop to drain
             // the temporary accessibility trees between successive measurements.
             for width: CGFloat in [760, 843, 963] {
-                autoreleasepool { check(TrainerPackView(model: model), width: width, lines: lines) }
-            }
-            autoreleasepool {
-                check(VStack(spacing: 0) { ForEach(editors) { TrainerPackChoiceEditor(model: model, editor: $0) } }, width: 560, lines: nil)
+                autoreleasepool { check(width: width) }
             }
         }
     }

@@ -1,4 +1,4 @@
-# mgt-test: macos
+# mgt-test: macos dave_the_diver.workbench dave_workbench_ok
 """The Host and the module's real Swift worker run against a synthetic Steam tree."""
 
 
@@ -22,7 +22,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 from fixture_worker_build import build_fixture_worker
 from build_support_fixture import compile_build_tool
 from build_swift_worker import build_worker
-from macos_fixture_policy import FixtureWorker, launch_fixture
+from macos_fixture_policy import FixtureWorker, launch_fixture, native_numeric_contract
 from macho_uuid import macho_slice_uuid
 from portable_worker_fixture import worker_exchange
 from headless_worker import stage_worker_localizations
@@ -1147,6 +1147,40 @@ def check_cold_connect(worker, root):
     print("dave_the_diver_cold_connect_ok")
 
 
+def check_numeric_workbench(products):
+    journey, completion = native_numeric_contract(__file__)
+    with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
+        directory = Path(scratch)
+        home = directory / "home"
+        home.mkdir()
+        binary = directory / "DaveWorkbenchHost"
+        worker = directory / "DaveWorkbenchWorker"
+        shutil.copy2(products / "DaveOffline", worker)
+        shutil.copy2(products / "DaveHost", binary)
+        for language in ("en", "zh-CN"):
+            shutil.copytree(products / f"{language}.lproj", directory / f"{language}.lproj")
+        declaration = json.loads((MODULE / "module.json").read_bytes())
+        declaration["targetApplication"] = declare_fixture_identity(directory, declaration, binary)
+        build_fixture_mailbox(directory, declaration, cold=False)
+        manifest, packaged_worker = seal_fixture_pack(directory, declaration, worker, name="MountedDavePack")
+        with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
+            phase = directory / "numeric-phase.txt"
+            result = launch_fixture(
+                [str(binary), str(manifest), FixtureWorker(str(packaged_worker)), str(home / "ui.log"), "numeric"],
+                journey=journey,
+                env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
+                         MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous,
+                         MGT_FIXTURE_PHASE_FILE=str(phase)),
+                phase_file=phase,
+                budgets={"dave_the_diver.workbench": 15.0}, text=True, capture_output=True,
+                native_completion=completion,
+            )
+        if result.returncode:
+            raise SystemExit(result.stdout + "\n" + result.stderr)
+        assert completion in result.stdout.splitlines(), result.stdout
+        print(result.stdout.strip())
+
+
 with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     directory = Path(scratch)
     activities = directory / "DaveActivities"
@@ -1196,7 +1230,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
     declaration["targetApplication"] = dict(processName="DaveAbsent", bundleIdentifier="com.example.dave-absent")
     manifest.write_text(json.dumps(declaration))
     binary = directory / "DaveHost"
+    started = time.monotonic()
     build_pack_host(directory, binary, "dave_the_diver_pack_model")
+    print(f"Dave shared Host build {time.monotonic() - started:.2f}s", flush=True)
     live_target = declare_fixture_identity(directory, declaration, binary)
     build_fixture_mailbox(directory, declaration, cold=False)
     offline_manifest, offline_worker = seal_fixture_pack(directory, declaration, worker, name="OfflineDavePack")
@@ -1235,3 +1271,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
             journey="dave_the_diver.live", budgets={"dave_the_diver.live": 45.0},
         )
     print("dave_the_diver_live_ok")
+    check_numeric_workbench(directory)

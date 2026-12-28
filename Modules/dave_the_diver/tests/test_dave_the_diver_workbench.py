@@ -1,9 +1,7 @@
-# mgt-test: both dave_the_diver.workbench dave_workbench_ok
-"""Exercise Dave's production SwiftUI sections with local observations only."""
+"""Verify Dave's portable numeric and item catalogs."""
 
 
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -13,12 +11,9 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
-from macos_fixture_policy import FixtureWorker, launch_fixture, native_numeric_contract
 from numeric_catalog_fixtures import verify_readback_inventory
 from offline_xctest import run_offline_xctest
 from swift_fixture_layout import portable_runtime_core_module, SwiftModule
-
-NATIVE_NUMERIC_COVERAGE = native_numeric_contract(__file__)
 
 
 MATRIX = ROOT / "tests/fixtures/percent_migration_paths.tsv"
@@ -83,40 +78,3 @@ def item_catalog():
 
 portable_numeric()
 item_catalog()
-if sys.platform != "darwin" or "--portable" in sys.argv:
-    raise SystemExit(0)
-
-
-# The original native test route now mounts the real verified standalone
-# pack, drives its real Worker and game-side mailbox, and keeps the watchdog.
-from fixture_worker_build import build_fixture_worker
-from dave_pack_fixture import build_fixture_mailbox, build_pack_host, declare_fixture_identity, seal_fixture_pack
-
-with tempfile.TemporaryDirectory(prefix="mgt-dave-ui-") as scratch:
-    directory = Path(scratch)
-    home = directory / "home"
-    home.mkdir()
-    binary = directory / "DaveWorkbenchHost"
-    worker = directory / "DaveWorkbenchWorker"
-    build_fixture_worker(ROOT, MODULE.name, worker, optimize=False)
-    build_pack_host(directory, binary, "dave_the_diver_pack_mounted")
-    declaration = json.loads((MODULE / "module.json").read_bytes())
-    declaration["targetApplication"] = declare_fixture_identity(directory, declaration, binary)
-    build_fixture_mailbox(directory, declaration, cold=False)
-    manifest, packaged_worker = seal_fixture_pack(directory, declaration, worker, name="MountedDavePack")
-    with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
-        phase = directory / "numeric-phase.txt"
-        result = launch_fixture(
-            [str(binary), str(manifest), FixtureWorker(str(packaged_worker)), str(home / "ui.log"), "numeric"],
-            journey=NATIVE_NUMERIC_COVERAGE[0],
-            env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
-                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous,
-                     MGT_FIXTURE_PHASE_FILE=str(phase)),
-            phase_file=phase,
-            budgets={"dave_the_diver.workbench": 15.0}, text=True, capture_output=True,
-            native_completion=NATIVE_NUMERIC_COVERAGE[1],
-        )
-    if result.returncode:
-        raise SystemExit(result.stdout + "\n" + result.stderr)
-    assert NATIVE_NUMERIC_COVERAGE[1] in result.stdout.splitlines(), result.stdout
-    print(result.stdout.strip())

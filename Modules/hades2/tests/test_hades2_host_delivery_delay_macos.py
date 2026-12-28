@@ -32,6 +32,9 @@ from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_mo
 from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
 
 DELAY_SECONDS = 2.5
+# Only this synthetic Host session uses a shorter deadline. It is still
+# long enough to dispatch through the relay and have the game claim it.
+STATUS_SECONDS = 10
 
 # Test-only stdin relay. The worker checks that its parent is the Host named in
 # session.json; the relay is its parent here, so it names itself. Replies and
@@ -155,7 +158,7 @@ def main() -> None:
                 [
                     str(host), sys.executable, str(relay), str(worker), str(manifest),
                     str(HOST_PROTOCOL_VERSION), str(module_protocol), str(game.workdir), str(game.pid),
-                    str(commands["status"]), str(commands["scan"]),
+                    str(STATUS_SECONDS), str(commands["scan"]),
                 ],
                 journey="hades2.host_delivery_delay",
                 provisional=True,
@@ -195,6 +198,12 @@ def main() -> None:
         after_claim = evals[claims[0] + 1:] if claims else []
         replays = [line for line in after_claim if "mode=hang-once " not in line]
         problems = []
+        if not (first["dispatched"] <= DELAY_SECONDS < first["completed"] <= second["dispatched"]):
+            problems.append(f"the delayed status did not precede the queued scan: {first}, {second}")
+        if not (summary["gameFinished"] > summary["statusTimeout"] == STATUS_SECONDS):
+            problems.append(f"the claimed command did not outlive the Host deadline: {summary}")
+        if sum("mode=hang-once " in line for line in after_claim) != 1:
+            problems.append(f"missing or repeated game completion: {after_claim}")
         if first["source"] != "worker" or first["code"] == "backend_timeout":
             problems.append(f"claimed status was settled by the Host deadline, not the worker: {first}")
         elif not first["unknown"] or first["completed"] >= summary["statusTimeout"]:
@@ -203,6 +212,8 @@ def main() -> None:
             problems.append(f"the Host stopped the worker: exits at {summary['backendExits']} s after dispatch")
         if second["source"] != "worker" or not second["ok"]:
             problems.append(f"the unrelated queued scan was dropped or failed: {second}")
+        if not summary["followScan"]["ok"] or summary["followScan"]["source"] != "worker":
+            problems.append(f"the original Worker stopped responding: {summary}")
         if summary["followStatus"]["ok"]:
             problems.append(f"a status ran on the game after the unknown outcome: {summary['followStatus']}")
         if len(claims) != 1:
