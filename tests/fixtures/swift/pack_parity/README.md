@@ -1,6 +1,6 @@
 # Mounted production pack parity
 
-[`tests/stage5_pack_parity.py`](../../../stage5_pack_parity.py) opens the built packs in the Core App's real page, each game alone and then all of them in one process. It is not a discovered test: the `packs` job in CI runs it once, on the packs that the job has just built and verified. No Worker is built again for it.
+[`tests/stage5_pack_parity.py`](../../../stage5_pack_parity.py) opens the built packs in the Core App's real page, each game's full owner journey alone, then all packs in one process for a shared-window isolation check. The combined check edits available detached settings through real native controls and verifies a fresh independent Worker receipt for every pack, including read-only packs; it does not repeat per-game Save, layout or live-peer fixtures. It is not a discovered test: the `packs` job in CI runs it once, on the packs that the job has just built and verified. No Worker is built again for it.
 
 The job passes one `MGT_ARTIFACT_RESULT` line for each pack, as `Tools/prepare_release_artifact.sh` prints it:
 

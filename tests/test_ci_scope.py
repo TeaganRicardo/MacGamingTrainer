@@ -207,7 +207,7 @@ def check_scenarios(root: Path) -> None:
     write("Sources/Backend/WorkerRouter.swift", "struct WorkerRouter {}\n")
     previous = commit()
     shared_source = "shared or unknown ownership in Sources/Backend/WorkerRouter.swift"
-    expect(worker_change, ALL, "beta", EVERY_APP, f"full suite for {shared_source}; {shared_source}")
+    expect(worker_change, ALL, "beta", "alpha beta", f"full suite for {shared_source}; shared independent-pack build inputs")
 
     # Each kind of module-owned test resource stays isolated to that single module.
     for owner, lanes, reason in (("alpha", "", ALPHA_TESTS), ("beta", "beta", BETA_TESTS)):
@@ -421,8 +421,7 @@ def check_scenarios(root: Path) -> None:
     prior_wrapper = git("rev-parse", "HEAD")
     write("build.sh", "echo package\n")
     commit()
-    wrapper = "shared or unknown ownership in build.sh"
-    expect_mac(prior_wrapper, ALL, ONE_LANE, EVERY_APP, f"full suite for {wrapper}; {wrapper}", event="pull_request")
+    expect_mac(prior_wrapper, "core", "core", "app", "isolated scopes (core); Core App-only build inputs", event="pull_request")
     expect_mac(linux_change, ALL, ONE_LANE, EVERY_APP, f"full suite for {mac_workflow}; {mac_workflow}", event="push")
     for event in ("pull_request", "workflow_dispatch", "schedule"):
         expect_mac("HEAD", ALL, ONE_LANE, EVERY_APP, FULL_RUN, full=True, event=event)
@@ -846,6 +845,10 @@ def check_native_speed_preview_routing(root: Path) -> None:
         ("Tools/BuildSupport/PackManifest.swift", "enum PackManifest {}", True),
         ("Tools/BuildSupport/run.sh", "#!/bin/bash\ntrue\n", True),
         ("Info.plist", "<plist/>", False),
+        ("AppIcon.icns", "icon", False),
+        ("Resources/Assets.xcassets/AccentColor.colorset/Contents.json", "{}", False),
+        ("Tools/BuildSupport/InfoPlist.swift", "enum CoreInfo {}", False),
+        ("Tools/BuildSupport/AssetCatalog.swift", "enum WorkerAndAppHashes {}", True),
         ("Tools/CIRouting/PreviewInputs.swift", "struct Routing {}", True),
         ("Tools/CIRouting/main.swift", "struct Plan {}", True),
         ("Tools/ci_scope.sh", "#!/bin/bash\ntrue\n", True),
@@ -1055,6 +1058,40 @@ def check_independent_pack_routes(root: Path) -> None:
         assert linux["scopes"] == list(scopes) and linux["packs"] == list(packs), linux
 
     check(prior, app=True, packs=all_packs, scopes=scopes)
+    # Core bundle metadata / packaging inputs do not change independent
+    # game workers or the mounted Core/Pack fixture. No special-case parser
+    # for individual version fields is needed.
+    for path in ("Info.plist", "AppIcon.icns", "Resources/Assets.xcassets/AccentColor.colorset/Contents.json",
+                 "Sources/App.swift", "build.sh", "Tools/build_app_products.sh", "Tools/BuildSupport/InfoPlist.swift"):
+        write(path, "Core-owned build input")
+        newer = commit()
+        for event in ("push", "pull_request"):
+            check(cutover, app=True, scopes=("core",), event=event)
+        cutover = newer
+    write("Info.plist", "Core version change")
+    write("Modules/beta/worker/OnlyBeta.swift", "let worker = 1")
+    mixed_product = commit()
+    check(cutover, app=True, packs=("beta",), scopes=("core", "beta"))
+
+    write("Modules/alpha/tests/test_worker.py", MAC + 'from artifact_helper import value\n')
+    write("tests/artifact_helper.py", "value = 1")
+    shared_test = commit()
+    write("AppIcon.icns", "new icon")
+    write("tests/artifact_helper.py", "value = 2")
+    mixed_core_test = commit()
+    check(shared_test, app=True, scopes=("core", "alpha"))
+
+    for path in ("Sources/Backend/WorkerRuntime.swift", "Native/CommandMailbox/Bridge.c",
+                 "Native/ProcessTimeWarp/Clock.c"):
+        write(path, "Shared pack runtime input")
+        newer = commit()
+        check(mixed_core_test, packs=all_packs, scopes=scopes)
+        mixed_core_test = newer
+    # Shared product configuration and Core runtime stay broad, and
+    # unknown paths still fail open to full verification.
+    write("app.json", json.dumps({"modules": [], "minimumMacOS": "27"}))
+    cutover = commit()
+    check(mixed_core_test, app=True, packs=all_packs, scopes=scopes)
     write("Modules/beta/workbench.json", '{"version": 1}')
     beta = commit()
     for event in ("push", "pull_request"):
@@ -1129,7 +1166,13 @@ def check_linux_event_policy(root: Path) -> None:
     assert condition(workflow, "scope") == condition(mac, "scope")
     assert condition(workflow, "backend-contracts") == condition(mac, "build")
     assert "types: [opened, reopened, synchronize, ready_for_review]" in workflow
-    assert "(github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))" in workflow
+    full_policy = next(line.strip() for line in workflow.splitlines() if "MGT_CI_FULL:" in line)
+    assert "'workflow_dispatch'" in full_policy and "'full-ci'" in full_policy
+    assert "'push'" not in full_policy and "!= 'pull_request'" not in full_policy, full_policy
+    # Scoped main ranges must not share a concurrency group. GitHub replaces
+    # waiting runs even with cancel-in-progress disabled.
+    assert "github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id)" in workflow
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in workflow
     assert "PUSH_BEFORE: ${{ github.event.before }}" in workflow
     step = workflow.split("      - name: Decide scopes\n", 1)[1].split("\n  checks:", 1)[0]
     script = textwrap.dedent(step.split("        run: |\n", 1)[1])
@@ -1142,12 +1185,14 @@ def check_linux_event_policy(root: Path) -> None:
     write("app.json", json.dumps({"modules": []}))
     write("tests/test_core.py", "pass\n")
     write("Modules/alpha/tests/test_alpha.py", "pass\n")
+    write("Modules/beta/module.json", json.dumps(pack_declaration("beta")))
+    write("Modules/beta/tests/test_beta.py", "pass\n")
     # Only bypass compilation; every policy decision still uses the actual native router.
     wrapper = "exec " + shlex.quote(str(ROUTER)) + ' "$@" "$PWD" ' + shlex.quote(str(WEIGHTS)) + "\n"
     write("Tools/ci_scope.sh", wrapper)
     initial = commit()
 
-    def run(before: str, expected: list[str], *, event: str = "push", full: bool = True,
+    def run(before: str, expected: list[str], *, event: str = "push", full: bool = False,
             sha: str | None = None, failure: str | None = None, checkout: Path | None = None) -> None:
         checkout = checkout or root
         output, summary = checkout / "output", checkout / "summary"
@@ -1173,7 +1218,7 @@ def check_linux_event_policy(root: Path) -> None:
         output.unlink()
         summary.unlink()
 
-    all_scopes = ["core", "alpha"]
+    all_scopes = ["core", "alpha", "beta"]
     write("README.md", "readme\n")
     first_docs = commit()
     write("docs/guide.md", "guide\n")
@@ -1185,7 +1230,7 @@ def check_linux_event_policy(root: Path) -> None:
     run("f" * 40, all_scopes)
     run(second_docs, all_scopes)  # Empty diff is not proof of docs-only.
     run(initial, all_scopes, sha=initial)  # Event/checkout mismatch fails closed.
-    run(initial, all_scopes, event="workflow_dispatch")
+    run(initial, all_scopes, event="workflow_dispatch", full=True)
     run("", [], event="pull_request", full=False)
     run("", all_scopes, event="pull_request", full=True)
     # A real classifier failure (raw changed symlink) retains full checks.
@@ -1209,18 +1254,25 @@ def check_linux_event_policy(root: Path) -> None:
     code = commit()
     write("README.md", "docs tip after code\n")
     commit()
-    run(second_docs, all_scopes)  # Never skip the earlier code commit in a push.
+    run(second_docs, ["alpha"])  # Never skip the earlier code commit in a push.
     run(code, [])
     before_packaged = git("rev-parse", "HEAD")
     write("Modules/alpha/evidence/build1/packaged.md", "changed packaged\n")
     packaged = commit()
-    run(before_packaged, all_scopes)  # Markdown shipped in a product is not docs-only.
+    run(before_packaged, ["alpha"])  # Markdown shipped in a product is not docs-only.
+    write("Modules/beta/worker/Adapter.swift", "struct Adapter {}\n")
+    both = commit()
+    run(packaged, ["beta"])
+    run(second_docs, ["alpha", "beta"])
+    write("Sources/Backend/Shared.swift", "struct Shared {}\n")
+    shared = commit()
+    run(both, all_scopes)
     git("checkout", "--orphan", "unrelated")
     git("rm", "-rf", ".")
     write("README.md", "unrelated\n")
     unrelated = commit()
-    git("checkout", "--detach", packaged)
-    assert git("rev-parse", "HEAD") == packaged
+    git("checkout", "--detach", shared)
+    assert git("rev-parse", "HEAD") == shared
     assert subprocess.run(["git", "-C", root, "merge-base", "--is-ancestor", unrelated, "HEAD"],
                           capture_output=True).returncode == 1
     run(unrelated, all_scopes)  # A valid but nonancestor event range is not trusted.

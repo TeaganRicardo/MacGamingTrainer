@@ -123,10 +123,21 @@ final class FixtureContracts: XCTestCase {
     }
     func testSignedPublicationAndModuleMismatch() throws {
         let first = try signedApp("First", module: "reference")
+        let sourceMarker = first.appendingPathComponent("Contents/Resources/ACTIVE_GAME_ID")
+        let attribute = "com.example.mgt-publication"
+        try command("/usr/bin/xattr", ["-w", attribute, "keep", sourceMarker.path])
+        try command("/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", String(repeating: "01", count: 32), sourceMarker.path])
         let dist = root.appendingPathComponent("dist")
         try BuildStaging.publishApp(source: first, dist: dist, name: "Product")
         let product = dist.appendingPathComponent("Product.app")
         try command("/usr/bin/codesign", ["--verify", "--deep", "--strict", product.path])
+        let installedMarker = product.appendingPathComponent("Contents/Resources/ACTIVE_GAME_ID")
+        let expected = Array("keep".utf8)
+        var retained = [UInt8](repeating: 0, count: expected.count)
+        XCTAssertEqual(getxattr(installedMarker.path, attribute, &retained, retained.count, 0, 0), expected.count)
+        XCTAssertEqual(retained, expected)
+        XCTAssertEqual(getxattr(installedMarker.path, "com.apple.FinderInfo", nil, 0, 0, 0), -1)
+        XCTAssertEqual(getxattr(sourceMarker.path, "com.apple.FinderInfo", nil, 0, 0, 0), 32)
         let second = try signedApp("Second", module: "reference")
         try BuildStaging.publishApp(source: second, dist: dist, name: "Product")
         let priorInfo = try Data(contentsOf: product.appendingPathComponent("Contents/Info.plist"))

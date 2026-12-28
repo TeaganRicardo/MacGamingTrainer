@@ -186,6 +186,144 @@ final class MountedPackParity {
         require(Set(contexts.map { ObjectIdentifier($0.session) }).count == expected.count, "backend sessions shared across games")
     }
 
+    /// The combined installation exercises what separate owner journeys
+    /// cannot: independently admitted actual Workers and retained native pages.
+    func checkCoInstalled(ids: [String]) {
+        var probes: [String: GamePackWorkbench.Row] = [:]
+        var expected: [String: BackendValue] = [:]
+        let posix = Locale(identifier: "en_US_POSIX")
+
+        func agrees(_ actual: BackendValue?, with value: BackendValue) -> Bool {
+            if let number = value.number { return actual?.number == number }
+            return actual == value
+        }
+
+        /// Probe only state-bearing, available offline intent; never invent a
+        /// mutable feature for an offline-only or read-only pack.
+        func alternative(_ row: GamePackWorkbench.Row, model: TrainerPackModel,
+                         current: BackendValue, occupied: [BackendValue]) -> BackendValue? {
+            switch row.kind {
+            case .speed:
+                guard let speed = current.number else { return nil }
+                let field = row.speedField, bounds = field.encodedBounds
+                let samples = occupied.count + 2
+                let spacing = field.step.map { NSDecimalNumber(decimal: $0).doubleValue / 100 }
+                    ?? (bounds.upperBound - bounds.lowerBound) / Double(samples)
+                let nearby: [Double] = (1...samples).map { speed + Double($0) * 0.25 }
+                let grid: [Double] = (0...samples).map { bounds.lowerBound + Double($0) * spacing }
+                let candidates = (nearby + grid + [bounds.upperBound]).compactMap { row.speedGesture($0) }.filter { $0 != speed }
+                let used = occupied.compactMap(\.number)
+                return (candidates.first(where: { !used.contains($0) }) ?? candidates.first).map { BackendValue(number: $0) }
+            case .toggle:
+                if case .bool(let enabled) = current { return .bool(!enabled) }
+                return nil
+            case .select:
+                return model.choices(row.id).first { $0.isEnabled && current != .string($0.id) }.map { .string($0.id) }
+            case .percent(let percent):
+                let field = percent.field
+                let lower = field.bounds.lowerBound, upper = field.bounds.upperBound
+                let middle = lower + (field.step ?? (upper - lower) / 2)
+                for points in [lower, middle, upper] {
+                    if let value = try? field.parse(points.description, locale: posix), value != current.number {
+                        return BackendValue(number: value)
+                    }
+                }
+                return nil
+            case .action:
+                return nil
+            }
+        }
+
+        for id in ids {
+            let model = select(id).model
+            require(!model.connected, "isolated installation unexpectedly attached a game")
+            // Prefer the common speed field when present, otherwise one
+            // available durable setting with a legal different value.
+            let rows = model.workbench.rows
+            let candidates = rows.filter { $0.kind == .speed } + rows.filter { $0.kind != .speed }
+            for row in candidates {
+                guard model.commands.rule(for: row.action.request(connected: false).command)?.supportsOfflineIntent == true else { continue }
+                guard model.unavailableReason(row) == nil,
+                      let value = model.state?.controls[row.id]?.value,
+                      alternative(row, model: model, current: value, occupied: []) != nil else {
+                    if row.kind == .speed { fail("declared offline speed is not editable") }
+                    continue
+                }
+                probes[id] = row
+                expected[id] = value
+                break
+            }
+        }
+        let contexts = Dictionary(uniqueKeysWithValues: ids.map { ($0, context($0)) })
+        let lifecycles = contexts.mapValues { $0.session.lifecycleID }
+        require(Set(contexts.values.map { $0.identity.presentationKeyPrefix }).count == ids.count,
+                "co-installed packs share a presentation namespace")
+
+        func checkIsolation() {
+            for (id, value) in contexts {
+                require(context(id) === value && lifecycles[id] == value.session.lifecycleID,
+                        "co-installed \(id) recreated its context or Worker")
+                require(!value.model.connected, "co-installed \(id) unexpectedly attached a game")
+                if let row = probes[id], let wanted = expected[id] {
+                    require(agrees(value.model.state?.controls[row.id]?.value, with: wanted),
+                            "co-installed \(id) received another game's setting")
+                }
+            }
+        }
+
+        func numericField(_ row: GamePackWorkbench.Row, value: BackendValue) -> (String, String)? {
+            guard let number = value.number else { return nil }
+            switch row.kind {
+            case .speed: return ("trainer.speed.\(row.id).field", row.speedField.editable(number))
+            case .percent(let percent): return ("trainer.percent.\(row.id).field", percent.field.editable(number))
+            default: return nil
+            }
+        }
+
+        for id in ids {
+            guard let row = probes[id], let current = expected[id] else { continue }
+            let model = select(id, revisiting: true).model
+            guard let target = alternative(row, model: model, current: current, occupied: Array(expected.values)) else {
+                fail("co-installed probe lost its available alternative")
+            }
+            // Use actual controls on the selected page, with the real Worker.
+            if let (fieldID, text) = numericField(row, value: target) {
+                type(text, in: fieldID)
+            } else if row.kind == .toggle {
+                let option = model.workbench.rows.contains { $0.options?.contains(row) == true }
+                press((option ? "trainer.option." : "trainer.toggle.") + row.id)
+            } else if case .string(let choice) = target {
+                pick(choice, in: "trainer.select." + row.id)
+            } else {
+                fail("co-installed probe has no declared control")
+            }
+            wait("independent desired setting acknowledged") {
+                agrees(model.state?.controls[row.id]?.value, with: target) && !model.status.busy
+            }
+            expected[id] = target
+            checkIsolation()
+        }
+
+        // A fresh real Worker receipt on every re-entry, including packs
+        // with no editable field, cannot be satisfied by a retained UI value.
+        for id in ids {
+            let model = select(id, revisiting: true).model
+            var accepted = false
+            var completed: Bool?
+            let observation = model.workbench.session.passiveRefresh ?? model.workbench.session.refresh
+            model.send(observation, operation: "host.refreshStatus", interaction: .observation,
+                       announceSuccess: false, reply: { reply in
+                accepted = reply.gameID == id && model.acceptsWorkbenchReceipt(reply)
+            }, completion: { completed = $0 })
+            wait("fresh isolated Worker receipt") { completed != nil && !model.status.busy }
+            require(completed == true && accepted, "fresh receipt did not belong to \(id)")
+            checkIsolation()
+            if let row = probes[id], let target = expected[id], let (fieldID, text) = numericField(row, value: target) {
+                wait("retained page shows its own setting") { self.field(fieldID)?.stringValue == text }
+            }
+        }
+    }
+
     func finish(expected: Set<String>) {
         require(application.mountedGameIDs == expected, "not all production pack pages were mounted")
         let contexts = Dictionary(uniqueKeysWithValues: expected.map { ($0, context($0)) })
@@ -389,30 +527,24 @@ struct FourPackParityJourney {
         guard !cases.isEmpty else { throw CocoaError(.fileReadUnknown) }
         let expected = Set(cases.map(\.id))
         let defaults = InMemoryDefaults()
-        for entry in cases { entry.prepare(defaults) }
+        if scope != "all" { for entry in cases { entry.prepare(defaults) } }
         let journey = MountedPackParity(home: home, defaults: defaults)
         journey.start(expected: expected)
-        // Language switches recompute layout for all retained pages. Exercise
-        // multi-width editor matrices first, while the retained stack is small.
-        // Keep a single application, all sessions and the final revisit checks.
-        func workload(_ index: Int) -> (Int, Int) {
-            let page = journey.context(cases[index].id).model.workbench
-            return (page.editors.count, page.rows.count)
-        }
-        var completed: [Int] = []
-        for index in cases.indices.sorted(by: { workload($0) > workload($1) }) {
-            let entry = cases[index]
+        if scope == "all" {
+            journey.checkCoInstalled(ids: cases.map(\.id))
+            journey.finish(expected: expected)
+            for entry in cases { print("stage5_pack_coinstall_ok \(entry.id)") }
+        } else {
+            let entry = cases[0]
             journey.changeLanguage(.en)
             journey.select(entry.id)
             journey.mark("journey begins")
             try autoreleasepool { try entry.run(journey) }
             journey.reportLayouts()
             journey.mark("journey ended")
-            completed.append(index)
+            journey.finish(expected: expected)
+            print("stage5_pack_parity_ok \(entry.id)")
         }
-        journey.finish(expected: expected)
-        // The verifier expects receipts in manifest order.
-        for index in completed.sorted() { print("stage5_pack_parity_ok \(cases[index].id)") }
         print("stage5_pack_parity_scope_ok_\(scope)")
     }
 }
