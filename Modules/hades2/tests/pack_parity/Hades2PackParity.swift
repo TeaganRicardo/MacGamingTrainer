@@ -176,7 +176,16 @@ enum Hades2PackParity: MountedPackParityOwner {
         model.expandedSections.insert("values")
         let metricIDs = ["damageMultiplier","crit","attackSpeed","chargeSpeed","attackRange"].map { "trainer.metric." + $0 }
         journey.type("375",in:metricIDs[0])
-        settled("precise initial damage factor") { reading("damageMultiplier") == 3.75 }
+        settled("precise initial damage factor") {
+            reading("damageMultiplier") == 3.75 && model.state?.controls["damageMultiplierLock"]?.value == .bool(true)
+                && model.state?.controls["damageMultiplierLock"]?.active == false
+        }
+        journey.press("trainer.lock.damageMultiplierLock")
+        settled("unlocked damage retains the coefficient") {
+            reading("damageMultiplier") == 3.75 && model.state?.controls["damageMultiplierLock"]?.value == .bool(false)
+        }
+        journey.press("trainer.lock.damageMultiplierLock")
+        settled("rearm offline") { model.state?.controls["damageMultiplierLock"]?.value == .bool(true) }
         for language in TrainerPresentationLanguage.allCases {
             journey.changeLanguage(language)
             journey.wait("expanded native metric row") { metricIDs.allSatisfy { journey.field($0) != nil } }
@@ -211,7 +220,7 @@ enum Hades2PackParity: MountedPackParityOwner {
         }
         journey.changeLanguage(.en)
         journey.type("100",in:metricIDs[0])
-        settled("damage factor restored") { reading("damageMultiplier") == 1 }
+        settled("damage factor restored") { reading("damageMultiplier") == 1 && model.state?.controls["damageMultiplierLock"]?.value == .bool(false) }
         model.expandedSections.remove("values")
         for (id, other) in [("moneyMultiplier","resourceMultiplier"),("resourceMultiplier","moneyMultiplier")] {
             journey.wait("gain preset " + id) { journey.field(id)?.placeholderString == "200" }

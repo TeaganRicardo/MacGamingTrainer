@@ -170,14 +170,16 @@ def render_lua_multiplier_dispatch():
         ])
         if key == "damageMultiplier":
             lines.extend([
-                "        local previous = M.damageMultiplier",
-                "        M.damageMultiplier = value",
+                "        local locked = params.locked",
+                "        if locked == nil then locked = value ~= 1 end",
+                '        if type(locked) ~= "boolean" then error("Feature value must be boolean") end',
+                "        local previous, wasLocked = M.damageMultiplier, M.damageMultiplierLocked",
+                "        M.damageMultiplier, M.damageMultiplierLocked = value, locked",
                 "        M.featureErrors.damageMultiplier = nil",
-                "        if value == 1 then releaseDamage() end",
                 '        local ok, message = pcall(function() reconcileDesired(true, "damageMultiplier") end)',
                 "        if not ok then",
                 "          if M.terminalActionUnknown then error(message) end",
-                "          M.damageMultiplier = previous",
+                "          M.damageMultiplier, M.damageMultiplierLocked = previous, wasLocked",
                 "          M.featureErrors.damageMultiplier = nil",
                 '          reconcileDesired(false, "damageMultiplier")',
                 '          error("Feature unavailable: " .. tostring(message))',

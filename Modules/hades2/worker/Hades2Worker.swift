@@ -705,7 +705,7 @@ final class Hades2Worker: WorkerAdapter {
             case .setDesired:
                 let feature = params["feature"] as! String
                 residentCommand = "set_feature"
-                residentParams = ["feature": feature, "value": next[feature]!]
+                residentParams = Hades2DesiredReconciler.featureParams(feature, desired: next)
             case .setBoonRarityDesired:
                 residentCommand = "set_boon_rarity"
                 residentParams = next["boonRarity"] as! Object

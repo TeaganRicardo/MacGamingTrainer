@@ -200,6 +200,16 @@ enum Hades2DesiredReconciler {
         return Action(command: "stage_desired_locks", params: snapshot, mismatch: "residentDesiredLocks", requiresRequestID: false)
     }
 
+    // Apply the configured factor and its gate together, including on
+    // reconnect. An unlocked non-neutral target must not flash into effect.
+    static func featureParams(_ key: String, desired: Object) -> Object {
+        if key == "damageMultiplier" || key == "damageMultiplierLocked" {
+            return ["feature": "damageMultiplier", "value": desired["damageMultiplier"] ?? 1.0,
+                    "locked": bool(desired["damageMultiplierLocked"]) ?? (number(desired["damageMultiplier"]) != 1)]
+        }
+        return ["feature": key, "value": desired[key] ?? NSNull()]
+    }
+
     static func diff(desired: Object, observed: Object, forceFull: Bool) -> [Action] {
         var actions: [Action] = []
         if let staged = stageMissingOwnerLocks(desired: desired, observed: observed) {
@@ -218,8 +228,10 @@ enum Hades2DesiredReconciler {
         }
         for key in ["damageMultiplier", "moneyMultiplier", "resourceMultiplier"] {
             let wanted = desired[key]
-            if forceFull || !numberEqual(observed[key], wanted) {
-                actions.append(Action(command: "set_feature", params: ["feature": key, "value": wanted ?? NSNull()],
+            let gateChanged = key == "damageMultiplier"
+                && bool(desired["damageMultiplierLocked"]) != bool(observed["damageMultiplierLocked"])
+            if forceFull || gateChanged || !numberEqual(observed[key], wanted) {
+                actions.append(Action(command: "set_feature", params: featureParams(key, desired: desired),
                                       mismatch: "feature:\(key)", requiresRequestID: false))
             }
         }

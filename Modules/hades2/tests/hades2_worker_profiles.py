@@ -1,8 +1,8 @@
 """Check offline profiles and durable settings against frozen pre-migration replies and documents.
 
 The gzip file holds plain JSON captured from Python at f5a07cd9, not output regenerated
-by this test. Only manifest build, validated save timestamps and the explicit v25→v26
-diagnostics-envelope protocol migration vary. The byte-preserving exports, error fields,
+by this test. Only manifest build, validated save timestamps and the diagnostics envelope and
+the explicit desired-state migrations vary. The byte-preserving exports, error fields,
 sparse replies and committed documents remain independently comparable.
 """
 
@@ -45,18 +45,30 @@ def check_profiles(root, run):
     }
     nested_profile_doc = f"profiles/{profile('Nested').name}"
 
+    observed_locks = {}
+
     def migrate_diagnostics_envelope(wanted):
-        # This capture predates the canonical diagnostics envelope and the v15
-        # strict-validation schema bump. Keep the frozen capture exact aside
-        # from moduleProtocolVersion 25->26 and desired schema 14->15 / 15->16.
+        # v16 exposes the damage lock in the desiredLocks group. A sparse
+        # update carries that group only when one of its members changed.
+        nonlocal observed_locks
         assert wanted["moduleProtocolVersion"] == 25
         updated = {**wanted, "moduleProtocolVersion": 26}
+        for key in ("result", "state"):
+            payload = updated.get(key, {})
+            if "desiredLocks" in payload:
+                observed_locks = dict(payload["desiredLocks"],
+                                      damageMultiplier=payload.get("damageMultiplier", 1) != 1
+                                      if "damageMultiplier" in payload else observed_locks["damageMultiplier"])
+                payload["desiredLocks"] = observed_locks
+            elif "damageMultiplier" in payload and observed_locks["damageMultiplier"] != (payload["damageMultiplier"] != 1):
+                observed_locks = dict(observed_locks, damageMultiplier=payload["damageMultiplier"] != 1)
+                payload["desiredLocks"] = observed_locks
         error = updated.get("error")
         if isinstance(error, dict) and error.get("code") == "unsupported_schema":
             args = error.get("arguments")
             if isinstance(args, list) and len(args) == 3 and args[2] == "14":
-                actual = "16" if args[1] == "15" else args[1]
-                updated["error"] = {**error, "arguments": [args[0], actual, "15"]}
+                actual = "17" if args[1] == "15" else args[1]
+                updated["error"] = {**error, "arguments": [args[0], actual, "16"]}
         result = updated.get("result")
         if isinstance(result, dict):
             changed_result = None
@@ -70,7 +82,7 @@ def check_profiles(root, run):
                         and entry.get("id") in (nested_id, copy_id)
                         and entry.get("newerPayloadVersion") == "15"
                     ):
-                        new_profiles.append({**entry, "newerPayloadVersion": "16"})
+                        new_profiles.append({**entry, "newerPayloadVersion": "17"})
                         changed_list = True
                     else:
                         new_profiles.append(entry)
@@ -80,7 +92,7 @@ def check_profiles(root, run):
             if isinstance(profile_bytes, str):
                 raw = base64.b64decode(profile_bytes)
                 if b'"desiredSchemaVersion": 15' in raw:
-                    raw = raw.replace(b'"desiredSchemaVersion": 15', b'"desiredSchemaVersion": 16', 1)
+                    raw = raw.replace(b'"desiredSchemaVersion": 15', b'"desiredSchemaVersion": 17', 1)
                     changed_result = dict(changed_result or result, profileBytes=base64.b64encode(raw).decode("ascii"))
             if changed_result is not None:
                 updated["result"] = changed_result
@@ -91,12 +103,16 @@ def check_profiles(root, run):
         for relative_path, doc in documents.items():
             if relative_path == "desired-state.json":
                 version = doc.get("schemaVersion")
-                if version in (14, 15):
-                    doc = {**doc, "schemaVersion": version + 1}
+                if version == 14:
+                    doc = {**doc, "schemaVersion": 16, "damageMultiplierLocked": doc["damageMultiplier"] != 1}
+                elif version == 15:
+                    doc = {**doc, "schemaVersion": 17}
             elif relative_path == nested_profile_doc and doc.get("desiredSchemaVersion") == 15:
-                doc = {**doc, "desiredSchemaVersion": 16}
+                doc = {**doc, "desiredSchemaVersion": 17}
             elif relative_path in saved_profile_docs and doc.get("desiredSchemaVersion") == 14:
-                doc = {**doc, "desiredSchemaVersion": 15}
+                desired = doc["desired"]
+                doc = {**doc, "desiredSchemaVersion": 16,
+                       "desired": dict(desired, damageMultiplierLocked=desired["damageMultiplier"] != 1)}
             updated[relative_path] = doc
         return updated
 
@@ -141,7 +157,7 @@ def check_profiles(root, run):
     seed("Opaque", **current, shortcuts={"_layoutVersion": 42, "other": {"n": 2**70}})
     seed("MalformedLayout", **current, shortcuts={"_layoutVersion": True, "invincibility": chord})
     wide = 10**32 - 1
-    for name, outer, inner in (("Future", 8, 14), ("Nested", 7, 16), ("Wide", 7, wide), ("Both", wide, wide),
+    for name, outer, inner in (("Future", 8, 14), ("Nested", 7, 17), ("Wide", 7, wide), ("Both", wide, wide),
                                ("Outer", 8, False), ("Obsolete", 2, wide)):
         seed(name, **dict(current, schemaVersion=outer, desiredSchemaVersion=inner), opaque={"n": 2**70})
 
@@ -256,10 +272,10 @@ def check_desired(directory, request, compare, desired, wide):
                "requests": [{"id": "a", "method": "set_feature", "requestId": "pending",
                              "outcome": "unknown", "receipt": None}]}
     (directory / "runtime-recovery.json").write_text(json.dumps(pending))
-    for version in (2, 14, 16, wide, True):
+    for version in (2, 14, 17, wide, True):
         (directory / "desired-state.json").write_text(json.dumps(dict(desired, schemaVersion=version)))
         rows = compare(request("reload_preferences"), request("load_profile", "V4"), setting("gameSpeed", 3),
                        gathering("flora", None), chaos(None), rarity(), request("reset_desired"), request("reload_preferences"))
         assert rows[-1]["result"]["status"] == "restart_required"
-        assert all(row["ok"] == (version not in (16, wide)) for row in rows[1:-1])
+        assert all(row["ok"] == (version not in (17, wide)) for row in rows[1:-1])
     assert json.loads((directory / "runtime-recovery.json").read_text()) == pending

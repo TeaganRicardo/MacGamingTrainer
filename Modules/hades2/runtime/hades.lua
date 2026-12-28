@@ -54,6 +54,7 @@ if __MacGamingTrainerV1 == nil then
     moneyMultiplier = 2,
     resourceMultiplier = 2,
     -- END GENERATED DURABLE FEATURE STATE
+    damageMultiplierLocked = false,
     -- true means force one currently eligible special boon into the native pool.
     boonRarityTarget = "Heroic", boonForceLegendary = false, boonForceDuo = false,
     nextOccurrenceTarget = nil, nextOccurrenceToken = nil, lastConsumedNextOccurrenceToken = nil,
@@ -2417,13 +2418,13 @@ if __MacGamingTrainerV1 == nil then
   end
   local function disable()
     clearDesired()
-    M.damageMultiplier = 1
+    M.damageMultiplier, M.damageMultiplierLocked = 1, false
     deactivateRuntime()
     releaseGuard()
   end
   local function anyDesired()
     for _, value in pairs(M.desiredFeatures) do if value then return true end end
-    return M.damageMultiplier ~= 1 or M.biomeTimerFrozen or next(M.resourceLocks) ~= nil or next(M.vitalLocks) ~= nil or next(M.elementLocks) ~= nil or M.rerollsLock ~= nil
+    return M.damageMultiplierLocked or M.biomeTimerFrozen or next(M.resourceLocks) ~= nil or next(M.vitalLocks) ~= nil or next(M.elementLocks) ~= nil or M.rerollsLock ~= nil
       or next(M.statTargets) ~= nil or M.nextOccurrenceTarget ~= nil
       or next(M.gatheringProbabilities) ~= nil or M.chaosGateProbability ~= nil
   end
@@ -10051,7 +10052,7 @@ if __MacGamingTrainerV1 == nil then
       currentRunTraitIdentityPersistent = false,
       currentRunTraitsReason = traitListReason == nil and jsonNull or traitListReason,
       worldActions = worldActions ~= nil and worldActions.observe(includeCatalogs ~= false) or jsonNull,
-      damageMultiplier = M.damageMultiplier,
+      damageMultiplier = M.damageMultiplier, damageMultiplierLocked = M.damageMultiplierLocked,
       moneyMultiplier = M.moneyMultiplier, moneyMultiplierEnabled = M.desiredFeatures.moneyMultiplierEnabled,
       resourceMultiplier = M.resourceMultiplier, resourceMultiplierEnabled = M.desiredFeatures.resourceMultiplierEnabled,
       health = observedNumber(heroOwner and heroOwner.Health), maxHealth = observedNumber(heroOwner and heroOwner.MaxHealth),
@@ -13707,7 +13708,7 @@ if __MacGamingTrainerV1 == nil then
     installHook("CalculateDamageMultipliers", function(original, attacker, victim, weaponData, triggerArgs)
       local result = original(attacker, victim, weaponData, triggerArgs)
       local hero = M.runtimeOwners.hero()
-      if M.damageMultiplier ~= 1 and hero ~= nil and attacker == hero then return result * M.damageMultiplier end
+      if M.damageMultiplierLocked and hero ~= nil and attacker == hero then return result * M.damageMultiplier end
       return result
     end)
   end
@@ -13975,10 +13976,10 @@ if __MacGamingTrainerV1 == nil then
       active = function() return M.infiniteMana and owns("ManaDelta") and owns("EmptyWeaponCharge") end,
     },
     damageMultiplier = {
-      desired = function() return M.damageMultiplier ~= 1 end,
+      desired = function() return M.damageMultiplierLocked end,
       install = installDamage, release = releaseDamage, available = function() return true end,
       support = function() return type(CalculateDamageMultipliers) == "function" end,
-      active = function() return M.damageMultiplier ~= 1 and owns("CalculateDamageMultipliers") end,
+      active = function() return M.damageMultiplierLocked and owns("CalculateDamageMultipliers") end,
     },
     instantCastCooldown = {
       install = M.castControl.install, release = M.castControl.release, available = M.runtimeOwners.heroAvailable,
@@ -16005,14 +16006,16 @@ if __MacGamingTrainerV1 == nil then
       -- BEGIN GENERATED DURABLE MULTIPLIER DISPATCH
       if feature == "damageMultiplier" then
         if not finite(value) or value < 1 or value > 100 then error("Multiplier must be 1..100") end
-        local previous = M.damageMultiplier
-        M.damageMultiplier = value
+        local locked = params.locked
+        if locked == nil then locked = value ~= 1 end
+        if type(locked) ~= "boolean" then error("Feature value must be boolean") end
+        local previous, wasLocked = M.damageMultiplier, M.damageMultiplierLocked
+        M.damageMultiplier, M.damageMultiplierLocked = value, locked
         M.featureErrors.damageMultiplier = nil
-        if value == 1 then releaseDamage() end
         local ok, message = pcall(function() reconcileDesired(true, "damageMultiplier") end)
         if not ok then
           if M.terminalActionUnknown then error(message) end
-          M.damageMultiplier = previous
+          M.damageMultiplier, M.damageMultiplierLocked = previous, wasLocked
           M.featureErrors.damageMultiplier = nil
           reconcileDesired(false, "damageMultiplier")
           error("Feature unavailable: " .. tostring(message))
