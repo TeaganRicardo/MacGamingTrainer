@@ -40,7 +40,7 @@ For numeric edits, follow [Numbers](docs/development/game-module-standard.md#55-
 
 The required PR checks are `backend-contracts` and `build`. Use [CI scope planning](Tools/ci_scope.sh) and the [Linux](.github/workflows/linux-contracts.yml) and [macOS](.github/workflows/build2-macos.yml) workflows as the source of truth for scopes, builds and runner setup.
 
-Branch from current `main`. Keep one change per PR. Merge only when the exact head passes required checks. Squash-merge pinned to the checked head. Report what the real App or game did not verify; don't keep an issue open solely for owner acceptance.
+Branch from current `main`. Never add `Co-authored-by:` trailers for AI agents or tools in commits or PR descriptions. Keep one change per PR. Merge only when the exact head passes required checks. Squash-merge pinned to the checked head. Report what the real App or game did not verify; don't keep an issue open solely for owner acceptance.
 
 ## Before a release
 
