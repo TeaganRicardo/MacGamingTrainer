@@ -1,4 +1,3 @@
-# mgt-test: both
 """Hades II module-owned structural, Swift command, localization, and packaging checks."""
 
 from __future__ import annotations

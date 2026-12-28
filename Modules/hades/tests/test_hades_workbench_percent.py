@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# mgt-test: both
 """Run the Hades I offline preference and workbench XCTest in the module CI lane."""
 
 from pathlib import Path
