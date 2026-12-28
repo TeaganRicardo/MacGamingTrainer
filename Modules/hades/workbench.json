@@ -868,6 +868,7 @@
               {
                 "kind": "choice",
                 "id": "currentTrait",
+                "retainChoice": true,
                 "title": "hades.currentTraits",
                 "param": "instanceId"
               },

@@ -163,6 +163,7 @@ final class HadesPreferenceTests: XCTestCase {
 
         receipt["connected"] = true
         receipt["heroReady"] = true
+        receipt["pid"] = 42
         receipt["target"] = ["heroId": "hero-A"]
         let a: [String: Any] = ["instanceId": "one", "name": "AmmoReclaimTrait", "rarity": "Common",
             "level": 2, "canEdit": true, "canRemove": true, "remainingUses": 4, "canSetUses": true, "limitation": ""]
@@ -185,9 +186,20 @@ final class HadesPreferenceTests: XCTestCase {
         let current = try XCTUnwrap(live["currentUses"]?["variants"] as? [String: [String: Any]])
         XCTAssertEqual(current["one"]?["value"] as? Int, 4)
         XCTAssertEqual(current["two"]?["omitted"] as? Bool, true)
-        packTraits.add(to: &report, receipt: receipt, selectedTraitID: "two")
+        XCTAssertEqual(live["currentTrait"]?["selectionOwner"] as? NSDictionary, ["pid": 42, "heroId": "hero-A"] as NSDictionary)
+        // A confirmed replacement is a single receipt, not a persisted
+        // Worker preference. The normal projection still defaults to first.
+        var replacement = a
+        replacement["instanceId"] = "new"
+        receipt["traits"] = [b, replacement]
+        packTraits.add(to: &report, receipt: receipt, replacement: .init(previous: "one", successor: "new"))
         let preferred = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual(preferred["currentTrait"]?["selected"] as? String, "two")
+        XCTAssertEqual(preferred["currentTrait"]?["selectionReplacement"] as? [String: String], ["previous": "one", "successor": "new"])
+        packTraits.add(to: &report, receipt: receipt)
+        let ordinary = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        XCTAssertEqual(ordinary["currentTrait"]?["selected"] as? String, "two")
+        XCTAssertNil(ordinary["currentTrait"]?["selectionReplacement"])
         receipt["traits"] = [a, a]
         packTraits.add(to: &report, receipt: receipt)
         let malformed = try XCTUnwrap(report["controls"] as? [String: [String: Any]])

@@ -20,9 +20,7 @@ enum Hades2Direct {
 
     /// Layout of `MGTDirectBootstrapArgs` in `Modules/hades2/native/CommandMailbox.c`.
     private enum ArgsLayout {
-        static let version: UInt32 = 1
-        static let done: UInt64 = 4, status: UInt64 = 8
-        static let imageBase = 16, deadlineNS = 24, mailboxUUID = 32, queryUUID = 48
+        static let queryUUID = Arm64BootstrapHeader.byteCount
         static let queryPath = 64, queryPathCapacity = 1024
         static let socketPath = 1088, output: UInt64 = 1344, outputCapacity = 4096
         static let size = 5440
@@ -46,14 +44,11 @@ enum Hades2Direct {
             },
             helper: helper,
             entrySymbol: "MGTCommandMailboxDirectEntry",
-            completion: .init(doneOffset: ArgsLayout.done, statusOffset: ArgsLayout.status,
+            completion: .init(doneOffset: Arm64BootstrapHeader.doneOffset, statusOffset: Arm64BootstrapHeader.statusOffset,
                               outputOffset: ArgsLayout.output, outputCapacity: ArgsLayout.outputCapacity),
             makeArguments: { context in
-                var data = Data(count: ArgsLayout.size)
-                data.mgtPut(ArgsLayout.version, at: 0)
-                data.mgtPut(context.imageBase, at: ArgsLayout.imageBase)
-                data.mgtPut(context.deadlineNanoseconds, at: ArgsLayout.deadlineNS)
-                data.mgtPut(context.helperUUID.uuid, at: ArgsLayout.mailboxUUID)
+                var data = Arm64BootstrapHeader.arguments(size: ArgsLayout.size, imageBase: context.imageBase,
+                    deadlineNanoseconds: context.deadlineNanoseconds, helperUUID: context.helperUUID)
                 data.mgtPut(queryUUID.uuid, at: ArgsLayout.queryUUID)
                 data.mgtPut(query.path, at: ArgsLayout.queryPath)
                 data.mgtPut(context.socketPath, at: ArgsLayout.socketPath)

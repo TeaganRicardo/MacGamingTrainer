@@ -609,6 +609,17 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     private func apply(_ doc: Document, _ params: SaveObject, _ language: String) throws -> SaveObject {
         guard let requested = saveBool(params["allowRunning"] ?? true) else { throw SaveFailure.editor("Invalid allowRunning.") }
         let allowRunning = doc.codec.permitsRunningEdits && requested
+        // Current Hosts name the target they actually confirmed. A retarget
+        // whose reply was lost must not redirect this workspace's next write.
+        if let rawTarget = params["expectedTarget"] {
+            let expected = try SaveKey(selection: rawTarget)
+            guard let selected = doc.destination?.key,
+                  selected.rootID.utf8.elementsEqual(expected.rootID.utf8),
+                  selected.relativePath.utf8.elementsEqual(expected.relativePath.utf8) else {
+                doc.destination = nil
+                throw SaveFailure.changed("The confirmed save target changed.")
+            }
+        }
         let planner = doc.codec.batchPlanner
         guard let pending = (params["draftEntryIds"] ?? [String]()) as? [String], planner != nil || pending.isEmpty else {
             throw SaveFailure.value("Confirm pending drafts first.")

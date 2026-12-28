@@ -415,9 +415,11 @@ extension TrainerPackModel {
         guard let previous = state else { return [:] }
         var retained: [String: String] = [:]
         for input in workbench.rows.flatMap(\.inputs) where input.retainsOwnerChoice {
-            if let choice = retainedChoiceValues[input.preferenceKey],
-               next.retainsSelection(choice, inputID: input.id, from: previous) {
+            guard let choice = retainedChoiceValues[input.preferenceKey] else { continue }
+            if next.retainsSelection(choice, inputID: input.id, from: previous) {
                 retained[input.preferenceKey] = choice
+            } else if let replacement = next.replacementSelection(of: choice, inputID: input.id, from: previous) {
+                retained[input.preferenceKey] = replacement
             }
         }
         return retained
@@ -643,6 +645,12 @@ extension WorkbenchState {
                       workbench.rows.contains(where: { $0.inputs.contains { $0.id == id && $0.retainsOwnerChoice } }),
                       choices(id).allSatisfy({ $0.group == nil }) else {
                     throw fail("invalid retained selection owner for \(id)")
+                }
+            }
+            if let replacement = control.selectionReplacement {
+                guard !replacement.previous.isEmpty, !choices(id).contains(where: { $0.id.utf8.elementsEqual(replacement.previous.utf8) }),
+                      canRetainSelection(replacement.successor, inputID: id) else {
+                    throw fail("invalid replacement selection for \(id)")
                 }
             }
             if control.allowedSubjects != nil || control.subjectActions != nil {

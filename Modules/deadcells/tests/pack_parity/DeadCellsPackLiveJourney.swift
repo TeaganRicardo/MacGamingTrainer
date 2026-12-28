@@ -251,6 +251,63 @@ enum DeadCellsPackLiveJourney {
             !session.currentStatus.busy && model.connected && model.state?.waiting != true
                 && model.state?.controls["infiniteHealth"]?.active == true && operations(142) == 2
         }
+        // Edit the second occupied slot through the real Core/Worker path. Same-token
+        // receipts preserve the picked item but consume only the actual edit drafts.
+        let equipment = model.workbench.editors.first { $0.id == "equipmentEditor" }!
+        let gearLevel = equipment.rows.first { $0.id == "gearLevel" }!
+        let quality = equipment.rows.first { $0.id == "quality" }!
+        let slot = equipment.inputs.first { $0.id == "equippedSlot" }!
+        let level = equipment.inputs.first { $0.id == "gearLevelInput" }!
+        let grade = equipment.inputs.first { $0.id == "gearQualityInput" }!
+        func selectSkill() {
+            model.choose("skill1", for: slot, in: gearLevel, generation: model.inputGeneration(slot, in: gearLevel))
+        }
+        func selectedSkill() -> Bool { model.value(of: slot, in: gearLevel) == .string("skill1") }
+        selectSkill()
+        wait("picker selected the second equipped item") { selectedSkill() && shows("trainer.input.gearLevelInput", "3") }
+        model.type("9", for: level, in: gearLevel, generation: model.inputGeneration(level, in: gearLevel))
+        model.perform(gearLevel, intent: model.actionIntent(gearLevel), generation: model.controlGeneration(gearLevel.id), keepingInputs: true)
+        wait("same-token level edit acknowledged with its item still selected") {
+            !session.currentStatus.busy && operations(123) == 1 && selectedSkill()
+                && model.resolvedInput(level, in: gearLevel)?.value?.number == 9 && shows("trainer.input.gearLevelInput", "9")
+        }
+        precondition(model.drafts[level.id] == nil)
+        model.choose("2", for: grade, in: quality, generation: model.inputGeneration(grade, in: quality))
+        model.perform(quality, intent: model.actionIntent(quality), generation: model.controlGeneration(quality.id), keepingInputs: true)
+        wait("same-token quality edit acknowledged with its item still selected") {
+            !session.currentStatus.busy && operations(139) == 1 && selectedSkill()
+                && model.resolvedInput(grade, in: quality)?.value == .string("2")
+                && model.value(of: grade, in: quality) == .string("2")
+        }
+        precondition(model.drafts[grade.id] == nil)
+        try install(["running": true, "pid": 2345, "run": 13,
+                     "equipmentReadings": ["skill1": ["level": 7, "affixes": ["Fire", "QualityUp"]]]])
+        model.refreshFromHost()
+        wait("fresh same-token equipment readings replace the submitted drafts") {
+            !session.currentStatus.busy && selectedSkill() && shows("trainer.input.gearLevelInput", "7")
+                && model.value(of: grade, in: quality) == .string("1")
+        }
+        let oldGear = model.controlGeneration(gearLevel.id)
+        let oldSlot = model.inputGeneration(slot, in: gearLevel)
+        let oldLevel = model.inputGeneration(level, in: gearLevel)
+        model.type("10", for: level, in: gearLevel, generation: oldLevel)
+        let oldGearIntent = model.actionIntent(gearLevel)
+        try install(["running": true, "pid": 2345, "run": 13,
+                     "equipmentReadings": ["skill1": ["token": 15, "level": 8]]])
+        model.refreshFromHost()
+        wait("a replacement item retires its old selection and edit") {
+            !session.currentStatus.busy && model.controlGeneration(gearLevel.id) != oldGear
+                && model.value(of: slot, in: gearLevel) == .string("weapon1")
+                && shows("trainer.input.gearLevelInput", "2")
+        }
+        model.choose("skill1", for: slot, in: gearLevel, generation: oldSlot)
+        model.type("10", for: level, in: gearLevel, generation: oldLevel)
+        model.perform(gearLevel, intent: oldGearIntent, generation: oldGear, keepingInputs: true)
+        precondition(!selectedSkill() && model.drafts[level.id] == nil && operations(123) == 1)
+        selectSkill()
+        wait("the replacement requires a fresh pick") { selectedSkill() && shows("trainer.input.gearLevelInput", "8") }
+        try install(["running": true, "pid": 2345, "run": 13])
+
         // A different real worker-reported PID must retire a held report
         // and show only the replacement process's actual readbacks.
         let heldRead = fixture.appendingPathComponent("held-read")

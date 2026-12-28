@@ -306,6 +306,7 @@ struct DeadCellsPackWorkbench {
         let equipmentOwner = equipmentOwner
         let options = equipmentOwner == nil ? [] : slots
         controls["equippedSlot"] = optionControl(options, selected: options.first?["id"])
+        controls["equippedSlot"]?["selectionOwner"] = equipmentOwner
         var levelVariants: [String: Fields] = [:], qualityVariants: [String: Fields] = [:], modifierVariants: [String: Fields] = [:]
         let operations = ["gearLevel", "quality", "makeLegendary", "setModifier", "reforge"]
         var allowed = Dictionary(uniqueKeysWithValues: operations.map { ($0, [String]()) })

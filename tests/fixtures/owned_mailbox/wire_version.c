@@ -3,6 +3,7 @@
  * write caller outputs, or turn a refused operation into a lease mutation. */
 #define _POSIX_C_SOURCE 200809L
 #include "MailboxExports.h"
+#include "Arm64BootstrapArgs.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>

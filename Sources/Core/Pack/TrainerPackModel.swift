@@ -1877,6 +1877,12 @@ final class TrainerPackModel: TrainerHostModel {
              interaction: repeatableAction(row) ? .repeatableAction : .barrier,
              reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
+        // Editor mutations consume the values they edit, not the selected subject.
+        // Acquisition inputs have no changed fields and intentionally stay as typed.
+        for id in row.changedInputs ?? [] {
+            dropDrafts(of: id)
+            inputRevisions[id, default: 0] &+= 1
+        }
     }
 
     /// The choice may change what other controls describe, so they wait for the answer.

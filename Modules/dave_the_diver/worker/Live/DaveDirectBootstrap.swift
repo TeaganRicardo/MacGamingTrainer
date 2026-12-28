@@ -19,13 +19,7 @@ enum DaveDirectBootstrap {
 
     /// Layout of `MGTDirectBootstrapArgs` in `Modules/dave_the_diver/native/CommandMailbox.c`.
     private enum ArgsLayout {
-        static let version: UInt32 = 1
-        static let done: UInt64 = 4
-        static let status: UInt64 = 8
-        static let imageBase = 16
-        static let deadlineNS = 24
-        static let mailboxUUID = 32
-        static let socketPath = 48
+        static let socketPath = Arm64BootstrapHeader.byteCount
         static let output: UInt64 = 304
         static let outputCapacity = 4096
         static let size = 4400
@@ -41,18 +35,15 @@ enum DaveDirectBootstrap {
             helper: helper,
             entrySymbol: "MGTCommandMailboxDirectEntry",
             completion: .init(
-                doneOffset: ArgsLayout.done,
-                statusOffset: ArgsLayout.status,
+                doneOffset: Arm64BootstrapHeader.doneOffset,
+                statusOffset: Arm64BootstrapHeader.statusOffset,
                 outputOffset: ArgsLayout.output,
                 outputCapacity: ArgsLayout.outputCapacity
             ),
             notReadyStatus: -4,
             makeArguments: { context in
-                var data = Data(count: ArgsLayout.size)
-                data.mgtPut(ArgsLayout.version, at: 0)
-                data.mgtPut(context.imageBase, at: ArgsLayout.imageBase)
-                data.mgtPut(context.deadlineNanoseconds, at: ArgsLayout.deadlineNS)
-                data.mgtPut(context.helperUUID.uuid, at: ArgsLayout.mailboxUUID)
+                var data = Arm64BootstrapHeader.arguments(size: ArgsLayout.size, imageBase: context.imageBase,
+                    deadlineNanoseconds: context.deadlineNanoseconds, helperUUID: context.helperUUID)
                 data.mgtPut(context.socketPath, at: ArgsLayout.socketPath)
                 return data
             }

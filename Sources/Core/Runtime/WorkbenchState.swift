@@ -280,6 +280,16 @@ struct WorkbenchState: Codable, Equatable {
         /// The read-only lifetime of an opted-in top-level UI selection.
         /// Never sent with an action or used as its mutation authority.
         var selectionOwner: BackendFields?
+        /// The one confirmed native operation replaced an exact physical
+        /// entity. Separate from the default choice; never mutation authority.
+        struct SelectionReplacement: Codable, Equatable {
+            let previous: String
+            let successor: String
+            static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.previous.utf8.elementsEqual(rhs.previous.utf8) && lhs.successor.utf8.elementsEqual(rhs.successor.utf8)
+            }
+        }
+        var selectionReplacement: SelectionReplacement?
         var choices: [Choice]?
         /// The name of an entry in `lists` that holds the choices instead.
         var list: String?
@@ -316,13 +326,14 @@ struct WorkbenchState: Codable, Equatable {
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
              button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil,
-             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil, preEntry: PreEntry? = nil, selectionOwner: BackendFields? = nil) {
+             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil, preEntry: PreEntry? = nil, selectionOwner: BackendFields? = nil, selectionReplacement: SelectionReplacement? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
             self.issue = issue
             self.binding = binding
             self.selectionOwner = selectionOwner
+            self.selectionReplacement = selectionReplacement
             self.choices = choices
             self.list = list
             self.selected = selected
@@ -374,6 +385,7 @@ struct WorkbenchState: Codable, Equatable {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
                 && (lhs.selectionOwner == nil) == (rhs.selectionOwner == nil) && sameBinding(lhs.selectionOwner, rhs.selectionOwner)
+                && lhs.selectionReplacement == rhs.selectionReplacement
                 && lhs.choices == rhs.choices && lhs.list == rhs.list && sameValue(lhs.selected, rhs.selected)
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
@@ -461,6 +473,19 @@ struct WorkbenchState: Codable, Equatable {
     func retainsSelection(_ choice: String, inputID: String, from previous: Self) -> Bool {
         previous.canRetainSelection(choice, inputID: inputID) && canRetainSelection(choice, inputID: inputID)
             && Control.sameBinding(previous.controls[inputID]?.selectionOwner, controls[inputID]?.selectionOwner)
+    }
+
+    /// Only a receipt proving an exact native successor may move an already
+    /// picked value. A normal new default, an old receipt or another owner
+    /// cannot adopt a replacement.
+    func replacementSelection(of choice: String, inputID: String, from previous: Self) -> String? {
+        guard previous.canRetainSelection(choice, inputID: inputID),
+              let input = controls[inputID], let replacement = input.selectionReplacement,
+              replacement.previous.utf8.elementsEqual(choice.utf8),
+              Control.sameBinding(previous.controls[inputID]?.selectionOwner, input.selectionOwner),
+              !choices(inputID).contains(where: { $0.id.utf8.elementsEqual(choice.utf8) }),
+              canRetainSelection(replacement.successor, inputID: inputID) else { return nil }
+        return replacement.successor
     }
 
     /// Rebuild a read-only choice input solely from independently marked

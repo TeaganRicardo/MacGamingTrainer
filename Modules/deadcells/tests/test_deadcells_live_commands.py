@@ -1127,6 +1127,7 @@ def check_pack_workbench(binary, work):
         assert not offline["calls"] and not state["connected"]
         assert "value" not in state["controls"]["health"]
         assert "value" not in state["controls"]["gold"]
+        assert "selectionOwner" not in state["controls"]["equippedSlot"]
         assert state["controls"]["spawnLevel"]["selected"] == 1 and state["controls"]["spawnLevel"]["issue"]
         assert state["controls"]["spawnQuality"]["selected"] == "0" and state["controls"]["spawnQuality"]["issue"]
         assert state["controls"]["infiniteHealth"]["value"] is False
@@ -1165,6 +1166,7 @@ def check_pack_workbench(binary, work):
         assert "value" not in state["controls"]["ammoSecondary"]
         assert state["controls"]["equippedSlot"]["selected"] == "weapon1"
         assert "binding" not in state["controls"]["equippedSlot"] and "value" not in state["controls"]["equippedSlot"]
+        assert state["controls"]["equippedSlot"]["selectionOwner"] == state["controls"]["gearLevel"]["binding"]
         assert state["controls"]["spawnChoice"]["choices"]
         assert "issue" not in state["controls"]["spawnLevel"] and "issue" not in state["controls"]["spawnQuality"]
         # Two identical equipped copies have separate native slots and labels;
@@ -1177,6 +1179,7 @@ def check_pack_workbench(binary, work):
         assert options["weapon1"]["detail"][-1]["arguments"] == ["1"] and options["weapon2"]["detail"][-1]["arguments"] == ["2"]
         assert not h.fail("pack_action", "stale_run", control="gearLevel", slot="weapon2", level=4, **old_slot_owner)["calls"]
         assert twins["controls"]["gearLevel"]["binding"]["slots"]["weapon2"] == 8
+        assert twins["controls"]["equippedSlot"]["selectionOwner"]["slots"]["weapon2"] == 8
         overlay.loadout[1]["itemId"] = "FrostBow"
         overlay.fields.update(infiniteAmmo=True, gameTimeS=734.283333333358)
         bow = report(h.ok("pack_status"))["controls"]
@@ -1224,10 +1227,14 @@ def check_pack_workbench(binary, work):
         overlay.loadout[2]["token"] = 15
         state = report(h.ok("pack_status"))
         assert not h.fail("pack_action", "stale_run", control="gearLevel", slot="skill1", level=4, **previous_item)["calls"]
+        selected_owner = state["controls"]["equippedSlot"]["selectionOwner"]
+        assert selected_owner != previous_item
         level = action(state, "gearLevel", slot="skill1", level=4)
         packet(level, 123, 2, target=15, payload=struct.pack("<i", 4).hex())
         state = report(level)
         assert state["controls"]["gearLevelInput"]["variants"]["skill1"]["value"] == 4
+        assert state["controls"]["equippedSlot"]["selectionOwner"] == selected_owner
+        assert state["controls"]["equippedSlot"]["selectionOwner"]["slots"]["skill1"] == 15
         assert state["controls"]["gearLevelInput"]["variants"]["weapon1"]["value"] == 2
         assert state["controls"]["quality"]["subjectActions"]["amulet"]["issue"]["key"] == "deadcells.feature.equipment.amuletQualityUnavailable"
         assert "amulet" not in state["controls"]["quality"]["allowedSubjects"]
@@ -1237,6 +1244,7 @@ def check_pack_workbench(binary, work):
         packet(quality, 139, 0, target=2, payload=struct.pack("<i", 2).hex())
         state = report(quality)
         assert state["controls"]["gearQualityInput"]["variants"]["weapon1"]["value"] == "2"
+        assert state["controls"]["equippedSlot"]["selectionOwner"] == selected_owner
         modifier = action(state, "setModifier", slot="weapon1", id="add:Freeze")
         packet(modifier, 104, 0, target=2, payload=b"Freeze".hex())
         state = report(modifier)

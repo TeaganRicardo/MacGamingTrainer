@@ -19,12 +19,6 @@ final class HadesWorker: WorkerAdapter {
     private var last = HadesPresence.Observation()
     private var metricAuthority = MetricPreEntryAuthority<String, String>()
     private var committedShortcuts: Any?
-    private struct TraitSelection {
-        let hero: String
-        let name: String
-        let instance: String
-    }
-    private var traitSelection: TraitSelection?
     private var supersededReceipt: Data?
     private var loadedPreferences: HadesPreferences.Fields?
     private var preferences: HadesPreferences.Fields { loadedPreferences ?? HadesPreferences.defaults }
@@ -71,18 +65,24 @@ final class HadesWorker: WorkerAdapter {
             params = ["target": preferences["boonRarityTarget"]!, "forceLegendary": preferences["boonForceLegendary"]!,
                       "forceDuo": preferences["boonForceDuo"]!].merging(params) { $1 }
         }
-        let selection = declaredWorkbench ? selectedTrait(command: request.command, params: params) : nil
+        let editingTrait = declaredWorkbench && ["update_trait", "set_trait_level", "set_trait_rarity"].contains(request.command)
+        let priorLease = editingTrait ? session : nil
+        let priorTrait = priorLease?.observation
         let hub: [String: Any]? = declaredWorkbench ? session?.observation.flatMap { observation in
             ["house", "courtyard"].contains(observation.scene) ? observation.sceneReply().payload : nil
         } : nil
         let received = try dispatch(request.command, params: params, requestID: request.id)
-        if let selection { traitSelection = selection }
+        let replacement: HadesPackTraitCatalog.Replacement?
+        if let priorLease, session === priorLease, let priorTrait, let current = priorLease.observation,
+           let selected = params["instanceId"] as? String {
+            replacement = HadesTraitEdit.confirmedReplacement(of: selected, previous: priorTrait, current: current)
+        } else { replacement = nil }
         let warning = hub.flatMap { before in
             HadesPackReadings.successWarning(request.command, params: params, before: before, receipt: received.payload) { id in
                 ["keepsake", "companion"].contains(catalog.traitEntry(id)?["kind"] as? String ?? "")
             }
         }
-        let reply = projected(received, command: request.command, params: params, warning: warning)
+        let reply = projected(received, command: request.command, params: params, warning: warning, replacement: replacement)
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
@@ -94,39 +94,13 @@ final class HadesWorker: WorkerAdapter {
         }
     }
 
-    private func selectedTrait(command: String, params: [String: Any]) -> TraitSelection? {
-        guard ["update_trait", "set_trait_level", "set_trait_rarity", "remove_trait",
-               "set_trait_uses", "expire_trait", "refresh_trait"].contains(command),
-              let id = params["instanceId"] as? String, let observation = session?.observation,
-              let traits = observation.fields["traits"] as? [[String: Any]],
-              let selected = traits.first(where: { ($0["instanceId"] as? String)?.utf8.elementsEqual(id.utf8) == true }),
-              let name = selected["name"] as? String else { return nil }
-        return TraitSelection(hero: observation.heroID, name: name, instance: id)
-    }
-
-    /// Current-effect updates can rebuild a physical instance. The newly
-    /// observed row is selected only for display, never used to retarget a write.
-    private func preferredTrait(in receipt: [String: Any]) -> String? {
-        guard let hint = traitSelection else { return nil }
-        guard receipt["connected"] as? Bool == true, receipt["heroReady"] as? Bool == true,
-              (receipt["target"] as? [String: String])?["heroId"] == hint.hero,
-              let traits = receipt["traits"] as? [[String: Any]],
-              let selected = traits.first(where: { $0["instanceId"] as? String == hint.instance })
-                ?? traits.first(where: { $0["name"] as? String == hint.name }),
-              let id = selected["instanceId"] as? String else {
-            traitSelection = nil
-            return nil
-        }
-        traitSelection = TraitSelection(hero: hint.hero, name: hint.name, instance: id)
-        return id
-    }
-
     /// Both a successful response and a definite failure can contain an
     /// authoritative readback. Never attach shortcut-success feedback to failure.
-    private func projected(_ received: WorkerReply, command: String? = nil, params: [String: Any] = [:], warning: String? = nil) -> WorkerReply {
+    private func projected(_ received: WorkerReply, command: String? = nil, params: [String: Any] = [:], warning: String? = nil,
+                           replacement: HadesPackTraitCatalog.Replacement? = nil) -> WorkerReply {
         guard let packChoices, let packTraits, var report = HadesPackReadings.report(received.payload, rewards: packChoices.rewards,
             gainChoices: catalog.gainResourceChoices, chamberObjects: packChoices.chamberObjects) else { return received }
-        packTraits.add(to: &report, receipt: received.payload, selectedTraitID: preferredTrait(in: received.payload))
+        packTraits.add(to: &report, receipt: received.payload, replacement: replacement)
         if let grant = metricGrant(received.payload, command: command) {
             HadesPackReadings.addMetricGrant(grant, to: &report)
         }

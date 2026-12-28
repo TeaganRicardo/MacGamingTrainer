@@ -18,6 +18,7 @@ if __name__ == "__main__":
             "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
             runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
             backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", backend / "WorkerSteamLaunch.swift",
+            backend / "Direct/Arm64BootstrapHeader.swift",
             *sorted((backend / "State").glob("*.swift")),
             ROOT / "tests/fixtures/swift/WorkerGameTarget.swift", "-o", binary,
         ], check=True, timeout=120)

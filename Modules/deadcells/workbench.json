@@ -182,7 +182,7 @@
           "title": "deadcells.feature.equipment.equippedSlot",
           "icon": "armor",
           "inputs": [
-            {"kind": "choice", "id": "equippedSlot", "title": "deadcells.feature.equipment.equippedSlot", "param": "slot"},
+            {"kind": "choice", "id": "equippedSlot", "title": "deadcells.feature.equipment.equippedSlot", "param": "slot", "retainChoice": true},
             {"id": "gearLevelInput", "kind": "number", "title": "deadcells.feature.gearLevel", "param": "level", "count": {"minimum": 1, "maximum": 50}, "dependsOn": "equippedSlot"},
             {"id": "gearQualityInput", "kind": "choice", "title": "deadcells.feature.quality", "param": "quality", "dependsOn": "equippedSlot"},
             {"id": "modifierChoice", "kind": "choice", "sorted": true, "title": "deadcells.feature.setModifier", "param": "id", "dependsOn": "equippedSlot"}

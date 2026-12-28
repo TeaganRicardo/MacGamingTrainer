@@ -29,7 +29,8 @@ Core draws one Save Editor for all games. Its commands, `save_editor_open` and t
 - `stage`, `unstage`, `cancel` and `review` return the review: each edit with its name, the text before and after, its value and any linked changes. `apply` returns the verified receipt. Its `runtimeReloaded: false` means that a running game has not loaded the file.
 - Omit an optional source to request its default; do not send null. Retargeting names only the new target, not a new source or snapshot.
 - Every workspace reply names its baseline. A change must name the current one, so an edit based on an old view is refused. `query`, `detail` and `review` need none.
-- If changing the target fails, the previous target stays selected. Otherwise the next edit could go to a file the player never saw.
+- An open receipt must identify the requested source and snapshot. A retargeted workspace is writable only after its exact target is confirmed. A definite refusal retains the previous target; an unconfirmed or malformed retarget reply clears it until a fresh selection succeeds.
+- Core names the confirmed target as `expectedTarget` on Apply. A Worker checks that identity against the workspace’s selected target before any backup or installation. The field may be omitted by older Core versions and direct editor clients.
 - The Worker decides which edits are legal and writes all display text, including the reason for a refusal. Core shows it unchanged.
 - Use the type `typedText` for values that JSON would damage, such as signed zero, non-finite or very large numbers and binary strings. Core lets the player edit the text and returns it unread. `query` leaves this text out, because it can be large.
 

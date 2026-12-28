@@ -280,7 +280,7 @@ An input reports under its own ID, and its `issue` blocks the action too. Only t
 
 A [choice editor](#choice-editors) reports each input and each action under its own ID.
 
-- An opted-in top-level choice may report a nonempty `selectionOwner` object containing its exact observed owner identity. This is local selection evidence, never sent as the action's `binding`. Owner loss/change, disappearance of the picked option, and frozen or latched choices end retention; numeric drafts and installed plans are not retained.
+- An opted-in top-level choice may report a nonempty `selectionOwner` object containing its exact observed owner identity. This is local selection evidence, never sent as the action's `binding`. Owner loss/change, disappearance of the picked option, and frozen or latched choices end retention; numeric drafts and installed plans are not retained. A confirmed native rebuild can report `selectionReplacement: {previous, successor}` for the retired exact ID and its uniquely verified successor. Only the previously picked ID under the same observed owner may follow that one operation's receipt; this is separate from the default `selected` choice.
 - A dependent input reports `variants`, keyed by the option of its owner: `{value, selected, choices or list, minimum, ceiling, inputEnabled, issue}`, or `{"omitted": true}` for an `optional` input that does not apply.
 - `choiceOrder` lists the option IDs of a retained choice from lowest to highest.
 - An action reports `allowedSubjects`, the option IDs it can act on now, and a `binding`. Without its subject in that list the button stays off.

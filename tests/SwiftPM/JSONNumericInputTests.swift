@@ -151,6 +151,28 @@ final class JSONNumericInputTests: XCTestCase {
         XCTAssertFalse(report(frozen: true).retainsSelection("second", inputID: "subject", from: previous))
         XCTAssertFalse(next.retainsSelection("second", inputID: "subject", from: report(nil)))
         XCTAssertFalse(next.retainsSelection("second", inputID: "subject", from: report(options: [.init(id: "first")])))
+        // Only a confirmed operation may replace a retired exact choice.
+        var replacement = report(options: [.init(id: "first"), .init(id: "successor")])
+        replacement.controls["subject"]?.selected = .string("first")
+        replacement.controls["subject"]?.selectionReplacement = .init(previous: "second", successor: "successor")
+        XCTAssertEqual(replacement.replacementSelection(of: "second", inputID: "subject", from: previous), "successor")
+        XCTAssertNil(replacement.replacementSelection(of: "first", inputID: "subject", from: previous))
+        XCTAssertNil(replacement.replacementSelection(of: "second", inputID: "subject", from: report(nil)))
+        var wrongOwner = replacement
+        wrongOwner.controls["subject"]?.selectionOwner?["room"] = .string("R2")
+        XCTAssertNil(wrongOwner.replacementSelection(of: "second", inputID: "subject", from: previous))
+        var oldStillExists = replacement
+        oldStillExists.controls["subject"]?.choices?.append(.init(id: "second"))
+        XCTAssertNil(oldStillExists.replacementSelection(of: "second", inputID: "subject", from: previous))
+        var disabled = replacement
+        disabled.controls["subject"]?.choices = [.init(id: "first"), .init(id: "successor", enabled: false)]
+        XCTAssertNil(disabled.replacementSelection(of: "second", inputID: "subject", from: previous))
+        var ordinary = replacement
+        ordinary.controls["subject"]?.selectionReplacement = nil
+        ordinary.controls["subject"]?.selected = .string("first")
+        XCTAssertNil(ordinary.replacementSelection(of: "second", inputID: "subject", from: previous))
+        XCTAssertTrue(ordinary.retainsSelection("successor", inputID: "subject", from: replacement))
+        XCTAssertNil(replacement.replacementSelection(of: "successor", inputID: "subject", from: ordinary))
         // Foundation may re-spell numeric zero; the Host separately adopts
         // exact raw wire kinds on receipt. A stable text/integer owner round-trips.
         let wireState = report(["generation": .string("G1"), "room": .integer(2)])

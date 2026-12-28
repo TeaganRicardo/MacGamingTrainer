@@ -199,6 +199,44 @@ enum ResidentScene {
                                    previous: trait, catalog: catalog)
             fatalError("Accepted negative remaining uses")
         } catch let error as WorkerFailure { precondition(error.code == "invalid_value") }
+
+        // The actual HadesTraitEdit gate proves the selected physical group
+        // was rebuilt; a same-name sibling is not its successor.
+        let selectedID = "trait:ZeusWeaponTrait:1", siblingID = "trait:ZeusWeaponTrait:2"
+        let successorID = "trait:ZeusWeaponTrait:3,4"
+        let selected: [String: Any] = ["instanceId": selectedID, "name": "ZeusWeaponTrait",
+                    "rarity": "Common", "level": 1, "canEdit": true]
+        var sibling = selected; sibling["instanceId"] = siblingID; sibling["canEdit"] = false
+        var successor = selected
+        successor["instanceId"] = successorID; successor["rarity"] = "Rare"; successor["level"] = 2
+        func observation(_ rows: [[String: Any]], owner: String = observed.heroID, pid: Int32 = observed.pid) throws -> HadesColdConnect.Observation {
+            var status = observed.fields
+            status["heroId"] = owner
+            status["traits"] = rows
+            return try .init(JSONSerialization.data(withJSONObject: [
+                "__mgtReceipt": ["id": "replacement", "method": "status"], "result": status,
+            ]), id: "replacement", read: .status, pid: pid)
+        }
+        let before = try observation([sibling, selected])
+        let edit = try HadesTraitEdit(.updateTrait, params: ["instanceId": selectedID, "rarity": "Rare", "level": 2],
+                                     previous: before, catalog: catalog)
+        let after = try observation([sibling, successor])
+        precondition(edit.confirmed(after))
+        let hint = HadesTraitEdit.confirmedReplacement(of: selectedID, previous: before, current: after)
+        precondition(hint?.previous == selectedID && hint?.successor == successorID)
+        func noReplacement(_ changed: HadesColdConnect.Observation) {
+            precondition(HadesTraitEdit.confirmedReplacement(of: selectedID, previous: before, current: changed) == nil)
+        }
+        try noReplacement(observation([sibling, successor], owner: observed.heroID + ":other"))
+        try noReplacement(observation([sibling, successor], pid: observed.pid + 1))
+        try noReplacement(observation([sibling, selected]))
+        try noReplacement(observation([sibling]))
+        var another = successor; another["instanceId"] = "trait:ZeusWeaponTrait:5,6"
+        let ambiguous = try observation([sibling, successor, another])
+        precondition(!edit.confirmed(ambiguous))
+        noReplacement(ambiguous)
+        var reused = successor; reused["instanceId"] = "trait:ZeusWeaponTrait:1,4"
+        try noReplacement(observation([sibling, reused]))
     }
 }
 

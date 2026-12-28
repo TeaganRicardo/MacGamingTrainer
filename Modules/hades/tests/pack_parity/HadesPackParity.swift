@@ -239,15 +239,39 @@ enum HadesPackParity: MountedPackParityOwner {
             ["instanceId": "temporary", "name": "TemporaryBlockExplodingChariotsTrait", "rarity": "Common", "level": 1,
              "canEdit": false, "canRemove": true, "canExpire": true, "remainingUses": 2, "canSetUses": true]
         ]
-        for (state, effect) in [("effect", "boon"), ("effect-uses", "temporary")] {
+        let effectEditor = model.workbench.editors.first { $0.id == "currentEffects" }!
+        let effectRow = effectEditor.rows.first { $0.id == "setTraitLevel" }!
+        let effectInput = effectEditor.inputs.first { $0.id == "currentTrait" }!
+        func show(_ rows: [[String: Any]], hero: String = "fixture", replacement: HadesPackTraitCatalog.Replacement? = nil) {
             var report = detached
             report["connected"] = true
-            projection.add(to: &report, receipt: ["connected": true, "heroReady": true, "target": ["heroId": "fixture"], "traits": effects],
-                           selectedTraitID: effect)
+            projection.add(to: &report, receipt: ["connected": true, "heroReady": true, "pid": 42, "target": ["heroId": hero], "traits": rows],
+                           replacement: replacement)
             model.applyBackendPayload([WorkbenchState.payloadKey: report])
-            journey.require(model.connected && model.state?.controls["currentTrait"]?.selected == .string(effect), "the projected effects were refused")
+        }
+        func chooseEffect(_ id: String) {
+            model.choose(id, for: effectInput, in: effectRow, generation: model.inputGeneration(effectInput, in: effectRow))
+            journey.require(model.value(of: effectInput, in: effectRow) == .string(id), "the projected effects were refused")
+        }
+        show(effects)
+        for (state, effect) in [("effect", "boon"), ("effect-uses", "temporary")] {
+            chooseEffect(effect)
             check(state, uses: effect == "temporary")
         }
+        // The selected physical ID changes only after its verified operation.
+        // A duplicate-name sibling precedes it in the next ordinary report.
+        var sibling = effects[0]; sibling["instanceId"] = "same-name"
+        var successor = effects[0]; successor["instanceId"] = "boon-rebuilt"; successor["level"] = 4
+        show([sibling] + effects)
+        chooseEffect("boon")
+        show([sibling, effects[1], successor], replacement: .init(previous: "boon", successor: "boon-rebuilt"))
+        journey.require(model.value(of: effectInput, in: effectRow) == .string("boon-rebuilt"), "exact native replacement was not selected")
+        show([sibling, effects[1], successor])
+        journey.require(model.value(of: effectInput, in: effectRow) == .string("boon-rebuilt"), "ordinary observation lost the local replacement")
+        show([sibling, effects[1], successor], hero: "other")
+        journey.require(model.value(of: effectInput, in: effectRow) == .string("same-name"), "selection crossed Hero owners")
+        show([sibling, effects[1], successor], hero: "other", replacement: .init(previous: "boon", successor: "boon-rebuilt"))
+        journey.require(model.value(of: effectInput, in: effectRow) == .string("same-name"), "an old successor hint changed the normal default")
         model.refreshFromHost()
         journey.wait("the installed Worker's own detached report") {
             !context.session.currentStatus.busy && !model.connected && model.state?.choices("currentTrait").isEmpty == true

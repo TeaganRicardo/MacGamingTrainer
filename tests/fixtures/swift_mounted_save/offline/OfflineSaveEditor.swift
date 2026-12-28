@@ -18,6 +18,15 @@ import SwiftUI
         precondition(content.approveClose(.application) { _ in preconditionFailure() })
         let cleanRevision = content.closeRevision()
 
+        let wrongOpen = peer.deletingLastPathComponent().appendingPathComponent("wrong-open")
+        try Data().write(to: wrongOpen)
+        model.selectedSourceID = "main/Slot2.json"
+        model.openSelection()
+        wait("open cannot bind another source") { !model.busy && model.failures["open"]?.key == "host.saveEditor.invalidResponse" }
+        precondition(model.workspaceID == "editor" && model.selectedSourceID == "main/Slot1.json"
+                        && model.selectedTargetID == "main/Slot1.json" && model.canEditRows)
+        try FileManager.default.removeItem(at: wrongOpen)
+
         // Typing precedes a target click, but its debounce expires before the target reply.
         let hold = peer.deletingLastPathComponent().appendingPathComponent("hold-target")
         try Data().write(to: hold)
@@ -53,6 +62,24 @@ import SwiftUI
         try FileManager.default.removeItem(at: forged)
         model.selectTarget("main/Slot1.json", baseline: "original")
         wait("explicit target restores draft") { !model.busy && model.canApply && model.review == draft }
+
+        // A refusal proves the old target remains. An unknown receipt after the peer retargeted does not.
+        try Data("definite".utf8).write(to: forged)
+        model.selectTarget("main/Slot2.json", baseline: "original")
+        wait("definite refusal keeps prior target") {
+            !model.busy && model.failures["target"]?.key == "host.saveEditor.targetChanged"
+        }
+        precondition(model.selectedTargetID == "main/Slot1.json" && model.canApply && model.review == draft)
+        try Data("unknown".utf8).write(to: forged)
+        model.selectTarget("main/Slot2.json", baseline: "original")
+        wait("unconfirmed retarget withdraws write authority") {
+            !model.busy && model.failures["target"]?.key == "host.save.error.incomplete"
+        }
+        precondition(model.workspaceID == pinned && model.selectedTargetID.isEmpty && !model.canApply && model.review == draft)
+        model.apply(baseline: "original") // must not dispatch a write to the changed slot
+        try FileManager.default.removeItem(at: forged)
+        model.selectTarget("main/Slot1.json", baseline: "original")
+        wait("explicit target after unknown") { !model.busy && model.canApply && model.review == draft }
 
         var window: Bool?
         quit = nil
