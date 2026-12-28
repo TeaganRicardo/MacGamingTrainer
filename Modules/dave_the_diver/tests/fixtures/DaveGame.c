@@ -17,6 +17,9 @@ static DaveFrame frame = {
 static DaveFrame unloadedFrame;
 static int delay_scale;
 static bool loading;
+// The in-process Host fixture can suspend the game-thread consumer without
+// suspending Core's main queue, including when a mailbox event requests it.
+bool fixtureGameThreadAvailable(void) { return !loading; }
 static const DaveFlags sharable = DAVE_MONEY_MULT | DAVE_ITEM_MULT | DAVE_NO_CONSUME | DAVE_DENSITY;
 static DaveFlags shared;
 static float moneyNow = 1, itemsNow = 1;

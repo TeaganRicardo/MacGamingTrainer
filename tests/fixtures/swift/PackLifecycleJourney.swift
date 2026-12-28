@@ -718,8 +718,8 @@ private func changes(_ app: Journey, game: String) throws {
     page.makeFirstResponder(nil)
     app.wait("the closed editor still holds the update") { held(by: .saveUnconfirmed) }
     app.settle(0.5)
-    let trace = try String(contentsOf: data.appendingPathComponent("fixture-commands"), encoding: .utf8)
-    guard trace.components(separatedBy: "fixture_save_write_lost:").count == 2,
+    let saveWriteTrace = try String(contentsOf: data.appendingPathComponent("fixture-commands"), encoding: .utf8)
+    guard saveWriteTrace.components(separatedBy: "fixture_save_write_lost:").count == 2,
           first.saveManager.unconfirmedWrites.count == 1, app.context() === first else {
         fail("The closed editor's unknown write was erased or replayed")
     }

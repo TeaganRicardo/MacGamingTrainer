@@ -29,6 +29,18 @@ def build_fixture_mailbox(module, declaration, *, cold):
     if (slot && epoch && stale && mgt_mailbox_state(slot) == MGT_MAILBOX_POSTED && unlink(stale) == 0)
         ++dave_live_producer.sec;
 """ + anchor)
+    else:
+        # The mounted Host shares the synthetic game's main queue. Step 31
+        # simulates the game thread being unavailable without blocking Core.
+        # Gate all game-thread update entry points, including real reverse
+        # mailbox wakes; skipping only the fixture's timer no longer models
+        # an unstarted request once the event source is armed at startup.
+        anchor = """EXPORT void MGTDaveUpdate(void) {
+    if (!pthread_main_np() || !runtime.read || in_pump || installing) return;
+"""
+        assert source.count(anchor) == 1
+        source = source.replace(anchor, "extern bool fixtureGameThreadAvailable(void);\n" + anchor +
+                                "    if (!fixtureGameThreadAvailable()) return;\n")
     (native / "CommandMailbox.c").write_text(source)
     (native / "SupportedBuildIdentity.h").write_text(
         native_header(declaration["supportedBuild"], game_name=declaration["displayName"])

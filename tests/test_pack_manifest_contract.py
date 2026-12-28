@@ -303,8 +303,13 @@ else: raise AssertionError(sys.argv)
                 run("publish-independent-release", *target, artifact, digest)
                 upload, = map(json.loads, journal.read_text().splitlines())
                 self.assertEqual(upload[:4], ["gh", "release", "create", tag])
-                self.assertEqual(Path(upload[4]), Path(artifact).resolve(strict=True))
-                self.assertEqual(Path(upload[5]), Path(artifact + ".sha256").resolve(strict=True))
+                # Foundation and Python may spell the system temporary
+                # directory as /var or /private/var on macOS. Prove the same
+                # physical files were uploaded and our own alias was removed.
+                for sent, accepted in [(upload[4], artifact), (upload[5], artifact + ".sha256")]:
+                    self.assertTrue(Path(sent).samefile(accepted))
+                    self.assertEqual(Path(sent).name, Path(accepted).name)
+                    self.assertNotIn(alias.name, Path(sent).parts)
                 self.assertEqual(upload[upload.index("--repo") + 1], "github.com/fixture/repository")
                 self.assertIn("--verify-tag", upload)
                 self.assertNotIn("--target", upload)
