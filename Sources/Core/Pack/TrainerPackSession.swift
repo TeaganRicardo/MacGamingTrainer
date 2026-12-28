@@ -1,3 +1,5 @@
+import Darwin
+import Dispatch
 import Foundation
 
 /// What the model knows about the game beside the Worker's reports.
@@ -19,6 +21,7 @@ struct TrainerPackFollowing {
     var runtimeReadiness: RuntimeReadiness? { didSet { if runtimeReadiness == nil { retiredScene = nil } } }
     var retiredScene: RetiredScene?
     var search: Task<Void, Never>?
+    var processWatch: (pid: pid_t, source: DispatchSourceProcess)?
 
     struct Disconnected {
         /// Nil until macOS names the process.
@@ -113,11 +116,18 @@ extension TrainerPackModel {
             }
         }
         lifecycle.targetLifetimeChanged(running: target.isRunning, pid: target.processIdentifier)
+        if let pid = target.processIdentifier {
+            watchTargetProcess(pid: pid)
+        } else {
+            stopWatchingTargetProcess()
+        }
     }
 
     func stopFollowing() {
         lifecycle?.stop()
         following.search?.cancel()
+        following.search = nil
+        stopWatchingTargetProcess()
         following.signalled = false
         following.connects = false
         following.runtimeReadiness = nil
@@ -184,14 +194,60 @@ extension TrainerPackModel {
         return true
     }
 
+    func watchTargetProcess(pid: pid_t) {
+        guard !following.ending, pid > 0 else {
+            stopWatchingTargetProcess()
+            return
+        }
+        if following.processWatch?.pid == pid { return }
+        stopWatchingTargetProcess()
+        let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.following.processWatch?.pid == pid else { return }
+                self.stopWatchingTargetProcess()
+                self.services.refreshTargetPresence()
+            }
+        }
+        following.processWatch = (pid, source)
+        source.resume()
+        // Catch a process that exited between observation and arming EVFILT_PROC.
+        if kill(pid, 0) != 0 && errno == ESRCH {
+            stopWatchingTargetProcess()
+            services.refreshTargetPresence()
+        }
+    }
+
+    func stopWatchingTargetProcess() {
+        guard let watch = following.processWatch else { return }
+        following.processWatch = nil
+        watch.source.cancel()
+    }
+
     /// macOS announces only applications, and a Worker may start a bare process.
+    /// Once a PID is known, watch it via `DispatchSourceProcess` (`EVFILT_PROC`);
+    /// keep a bounded low-frequency fallback only for external launcher handoffs
+    /// while no PID handle exists yet.
     func searchForLaunchedGame() {
         following.search?.cancel()
+        following.search = nil
         guard !following.ending else { return }
+        services.refreshTargetPresence()
+        if let pid = services.targetObservation.processIdentifier {
+            watchTargetProcess(pid: pid)
+            return
+        }
+        guard services.launch.isPending else { return }
         following.search = Task { [weak self] in
-            while !Task.isCancelled, let services = self?.services, services.launch.isPending {
-                services.refreshTargetPresence()
-                try? await Task.sleep(for: .milliseconds(400))
+            defer { self?.following.search = nil }
+            while !Task.isCancelled, let self, !self.following.ending, self.services.launch.isPending {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, !self.following.ending, self.services.launch.isPending else { break }
+                self.services.refreshTargetPresence()
+                if let pid = self.services.targetObservation.processIdentifier {
+                    self.watchTargetProcess(pid: pid)
+                    break
+                }
             }
         }
     }
@@ -202,6 +258,13 @@ extension TrainerPackModel {
             observation.processIdentifier != nil && previous?.processIdentifier == observation.processIdentifier
         let readinessChanged = workbench.session.observedReadiness && previous != observation && !sameKnownProcess
         following.target = observation
+        if let pid = observation.processIdentifier {
+            following.search?.cancel()
+            following.search = nil
+            watchTargetProcess(pid: pid)
+        } else {
+            stopWatchingTargetProcess()
+        }
         if readinessChanged { retireObservedReadiness() }
         if let disconnected = following.disconnected {
             if let process = disconnected.process {
