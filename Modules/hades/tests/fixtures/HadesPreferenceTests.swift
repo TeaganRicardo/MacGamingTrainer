@@ -509,11 +509,26 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")
         var disabled = HadesPreferences.detached(HadesPreferences.defaults)
         let disable: [String: Any] = ["feature": "resourceMultiplierEnabled", "value": false]
-        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: disabled), "disabled")
+        func offFeedback(_ source: [String: Any], independent: Bool = false) -> WorkbenchState.ShortcutFeedback {
+            let report: [String: Any] = ["connected": source["connected"]!,
+                "controls": HadesPackReadings.controls(source),
+                "shortcutFeedback": HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: source)!]
+            return WorkbenchState.ShortcutFeedback.confirm(report, controlID: "resourceMultiplierEnabled",
+                expectedToggle: false, independent: independent)
+        }
+        XCTAssertEqual(offFeedback(disabled, independent: true), .disabled)
         disabled["connected"] = true
         disabled["dormantFeatures"] = ["resourceMultiplierEnabled": true]
-        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: disabled), "disabled")
-        XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: disable, receipt: receipt), "unconfirmed")
+        XCTAssertNil(HadesPackReadings.controls(disabled)["resourceMultiplierEnabled"]?["active"])
+        XCTAssertEqual(offFeedback(disabled), .deferred)
+        disabled["resourcesReady"] = true
+        disabled["activeFeatures"] = ["resourceMultiplierEnabled": true]
+        XCTAssertEqual(offFeedback(disabled), .unconfirmed)
+        disabled["activeFeatures"] = [:] as [String: Any]
+        XCTAssertEqual(offFeedback(disabled), .unconfirmed)
+        disabled["activeFeatures"] = ["resourceMultiplierEnabled": false]
+        XCTAssertEqual(offFeedback(disabled), .disabled)
+        XCTAssertEqual(offFeedback(receipt), .unconfirmed)
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: ["feature": "gameSpeed", "value": 1], receipt: receipt), "unconfirmed")
         var fields = receipt["features"] as! [String: Any]
         fields["gameSpeed"] = ["desired": 1.0, "actual": 0.75]

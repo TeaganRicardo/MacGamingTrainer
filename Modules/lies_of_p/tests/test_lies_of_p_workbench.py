@@ -621,6 +621,17 @@ class Workbench(unittest.TestCase):
         self.assertFalse(any(line.startswith("apply:") for line in trace), trace)
         self.assertEqual(trace.count("ergo:explicit-ergo:1:4322"), 1)
 
+    def test_detached_toggle_off_acknowledges_only_saved_intent(self):
+        _, selected, cleared = self.exchange(
+            call("status"), call("set_feature", "detached-on", feature="health", enabled=True),
+            call("set_feature", "detached-off", feature="health", enabled=False))
+        self.assertEqual(cleared["targetScope"], {"kind": "independent"})
+        self.assertEqual(page(selected)["shortcutFeedback"], "deferred")
+        self.assertFalse(page(cleared)["controls"]["keepHealth"]["value"])
+        self.assertFalse(page(cleared)["controls"]["keepHealth"]["active"])
+        self.assertEqual(page(cleared)["shortcutFeedback"], "disabled")
+        self.assertEqual(self.trace(), ["status"])
+
     def test_invulnerability_is_independent_pure_pre_reaction_policy(self):
         # An old explicit preference can be admitted by a newly verified
         # lease, but remains pure dormant intent until a genuine owner.
@@ -651,14 +662,15 @@ class Workbench(unittest.TestCase):
             report = page(receipt)
             self.assertTrue(report["settings"]["invulnerability"])
             self.assertTrue(report["controls"]["preventDamage"]["dormant"])
-            self.assertFalse(report["controls"]["preventDamage"]["active"])
+            self.assertNotIn("active", report["controls"]["preventDamage"])
             self.assertFalse(report["settings"]["health"])
-            self.assertFalse(report["controls"]["keepHealth"]["active"])
+            self.assertNotIn("active", report["controls"]["keepHealth"])
             self.assertNotIn("issue", report["controls"]["preventDamage"])
             self.assertNotIn("value", report["controls"]["health"])
         self.assertFalse(page(menu_off)["settings"]["invulnerability"])
         self.assertFalse(page(menu_off)["controls"]["preventDamage"]["dormant"])
-        self.assertEqual(page(menu_off)["shortcutFeedback"], "disabled")
+        self.assertNotIn("active", page(menu_off)["controls"]["preventDamage"])
+        self.assertEqual(page(menu_off)["shortcutFeedback"], "deferred")
         self.assertEqual(page(menu_on)["shortcutFeedback"], "deferred")
         self.assertNotIn("shortcutFeedback", page(passive))
         for receipt, invul, health in ((ready, True, False), (both, True, True),
@@ -933,7 +945,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(report["settings"], retained)
         self.assertTrue(report["controls"]["keepHealth"]["active"])
         self.assertNotIn("issue", report["controls"]["keepHealth"])
-        self.assertFalse(report["controls"]["preventDamage"]["active"])
+        self.assertNotIn("active", report["controls"]["preventDamage"])
         self.assertEqual(report["controls"]["preventDamage"]["issue"]["key"], "liesOfP.error.eventUnavailable")
         refused(denied_invulnerability, "not_ready")
         refused(denied_speed, "not_ready")
@@ -944,10 +956,10 @@ class Workbench(unittest.TestCase):
         for result in denied_movement, denied_guard, denied_attack, denied_weight: refused(result, "not_ready")
         for control in ("ergoGainMultiplier", "damageMultiplier", "defenseMultiplier", "movementSpeedMultiplier", "perfectGuardMultiplier", "attackSpeedMultiplier", "enemyAnimationMultiplier"):
             self.assertEqual(report["controls"][control]["readback"], {"kind": "setting"})
-        self.assertFalse(report["controls"]["keepConsumables"]["active"])
-        self.assertFalse(report["controls"]["keepPulseCells"]["active"])
+        self.assertNotIn("active", report["controls"]["keepConsumables"])
+        self.assertNotIn("active", report["controls"]["keepPulseCells"])
         for control in ("visualConcealment", "retainDeathErgo", "oneHitOrdinary", "lightDash", "preventEnvironmentalBuildup", "holdConsumableBuffs", "ordinaryStagger", "keepReinforcementMaterials", "keepSpecialGrindstone"):
-            self.assertFalse(report["controls"][control]["active"])
+            self.assertNotIn("active", report["controls"][control])
             self.assertIn("issue", report["controls"][control])
         self.assertFalse(report["controls"]["removeWeightPenalty"]["value"])
         self.assertNotIn("binding", report["controls"]["removeWeightPenalty"])
@@ -978,7 +990,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(selected)["shortcutFeedback"], "deferred")
         self.assertTrue(page(selected)["settings"]["fable"])
         self.assertTrue(page(selected)["controls"]["keepFable"]["dormant"])
-        self.assertFalse(page(menu)["controls"]["keepFable"]["active"])
+        self.assertNotIn("active", page(menu)["controls"]["keepFable"])
         refused(item, "not_ready")
         refused(ergo, "not_ready")
         self.assertNotIn("binding", page(passive)["controls"]["ergo"])
@@ -1274,8 +1286,8 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(choose)["shortcutFeedback"], "deferred")
         self.assertTrue(page(choose)["controls"]["keepConsumables"]["dormant"])
         self.assertTrue(page(pulse)["controls"]["keepPulseCells"]["dormant"])
-        self.assertFalse(page(pulse)["controls"]["keepConsumables"]["active"])
-        self.assertFalse(page(pulse)["controls"]["keepPulseCells"]["active"])
+        self.assertNotIn("active", page(pulse)["controls"]["keepConsumables"])
+        self.assertNotIn("active", page(pulse)["controls"]["keepPulseCells"])
         self.assertEqual(page(gain)["shortcutFeedback"], "deferred")
         self.assertEqual(page(gain)["controls"]["ergoGainMultiplier"]["value"], 2.25)
         self.assertEqual(page(gain)["controls"]["ergoGainMultiplier"]["readback"], {"kind": "setting"})
@@ -1341,7 +1353,7 @@ class Workbench(unittest.TestCase):
             self.assertNotIn("issue", page(menu)["controls"][feature])
             self.assertTrue(page(enemy)["controls"][feature]["value"])
             self.assertTrue(page(enemy)["controls"][feature]["dormant"])
-            self.assertFalse(page(enemy)["controls"][feature]["active"])
+            self.assertNotIn("active", page(enemy)["controls"][feature])
             self.assertEqual(page(passive)["controls"][feature], page(enemy)["controls"][feature])
             self.assertTrue(page(ready)["controls"][feature]["active"])
             self.assertFalse(page(ready)["controls"][feature]["dormant"])
@@ -1433,7 +1445,7 @@ class Workbench(unittest.TestCase):
         refused(refused_toggle,"not_ready")
         self.assertEqual(page(current)["controls"]["keepReinforcementMaterials"]["issue"]["key"],"liesOfP.error.eventUnavailable")
         self.assertTrue(page(chosen_health)["controls"]["keepHealth"]["active"])
-        self.assertFalse(page(chosen_health)["controls"]["keepReinforcementMaterials"]["active"])
+        self.assertNotIn("active", page(chosen_health)["controls"]["keepReinforcementMaterials"])
         self.assertNotIn("apply:unavailable-reinforcement",self.trace(home))
         home=self.base / "grindstone-no-cap"
         (*_, current, refused_toggle, chosen_reinforcement)=self.exchange(*self.connect(),
@@ -1443,7 +1455,7 @@ class Workbench(unittest.TestCase):
         refused(refused_toggle,"not_ready")
         self.assertEqual(page(current)["controls"]["keepSpecialGrindstone"]["issue"]["key"],"liesOfP.error.eventUnavailable")
         self.assertTrue(page(chosen_reinforcement)["controls"]["keepReinforcementMaterials"]["active"])
-        self.assertFalse(page(chosen_reinforcement)["controls"]["keepSpecialGrindstone"]["active"])
+        self.assertNotIn("active", page(chosen_reinforcement)["controls"]["keepSpecialGrindstone"])
         self.assertNotIn("apply:unavailable-grindstone",self.trace(home))
 
     def test_damage_defense_independent_factors_and_menu_owner_transition(self):

@@ -100,9 +100,8 @@ extension LiesOfPObservation {
             let reading = player == nil ? nil : resource.currentReading(in: self)
             let chosen = settings[keyPath: resource.setting]
             let admitted = policyCapabilities.contains(resource.eventCapability)
-            let observed = eventCapabilities.contains(resource.eventCapability)
             let eligible = resource.canBeActive(in: self)
-            controls[resource.toggle] = control(value: .bool(chosen), active: observed && eligible && activeMask & resource.bit != 0,
+            controls[resource.toggle] = control(value: .bool(chosen), active: resource.observedActive(in: self),
                                                dormant: admitted && chosen && !eligible, issue: eventIssue(resource.eventCapability))
             guard resource.hasMetric else { continue }
             if let reading {

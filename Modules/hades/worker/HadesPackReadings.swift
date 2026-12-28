@@ -62,13 +62,14 @@ enum HadesPackReadings {
                 return "completed"
             }
             guard HadesPreferences.toggles.contains(feature) else { return nil }
-            guard let expected = params["value"] as? Bool, features[feature] as? Bool == expected else { return "unconfirmed" }
-            if !expected { return "disabled" }
-            let active = (receipt["activeFeatures"] as? [String: Bool])?[feature]
-            let dormant = (receipt["dormantFeatures"] as? [String: Bool])?[feature] == true
-            if !ownerReady(feature, in: receipt) || dormant { return "deferred" }
-            guard active == expected else { return "unconfirmed" }
-            return "enabled"
+            guard let expected = HadesPreferences.receiptBool(params["value"]),
+                  HadesPreferences.receiptBool(features[feature]) == expected else { return "unconfirmed" }
+            if !connected { return expected ? "deferred" : "disabled" }
+            guard ownerReady(feature, in: receipt) else { return "deferred" }
+            let dormant = HadesPreferences.receiptBool((receipt["dormantFeatures"] as? Fields)?[feature]) == true
+            if expected && dormant { return "deferred" }
+            guard HadesPreferences.receiptBool((receipt["activeFeatures"] as? Fields)?[feature]) == expected else { return "unconfirmed" }
+            return expected ? "enabled" : "disabled"
         default:
             return nil
         }

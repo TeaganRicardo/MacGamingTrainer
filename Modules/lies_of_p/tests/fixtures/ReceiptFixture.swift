@@ -14,12 +14,14 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         }
     }
 
-    private func expect(_ code: String, earlier: Bool? = nil, completed: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
+    private func expect(_ code: String, earlier: Bool? = nil, completed: Bool? = nil,
+                        unknown: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
         do {
             try body()
         } catch let failure as WorkerFailure {
             try require(failure.code == code && (earlier == nil || failure.earlierAction == earlier) &&
-                        (completed == nil || failure.completedUnconfirmed == completed), line: line)
+                        (completed == nil || failure.completedUnconfirmed == completed) &&
+                        (unknown == nil || failure.outcomeUnknown == unknown), line: line)
             return
         }
         try require(false, line: line)
@@ -358,6 +360,18 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(saved?.requests.first?.requestID == (apply ? "options-both" : "write-1"))
             try require(saved?.requests.first?.method == (apply ? "apply" : "ergo"))
         }
+        if mode == "confirmed-same-lifetime" {
+            let before = try Data(contentsOf: journal.path)
+            try expect("restart_required", earlier: false, completed: false, unknown: false) {
+                do { try journal.prepare(owner) }
+                catch let failure as RecoveryFailure {
+                    throw LiesOfPTransport.recoveryFailure(failure, journal: journal, owner: owner)
+                }
+            }
+            try require(try journal.read()?.requests.first?.outcome == .confirmed &&
+                        journal.unresolvedRequestID(for: owner) == nil && Data(contentsOf: journal.path) == before)
+            return WorkerReply(["denied": true]).wireResponse
+        }
         if mode == "completed-same-lifetime" {
             let before = try Data(contentsOf: journal.path)
             let rows = try journal.unconfirmed(in: owner)
@@ -421,6 +435,34 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(waiting?.awaitingObservation == true && waiting?.binding == nil)
         }
         let first = try read()
+        if mode == "confirmed-ack-failure" {
+            // The real peer has evaluated and returned the requested value.
+            // Fail the actual CommandMailbox ACK only once the durable
+            // confirmation is visible at the final owner check.
+            var injected = false
+            try expect("restart_required", earlier: false, completed: false, unknown: false) {
+                _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1", current: {
+                    if !injected, try journal.read()?.requests.first?.outcome == .confirmed {
+                        injected = true
+                        mailbox.poison()
+                    }
+                    return current()
+                })
+            }
+            let saved = try journal.read()!
+            let row = saved.requests.first!
+            try require(injected && saved.lifetime.same(owner) && saved.requests.count == 1 &&
+                        row.requestID == "write-1" && row.method == "ergo" && row.outcome == .confirmed &&
+                        BackendFiles.integer(row.receipt?["ackSequence"]) == 2 && row.receipt?["binding"] as? String == "17")
+            let before = try Data(contentsOf: journal.path)
+            try require(!channel.isUsable && (try channel.passive(for: owner, current: current)) == nil)
+            try expect("restart_required", earlier: false, completed: false, unknown: false) { _ = try read() }
+            try expect("restart_required", earlier: false, completed: false, unknown: false) {
+                _ = try channel.exchange(.ergo, value: 102, binding: "17", requestID: "not-replayed", current: current)
+            }
+            try require(try journal.unresolvedRequestID(for: owner) == nil && Data(contentsOf: journal.path) == before)
+            return WorkerReply(["confirmed": true]).wireResponse
+        }
         if mode == "lifecycle-inflight" {
             // The native command has a definitive receipt; deliver a newer
             // lifecycle event between native execution and its final owner
