@@ -133,12 +133,7 @@ struct PrivateSettingsSnapshot {
         let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(fd) }
-        #if canImport(Darwin)
-        let result = renameatx_np(fd, staging.lastPathComponent, fd, backup.lastPathComponent, UInt32(RENAME_EXCL))
-        #else
-        let result = mgt_renameat(fd, staging.lastPathComponent, backup.lastPathComponent, 0)
-        #endif
-        guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try AtomicFilePublication.move(fd, staging.lastPathComponent, backup.lastPathComponent)
         BackendFiles.syncDirectory(directory)
         BackendFiles.syncDirectory(root)
     }

@@ -37,7 +37,6 @@ final class DeadCellsPackSession {
         guard var next = reply.payload["live"] as? Fields else { return }
         let phase = next["phase"] as? String
         refusal = nil
-        let oldOwner = live?["pid"] as? Int == next["pid"] as? Int && live?["runId"] as? Int == next["runId"] as? Int
         let owner = DeadCellsLivePresenter.WardrobeOwner(next)
         wardrobe.bind(owner)
         if let owner {
