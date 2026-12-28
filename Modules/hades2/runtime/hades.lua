@@ -267,7 +267,7 @@ if __MacGamingTrainerV1 == nil then
         return project(result, finish(true))
       end, nil, runtimeState.mutationResults[result])
     end
-    return { fingerprint = fingerprint, retain = retainDomain, run = run, runBatch = runBatch }
+    return { fingerprint = fingerprint, sameFingerprint = sameFingerprint, retain = retainDomain, run = run, runBatch = runBatch }
   end)()
   function M.observe(command, params, nonce, acknowledgedRevision)
     return M.observationRetention.run(command, params, nonce, acknowledgedRevision)
@@ -627,6 +627,70 @@ if __MacGamingTrainerV1 == nil then
   local function resourceReady()
     return M.runtimeOwners.resourceInventory() ~= nil
   end
+  -- Use the existing weak-reference fingerprint identities for metric owners.
+  -- No native token represents a missing Hero, Run, inventory or session.
+  M.metricOwnerScope = (function()
+    local nonce, serial, scopes = nil, 0, {}
+    local sessionStats = { grasp=true, crit=true, enemyDamage=true, enemyHealth=true }
+    local function retire() scopes = {} end
+    local function witness(domain, present, ...)
+      if not present then scopes[domain] = nil; return nil end
+      local fields, append = M.observationRetention.fingerprint()
+      for index = 1, select("#", ...) do append(select(index, ...)) end
+      local previous = scopes[domain]
+      if previous == nil or not M.observationRetention.sameFingerprint(previous.fields, fields) then
+        if serial >= 9007199254740991 then error("Metric owner identity exhausted") end
+        serial = serial + 1
+        previous = { fields=fields, token=nonce .. ":metric:" .. domain .. ":" .. tostring(serial) }
+        scopes[domain] = previous
+      end
+      return { token=previous.token }
+    end
+    local function snapshot()
+      local generation = M.traitInventoryGeneration
+      if type(generation) ~= "string" or M.terminalActionUnknown then retire(); return {} end
+      if generation ~= nonce then retire(); nonce = generation end
+      local owner, run, inventory = M.runtimeOwners.runHero(), M.runtimeOwners.run(), M.runtimeOwners.resourceInventory()
+      local session = witness("session", type(SessionState) == "table", SessionState, GameState)
+      -- Only the already adopted native inventory proves which profile the
+      -- first default-Hero acquisition belongs to. A title's tables don't.
+      local profile = witness("profile", inventory ~= nil, SessionState,
+        inventory and inventory.gameState, inventory and inventory.resources)
+      if session ~= nil then session.profile = type(GameState) == "table" end
+      local hero = witness("hero", owner ~= nil, SessionState, GameState, owner and owner.run, owner and owner.hero, CurrentHubRoom)
+      if hero ~= nil then
+        hero.manaSupported = type(UpdateWeaponMana) == "function" and type(UpdateManaMeterUI) == "function"
+        hero.biomeActive = owner.run.ActiveBiomeTimer == true
+      end
+      local elementOwner = owner and type(owner.hero.Elements) == "table" and owner.hero.Elements or nil
+      local elements = witness("elements", elementOwner ~= nil, SessionState, GameState, owner and owner.run, owner and owner.hero, CurrentHubRoom, elementOwner)
+      if elements ~= nil then
+        elements.supported = type(TraitElementData) == "table" and {
+          Fire=TraitElementData.Fire ~= nil, Water=TraitElementData.Water ~= nil, Earth=TraitElementData.Earth ~= nil,
+          Air=TraitElementData.Air ~= nil, Aether=TraitElementData.Aether ~= nil } or {}
+      end
+      local counters = witness("run", run ~= nil, SessionState, GameState, run, CurrentHubRoom)
+      if counters ~= nil then counters.rerollsSupported = type(UpdateRerollUI) == "function" and type(ShowRerollUI) == "function" end
+      -- Gold is reset with the run; do not carry a draft from a previous run/hub
+      -- into a different one even when the game reuses its inventory table.
+      local money = witness("money", inventory ~= nil, SessionState, inventory and inventory.gameState,
+        inventory and inventory.resources, run, CurrentHubRoom)
+      if money ~= nil then money.supported = type(ResourceData.Money) == "table" end
+      return { session=session, hero=hero, elements=elements, run=counters, money=money, profile=profile }
+    end
+    local function requireCurrent(command, params)
+      if type(params) ~= "table" or params.expectedMetricOwner == nil then return end
+      local domain = (command == "set_resource" or command == "lock_resource") and params.resource == "Money" and "money"
+        or (command == "set_rerolls" or command == "lock_rerolls") and "run"
+        or (command == "set_element" or command == "lock_element") and "elements"
+        or command == "set_stat" and sessionStats[params.stat] and "session" or "hero"
+      local current = snapshot()[domain]
+      if type(params.expectedMetricOwner) ~= "string" or current == nil or params.expectedMetricOwner ~= current.token then
+        error("Metric owner changed before action")
+      end
+    end
+    return { snapshot=snapshot, requireCurrent=requireCurrent, retire=retire }
+  end)()
   local function economyReady()
     -- Multiplier/lock hooks are global function hooks and can be installed in
     -- the hub before a run exists. The native functions will receive a valid
@@ -10014,6 +10078,7 @@ if __MacGamingTrainerV1 == nil then
         worldActions = worldActions ~= nil and worldActions.available(),
         hotBackup = true, hotRestore = false,
       },
+      metricOwnerScope = M.metricOwnerScope.snapshot(),
       featureSupport = featureSupportMap,
       gardenScopeToken = gardenScopeToken or jsonNull,
       -- BEGIN GENERATED DURABLE FEATURE PROJECTION
@@ -14282,8 +14347,8 @@ if __MacGamingTrainerV1 == nil then
       cancel_world_occurrence = { "session", "run", "hero" },
     }
     local actionSemanticKeys = {
-      set_resource = { "resource", "amount" },
-      set_rerolls = { "amount" },
+      set_resource = { "resource", "amount", "expectedMetricOwner" },
+      set_rerolls = { "amount", "expectedMetricOwner" },
       open_sell_traits = {},
       set_trait_level = { "generationId", "runId", "instanceId", "trait", "family", "expectedLevel", "expectedRarity", "expectedSameNameCount", "expectedRemainingUses", "targetLevel" },
       set_trait_rarity = { "generationId", "runId", "instanceId", "trait", "family", "expectedLevel", "expectedRarity", "expectedSameNameCount", "expectedRemainingUses", "rarity" },
@@ -15737,6 +15802,7 @@ if __MacGamingTrainerV1 == nil then
         error("MGT_OUTCOME_UNKNOWN: Previous action outcome is unknown; do not retry")
       end
     end
+    M.metricOwnerScope.requireCurrent(command, params)
     if command == "status" then return state(params.includeCatalogs) end
     if command == "stage_desired_locks" then
       -- This is an internal, idempotent preference-replay operation. In a menu
@@ -15832,6 +15898,7 @@ if __MacGamingTrainerV1 == nil then
       return state(params.includeCatalogs)
     end
     if command == "cleanup" or command == "disable_all" then
+      M.metricOwnerScope.retire()
       local hadMana = M.infiniteMana
       runtimeState.markMutation()
       disable()
@@ -15839,6 +15906,20 @@ if __MacGamingTrainerV1 == nil then
       return state(params.includeCatalogs)
     end
     if command == "set_vital" then
+      -- A Workbench value is an exact target, not a request to clamp it. The
+      -- actual capacity may have changed after the maximum edit's receipt.
+      -- Legacy direct commands retain the original native clamp semantics.
+      if params.expectedMetricOwner ~= nil and params.field == "current" and finite(params.value)
+          and (params.vital == "health" or params.vital == "mana") then
+        local hero = M.runtimeOwners.hero()
+        local capacity = hero and (params.vital == "health" and hero.MaxHealth or hero.MaxMana)
+        if params.vital == "mana" and type(GetHeroMaxAvailableMana) == "function" then
+          local ok, value = pcall(GetHeroMaxAvailableMana)
+          if not ok or not finite(value) then error("Metric capacity unavailable") end
+          capacity = value
+        end
+        if not finite(capacity) or params.value > capacity then error("Metric target exceeds current capacity") end
+      end
       editVital(params.vital, params.field, params.value)
       return state(params.includeCatalogs)
     end
@@ -16364,6 +16445,7 @@ if __MacGamingTrainerV1 == nil then
     disable_all = { "session", "gameState", "run", "hero" },
   }
   function M.dispatch(command, params)
+    if not M.terminalActionUnknown then M.metricOwnerScope.requireCurrent(command, params) end
     -- A completed lifecycle reconciliation owns its result independently of a
     -- command's later preflight refusal. Failures within reconciliation still
     -- retain their own first-effect evidence.

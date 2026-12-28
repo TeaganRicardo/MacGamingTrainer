@@ -662,6 +662,71 @@ do
   gain("PlantFMoly", 3, "Reward", 3)
 end
 print("hades2_gain_percent_dispatch_ok")
+-- Metric scopes name real native owners, not just the catalog generation.
+do
+  M.dispatch("disable_all", {includeCatalogs=false})
+  CurrentRun, CurrentHubRoom = nil, nil
+  CalculateCritChance = function() return 0.15 end
+  GetTotalHeroTraitValue = function(_, args) return args and args.IsMultiplier and 1 or 0 end
+  local nonce = "metric-owner-fixture"
+  local function observe()
+    return M.observe("status", {includeCatalogs=false}, nonce, nil)
+  end
+  local menu = observe()
+  check(menu.metricOwnerScope.hero == nil and menu.metricOwnerScope.money == nil and menu.metricOwnerScope.run == nil,
+        "absent native owner acquired a scope")
+  local session = menu.metricOwnerScope.session.token
+  check(menu.stats.crit.value == nil, "unset crit was fabricated as a reading")
+  local crit = M.dispatch("set_stat", {stat="crit", value=40, expectedMetricOwner=session, includeCatalogs=false})
+  eq(crit.stats.crit.value, 40, "configured crit on the actual session")
+  local critLock = M.dispatch("set_stat", {stat="crit", locked=true, expectedMetricOwner=session, includeCatalogs=false})
+  check(critLock.stats.crit.locked and critLock.stats.crit.value == 40, "crit lock lacked configured readback")
+  M.dispatch("set_stat", {stat="crit", locked=false, expectedMetricOwner=session, includeCatalogs=false})
+
+  CurrentHubRoom = {}
+  local hub = observe().metricOwnerScope
+  check(hub.money ~= nil and hub.profile ~= nil and hub.hero == nil, "money/profile evidence invented a Hero")
+  CurrentRun = newTrainingRun(303, 30, 80, 1, 2)
+  CurrentRun.CurrentRoom = CurrentHubRoom
+  CurrentRun.Hero.Mana, CurrentRun.Hero.MaxMana = 20, 60
+  GetHeroMaxAvailableMana = function() return CurrentRun.Hero.MaxMana - 10 end
+  local ready = observe().metricOwnerScope
+  local owner = ready.hero.token
+  CurrentRun.Hero.Health = nil
+  local missing = observe()
+  check(M.json(missing):find('"health":null', 1, true) ~= nil and not missing.capabilities.setHealth and missing.metricOwnerScope.hero.token == owner,
+        "temporary missing reading fabricated value or changed a real owner")
+  CurrentRun.Hero.Health = 30
+  eq(observe().metricOwnerScope.hero.token, owner, "same owner did not retain evidence")
+  local function vital(kind, field, value, witness)
+    return M.dispatch("set_vital", {vital=kind, field=field, value=value, expectedMetricOwner=witness, includeCatalogs=false})
+  end
+  eq(vital("health", "max", 150, owner).maxHealth, 150, "maximum receipt")
+  eq(vital("health", "current", 120, owner).health, 120, "postmaximum current receipt")
+  check(not pcall(function() vital("health", "current", 151, owner) end) and CurrentRun.Hero.Health == 120,
+        "scoped invalid current was silently clamped")
+  local lock = M.dispatch("lock_vital", {vital="health",locked=true,expectedMetricOwner=owner,includeCatalogs=false})
+  check(lock.healthLocked and lock.health == 120 and lock.maxHealth == 150, "exact current/maximum lock")
+  M.dispatch("lock_vital", {vital="health",locked=false,expectedMetricOwner=owner,includeCatalogs=false})
+  eq(vital("mana", "max", 90, owner).availableMana, 80, "real reserved mana capacity")
+  eq(vital("mana", "current", 80, owner).mana, 80, "current respects reserved mana")
+  check(not pcall(function() vital("mana", "current", 81, owner) end) and CurrentRun.Hero.Mana == 80,
+        "scoped reserved mana silently clamped")
+  CurrentRun.Hero.Elements = {Fire=4}
+  local replacementElements = observe().metricOwnerScope
+  check(replacementElements.elements.token ~= ready.elements.token and replacementElements.hero.token == owner,
+        "element container replacement invalidated unrelated Hero or reused stale element scope")
+  CurrentRun = newTrainingRun(303, 25, 60, 2, 1)
+  CurrentRun.CurrentRoom = CurrentHubRoom
+  check(not pcall(function() vital("health", "current", 50, owner) end), "old scope wrote replacement Hero with the same ObjectId")
+  eq(CurrentRun.Hero.Health, 25, "stale write mutated replacement")
+  local nextOwner = observe().metricOwnerScope.hero.token
+  check(nextOwner ~= owner, "owner identity reused")
+  eq(vital("health", "current", 50, nextOwner).health, 50, "new explicit owner did not admit edit")
+  M.dispatch("disable_all", {includeCatalogs=false})
+  check(observe().metricOwnerScope.hero.token ~= nextOwner, "Disable All reused scope")
+end
+print("hades2_metric_owner_binding_ok")
 print("hades2_scene_owner_availability_ok")
 '''
 
