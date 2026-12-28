@@ -21,6 +21,7 @@ private final class OwnedMailbox: HadesDirectMailbox {
     private var clockExit: Bool { home.lastPathComponent.hasPrefix("clock-exit-") }
     private var disconnectScenario: Bool { home.lastPathComponent.hasPrefix("disconnect-") }
     private var commandWrongID: Bool { home.lastPathComponent == "command-wrong-id" }
+    private var metricScenario: Bool { home.lastPathComponent == "metric-preentry" }
     private lazy var speed = home.lastPathComponent == "clock-exit-refused" ? 2.5 : 1.0
     private var invincible = false
     private var configuredFeatures: HadesPreferences.Fields?
@@ -88,6 +89,24 @@ private final class OwnedMailbox: HadesDirectMailbox {
             result["moneyLocked"] = false
             result["rerollsLocked"] = false
             result["resourceLocks"] = [String: Int]()
+        }
+        if metricScenario {
+            let ready = seq > 1
+            let features = configuredFeatures ?? HadesPreferences.residentFeatures(HadesPreferences.defaults)
+            result = ["scene": ready ? "run" : "loading", "heroReady": ready,
+                      "heroId": ready ? "first-Hero" : "", "status": ready ? "ready" : "waiting",
+                      "features": features, "activeFeatures": Dictionary(uniqueKeysWithValues: HadesPreferences.metricGates.map { ($0, false) }),
+                      "boonRarityTarget": "Heroic", "boonForceLegendary": false, "boonForceDuo": false,
+                      "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
+                      "resourceLocks": [String: Int](), "metricGeneration": "resident-A"]
+            if ready {
+                result["metricContext"] = "save-A/run-A"
+                result["metricOwner"] = seq == 2 ? "same-Hero/map-A" : "same-Hero/map-B"
+                result["health"] = 30
+                result["maxHealth"] = 50
+                result["money"] = 100
+                result["rerolls"] = 3
+            }
         }
         let recovering = home.lastPathComponent.hasPrefix("lock-recovery-")
         if recovering {

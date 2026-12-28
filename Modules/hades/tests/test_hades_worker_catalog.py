@@ -191,5 +191,18 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     assert observed["result"]["status"] == "disconnected" and observed["result"]["releaseMetadataWarnings"]
     assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
     assert refused["error"]["presentation"] == "hades.error.directLibraryMissing"
-    check_worker_session(root, launcher, invoke)
+    # The emitted standalone declaration uses the same real Worker and a
+    # synthetic, uniquely compatible install; never rely on a real game.
+    metric_manifest = renamed.with_name("metric-fixture.json")
+    metric_metadata = json.loads(renamed.read_bytes())
+    metric_metadata["supportedBuild"] = metadata["supportedBuild"]
+    metric_metadata["targetApplication"] = metadata["targetApplication"]
+    metric_manifest.write_text(json.dumps(metric_metadata))
+    detached = invoke(home, host, [{"id": "first", "command": "status"}],
+                      module=metric_manifest)["replies"][0]
+    detached_controls = detached["result"]["workbench"]["controls"]
+    assert detached["result"]["status"] == "not_running"
+    assert detached_controls["health"]["preEntry"]["phase"] == "awaitingOwner"
+    assert "value" not in detached_controls["health"] and "preEntry" not in detached_controls["rerolls"]
+    check_worker_session(root, launcher, invoke, metric_manifest=metric_manifest)
     print("hades_worker_catalog_ok")
