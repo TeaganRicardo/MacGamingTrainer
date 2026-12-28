@@ -117,8 +117,16 @@ private struct DavePackHost {
         let session = TrainerBackendSession.fixturePack(pack: pack, ownedWorker: URL(fileURLWithPath: args[2]))
         if args.count == 4 || args.last == "numeric" {
             let step = serveDaveFixture()
+            let numeric = args.last == "numeric"
+            if numeric {
+                NSApplication.shared.setActivationPolicy(.prohibited)
+                _ = step(14)
+            }
+            // Existing target presence without a definitive launch event is
+            // not a background auto-connect. Exercise the real disconnected
+            // page and its ordinary manual connect in the numeric journey.
             let monitor = TrainerTargetProcessMonitor(snapshot: {
-                TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: getpid())
+                TrainerTargetObservation(isRunning: true, launchGeneration: numeric ? 0 : 1, processIdentifier: getpid())
             })
             let logSink = TrainerLogSink(url: log)
             let context = TrainerGameContext<TrainerPackGame>(identity: pack.identity, session: session,
@@ -464,6 +472,24 @@ private struct DavePackHost {
                 model.active.isEmpty && model.itemCount(ore) == 9 && model.itemReason(ore) == nil &&
                     model.ready && context.session.hasNothingPending
             }
+            let readsBeforeMissing = try requestCount(log, "observe_items", sink: logSink)
+            _ = step(42)
+            model.refreshFromHost()
+            let uncertainMetric = model.metric(.swimSpeed), uncertainLock = uncertainMetric.lock!
+            waitForPack("same-owner pending input before unknown write") {
+                // The status also schedules the normal one item read. Settle
+                // that actual receipt before the deliberately uncertain write.
+                model.values[.swimSpeed] == nil && model.actual.metricEditIssue(uncertainMetric) == nil &&
+                    model.control(model.editor.id)?.resource?.refreshNeeded == false &&
+                    (try? requestCount(log, "observe_items", sink: logSink)) == readsBeforeMissing + 1 &&
+                    context.session.hasNothingPending
+            }
+            model.setValue(.swimSpeed, 1.5)
+            model.toggleLock(.swimSpeed)
+            precondition(model.actual.pendingMetricTarget(uncertainMetric.id) == 1.5 &&
+                         model.actual.lockPresentation(uncertainLock).phase == .waiting)
+            let nativeBeforeUnknown = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+            _ = step(43) // A later native read could now resolve the getter, but not the unknown mutation.
             // The engine changes scale but returns after the worker deadline.
             precondition(step(5) == 200110)
             let readsBeforeUnknown = try requestCount(log, "status", sink: logSink)
@@ -481,6 +507,8 @@ private struct DavePackHost {
                 return reads > readsBeforeUnknown
             }
             let readsAfterUnknown = try requestCount(log, "status", sink: logSink)
+            let nativeAfterUnknown = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+            precondition(nativeAfterUnknown == nativeBeforeUnknown && model.actual.pendingMetricTarget(uncertainMetric.id) == nil)
             precondition(readsAfterUnknown == readsBeforeUnknown + 1,
                          "\(readsAfterUnknown - readsBeforeUnknown) passive status requests after the unknown write")
             precondition(context.feedback.currentIssues.filter { $0.id == "target-restart" }.map(\.text) == [restartToken])
@@ -529,6 +557,8 @@ private struct DavePackHost {
             precondition(!model.connected && !model.ready && model.valueReason(.gold) != nil)
             precondition(model.desired("oxygen") && model.active.isEmpty && model.actual.unavailableReason(oxygen) == nil)
             precondition(step(8) == protectedBefore && step(7) == switchesBefore)
+            let nativeAfterRestart = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+            precondition(nativeAfterRestart == nativeBeforeUnknown && model.actual.pendingMetricTarget(uncertainMetric.id) == nil)
             precondition(step(0) == 200110)
             return
         }
@@ -593,7 +623,95 @@ private struct DavePackHost {
         enableNativeAccessibility()
         let model = probe.actual
         let logSink = probe.context.services.logSink
-        waitForPack("actual native Pack page connected") { probe.connected && probe.ready }
+        waitForPack("actual native Pack page disconnected with verified target") {
+            !probe.connected && probe.connectionMode == .attachable && probe.ready &&
+                probe.control("oxygenLevel")?.preEntry?.phase == .awaitingOwner &&
+                probe.context.session.hasNothingPending
+        }
+
+        // The real Worker first reports the fixed domains as awaiting an
+        // owner. Neither the boat nor a loaded-but-closed restaurant is the
+        // Main service owner. Keep the separate diver target waiting.
+        let serviceCard = probe.metric(.serving), serviceLock = serviceCard.lock!
+        let oxygenCard = probe.metric(.oxygenLevel), capacity = oxygenCard.maximumEdit!
+        let swimCard = probe.metric(.swimSpeed), swimLock = swimCard.lock!
+        let serviceGrant = probe.control(serviceCard.id)?.preEntry
+        let diveGrant = probe.control(oxygenCard.id)?.preEntry
+        precondition(serviceGrant?.phase == .awaitingOwner && diveGrant?.phase == .awaitingOwner &&
+                     serviceGrant?.token != diveGrant?.token && probe.control(capacity.id)?.preEntry == diveGrant &&
+                     probe.control(serviceLock.id)?.preEntry == serviceGrant && probe.control(swimLock.id)?.preEntry == diveGrant)
+        precondition(probe.control("gold")?.preEntry == nil && probe.control("rounds")?.preEntry == nil &&
+                     probe.control("itemCount")?.preEntry == nil && probe.control("tips")?.preEntry == nil)
+        let stagedBefore = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+        probe.setValue(.serving, 125)
+        probe.toggleLock(.serving)
+        probe.setValue(.oxygenCapacity, 110)
+        probe.setValue(.oxygenLevel, 100) // Would be refused against the original 90 capacity.
+        probe.setValue(.swimSpeed, 1.5)
+        probe.toggleLock(.swimSpeed)
+        precondition(model.pendingMetricTarget(serviceCard.id) == 125 &&
+                     model.pendingMetricTarget(capacity.id) == 110 &&
+                     model.pendingMetricTarget(oxygenCard.id) == 100 &&
+                     model.pendingMetricTarget(swimCard.id) == 1.5,
+                     "First-owner metric targets were not staged")
+        for lock in [serviceLock, swimLock] {
+            let waiting = model.lockPresentation(lock)
+            precondition(waiting.phase == .detached && waiting.enabled && !waiting.active &&
+                         waiting.tint(using: .standard) == TrainerTheme.standard.warning,
+                         "Disconnected pre-arm must be orange, not active")
+        }
+        let stillDetached = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+        precondition(!probe.connected && stillDetached == stagedBefore)
+        probe.context.performConnectionAction()
+        waitForPack("manual connection to the first verified boat save") {
+            probe.connected && probe.ready && probe.values[.gold] == 111 &&
+                probe.control(serviceCard.id)?.preEntry == serviceGrant &&
+                probe.control(oxygenCard.id)?.preEntry == diveGrant && probe.context.session.hasNothingPending
+        }
+        precondition(model.pendingMetricTarget(serviceCard.id) == 125 && model.pendingMetricTarget(oxygenCard.id) == 100 &&
+                     model.lockPresentation(serviceLock).phase == .waiting && model.lockPresentation(swimLock).phase == .waiting)
+        let boatBinding = probe.control("gold")?.binding
+        _ = step(46)
+        model.refreshFromHost()
+        waitForPack("closed Main service has no native owner") {
+            probe.control("gold")?.binding != boatBinding && probe.control(serviceCard.id)?.preEntry == serviceGrant &&
+                probe.values[.serving] == nil && probe.ready && probe.context.session.hasNothingPending
+        }
+        let closedCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+        precondition(closedCounts == stagedBefore && model.pendingMetricTarget(serviceCard.id) == 125)
+        _ = step(15)
+        model.refreshFromHost()
+        waitForPack("first real Main owner admits exactly the staged service target and lock") {
+            probe.values[.serving] == 125 && probe.locked.contains(.serving) && probe.ready &&
+                probe.context.session.hasNothingPending
+        }
+        precondition(probe.control(serviceCard.id)?.preEntry?.token == serviceGrant?.token &&
+                     probe.control(oxygenCard.id)?.preEntry == diveGrant &&
+                     model.pendingMetricTarget(oxygenCard.id) == 100)
+        let serviceCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+        precondition(serviceCounts == (stagedBefore.0 + 1, stagedBefore.1 + 1))
+        probe.toggleLock(.serving)
+        waitForPack("release first Main lock") { !probe.locked.contains(.serving) && probe.ready }
+        // The existing fixture's ordinary service will later initialize the
+        // value again. Returning to the saved dive begins its own owner.
+        let beforeDive = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+        _ = step(18)
+        model.refreshFromHost()
+        waitForPack("first diver owner confirms maximum then current and exact lock") {
+            probe.values[.oxygenCapacity] == 110 && probe.values[.oxygenLevel] == 100 &&
+                probe.values[.swimSpeed] == 1.5 && probe.locked.contains(.swimSpeed) &&
+                probe.ready && probe.context.session.hasNothingPending
+        }
+        precondition(probe.control(oxygenCard.id)?.preEntry?.token == diveGrant?.token)
+        let diveCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
+        precondition(diveCounts == (beforeDive.0 + 3, beforeDive.1 + 1))
+        probe.toggleLock(.swimSpeed)
+        waitForPack("release first diver lock") { !probe.locked.contains(.swimSpeed) && probe.ready }
+        for (field, value) in [(DavePackProbe.Field.oxygenLevel, 40.0), (.oxygenCapacity, 90.0), (.swimSpeed, 1.0)] {
+            probe.setValue(field, value)
+            waitForPack("restore initial " + field.rawValue) { probe.values[field] == value && probe.ready }
+        }
+
         let theme = TrainerTheme.standard
         let width = theme.contentMinWidth - 2 * theme.pagePadding
         let view = TrainerPackGame.makeContent(model: model).frame(width: width)
@@ -893,9 +1011,9 @@ private struct DavePackHost {
         waitForPack("the dive's items") { probe.itemCount(probe.catalog.first { $0.id == "inventory/1015001" }!) == 9 && probe.ready }
         let context = probe.context
 
-        // Positive and negative local staging use the real fixture's verified
-        // owner and real native setter receipts. Suppress only the observation
-        // in a model-seam receipt; the actual Worker is unchanged.
+        // Real optional getter loss/return and save replacement exercise
+        // the shipped Worker's owner proof. Keep the model-seam receipt only
+        // for the existing dynamic-floor and termination checks.
         let stagedMetric = probe.metric(.swimSpeed), stagedLock = stagedMetric.lock!
         let originalSpeed = probe.values[.swimSpeed]!
         func observeForStaging() -> BackendReply {
@@ -921,16 +1039,26 @@ private struct DavePackHost {
                          && model.lockPresentation(stagedLock).phase == .waiting)
         }
         let oldWrites = try requestCount(log, "set_value", sink: logSink), oldLocks = try requestCount(log, "set_lock", sink: logSink)
-        let first = observeForStaging()
-        withhold(first)
-        let replacement = first.fixtureMetricReport { controls in
-            controls[stagedMetric.id]?["binding"] = ["generation": -1]
-            controls[stagedLock.id]?["binding"] = ["generation": -1]
-        }
-        precondition(model.applyDecodedBackendReply(replacement))
-        precondition(model.pendingMetricTarget(stagedMetric.id) == nil && !model.lockPresentation(stagedLock).enabled)
+        let oldGrant = probe.control(stagedMetric.id)?.preEntry
+        precondition(oldGrant?.phase == .eligibleOwner)
+        _ = step(42)
         model.refreshFromHost()
-        waitForPack("replacement owner never inherits pending metric") { probe.values[.swimSpeed] == originalSpeed && context.session.hasNothingPending }
+        waitForPack("real old owner missing getter") {
+            probe.values[.swimSpeed] == nil && probe.control(stagedMetric.id)?.preEntry == oldGrant &&
+                model.metricEditIssue(stagedMetric) == nil && context.session.hasNothingPending
+        }
+        probe.setValue(.swimSpeed, 1.5)
+        probe.toggleLock(.swimSpeed)
+        precondition(model.pendingMetricTarget(stagedMetric.id) == 1.5 &&
+                     model.lockPresentation(stagedLock).phase == .waiting)
+        _ = step(34) // Actual new save, not a fabricated binding.
+        _ = step(43)
+        model.refreshFromHost()
+        waitForPack("replacement owner never inherits pending metric") {
+            probe.values[.swimSpeed] == 1.3 && probe.control(stagedMetric.id)?.preEntry?.token != oldGrant?.token &&
+                model.pendingMetricTarget(stagedMetric.id) == nil &&
+                !model.lockPresentation(stagedLock).enabled && context.session.hasNothingPending
+        }
         let replacementCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(replacementCounts == (oldWrites, oldLocks))
 
@@ -944,10 +1072,21 @@ private struct DavePackHost {
         let refusedCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(refusedCounts == (oldWrites, oldLocks))
 
-        let stable = observeForStaging()
-        withhold(stable)
+        let stableGrant = probe.control(stagedMetric.id)?.preEntry
+        precondition(stableGrant?.phase == .eligibleOwner)
+        _ = step(42)
+        model.refreshFromHost()
+        waitForPack("actual same-owner optional getter is temporarily absent") {
+            probe.values[.swimSpeed] == nil && probe.control(stagedMetric.id)?.preEntry == stableGrant &&
+                model.metricEditIssue(stagedMetric) == nil && context.session.hasNothingPending
+        }
+        probe.setValue(.swimSpeed, 1.5)
+        probe.toggleLock(.swimSpeed)
+        precondition(model.pendingMetricTarget(stagedMetric.id) == 1.5 &&
+                     model.lockPresentation(stagedLock).phase == .waiting)
         let stagedCounts = (try requestCount(log, "set_value", sink: logSink), try requestCount(log, "set_lock", sink: logSink))
         precondition(stagedCounts == (oldWrites, oldLocks))
+        _ = step(43)
         model.refreshFromHost()
         waitForPack("same-owner staged target then confirmed target lock") {
             probe.values[.swimSpeed] == 1.5 && probe.locked.contains(.swimSpeed) && context.session.hasNothingPending

@@ -40,6 +40,9 @@ final class DaveDirect {
     private var verified: ProcessLifetime?
     var observedLifetime: ProcessLifetime? { observedPID == nil ? nil : verified }
     private(set) var observedPID: Int32?
+    // A draft may wait for only the first verified process at this installation.
+    // This is discovery evidence, not a live session or a writable native owner.
+    private(set) var metricAcquisition: String?
     private(set) var state: State = .absent
     /// Why the last discovery could not single out the running game.
     private(set) var targetIssue: WorkerFailure?
@@ -125,11 +128,12 @@ final class DaveDirect {
         }
     }
 
-    private var installation: SteamBundleInstall? {
+    private func installation(verifyUniqueness: Bool = false) -> SteamBundleInstall? {
         guard let home = ProcessInfo.processInfo.environment["HOME"] else { return nil }
         let install = SteamBundleInstall.resolve(
             home: URL(fileURLWithPath: home), appID: appID,
-            directory: "Dave the Diver", appName: "DaveTheDiver.app", executableName: name, bundleID: bundleID
+            directory: "Dave the Diver", appName: "DaveTheDiver.app", executableName: name, bundleID: bundleID,
+            verifyUniqueness: verifyUniqueness
         )
         guard install.matches(executableName: name, bundleID: bundleID) else { return nil }
         return install
@@ -148,10 +152,19 @@ final class DaveDirect {
     }
     #endif
 
-    var preparation: PreparationState {
+    // The existing stopped status observes preparation once. A merely
+    // launchable or fallback Steam path is not compatible-install evidence.
+    func observeStoppedPreparation() -> PreparationState {
+        metricAcquisition = nil
         #if canImport(Darwin) && arch(arm64)
-        guard let install = installation else { return .missing }
-        return PreparationState(rawValue: makePreparation(install).state.rawValue) ?? .conflict
+        guard let install = installation(verifyUniqueness: true) else { return .missing }
+        let preparation = PreparationState(rawValue: makePreparation(install).state.rawValue) ?? .conflict
+        if state == .absent, targetIssue == nil, install.uniqueInstallation,
+           preparation == .stock || preparation == .prepared,
+           (try? verifyFiles(install.executable)) != nil {
+            metricAcquisition = install.executable.resolvingSymlinksInPath().path
+        }
+        return preparation
         #else
         return .missing
         #endif
@@ -159,7 +172,7 @@ final class DaveDirect {
 
     func prepare(restore: Bool) throws {
         #if canImport(Darwin) && arch(arm64)
-        guard let install = installation, try !probe.isRunning() else { throw DaveLive.unavailable }
+        guard let install = installation(), try !probe.isRunning() else { throw DaveLive.unavailable }
         if !restore {
             do { try verifyFiles(install.executable) } catch {
                 throw WorkerFailure("incompatible", "daveTheDiver.status.incompatible")
@@ -181,7 +194,7 @@ final class DaveDirect {
 
     var canLaunch: Bool {
         #if canImport(Darwin) && arch(arm64)
-        state == .absent && targetIssue == nil && installation != nil
+        state == .absent && targetIssue == nil && installation() != nil
         #else
         false
         #endif
@@ -189,7 +202,7 @@ final class DaveDirect {
 
     func launch() throws {
         #if canImport(Darwin) && arch(arm64)
-        guard installation != nil else { throw DaveLive.unavailable }
+        guard installation() != nil else { throw DaveLive.unavailable }
         try steamLaunch.open()
         #else
         throw DaveLive.unavailable
@@ -255,6 +268,7 @@ final class DaveDirect {
 
     func locate(beforePing: () throws -> Void = {}) throws -> BackendTarget? {
         observedPID = nil
+        metricAcquisition = nil
         isWarmReady = false
         retainedReceiptPending = false
         state = .absent
@@ -284,6 +298,7 @@ final class DaveDirect {
             self.endpoint = endpoint
             isWarmReady = true
             state = .ready
+            metricAcquisition = target.executable.url.resolvingSymlinksInPath().path
             return target
         }
         #if arch(arm64)
@@ -291,6 +306,7 @@ final class DaveDirect {
             self.endpoint = endpoint
             isWarmReady = false
             state = .ready
+            metricAcquisition = target.executable.url.resolvingSymlinksInPath().path
             return target
         }
         #endif

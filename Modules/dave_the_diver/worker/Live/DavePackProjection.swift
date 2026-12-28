@@ -14,6 +14,8 @@ struct DavePackEvidence {
     let liveRestartRequired: Bool
     let observedPID: Int32?
     let directState: String
+    let metricAcquisition: String?
+    let verifiedLifetime: ProcessLifetime?
 }
 
 /// The same shipped address book is used by the sealed Core declaration and
@@ -129,6 +131,25 @@ private struct DavePackRuntimeLog {
 struct DavePackProjection {
     private let catalog: DavePackCatalog
     private var inventory = DavePackInventory()
+    // Use the shared Core/Backend authority directly. These are different
+    // actual native actor domains, never two queues of staged mutations.
+    private var diveAuthority = MetricPreEntryAuthority<DavePackEvidence.Binding, UInt32>()
+    private var serviceAuthority = MetricPreEntryAuthority<DavePackEvidence.Binding, UInt32>()
+    private static let diveFields: Set<String> = [
+        "oxygenLevel", "oxygenCapacity", "drones", "traps", "swimSpeed", "depthBonus", "hitGrace", "breathTime"
+    ]
+    private static let serviceFields: Set<String> = ["wasabi", "stamina", "serving", "charm"]
+
+    // Dave's actual native snapshot groups player/breath and Main operation/
+    // StaffDave separately. Region alone does not prove a service is open.
+    private static func ownerGeneration(_ evidence: DavePackEvidence, region: UInt32,
+                                        fields: Set<String>) -> UInt32? {
+        // At least one current editable sibling must attest the group.
+        // A generation alone could be reused by a replacement lease.
+        guard let snapshot = evidence.snapshot, snapshot.region == region, snapshot.saveToken != 0,
+              fields.contains(where: { snapshot.values[$0] != nil && !snapshot.readOnly.contains($0) }) else { return nil }
+        return snapshot.generation
+    }
     private var runtimeLog = DavePackRuntimeLog()
     private var discovery: [String: Any] = [:]
 
@@ -161,6 +182,23 @@ struct DavePackProjection {
         let payload = receipt.payload
         if payload["liveAvailable"] != nil { discovery = payload }
         inventory.observe(evidence, command: command, payload: payload)
+        // Only existing verified discovery and current native observations
+        // can provide authority. Pass refusal/cleanup/uncertainty as absence
+        // of evidence; the shared authority owns token retirement.
+        let releasing: Set<SelectedWorkerCommand> = [.disconnect, .disableAll, .resetDesired, .quit,
+            .localDisconnect, .localDisableAll, .localQuit, .prepare, .restore]
+        let acquisition = command.map { !releasing.contains($0) } == true
+            && payload["statusIssue"] == nil && payload["localCleanup"] == nil
+            && evidence.settingsAvailable && !evidence.liveRestartRequired && !evidence.retainedReceiptPending
+            && (evidence.owner == nil || (evidence.writable && evidence.snapshot != nil))
+            ? evidence.metricAcquisition : nil
+        let save = evidence.snapshot.flatMap { $0.saveToken == 0 ? nil : String($0.saveToken) }
+        let diveOwner = Self.ownerGeneration(evidence, region: 1, fields: Self.diveFields)
+        let serviceOwner = Self.ownerGeneration(evidence, region: 2, fields: Self.serviceFields)
+        let diveGrant = diveAuthority.observe(acquisition: acquisition, lifetime: evidence.verifiedLifetime,
+                                               lease: evidence.owner, owner: diveOwner, context: save)
+        let serviceGrant = serviceAuthority.observe(acquisition: acquisition, lifetime: evidence.verifiedLifetime,
+                                                     lease: evidence.owner, owner: serviceOwner, context: save)
         if payload["liveAvailable"] != nil || evidence.snapshot == nil { runtimeLog.record(evidence, payload: payload) }
         let snapshot = evidence.snapshot
         let connected = evidence.owner != nil
@@ -246,23 +284,36 @@ struct DavePackProjection {
         speed["readback"] = .object(readback)
         controls["gameSpeed"] = .object(speed)
         for field in Self.allFields {
+            // Do not suppress a genuine observation or explicit read-only
+            // refusal to manufacture an awaiting-owner report.
+            let candidate = Self.diveFields.contains(field) ? diveGrant : Self.serviceFields.contains(field) ? serviceGrant : nil
+            let grant = candidate.flatMap { candidate -> MetricPreEntry? in
+                guard !readonly.contains(field), liveIssue == nil,
+                      candidate.phase != .awaitingOwner || values[field] == nil else { return nil }
+                return candidate
+            }
+            let controlBinding = grant?.phase == .awaitingOwner ? nil : binding
+            let entry = grant?.reportValue
             var control = BackendFields()
-            control["binding"] = binding
+            control["binding"] = controlBinding
             control["value"] = values[field].map { BackendValue(number: DaveLive.displayedValue(field, $0)) }
-            control["issue"] = issue(field)
+            control["issue"] = grant == nil ? issue(field) : nil
+            control["preEntry"] = entry
             // Dynamic bounds use command units; the declared static limits
             // remain the same as the original editor.
             if let snapshot {
                 switch field {
-                case "oxygenLevel": control["ceiling"] = BackendValue(number: max(1, Double(values["oxygenCapacity"] ?? 1)))
-                case "oxygenCapacity": control["minimum"] = BackendValue(number: min(9999, max(1, Double(values["oxygenLevel"] ?? 1))))
+                case "oxygenLevel":
+                    control["ceiling"] = values["oxygenCapacity"].map { BackendValue(number: max(1, Double($0))) }
+                case "oxygenCapacity":
+                    control["minimum"] = values["oxygenLevel"].map { BackendValue(number: min(9999, max(1, Double($0)))) }
                 case "rounds":
                     control["minimum"] = .integer(0)
                     control["ceiling"] = BackendValue(number: max(1, Double(values["magazine"] ?? 1)))
                 case "magazine": control["minimum"] = BackendValue(number: min(999, max(Double(snapshot.baseRounds), Double(values["rounds"] ?? 0))))
                 case "drones", "traps", "wasabi":
                     control["minimum"] = .integer(0)
-                    if field == "wasabi" { control["ceiling"] = .integer(Int64(max(1, snapshot.maxWasabi))) }
+                    if field == "wasabi", values[field] != nil { control["ceiling"] = .integer(Int64(max(1, snapshot.maxWasabi))) }
                 case "stamina": control["minimum"] = .real(0)
                 case "battery": control["minimum"] = .real(active.contains("infiniteItems") ? 0.01 : 0)
                 default: break
@@ -275,13 +326,17 @@ struct DavePackProjection {
             }
             controls[field] = .object(control)
             if DaveLive.lockable.contains(field) {
-                var lock: BackendFields = ["binding": binding ?? .object([:])]
+                var lock = BackendFields()
+                lock["binding"] = grant?.phase == .awaitingOwner ? nil : (binding ?? .object([:]))
                 if values[field] != nil {
                     lock["value"] = .bool(locks.contains(field))
                     lock["active"] = .bool(locks.contains(field))
                 }
-                lock["issue"] = settingsIssue ?? issue(field)
-                if snapshot?.saveToken == 0, lock["issue"] == nil { lock["issue"] = Self.text("daveTheDiver.status.profile") }
+                lock["issue"] = settingsIssue ?? (grant == nil ? issue(field) : nil)
+                if grant == nil, snapshot?.saveToken == 0, lock["issue"] == nil {
+                    lock["issue"] = Self.text("daveTheDiver.status.profile")
+                }
+                if lock["issue"] == nil { lock["preEntry"] = entry }
                 controls[field + "Lock"] = .object(lock)
             }
         }
