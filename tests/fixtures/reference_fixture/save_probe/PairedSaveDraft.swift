@@ -85,7 +85,14 @@ func exercisePairedDraft(_ service: CoreSaveService, home: URL) throws {
     change["entryId"] = "resource"
     change["value"] = 0
     _ = try stageCount()
+    // A codec with no position-sensitive records retains the established
+    // pinned-source behavior, even with a stopped-only restore policy.
+    let updatedTarget = original + Data("\n".utf8)
+    try updatedTarget.write(to: file.url)
     let applied = try editor.dispatch("save_editor_apply", params: identity)
+    let backup = try service.snapshot(applied["previousSnapshotId"] as! String)
+    try SaveTransactionJourney.require(try backup.files.first?.data() == updatedTarget &&
+        backup.manifest["origin"] as? String == "automaticPreEdit", "Apply did not capture the current destination")
     try SaveTransactionJourney.require(try PairedSaveCodec().decode(file.data())["resource"] == 0, "missing explicit zero")
     change["baselineGeneration"] = applied["baselineGeneration"]
     try SaveTransactionJourney.require(try stageCount() == 0, "repeated explicit zero should be a no-op")

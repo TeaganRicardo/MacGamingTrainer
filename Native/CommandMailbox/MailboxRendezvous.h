@@ -325,6 +325,11 @@ static int mgtRdvSubmitMainThread(const MGTMailboxRdvRequest *request, uint32_t 
     (void)f64_out;
 #endif
     atomic_store_explicit(&mgt_rdv_pending, 1, memory_order_release);
+#if defined(MGT_MAILBOX_RDV_WORK_QUEUED)
+    // An event-driven module may request an asynchronous game-thread turn.
+    // The work mutex remains held: the callback must never drain it inline.
+    MGT_MAILBOX_RDV_WORK_QUEUED(peer_pid);
+#endif
 
     struct timespec deadline;
     clock_gettime(CLOCK_REALTIME, &deadline);

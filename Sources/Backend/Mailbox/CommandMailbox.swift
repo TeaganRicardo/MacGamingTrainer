@@ -59,9 +59,12 @@ final class CommandMailbox {
     private(set) var receiptPending: Bool
     private let generation: (UInt64, UInt64)
 
-    init(_ endpoint: MailboxEndpoint, onWakeEvent: (@Sendable (UInt8) -> Void)? = nil) throws {
+    /// Opt-in for a resident with explicit request wakeups. Existing frame-
+    /// driven mailbox consumers retain their unchanged producer behavior.
+    init(_ endpoint: MailboxEndpoint, wakeConsumer: Bool = false,
+         onWakeEvent: (@Sendable (UInt8) -> Void)? = nil) throws {
         self.endpoint = endpoint
-        let slot = try MailboxSlot(endpoint, onWakeEvent: onWakeEvent)
+        let slot = try MailboxSlot(endpoint, wakeConsumer: wakeConsumer, onWakeEvent: onWakeEvent)
         self.slot = slot
         generation = (slot.hi, slot.lo)
         receiptPending = slot.receiptPending
@@ -95,7 +98,10 @@ final class CommandMailbox {
 
     func poison() {
         tainted = true
-        if let slot { mgt_mailbox_poison(slot.memory, slot.hi, slot.lo) }
+        if let slot {
+            mgt_mailbox_poison(slot.memory, slot.hi, slot.lo)
+            _ = slot.notifyConsumer()
+        }
     }
 
     private func unknown(_ detail: String) -> MailboxFailure {
@@ -199,6 +205,10 @@ final class CommandMailbox {
         guard published == MGT_MAILBOX_OK else {
             throw MailboxFailure.rejected(Int32(published.rawValue), "Mailbox rejected publication")
         }
+        // A failed wake follows publication, not the pre-send failure path.
+        // Resolve the posted/claimed race through the ordinary cancellation
+        // and retained receipt logic; never publish that mutation twice.
+        if !slot.notifyConsumer() { deadline = started }
         var checkAt = started + 50_000_000
         var receipt = MGTMailboxReceipt()
         func read() throws -> Bool {
@@ -274,13 +284,17 @@ private final class MailboxSlot: @unchecked Sendable {
     private(set) var receiptPending = false
     private let wakeLock = NSLock()
     private var wake: Int32 = -1
+    private var consumerWakeFD: Int32 = -1 // guarded by wakeLock; source owns the fd
+    private let wakeConsumer: Bool
     private var wakeSource: DispatchSourceRead?
     private let wakeQueue = DispatchQueue(label: "MacGamingTrainer.MailboxWake")
     private let commandWake = DispatchSemaphore(value: 0)
     private let wakeClosed = DispatchGroup()
     private static let size = MemoryLayout<MGTMailboxSlot>.size
 
-    init(_ endpoint: MailboxEndpoint, onWakeEvent: (@Sendable (UInt8) -> Void)? = nil) throws {
+    init(_ endpoint: MailboxEndpoint, wakeConsumer: Bool,
+         onWakeEvent: (@Sendable (UInt8) -> Void)? = nil) throws {
+        self.wakeConsumer = wakeConsumer
         var template = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-slot-XXXXXX").path.utf8CString
         let fd = template.withUnsafeMutableBufferPointer { mkstemp($0.baseAddress!) }
         guard fd >= 0 else { throw MailboxFailure.notSent(errno) }
@@ -302,6 +316,13 @@ private final class MailboxSlot: @unchecked Sendable {
         guard flags >= 0, fcntl(wake, F_SETFL, flags | O_NONBLOCK) == 0,
               fcntl(wake, F_SETFD, FD_CLOEXEC) == 0, fcntl(pair[1], F_SETFD, FD_CLOEXEC) == 0 else {
             throw MailboxFailure.notSent(errno)
+        }
+        if wakeConsumer {
+            var yes: Int32 = 1
+            guard setsockopt(wake, SOL_SOCKET, SO_NOSIGPIPE, &yes,
+                             socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                throw MailboxFailure.notSent(errno)
+            }
         }
         receiptPending = try endpoint.install(generation: (hi, lo), slot: fd, wake: pair[1]).receiptPending
         let readFD = wake
@@ -335,6 +356,7 @@ private final class MailboxSlot: @unchecked Sendable {
             completion.leave()
         }
         wakeSource = source
+        if wakeConsumer { consumerWakeFD = readFD }
         source.resume()
     }
 
@@ -346,6 +368,7 @@ private final class MailboxSlot: @unchecked Sendable {
         wakeLock.lock()
         source = wakeSource
         wakeSource = nil
+        consumerWakeFD = -1
         rawFD = wake
         wake = -1
         wakeLock.unlock()
@@ -360,13 +383,34 @@ private final class MailboxSlot: @unchecked Sendable {
         return active
     }
 
+    /// The reverse datagram is only a wake hint. The generation's mapped
+    /// slot remains the sole command/close authority. A full datagram queue
+    /// already contains a hint, so it needs no additional publication.
+    func notifyConsumer() -> Bool {
+        guard wakeConsumer else { return true }
+        wakeLock.lock()
+        defer { wakeLock.unlock() }
+        guard consumerWakeFD >= 0 else { return false }
+        var byte: UInt8 = 1
+        while true {
+            let sent = Darwin.send(consumerWakeFD, &byte, 1, MSG_DONTWAIT)
+            if sent == 1 { return true }
+            if sent < 0 && errno == EINTR { continue }
+            return sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)
+        }
+    }
+
     func close() throws {
+        // An event consumer cannot observe a closed slot after we close the
+        // only notification endpoint. Publish the close first and wake once.
+        let earlyStatus = wakeConsumer ? mgt_mailbox_close(memory, hi, lo) : nil
+        if wakeConsumer { _ = notifyConsumer() }
         cancelWakeSource()
         // The serialized producer owns explicit close. Complete the descriptor
         // release before handing back the retired lease. The read handler and
         // deinit only request cancellation, since either can run on wakeQueue.
         wakeClosed.wait()
-        let status = mgt_mailbox_close(memory, hi, lo)
+        let status = earlyStatus ?? mgt_mailbox_close(memory, hi, lo)
         guard status == MGT_MAILBOX_OK else {
             throw MailboxFailure.rejected(Int32(status.rawValue), "Mailbox close failed")
         }
@@ -374,8 +418,12 @@ private final class MailboxSlot: @unchecked Sendable {
     }
 
     deinit {
+        if wakeConsumer, !closed {
+            mgt_mailbox_close(memory, hi, lo)
+            _ = notifyConsumer()
+        }
         cancelWakeSource()
-        if !closed { mgt_mailbox_close(memory, hi, lo) }
+        if !wakeConsumer, !closed { mgt_mailbox_close(memory, hi, lo) }
         munmap(memory, Self.size)
         output.deallocate()
     }

@@ -1,0 +1,5 @@
+{
+  "LOP_GET_ERGO": "__ZN16ULGameDataSystem14GetCurrentErgoEv",
+  "LOP_ADD_ERGO": "__ZN16ULGameDataSystem11AcquireSoulEi",
+  "LOP_SPEND_ERGO": "__ZN16ULGameDataSystem11ConsumeSoulEi"
+}

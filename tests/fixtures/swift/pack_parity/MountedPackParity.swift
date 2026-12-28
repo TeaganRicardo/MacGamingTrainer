@@ -311,6 +311,7 @@ extension MountedPackParity {
             let host = NSHostingView(rootView: page.frame(width: width).environmentObject(localization).trainerTheme(.standard))
             host.sizingOptions = []
             window.contentView = host
+            defer { window.contentView = nil }
             var latest: [[Drawn]] = []
             wait("\(state) editors in \(localization.language.rawValue) at \(Int(width)) points") {
                 host.layoutSubtreeIfNeeded()
@@ -330,8 +331,14 @@ extension MountedPackParity {
         }
         for language in TrainerPresentationLanguage.allCases {
             changeLanguage(language)
-            for width: CGFloat in [760, 843, 963] { check(TrainerPackView(model: model), width: width, lines: lines) }
-            check(VStack(spacing: 0) { ForEach(editors) { TrainerPackChoiceEditor(model: model, editor: $0) } }, width: 560, lines: nil)
+            // This command-line fixture has no NSApplication event loop to drain
+            // the temporary accessibility trees between successive measurements.
+            for width: CGFloat in [760, 843, 963] {
+                autoreleasepool { check(TrainerPackView(model: model), width: width, lines: lines) }
+            }
+            autoreleasepool {
+                check(VStack(spacing: 0) { ForEach(editors) { TrainerPackChoiceEditor(model: model, editor: $0) } }, width: 560, lines: nil)
+            }
         }
     }
 
@@ -385,16 +392,27 @@ struct FourPackParityJourney {
         for entry in cases { entry.prepare(defaults) }
         let journey = MountedPackParity(home: home, defaults: defaults)
         journey.start(expected: expected)
-        for entry in cases {
+        // Language switches recompute layout for all retained pages. Exercise
+        // multi-width editor matrices first, while the retained stack is small.
+        // Keep a single application, all sessions and the final revisit checks.
+        func workload(_ index: Int) -> (Int, Int) {
+            let page = journey.context(cases[index].id).model.workbench
+            return (page.editors.count, page.rows.count)
+        }
+        var completed: [Int] = []
+        for index in cases.indices.sorted(by: { workload($0) > workload($1) }) {
+            let entry = cases[index]
             journey.changeLanguage(.en)
             journey.select(entry.id)
             journey.mark("journey begins")
-            try entry.run(journey)
+            try autoreleasepool { try entry.run(journey) }
             journey.reportLayouts()
             journey.mark("journey ended")
-            print("stage5_pack_parity_ok \(entry.id)")
+            completed.append(index)
         }
         journey.finish(expected: expected)
+        // The verifier expects receipts in manifest order.
+        for index in completed.sorted() { print("stage5_pack_parity_ok \(cases[index].id)") }
         print("stage5_pack_parity_scope_ok_\(scope)")
     }
 }
