@@ -26,3 +26,7 @@ The labels above were checked against the supported 1.143476 / Steam 25481925 bi
 - NPC-owned rewards use the native NPC or reward-screen title.
 - Unknown ownership falls back to the item's own bilingual native title. If neither source nor item has a native bilingual title, the backend omits the source-group projection and the UI keeps the item as its own row; it does not manufacture an "Other Effects" source heading.
 - Acquisition IDs, capabilities, eligibility, and removal semantics are unchanged.
+
+## Minimum rarity
+
+The rarity control acts only on the native offer roll (`SetTraitsOnLoot`), so it affects naturally offered boons. Exact acquisition and `acquire_chaos_pair` never reach that roll and use the caller's `rarity` and `level`. The default minimum is Heroic. The stored `multiplier` field stays at its neutral value for older documents and cannot change native probabilities.

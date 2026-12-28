@@ -26,6 +26,14 @@ PowersLogic `285e31da5d73e83a4f2636c9b88ca242f408479fbfb67581d0630f41f73457e0`;
 KeepsakeLogic `35137290593556b6a360861ca437f28ad363df59563300519b25c0e082b9790b`;
 WeaponLogic `63921ed2c03e169b461b793a553524af1804385c54f783e9a4bfb6ebedfbe6f7`.
 
+Fixed locks beside an infinite control: turning on Infinite Gold or Infinite
+Rerolls clears the matching fixed lock and disables its button; turning it off
+does not restore the old target. The Health and Magick locks can be on together
+with Infinite Life and Infinite Magick. In either order the lock captures the
+current value and an edit moves the target. The infinite effect blocks the cost
+without refilling, the lock reapplies its target on the timer, and turning one
+off leaves the other on.
+
 Validation: the existing non-consuming currency, owner-availability, combat
 stats, force-reroll and resident identity fixtures run under Lua 5.2.4.
 These are source and synthetic resident evidence, not real-game E4.

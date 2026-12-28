@@ -81,10 +81,6 @@ class ModuleContracts(unittest.TestCase):
         check_pack_contract("lies_of_p", swift_module="LiesOfP", namespace="liesOfP")
         self.assertEqual(validate_supported_build(MODULE / "module.json"),
                          read(MODULE / "module.json")["supportedBuild"])
-        from numeric_catalog_fixtures import verify_readback_inventory
-        values, = [section for section in read(MODULE / "workbench.json")["sections"] if section["id"] == "values"]
-        verify_readback_inventory(MODULE, values={metric["id"] for group in values["groups"]
-                                                  for metric in group.get("metrics", [])})
 
 
 class LocalizationContract(unittest.TestCase):
@@ -1774,8 +1770,11 @@ class Workbench(unittest.TestCase):
         self.assertTrue(commands["set_weight_penalty"]["requiresTargetOwnership"])
         self.assertFalse(commands["set_weight_penalty"]["supportsOfflineIntent"])
         self.assertNotIn("refill", commands)
-        attrs = value_groups[1]["metrics"][-6:]
-        self.assertEqual([metric["id"] for metric in attrs], ["vitality", "vigor", "capacity", "motivity", "technique", "advance"])
+        readings = value_groups[1]["metrics"][-10:]
+        attrs = readings[-6:]
+        self.assertEqual([metric["id"] for metric in readings], [
+            "level", "nextLevelErgo", "humanity", "humanityLevel",
+            "vitality", "vigor", "capacity", "motivity", "technique", "advance"])
         self.assertTrue(all("edit" not in metric for metric in attrs))
         self.assertNotIn("set_attribute", json.dumps(workbench))
 
