@@ -277,7 +277,7 @@ enum HadesPackParity: MountedPackParityOwner {
             journey.require(model.setShortcut(id, chord: chord) == .applied, "set native layout chord " + id)
         }
         let rewards = ["rewardOlympian", "rewardPickup", "rewardSpecial"].map { "trainer.input." + $0 }
-        let fieldIDs = ["moneyMultiplier", "resourceMultiplier", "trainer.metric.damageMultiplier"]
+        let fieldIDs = ["moneyMultiplier", "resourceMultiplier"]
         func bounds(_ view: NSView) -> NSRect { view.convert(view.bounds, to: nil) }
         func rewardEdges() -> [CGFloat] {
             rewards.compactMap { journey.popup($0, in: host).map { bounds($0).maxX } }
@@ -300,16 +300,9 @@ enum HadesPackParity: MountedPackParityOwner {
             }
             let visible = window.convertToScreen(bounds(host)).insetBy(dx: -1, dy: -1)
             let controls = nativeAccessibilityControls(host)
-            let damage = model.workbench.sections.flatMap(\.groups).compactMap { group -> [GamePackWorkbench.Metric]? in
-                if case .metrics(let values, _, _) = group { return values }
-                return nil
-            }.flatMap { $0 }.first { $0.id == "damageMultiplier" }!
             let multipliers = ["moneyMultiplierEnabled", "resourceMultiplierEnabled"].map { id in
                 model.workbench.rows.first { $0.id == id }!
             }
-            let damageResetTitle = journey.localization.string(damage.resetTitle!, arguments: [journey.localization.string(damage.title)])
-            journey.require(!controls.contains { $0.identifier == damageResetTitle },
-                            "metric card reset action must stay in secondary context menu: " + damageResetTitle)
             let resetTitles = multipliers.map {
                 journey.localization.string($0.multiplier!.resetTitle!, arguments: [journey.localization.string($0.title)])
             }

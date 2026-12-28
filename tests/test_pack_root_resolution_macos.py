@@ -386,6 +386,16 @@ class PackRootResolutionTests(unittest.TestCase):
             workbench = source / "workbench.json"
             workbench_plan = json.loads(workbench.read_text())
             workbench_plan["sections"][1]["groups"].append(editor)
+            # A declared reset is a secondary action on the actual mounted
+            # percent card, not a test-only primary button.
+            power = next(metric for metric in workbench_plan["sections"][0]["groups"][0]["metrics"]
+                         if metric["id"] == "power")
+            power["resetTitle"] = "referencePack.resetPower"
+            for language, title in (("en", "Restore {0} to Default"), ("zh-CN", "恢复{0}默认值")):
+                strings = source / f"reference_pack.{language}.json"
+                table = json.loads(strings.read_text())
+                table["entries"]["referencePack.resetPower"] = title
+                strings.write_text(json.dumps(table, ensure_ascii=False))
             workbench.write_text(json.dumps(workbench_plan))
             commands = source / "commands.json"
             command_plan = json.loads(commands.read_text())
