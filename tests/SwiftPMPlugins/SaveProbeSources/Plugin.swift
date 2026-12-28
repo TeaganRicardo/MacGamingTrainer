@@ -12,6 +12,7 @@ struct SaveProbeSources: BuildToolPlugin {
             "Sources/Core/Runtime/TrainerJSON.swift",
             "Sources/Core/Runtime/BackendWire.swift",
             "Sources/Backend/State/BackendFiles.swift",
+            "Sources/Backend/State/AtomicFilePublication.swift",
             "Sources/Backend/State/VersionedDocumentStore.swift",
             "Sources/Backend/State/LinuxSHA256.swift",
             "Sources/Core/Save/TrainerSaveRequest.swift",

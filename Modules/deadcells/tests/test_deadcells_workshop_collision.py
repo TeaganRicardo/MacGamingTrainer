@@ -38,7 +38,7 @@ def main():
         )]
         sources += [
             RUNTIME / "BackendWire.swift", RUNTIME / "TrainerJSON.swift",
-            BACKEND / "WorkerAdapter.swift", BACKEND / "State/BackendFiles.swift",
+            BACKEND / "WorkerAdapter.swift", BACKEND / "State/BackendFiles.swift", BACKEND / "State/AtomicFilePublication.swift",
             ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
             *sorted((BACKEND / "Save").glob("*.swift")),
         ]
