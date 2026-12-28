@@ -742,7 +742,6 @@ package struct LosslessJSONScalars {
     private var wideEdits = [Int: String]()
 
     package init(_ data: Data, requireUniqueFields: Bool) throws {
-        let bytes = Array(data)
         var fields = 0
         var numbers = [NSNumber?]()
         var spans = [Range<Int>]()
@@ -771,7 +770,9 @@ package struct LosslessJSONScalars {
             }
         } catch let failure as Failure { throw failure }
         catch { throw Failure.invalid }
-        source = bytes
+        // The tokenizer's scratch copy is already released; do not retain
+        // a second full byte array during decoding large source documents.
+        source = Array(data)
         ranges = spans
         values = numbers
         do { root = try JSONSerialization.jsonObject(with: tree, options: .fragmentsAllowed) }

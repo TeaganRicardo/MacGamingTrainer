@@ -32,12 +32,16 @@ package enum AtomicFilePublication {
         }
         let stage = URL(fileURLWithPath: String(decoding: pattern.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self))
         let folder = destination.appendingPathComponent(String(stage.lastPathComponent.dropFirst()))
-        var published = false
-        defer { if !published { try? FileManager.default.removeItem(at: stage) } }
-        try prepare(stage)
-        BackendFiles.syncDirectory(stage)
-        try move(AT_FDCWD, stage.path, folder.path)
-        published = true
+        do {
+            try prepare(stage)
+            BackendFiles.syncDirectory(stage)
+            try move(AT_FDCWD, stage.path, folder.path)
+        } catch {
+            // Refuse the export and surface a failed cleanup rather than
+            // silently leaving uncommitted output.
+            try FileManager.default.removeItem(at: stage)
+            throw error
+        }
         BackendFiles.syncDirectory(destination)
         return folder
     }
