@@ -1523,6 +1523,7 @@ def build_live_commands_fixture(work):
         WORKSHOP / "DeadCellsLiveCatalog.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         ROOT / "Sources/Core/Runtime/WorkbenchState.swift",
+        ROOT / "Sources/Backend/State/WorkerObservation.swift",
         ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
     ]
     build_offline_fixture("deadcells_scripted_commands", modules=[], flags=(),

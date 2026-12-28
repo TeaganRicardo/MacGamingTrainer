@@ -4,7 +4,10 @@ import Foundation
 /// but owns the coordination that previously lived in the built-in SwiftUI page.
 final class DeadCellsPackSession {
     typealias Fields = [String: Any]
-    private var live: Fields?
+    private var wardrobe = OwnerBoundObservation<DeadCellsLivePresenter.WardrobeOwner, Fields>()
+    private var live: Fields? {
+        didSet { if live?["phase"] as? String != "ready" { wardrobe.bind(nil) } }
+    }
     private var metricPreEntry: Fields?
     private var detached = false
     private var descriptions: [String: [String: String]] = [:]
@@ -35,13 +38,16 @@ final class DeadCellsPackSession {
         let phase = next["phase"] as? String
         refusal = nil
         let oldOwner = live?["pid"] as? Int == next["pid"] as? Int && live?["runId"] as? Int == next["runId"] as? Int
-        if phase == "ready", oldOwner, let former = live,
-           (former["permanentRunes"] as? Fields)?["profileGeneration"] as? Int == (next["permanentRunes"] as? Fields)?["profileGeneration"] as? Int,
-           let witness = next["wardrobeWitness"] as? Fields, let prior = former["wardrobeWitness"] as? Fields,
-           witness["generation"] as? Int == prior["generation"] as? Int,
-           witness["outfitID"] as? String == prior["outfitID"] as? String,
-           witness["headID"] as? String == prior["headID"] as? String {
-            for key in ["outfitSelection", "headSelection"] where next[key] == nil { next[key] = former[key] }
+        let owner = DeadCellsLivePresenter.WardrobeOwner(next)
+        wardrobe.bind(owner)
+        if let owner {
+            let prior = wardrobe.value(for: owner)
+            var choices: Fields = [:]
+            for key in ["outfitSelection", "headSelection"] {
+                if next[key] == nil { next[key] = prior?[key] }
+                choices[key] = next[key]
+            }
+            wardrobe.publish(choices, for: owner)
         }
         live = next
         metricPreEntry = next["metricPreEntry"] as? Fields
