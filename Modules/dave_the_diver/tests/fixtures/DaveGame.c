@@ -205,7 +205,7 @@ int fixtureStep(int step) {
                 .value = {[GOLD] = 111, [BEI] = 100, [SPEED] = 1}};
             break;
         case 15:
-            frame.actor = 7; frame.region = RESTAURANT; frame.report = 44;
+            frame.actor = (UINT64_C(7) << 32) | 5; frame.region = RESTAURANT; frame.report = 44;
             frame.metrics |= (1u << WASABI) | (1u << STAMINA) | (1u << LIKES) | (1u << SERVING);
             frame.metrics |= (1u << CHARM) | (1u << TIPS) | (1u << OTHER_SALES);
             frame.supported = DAVE_PATIENCE | DAVE_WASABI | DAVE_MENU | DAVE_STAMINA;
@@ -262,6 +262,9 @@ int fixtureStep(int step) {
         case 43: daveRecord(&frame, SWIM, 1.3f); break;
         case 44: frame.speedBlocked = true; break;
         case 45: frame.speedBlocked = false; break;
+        // Restaurant room is loaded but Main service has not opened. This
+        // is the profile fallback actor, not the composite staff owner.
+        case 46: frame.region = RESTAURANT; frame.actor = frame.profile; break;
         case 40: return (running & DAVE_MENU) ? menuPortions : --menuPortions;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }

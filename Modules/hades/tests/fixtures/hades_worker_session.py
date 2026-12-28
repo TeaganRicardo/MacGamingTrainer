@@ -15,7 +15,7 @@ from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 
 
-def check_worker_session(root, launcher, invoke):
+def check_worker_session(root, launcher, invoke, metric_manifest=None):
     def files(checkout, directory):
         for path in runtime_source_files(checkout, directory):
             yield Path(__file__).with_name("WorkerSession.swift") if path.name == "HadesWorkerRuntime.swift" else path
@@ -62,6 +62,24 @@ def check_worker_session(root, launcher, invoke):
         "status", "ack", "status", "ack", "status", "ack", "disable_all", "disable-ack", "close", "ping", "status", "ack", "status", "close",
     ]
     print("Hades worker session: cold, duplicate, passive, fresh status, warm reuse, lost ACK and non-replay")
+
+    if metric_manifest is not None:
+        other = root / "metric-preentry"
+        other.mkdir()
+        shutil.copy2(home / "Child", other / "Child")
+        replies = invoke(other, launcher, [dict(id=str(i), command=command) for i, command in
+                         enumerate(("status", "connect", "status", "status"))],
+                         worker=worker, module=metric_manifest)["replies"]
+        controls = [row["result"]["workbench"]["controls"] for row in replies]
+        tokens = [row["health"]["preEntry"] for row in controls]
+        assert [row["phase"] for row in tokens] == ["awaitingOwner", "awaitingOwner", "eligibleOwner", "eligibleOwner"]
+        assert tokens[0]["token"] == tokens[1]["token"] == tokens[2]["token"] != tokens[3]["token"]
+        assert "value" not in controls[0]["health"] and "value" not in controls[1]["health"]
+        assert controls[2]["health"]["value"] == 30 and controls[2]["maxHealth"]["value"] == 50
+        assert controls[2]["healthLock"]["preEntry"] == tokens[2]
+        assert controls[2]["health"]["binding"]["target"]["metricOwner"] == "same-Hero/map-A"
+        assert controls[3]["health"]["binding"]["target"]["metricOwner"] == "same-Hero/map-B"
+        assert not any(method in (other / "trace").read_text().splitlines() for method in ("set_value", "lock_vital"))
 
     # A failed preference write outlives its session, even when the save
     # remains readable and the hero is still loading. Only Connect can clear it.

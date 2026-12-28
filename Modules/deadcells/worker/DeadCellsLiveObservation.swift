@@ -119,6 +119,7 @@ struct DeadCellsLiveObservation: Equatable {
     let sequence: UInt64
     let runID: Int
     let metricLocks: [String: Int]?
+    let metricOwner: Int32?
     let rows: [Row]
     let permanentRunes: PermanentRunes
     let loadout: [LoadoutItem]
@@ -138,13 +139,17 @@ struct DeadCellsLiveObservation: Equatable {
 
     /// Decode the fixed base and, for the current overlay, its typed lock trailer.
     init?(tokens: [String], sequence: UInt64) {
-        if tokens.count == Self.tokenCount + 1 {
+        if (Self.tokenCount + 1...Self.tokenCount + 2).contains(tokens.count) {
             guard let locks = DeadCellsMetricLocks.decode(tokens[Self.tokenCount]) else { return nil }
             metricLocks = locks
         } else {
             guard tokens.count == Self.tokenCount else { return nil }
             metricLocks = nil
         }
+        if tokens.count == Self.tokenCount + 2 {
+            guard let owner = DeadCellsLiveFields.metricOwner(tokens[Self.tokenCount + 1]) else { return nil }
+            metricOwner = owner
+        } else { metricOwner = nil }
         guard tokens[0] == String(sequence),
               let run = Int32(tokens[1]) else { return nil }
         guard tokens.allSatisfy(DeadCellsLiveReceipt.validToken) else { return nil }
@@ -154,7 +159,7 @@ struct DeadCellsLiveObservation: Equatable {
         var runeValues = [String: DeadCellsLiveValue]()
         for (field, token) in zip(DeadCellsLiveFields.fields, fieldTokens) {
             // Malaise is "-" when the game holds no finite value.
-            if field.id == "heroInfection" && token == "-" { continue }
+            if ["heroInfection", "healings"].contains(field.id) && token == "-" { continue }
             guard let value = DeadCellsLiveValue(token, as: field.kind.valueKind) else { return nil }
             if DeadCellsLiveFields.runeStateIDs.contains(field.id) {
                 runeValues[field.id] = value
@@ -358,6 +363,7 @@ struct DeadCellsLiveObservation: Equatable {
             "spawnedLevel": Self.optional(spawnedLevel),
         ]
         live["metricLocks"] = metricLocks
+        live["metricOwner"] = metricOwner.map { Int($0) }
         if let blueprintDiscovery { live["blueprintDiscovery"] = ["choiceIDs": blueprintDiscovery] }
         return live
     }
@@ -378,7 +384,7 @@ private extension DeadCellsLiveFieldKind {
 extension DeadCellsLiveObservation {
     /// The outcomes with which the overlay refuses an action, and their messages.
     static let refusals: [String: String] = [
-        "stale_item": "staleItem", "stale_profile": "staleProfile", "stale_scene": "staleScene",
+        "stale_metric_owner": "staleRun", "stale_item": "staleItem", "stale_profile": "staleProfile", "stale_scene": "staleScene",
         "blocked": "actionUnavailable", "exit_unavailable": "exitUnavailable",
         "scroll_unavailable": "scrollUnavailable", "shop_unavailable": "shopUnavailable",
         "shop_restock_unavailable": "shopRestockUnavailable", "outfit_unavailable": "outfitUnavailable",
@@ -415,6 +421,42 @@ extension DeadCellsLiveObservation {
         return (previous, remaining)
     }
 
+    /// Exact scope evidence for the newly guarded run metric mutations. It is
+    /// proof context only, never replayable command data.
+    struct MetricProof: Codable {
+        let run: Int
+        let owner: Int32
+        let field: String
+        let lockTarget: Int?
+        let scalarTarget: DeadCellsLiveValue?
+        let scalarLockTarget: Int?
+
+        init(run: Int, owner: Int32, field: String, lockTarget: Int? = nil,
+             scalarTarget: DeadCellsLiveValue? = nil, scalarLockTarget: Int? = nil) {
+            self.run = run; self.owner = owner; self.field = field
+            self.lockTarget = lockTarget; self.scalarTarget = scalarTarget; self.scalarLockTarget = scalarLockTarget
+        }
+
+        func proves(_ observation: DeadCellsLiveObservation) -> Bool {
+            guard observation.runID == run else { return false }
+            if observation.outcome == "stale_metric_owner" { return true }
+            guard observation.metricOwner == owner, observation.fieldValue(field) != nil else { return false }
+            if let lockTarget {
+                if observation.outcome == "blocked" { return true }
+                guard observation.outcome == "ok", observation.metricLocks?[field] == lockTarget else { return false }
+                return lockTarget == 0 || DeadCellsMetricLocks.wire(field, observation.fieldValue(field)?.json) == lockTarget - 1
+            }
+            // A plain scalar outcome is not a success marker. Without the
+            // expected effect (including an already armed fixed target), a
+            // lost receipt cannot settle this mutation as confirmed.
+            guard let scalarTarget, observation.isPlainWrite, observation.detail == "-",
+                  let actual = observation.fieldValue(field),
+                  let declaration = DeadCellsLiveFields.fields.first(where: { $0.id == field }),
+                  actual.matches(scalarTarget, decimal: declaration.kind == .number) else { return false }
+            return scalarLockTarget == nil || observation.metricLocks?[field] == scalarLockTarget
+        }
+    }
+
     /// The record to journal for a lost worker's command, or nil when its
     /// receipt does not show how the command ended. "-" names no outcome, so it
     /// proves no action.
@@ -423,6 +465,12 @@ extension DeadCellsLiveObservation {
         guard let text = String(validating: bytes, as: UTF8.self),
               let receipt = DeadCellsLiveReceipt(text, sequence: sequence),
               let observation = DeadCellsLiveObservation(tokens: receipt.rawTokens, sequence: sequence) else { return nil }
+        if method == "live_set", let proofContext {
+            guard let proof = try? JSONDecoder().decode(MetricProof.self, from: proofContext),
+                  proof.proves(observation) else { return nil }
+            return ["method": method, "requestId": requestID, "ackSequence": sequence,
+                    "runId": observation.runID, "outcome": observation.outcome]
+        }
         var legendaryProof: LegendaryProof?
         // A legacy keyed row can still prove a definite refusal. A positive
         // conversion must have the proof; when present it also fixes the run.

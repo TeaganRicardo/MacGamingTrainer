@@ -1373,11 +1373,16 @@ function runtime.status()
   -- A neutral target can still have an enabled native override gate. The
   -- configured number or saved intent alone is not evidence of its effect.
   local sameMounted = alive and mounted and mounted.unit == unit and mounted.objectId == unit.ObjectId
+    and runtime.hooks.SetupHeroObject ~= nil and runtime.hooks.SetupHeroObject == SetupHeroObject
+  local metricApplied = {}
   local function metricStatus(name, applied)
     local gate = metricGates[name]
     local enabled = runtime.features[gate] == true
     local confirmed = enabled and applied == true
     local nonNeutral = enabled and runtime.features[name] ~= defaults[name]
+    -- This is the observed trainer contribution through the current native
+    -- route, not a final aggregate property or an unobserved saved setting.
+    if applied == true then metricApplied[name] = metricValue(name) end
     activeFeatures[gate], dormantFeatures[gate] = confirmed, enabled and not confirmed
     activeFeatures[name], dormantFeatures[name] = nonNeutral and confirmed, nonNeutral and not confirmed
   end
@@ -1393,8 +1398,7 @@ function runtime.status()
   local scriptedMovement = movement or (ready and CurrentRun.BlockTimerFlags and CurrentRun.BlockTimerFlags.MoveHeroToRoomPosition)
   for feature, property in pairs({ moveSpeedMultiplier = "move", attackSpeedMultiplier = "attack", dashBonus = "dash",
     dodgeBonus = "dodge", criticalBonus = "crit", dashIntervalMultiplier = "dashInterval" }) do
-    local tracksMap = property == "dodge" or property == "crit" or property == "dashInterval"
-    local applied = sameMounted and (not tracksMap or mounted.combatMap == MapState)
+    local applied = sameMounted and mounted.combatMap == MapState
       and mounted[property] == metricValue(feature)
     if feature == "moveSpeedMultiplier" and scriptedMovement then applied = false end
     if feature == "dashIntervalMultiplier" and not (alive and unit.Weapons and unit.Weapons.RushWeapon) then applied = false end
@@ -1459,18 +1463,36 @@ function runtime.status()
     or (type(CurrentRun) == "table" and CurrentRun.CurrentRoom or nil)
   local roomName = type(room) == "table" and room.Name or nil
   local status = (ready and (scene == "house" or scene == "courtyard" or scene == "run")) and "ready" or "waiting"
+  local heroId = ready and (runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":" .. instanceId(unit) .. ":" .. tostring(unit.ObjectId)) or ""
+  -- A raw numeric edit belongs to this resident, loaded save, run, Hero,
+  -- room and physical map. The same Hero/ObjectId can survive a map load.
+  local metricContext
+  if resourcesReady and type(GameState) == "table" then
+    metricContext = runtime.generationId .. ":save:" .. instanceId(GameState) .. ":" .. instanceId(resourceOwner())
+      .. (type(CurrentRun) == "table" and (":run:" .. instanceId(CurrentRun)) or "")
+  end
+  local metricOwner
+  if status == "ready" and alive and metricContext and type(room) == "table" and type(MapState) == "table" then
+    metricOwner = metricContext .. ":" .. heroId .. ":" .. scene .. ":" .. instanceId(room) .. ":" .. instanceId(MapState)
+  end
+  local function heroNumber(value)
+    if not ready then return 0 end -- detached placeholder, never a bound reading
+    return tonumber(value)
+  end
   return {
     status = status, scene = scene, roomName = roomName,
-    heroReady = ready, resourcesReady = resourcesReady, heroId = ready and (runtime.generationId .. ":" .. instanceId(CurrentRun) .. ":" .. instanceId(unit) .. ":" .. tostring(unit.ObjectId)) or "",
+    heroReady = ready, resourcesReady = resourcesReady, heroId = heroId,
+    metricGeneration = runtime.generationId, metricContext = metricContext, metricOwner = metricOwner,
+    metricGaugeReady = ready and not unit.SuperActive and finite(unit.SuperMeterLimit) and unit.SuperMeterLimit >= 0 or false,
     invincible = invincible,
-    health = ready and tonumber(unit.Health) or 0, maxHealth = ready and tonumber(unit.MaxHealth) or 0,
-    money = ready and tonumber(CurrentRun.Money) or 0, rerolls = ready and tonumber(CurrentRun.NumRerolls) or 0,
-    godGauge = ready and tonumber(unit.SuperMeter) or 0, maxGodGauge = ready and tonumber(unit.SuperMeterLimit) or 0,
+    health = heroNumber(ready and unit.Health), maxHealth = heroNumber(ready and unit.MaxHealth),
+    money = heroNumber(ready and CurrentRun.Money), rerolls = heroNumber(ready and CurrentRun.NumRerolls),
+    godGauge = heroNumber(ready and unit.SuperMeter), maxGodGauge = heroNumber(ready and unit.SuperMeterLimit),
     healthLocked = healthLockValid(runtime.healthLock), healthLock = runtime.healthLock,
     moneyLocked = runtime.moneyLock ~= nil, moneyLock = runtime.moneyLock,
     rerollsLocked = runtime.rerollsLock ~= nil, rerollsLock = runtime.rerollsLock,
     resourceLocks = resourceLocks,
-    features = features, activeFeatures = activeFeatures, dormantFeatures = dormantFeatures,
+    features = features, activeFeatures = activeFeatures, dormantFeatures = dormantFeatures, metricApplied = metricApplied,
     boonRarityTarget = runtime.boonRarityTarget,
     boonForceLegendary = runtime.boonForceLegendary, boonForceDuo = runtime.boonForceDuo,
     fishingChance = runtime.fishingChance, chaosGateChance = runtime.chaosGateChance,

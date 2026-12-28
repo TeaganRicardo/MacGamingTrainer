@@ -64,6 +64,7 @@ final class HadesWorkerSession {
     private let journal: RuntimeRecoveryJournal
     private let connection: HadesColdConnect
     var observation: HadesColdConnect.Observation? { connection.observed }
+    let metricLease = UUID()
 
     init(_ owner: BackendTarget, mailbox: any HadesDirectMailbox, journal: RuntimeRecoveryJournal,
          lockRecovery: HadesLockRecovery) {
@@ -94,7 +95,8 @@ final class HadesWorkerSession {
                 try box.ping(path, owner: lifetime, deadline: deadline)
             }, configure: { id in
                 try box.configure(id, features: HadesPreferences.residentFeatures(preferences), deadline: deadline)
-            }, resume: { id in try box.status(id, resuming: true, deadline: deadline) })
+            }, validateConfigure: { $0.hasResidentPreferences && $0.matchesMetricConfiguration(preferences) },
+            resume: { id in try box.status(id, resuming: true, deadline: deadline) })
         pendingPreferences = preferences
         return try readyClock(deadline: deadline)
     }
@@ -294,7 +296,17 @@ extension HadesWorkerSession {
                     }
                 }
                 _ = try connection.perform(action.rawValue, scope: .session, requestID: requestID, deadline: deadline, current: current,
-                    validate: { $0.hasResidentPreferences }, dispatch: { try send($0, action.rawValue, values) })
+                    validate: { row in
+                        guard row.hasResidentPreferences else { return false }
+                        guard action == .setFeature, let key = params["feature"] as? String else { return true }
+                        if HadesPreferences.metricFeatures.contains(key) {
+                            return row.matchesMetricConfiguration(desired, names: [key])
+                        }
+                        if let metric = HadesPreferences.metricFeatures.first(where: { HadesPreferences.metricGate($0) == key }) {
+                            return row.matchesMetricConfiguration(desired, names: [metric])
+                        }
+                        return true
+                    }, dispatch: { try send($0, action.rawValue, values) })
             }
             var sample: ClockSample?
             if speedOnly || action == .disableAll || action == .loadProfile {
@@ -387,12 +399,12 @@ extension HadesWorkerSession {
             key = "moneyLock"
         default: throw invalid
         }
-        guard let target = params["target"] as? [String: Any], let hero = target["heroId"] as? String,
-              !hero.isEmpty, hero.utf8.elementsEqual(previous.heroID.utf8) else {
+        guard let target = params["target"] as? [String: Any], previous.metricTargetMatches(target) else {
             throw WorkerFailure("stale_target", "hades.error.staleTarget")
         }
         let result = try connection.perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
-            validate: { $0.hasValidLocks && $0.fields[key + "ed"] as? Bool == locked },
+            validate: { $0.hasValidLocks && $0.metricTargetMatches(target) &&
+                HadesPreferences.matchesRawLock(key, locked: locked, receipt: $0.fields) },
             dispatch: { try self.mailbox.send($0, method: action.rawValue, values: params, deadline: deadline) })
         preferences[key] = locked ? result.fields[key] : NSNull()
         try HadesPreferences.save(preferences, to: store)

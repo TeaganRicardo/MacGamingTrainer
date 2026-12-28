@@ -43,6 +43,8 @@ struct Hades2Connection {
     /// The serial worker either accepts one first status or discards this lease.
     struct Candidate {
         let owner: ProcessLifetime
+        let metricBinding: RuntimeTargetSession<Void, Void>.Binding
+        let metricExecutable: URL
         let requireLease: () throws -> Void
         let clearConnectDeadline: () -> Void
         let firstStatus: () throws -> (reader: Hades2SnapshotReader, reply: WorkerReply)
@@ -210,7 +212,8 @@ struct Hades2Connection {
         }
         func firstStatus() throws -> (reader: Hades2SnapshotReader, reply: WorkerReply) {
             try requireLease()
-            let reader = Hades2SnapshotReader(source: source, text: text, journal: journal, releaseOwner: session.detach)
+            let reader = Hades2SnapshotReader(source: source, text: text, journal: journal, releaseOwner: session.detach,
+                                              metricBinding: owner, metricExecutable: target.executable.url.resolvingSymlinksInPath())
             let initial = Hades2SnapshotReader.InitialStatus(
                 deadline: enforceDeadline ? deadline : now().advanced(by: .seconds(SelectedWorkerCommand.status.timeout)),
                 requireLease: requireLease, requireOwner: requireOwner
@@ -229,6 +232,8 @@ struct Hades2Connection {
         acquired = true
         return Candidate(
             owner: owner.lifetime,
+            metricBinding: owner,
+            metricExecutable: target.executable.url.resolvingSymlinksInPath(),
             requireLease: requireLease,
             clearConnectDeadline: {
                 enforceDeadline = false

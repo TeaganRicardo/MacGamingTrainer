@@ -15,6 +15,13 @@ struct Hades2DetachedScan {
     private(set) var recovery: [String: Any]?
     private(set) var fields: [String: Any] = [:]
     private(set) var pid: Int32?
+    struct MetricInstallation {
+        let bundle: URL
+        let executable: URL
+        let lifetime: ProcessLifetime?
+        let uniqueStopped: Bool
+    }
+    private(set) var metricInstallation: MetricInstallation?
 
     init(home: URL, manifest: [String: Any], recovery: [String: Any]?) throws {
         source = try Hades2InstallSource(home: home, manifest: manifest)
@@ -38,7 +45,8 @@ struct Hades2DetachedScan {
     }
 
     mutating func refresh(_ presence: Hades2Presence, migrationWarning: Bool) throws {
-        // Selection failures preserve the previous scan, including its target scope.
+        // Selection failures preserve diagnostic history, not future-owner authority.
+        metricInstallation = nil
         let current: (lifetime: ProcessLifetime, bundle: URL?)?
         do {
             current = try presence.observedApplication()
@@ -47,7 +55,7 @@ struct Hades2DetachedScan {
             selection = .failure(error)
             throw error
         }
-        let install = source.resolve(bundle: current?.bundle)
+        let install = source.resolve(bundle: current?.bundle, verifyUniqueness: current == nil)
         selection = .success(install)
         let identity: BuildEvidence
         do { identity = try inspect(install) }
@@ -66,6 +74,11 @@ struct Hades2DetachedScan {
         }
         version = reported.hasPrefix("1.") ? reported : "1." + reported
         pid = current?.lifetime.pid
+        if identity.verified, install.matches(executableName: source.name, bundleID: source.identifier) {
+            metricInstallation = .init(bundle: install.bundle.resolvingSymlinksInPath(),
+                executable: install.executable.resolvingSymlinksInPath(), lifetime: current?.lifetime,
+                uniqueStopped: current == nil && install.uniqueInstallation)
+        }
         recovery = presence.recovery(observing: current?.lifetime)
         fields.merge([
             "pid": pid as Any? ?? NSNull(), "warnings": warnings, "warningArguments": arguments,

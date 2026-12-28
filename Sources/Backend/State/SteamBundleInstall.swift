@@ -11,6 +11,16 @@ struct SteamBundleInstall {
     let bundle: URL
     let executable: URL
     let manifest: URL
+    /// True only for an opted-in discovery of exactly one complete installed
+    /// bundle. An explicit process selection or a fallback path is not this
+    /// proof; callers still verify their supported image before using it.
+    private(set) var uniqueInstallation = false
+
+    init(bundle: URL, executable: URL, manifest: URL) {
+        self.bundle = bundle
+        self.executable = executable
+        self.manifest = manifest
+    }
 
     static func metadata(at url: URL) -> [String: Any] {
         let parsed = SteamKeyValues.read(url)
@@ -19,7 +29,8 @@ struct SteamBundleInstall {
 
     static func resolve(
         home: URL, appID: String, directory: String, appName: String, executableName: String,
-        bundleID: String? = nil, selectedBundle: URL? = nil, selectedExecutable: URL? = nil
+        bundleID: String? = nil, selectedBundle: URL? = nil, selectedExecutable: URL? = nil,
+        verifyUniqueness: Bool = false
     ) -> Self {
         let root = steamRoot(home)
         let filename = manifestName(appID)
@@ -62,28 +73,109 @@ struct SteamBundleInstall {
             }
         }
         var fallback: Self?
-        for acf in manifests(root: root, appID: appID) {
-            let folder = installFolder(acf) ?? directory
+        var firstMatch: Self?
+        var identity: FileIdentity?
+        let discovery = manifestDiscovery(root: root, appID: appID)
+        var unique = discovery.complete
+        for acf in discovery.urls {
+            let folderInfo = installationFolder(acf)
+            let folder = folderInfo.name ?? directory
+            unique = unique && folderInfo.complete
             for name in folder == directory ? [directory] : [folder, directory] {
                 let candidate = install(acf, name)
-                if candidate.matches(executableName: executableName, bundleID: bundleID) { return candidate }
+                if candidate.matches(executableName: executableName, bundleID: bundleID) {
+                    if !verifyUniqueness { return candidate }
+                    if firstMatch == nil { firstMatch = candidate }
+                    // Two SteamApps spellings, library symlinks and duplicate
+                    // list entries may name the same actual bundle directory.
+                    guard let found = FileIdentity(candidate.bundle) else { unique = false; continue }
+                    if let identity { if identity != found { unique = false } }
+                    else { identity = found }
+                } else if verifyUniqueness && !isAbsent(candidate.bundle) {
+                    // An existing but unverified candidate cannot establish
+                    // unique compatible discovery for a future owner.
+                    unique = false
+                }
             }
             if fallback == nil, isFile(acf) { fallback = install(acf, folder) }
         }
+        if var firstMatch {
+            firstMatch.uniqueInstallation = unique && identity != nil && selectedExecutable == nil
+            return firstMatch
+        }
         return fallback ?? install(primary, directory)
+    }
+
+    private struct FileIdentity: Equatable {
+        let device: UInt64
+        let file: UInt64
+
+        init?(_ url: URL) {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+                  let device = attributes[.systemNumber] as? NSNumber,
+                  let file = attributes[.systemFileNumber] as? NSNumber else { return nil }
+            self.device = device.uint64Value
+            self.file = file.uint64Value
+        }
     }
 
     /// A file in the folder of a game that ships no application bundle, from the
     /// first library that holds it. Without one, its place in the default library.
     static func file(_ name: String, home: URL, appID: String, directory: String) -> URL {
         let root = steamRoot(home)
-        for acf in manifests(root: root, appID: appID) {
-            for folder in [installFolder(acf), directory].compactMap({ $0 }) {
-                let candidate = gameFolder(acf, folder).appendingPathComponent(name)
-                if isFile(candidate) { return candidate }
-            }
+        for (folder, _) in gameFolders(manifests(root: root, appID: appID), directory: directory) {
+            let candidate = folder.appendingPathComponent(name)
+            if isFile(candidate) { return candidate }
         }
         return root.appendingPathComponent("steamapps/common/\(directory)/\(name)")
+    }
+
+    /// The same Steam candidate folders, but for a stopped standalone game
+    /// that may be wrapped in an app as allowed by TrainerTargetExecutable.
+    /// Do not return a conventional fallback, or choose between launches.
+    static func uniqueExecutable(_ name: String, home: URL, appID: String, directory: String) -> URL? {
+        var found: URL?
+        var identity: FileIdentity?
+        var parent: FileIdentity?
+        let discovery = manifestDiscovery(root: steamRoot(home), appID: appID)
+        guard discovery.complete else { return nil }
+        for (folder, complete) in gameFolders(discovery.urls, directory: directory) {
+            guard complete else { return nil }
+            let entries: [URL]
+            do {
+                entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            } catch let error as NSError {
+                guard error.domain == NSCocoaErrorDomain,
+                      error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError else { return nil }
+                continue
+            }
+            let candidates = [folder.appendingPathComponent(name)] + entries
+                .filter { $0.pathExtension == "app" }
+                .map { $0.appendingPathComponent("Contents/MacOS/" + name) }
+            for candidate in candidates {
+                guard isFile(candidate) else {
+                    if !isAbsent(candidate) { return nil }
+                    continue
+                }
+                guard let actual = FileIdentity(candidate),
+                      let actualParent = FileIdentity(candidate.deletingLastPathComponent()) else { return nil }
+                if let identity {
+                    guard identity == actual, parent == actualParent else { return nil }
+                } else {
+                    found = candidate
+                    identity = actual
+                    parent = actualParent
+                }
+            }
+        }
+        return found
+    }
+
+    private static func gameFolders(_ urls: [URL], directory: String) -> some Sequence<(URL, Bool)> {
+        urls.lazy.flatMap { acf in
+            let info = installationFolder(acf)
+            return [info.name, directory].compactMap { $0 }.map { (gameFolder(acf, $0), info.complete) }
+        }
     }
 
     private static func steamRoot(_ home: URL) -> URL {
@@ -96,14 +188,33 @@ struct SteamBundleInstall {
         acf.deletingLastPathComponent().appendingPathComponent("common/" + folder)
     }
 
-    private static func installFolder(_ acf: URL) -> String? {
-        let folder = (metadata(at: acf)["installdir"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return folder?.isEmpty == false ? folder : nil
+    private static func installationFolder(_ acf: URL) -> (name: String?, complete: Bool) {
+        let parsed = SteamKeyValues.read(acf)
+        let folder = (parsed["appstate"]?.section ?? parsed)["installdir"]?.text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (folder?.isEmpty == false ? folder : nil, parsed.complete)
     }
 
+    private static func installFolder(_ acf: URL) -> String? { installationFolder(acf).name }
+
     private static func manifests(root: URL, appID: String) -> [URL] {
-        libraries(root: root, appID: appID).flatMap { library in
+        manifestDiscovery(root: root, appID: appID).urls
+    }
+
+    private static func manifestDiscovery(root: URL, appID: String) -> (urls: [URL], complete: Bool) {
+        let discovery = libraries(root: root, appID: appID)
+        let urls = discovery.urls.flatMap { library in
             ["steamapps", "SteamApps"].map { library.appendingPathComponent($0 + "/" + manifestName(appID)) }
+        }
+        return (urls, discovery.complete)
+    }
+
+    fileprivate static func isAbsent(_ url: URL) -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return false
+        } catch let error as NSError {
+            return error.domain == NSCocoaErrorDomain
+                && (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError)
         }
     }
 
@@ -123,15 +234,22 @@ struct SteamBundleInstall {
         return true
     }
 
-    private static func libraries(root: URL, appID: String) -> [URL] {
+    private static func libraries(root: URL, appID: String) -> (urls: [URL], complete: Bool) {
         var preferred = [URL](), other = [URL]()
+        var complete = true
         for path in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
             let parsed = SteamKeyValues.read(root.appendingPathComponent(path))
+            complete = complete && parsed.complete
+            if let wrapper = parsed["libraryfolders"], wrapper.section == nil { complete = false }
             let section = parsed["libraryfolders"]?.section ?? parsed
             for key in section.keys {
                 let record = section[key]?.section
                 let raw = record?["path"]?.text ?? (key.allSatisfy(\.isNumber) ? section[key]?.text : nil)
-                guard let path = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else { continue }
+                guard let path = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty else {
+                    if key.allSatisfy(\.isNumber) { complete = false }
+                    continue
+                }
+                if !path.hasPrefix("/") { complete = false }
                 let url = URL(fileURLWithPath: path, isDirectory: true)
                 if record?["apps"]?.section?[appID] != nil { preferred.append(url) }
                 else { other.append(url) }
@@ -139,7 +257,7 @@ struct SteamBundleInstall {
             if !preferred.isEmpty || !other.isEmpty { break }
         }
         var seen = Set<String>()
-        return (preferred + other + [root]).filter { seen.insert($0.path).inserted }
+        return ((preferred + other + [root]).filter { seen.insert($0.path).inserted }, complete)
     }
 }
 
@@ -184,6 +302,9 @@ private struct SteamKeyValues {
     }
 
     private(set) var keys = [String]()
+    // Legacy selection still uses partially available metadata. A positive
+    // uniqueness proof requires the entire candidate registry to be readable.
+    private(set) var complete = false
     private var fields = [String: Value]()
     subscript(key: String) -> Value? { fields[key] }
     var dictionary: [String: Any] {
@@ -196,7 +317,12 @@ private struct SteamKeyValues {
     }
 
     static func read(_ url: URL) -> Self {
-        guard let bytes = try? Data(contentsOf: url) else { return Self() }
+        guard let bytes = try? Data(contentsOf: url) else {
+            var result = Self()
+            result.complete = SteamBundleInstall.isAbsent(url)
+            return result
+        }
+        var complete = String(data: bytes, encoding: .utf8) != nil
         var chars = String(decoding: bytes, as: UTF8.self).unicodeScalars[...]
         func next() -> String? {
             while let ch = chars.first {
@@ -209,7 +335,9 @@ private struct SteamKeyValues {
                 if ch == "\"" {
                     chars.removeFirst()
                     var result = ""
-                    while let item = chars.popFirst(), item != "\"" {
+                    var closed = false
+                    while let item = chars.popFirst() {
+                        if item == "\"" { closed = true; break }
                         if item == "\\", let escaped = chars.popFirst() {
                             switch escaped {
                             case "n": result += "\n"
@@ -219,6 +347,7 @@ private struct SteamKeyValues {
                             }
                         } else { result.unicodeScalars.append(item) }
                     }
+                    if !closed { complete = false }
                     return result
                 }
                 let word = chars.prefix { !$0.properties.isWhitespace && $0 != "{" && $0 != "}" && $0 != "\"" }
@@ -227,17 +356,23 @@ private struct SteamKeyValues {
             }
             return nil
         }
-        func object() -> Self {
+        func object(nested: Bool) -> Self {
             var result = Self()
-            while let token = next(), token != "}" {
-                if token == "{" { continue }
-                guard let raw = next(), raw != "}" else { break }
+            var closed = false
+            while let token = next() {
+                if token == "}" { closed = true; break }
+                if token == "{" { complete = false; continue }
+                guard let raw = next(), raw != "}" else { complete = false; break }
                 let key = token.lowercased()
                 if result.fields[key] == nil { result.keys.append(key) }
-                result.fields[key] = raw == "{" ? .object(object()) : .string(raw)
+                else { complete = false }
+                result.fields[key] = raw == "{" ? .object(object(nested: true)) : .string(raw)
             }
+            if closed != nested { complete = false }
             return result
         }
-        return object()
+        var result = object(nested: false)
+        result.complete = complete && !result.keys.isEmpty
+        return result
     }
 }

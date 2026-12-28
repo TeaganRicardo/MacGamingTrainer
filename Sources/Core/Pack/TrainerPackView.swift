@@ -93,7 +93,7 @@ private struct TrainerPackMetrics: View {
     @State private var drafts = TrainerObservedDrafts<String>()
 
     var body: some View {
-        let observed = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, text($0)) } + metrics.compactMap(\.maximumEdit).map { ($0.id, model.reading($0.id)?.numberText ?? "") })
+        let observed = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, text($0)) } + metrics.compactMap(\.maximumEdit).map { ($0.id, maximumText($0.id)) })
         let generations = observed.keys.reduce(into: [String: UInt64]()) { $0[$1] = model.controlGeneration($1) }
         TrainerMetricGrid(columns: columns) { ForEach(metrics, content: card) }
             .trainerObservedDrafts($drafts, observed: observed, releasingLostFocus: $focused)
@@ -132,15 +132,15 @@ private struct TrainerPackMetrics: View {
             let maxID = maxEdit?.id ?? metric.id + ".maximum"
             let maxGeneration = model.controlGeneration(maxID)
             let maxIssue = maxEdit.flatMap(model.maximumIssue)
-            let maxText = maxEdit.flatMap { model.reading($0.id)?.numberText }
+            let maxText = maxEdit.map { maximumText($0.id) }
             TrainerVitalMetricCard(
                 title: title, icon: icon, tint: tint, current: draft,
                 maximum: maxEdit == nil ? .constant(control?.maximum?.numberText ?? "") : $drafts.binding(maxID, default: maxText ?? ""),
                 focus: $focused, currentField: metric.id, onCurrentCommit: commit,
                 onMaximumCommit: { input in
-                    guard let maxEdit, model.controlGeneration(maxID) == maxGeneration else { return model.reading(maxID)?.numberText ?? "" }
+                    guard let maxEdit, model.controlGeneration(maxID) == maxGeneration else { return maximumText(maxID) }
                     let report = model.state?.controls[maxID]
-                    return input.finished(showing: model.reading(maxID)?.numberText ?? "", localization: localization, parse: {
+                    return input.finished(showing: maximumText(maxID), localization: localization, parse: {
                         try maxEdit.count.parse($0, capacity: report?.capacity, floor: report?.minimum, ceiling: report?.ceiling)
                     }) { model.set(maxEdit, to: $0, title: metric.title, generation: maxGeneration) }
                 }, maximumField: maxID,
@@ -248,6 +248,11 @@ private struct TrainerPackMetrics: View {
         }
     }
 
+    private func maximumText(_ id: String) -> String {
+        if let pending = model.pendingMetricTarget(id) { return BackendValue(number: pending).numberText ?? "" }
+        return model.reading(id)?.numberText ?? ""
+    }
+
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
         if metric.style == .clock, let seconds = model.pendingMetricTarget(metric.id) ?? model.number(metric.id),
            seconds.isFinite, abs(seconds) <= 999_999 {
@@ -273,18 +278,19 @@ private struct TrainerPackMetrics: View {
         guard !input.changed || generation == model.controlGeneration(metric.id), let edit = metric.edit else {
             return text(metric)
         }
+        let limits = model.metricDraftLimits(metric)
         return input.finished(showing: text(metric), localization: localization, parse: {
             switch edit.bounds {
             case .count(let count):
                 if metric.style == .clock {
                     guard let seconds = TrainerCountField.seconds($0, maximum: Int(count.maximum)),
-                          count.accepts(Double(seconds), capacity: model.state?.controls[metric.id]?.capacity, floor: model.state?.controls[metric.id]?.minimum, ceiling: model.state?.controls[metric.id]?.ceiling) else {
+                          count.accepts(Double(seconds), capacity: limits.capacity, floor: limits.floor, ceiling: limits.ceiling) else {
                         throw TrainerPackRejection(reason: TrainerCountField.secondsRejection(maximum: Int(count.maximum)))
                     }
                     return Double(seconds)
                 }
-                return try count.parse($0, capacity: model.state?.controls[metric.id]?.capacity, floor: model.state?.controls[metric.id]?.minimum, ceiling: model.state?.controls[metric.id]?.ceiling)
-            case .percent(let percent): return try percent.parse($0, floor: model.state?.controls[metric.id]?.minimum)
+                return try count.parse($0, capacity: limits.capacity, floor: limits.floor, ceiling: limits.ceiling)
+            case .percent(let percent): return try percent.parse($0, floor: limits.floor)
             }
         }) { model.set(metric, to: $0, generation: generation) }
     }

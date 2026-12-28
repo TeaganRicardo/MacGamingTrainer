@@ -40,7 +40,7 @@ final class DeadCellsLiveController {
     }
 
     private static let targetChanged: Set<String> = [
-        "stale_scene", "stale_item", "outfit_unavailable", "head_unavailable",
+        "stale_scene", "stale_metric_owner", "stale_item", "outfit_unavailable", "head_unavailable",
     ]
     /// overlay_fields.py EDITABLE: the overlay operation each editable live field writes.
     private static let editableOperations: [String: Int32] = [
@@ -103,6 +103,7 @@ final class DeadCellsLiveController {
     }
 
     func invalidateObservation() {
+        _ = metricGrant(.unavailable)
         observed = nil
         presenter.reset()
     }
@@ -112,6 +113,16 @@ final class DeadCellsLiveController {
     }
 
     func runs(_ pid: Int32) -> Bool { route.runs(pid) }
+
+    func detachedMetricGrant() -> [String: Any]? { metricGrant(.stopped) }
+
+    private func metricGrant(_ opportunity: DeadCellsMetricOpportunity) -> [String: Any]? {
+        route.metricPreEntry(opportunity).map { ["token": $0.token.uuidString, "phase": $0.phase.rawValue] }
+    }
+
+    private func attachMetricGrant(_ live: inout [String: Any], owner: Int32?) {
+        live["metricPreEntry"] = metricGrant(owner.map(DeadCellsMetricOpportunity.ready) ?? .unavailable)
+    }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String? = nil,
                   preferences: inout DeadCellsPreferences) throws -> WorkerReply {
@@ -168,6 +179,7 @@ final class DeadCellsLiveController {
             // No fresh receipt authorizes the old run. Preserve the durable
             // settings, retire live controls, and let a later pure observation
             // independently establish the current run.
+            _ = metricGrant(.unavailable)
             let phase = failure.code == "runtime_not_ready" ? "waiting" : "unavailable"
             var live: [String: Any] = ["phase": phase, "rows": []]
             live["pid"] = pid.map { Int($0) }
@@ -233,7 +245,8 @@ final class DeadCellsLiveController {
         guard let observation = Self.decodeObservation(stale.receipt) else { return }
         let recorded = record(observation, runChanged: true)
         guard let catalog = try? loadCatalog() else { return }
-        let live = presenter.live(recorded, pid: stale.pid, catalog: catalog)
+        var live = presenter.live(recorded, pid: stale.pid, catalog: catalog)
+        attachMetricGrant(&live, owner: recorded.metricOwner)
         errorState = WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                                  target: ["kind": "process", "pid": Int(stale.pid)])
     }
@@ -245,7 +258,8 @@ final class DeadCellsLiveController {
         guard let observation = Self.decodeObservation(mismatch.receipt) else { return }
         let recorded = record(observation, runChanged: previousRun != nil && observation.runID != previousRun)
         guard mismatch.stateful || publishApplyReadback, let catalog = try? loadCatalog() else { return }
-        let live = presenter.live(recorded, pid: mismatch.pid, catalog: catalog)
+        var live = presenter.live(recorded, pid: mismatch.pid, catalog: catalog)
+        attachMetricGrant(&live, owner: recorded.metricOwner)
         errorState = WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                                  target: ["kind": "process", "pid": Int(mismatch.pid)])
     }
@@ -255,6 +269,7 @@ final class DeadCellsLiveController {
                             extra: [String: Any] = [:]) throws -> WorkerReply {
         let catalog = try loadCatalog()
         var live = presenter.live(observation, pid: pid, catalog: catalog)
+        attachMetricGrant(&live, owner: observation.metricOwner)
         for (key, value) in extra { live[key] = value }
         return WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                            target: ["kind": "process", "pid": Int(pid)])
@@ -281,13 +296,17 @@ final class DeadCellsLiveController {
             pid = nil
             lastAttachingPID = nil
             presenter.reset()
-            return preferences.observation(live: ["phase": "stopped", "rows": []])
-        case .waiting(let pid):
+            var live: [String: Any] = ["phase": "stopped", "rows": []]
+            live["metricPreEntry"] = metricGrant(.stopped)
+            return preferences.observation(live: live)
+        case .waiting(let pid, let verifiedNoRun):
             observePreferenceOwner(pid, readOnly: readOnly, preferences: &preferences)
             observed = nil
             self.pid = pid
             presenter.reset()
-            return preferences.observation(live: ["phase": "waiting", "pid": Int(pid), "rows": []])
+            var live: [String: Any] = ["phase": "waiting", "pid": Int(pid), "rows": []]
+            live["metricPreEntry"] = metricGrant(verifiedNoRun ? .waiting : .unavailable)
+            return preferences.observation(live: live)
         case .ready(let pid, let receipt):
             let catalog = try loadCatalog()
             guard var observation = Self.decodeObservation(receipt) else {
@@ -302,6 +321,7 @@ final class DeadCellsLiveController {
             observePreferenceOwner(pid, readOnly: readOnly, preferences: &preferences)
             observed = observation
             self.pid = pid
+            attachMetricGrant(&live, owner: observation.metricOwner)
             if !readOnly && preferences.preferencesPending { live["preferencesPending"] = true }
             return WorkerReply(["live": live, "connected": true, "desired": preferences.desired],
                                target: ["kind": "process", "pid": Int(pid)])
@@ -363,9 +383,11 @@ final class DeadCellsLiveController {
     private func attempt(_ method: String, operation: Int32, value: Int32 = 0, payload: Data = Data(),
                          target: Int32 = 0, run: Int32, recoverable: Bool = true,
                          legendaryProof: DeadCellsLiveObservation.LegendaryProof? = nil, blockedFailure: WorkerFailure? = nil,
+                         metricProof: DeadCellsLiveObservation.MetricProof? = nil,
                          check: @escaping (DeadCellsLiveObservation) -> DeadCellsLiveVerdict? = { _ in nil })
         throws -> (pid: Int32, observation: DeadCellsLiveObservation, detail: String) {
         let recoveryContext = try legendaryProof.map { try JSONEncoder().encode($0) }
+            ?? metricProof.map { try JSONEncoder().encode($0) }
         let result = try send(method, operation: operation, value: value, payload: payload, target: target, run: run,
                               recoverable: recoverable, recoveryContext: recoveryContext,
                               verdict: attemptVerdict(method, run: run, blockedFailure: blockedFailure,
@@ -396,7 +418,9 @@ final class DeadCellsLiveController {
         presenter.reset()
         try route.launch()
         preferences.markPending(!DeadCellsPreferences.isDefault(preferences.desired))
-        return preferences.observation(live: ["phase": "stopped", "rows": []], independent: true)
+        var live: [String: Any] = ["phase": "stopped", "rows": []]
+        live["metricPreEntry"] = metricGrant(.stopped)
+        return preferences.observation(live: live, independent: true)
     }
 
     private func state(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {
@@ -498,13 +522,24 @@ final class DeadCellsLiveController {
     }
 
     private func set(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {
-        if Self.exact(params, ["lockField", "value", "runId"]) {
+        if Self.exact(params, ["lockField", "value", "runId"]) ||
+            Self.exact(params, ["lockField", "value", "runId", "metricOwner"]) {
             return try setMetricLock(params, preferences: &preferences)
         }
         if Self.exact(params, ["field", "value", "runId", "slot", "token"]) {
             guard let field = params["field"] as? String, field == "ammo",
                   let slot = params["slot"] as? String, Op.setAmmo[slot] != nil else { throw Self.invalid }
             return try setAmmunition(params, slot: slot, preferences: &preferences)
+        }
+        if Self.exact(params, ["field", "value", "runId", "metricOwner"]) {
+            guard let field = params["field"] as? String, DeadCellsLiveFields.metricOwnerFields.contains(field) else {
+                throw Self.invalid
+            }
+            let observation = try requireObservedRun(params["runId"])
+            guard let owner = observation.metricOwner, Self.int(params["metricOwner"]) == Int(owner) else {
+                throw WorkerFailure("stale_run", "deadcells.live.staleRun")
+            }
+            return try change(field, params["value"], preferences: &preferences)
         }
         guard Self.exact(params, ["field", "value"]), let field = params["field"] as? String else {
             throw Self.invalid
@@ -519,12 +554,24 @@ final class DeadCellsLiveController {
               observation.metricLocks?[field] != nil, let operation = Self.editableOperations[field],
               let observed = observation.fieldValue(field) else { throw Self.invalid }
         let factor = DeadCellsMetricLocks.factors.contains(field)
+        let owner: Int32? = factor ? nil : observation.metricOwner
+        if factor {
+            guard params["metricOwner"] == nil else { throw Self.invalid }
+        } else {
+            guard let owner,
+                  params["metricOwner"] == nil || Self.int(params["metricOwner"]) == Int(owner) else {
+                throw WorkerFailure("stale_run", "deadcells.live.staleRun")
+            }
+        }
         let target: Any? = factor ? preferences.desired[field] : observed.json
         guard let wire = DeadCellsMetricLocks.wire(field, target), wire >= 0, wire < Int32.max else { throw Self.invalid }
         let encoded = enabled ? wire + 1 : 0
+        let proof = owner.map { DeadCellsLiveObservation.MetricProof(run: observation.runID, owner: $0, field: field, lockTarget: encoded) }
         let result = try attempt("live_set", operation: Op.setMetricLock, value: Int32(encoded),
-                                 target: operation, run: Int32(observation.runID), recoverable: !factor) { next in
-            guard next.metricLocks?[field] == encoded else { return .contradicted }
+                                 payload: owner.map(Self.int32Payload) ?? Data(),
+                                 target: operation, run: Int32(observation.runID), recoverable: !factor,
+                                 metricProof: proof) { next in
+            guard owner == nil || next.metricOwner == owner, next.metricLocks?[field] == encoded else { return .contradicted }
             if enabled || factor {
                 let effective = enabled ? wire : DeadCellsMetricLocks.scale(field)
                 guard DeadCellsMetricLocks.wire(field, next.fieldValue(field)?.json) == effective else {
@@ -572,11 +619,24 @@ final class DeadCellsLiveController {
         let before = observation.fieldValue(fieldID)
         let decimal = field.kind == .number
         let (argument, expected) = Self.argument(value)
-        let previousLock = observation.metricLocks?[fieldID]
-        let result = try send("live_set", operation: operation, value: argument, run: run,
+        let expectedLock = observation.metricLocks?[fieldID].flatMap { previous -> Int? in
+            guard let wire = DeadCellsMetricLocks.wire(fieldID, expected.json) else { return nil }
+            let armed = DeadCellsMetricLocks.factors.contains(fieldID)
+                ? wire != DeadCellsMetricLocks.scale(fieldID) : previous != 0
+            return armed ? wire + 1 : 0
+        }
+        let scoped = DeadCellsLiveFields.metricOwnerFields.contains(fieldID)
+        let owner = scoped ? observation.metricOwner : nil
+        guard !scoped || (owner != nil && before != nil) else {
+            throw WorkerFailure("stale_run", "deadcells.live.staleRun")
+        }
+        let proof = owner.map { DeadCellsLiveObservation.MetricProof(run: observation.runID, owner: $0, field: fieldID,
+                                                                    scalarTarget: expected, scalarLockTarget: expectedLock) }
+        let result = try send("live_set", operation: operation, value: argument, target: owner ?? 0, run: run,
                               recoverable: !DeadCellsPreferences.tracks(field: fieldID),
+                              recoveryContext: try proof.map { try JSONEncoder().encode($0) },
                               verdict: scalarVerdict(run: run, field: fieldID, expected: expected, before: before,
-                                                     decimal: decimal, previousLock: previousLock))
+                                                     decimal: decimal, expectedLock: expectedLock, owner: owner))
         let next = record(result.observation)
         pid = result.pid
         if let observedValue = next.fieldValue(fieldID) {
@@ -586,21 +646,19 @@ final class DeadCellsLiveController {
     }
 
     private func scalarVerdict(run: Int32, field: String, expected: DeadCellsLiveValue,
-                               before: DeadCellsLiveValue?, decimal: Bool, previousLock: Int? = nil)
-        -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
+                               before: DeadCellsLiveValue?, decimal: Bool, expectedLock: Int? = nil,
+                               owner: Int32? = nil) -> (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict {
         { receipt in
             guard let next = Self.decodeObservation(receipt) else {
                 return .contradicted
             }
+            if owner != nil, next.outcome == "stale_metric_owner" { return .stale }
             guard next.isPlainWrite else { return .contradicted }
             let runChanged = next.runID != Int(run)
             guard runChanged || next.detail == "-" else { return .contradicted }
             if runChanged { return .stale }
-            if let previousLock, let wire = DeadCellsMetricLocks.wire(field, expected.json) {
-                let armed = DeadCellsMetricLocks.factors.contains(field)
-                    ? wire != DeadCellsMetricLocks.scale(field) : previousLock != 0
-                guard next.metricLocks?[field] == (armed ? wire + 1 : 0) else { return .contradicted }
-            }
+            guard owner == nil || next.metricOwner == owner else { return .contradicted }
+            if let expectedLock, next.metricLocks?[field] != expectedLock { return .contradicted }
             return Self.confirmValue(next, field: field, expected: expected, before: before, decimal: decimal)
         }
     }
@@ -1131,12 +1189,7 @@ final class DeadCellsLiveController {
                                      decimal: Bool) -> DeadCellsLiveVerdict {
         let actual = observation.fieldValue(field)
         func matches(_ value: DeadCellsLiveValue?, _ target: DeadCellsLiveValue) -> Bool {
-            guard let value else { return false }
-            if decimal, case .number(let left) = value, case .number(let right) = target {
-                return (left * decimalScale).rounded(.toNearestOrEven)
-                    == (right * decimalScale).rounded(.toNearestOrEven)
-            }
-            return value == target
+            value?.matches(target, decimal: decimal) == true
         }
         if matches(actual, expected) { return .accepted }
         let outcome = actual == nil ? "unavailable" : (matches(before, actual!) ? "unchanged" : "different")

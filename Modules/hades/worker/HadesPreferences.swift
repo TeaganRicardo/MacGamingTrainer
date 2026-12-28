@@ -124,6 +124,27 @@ enum HadesPreferences {
             keys == original.union(["boonRarityEnabled", "gameSpeed"])
     }
 
+    static func receiptBool(_ value: Any?) -> Bool? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return value.boolValue
+    }
+
+    /// An enabled raw lock confirms its actual captured target, not just its
+    /// selected flag. Disabled receipts must no longer carry a lock target.
+    static func matchesRawLock(_ id: String, locked: Bool, receipt: Fields) -> Bool {
+        guard receiptBool(receipt[id + "ed"]) == locked else { return false }
+        guard locked else { return receipt[id] == nil || receipt[id] is NSNull }
+        if id == "healthLock" {
+            guard let pair = receipt[id] as? Fields,
+                  let current = BackendFiles.number(pair["current"]),
+                  let maximum = BackendFiles.number(pair["max"]),
+                  current >= 1, maximum >= current else { return false }
+            return BackendFiles.number(receipt["health"]) == current && BackendFiles.number(receipt["maxHealth"]) == maximum
+        }
+        guard id == "moneyLock" || id == "rerollsLock", let value = BackendFiles.number(receipt[id]) else { return false }
+        return BackendFiles.number(receipt[String(id.dropLast(4))]) == value
+    }
+
     static func number(_ value: Any?, _ range: ClosedRange<Double>, integral: Bool = false) throws -> Double {
         guard let number = BackendFiles.number(value, in: range),
               !integral || number.rounded() == number

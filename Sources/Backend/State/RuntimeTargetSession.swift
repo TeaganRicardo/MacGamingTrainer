@@ -114,6 +114,61 @@ final class RuntimeTargetSession<Settings, Observation> {
     }
 }
 
+/// Project one positively verified metric acquisition, without storing a
+/// requested value or sending a command. A module supplies its real install/
+/// native domain, exact process lifetime, lease and owner; missing evidence
+/// is never inferred here. Owners that share a native domain share this scope.
+struct MetricPreEntryAuthority<Lease: Equatable, Owner: Equatable> {
+    private var token: UUID?
+    private var acquisition: String?
+    private var lifetime: ProcessLifetime?
+    private var lease: Lease?
+    private var context: String?
+    private(set) var currentOwner: Owner?
+    // Losing a pinned process or owner cannot start another awaiting grant in
+    // that process. A positively verified stopped installation is a new scope.
+    private var needsOwner = false
+
+    mutating func retire() {
+        needsOwner = needsOwner || lifetime != nil || currentOwner != nil
+        token = nil
+        acquisition = nil
+        lifetime = nil
+        lease = nil
+        context = nil
+        currentOwner = nil
+    }
+
+    mutating func observe(acquisition: String?, lifetime: ProcessLifetime?, lease: Lease?,
+                          owner: Owner?, context: String? = nil) -> MetricPreEntry? {
+        guard let acquisition, !acquisition.isEmpty,
+              lifetime == nil || lifetime?.nativeReceiptStartToken != nil,
+              lease == nil || lifetime != nil,
+              owner == nil || (lease != nil && lifetime != nil) else {
+            retire()
+            return nil
+        }
+        if self.acquisition != nil && (self.acquisition != acquisition
+            || self.lifetime.map { lifetime?.same($0) != true } == true
+            || self.lease.map { $0 != lease } == true
+            || self.context.map { $0 != context } == true
+            || currentOwner.map { $0 != owner } == true) {
+            retire()
+        }
+        if needsOwner, owner == nil {
+            guard lifetime == nil, lease == nil, context == nil else { return nil }
+            needsOwner = false
+        }
+        if token == nil { token = UUID() }
+        self.acquisition = acquisition
+        self.lifetime = lifetime
+        self.lease = lease
+        self.context = context
+        currentOwner = owner
+        return token.map { .init(token: $0, phase: owner == nil ? .awaitingOwner : .eligibleOwner) }
+    }
+}
+
 /// A released debugger is permission to verify the mailbox, never runtime readiness.
 enum MailboxBootstrapResult: Equatable {
     case notSent, refused(String), unknown, released

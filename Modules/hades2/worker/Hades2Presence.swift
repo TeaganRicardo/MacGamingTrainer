@@ -50,6 +50,10 @@ final class Hades2Presence {
     private let probe: BackendTargetProbe
     let journal: RuntimeRecoveryJournal
     private var refusedImage: ProcessLifetime?
+    // Retain only the existing process observation, not an additional scan.
+    // A failed probe is not positive absence or evidence of the prior target.
+    private(set) var hasApplicationObservation = false
+    private(set) var lastApplication: (lifetime: ProcessLifetime, bundle: URL?)?
 
     init(directory: URL, probe: BackendTargetProbe, refusedImage: ProcessLifetime? = nil) {
         self.probe = probe
@@ -78,7 +82,14 @@ final class Hades2Presence {
 
     func observedApplication() throws -> (lifetime: ProcessLifetime, bundle: URL?)? {
         let name = WorkerConfiguration.displayName
-        do { return try probe.observedApplication() }
+        hasApplicationObservation = false
+        lastApplication = nil
+        do {
+            let observed = try probe.observedApplication()
+            lastApplication = observed
+            hasApplicationObservation = true
+            return observed
+        }
         catch let error as BackendTargetError { throw error.workerFailure }
         catch {
             let cause = error as NSError

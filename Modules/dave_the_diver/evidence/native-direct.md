@@ -71,6 +71,34 @@ earlier [Unity plug-in](../worker/Live/DaveUnityPlugin.swift) installation.
 Steam updates may require repeating debug-signature preparation. Never use
 Steam verification as a substitute for validating a new build.
 
+### First eligible metric owner
+
+Core owns the pending metric, maximum/current/lock order, cancellation and
+confirmation. The Worker only supplies positive scoped evidence via the shared
+`MetricPreEntryAuthority`; no pending numeric value is stored in Dave. A stopped
+grant requires one uniquely resolved compatible Steam installation, exact
+supported image/dependency verification, and a clear recovery journal. It can
+claim only the first verified process and lease, then the first nonzero native
+save token and actual editable owner. The two fixed native domains are:
+
+- Initialized local player/breath handler: oxygen current/maximum, drones,
+  traps, swim speed, depth, hit grace and breath time (`DaveUnity.h:sampleDive`).
+- Main restaurant operation and StaffDave: stamina, wasabi, serving and charm
+  (`DaveRestaurant.h:readRestaurant`). The closed restaurant's profile fallback
+  actor is not the Main service owner.
+
+Weapon rounds/magazine, focused tool charge/uses, combat buffs, cargo/loot,
+wallet/profile balances and selected service/report results still require their
+current native readings; these controls do not acquire an ambiguous future
+selection. A temporarily absent optional value in a proven fixed owner stays
+unobserved; it can stage a local draft but cannot submit until actual readback.
+A current editable sibling establishes the group's native generation; absence
+of the whole group's evidence withdraws its owner. A save, owner, lease,
+process, refusal, release or uncertainty retires the old grant.
+The existing synthetic native Workbench and SetupPack journeys exercise these
+routes, including maximum-before-current, zero native replay and the existing
+recovery journal/independent preference boundary.
+
 ## Reusing the work for new builds and controls
 
 1. Follow the [module checklist](../../../docs/development/game-module-standard.md#13-new-module-end-to-end-checklist)
@@ -82,7 +110,10 @@ Steam verification as a substitute for validating a new build.
    unity_plugin.json. A changed layout requires review before updating evidence.
 3. Check activation on a fully initialized diver, outside surface, tutorial,
    entry protection and death. Verify weapon replacement separately. A missing
-   optional getter or setter must leave the affected control unavailable.
+   optional getter or setter must never supply fabricated readback or authorize
+   an unobserved native write. The shared first-owner draft contract above
+   applies only to positively established fixed domains; explicit refusals
+   remain unavailable.
    For other scenes, identify the owning service, profile and equipment.
    Reject stale inputs even when the new owner exposes the same property.
 4. Trace a new edit through DaveMetric, the Unity getter and setter, DaveLive,

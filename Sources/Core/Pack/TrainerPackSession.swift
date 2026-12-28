@@ -66,6 +66,9 @@ extension TrainerPackModel {
             let policy = workbench.session.deferAutomaticConnectUntilReady
             let followingConnectedLog = policy != nil && (connected || following.runtimeReadiness != nil)
             if signal.endsReadings {
+                let keepAwaiting = TrainerLaunchReadinessGate.retainsUnclaimedMetricDraft(on: signal,
+                    connected: connected, runtimeReadinessPending: following.runtimeReadiness != nil,
+                    readyScene: state?.scene?.phase == .ready)
                 if followingConnectedLog {
                     following.runtimeReadiness = .awaiting
                     following.retiredScene = .init(owners: following.retiredScene?.owners ?? state?.scene?.owners ?? [:])
@@ -73,7 +76,8 @@ extension TrainerPackModel {
                     following.connects = false
                 }
                 retireReadings(statusText: followingConnectedLog
-                    ? .init(signal == .mainMenu ? "host.status.mainMenu" : "host.status.loading") : nil)
+                    ? .init(signal == .mainMenu ? "host.status.mainMenu" : "host.status.loading") : nil,
+                    keepingAwaiting: keepAwaiting)
             }
             if let policy {
                 if policy.ready.contains(signal.rawValue) { launchReadiness.observeRuntimeReady() }
@@ -275,7 +279,7 @@ extension TrainerPackModel {
             }
         }
         if previous != observation {
-            retirePendingMetricIntents()
+            advanceAwaitingMetricTarget(to: observation)
             cancelActionQuestion()
             if !sameKnownProcess {
                 retireResourceCatalogAuthority()
@@ -288,7 +292,7 @@ extension TrainerPackModel {
             // The attached process and its last scene authority did not end.
             // Retire draft callbacks for the notification, not the session or
             // its pending native scene-readiness fence.
-            if previous != observation { retireEdits() }
+            if previous != observation { retireEdits(keepingAwaiting: true) }
             return
         }
         // A definitive application launch notification can name a process
@@ -297,7 +301,7 @@ extension TrainerPackModel {
             lifecycle?.targetLifetimeChanged(running: observation.isRunning, pid: observation.processIdentifier)
         }
         if connected {
-            retire()
+            retire(keepingAwaiting: true)
             // The Host asks again by itself, except while an unknown outcome locks the game.
             // The settings can still be read then.
             guard status.requiresTargetRestart || readinessChanged else { return }
@@ -305,7 +309,7 @@ extension TrainerPackModel {
             if previous?.isRunning == true {
                 if observation.isRunning, previous?.processIdentifier == observation.processIdentifier, !readinessChanged { return }
                 // The report is about a process that ended. One that macOS only names now goes on.
-                if !observation.isRunning || previous?.processIdentifier != nil { retire() }
+                if !observation.isRunning || previous?.processIdentifier != nil { retire(keepingAwaiting: true) }
             }
         } else {
             // Settings a Worker reports without the game outlive the process. But the locked process

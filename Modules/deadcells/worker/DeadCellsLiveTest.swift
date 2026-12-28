@@ -204,7 +204,7 @@ enum DeadCellsLiveTest {
     private static func describe(_ read: DeadCellsLiveRead) -> [String: Any] {
         switch read {
         case .stopped: return ["phase": "stopped"]
-        case let .waiting(pid): return ["phase": "waiting", "pid": Int(pid)]
+        case let .waiting(pid, _): return ["phase": "waiting", "pid": Int(pid)]
         case let .ready(pid, receipt):
             var line = receipt.live(pid: pid)
             line["gold"] = Int(receipt.money)

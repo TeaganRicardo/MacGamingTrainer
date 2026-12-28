@@ -38,6 +38,59 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
     }
 
+    func testMetricGrantOnlyCoversProvenOwnerAndActualCoefficient() throws {
+        let token = UUID()
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        var report: [String: Any] = ["controls": HadesPackReadings.controls(receipt)]
+        HadesPackReadings.addMetricGrant(.init(token: token, phase: .awaitingOwner), to: &report)
+        var controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        for id in ["health", "maxHealth", "healthLock"] {
+            XCTAssertEqual(controls[id]?["preEntry"] as? [String: String],
+                           ["token": token.uuidString, "phase": "awaitingOwner"])
+            XCTAssertNil(controls[id]?["value"])
+            XCTAssertNil(controls[id]?["binding"])
+        }
+        XCTAssertNotNil(controls["money"]?["issue"])
+        XCTAssertNotNil(controls["godGauge"]?["issue"])
+        XCTAssertNil(controls["damageMultiplier"]?["preEntry"])
+        receipt["connected"] = true
+        receipt["heroReady"] = true
+        receipt["target"] = ["heroId": "first"]
+        receipt["metricOwner"] = "same-save/run/Hero/map"
+        receipt.removeValue(forKey: "health")
+        receipt["maxHealth"] = 50
+        receipt["metricGaugeReady"] = false
+        receipt["godGauge"] = 22
+        receipt["metricApplied"] = ["damageMultiplier": 1]
+        var configured = receipt["features"] as! HadesPreferences.Fields
+        configured["damageMultiplier"] = 3
+        receipt["features"] = configured
+        report["controls"] = HadesPackReadings.controls(receipt)
+        HadesPackReadings.addMetricGrant(.init(token: token, phase: .eligibleOwner), to: &report)
+        controls = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
+        let binding = ["target": ["heroId": "first", "metricOwner": "same-save/run/Hero/map"]]
+        XCTAssertNil(controls["health"]?["value"])
+        XCTAssertNil(controls["health"]?["issue"])
+        XCTAssertEqual(controls["health"]?["binding"] as? [String: [String: String]], binding)
+        XCTAssertEqual(controls["healthLock"]?["binding"] as? [String: [String: String]], binding)
+        XCTAssertEqual(controls["health"]?["ceiling"] as? Int, 50)
+        XCTAssertEqual(controls["health"]?["preEntry"] as? [String: String],
+                       ["token": token.uuidString, "phase": "eligibleOwner"])
+        XCTAssertNil(controls["godGauge"]?["preEntry"])
+        XCTAssertNotNil(controls["godGauge"]?["issue"])
+        XCTAssertEqual(controls["godGauge"]?["value"] as? Int, 22)
+        receipt["health"] = 30
+        receipt["healthLocked"] = true
+        receipt["healthLock"] = ["current": 29, "max": 50]
+        XCTAssertFalse(HadesPreferences.matchesRawLock("healthLock", locked: true, receipt: receipt))
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["healthLock"]?["active"] as? Bool, false)
+        receipt["healthLock"] = ["current": 30, "max": 50]
+        XCTAssertTrue(HadesPreferences.matchesRawLock("healthLock", locked: true, receipt: receipt))
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["healthLock"]?["active"] as? Bool, true)
+        XCTAssertEqual(controls["damageMultiplier"]?["value"] as? Int, 3)
+        XCTAssertEqual((controls["damageMultiplier"]?["readback"] as? [String: Any])?["value"] as? Double, 1)
+    }
+
     func testPackAcquisitionAndCurrentEffectsUseActualCatalogAndPhysicalInstance() throws {
         let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

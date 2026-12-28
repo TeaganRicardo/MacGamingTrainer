@@ -243,7 +243,11 @@ struct WorkbenchState: Codable, Equatable {
         var issue: Text?
     }
 
+    typealias PreEntry = MetricPreEntry
+
     struct Control: Codable, Equatable {
+        /// Positive permission to await a first eligible metric owner.
+        var preEntry: PreEntry?
         /// The value the game or the Worker last confirmed, never a requested one.
         var value: BackendValue?
         /// For a switch: whether the game reports its effect, apart from the choice in `value`.
@@ -292,7 +296,7 @@ struct WorkbenchState: Codable, Equatable {
              maximum: BackendValue? = nil, minimum: BackendValue? = nil, ceiling: BackendValue? = nil, detail: Text? = nil, capacity: Int? = nil,
              dormant: Bool? = nil, subject: Choice? = nil, readback: Readback? = nil,
              button: Text? = nil, latched: Bool? = nil, inputEnabled: Bool? = nil,
-             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil) {
+             variants: [String: InputVariant]? = nil, allowedSubjects: [String]? = nil, subjectActions: [String: SubjectAction]? = nil, choiceOrder: [String]? = nil, resource: ResourceObservation? = nil, lockVisible: Bool? = nil, preEntry: PreEntry? = nil) {
             self.value = value
             self.active = active
             self.readback = readback
@@ -317,6 +321,7 @@ struct WorkbenchState: Codable, Equatable {
             self.subjectActions = subjectActions
             self.choiceOrder = choiceOrder
             self.lockVisible = lockVisible
+            self.preEntry = preEntry
         }
 
         /// Bindings are opaque wire values. Changing the sign of a real zero
@@ -347,7 +352,7 @@ struct WorkbenchState: Codable, Equatable {
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
                 && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
-                && lhs.variants == rhs.variants && lhs.allowedSubjects == rhs.allowedSubjects && lhs.subjectActions == rhs.subjectActions && lhs.choiceOrder == rhs.choiceOrder && lhs.resource == rhs.resource && lhs.lockVisible == rhs.lockVisible
+                && lhs.variants == rhs.variants && lhs.allowedSubjects == rhs.allowedSubjects && lhs.subjectActions == rhs.subjectActions && lhs.choiceOrder == rhs.choiceOrder && lhs.resource == rhs.resource && lhs.lockVisible == rhs.lockVisible && lhs.preEntry == rhs.preEntry
         }
     }
 

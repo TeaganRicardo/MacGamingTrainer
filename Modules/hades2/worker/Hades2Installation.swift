@@ -20,10 +20,10 @@ struct Hades2InstallSource {
         self.appID = appID
     }
 
-    func resolve(bundle: URL? = nil, executable: URL? = nil) -> SteamBundleInstall {
+    func resolve(bundle: URL? = nil, executable: URL? = nil, verifyUniqueness: Bool = false) -> SteamBundleInstall {
         SteamBundleInstall.resolve(home: home, appID: appID, directory: name,
             appName: name + ".app", executableName: name, bundleID: identifier,
-            selectedBundle: bundle, selectedExecutable: executable)
+            selectedBundle: bundle, selectedExecutable: executable, verifyUniqueness: verifyUniqueness)
     }
 }
 

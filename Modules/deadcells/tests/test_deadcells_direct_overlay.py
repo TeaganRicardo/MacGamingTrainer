@@ -592,9 +592,10 @@ class DirectOverlayTests(unittest.TestCase):
         u = LiveUpdate(code)
         locks = u.metric_locks
         hero, data, inv = u.register("en.Hero"), u.register("tool.GameData"), u.register("tool.Inventory")
-        target, value = u.register(3), u.register(3)
-        locks.command(u.constant(SET_METRIC_LOCK), target, value, u.constant(REQUEST_HEADER.size),
-                      u.get(data, "curRunId"), hero, inv, u.literal("blocked"))
+        target, value, length, offered_owner = (u.register(3) for _ in range(4))
+        locks.command(u.constant(SET_METRIC_LOCK), target, value, length,
+                      u.get(data, "curRunId"), hero, inv, u.literal("blocked"),
+                      offered_owner, u.constant(21))
         command, u.instructions = u.instructions, []
         locks.maintain(hero, data)
         frame, u.instructions = u.instructions, []
@@ -603,13 +604,28 @@ class DirectOverlayTests(unittest.TestCase):
         vm = _MiniVM(code, u)
         bag = {"BrutalityUp": 3, "TacticUp": 1, "SurvivalUp": 2, "QuarterUp": 0}
         player, run = {4: {0: {}}, 5: bag, 6: 0}, {1: 9}
+        # The actual emitted owner witness stays stable on fresh reads of one
+        # native object, but changes for a distinct inventory with equal contents.
+        u.instructions = []
+        profile, sequence = u.register("tool.ItemMetaManager"), u.register(3)
+        locks.observe_owner(hero, data, inv, profile, u.get(data, "curRunId"), sequence)
+        scope = u.instructions
+        profile_obj = {}
+        for seq, inventory, expected in [(21, bag, 21), (22, bag, 21), (23, dict(bag), 23)]:
+            vm.run(scope, u.function.regs, args={hero: player, data: run, inv: inventory,
+                                                profile: profile_obj, sequence: seq})
+            self.assertEqual(vm.globals[locks.owner_generation], expected)
 
-        def execute(ops, name="curseCounter", encoded=0):
+        def execute(ops, name="curseCounter", encoded=0, owner=21):
             vm.run(ops, u.function.regs, args={hero: player, data: run, inv: bag,
-                                               target: EDITABLE[name][0], value: encoded})
+                                               target: EDITABLE[name][0], value: encoded,
+                                               length: REQUEST_HEADER.size + (4 if name in RUN_LOCKS else 0),
+                                               offered_owner: owner})
 
         execute(frame)
         self.assertEqual(vm.calls, [])
+        execute(command, "curseCounter", 1, owner=20)  # stale exact owner, same run/value
+        self.assertEqual(vm.globals[locks.targets["curseCounter"]], 0)
         execute(command, "curseCounter", 3)  # stale value, no write
         self.assertEqual(vm.globals[locks.targets["curseCounter"]], 0)
         for name, actual in zip(RUN_LOCKS, [4, 2, 3, 0, 0], strict=True):

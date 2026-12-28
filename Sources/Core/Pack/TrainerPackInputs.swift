@@ -464,6 +464,27 @@ extension WorkbenchState {
             let ids = currentIssues.map(\.id)
             guard Set(ids).count == ids.count, ids.allSatisfy({ !$0.isEmpty }) else { throw fail("duplicate or empty current issue ID") }
         }
+        let preEntryIDs = Set(workbench.sections.flatMap(\.groups).flatMap { group -> [String] in
+            guard case .metrics(let metrics, _, _) = group else { return [] }
+            return metrics.flatMap { metric in
+                [metric.edit == nil ? nil : metric.id, metric.maximumEdit?.id, metric.lock?.id].compactMap { $0 }
+            }
+        })
+        for (id, control) in controls {
+            guard let grant = control.preEntry else { continue }
+            guard preEntryIDs.contains(id), control.subject == nil, control.issue == nil,
+                  control.inputEnabled != false else { throw fail("invalid pre-entry scope for \(id)") }
+            switch grant.phase {
+            case .awaitingOwner:
+                guard control.binding == nil, control.value == nil, control.active != true else {
+                    throw fail("unobserved pre-entry scope carries an owner or value for \(id)")
+                }
+            case .eligibleOwner:
+                guard connected, control.binding?.isEmpty == false else {
+                    throw fail("eligible pre-entry scope has no live binding for \(id)")
+                }
+            }
+        }
         for (id, control) in controls {
             // It would look like nothing to choose.
             if let list = control.list, lists?[list] == nil { throw fail("\(id) names the missing list \(list)") }

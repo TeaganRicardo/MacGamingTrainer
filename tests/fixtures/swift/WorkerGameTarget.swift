@@ -102,11 +102,120 @@ private func checkInstalledFile(_ home: URL) throws {
     check(find() == renamed, "ignored the folder Steam declares: \(find())")
 }
 
+/// An explicit stopped-install proof uses the same ordered Steam resolution,
+/// but never treats a fallback, a selected process, or two real installs as unique.
+private func checkUniqueInstall(_ home: URL) throws {
+    let files = FileManager.default
+    let steam = home.appendingPathComponent("Library/Application Support/Steam")
+    let other = home.appendingPathComponent("External")
+    let alias = home.appendingPathComponent("Alias")
+    func write(_ data: Data, _ url: URL) throws {
+        try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url)
+    }
+    func install(_ library: URL) throws -> URL {
+        let bundle = library.appendingPathComponent("steamapps/common/Sample Game/Sample.app")
+        let plist = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleExecutable": "sample", "CFBundleIdentifier": "sample.game"
+        ], format: .xml, options: 0)
+        try write(plist, bundle.appendingPathComponent("Contents/Info.plist"))
+        try write(Data([1]), bundle.appendingPathComponent("Contents/MacOS/sample"))
+        return bundle
+    }
+    func resolve(_ optedIn: Bool = true, selected: URL? = nil) -> SteamBundleInstall {
+        SteamBundleInstall.resolve(home: home, appID: "42", directory: "Sample Game", appName: "Sample.app",
+                                   executableName: "sample", bundleID: "sample.game", selectedBundle: selected,
+                                   verifyUniqueness: optedIn)
+    }
+    func uniqueExecutable() -> URL? {
+        SteamBundleInstall.uniqueExecutable("sample", home: home, appID: "42", directory: "Sample Game")
+    }
+    check(!resolve().uniqueInstallation && uniqueExecutable() == nil, "fallback is not an installation")
+    let first = try install(other)
+    try files.createSymbolicLink(at: alias, withDestinationURL: other)
+    let vdf = "\"libraryfolders\" { \"0\" { \"path\" \"\(steam.path)\" } "
+        + "\"1\" { \"path\" \"\(other.path)\" \"apps\" { \"42\" \"1\" } } "
+        + "\"2\" { \"path\" \"\(alias.path)\" \"apps\" { \"42\" \"1\" } } }"
+    try write(Data(vdf.utf8), steam.appendingPathComponent("steamapps/libraryfolders.vdf"))
+    let discovered = resolve()
+    check(discovered.uniqueInstallation && discovered.bundle.resolvingSymlinksInPath().path == first.resolvingSymlinksInPath().path, "one physical bundle via aliases: \(discovered.uniqueInstallation), \(discovered.bundle.path) vs \(first.path)")
+    check(!resolve(false).uniqueInstallation && resolve(false).bundle.path == first.path, "default resolution unchanged")
+    check(!resolve(selected: first).uniqueInstallation, "explicit selection is not unique discovery")
+    // Existing best-effort install selection must keep working with partially
+    // readable Steam metadata, but it cannot establish uniqueness from it.
+    let registry = steam.appendingPathComponent("steamapps/libraryfolders.vdf")
+    try write(Data(vdf.dropLast().utf8), registry)
+    check(!resolve().uniqueInstallation && resolve(false).bundle.path == first.path && uniqueExecutable() == nil,
+          "truncated library registry is not a uniqueness proof")
+    try write(Data(vdf.utf8), registry)
+    let manifest = other.appendingPathComponent("steamapps/appmanifest_42.acf")
+    try write(Data("\"AppState\" { \"installdir\" \"Sample Game\"".utf8), manifest)
+    check(!resolve().uniqueInstallation && resolve(false).bundle.path == first.path && uniqueExecutable() == nil,
+          "truncated installation manifest is not a uniqueness proof")
+    try files.removeItem(at: manifest)
+    check(uniqueExecutable()?.resolvingSymlinksInPath().path == first.appendingPathComponent("Contents/MacOS/sample").resolvingSymlinksInPath().path,
+          "unique wrapped native executable")
+    let bare = other.appendingPathComponent("steamapps/common/Sample Game/sample")
+    try write(Data([2]), bare)
+    check(uniqueExecutable() == nil, "distinct wrapped and bare executables are ambiguous")
+    try files.removeItem(at: bare)
+    _ = try install(steam)
+    check(!resolve().uniqueInstallation && resolve().bundle.path == first.path && uniqueExecutable() == nil,
+          "two actual installations are ambiguous; existing preferred selection stays unchanged")
+}
+
+/// The shared grant carries no staged value: only one real acquisition may
+/// advance its identity, and replacement/retirement never donates that token.
+private func checkMetricPreEntryAuthority() {
+    var authority = MetricPreEntryAuthority<Int, String>()
+    let first = ProcessLifetime(pid: 7, identity: "fixture-start")
+    let replacement = ProcessLifetime(pid: 7, identity: "fixture-next-start")
+    let unverified = ProcessLifetime(pid: 8, identity: nil)
+    func observe(_ lifetime: ProcessLifetime?, lease: Int? = nil, owner: String? = nil,
+                 context: String? = nil, acquisition: String? = "verified-install") -> MetricPreEntry? {
+        authority.observe(acquisition: acquisition, lifetime: lifetime, lease: lease, owner: owner, context: context)
+    }
+    check(observe(nil, acquisition: nil) == nil && observe(unverified) == nil,
+          "missing installation or unverified process cannot issue a token")
+    check(observe(nil, lease: 1) == nil && observe(first, owner: "hero") == nil,
+          "a lease without a lifetime or an owner without a lease is not positive evidence")
+    let stopped = observe(nil)!
+    check(stopped.phase == .awaitingOwner && observe(nil) == stopped, "stopped positive scope is stable")
+    check(observe(first) == stopped && observe(first, lease: 1) == stopped &&
+          observe(first, lease: 1, context: "save") == stopped,
+          "only the first actual process/lease/context advances a waiting grant")
+    let eligible = observe(first, lease: 1, owner: "hero", context: "save")!
+    check(eligible.token == stopped.token && eligible.phase == .eligibleOwner &&
+          observe(first, lease: 1, owner: "hero", context: "save") == eligible,
+          "the first real owner keeps the original token")
+    let changedOwner = observe(first, lease: 1, owner: "other-hero", context: "save")!
+    check(changedOwner.token != eligible.token, "another native owner cannot acquire an old grant")
+    let changedContext = observe(first, lease: 1, owner: "other-hero", context: "other-save")!
+    check(changedContext.token != changedOwner.token, "a different context cannot inherit an old grant")
+    let changedLease = observe(first, lease: 2, owner: "other-hero", context: "other-save")!
+    check(changedLease.token != changedContext.token, "a different mailbox lease cannot inherit an old grant")
+    let changedLifetime = observe(replacement, lease: 3, owner: "hero", context: "save")!
+    check(changedLifetime.token != changedLease.token, "a recycled PID cannot inherit an old grant")
+    check(observe(replacement, lease: 3, context: "save") == nil && observe(replacement) == nil,
+          "loss of a pinned owner cannot grant another unknown owner of that process")
+    authority.retire()
+    let newStopped = observe(nil)!
+    check(newStopped.token != stopped.token && newStopped.token != changedLifetime.token,
+          "a new stopped verified acquisition is a new local intent scope")
+    check(observe(first) == newStopped && observe(replacement) == nil,
+          "a waiting intent cannot cross a selected process replacement")
+}
+
 @main
 enum WorkerGameTargetTest {
     static func main() throws {
         try checkLaunchAndTarget()
-        try checkInstalledFile(URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath())
+        let home = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+        try checkInstalledFile(home)
+        let uniqueHome = home.appendingPathComponent("unique")
+        try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)
+        try checkUniqueInstall(uniqueHome)
+        checkMetricPreEntryAuthority()
         print("worker_game_target_ok")
     }
 }

@@ -126,6 +126,18 @@ enum DeadCellsLiveFields {
         "extraJumps", "revealHidden",
     ]
 
+    // Native ordinary metric edits acquire the value owner reported by the
+    // preceding ready receipt, never merely the current numeric run ID.
+    static let metricOwnerFields: Set<String> = Set(["life", "cells", "money", "healings", "gameTimeS", "extraJumps"]
+                                                  + DeadCellsMetricLocks.runFields)
+
+    static func metricOwner(_ token: String) -> Int32? {
+        let parts = token.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0] == "O", let owner = Int32(parts[1]), owner > 0,
+              String(owner) == parts[1] else { return nil }
+        return owner
+    }
+
     static let runeStateIDs = Set(runeState.map(\.id))
 
     static let replaceableSlots: Set<String> = ["weapon1", "weapon2", "skill1", "skill2", "backpack"]

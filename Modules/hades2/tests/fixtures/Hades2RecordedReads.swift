@@ -264,6 +264,7 @@ extension Hades2Worker {
         let manifest = try BackendFiles.json(Data(contentsOf: WorkerConfiguration.manifestURL))
         let scans = root.appendingPathComponent("scans.json")
         if FileManager.default.fileExists(atPath: scans.path) {
+            let metrics = FileManager.default.fileExists(atPath: root.appendingPathComponent("metric-scan-fixture").path)
             var frames = try JSONDecoder().decode([[String: String]?].self, from: Data(contentsOf: scans)).makeIterator()
             var selected = [String: String]()
             let probe = try BackendTargetProbe(targetApplication: manifest["targetApplication"] as! Object,
@@ -274,7 +275,9 @@ extension Hades2Worker {
                     }
                     selected = rows
                     return rows.keys.map { .init(pid: Int32($0)!, command: "Hades II") }
-                }, path: { selected[String($0)]! + "/Contents/MacOS/Hades II" }, identify: { _ in nil })
+                }, path: { selected[String($0)]! + "/Contents/MacOS/Hades II" }, identify: { pid in
+                    metrics ? ProcessLifetime(pid: pid, identity: "fixture-birth-\(pid)") : nil
+                })
             let presence = Hades2Presence(directory: dataDirectory, probe: probe)
             let pinned = root.appendingPathComponent("Selected.app").resolvingSymlinksInPath()
             let startup: Hades2Installation = FileManager.default.fileExists(atPath: pinned.path)
@@ -282,7 +285,8 @@ extension Hades2Worker {
             let codec = Hades2SaveCodec(installation: startup, manifest: manifest)
             let saves = try WorkerSave(dataDirectory: dataDirectory, codec: codec, running: { false })
             self.init(reader: nil, presence: presence, saves: (saves, codec),
-                      profiles: try Hades2Profiles(directory: dataDirectory, home: root, manifest: manifest, recovery: presence.recovery()))
+                      profiles: try Hades2Profiles(directory: dataDirectory, home: root, manifest: manifest, recovery: presence.recovery()),
+                      declaredWorkbench: metrics)
             return
         }
         let transcript = root.appendingPathComponent("transcript.json")

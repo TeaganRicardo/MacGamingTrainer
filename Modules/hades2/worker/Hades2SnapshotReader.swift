@@ -8,6 +8,8 @@ final class Hades2SnapshotReader {
     private let source: any Hades2ResidentSource
     private let journal: RuntimeRecoveryJournal?
     private let releaseOwner: (() -> Void)?
+    let metricBinding: RuntimeTargetSession<Void, Void>.Binding?
+    let metricExecutable: URL?
     private let text: Hades2InstalledText
     private let localization: Hades2CatalogLocalization
     private var observation = Hades2ResidentObservation()
@@ -83,10 +85,13 @@ final class Hades2SnapshotReader {
     }
 
     init(source: any Hades2ResidentSource, text: Hades2InstalledText, journal: RuntimeRecoveryJournal? = nil,
-         releaseOwner: (() -> Void)? = nil) {
+         releaseOwner: (() -> Void)? = nil, metricBinding: RuntimeTargetSession<Void, Void>.Binding? = nil,
+         metricExecutable: URL? = nil) {
         self.source = source
         self.journal = journal
         self.releaseOwner = releaseOwner
+        self.metricBinding = metricBinding
+        self.metricExecutable = metricExecutable
         self.text = text
         text.revalidate()
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
@@ -392,7 +397,7 @@ final class Hades2SnapshotReader {
         }
     }
 
-    private func requireResidentMutation() throws {
+    func requireResidentMutation() throws {
         guard residentMutationUnavailable else { return }
         let action = lastObservation?["lastAction"] as? Object
         let id = action?["outcome"] as? String == "outcome_unknown" ? action?["requestId"] as? String : nil

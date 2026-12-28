@@ -136,8 +136,14 @@ rows = {
 class Overlay:
     """A hand-written model of the in-process overlay's packet handling."""
 
+    counters = ("brutalityTier", "tacticTier", "survivalTier", "curseCounter", "scrollFragments")
+    factors = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
+    scoped = frozenset(("life", "cells", "money", "healings", "gameTimeS", "extraJumps") + counters)
+
     def __init__(self):
         self.run_id = 12
+        self.metric_owner = 71
+        self.locks = dict.fromkeys(self.counters + self.factors, 0)
         self.profile_generation = 41
         self.scene = 35
         self.level = "PrisonStart"
@@ -260,7 +266,8 @@ class Overlay:
             "-,RiseOfTheGiant,Purple", mutations, *equipment,
             "true" if self.shop_available else "false", collector, wardrobe,
         ]
-        return "\x1f".join(tokens + trailing)
+        return "\x1f".join(tokens + trailing + ["L," + ",".join(map(str, self.locks.values())),
+                                                   f"O,{self.metric_owner}"])
 
     def execute(self, call):
         sequence = call["sequence"]
@@ -274,6 +281,10 @@ class Overlay:
             operation = 0
         if operation == 0:
             self.outcome, self.detail = "blocked", self.listing()
+        elif (BY_OPERATION.get(operation) in self.scoped and target != self.metric_owner
+              or operation == 173 and BY_OPERATION.get(target) in self.counters
+              and payload != struct.pack("<i", self.metric_owner)):
+            self.outcome = "stale_metric_owner"
         elif operation in self.force_outcome:
             self.outcome = self.force_outcome[operation]
         else:
@@ -285,6 +296,34 @@ class Overlay:
         return {"receipt": self.receipt(sequence)}
 
     def apply(self, operation, value, payload, target):
+        if operation == 173:
+            name = BY_OPERATION[target]
+            if name in self.counters and value and value != self.fields[name] + 1:
+                return
+            if name in self.factors:
+                self.fields[name] = (value - 1) / 100 if value else 1
+                if name == "cellsMultiplier":
+                    self.fields[name] = value - 1 if value else 1
+            self.locks[name] = value
+            self.outcome = "ok"
+            return
+        self.apply_stock(operation, value, payload, target)
+        if operation == 101:
+            self.locks = dict.fromkeys(self.locks, 0)
+        if operation == 142:
+            loot, = struct.unpack("<i", payload)
+            for index, name in enumerate(self.factors):
+                wire = round(self.fields[name] * (1 if name == "cellsMultiplier" else 100))
+                armed = self.fields[name] != 1 or loot & (1 << (21 + index))
+                self.locks[name] = wire + 1 if armed else 0
+        name = BY_OPERATION.get(operation)
+        if name in self.counters and self.locks[name]:
+            self.locks[name] = value + 1
+        if name in self.factors:
+            self.locks[name] = value + 1 if self.fields[name] != 1 else 0
+
+
+    def apply_stock(self, operation, value, payload, target):
         if operation == 1:
             self.outcome = "blocked"
             if operation not in self.skip_effect:
@@ -623,8 +662,12 @@ def perform(reply):
     return calls[0]
 
 
-def packet(reply, operation, value=0, run=12, target=0, payload=""):
+def packet(reply, operation, value=0, run=12, target=None, payload=""):
     call = perform(reply)
+    if target is None:
+        target = 71 if BY_OPERATION.get(operation) in Overlay.scoped else 0
+    if operation == 173 and BY_OPERATION.get(target) in Overlay.counters and not payload:
+        payload = struct.pack("<i", 71).hex()
     assert (call["operation"], call["value"], call["run"], call["target"], call["payload"]) == (
         operation, value, run, target, payload), call
     return call
@@ -636,6 +679,8 @@ def check_lost_command_proofs(binary, work):
     overlay = harness.overlay
     # The Host may send only one-packet commands to recovery; preferences are reapplied instead.
     harness.ok("live_state")
+    scalar_proof = perform(harness.ok("live_set", field="money", value=9))["proofContext"]
+    assert scalar_proof
     for command, params, recoverable in (
         ("live_set", dict(field="money", value=9), True),
         ("live_set", dict(field="gameSpeed", value=2), False),
@@ -656,6 +701,23 @@ def check_lost_command_proofs(binary, work):
         if record is not None:
             assert record == dict(method=method, requestId="lost", ackSequence=3, runId=12, outcome=outcome), record
         return record is not None
+
+    # The exact issued proof must match both the native owner and value.
+    values_at_target = dict(Overlay().fields, money=9)
+    assert proven("live_set", "blocked", fields=values_at_target, proof_context=scalar_proof)
+    assert not proven("live_set", "blocked", fields=dict(values_at_target, money=10), proof_context=scalar_proof)
+    assert not proven("live_set", "blocked", fields=values_at_target, metric_owner=72, proof_context=scalar_proof)
+    assert proven("live_set", "stale_metric_owner", metric_owner=72, proof_context=scalar_proof)
+    # The previous fixed gate is independent proof: exact scalar alone cannot
+    # settle a lost edit that was supposed to move an already armed target.
+    harness.ok("live_set", lockField="curseCounter", value=True, runId=12)
+    locked_proof = perform(harness.ok("live_set", field="curseCounter", value=4))["proofContext"]
+    locked_values = dict(Overlay().fields, curseCounter=4)
+    locked_targets = dict(Overlay().locks, curseCounter=5)
+    assert proven("live_set", "blocked", fields=locked_values, locks=locked_targets, proof_context=locked_proof)
+    assert not proven("live_set", "blocked", fields=locked_values, locks=dict(locked_targets, curseCounter=0),
+                      proof_context=locked_proof)
+    harness.ok("live_disable", resetDesired=True)
 
     rune = {"LadderKey": {"available": False, "owned": True, "active": True}}
     # The live conversion records the exact witness before its packet, not
@@ -720,7 +782,7 @@ def check_lost_command_proofs(binary, work):
     whole = Overlay()
     whole.spawned, whole.outcome, whole.detail = ["-", "0"], "ok", "-"
     text = whole.receipt(3)
-    for broken in ("", "ok", text.rpartition("\x1f")[0], text + "\x1f-", text.replace("PrisonStart", "", 1)):
+    for broken in ("", "ok", "\x1f".join(text.split("\x1f")[:-3]), text + "\x1f-", text.replace("PrisonStart", "", 1)):
         assert harness.send("prove", method="live_refill_flasks", receipt=broken)["proven"] is None, broken[:40]
     harness.close()
     print("deadcells_lost_command_proofs_ok")
@@ -822,53 +884,16 @@ def check_workbench_percent_writes(binary, work):
         harness.close()
     print("deadcells_workbench_percent_command_paths_ok")
 
-class LockedOverlay(Overlay):
-    """The extended receipt, with zeros representing a released game-side gate."""
-    counters = ("brutalityTier", "tacticTier", "survivalTier", "curseCounter", "scrollFragments")
-    factors = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
-
-    def __init__(self):
-        super().__init__()
-        self.locks = dict.fromkeys(self.counters + self.factors, 0)
-
-    def receipt(self, sequence):
-        return super().receipt(sequence) + "\x1fL," + ",".join(map(str, self.locks.values()))
-
-    def apply(self, operation, value, payload, target):
-        if operation == 173:
-            name = BY_OPERATION[target]
-            if name in self.counters and value and value != self.fields[name] + 1:
-                return
-            if name in self.factors:
-                self.fields[name] = (value - 1) / 100 if value else 1
-                if name == "cellsMultiplier":
-                    self.fields[name] = value - 1 if value else 1
-            self.locks[name] = value
-            self.outcome = "ok"
-            return
-        super().apply(operation, value, payload, target)
-        if operation == 101:
-            self.locks = dict.fromkeys(self.locks, 0)
-        if operation == 142:
-            loot, = struct.unpack("<i", payload)
-            for index, name in enumerate(self.factors):
-                wire = round(self.fields[name] * (1 if name == "cellsMultiplier" else 100))
-                armed = self.fields[name] != 1 or loot & (1 << (21 + index))
-                self.locks[name] = wire + 1 if armed else 0
-        name = BY_OPERATION.get(operation)
-        if name in self.counters and self.locks[name]:
-            self.locks[name] = value + 1
-        if name in self.factors:
-            self.locks[name] = value + 1 if self.fields[name] != 1 else 0
-
 
 def check_metric_locks(binary, work):
     owner = {"pid": 1234, "runId": 12}
-    overlay = LockedOverlay()
+    metric_owner = {**owner, "metricOwner": 71}
+    overlay = Overlay()
     h = Harness(binary, work, overlay)
 
     def action(control, value):
-        return h.ok("pack_action", control=control, value=value, **owner)
+        return h.ok("pack_action", control=control, value=value,
+                    **(owner if control.removesuffix("Lock") in overlay.factors else metric_owner))
 
     def controls(reply):
         return reply["result"]["workbench"]["controls"]
@@ -884,7 +909,7 @@ def check_metric_locks(binary, work):
         assert not connected["movementSpeedLock"]["active"] and overlay.fields["movementSpeed"] == 1
         assert connected["damageMultiplierLock"]["active"] and connected["cellsMultiplierLock"]["active"]
         assert not h.fail("pack_action", "stale_run", control="curseLock", value=True, pid=1234, runId=13)["calls"]
-        assert not h.fail("pack_action", "invalid_value", control="curseLock", value=1, **owner)["calls"]
+        assert not h.fail("pack_action", "invalid_value", control="curseLock", value=1, **metric_owner)["calls"]
         for key, field, new in zip(("brutality", "tactics", "survival", "curse", "scrollFragments"),
                                    overlay.counters, (12, 13, 14, 0, 0), strict=True):
             lock = key + "Lock"
@@ -906,6 +931,13 @@ def check_metric_locks(binary, work):
             assert controls(on)[lock]["active"] and overlay.fields[key] == factor
             assert not controls(action(key, 1))[lock]["value"]
             assert controls(action(lock, True))[lock]["active"]  # explicit neutral
+        # A replacement inventory with the same run/value must not acquire
+        # the old rendered lock. The original request proves a refusal.
+        overlay.metric_owner = 72
+        stale = h.fail("pack_action", "stale_metric_owner", control="curseLock", value=True, **metric_owner)
+        assert not overlay.locks["curseCounter"]
+        assert stale["state"]["workbench"]["controls"]["curse"]["binding"]["metricOwner"] == 72
+        metric_owner["metricOwner"] = 72
         assert controls(action("curseLock", True))["curseLock"]["active"]
         h.ok("pack_disconnect")
         assert all(value == 0 for value in overlay.locks.values())
@@ -918,8 +950,8 @@ def check_metric_locks(binary, work):
         assert not any(cleared[name + "Lock"]["value"] for name in (*overlay.factors, "curse"))
         # A matched numeric value with no corresponding gate is not confirmation.
         overlay.post[173] = lambda state: state.locks.update(curseCounter=0)
-        unknown = h.fail("pack_action", "outcome_unknown", control="curseLock", value=True, **owner)
-        packet(unknown, 173, 1, target=10)
+        unknown = h.fail("pack_action", "outcome_unknown", control="curseLock", value=True, **metric_owner)
+        packet(unknown, 173, 1, target=10, payload=struct.pack("<i", 72).hex())
         assert not any(call["call"] == "perform" for call in h.ok("pack_status")["calls"])
     finally:
         h.close()
@@ -1353,9 +1385,9 @@ def check_pack_host_peer(binary, work):
         ({**running, "waiting": True}, "pack_connect", {}),
         (refused, "pack_connect", {}),
         (refused, "pack_status", {}),
-        (refused, "pack_action", {"control": "gold", "value": 607, "pid": 1234, "runId": 12}),
-        (next_run, "pack_action", {"control": "gold", "value": 608, "pid": 1234, "runId": 12}),
-        (next_run, "pack_action", {"control": "gold", "value": 609, "pid": 1234, "runId": 13}),
+        (refused, "pack_action", {"control": "gold", "value": 607, "pid": 1234, "runId": 12, "metricOwner": 71}),
+        (next_run, "pack_action", {"control": "gold", "value": 608, "pid": 1234, "runId": 12, "metricOwner": 71}),
+        (next_run, "pack_action", {"control": "gold", "value": 609, "pid": 1234, "runId": 13, "metricOwner": 71}),
         (next_run, "pack_connect", {}),
         (next_run, "pack_disconnect", {}),
         ({"running": True, "pid": 4321, "run": 1, "readings": {"money": 0, "life": 60},
@@ -1394,7 +1426,7 @@ def check_pack_host_peer(binary, work):
     assert sum(call.get("operation") == 142 for row in trace[:11] for call in row["calls"]) == 2
     replacement = replies[11]["result"]["workbench"]["controls"]
     assert replies[11]["targetScope"] == {"kind": "process", "pid": 4321}
-    assert replacement["gold"]["value"] == 0 and replacement["gold"]["binding"] == {"pid": 4321, "runId": 1}
+    assert replacement["gold"]["value"] == 0 and replacement["gold"]["binding"] == {"pid": 4321, "runId": 1, "metricOwner": 71}
     assert replacement["health"]["value"] == 60 and "value" not in replacement["malaise"]
     assert "value" not in replacement["ammo"] and "capacity" not in replacement["ammo"]
     assert [call["call"] for call in trace[12]["calls"]] == ["observe"]
@@ -1427,7 +1459,7 @@ def check_pack_launch_readiness(binary, work):
         h.overlay.waiting_for_profile = False
         connected = h.ok("pack_connect")
         page = connected["result"]["workbench"]
-        assert page["connected"] and page["controls"]["gold"]["binding"] == {"pid": 1234, "runId": 12}
+        assert page["connected"] and page["controls"]["gold"]["binding"] == {"pid": 1234, "runId": 12, "metricOwner": 71}
         assert page["controls"]["infiniteHealth"]["active"]
         assert [call["call"] for call in connected["calls"]] == ["observe", "perform"]
         assert connected["calls"][1]["operation"] == 142

@@ -20,6 +20,7 @@ from swift_fixture_layout import (
 
 HADES_PREFERENCE_METHODS = [
     "testPackReadingsFollowTheirOwnerNotDetachedPlaceholders",
+    "testMetricGrantOnlyCoversProvenOwnerAndActualCoefficient",
     "testPackAcquisitionAndCurrentEffectsUseActualCatalogAndPhysicalInstance",
     "testPackNativeProbabilityAndWaitingAreDistinctReadbacks",
     "testPackRoomAndBoonControlsReturnExistingActionArguments",

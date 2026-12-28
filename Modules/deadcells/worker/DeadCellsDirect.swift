@@ -71,6 +71,12 @@ enum DeadCellsDirect {
     /// (verified by SHA-256) and write it to a private 0600 temporary file.
     /// Never bundles copyrighted game bytecode in the App.
     static func materializeOverlay(executablePath: String, patchURL: URL) throws -> URL {
+        try writePrivateTempFile(verifiedOverlay(executablePath: executablePath, patchURL: patchURL))
+    }
+
+    /// Positive stopped-install proof uses the same exact source and assembled
+    /// overlay checks as the actual Direct plan, with no temporary file.
+    static func verifiedOverlay(executablePath: String, patchURL: URL) throws -> Data {
         let patch = try JSONDecoder().decode(OverlayPatch.self, from: Data(contentsOf: patchURL))
         guard patch.abiVersion == 1 else { throw OverlayError.unsupportedABI }
         let hlbootURL = TrainerTargetExecutable(executablePath).folder.appendingPathComponent("hlboot.dat")
@@ -93,7 +99,7 @@ enum DeadCellsDirect {
         guard sha256Hex(assembled) == patch.overlaySHA256.lowercased() else {
             throw OverlayError.shaMismatch
         }
-        return try writePrivateTempFile(assembled)
+        return assembled
     }
 
     private static func sha256Hex(_ data: Data) -> String {

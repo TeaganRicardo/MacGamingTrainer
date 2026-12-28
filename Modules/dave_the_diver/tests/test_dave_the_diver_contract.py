@@ -142,6 +142,9 @@ def check_declared_pack(root, worker, declaration):
     assert baseline["connectionMode"] == "offlineOnly" and not baseline["connected"]
     assert set(baseline["sessionIssues"]) >= {"connect", "disconnect", "launch"}
     assert controls["gold"].get("value") is None and controls["goldLock"].get("value") is None
+    # No verified compatible installation in this portable fixture: an
+    # absent process alone cannot authorize future native value writes.
+    assert all("preEntry" not in control for control in controls.values())
     assert controls["battery"]["lockVisible"] is False and controls["itemCount"]["lockVisible"] is True
     assert controls["ownedItems"]["resource"]["items"] == {} and controls["ownedItems"]["resource"]["refreshNeeded"] is False
     assert not connect["ok"] and not lock["ok"] and not items["ok"] and not observe["ok"]

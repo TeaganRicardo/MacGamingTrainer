@@ -124,6 +124,14 @@ def run(binary):
         cases["badCount"]["steps"][1]["rows"][0]["result"]["rerolls"] = False
         cases["changed"]["steps"][1]["rows"][0]["result"]["heroId"] = "other"
         cases["actual"]["steps"][1]["rows"][0]["result"]["rerolls"] = 4
+        for name in ("metric-exact", "metric-stale", "metric-retired-receipt"):
+            data = copy.deepcopy(cases["plain"])
+            start, edit = data["steps"][:2]
+            start["rows"][0]["result"]["metricOwner"] = "map-A"
+            edit["request"]["params"]["target"]["metricOwner"] = "map-B" if name == "metric-stale" else "map-A"
+            edit["rows"][0]["result"]["metricOwner"] = "map-B" if name == "metric-retired-receipt" else "map-A"
+            data["steps"] = [start, edit]
+            cases[name] = data
         for name in ("storage", "rollbackLost", "inconsistent", "lockedReadback", "lockedAck"):
             data = copy.deepcopy(cases["locked"])
             data["steps"] = data["steps"][:2]
@@ -291,6 +299,18 @@ def run(binary):
                     assert row["acks"] == int(fault == "ack" or unconfirmed), name
                 continue
             _, row = outputs[name]
+            if name.startswith("metric-"):
+                assert row["stored"]["features"] == cases[name]["desired"]
+                if name == "metric-exact":
+                    assert row["reply"]["ok"] and row["reply"]["result"]["metricOwner"] == "map-A"
+                    assert row["trace"][0]["params"]["target"]["metricOwner"] == "map-A" and row["acks"] == 1
+                elif name == "metric-stale":
+                    assert row["reply"]["error"]["code"] == "stale_target" and not row["trace"] and not row["acks"]
+                    assert row["recovery"] is None
+                else:
+                    assert row["reply"]["error"]["completedUnconfirmed"] is True and row["acks"] == 1
+                    assert row["recovery"]["outcome"] == "unconfirmed" and len(row["trace"]) == 1
+                continue
             if name in ("storage", "rollbackLost"):
                 assert row["stored"] == {"schemaVersion": 99}
                 assert [c["method"] for c in row["trace"]] == ["set_value", "configure_locks"]

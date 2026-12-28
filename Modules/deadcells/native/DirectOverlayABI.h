@@ -63,7 +63,7 @@
 #define DC_DIRECT_OVERLAY_ABI_VERSION 1
 /* overlaySHA256 of data/direct_overlay_patch.json. The library's identity covers
  * this folder, so a game still running another overlay is refused on reconnect. */
-#define DC_DIRECT_OVERLAY_SHA256 "c38088d05e95fa1dbbaad172b32dd663ab055411ea777270bd440bf78391f7e9"
+#define DC_DIRECT_OVERLAY_SHA256 "5ef3e6a739e6d2065e8c33d2e0f5161a564b0638aa3aaaffa5e5dfa822074081"
 #define DC_DIRECT_BRIDGE_GLOBAL_COUNT 8
 /* Receipt tokens are UTF-8 and separated by ASCII Unit Separator (0x1f), so
  * dynamic game strings may safely contain spaces or non-ASCII characters. */

@@ -306,6 +306,11 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         marker = "\x1fL,"
         valid = ["76", "2", "0", "100000", "1", "301", "26", "21"]
         self.assertEqual(self.decoded(text + marker + ",".join(valid))["tokenCount"], 83)
+        owned = text + marker + ",".join(valid)
+        self.assertEqual(self.decoded(owned + "\x1fO,71")["tokenCount"], 84)
+        for invalid in ("O,0", "O,-1", "O,071", "O,2147483648", "O,71,72", "X,71"):
+            self.assertIsNone(self.live(owned + "\x1f" + invalid))
+        self.assertIsNone(self.live(text + "\x1fO,71"))
         for i, invalid in enumerate(["77", "1", "-1", "100001", "5", "25", "302", "22"]):
             changed = valid.copy()
             changed[i] = invalid

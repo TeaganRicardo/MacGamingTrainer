@@ -60,7 +60,7 @@ final class DaveLive {
             payload["targetIssue"] = ["key": target.presentation, "arguments": target.presentationArguments]
         }
         if pid == nil {
-            payload["preparation"] = direct.preparation.rawValue
+            payload["preparation"] = direct.observeStoppedPreparation().rawValue
             payload["canLaunch"] = direct.canLaunch
         }
         guard let pid = pid ?? direct.observedPID else {
@@ -392,11 +392,23 @@ final class DaveLive {
     /// The Pack adapter consumes existing receipts. This does not discover
     /// processes, ping the mailbox, or sample the game again.
     var packEvidence: DavePackEvidence {
-        DavePackEvidence(owner: session.binding, snapshot: observationCurrent ? session.observed : nil, desired: session.desired,
-                         settingsAvailable: settingsAvailable,
-                         recovery: try? journal.describe(observing: session.binding?.lifetime ?? direct.observedLifetime),
-                         writable: session.ready, retainedReceiptPending: direct.retainedReceiptPending,
-                         liveRestartRequired: direct.state == .restart, observedPID: direct.observedPID, directState: direct.state.rawValue)
+        let lifetime = session.binding?.lifetime ?? direct.observedLifetime
+        // Independent durable edits cannot authorize a future native write
+        // while the recovery journal is unresolved or unreadable.
+        let detachedAcquisitionClear: Bool
+        if session.binding == nil,
+           let lifecycle = try? journal.lifecycle(bound: nil, verifiedReady: false, inFlight: nil, observing: lifetime) {
+            detachedAcquisitionClear = lifecycle.recovery == .none || lifecycle.recovery == .superseded
+        } else {
+            detachedAcquisitionClear = false
+        }
+        return DavePackEvidence(owner: session.binding, snapshot: observationCurrent ? session.observed : nil, desired: session.desired,
+                                settingsAvailable: settingsAvailable,
+                                recovery: try? journal.describe(observing: lifetime),
+                                writable: session.ready, retainedReceiptPending: direct.retainedReceiptPending,
+                                liveRestartRequired: direct.state == .restart, observedPID: direct.observedPID, directState: direct.state.rawValue,
+                                metricAcquisition: session.binding == nil && !detachedAcquisitionClear ? nil : direct.metricAcquisition,
+                                verifiedLifetime: lifetime)
     }
 
     func quit(requestID: String) throws -> WorkerReply {

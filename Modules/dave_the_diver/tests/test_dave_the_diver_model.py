@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
@@ -107,15 +108,35 @@ def check_plugin(worker, root):
     launchable, conflicting, newer = ("daveTheDiver.status.launchable", "daveTheDiver.status.conflict",
                                       "daveTheDiver.status.newerBackupRecord")
 
-    def offers(prepare, restore, *issues, launch="launchOwned"):
+    def offers(prepare, restore, *issues, launch="launchOwned", entry=None):
         reply, = worker_exchange(pack_worker, pack_manifest, home, [dict(command="status", id="page")])
         page = reply["result"]["workbench"]
         found = [page["controls"][id].get("issue", {}).get("key") for id in ("prepare", "restore")]
         assert (found, [row["text"]["key"] for row in page["currentIssues"]]) == ([prepare, restore], list(issues)), page
         assert page["connectionMode"] == launch and "launch" not in page["sessionIssues"], page
+        if entry is not None:
+            controls = page["controls"]
+            grants = {id: row["preEntry"] for id, row in controls.items() if "preEntry" in row}
+            diver = {"oxygenLevel", "oxygenCapacity", "drones", "traps", "swimSpeed", "swimSpeedLock",
+                     "depthBonus", "depthBonusLock", "hitGrace", "hitGraceLock", "breathTime", "breathTimeLock"}
+            main = {"stamina", "wasabi", "serving", "servingLock", "charm", "charmLock"}
+            if entry:
+                assert not page["connected"] and set(grants) == diver | main, grants
+                assert all(row["phase"] == "awaitingOwner" and uuid.UUID(row["token"]) for row in grants.values())
+                assert len({grants[id]["token"] for id in diver}) == len({grants[id]["token"] for id in main}) == 1
+                assert grants["oxygenLevel"]["token"] != grants["serving"]["token"]
+                assert all(not any(k in controls[id] for k in ("binding", "value", "active", "issue")) for id in grants)
+                assert "ceiling" not in controls["oxygenLevel"]
+            else:
+                assert grants == {}, grants
 
     # 1. Stock executable: prepare debug signature without touching Unity settings or installing a plug-in.
-    offers(None, launchable)
+    offers(None, launchable, entry=True)
+    # An ordinary launchable path is insufficient if the supported native
+    # image's other installed files are no longer the verified build.
+    dep.write_bytes(b"dep-changed")
+    offers(None, launchable, entry=False)
+    dep.write_bytes(b"dep-v1")
     before, = run("status")
     assert before["result"]["preparation"] == "stock" and before["result"]["canLaunch"], before
     assert not before["result"]["liveAvailable"] and not before["result"]["connected"], before
@@ -124,7 +145,7 @@ def check_plugin(worker, root):
     assert setup["ok"] and again["ok"], (setup, again)
     assert setup["result"]["preparation"] == "prepared" and setup["result"]["canLaunch"], setup
     assert again["result"]["preparation"] == "prepared", again
-    offers(launchable, None)
+    offers(launchable, None, entry=True)
     assert not plugin.exists() and settings.read_bytes() == original
     assert executable.read_bytes() != stock_bytes
     ent_out = subprocess.run(
@@ -183,7 +204,7 @@ def check_plugin(worker, root):
     legacy_backup.write_bytes(original)
     settings.write_bytes(prepared_settings)
     plugin.write_bytes(b"plugin-1")
-    offers("host.preparation.error.newerRecord", "host.preparation.error.newerRecord", newer)
+    offers("host.preparation.error.newerRecord", "host.preparation.error.newerRecord", newer, entry=False)
     newer_status, *refused = run("status", "prepare", "restore")
     assert newer_status["result"]["preparation"] == "newer", newer_status
     assert all(not reply["ok"] and reply["error"]["presentation"] == "host.preparation.error.newerRecord"

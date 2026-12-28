@@ -5,6 +5,7 @@ import Foundation
 final class DeadCellsPackSession {
     typealias Fields = [String: Any]
     private var live: Fields?
+    private var metricPreEntry: Fields?
     private var selectedSlot: String?
     private var detached = false
     private var descriptions: [String: [String: String]] = [:]
@@ -25,7 +26,7 @@ final class DeadCellsPackSession {
     private func workbench(_ prefs: DeadCellsPreferences) -> DeadCellsPackWorkbench {
         DeadCellsPackWorkbench(live: detached ? nil : live, desired: prefs.desired,
                                waiting: waiting || (ready && prefs.preferencesPending), selectedSlot: selectedSlot,
-                               descriptions: descriptions, statusKey: statusKey)
+                               descriptions: descriptions, statusKey: statusKey, preEntry: metricPreEntry)
     }
 
     /// Keep the native wardrobe witness and the catalogue choices together, as
@@ -49,6 +50,7 @@ final class DeadCellsPackSession {
             if !oldOwner || selectedSlot.map({ !equipped.contains($0) }) != false { selectedSlot = equipped.first }
         }
         live = next
+        metricPreEntry = next["metricPreEntry"] as? Fields
         if phase == "stopped" { detached = false }
         statusKey = phase == "waiting" ? "deadcells.status.waiting" : nil
         if phase == "ready", !loadedDescriptions {
@@ -141,6 +143,7 @@ final class DeadCellsPackSession {
             // stateForError carries a retired (never live) snapshot for the
             // failed operation. Do not leave a previously ready page active.
             endedWait = failure
+            metricPreEntry = nil
             if failure.outcomeUnknown || failure.earlierAction {
                 // Keep the initiating failure if the persistent evidence is
                 // currently unreadable; a later refresh may diagnose storage.
@@ -152,7 +155,7 @@ final class DeadCellsPackSession {
 
     private func releaseLocal(_ controller: DeadCellsLiveController?) {
         controller?.close()
-        live = nil; selectedSlot = nil; detached = true
+        live = nil; selectedSlot = nil; detached = true; metricPreEntry = nil
         statusKey = "deadcells.status.connectionUnavailable"
     }
 
@@ -205,6 +208,7 @@ final class DeadCellsPackSession {
             try refreshUnresolved(controller)
             if let refusal, controller?.runs(refusal.pid) != true { self.refusal = nil }
             if !detached, live != nil { return try observeGame(controller, attaching: false, requestID: request.id, prefs: &prefs) }
+            metricPreEntry = unresolved.isEmpty ? controller?.detachedMetricGrant() : nil
             return report(prefs)
         case "pack_connect":
             try ensureEmpty(params)
@@ -246,6 +250,7 @@ final class DeadCellsPackSession {
             try ensureEmpty(params)
             // Cancel the future enable plan even if the live cleanup fails.
             prefs.resetDesired()
+            metricPreEntry = nil
             guard ready else {
                 endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
                 return report(prefs, scope: .independent)
@@ -265,6 +270,7 @@ final class DeadCellsPackSession {
             try ensureEmpty(params)
             prefs.resetDesired()
             controller?.invalidateObservation()
+            metricPreEntry = nil
             if let old = live {
                 var retired: Fields = ["phase": "unavailable", "rows": []]
                 retired["pid"] = old["pid"]
@@ -355,19 +361,21 @@ final class DeadCellsPackSession {
             return (command, params)
         }
         if let field = DeadCellsPackWorkbench.lockFields[id] {
-            return try only(["value"], "live_set", ["lockField": field], ownerKeys: ["runId"])
+            return try only(["value"], "live_set", ["lockField": field],
+                            ownerKeys: DeadCellsMetricLocks.runFields.contains(field) ? ["runId", "metricOwner"] : ["runId"])
         }
         if let setting = DeadCellsPackWorkbench.settings.first(where: { $0.id == id }) {
             return try only(["value"], "live_set", ["field": setting.field])
         }
         if let metric = DeadCellsPackWorkbench.metrics.first(where: { $0.id == id && $0.editable }) {
-            return try only(["value"], "live_set", ["field": metric.field])
+            return try only(["value"], "live_set", ["field": metric.field],
+                            ownerKeys: DeadCellsLiveFields.metricOwnerFields.contains(metric.field) ? ["runId", "metricOwner"] : [])
         }
         let run = ["runId"], scene = ["runId", "sceneId"], item = ["runId", "slot", "token"]
         let profile = ["runId", "profileGeneration"]
         switch id {
         case "ammo", "ammoSecondary": return try only(["value"], "live_set", ["field": "ammo"], ownerKeys: item)
-        case "liftCurse": return try only([], "live_set", ["field": "curseCounter", "value": 0])
+        case "liftCurse": return try only([], "live_set", ["field": "curseCounter", "value": 0], ownerKeys: ["runId", "metricOwner"])
         case "clearMalaise": return try only([], "live_set", ["field": "heroInfection", "value": 0])
         case "refillFlasks": return try only([], "live_refill_flasks", ownerKeys: run)
         case "addScroll": return try only([], "live_add_scroll", ownerKeys: run)
