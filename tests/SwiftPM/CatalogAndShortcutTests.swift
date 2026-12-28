@@ -12,6 +12,108 @@ private final class ShortcutMemoryDefaults: UserDefaults {
 }
 
 final class CatalogAndShortcutTests: XCTestCase {
+    func testWorkbenchSearchPresentation() {
+        let orderedTerms = [["Éther", "材料"], ["Aether", "materials"], ["éTHER", "材料"]]
+        func genericMatches(_ query: String) -> [Int] {
+            TrainerWorkbenchSearch.matches(query, entries: [2, 0, 1]) { orderedTerms[$0] }
+        }
+        XCTAssertTrue(genericMatches(" ETHER\t材料 ") == [2, 0], "aliases, diacritics and input order must survive matching")
+        XCTAssertTrue(genericMatches("材料 ether missing").isEmpty, "every query token must match")
+        XCTAssertTrue(genericMatches(" \n\t ").isEmpty)
+        XCTAssertTrue(genericMatches("AETHER MATERIALS") == [1])
+
+        var presentation = TrainerWorkbenchSearchPresentation<Int>()
+        var destinations: [Int] = []
+        func show(_ query: String, visible: Bool = true) {
+            presentation.queryChanged(query, pageVisible: visible, results: genericMatches(query))
+        }
+        func submit(_ query: String, visible: Bool = true) {
+            presentation.submit(query: query, pageVisible: visible, search: genericMatches,
+                                identifier: { $0 }) { destinations.append($0) }
+        }
+        func select(_ id: Int, query: String, visible: Bool = true) {
+            presentation.select(id, query: query, pageVisible: visible, search: genericMatches,
+                                identifier: { $0 }) { destinations.append($0) }
+        }
+        show("ether 材料")
+        XCTAssertTrue(presentation.resultsPresented && presentation.selectedID == 2)
+        submit("ether 材料")
+        XCTAssertTrue(destinations == [2] && !presentation.resultsPresented, "submit must navigate to the first ordered result and dismiss")
+        show("unmatched")
+        XCTAssertTrue(presentation.resultsPresented && presentation.selectedID == nil, "a nonempty unmatched query must present the empty state")
+        submit("unmatched")
+        XCTAssertTrue(destinations == [2] && !presentation.resultsPresented)
+        show("ether")
+        submit("")
+        XCTAssertTrue(destinations == [2] && !presentation.resultsPresented, "clearing must not submit a captured previous result")
+        show("ether")
+        presentation.pageVisibilityChanged(false)
+        XCTAssertTrue(!presentation.resultsPresented && presentation.selectedID == nil)
+        show("materials", visible: false)
+        presentation.pageVisibilityChanged(true)
+        XCTAssertTrue(!presentation.resultsPresented, "returning to a page must not reopen a stale popover")
+        select(0, query: "ether", visible: false)
+        submit("ether", visible: false)
+        XCTAssertTrue(destinations == [2], "hidden-page callbacks must not navigate another page")
+        show("ether")
+        presentation.dismiss()
+        XCTAssertTrue(!presentation.resultsPresented && presentation.selectedID == nil)
+        select(0, query: "ether")
+        XCTAssertTrue(destinations == [2], "a queued row action must not outlive its popover")
+
+        // Keyboard selection follows stable identities through filtering and catalog
+        // refreshes, stops at either edge, and resolves today's result on Return.
+        show("ether")
+        XCTAssertTrue(presentation.moveSelection(by: 1, query: "ether", pageVisible: true, results: genericMatches("ether")))
+        XCTAssertTrue(presentation.selectedID == 0)
+        show("ETHER 材料")
+        XCTAssertTrue(presentation.selectedID == 0, "query refinement reset a still-present keyboard selection")
+        presentation.moveSelection(by: 1, query: "ETHER 材料", pageVisible: true, results: genericMatches("ETHER 材料"))
+        XCTAssertTrue(presentation.selectedID == 0, "Down wrapped past the last result")
+        presentation.moveSelection(by: -1, query: "ETHER 材料", pageVisible: true, results: genericMatches("ETHER 材料"))
+        presentation.moveSelection(by: -1, query: "ETHER 材料", pageVisible: true, results: genericMatches("ETHER 材料"))
+        XCTAssertTrue(presentation.selectedID == 2, "Up wrapped past the first result")
+        presentation.moveSelection(by: 1, query: "ether", pageVisible: true, results: genericMatches("ether"))
+        submit("ether")
+        XCTAssertTrue(destinations == [2, 0], "Return ignored the keyboard-selected destination")
+        presentation.moveSelection(by: -1, query: "ether", pageVisible: true, results: genericMatches("ether"))
+        XCTAssertTrue(presentation.resultsPresented && presentation.selectedID == 1, "Up did not reopen the retained query at its last result")
+        presentation.resultsChanged([2, 1])
+        XCTAssertTrue(presentation.selectedID == 1, "dynamic aliases reset a surviving result")
+        presentation.resultsChanged([2])
+        XCTAssertTrue(presentation.selectedID == 2, "removed selection did not fall back to the first current result")
+        presentation.resultsChanged([])
+        XCTAssertTrue(presentation.selectedID == nil && presentation.resultsPresented, "an empty refresh closed the discovery panel")
+        show("ether")
+        select(0, query: "aether")
+        XCTAssertTrue(destinations == [2, 0] && presentation.resultsPresented, "a removed row changed today's query presentation or navigated")
+        show("ether")
+        presentation.moveSelection(by: 1, query: "ether", pageVisible: true, results: genericMatches("ether"))
+        submit("aether")
+        XCTAssertTrue(destinations == [2, 0, 1], "Return used a stale array while the current query had changed")
+        XCTAssertTrue(!presentation.moveSelection(by: 1, query: " ", pageVisible: true, results: []))
+        XCTAssertTrue(!presentation.moveSelection(by: 1, query: "ether", pageVisible: false, results: [2, 0, 1]))
+        XCTAssertTrue(!presentation.resultsPresented && presentation.selectedID == nil)
+
+        let mixedResults = [2, 0, 3, 1]
+        var available: Set<Int> = [0, 1]
+        presentation.queryChanged("query", pageVisible: true, results: mixedResults.filter { available.contains($0) })
+        XCTAssertTrue(presentation.selectedID == 0, "a disabled result cannot own the default selection")
+        presentation.moveSelection(by: 1, query: "query", pageVisible: true, results: mixedResults.filter { available.contains($0) })
+        XCTAssertTrue(presentation.selectedID == 1, "arrows must skip disabled rows")
+        XCTAssertTrue(!presentation.select(3, query: "query", pageVisible: true, search: { _ in mixedResults },
+                                          identifier: { $0 }, isAvailable: { available.contains($0) }) { destinations.append($0) })
+        available.remove(1)
+        XCTAssertTrue(presentation.submit(query: "query", pageVisible: true, search: { _ in mixedResults },
+                                         identifier: { $0 }, isAvailable: { available.contains($0) }) { destinations.append($0) })
+        XCTAssertTrue(destinations == [2, 0, 1, 0], "Return must resolve newer availability and use the first available result")
+        available.removeAll()
+        XCTAssertTrue(!presentation.submit(query: "query", pageVisible: true, search: { _ in mixedResults },
+                                          identifier: { $0 }, isAvailable: { available.contains($0) }) { destinations.append($0) })
+        XCTAssertTrue(presentation.resultsPresented && presentation.selectedID == nil && destinations == [2, 0, 1, 0],
+                     "an unavailable-only result list must show reasons without navigation or a selection")
+    }
+
     private enum TestAction: String, CaseIterable, Hashable {
         case infiniteHealth, infiniteMoney, disableAll
     }

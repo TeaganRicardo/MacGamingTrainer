@@ -13,21 +13,14 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from command_metadata import load_command_rows  # noqa: E402
-from module_contract_helpers import (  # noqa: E402
-    assert_no_global_defaults_mutation,
-    check_command_contract_codegen,
-    check_module_localization,
-    check_module_layout,
-    check_module_test_isolation,
-    check_single_module_production_isolation,
-)
+from module_contract_helpers import check_pack_contract
 import module_support  # noqa: E402
 from build_support_fixture import compile_build_tool  # noqa: E402
 from test_pack_manifest_contract import native_resource_paths  # noqa: E402
 
 # 1. The module-owned source declaration is independent of the Core-only App.
 manifest = module_support.load_manifest("deadcells")
-check_module_layout("deadcells", expected_swift_module="DeadCells", expected_lua=())
+check_pack_contract("deadcells", swift_module="DeadCells", namespace="deadcells")
 assert manifest.frontend is None
 assert manifest.requirements.swift_worker is True
 assert manifest.requirements.debugger_entitlement is True
@@ -73,7 +66,6 @@ overlay_sha = json.loads((module_dir / overlay).read_text(encoding="utf-8"))["ov
 assert f'DC_DIRECT_OVERLAY_SHA256 "{overlay_sha}"' in (module_dir / "native/DirectOverlayABI.h").read_text(encoding="utf-8")
 
 # 2. The same module-owned command rows drive native Worker codegen and pack admission.
-check_command_contract_codegen("deadcells")
 commands = {row["name"]: row for row in load_command_rows(module_dir / "module.json")}
 assert {"item_description_catalog", "workshop_catalog", "export_workshop"} <= commands.keys()
 save_editor = {"save_editor_" + verb for verb in (
@@ -111,15 +103,5 @@ for name in (name for name in commands if name.startswith("pack_")):
     assert row["requiresTargetOwnership"] == (name not in ("pack_status", "pack_local_disconnect")), name
     assert row["timeoutSeconds"] == {"pack_connect": 120, "pack_launch": 35, "pack_set_desired": 6,
                                      "pack_restore": 6, "pack_reset_desired": 6, "pack_select_equipment": 6, "pack_local_disconnect": 6, "pack_local_disable_all": 6}.get(name, 15), name
-
-# 3. Every key the module uses exists in English and Simplified Chinese.
-check_module_localization("deadcells", expected_namespace="deadcells", check_swift_cjk=True)
-
-# 4. Fixtures leave global preferences alone, and the module stays inside its own folder.
-assert_no_global_defaults_mutation(ROOT / "Modules/deadcells/tests")
-assert not check_module_test_isolation(ROOT, "deadcells"), check_module_test_isolation(ROOT, "deadcells")
-assert not check_single_module_production_isolation(ROOT, "deadcells"), (
-    check_single_module_production_isolation(ROOT, "deadcells")
-)
 
 print("deadcells_module_contracts_ok")

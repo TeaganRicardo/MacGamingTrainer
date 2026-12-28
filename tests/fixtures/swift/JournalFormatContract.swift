@@ -1,14 +1,15 @@
 import Foundation
 
+private func check(_ condition: @autoclosure () throws -> Bool, _ line: Int = #line) rethrows {
+    guard try condition() else {
+        FileHandle.standardError.write(Data("Journal format check failed at line \(line)\n".utf8))
+        exit(1)
+    }
+}
+
 /// The contract a game's journal format must keep once its rows can carry a
 /// mailbox key. Files of the previous version are written by its own format.
 func checkJournalFormat(_ format: JournalFormat, version: Int, previous declaredPrevious: JournalFormat? = nil, in directory: URL) throws {
-    func check(_ condition: @autoclosure () throws -> Bool, _ line: Int = #line) rethrows {
-        guard try condition() else {
-            FileHandle.standardError.write(Data("Journal format check failed at line \(line)\n".utf8))
-            exit(1)
-        }
-    }
     func fails(_ body: () throws -> Void, _ line: Int = #line) {
         do { try body() } catch { return }
         check(false, line)
@@ -21,8 +22,7 @@ func checkJournalFormat(_ format: JournalFormat, version: Int, previous declared
     func stored(_ url: URL) throws -> [String: Any] { try BackendFiles.json(Data(contentsOf: url)) }
     let owner = ProcessLifetime(pid: 4242, identity: "birth-A")
     let replacement = ProcessLifetime(pid: 4343, identity: "birth-B")
-    // Composed and decomposed spellings are equal strings of different bytes.
-    let requestID = "caf\u{e9}", lookalike = "cafe\u{301}"
+    let requestID = "caf\u{e9}"
     func key(sequence: UInt64 = 3, _ requestID: String = "caf\u{e9}") -> OwnedMailboxReceiptKey {
         OwnedMailboxReceiptKey(generationHigh: .max, generationLow: 7, sequence: sequence, requestID: requestID)!
     }
@@ -54,21 +54,13 @@ func checkJournalFormat(_ format: JournalFormat, version: Int, previous declared
         try check(stored(url)["schemaVersion"] as? Int == version)
     }
 
-    // The key is stored before submission. Only the same lifetime, key and ID bytes settle it, once.
+    // The owner codec must preserve the key and refuse future versions.
     let url = file()
     _ = try RuntimeRecoveryJournal(path: url, codec: format).begin(owner, method: "write", receiptKey: key())
-    let keyed = try Data(contentsOf: url)
     let journal = RuntimeRecoveryJournal(path: url, codec: format)
     let row = try journal.ownedMailboxRow(owner, requestID: requestID)
     check(row?.ownedMailbox == key() && row?.method == "write" && row?.outcome == .unknown)
     var releases = 0
-    for (lifetime, wrong) in [(owner, key(sequence: 4)), (owner, key(lookalike)), (replacement, key())] {
-        try check(!journal.settleOwnedMailbox(lifetime, key: wrong, receipt: [:]) { releases += 1 })
-    }
-    try check(journal.ownedMailboxRow(owner, requestID: lookalike) == nil)
-    try check(journal.ownedMailboxRow(replacement, requestID: requestID) == nil)
-    try check(Data(contentsOf: url) == keyed && releases == 0)
-
     // A newer version is refused, and nothing overwrites it.
     let newer = file()
     var document = try stored(url)
@@ -86,7 +78,5 @@ func checkJournalFormat(_ format: JournalFormat, version: Int, previous declared
     try check(Data(contentsOf: newer) == future && releases == 0)
 
     try check(journal.settleOwnedMailbox(owner, key: key(), receipt: ["requestId": requestID]) { releases += 1 })
-    try check(!journal.settleOwnedMailbox(owner, key: key(), receipt: [:]) { releases += 1 })
-    try journal.requireClear(owner)
     check(releases == 1)
 }

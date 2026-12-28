@@ -82,8 +82,37 @@ struct Probe {
         }
     }
 
+    /// Settlement is implemented by RuntimeRecoveryJournal, independently of
+    /// the owner codec. Exercise byte equality and one-time release here.
+    private static func checkJournalSettlement(in directory: URL) throws {
+        let url = directory.appendingPathComponent("settlement.json")
+        let owner = ProcessLifetime(pid: 4242, identity: "birth-A")
+        let replacement = ProcessLifetime(pid: 4343, identity: "birth-B")
+        let requestID = "caf\u{e9}", lookalike = "cafe\u{301}"
+        func key(sequence: UInt64 = 3, _ requestID: String = "caf\u{e9}") -> OwnedMailboxReceiptKey {
+            OwnedMailboxReceiptKey(generationHigh: .max, generationLow: 7, sequence: sequence, requestID: requestID)!
+        }
+        let format = JournalFormat.availableReceipts(version: 3, previous: .ownedMailboxReceipts(version: 2, migratesReceipts: 1))
+        _ = try RuntimeRecoveryJournal(path: url, codec: format).begin(owner, method: "write", receiptKey: key())
+        let keyed = try Data(contentsOf: url)
+        let journal = RuntimeRecoveryJournal(path: url, codec: format)
+        var releases = 0
+        for (lifetime, wrong) in [(owner, key(sequence: 4)), (owner, key(lookalike)), (replacement, key())] {
+            try expect(!journal.settleOwnedMailbox(lifetime, key: wrong, receipt: [:]) { releases += 1 })
+        }
+        try expect(journal.ownedMailboxRow(owner, requestID: lookalike) == nil)
+        try expect(journal.ownedMailboxRow(replacement, requestID: requestID) == nil)
+        try expect(Data(contentsOf: url) == keyed && releases == 0)
+
+        try expect(journal.settleOwnedMailbox(owner, key: key(), receipt: ["requestId": requestID]) { releases += 1 })
+        try expect(!journal.settleOwnedMailbox(owner, key: key(), receipt: [:]) { releases += 1 })
+        try journal.requireClear(owner)
+        expect(releases == 1)
+    }
+
     static func main() throws {
         let path = URL(fileURLWithPath: CommandLine.arguments[1])
+        try checkJournalSettlement(in: path.deletingLastPathComponent())
         let lifetime = ProcessLifetime(pid: 42, identity: "owned-e\u{301}")
         try checkUnconfirmedRecoveryRows(path.deletingLastPathComponent(), owner: lifetime,
                                          other: .init(pid: lifetime.pid, identity: "fresh"),

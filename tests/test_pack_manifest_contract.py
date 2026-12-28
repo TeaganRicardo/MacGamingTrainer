@@ -649,32 +649,27 @@ done
                 raw_commands = json.loads((module_dir / "commands.json").read_text(encoding="utf-8"))
                 self.assertEqual(len(pack["commands"]), len(raw_commands), game_id)
 
-    def test_required_native_resources_cannot_disappear_from_pack(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="mgt-required-native-") as td:
-            root = Path(td)
-            for game_id, module in MODULE_DIRS.items():
-                declaration = module / "module.json"
-                required = native_resource_paths(json.loads(declaration.read_bytes()))
-                if not required:
-                    continue
-                pack = root / game_id
-                pack_json = self.stage_pack_tree(game_id, module, pack)
-                original = pack_json.read_bytes()
-                for relative in required:
-                    with self.subTest(game=game_id, mandatory=relative):
-                        path = pack / relative
-                        data = path.read_bytes()
-                        path.unlink()
-                        refused = self.run_tool("verify-pack", pack, check=False)
-                        self.assertNotEqual(refused.returncode, 0)
-                        self.assertIn(relative, refused.stderr)
-                        refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
-                                                "--worker", f"worker/{game_id}-worker", check=False)
-                        self.assertNotEqual(refused.returncode, 0)
-                        self.assertIn(relative, refused.stderr)
-                        self.assertEqual(pack_json.read_bytes(), original)
-                        path.write_bytes(data)
-                        self.run_tool("verify-pack", pack)
+                # Exercise each real dependency against the exact tree just verified.
+                self.check_required_native_resources(game_id, module_dir / "module.json", pack_dir, pack_json_path,
+                                                     native_resource_paths(module))
+
+    def check_required_native_resources(self, game_id, declaration, pack, pack_json, required):
+        original = pack_json.read_bytes()
+        for relative in required:
+            with self.subTest(game=game_id, mandatory=relative):
+                path = pack / relative
+                data = path.read_bytes()
+                path.unlink()
+                refused = self.run_tool("verify-pack", pack, check=False)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(relative, refused.stderr)
+                refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                        "--worker", f"worker/{game_id}-worker", check=False)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(relative, refused.stderr)
+                self.assertEqual(pack_json.read_bytes(), original)
+                path.write_bytes(data)
+                self.run_tool("verify-pack", pack)
 
     def test_build_pack_never_replaces_source_or_unrelated_content(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-pack-publication-") as td:

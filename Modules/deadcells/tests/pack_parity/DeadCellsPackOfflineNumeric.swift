@@ -153,17 +153,10 @@ enum DeadCellsPackOfflineNumeric {
         for language in TrainerPresentationLanguage.allCases {
             localization.language = language
             wait("speed and neighboring control are mounted") { frames() != nil && field(speedID).stringValue == "200" }
-            let resting = frames()!, before = starts
-            let editor = type("300%", at: speedID)
-            precondition(editor.string == "300%" &&
-                ceil(("300%" as NSString).size(withAttributes: [.font: editor.font!]).width) <= editor.visibleRect.width)
-            let editing = frames()!, bounds = window.convertToScreen(host.convert(host.bounds, to: nil))
-            precondition(host.bounds.width == width && zip(resting, editing).allSatisfy { idle, live in
-                !idle.isEmpty && !live.isEmpty && idle.minX >= bounds.minX - 1 && idle.maxX <= bounds.maxX + 1
-                    && abs(idle.minX - live.minX) <= 1 && abs(idle.minY - live.minY) <= 1
-                    && abs(idle.width - live.width) <= 1 && abs(idle.height - live.height) <= 1
-            })
-            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            let before = starts
+            MountedPackParity.checkSpeedDraft("300%", field: field(speedID), host: host, window: window,
+                                              frames: { frames()! }, unchanged: { starts == before })
+            precondition(host.bounds.width == width)
             wait("speed cancel restores 200% without dispatch") { field(speedID).stringValue == "200" && starts == before }
         }
         setSpeed("25%", 0.25)
