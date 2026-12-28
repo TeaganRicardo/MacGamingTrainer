@@ -341,8 +341,9 @@ Until the owner approves, build nothing that acts on the game. Afterwards, come 
 Work from the approved rows. Playing the real game is not a required step. Reading the game settles most questions, and these stand-in tests cover much of the rest. Each one that applies has to fail once its guard is removed:
 
 - **Another owner.** Prepare a write, replace its save, run, character or item, then send it. It is refused and the new value is untouched.
-- **Starting and loading.** Another library is loaded first. The trainer connects at the title and a run starts later. Frames are drawn while updates stop past the timeout. The connection stays and no setting is reset.
-- **Reads and switches.** A status read changes nothing in the game, even with effects stored. A half-full value stays half full when a "keep" switch goes on.
+- **Starting and loading.** Another library is loaded first. The trainer connects at the title and a run starts later. Frames are drawn while updates stop past the timeout. If the request provably never started, the connection stays and no setting is reset. A route that may be damaged still closes ([§6](#6-target-identity-connection-modes-stale-replies--unknown-outcomes)).
+- **Reads.** A status read changes nothing in the game, even with effects stored.
+- **"Keep" switches.** Turning it on leaves a half-full value as it is. Spending then works without the cost, a gain still counts, and after switching off the cost is back. A success reply alone proves nothing: in #2238 every request succeeded and the switch never took effect.
 
 Take addresses, replies and saves from the game's files or a capture. A value you typed into both the code and the test repeats your mistake. The stand-in waits where the game waits and lacks what it lacks.
 
