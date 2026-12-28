@@ -11,6 +11,16 @@ struct SteamBundleInstall {
     let bundle: URL
     let executable: URL
     let manifest: URL
+    /// True only for an opted-in discovery of exactly one complete installed
+    /// bundle. An explicit process selection or a fallback path is not this
+    /// proof; callers still verify their supported image before using it.
+    private(set) var uniqueInstallation = false
+
+    init(bundle: URL, executable: URL, manifest: URL) {
+        self.bundle = bundle
+        self.executable = executable
+        self.manifest = manifest
+    }
 
     static func metadata(at url: URL) -> [String: Any] {
         let parsed = SteamKeyValues.read(url)
@@ -19,7 +29,8 @@ struct SteamBundleInstall {
 
     static func resolve(
         home: URL, appID: String, directory: String, appName: String, executableName: String,
-        bundleID: String? = nil, selectedBundle: URL? = nil, selectedExecutable: URL? = nil
+        bundleID: String? = nil, selectedBundle: URL? = nil, selectedExecutable: URL? = nil,
+        verifyUniqueness: Bool = false
     ) -> Self {
         let root = steamRoot(home)
         let filename = manifestName(appID)
@@ -62,28 +73,102 @@ struct SteamBundleInstall {
             }
         }
         var fallback: Self?
+        var firstMatch: Self?
+        var identity: FileIdentity?
+        var unique = true
         for acf in manifests(root: root, appID: appID) {
             let folder = installFolder(acf) ?? directory
             for name in folder == directory ? [directory] : [folder, directory] {
                 let candidate = install(acf, name)
-                if candidate.matches(executableName: executableName, bundleID: bundleID) { return candidate }
+                if candidate.matches(executableName: executableName, bundleID: bundleID) {
+                    if !verifyUniqueness { return candidate }
+                    if firstMatch == nil { firstMatch = candidate }
+                    // Two SteamApps spellings, library symlinks and duplicate
+                    // list entries may name the same actual bundle directory.
+                    guard let found = FileIdentity(candidate.bundle) else { unique = false; continue }
+                    if let identity { if identity != found { unique = false } }
+                    else { identity = found }
+                } else if verifyUniqueness && !isAbsent(candidate.bundle) {
+                    // An existing but unverified candidate cannot establish
+                    // unique compatible discovery for a future owner.
+                    unique = false
+                }
             }
             if fallback == nil, isFile(acf) { fallback = install(acf, folder) }
         }
+        if var firstMatch {
+            firstMatch.uniqueInstallation = unique && identity != nil && selectedExecutable == nil
+            return firstMatch
+        }
         return fallback ?? install(primary, directory)
+    }
+
+    private struct FileIdentity: Equatable {
+        let device: UInt64
+        let file: UInt64
+
+        init?(_ url: URL) {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
+                  let device = attributes[.systemNumber] as? NSNumber,
+                  let file = attributes[.systemFileNumber] as? NSNumber else { return nil }
+            self.device = device.uint64Value
+            self.file = file.uint64Value
+        }
     }
 
     /// A file in the folder of a game that ships no application bundle, from the
     /// first library that holds it. Without one, its place in the default library.
     static func file(_ name: String, home: URL, appID: String, directory: String) -> URL {
         let root = steamRoot(home)
-        for acf in manifests(root: root, appID: appID) {
-            for folder in [installFolder(acf), directory].compactMap({ $0 }) {
-                let candidate = gameFolder(acf, folder).appendingPathComponent(name)
-                if isFile(candidate) { return candidate }
-            }
+        for folder in gameFolders(root: root, appID: appID, directory: directory) {
+            let candidate = folder.appendingPathComponent(name)
+            if isFile(candidate) { return candidate }
         }
         return root.appendingPathComponent("steamapps/common/\(directory)/\(name)")
+    }
+
+    /// The same Steam candidate folders, but for a stopped standalone game
+    /// that may be wrapped in an app as allowed by TrainerTargetExecutable.
+    /// Do not return a conventional fallback, or choose between launches.
+    static func uniqueExecutable(_ name: String, home: URL, appID: String, directory: String) -> URL? {
+        var found: URL?
+        var identity: FileIdentity?
+        var parent: FileIdentity?
+        for folder in gameFolders(root: steamRoot(home), appID: appID, directory: directory) {
+            let entries: [URL]
+            do {
+                entries = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            } catch let error as NSError {
+                guard error.domain == NSCocoaErrorDomain,
+                      error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError else { return nil }
+                continue
+            }
+            let candidates = [folder.appendingPathComponent(name)] + entries
+                .filter { $0.pathExtension == "app" }
+                .map { $0.appendingPathComponent("Contents/MacOS/" + name) }
+            for candidate in candidates {
+                guard isFile(candidate) else {
+                    if !isAbsent(candidate) { return nil }
+                    continue
+                }
+                guard let actual = FileIdentity(candidate),
+                      let actualParent = FileIdentity(candidate.deletingLastPathComponent()) else { return nil }
+                if let identity {
+                    guard identity == actual, parent == actualParent else { return nil }
+                } else {
+                    found = candidate
+                    identity = actual
+                    parent = actualParent
+                }
+            }
+        }
+        return found
+    }
+
+    private static func gameFolders(root: URL, appID: String, directory: String) -> some Sequence<URL> {
+        manifests(root: root, appID: appID).lazy.flatMap { acf in
+            [installFolder(acf), directory].compactMap { $0 }.map { gameFolder(acf, $0) }
+        }
     }
 
     private static func steamRoot(_ home: URL) -> URL {
@@ -104,6 +189,16 @@ struct SteamBundleInstall {
     private static func manifests(root: URL, appID: String) -> [URL] {
         libraries(root: root, appID: appID).flatMap { library in
             ["steamapps", "SteamApps"].map { library.appendingPathComponent($0 + "/" + manifestName(appID)) }
+        }
+    }
+
+    private static func isAbsent(_ url: URL) -> Bool {
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: url.path)
+            return false
+        } catch let error as NSError {
+            return error.domain == NSCocoaErrorDomain
+                && (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError)
         }
     }
 

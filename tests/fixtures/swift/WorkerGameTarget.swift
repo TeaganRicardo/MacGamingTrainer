@@ -102,11 +102,65 @@ private func checkInstalledFile(_ home: URL) throws {
     check(find() == renamed, "ignored the folder Steam declares: \(find())")
 }
 
+/// An explicit stopped-install proof uses the same ordered Steam resolution,
+/// but never treats a fallback, a selected process, or two real installs as unique.
+private func checkUniqueInstall(_ home: URL) throws {
+    let files = FileManager.default
+    let steam = home.appendingPathComponent("Library/Application Support/Steam")
+    let other = home.appendingPathComponent("External")
+    let alias = home.appendingPathComponent("Alias")
+    func write(_ data: Data, _ url: URL) throws {
+        try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url)
+    }
+    func install(_ library: URL) throws -> URL {
+        let bundle = library.appendingPathComponent("steamapps/common/Sample Game/Sample.app")
+        let plist = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleExecutable": "sample", "CFBundleIdentifier": "sample.game"
+        ], format: .xml, options: 0)
+        try write(plist, bundle.appendingPathComponent("Contents/Info.plist"))
+        try write(Data([1]), bundle.appendingPathComponent("Contents/MacOS/sample"))
+        return bundle
+    }
+    func resolve(_ optedIn: Bool = true, selected: URL? = nil) -> SteamBundleInstall {
+        SteamBundleInstall.resolve(home: home, appID: "42", directory: "Sample Game", appName: "Sample.app",
+                                   executableName: "sample", bundleID: "sample.game", selectedBundle: selected,
+                                   verifyUniqueness: optedIn)
+    }
+    func uniqueExecutable() -> URL? {
+        SteamBundleInstall.uniqueExecutable("sample", home: home, appID: "42", directory: "Sample Game")
+    }
+    check(!resolve().uniqueInstallation && uniqueExecutable() == nil, "fallback is not an installation")
+    let first = try install(other)
+    try files.createSymbolicLink(at: alias, withDestinationURL: other)
+    let vdf = "\"libraryfolders\" { \"0\" { \"path\" \"\(steam.path)\" } "
+        + "\"1\" { \"path\" \"\(other.path)\" \"apps\" { \"42\" \"1\" } } "
+        + "\"2\" { \"path\" \"\(alias.path)\" \"apps\" { \"42\" \"1\" } } }"
+    try write(Data(vdf.utf8), steam.appendingPathComponent("steamapps/libraryfolders.vdf"))
+    let discovered = resolve()
+    check(discovered.uniqueInstallation && discovered.bundle.resolvingSymlinksInPath().path == first.resolvingSymlinksInPath().path, "one physical bundle via aliases: \(discovered.uniqueInstallation), \(discovered.bundle.path) vs \(first.path)")
+    check(!resolve(false).uniqueInstallation && resolve(false).bundle.path == first.path, "default resolution unchanged")
+    check(!resolve(selected: first).uniqueInstallation, "explicit selection is not unique discovery")
+    check(uniqueExecutable()?.resolvingSymlinksInPath().path == first.appendingPathComponent("Contents/MacOS/sample").resolvingSymlinksInPath().path,
+          "unique wrapped native executable")
+    let bare = other.appendingPathComponent("steamapps/common/Sample Game/sample")
+    try write(Data([2]), bare)
+    check(uniqueExecutable() == nil, "distinct wrapped and bare executables are ambiguous")
+    try files.removeItem(at: bare)
+    _ = try install(steam)
+    check(!resolve().uniqueInstallation && resolve().bundle.path == first.path && uniqueExecutable() == nil,
+          "two actual installations are ambiguous; existing preferred selection stays unchanged")
+}
+
 @main
 enum WorkerGameTargetTest {
     static func main() throws {
         try checkLaunchAndTarget()
-        try checkInstalledFile(URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath())
+        let home = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+        try checkInstalledFile(home)
+        let uniqueHome = home.appendingPathComponent("unique")
+        try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)
+        try checkUniqueInstall(uniqueHome)
         print("worker_game_target_ok")
     }
 }
