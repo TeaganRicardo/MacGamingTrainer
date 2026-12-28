@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 
 func checkHistoricalPercentPreferences() throws {
-    var legacy = DeadCellsPreferences.defaults
+    var legacy = DeadCellsPreferences.defaults.filter { !$0.key.hasSuffix("Locked") }
     legacy["movementSpeed"] = 1.125
     legacy["damageMultiplier"] = 2.675
     legacy["cellsMultiplier"] = 2
@@ -15,7 +15,13 @@ func checkHistoricalPercentPreferences() throws {
         XCTAssertTrue(desired["cellsMultiplier"] as? Int == 2)
     }
 
-    expectHistorical(try DeadCellsPreferences.normalizeProfile(legacy, version: 1))
+    for version in [1, 2] {
+        let migrated = try DeadCellsPreferences.normalizeProfile(legacy, version: version)
+        expectHistorical(migrated)
+        for name in DeadCellsMetricLocks.factors { XCTAssertEqual(migrated[name + "Locked"] as? Bool, true) }
+        XCTAssertThrowsError(try DeadCellsPreferences.normalizeProfile(migrated, version: version))
+    }
+    XCTAssertThrowsError(try DeadCellsPreferences.normalizeProfile(legacy, version: 3))
     var preferences = DeadCellsPreferences()
     _ = try preferences.restore(legacy)
     expectHistorical(preferences.desired)

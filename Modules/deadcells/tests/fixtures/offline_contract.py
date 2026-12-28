@@ -580,12 +580,24 @@ def check_backup_members(exchange, roots, app_id):
 FLAGS = ("infiniteHealth", "stopGameTime", "noMalaise", "unlimitedJumps", "invincible", "noSkillCooldowns",
          "noKnockback", "unlimitedFlasks", "oneHitKills", "invisible", "rapidFire", "infiniteGold",
          "infiniteCells", "infiniteAmmo", "freeMovement", "ignoreDoorConditions", "revealHidden")
-DEFAULTS = {**dict.fromkeys(FLAGS, False), "gameSpeed": 1.0, "movementSpeed": 1.0, "damageMultiplier": 1.0,
+LEGACY_DEFAULTS = {**dict.fromkeys(FLAGS, False), "gameSpeed": 1.0, "movementSpeed": 1.0, "damageMultiplier": 1.0,
             "cellsMultiplier": 1, "equipmentDropChance": -1, "extraFoodDropChance": -1,
             "extraGemDropChance": -1, "blueprintDropChance": -1}
 
 
+FACTORS = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
+
+
+def migrate_settings(settings):
+    return {**settings, **{name + "Locked": settings[name] != 1 for name in FACTORS}}
+
+
+DEFAULTS = migrate_settings(LEGACY_DEFAULTS)
+
+
 def pack_control(feature):
+    if feature.endswith("Locked"):
+        return feature[:-2]
     return {"invincible": "invincibility", "stopGameTime": "freezeTimer", "unlimitedFlasks": "infiniteFlasks"}.get(feature, feature)
 
 
@@ -601,7 +613,7 @@ def pack_settings(reply):
     for feature, desired in settings.items():
         control = controls[pack_control(feature)]
         assert control["value"] == desired and control.get("binding") is None, (feature, control)
-        if feature in FLAGS:
+        if feature in FLAGS or feature.endswith("Locked"):
             assert type(desired) is bool and type(control["value"]) is bool and control["active"] is False, (feature, control)
         else:
             assert type(desired) in (int, float) and type(control["value"]) in (int, float), (feature, control)
@@ -622,10 +634,10 @@ def assert_loaded_profile(reply, settings, profiles, shortcuts):
 def check_recovered_settings(exchange):
     # Both lifecycle fixtures seed this complete preference map before connecting.
     for health_enabled in (False, True):
-        snapshot = {**DEFAULTS, "movementSpeed": 1.25, "damageMultiplier": 1.25,
+        snapshot = {**LEGACY_DEFAULTS, "movementSpeed": 1.25, "damageMultiplier": 1.25,
                     "cellsMultiplier": 2, "infiniteHealth": health_enabled}
         recovered, current = exchange(request("recover", "pack_restore", **snapshot), request("current", "pack_status"))
-        assert pack_settings(recovered) == pack_settings(current) == snapshot
+        assert pack_settings(recovered) == pack_settings(current) == migrate_settings(snapshot)
         assert recovered["targetScope"] == {"kind": "independent"}
         assert current["targetScope"] == {"kind": "observation"}
         for reply in (recovered, current):
@@ -703,8 +715,8 @@ def check_detached_settings(exchange, home):
         request("clear", "pack_reset_desired"), request("load", "load_profile", name="Speedrun"),
         request("missing", "load_profile", name="Nope"),
     )
-    profile = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "infiniteGold": True,
-               "movementSpeed": 1.25, "damageMultiplier": 1.25, "cellsMultiplier": 2}
+    profile = migrate_settings({**LEGACY_DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "infiniteGold": True,
+               "movementSpeed": 1.25, "damageMultiplier": 1.25, "cellsMultiplier": 2})
     assert [row["name"] for row in result(saved)["profiles"]] == ["Speedrun"], saved
     # A committed detached edit has no native observation authority.
     for receipt in (health, speed, cleared, loaded):
@@ -784,8 +796,8 @@ def check_profile_files(exchange, home):
         request("read-invalid", "load_profile", name="Invalid"),
         request("still-slow", "pack_status"),
     )
-    fast = {**DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "movementSpeed": 1.12,
-            "damageMultiplier": 2.67, "cellsMultiplier": 2}
+    fast = migrate_settings({**LEGACY_DEFAULTS, "infiniteHealth": True, "gameSpeed": 3.0, "movementSpeed": 1.12,
+            "damageMultiplier": 2.67, "cellsMultiplier": 2})
     slow = {**DEFAULTS, "gameSpeed": 0.25}
     assert result(listed)["profiles"] == ordered, listed
     assert_loaded_profile(older, fast, ordered, shortcuts)
@@ -826,7 +838,7 @@ def check_profile_files(exchange, home):
     current = json.loads(current_bytes)
     updated_current = current.pop("updatedAt")
     assert isinstance(updated_current, str) and updated_current
-    assert current == {"name": "试验", "schemaVersion": 2, "gameID": "deadcells",
+    assert current == {"name": "试验", "schemaVersion": 3, "gameID": "deadcells",
                        "features": fast, "shortcuts": shortcuts}, current
     expected_profiles = [*ordered, {"name": "试验", "id": current_path.stem,
                                    "updatedAt": updated_current, "shortcuts": shortcuts}]
@@ -878,11 +890,11 @@ def check_profile_files(exchange, home):
         **original, current_path.name: current_bytes,
     }
 
-    # Current-schema (v2) validation fails closed without overwriting or quarantining.
+    # The previous strict schema (v2) fails closed without overwriting or quarantining.
     strict_cases = {
-        "V2Fast": {**DEFAULTS, "gameSpeed": 7.0},
-        "V2Slow": {**DEFAULTS, "gameSpeed": 0},
-        "V2Extra": {**DEFAULTS, "unknownFlag": True},
+        "V2Fast": {**LEGACY_DEFAULTS, "gameSpeed": 7.0},
+        "V2Slow": {**LEGACY_DEFAULTS, "gameSpeed": 0},
+        "V2Extra": {**LEGACY_DEFAULTS, "unknownFlag": True},
         "V2Missing": {"infiniteHealth": False, "gameSpeed": 1.0},
     }
     strict_bytes = {}

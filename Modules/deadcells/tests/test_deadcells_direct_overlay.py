@@ -30,7 +30,7 @@ from build_live_boot import (  # noqa: E402
     FILE_IO_FINDEXES,
     LiveUpdate,
 )
-from overlay_fields import REQUEST_HEADER, SESSION_PLACEHOLDER  # noqa: E402
+from overlay_fields import EDITABLE, FACTOR_LOCKS, REQUEST_HEADER, RUN_LOCKS, SESSION_PLACEHOLDER, SET_METRIC_LOCK  # noqa: E402
 from hl_bytecode import (  # noqa: E402
     Bytecode,
     DebugInfo,
@@ -132,7 +132,7 @@ def _make_synthetic_bytecode() -> Bytecode:
     t_profile = add_obj("tool.ItemMetaManager", [])
     add_obj("tool.ItemProgress", [])
     t_booth = add_obj("en.inter.ShopBooth", [])
-    add_obj("tool.InventItem", [])
+    t_item = add_obj("tool.InventItem", [])
     t_inventory = add_obj("tool.Inventory", [])
     t_map = add_obj("tool.LevelMap", [("id", 13)])
     t_level = add_obj("pr.Level", [("map", t_map)])
@@ -149,6 +149,7 @@ def _make_synthetic_bytecode() -> Bytecode:
             ("cd", t_cd),
             ("_level", t_level),
             ("inventory", t_inventory),
+            ("curseCounter", 3),
         ],
     )
     t_game = add_obj("pr.Game", [("hero", t_hero), ("data", t_data), ("user", t_user)])
@@ -185,6 +186,14 @@ def _make_synthetic_bytecode() -> Bytecode:
     add_fn(6130, [3, 6], 0, [Opcode("Ret", {"ret": Reg(0)})], [3, 6, 0])
     add_fn(313, [t_bytes, 3], 3)  # Bytes.getInt32
     add_fn(1991, [t_hero, 3, 3], 0)  # Hero.setLifeAndRally
+    add_fn(448, [t_inventory, 13], 3)  # Inventory.countItemKind
+    add_fn(552, [13, 9], t_item)
+    add_fn(422, [t_inventory, t_item], 0)
+    add_fn(434, [t_inventory, 13], 7)
+    add_fn(1961, [t_hero], 0)
+    add_fn(2172, [t_hero], 0)
+    add_fn(2029, [t_hero, 3, 9, t_null_bool, 9], 0)
+    add_fn(2028, [t_hero, 3], 0)
     add_fn(664, [t_game], 7)  # Game.hasCinematic
     add_fn(880, [t_hero, 3, 9], t_affect)  # Entity.getAffect
     add_fn(873, [t_hero, 3], 7)  # Entity.hasAffect
@@ -315,6 +324,8 @@ class _MiniVM:
             pc += 1
             df = {k: v.value for k, v in op.df.items()}
             name = op.op
+            if name == "Label":
+                continue
             if name == "GetGlobal":
                 regs[df["dst"]] = self.globals[df["global"]]
             elif name == "SetGlobal":
@@ -408,6 +419,20 @@ class _MiniVM:
                     pkt, offset = args
                     raw_buf = pkt[1]
                     regs[df["dst"]] = struct.unpack_from("<i", raw_buf, offset)[0]
+                elif fid == 448:  # Inventory.countItemKind
+                    regs[df["dst"]] = args[0].get(args[1][0], 0)
+                elif fid == 552:
+                    regs[df["dst"]] = args[0][0]
+                elif fid == 422:
+                    bag, item = args
+                    bag[item] = bag.get(item, 0) + 1
+                elif fid == 434:
+                    bag, item = args[0], args[1][0]
+                    regs[df["dst"]] = bag.get(item, 0) > 0
+                    if regs[df["dst"]]:
+                        bag[item] -= 1
+                elif fid in (2029, 2028):
+                    args[0][6] += args[1] if fid == 2029 else -args[1]
                 elif fid == 1976:  # Hero.addMoney(hero, delta, silent)
                     self.game_data[0] += args[1]
                     regs[df["dst"]] = None
@@ -561,6 +586,85 @@ class DirectOverlayTests(unittest.TestCase):
                     [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", f"-I{NATIVE}", str(probe)],
                     check=True,
                 )
+
+    def test_metric_lock_commands_and_idle_frames(self):
+        code = _make_synthetic_bytecode()
+        u = LiveUpdate(code)
+        locks = u.metric_locks
+        hero, data, inv = u.register("en.Hero"), u.register("tool.GameData"), u.register("tool.Inventory")
+        target, value = u.register(3), u.register(3)
+        locks.command(u.constant(SET_METRIC_LOCK), target, value, u.constant(REQUEST_HEADER.size),
+                      u.get(data, "curRunId"), hero, inv, u.literal("blocked"))
+        command, u.instructions = u.instructions, []
+        locks.maintain(hero, data)
+        frame, u.instructions = u.instructions, []
+        locks.clear(all_effects=True)
+        clear = u.instructions
+        vm = _MiniVM(code, u)
+        bag = {"BrutalityUp": 3, "TacticUp": 1, "SurvivalUp": 2, "QuarterUp": 0}
+        player, run = {4: {0: {}}, 5: bag, 6: 0}, {1: 9}
+
+        def execute(ops, name="curseCounter", encoded=0):
+            vm.run(ops, u.function.regs, args={hero: player, data: run, inv: bag,
+                                               target: EDITABLE[name][0], value: encoded})
+
+        execute(frame)
+        self.assertEqual(vm.calls, [])
+        execute(command, "curseCounter", 3)  # stale value, no write
+        self.assertEqual(vm.globals[locks.targets["curseCounter"]], 0)
+        for name, actual in zip(RUN_LOCKS, [4, 2, 3, 0, 0], strict=True):
+            execute(command, name, actual + 1)
+            self.assertEqual(vm.globals[locks.targets[name]], actual + 1)
+        vm.calls.clear()
+        execute(frame)
+        self.assertTrue(all(fid == 448 for fid, _ in vm.calls), "an unchanged lock must not mutate inventory")
+        player[6] = 5
+        bag.update(BrutalityUp=1, TacticUp=2, QuarterUp=1)
+        execute(frame)
+        self.assertEqual(player[6], 0)
+        self.assertEqual(bag, {"BrutalityUp": 3, "TacticUp": 1, "SurvivalUp": 2, "QuarterUp": 0})
+        self.assertEqual(sum(fid == 1961 for fid, _ in vm.calls), 2)
+        execute(command, "curseCounter", 0)
+        player[6] = 3
+        execute(frame)
+        self.assertEqual(player[6], 3)
+        execute(command, "curseCounter", 4)
+        player[6] = 1
+        execute(frame)
+        self.assertEqual(player[6], 3)
+        # A throw inside a native setter leaves no target to retry.
+        player[6] = 5
+        vm.raise_on_call = 2028
+        with self.assertRaises(RuntimeError):
+            execute(frame)
+        vm.raise_on_call = None
+        execute(frame)
+        self.assertEqual(player[6], 5)
+        self.assertEqual(vm.globals[locks.targets["curseCounter"]], 0)
+        # No journal command is needed for a replacement owner to retire the targets.
+        for replacement in ("inventory", "run", "menu"):
+            execute(command, "brutalityTier", 5)
+            if replacement == "inventory":
+                player[5] = dict(bag)
+            elif replacement == "run":
+                run[1] += 1
+            else:
+                player = None
+            execute(frame)
+            self.assertIsNone(vm.globals[locks.owner])
+            self.assertTrue(all(vm.globals[locks.targets[name]] == 0 for name in RUN_LOCKS))
+            player = {4: {0: {}}, 5: bag, 6: 3}
+        for name, raw in zip(FACTOR_LOCKS, [125, 150, 2], strict=True):
+            slot = u.enemy_cell_bonus if name == "cellsMultiplier" else u.multiplier_slots[name]
+            execute(command, name, raw + 1)
+            self.assertEqual(vm.globals[slot], 1 if name == "cellsMultiplier" else raw)
+            execute(command, name, 0)
+            self.assertEqual(vm.globals[slot], 0 if name == "cellsMultiplier" else 100)
+            execute(command, name, 9999)
+            self.assertEqual(vm.globals[locks.targets[name]], 0)
+            execute(command, name, raw + 1)
+        execute(clear)
+        self.assertTrue(all(vm.globals[slot] == 0 for slot in locks.targets.values()))
 
     def test_globals_bridge_state_machine_native_money_and_hard_rule_2(self):
         code = _make_synthetic_bytecode()

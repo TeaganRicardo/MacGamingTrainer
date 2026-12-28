@@ -40,7 +40,7 @@
  *      startedSequence = requestSequence BEFORE running any command, wraps
  *      (requestBytes, requestLength) in a haxe.io.Bytes view without disk I/O,
  *      runs the native command/observation handlers (preserving Hero.addMoney /
- *      removeMoney and all 82 receipt tokens), and finally writes responseText,
+ *      removeMoney and all receipt tokens, including metric locks), and finally writes responseText,
  *      responseStatus = DC_RESP_READY (1), and responseSequence = requestSequence.
  *   6. If an uncaught HL exception aborts Boot.update between steps 5's commit
  *      and completion, C observes startedSequence == requestSequence while
@@ -63,7 +63,7 @@
 #define DC_DIRECT_OVERLAY_ABI_VERSION 1
 /* overlaySHA256 of data/direct_overlay_patch.json. The library's identity covers
  * this folder, so a game still running another overlay is refused on reconnect. */
-#define DC_DIRECT_OVERLAY_SHA256 "1c22927c39d3be3e01f983b5cae235f3e215e70d5fdb25e1265dbac3effa9b3e"
+#define DC_DIRECT_OVERLAY_SHA256 "c38088d05e95fa1dbbaad172b32dd663ab055411ea777270bd440bf78391f7e9"
 #define DC_DIRECT_BRIDGE_GLOBAL_COUNT 8
 /* Receipt tokens are UTF-8 and separated by ASCII Unit Separator (0x1f), so
  * dynamic game strings may safely contain spaces or non-ASCII characters. */

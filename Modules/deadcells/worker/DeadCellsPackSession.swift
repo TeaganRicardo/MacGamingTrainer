@@ -287,10 +287,14 @@ final class DeadCellsPackSession {
             return report(prefs, scope: .independent)
         case "pack_set_desired":
             guard !ready, params.count == 2, let id = params["control"] as? String,
-                  let setting = DeadCellsPackWorkbench.settings.first(where: { $0.id == id }), let value = params["value"] else {
-                throw DeadCellsPreferences.invalid
-            }
-            _ = try prefs.set(["feature": setting.desired, "value": value])
+                  let value = params["value"] else { throw DeadCellsPreferences.invalid }
+            let key: String
+            if let setting = DeadCellsPackWorkbench.settings.first(where: { $0.id == id }) {
+                key = setting.desired
+            } else if let field = DeadCellsPackWorkbench.lockFields[id], DeadCellsMetricLocks.factors.contains(field) {
+                key = field + "Locked"
+            } else { throw DeadCellsPreferences.invalid }
+            _ = try prefs.set(["feature": key, "value": value])
             return report(prefs, scope: .independent, confirming: id == "gameSpeed" ? id : nil)
         case "pack_select_equipment":
             let action = try admitted(params, prefs: prefs)
@@ -349,6 +353,9 @@ final class DeadCellsPackSession {
             for key in ownerKeys { params[key] = owner[key] }
             params.merge(inputs) { _, new in new }
             return (command, params)
+        }
+        if let field = DeadCellsPackWorkbench.lockFields[id] {
+            return try only(["value"], "live_set", ["lockField": field], ownerKeys: ["runId"])
         }
         if let setting = DeadCellsPackWorkbench.settings.first(where: { $0.id == id }) {
             return try only(["value"], "live_set", ["field": setting.field])

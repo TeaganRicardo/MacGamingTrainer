@@ -1,6 +1,6 @@
 import Foundation
 
-/// One complete 82-token live observation produced by the Dead Cells runtime
+/// One complete live observation produced by the Dead Cells runtime
 /// overlay, decoded natively for the Direct route (backend/runtime/session.py
 /// `_observation`). Only a complete, well-formed receipt for this command
 /// sequence yields a value. Decoding a record does not confirm its outcome.
@@ -118,6 +118,7 @@ struct DeadCellsLiveObservation: Equatable {
 
     let sequence: UInt64
     let runID: Int
+    let metricLocks: [String: Int]?
     let rows: [Row]
     let permanentRunes: PermanentRunes
     let loadout: [LoadoutItem]
@@ -135,9 +136,16 @@ struct DeadCellsLiveObservation: Equatable {
     /// reported; the payload turns them into catalog choices.
     var blueprintDiscovery: [String]?
 
-    /// Nil for anything but a complete 82-token receipt for this sequence.
+    /// Decode the fixed base and, for the current overlay, its typed lock trailer.
     init?(tokens: [String], sequence: UInt64) {
-        guard tokens.count == Self.tokenCount, tokens[0] == String(sequence),
+        if tokens.count == Self.tokenCount + 1 {
+            guard let locks = DeadCellsMetricLocks.decode(tokens[Self.tokenCount]) else { return nil }
+            metricLocks = locks
+        } else {
+            guard tokens.count == Self.tokenCount else { return nil }
+            metricLocks = nil
+        }
+        guard tokens[0] == String(sequence),
               let run = Int32(tokens[1]) else { return nil }
         guard tokens.allSatisfy(DeadCellsLiveReceipt.validToken) else { return nil }
         let fieldTokens = Array(tokens[2..<(2 + Self.fieldCount)])
@@ -349,6 +357,7 @@ struct DeadCellsLiveObservation: Equatable {
             "spawnedItem": Self.optional(spawnedItem),
             "spawnedLevel": Self.optional(spawnedLevel),
         ]
+        live["metricLocks"] = metricLocks
         if let blueprintDiscovery { live["blueprintDiscovery"] = ["choiceIDs": blueprintDiscovery] }
         return live
     }

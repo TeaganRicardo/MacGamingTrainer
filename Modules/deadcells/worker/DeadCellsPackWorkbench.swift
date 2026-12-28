@@ -42,6 +42,9 @@ struct DeadCellsPackWorkbench {
         Setting("oneHitKills"), Setting("noKnockback"), Setting("freeMovement"), Setting("ignoreDoorConditions"),
     ] + (["gameSpeed", "movementSpeed", "damageMultiplier", "cellsMultiplier"] + DeadCellsLiveFields.dropChances)
         .map { Setting($0, toggle: false) }
+    static let lockFields = Dictionary(uniqueKeysWithValues:
+        metrics.filter { DeadCellsMetricLocks.runFields.contains($0.field) }.map { ($0.id + "Lock", $0.field) }
+        + DeadCellsMetricLocks.factors.map { ($0 + "Lock", $0) })
     static let qualityChoices: [Fields] = [
         ["id": "0", "title": ["key": "deadcells.feature.quality.normal"]],
         ["id": "1", "names": ["en": "+", "zh-CN": "+"]],
@@ -70,9 +73,12 @@ struct DeadCellsPackWorkbench {
             return (id, value)
         })
     }
+    private var metricLocks: [String: Int]? { live?["metricLocks"] as? [String: Int] }
+    private var hasMetricLocks: Bool { metricLocks?.values.contains(where: { $0 > 0 }) == true }
+
     var effectsCleared: Bool {
         let fields = rows
-        return fields["lifeLock"] as? Bool == false && fields["stopGameTime"] as? Bool == false
+        return !hasMetricLocks && fields["lifeLock"] as? Bool == false && fields["stopGameTime"] as? Bool == false
             && (fields["gameSpeed"] as? Double) == 1
             && ["movementSpeed", "damageMultiplier", "cellsMultiplier"].allSatisfy { (fields[$0] as? NSNumber)?.doubleValue ?? 1 == 1 }
             && !DeadCellsLiveFields.dropChances.contains { (fields[$0] as? Int ?? -1) >= 0 }
@@ -81,7 +87,7 @@ struct DeadCellsPackWorkbench {
     }
     var hasActiveEffects: Bool {
         let fields = rows
-        return ["gameSpeed", "movementSpeed", "damageMultiplier", "cellsMultiplier"].contains {
+        return hasMetricLocks || ["gameSpeed", "movementSpeed", "damageMultiplier", "cellsMultiplier"].contains {
             (fields[$0] as? NSNumber).map { $0.doubleValue != 1 } == true
         } || DeadCellsLiveFields.dropChances.contains { (fields[$0] as? Int ?? -1) >= 0 }
             || Self.settings.filter(\.toggle).contains { fields[$0.field] as? Bool == true }
@@ -141,6 +147,18 @@ struct DeadCellsPackWorkbench {
             controls[metric.id] = control(value: reading, binding: metric.editable ? runOwner : nil,
                                            issue: reading == nil ? unavailable : nil)
         }
+        for (id, field) in Self.lockFields {
+            let factor = DeadCellsMetricLocks.factors.contains(field)
+            let target = ready ? metricLocks?[field] : nil
+            let armed = factor ? desired[field + "Locked"] as? Bool : target.map { $0 > 0 }
+            let available = ready ? target != nil && observed[field] != nil : factor
+            var lock = control(value: armed, binding: ready ? runOwner : nil, issue: available ? nil : unavailable)
+            let actual = DeadCellsMetricLocks.wire(field, observed[field])
+            let wanted = factor ? DeadCellsMetricLocks.wire(field, desired[field]) : actual
+            lock["active"] = ready && armed == true && (target ?? 0) > 0
+                && actual == wanted && actual.map({ $0 + 1 }) == target
+            controls[id] = lock
+        }
         controls["health"]?["maximum"] = ready ? observed["maxLife"] : nil
         for (id, slot) in [("ammo", "weapon1"), ("ammoSecondary", "weapon2")] {
             let ammo = (live?["ammunition"] as? [String: Fields])?[slot]
@@ -152,7 +170,11 @@ struct DeadCellsPackWorkbench {
             controls[id] = result
         }
         for setting in Self.settings {
-            let reading = ready ? observed[setting.field] : desired[setting.desired]
+            var reading = ready ? observed[setting.field] : desired[setting.desired]
+            // Release restores stock in the game and preserves the saved edit.
+            // A missing live reading must never be filled from preferences.
+            if ready, metricLocks?[setting.field] == 0, desired[setting.field + "Locked"] as? Bool == false,
+               (reading as? NSNumber)?.doubleValue == 1 { reading = desired[setting.desired] }
             var result = control(value: reading, binding: ready ? runOwner : nil, issue: reading == nil ? unavailable : nil)
             if setting.id == "gameSpeed" {
                 result["readback"] = ["kind": reading == nil ? "unavailable" : ready ? "coefficient" : "setting"]

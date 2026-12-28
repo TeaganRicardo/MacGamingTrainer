@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "Tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from deadcells_save_vectors import check_scalar_edit, scalar_slot, slot  # noqa: E402
-from fixtures.offline_contract import DEFAULTS, FLAGS, pack_control, pack_settings, pak  # noqa: E402
+from fixtures.offline_contract import LEGACY_DEFAULTS as DEFAULTS, FLAGS, migrate_settings, pack_control, pack_settings, pak  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from manifest_contract import HOST_PROTOCOL_VERSION, MINIMUM_HOST_PROTOCOL_VERSION  # noqa: E402
 from module_support import load_manifest  # noqa: E402
@@ -565,7 +565,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             report.pop("generatedAt")  # Checked as a timestamp by the shared assertion.
             expected_report = payload["diagnostics"]
             checks = expected_report["checks"]
-            desired = expected_report["state"]["desired"]
+            desired = migrate_settings(expected_report["state"]["desired"])
+            expected_report["state"]["desired"] = desired
             expected_report.update(identity, schemaVersion=1,
                 supportedBuild=json.loads((ROOT / "Modules/deadcells/module.json").read_text())["supportedBuild"],
                 passed=sum(check["ok"] for check in checks), total=len(checks))
@@ -583,12 +584,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             }
         if "desiredChanges" in payload:
             previous_desired = {**previous_desired, **payload.pop("desiredChanges")}
-            payload["desired"] = previous_desired
+            payload["desired"] = migrate_settings(previous_desired)
         normalize_generated_dates(actual)
         if expected["ok"] and command in {"pack_status", "pack_restore", "pack_set_desired", "pack_reset_desired", "load_profile"}:
             # Independently retain every historical desired-setting delta and
             # profile receipt, but inspect the actual new declarative page.
-            assert pack_settings(actual) == previous_desired, (i, request, actual, previous_desired)
+            assert pack_settings(actual) == migrate_settings(previous_desired), (i, request, actual, previous_desired)
             extras = {key: value for key, value in actual["result"].items() if key != "workbench"}
             if command == "load_profile":
                 assert extras == payload, (i, request, extras, payload)
@@ -601,11 +602,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
             assert actual == expected, (i, request, actual, expected)
     assert next(captured, None) is None
     saved = json.loads(profile_path(profiles, "试验").read_bytes())
-    assert saved["features"] == {
+    assert saved["schemaVersion"] == 3
+    assert saved["features"] == migrate_settings({
         **dict.fromkeys(FLAGS, True), "gameSpeed": 3, "movementSpeed": 2.67, "damageMultiplier": 2.67,
         "cellsMultiplier": 20, "equipmentDropChance": 5, "extraFoodDropChance": 5, "extraGemDropChance": 5,
         "blueprintDropChance": 100,
-    }
+    })
     assert all(file.read_bytes() == data for file, data in seeded.items())
     assert source.read_bytes() == original
     # Read a different member family from the same pre-edit snapshot and verify

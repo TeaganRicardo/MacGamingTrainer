@@ -53,6 +53,7 @@ from free_movement import install_free_movement
 from free_shop_purchases import SHOP_PURCHASE_FUNCTIONS, install_free_shop_purchases
 from hit_knockback import HERO_ON_DAMAGE, install_hit_knockback_guard
 from life_lock import install_life_lock_guard
+from metric_locks import MetricLocks
 from malaise_effect import HERO_ADD_INFECTION, install_malaise_guard
 from no_skill_cooldown import HERO_ON_ACTIVE_SKILL, install_no_skill_cooldown
 from player_damage import install_player_damage
@@ -69,7 +70,7 @@ from overlay_fields import (  # noqa: E402
     RESTOCK_SHOP, REVEAL_MAP, SCROLL_ITEMS, SESSION_PLACEHOLDER, SPAWN_ENEMY, SPAWN_EQUIPMENT, IMMUNE_MALAISE, TAKE_EXIT,
     GEAR_LEVEL_MAX, GEAR_LEVEL_MIN, GRANT_RUNE, PERMANENT_RUNES, RUNE_STATUS_KEYS, SET_GEAR_LEVEL,
     SET_GEAR_QUALITY, REFORGE_AFFIXES, HEAD, OUTFIT, PREFERENCE_FLAGS, MAKE_LEGENDARY,
-    PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK,
+    PREFERENCE_MULTIPLIERS, PREFERENCE_MULTIPLIER_BITS, PREFERENCE_MULTIPLIER_MASK, FACTOR_LOCKS, FACTOR_LOCK_SHIFT,
     BLUEPRINT_CHANCE_SHIFT, DROP_CHANCE_MASK, DROP_CHANCE_BITS, LOOT_CHANCES, DROP_CHANCES, CELL_DROP_BONUS_SHIFT, CELL_DROP_MULTIPLIER_MAX,
 )
 
@@ -175,6 +176,8 @@ class LiveUpdate:
             )
             for slot in EQUIPMENT_SLOTS
         ]
+
+        self.metric_locks = MetricLocks(self)
 
     def new_global(self, kind, name: str | None = None):
         self.code.global_types.append(tIndex(kind))
@@ -1260,6 +1263,7 @@ class LiveUpdate:
             self.emit("SetGlobal", **{"global": slot, "src": stock})
         self.emit("SetGlobal", **{"global": self.enemy_cell_bonus, "src": stock})
         self.emit("SetGlobal", **{"global": self.jump_limit, "src": stock})
+        self.metric_locks.clear(all_effects=True)
         self.emit("SetField", obj=data, field=self.field(data, "stopGameTime")[0], src=off)
         self.remove_owned_invisibility(hero)
         self.jump_to(other_action, len(self.instructions))
@@ -1277,12 +1281,12 @@ class LiveUpdate:
         ]
         end.append(self.emit("JNotEq", a=length, b=self.constant(REQUEST_HEADER.size + 4), offset=0))
         loot = self.call(313, packet, self.constant(REQUEST_HEADER.size))  # Bytes.getI32
+        end.append(self.emit("JUGte", a=loot, b=self.constant(1 << (FACTOR_LOCK_SHIFT + len(FACTOR_LOCKS))), offset=0))
         chances = {"blueprintDropChance": chance}
         for index, name in enumerate(LOOT_CHANCES):
             percent = self.register(3)
             self.emit("UShr", dst=percent, a=loot, b=self.constant(index * DROP_CHANCE_BITS))
-            if index < len(LOOT_CHANCES) - 1:
-                self.emit("And", dst=percent, a=percent, b=self.constant(DROP_CHANCE_MASK))
+            self.emit("And", dst=percent, a=percent, b=self.constant(DROP_CHANCE_MASK))
             end.append(self.emit("JUGte", a=percent, b=self.constant(102), offset=0))
             chances[name] = percent
         percentages = []
@@ -1311,9 +1315,13 @@ class LiveUpdate:
                 self.apply_field(name, value, hero, data, None, None, None)
         for name, percent in percentages:
             self.apply_field(name, percent, hero, data, None, None, None)
+            if name in FACTOR_LOCKS:
+                self.metric_locks.factor(name, percent, loot)
         for name, encoded in chances.items():
             self.emit("SetGlobal", **{"global": self.drop_chances[name], "src": encoded})
         self.emit("SetGlobal", **{"global": self.enemy_cell_bonus, "src": cell_bonus})
+        self.emit("Incr", dst=cell_bonus)
+        self.metric_locks.factor("cellsMultiplier", cell_bonus, loot)
         self.emit("Mov", dst=outcome, src=self.literal("ok"))
         for jump in end:
             self.jump_to(jump, len(self.instructions))
@@ -1343,6 +1351,7 @@ class LiveUpdate:
         self.maintain_invisibility(game, hero)
         for jump in no_pumps:
             self.jump_to(jump, len(self.instructions))
+        self.metric_locks.maintain(hero, data)
 
         req_seq = self.read_global(self.req_seq, 3)
         previous = self.read_global(self.started_seq, 3)
@@ -1432,7 +1441,9 @@ class LiveUpdate:
         hud = self.get(self.read_global(427, "ui.$HUD"), "ME")
         for name, (ordinal, _) in EDITABLE.items():
             next_action = self.emit("JNotEq", a=operation, b=self.constant(ordinal), offset=0)
+            previous = self.metric_locks.before_edit(name)
             self.apply_field(name, argument, hero, data, heal, hud, has_infection)
+            self.metric_locks.edited(name, argument, hero, inventory, previous)
             self.jump_to(next_action, len(self.instructions))
 
         identifier = self.register("String")
@@ -1455,6 +1466,7 @@ class LiveUpdate:
         self.disable_effects(operation, hero, data)
         outcome, detail = self.literal("blocked"), self.literal("-")
         self.apply_preferences(operation, argument, expected_target, packet, length, hero, data, outcome)
+        self.metric_locks.command(operation, expected_target, argument, length, run, hero, inventory, outcome)
         self.set_malaise_immunity(operation, argument, outcome)
         self.use_scroll(operation, argument, length, game, hero, hud, outcome)
         self.refill_flasks(operation, heal, hud, outcome)
@@ -1547,6 +1559,7 @@ class LiveUpdate:
             self.observe_shop(game, hero, stage),
             collector,
             wardrobe,
+            self.metric_locks.receipt(),
         )
         for observed in observations:
             text = self.call(20, self.call(20, text, separator), observed)
