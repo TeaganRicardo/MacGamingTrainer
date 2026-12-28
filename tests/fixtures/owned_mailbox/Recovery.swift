@@ -187,6 +187,29 @@ struct Probe {
             fatalError("lost terminal ACK was hidden")
         } catch is LostACK {}
         expect(failedRelease.recordedUnconfirmed)
+
+        // Even preserving the row's generated ID and confirmed phase cannot
+        // transfer the original physical ticket to a changed key or proof.
+        for change in ["key", "proof"] {
+            let file = root.appendingPathComponent("online-replaced-" + change)
+            let journal = RuntimeRecoveryJournal(path: file, codec: format)
+            let key = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 1, sequence: 2, requestID: "bound")!
+            let bound = try journal.beginOnline(owner, method: "set", receiptKey: key)
+            try bound.recordConfirmation(["result": 42])
+            var document = try journal.read()!
+            if change == "proof" { document.requests[0].receipt = ["result": 99] }
+            else {
+                document.requests[0].ownedMailbox = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 1,
+                                                                           sequence: 3, requestID: "bound")!
+            }
+            let replacement = try JSONSerialization.data(withJSONObject: format.encode(document), options: [.sortedKeys])
+            try replacement.write(to: file)
+            do {
+                try bound.acknowledgeConfirmed { fatalError("released changed ticket or proof") }
+                fatalError("accepted a replaced key or proof")
+            } catch RecoveryFailure.lifetime {}
+            try expect(Data(contentsOf: file) == replacement)
+        }
     }
 
     static func main() throws {
