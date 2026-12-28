@@ -39,14 +39,14 @@ def check_schema(root, worker, manifest):
         edited, = send(home, write)
         assert edited["ok"], edited
         upgraded = json.loads(prefs.read_bytes())
-        assert upgraded["schemaVersion"] == 15 and upgraded["invincibility"] and upgraded["boonRarity"] == rarity
+        assert upgraded["schemaVersion"] == 16 and upgraded["invincibility"] and upgraded["boonRarity"] == rarity
         assert not {"godMode", "gardenQoL", "nextRoomReward", "nextRoomRewardToken", "boonChoiceCount"} & upgraded.keys()
 
     home = root / "future"
     directory = data(home)
     directory.mkdir(parents=True)
     prefs = directory / "desired-state.json"
-    original = b'{"schemaVersion":16, "godMode":true,"unowned":123456789012345678901}\r\n'
+    original = b'{"schemaVersion":17, "godMode":true,"unowned":123456789012345678901}\r\n'
     prefs.write_bytes(original)
     read, set_result, reset = send(home, reload, write, ("reset_desired", {}))
     assert read["ok"] and not read["result"]["invincibility"], read
@@ -112,7 +112,7 @@ def check_schema(root, worker, manifest):
     assert saved["ok"] and deleted["ok"] and not file("future").exists()
     assert {row["name"] for row in deleted["result"]["profiles"]} == {"normalized", "old"}
     current = json.loads(file("old").read_bytes())
-    assert current["schemaVersion"] == 7 and current["desiredSchemaVersion"] == 15
+    assert current["schemaVersion"] == 7 and current["desiredSchemaVersion"] == 16
     assert current["shortcuts"] == {"infiniteHealth": chord}
     assert "gardenQoL" not in current["desired"] and "mature_garden" not in current["desired"]
 
@@ -204,7 +204,8 @@ def check_historical_profiles(root, worker, manifest):
         desired = json.loads((directory / "desired-state.json").read_bytes())
         for values in (result, desired):
             assert {key: values[key] for key in expected} == expected, (filename, values)
-        assert desired["schemaVersion"] == 15
+        assert desired["schemaVersion"] == 16
+        assert desired["damageMultiplierLocked"] is (damage != 1)
         assert not {"godMode", "gardenQoL", "damageEnabled", "nextRoomReward", "nextRoomRewardToken",
                     "nextOccurrenceTarget", "nextOccurrenceToken"} & desired.keys(), (filename, desired)
         assert all(path.read_bytes() == data for path, data in originals.items()), filename

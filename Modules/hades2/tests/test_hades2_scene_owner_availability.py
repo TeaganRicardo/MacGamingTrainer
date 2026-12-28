@@ -546,6 +546,20 @@ end
 check(reapplied, "movement target was not reapplied to replacement Hero")
 check(timerCalls > 0, "scene guard did not run")
 
+-- The configured coefficient survives unlock, even across a timer reconcile.
+local function gateDamage(value, locked)
+  return M.dispatch("set_feature", {feature = "damageMultiplier", value = value, locked = locked, includeCatalogs = false})
+end
+local released = gateDamage(1.5, false)
+eq(released.damageMultiplier, 1.5, "unlocked damage coefficient was lost")
+check(not released.damageMultiplierLocked and not released.activeFeatures.damageMultiplier, "unlocked damage was reported active")
+UpdateTimers(0.016)
+eq(CalculateDamageMultipliers(CurrentRun.Hero), 1, "unlocked factor was remounted")
+check(gateDamage(1.5, true).activeFeatures.damageMultiplier, "damage lock did not rearm")
+eq(CalculateDamageMultipliers(CurrentRun.Hero), 1.5, "damage lock used the wrong factor")
+check(not pcall(gateDamage, 2, 1), "non-boolean lock was accepted")
+eq(CalculateDamageMultipliers(CurrentRun.Hero), 1.5, "invalid request changed damage")
+check(gateDamage(1, true).activeFeatures.damageMultiplier, "explicit neutral lock did not own its hook")
 -- Disabling damageMultiplier (1x) must release the native hook cleanly.
 local offDamage = setFeature("damageMultiplier", 1)
 eq(offDamage.damageMultiplier, 1, "damageMultiplier failed to reset to 1x")

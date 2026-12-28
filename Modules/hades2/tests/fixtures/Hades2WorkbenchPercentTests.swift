@@ -42,7 +42,9 @@ final class FixtureContracts: XCTestCase {
             if metric.id == "damageMultiplier" {
                 checkRoute(edit.action.live, command: "set_desired", key: "feature", id: metric.id)
                 factors[metric.id] = field
-                XCTAssertNil(metric.lock)
+                let lock = try XCTUnwrap(metric.lock)
+                XCTAssertEqual(lock.id, "damageMultiplierLock")
+                checkRoute(lock.action.live, command: "set_desired", key: "feature", id: "damageMultiplierLocked")
             } else {
                 checkRoute(edit.action.live, command: "set_stat", key: "stat", id: metric.id)
                 let lock = try XCTUnwrap(metric.lock)
@@ -64,7 +66,7 @@ final class FixtureContracts: XCTestCase {
             "health", "mana", "armor", "spellCharge", "money", "rerolls", "grasp", "biomeTime",
             "castDuration", "dashInterval", "manaRegen", "damageMultiplier"
         ]))
-        XCTAssertEqual(Set(metrics.filter { $0.lock != nil }.map(\.id)), Set(metrics.map(\.id)).subtracting(["damageMultiplier", "spellCharge"]))
+        XCTAssertEqual(Set(metrics.filter { $0.lock != nil }.map(\.id)), Set(metrics.map(\.id)).subtracting(["spellCharge"]))
         XCTAssertEqual(metrics.first { $0.id == "spellCharge" }?.feature, "hexAlwaysReady")
         XCTAssertEqual(Hades2Preferences.multipliers, ["damageMultiplier":1,"moneyMultiplier":2,"resourceMultiplier":2,"gameSpeed":1])
         XCTAssertEqual(Set(factors.keys), ["damageMultiplier", "moneyMultiplier", "resourceMultiplier"])
@@ -115,10 +117,18 @@ final class FixtureContracts: XCTestCase {
             "damageMultiplier": goodFactor, "statLocks": ["enemyHealth": goodPercent],
         ], version)
         XCTAssertTrue(valid["damageMultiplier"] as? Double == 1.5)
+        let old = try Hades2Preferences.normalize(["damageMultiplier": goodFactor], 15)
+        XCTAssertEqual(old["damageMultiplierLocked"] as? Bool, true)
+        let released = try Hades2Preferences.applying(.setDesired, ["feature": "damageMultiplierLocked", "value": false], to: old)
+        XCTAssertEqual(released["damageMultiplierLocked"] as? Bool, false)
+        XCTAssertEqual(released["damageMultiplier"] as? Double, 1.5)
+        XCTAssertThrowsError(try Hades2Preferences.applying(.setDesired, ["feature": "damageMultiplierLocked", "value": 1], to: old))
+        XCTAssertThrowsError(try Hades2Preferences.normalize(["damageMultiplierLocked": 1], version))
+        XCTAssertThrowsError(try Hades2Preferences.normalize(["damageMultiplierLocked": false], 15))
         XCTAssertTrue((valid["statLocks"] as? [String: Double])?["enemyHealth"] == 150)
         let swapped = try Hades2Preferences.normalize([
             "damageMultiplier": 150, "statLocks": ["enemyHealth": 1.5],
-        ], version - 1)
+        ], 14)
         XCTAssertTrue(swapped["damageMultiplier"] as? Double == 1)
         XCTAssertTrue((swapped["statLocks"] as? [String: Double])?["enemyHealth"] == nil)
         XCTAssertThrowsError(try Hades2Preferences.normalize([

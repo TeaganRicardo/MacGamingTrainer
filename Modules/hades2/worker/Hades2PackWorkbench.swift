@@ -70,6 +70,12 @@ enum Hades2PackWorkbench {
                 value: number(object(state["runtimeDiagnostics"])["gameSpeedAppliedValue"])) : .init(kind: .setting)) : nil
             controls[id] = .init(value: number(state[id]), issue: issue, readback: readback)
         }
+        let damageLocked = locks["damageMultiplier"] == .bool(true)
+        let damageDormant = object(state["dormantFeatures"])["damageMultiplier"] == .bool(true)
+        controls["damageMultiplierLock"] = .init(value: locks["damageMultiplier"],
+            active: live && damageLocked && active["damageMultiplier"] == .bool(true) && !damageDormant,
+            issue: locks["damageMultiplier"] == nil || number(state["damageMultiplier"]) == nil ? unavailable : nil,
+            dormant: damageDormant)
         let vitalLocks = object(locks["vitals"])
         for (id, capability, maximum) in [("health", "setHealth", "maxHealth"), ("mana", "setMana", "maxMana"),
                                           ("armor", "setArmor", nil)] as [(String, String, String?)] {

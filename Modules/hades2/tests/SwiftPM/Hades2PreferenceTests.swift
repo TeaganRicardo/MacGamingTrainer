@@ -54,7 +54,7 @@ final class Hades2PreferenceTests: XCTestCase {
         let expected = try JSONSerialization.data(withJSONObject: historical14, options: [.sortedKeys])
         XCTAssertTrue(actual == expected)
 
-        // Current v15 refuses malformed/out-of-bounds/inconsistent/unknown fields fail-closed.
+        // v15 and later refuse malformed/out-of-bounds/inconsistent/unknown fields fail-closed.
         let current = Hades2Preferences.versions.upperBound
         let rejectedPayloads: [Fields] = [
             ["invincibility": 1],
@@ -77,6 +77,7 @@ final class Hades2PreferenceTests: XCTestCase {
             ["unexpectedKey": true],
         ]
         for bad in rejectedPayloads {
+            XCTAssertThrowsError(try Hades2Preferences.normalize(bad, 15))
             XCTAssertThrowsError(try Hades2Preferences.normalize(bad, current), "\(bad)") { error in
                 XCTAssertEqual(error as? BackendStorageError, .invalidPayload)
             }
@@ -171,7 +172,7 @@ final class Hades2PreferenceTests: XCTestCase {
 
             // A retired alias is valid migration input, not current authority.
             for payload: Fields in [["godMode": true], ["godMode": true, "invincibility": false]] {
-                let normalized = try canonicalDesired(payload, version: current - 1, directory: directory)
+                let normalized = try canonicalDesired(payload, version: 14, directory: directory)
                 XCTAssertEqual(normalized["invincibility"] as? Bool, false)
                 XCTAssertNil(normalized["godMode"])
             }
@@ -268,6 +269,21 @@ final class Hades2PreferenceTests: XCTestCase {
         ]
         let currentNormalized = try Hades2Preferences.normalize(currentSeed, range.upperBound)
         XCTAssertTrue(currentNormalized["damageMultiplier"] as? Double == 3.75)
+        let v15 = try Hades2Preferences.normalize(currentSeed, 15)
+        XCTAssertEqual(v15["damageMultiplierLocked"] as? Bool, true)
+        let released = try Hades2Preferences.applying(.setDesired,
+            ["feature": "damageMultiplierLocked", "value": false], to: v15)
+        XCTAssertEqual(released["damageMultiplier"] as? Double, 3.75)
+        XCTAssertEqual(try Hades2Preferences.normalize(released, 16)["damageMultiplierLocked"] as? Bool, false)
+        XCTAssertThrowsError(try Hades2Preferences.normalize(released, 15))
+        XCTAssertThrowsError(try Hades2Preferences.normalize(["damageMultiplierLocked": 1], 16))
+        let observed: Fields = ["damageMultiplier": 3.75, "damageMultiplierLocked": true,
+                                "capabilities": ["setFeature": true]]
+        let release = Hades2DesiredReconciler.executableCalls(desired: released, observed: observed, forceFull: false)
+            .filter { $0.params["feature"] as? String == "damageMultiplier" }
+        XCTAssertEqual(release.count, 1)
+        XCTAssertEqual(release.first?.params["value"] as? Double, 3.75)
+        XCTAssertEqual(release.first?.params["locked"] as? Bool, false)
         let profiles = ProfileStore(root: directory.appendingPathComponent("percent-profiles"),
             versions: 3...7, payloadKey: "desired", slugLength: 24,
             payloadVersion: ("desiredSchemaVersion", range.upperBound), normalize: Hades2Preferences.normalize)
@@ -350,7 +366,7 @@ final class Hades2PreferenceTests: XCTestCase {
             "resources": [["id": "Money", "count": 7, "locked": false] as Fields],
             "elements": [["id": "Fire", "count": 1, "locked": false] as Fields],
             "rerolls": 2, "rerollsLocked": false,
-            "damageMultiplier": 1, "moneyMultiplier": 2, "resourceMultiplier": 2,
+            "damageMultiplier": 1, "damageMultiplierLocked": false, "moneyMultiplier": 2, "resourceMultiplier": 2,
             "boonRarity": ["target": "Heroic", "multiplier": 100, "forceLegendary": false, "forceDuo": false] as Fields,
         ]
         let forced = Hades2DesiredReconciler.executableCalls(desired: desired, observed: observed, forceFull: true)

@@ -5,7 +5,7 @@ import Foundation
 /// migration. Only fields with durable semantics cross this boundary.
 enum Hades2Preferences {
     typealias Fields = [String: Any]
-    static let versions = 0...15
+    static let versions = 0...16
     static let toggles = [
         "invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls",
         "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "boonRarityEnabled",
@@ -187,14 +187,24 @@ enum Hades2Preferences {
     }
 
     static func normalize(_ raw: Fields, _ version: Int) throws -> Fields {
-        if version >= versions.upperBound {
-            return try strictNormalize(raw)
+        // v15 introduced strict validation. Only v16 may carry an explicit
+        // gate. Earlier releases applied every non-neutral damage factor.
+        var payload = raw
+        let flag = version >= 16 ? payload.removeValue(forKey: "damageMultiplierLocked") : nil
+        var result = version >= 15 ? try strictNormalize(payload) : lenientNormalize(payload, version)
+        if let flag {
+            guard let locked = boolean(flag) else { throw BackendStorageError.invalidPayload }
+            result["damageMultiplierLocked"] = locked
+        } else {
+            result["damageMultiplierLocked"] = number(result["damageMultiplier"]) != 1
         }
-        return lenientNormalize(raw, version)
+        return result
     }
 
-    static func sanitize(_ raw: Fields, _ version: Int = versions.upperBound - 1) -> Fields {
-        lenientNormalize(raw, version)
+    static func sanitize(_ raw: Fields, _ version: Int = versions.upperBound) -> Fields {
+        var result = lenientNormalize(raw, version)
+        result["damageMultiplierLocked"] = boolean(raw["damageMultiplierLocked"]) ?? (number(result["damageMultiplier"]) != 1)
+        return result
     }
 
     private static func lenientNormalize(_ raw: Fields, _ version: Int) -> Fields {
@@ -255,7 +265,7 @@ enum Hades2Preferences {
             next = [:]
         case .setDesired:
             guard let key = params["feature"] as? String else { throw invalid("unknownFeature") }
-            if toggles.contains(key) {
+            if toggles.contains(key) || key == "damageMultiplierLocked" {
                 guard let value = boolean(params["value"]) else { throw invalid("featureToggleBoolean") }
                 if key == "infiniteMoney", value == true, var resources = next["resourceLocks"] as? Fields {
                     resources.removeValue(forKey: "Money")
@@ -271,6 +281,7 @@ enum Hades2Preferences {
                     throw invalid(key == "gameSpeed" ? "gameSpeedRange" : "multiplierRange")
                 }
                 next[key] = value
+                if key == "damageMultiplier" { next["damageMultiplierLocked"] = value != 1 }
             } else { throw invalid("unknownFeature") }
         case .setBoonRarityDesired:
             guard params["multiplier"] == nil else { throw invalid("invalidRarityMultiplier") }
@@ -321,7 +332,8 @@ enum Hades2Preferences {
             "scene": "unknown", "worldActions": ["exits": [Fields]()], "desiredFeatures": features,
             "activeFeatures": inactiveFeatures, "featureSupport": ["gameSpeed": true], "capabilities": disconnectedCapabilities,
             "recovery": recovery as Any? ?? NSNull(),
-            "desiredLocks": ["stats": values["statLocks"]!, "vitals": values["vitalLocks"]!,
+            "desiredLocks": ["damageMultiplier": values["damageMultiplierLocked"]!,
+                             "stats": values["statLocks"]!, "vitals": values["vitalLocks"]!,
                              "resources": values["resourceLocks"]!, "elements": values["elementLocks"]!,
                              "rerolls": values["rerollsLock"]!, "biomeTime": values["biomeTimerFrozen"]!],
         ]
