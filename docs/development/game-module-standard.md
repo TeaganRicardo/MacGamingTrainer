@@ -300,7 +300,7 @@ A new game starts with its full function list. The owner reviews that list befor
 
 ### 13.1 Claim the work
 
-Search with `gh pr list --state all --search "<feature>"`, and look at the issue and the remote branches. If someone is building the same result, or replacing what you would build on, join them or stop. Otherwise say on the issue that you have it.
+Start from current `main` and the installed game build. Search with `gh pr list --state all --search "<feature>"`, and look at the issue, remote and local branches, worktrees, and any handed-over build or patch. If someone is building the same result, or replacing what you would build on, join them or stop. Otherwise say on the issue that you have it.
 
 ### 13.2 List every function
 
@@ -332,7 +332,7 @@ Add only functions for playing the game. The owner doesn't want side tools such 
 
 ### 13.3 Get the list reviewed
 
-Build [the real page with nothing working](game-pack-workbench.md#show-a-page-before-it-works), with every kept, changed and added function in its place. Its `help` says what the player gets. Give the owner the pack, a screenshot and the table, and ask everything at once: the `ask` rows, the additions and the `open` rows.
+Build [the real page with nothing working](game-pack-workbench.md#show-a-page-before-it-works), with every kept, changed and added function in its place. In a shipped pack, the existing controls keep working and only the new ones are planned. Each `help` says what the player gets. Give the owner the pack, a screenshot and the table, and ask everything at once: the `ask` rows, the additions and the `open` rows.
 
 Until the owner approves, build nothing that acts on the game. Afterwards, come back only if what the player gets would change. Hooks, order and code are yours.
 
@@ -348,16 +348,22 @@ Take addresses, replies and saves from the game's files or a capture. A value yo
 
 ### 13.5 Merge
 
-Another session reviews the exact head and posts its findings. The PR names what reading and tests did not settle, such as `open` rows or how an effect looks. That doesn't block the merge. No control may be missing from the list; this prints any that are:
+Only working controls ship. A function that you can't finish, such as an `open` row, stays on the list and off the page. Leaving out an approved one is the owner's decision.
+
+This prints every control and action, nested ones and locks included, that the list doesn't name. A row can name several in its first column:
 
 ```sh
 m=Modules/<id>
-jq -r '.sections[].groups[]|(.metrics,.rows,[.row],[.editor])[]?|select(.id)|.id' $m/workbench.json |
-while read -r c; do grep -q "^| \`$c\`" $m/evidence/functions.md || echo "$c"; done
+jq -r '.sections[].groups[]|..|objects|select(.id and (.action or .edit or .icon))|.id' $m/workbench.json |
+while read -r c; do grep -q "^|[^|]*\`$c\`" $m/evidence/functions.md || echo "$c"; done
 ```
 
-A fix also says, for each other command and pack with the same mechanism, whether it has the fault.
+Another session reviews the exact head and posts its findings. The PR names:
+
+- the commit and the signed pack that ran through its [mounted page test](#11-tests--checks), and what that showed working and being refused
+- what only the running game would show, such as a start from Steam or how an effect looks. This doesn't block the merge
+- for a fix, whether each other command and pack with the same mechanism has the fault
 
 ### 13.6 Replacing something that works
 
-First list what the old one does: every control, the selection after an action, a second press, refusals, what it checks and how often, help and layout. Compare both, and delete an old page or route in a later PR. If you delete a test, name what catches that fault now. A format that no release ever wrote needs no migration.
+First list what the old one does: every control, the selection after an action, a second press, refusals, what it checks and how often, help and layout. Compare both, then delete the old one in the same PR. Keep both for a while only if a migration needs it. If you delete a test, name what catches that fault now. A format that no release ever wrote needs no migration.
