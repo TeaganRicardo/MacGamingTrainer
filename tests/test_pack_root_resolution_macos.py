@@ -13,19 +13,39 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from build_support_fixture import compile_build_tool
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import launch_fixture, native_numeric_contract
 from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
-from swiftpm_offline_fixture import build_offline_fixture
+from swiftpm_offline_fixture import OfflineExecutable, build_offline_executables
 
 
 CORE_MODULE = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
 
 
 class PackRootResolutionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        scratch = tempfile.TemporaryDirectory(prefix="mgt-pack-harnesses-")
+        cls.addClassCleanup(scratch.cleanup)
+        cls.products = Path(scratch.name)
+        fixtures = ROOT / "tests/fixtures/swift"
+        defaults = fixtures / "InMemoryDefaults.swift"
+        started = time.monotonic()
+
+        def product(name: str, *extra: Path) -> OfflineExecutable:
+            return OfflineExecutable(cls.products / name, [fixtures / f"{name}.swift", *extra, defaults],
+                                     modules=[CORE_MODULE], flags=("-parse-as-library", "-swift-version", "5"))
+
+        build_offline_executables("pack_root_core_only", [
+            product("DeclaredPackJourney", fixtures / "NativeAccessibility.swift"),
+            product("PackLifecycleJourney"),
+        ], swiftc=shutil.which("swiftc"), cwd=ROOT)
+        print(f"Pack root harness build {time.monotonic() - started:.2f}s", flush=True)
+
     def test_packs_install_update_wait_and_roll_back_in_a_running_core(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-pack-lifecycle-") as td:
             tmp = Path(td).resolve()
@@ -311,13 +331,7 @@ class PackRootResolutionTests(unittest.TestCase):
                 variant(name, module)
 
             harness = tmp / "PackLifecycleJourney"
-            build_offline_fixture(
-                "pack_lifecycle_core_only", modules=[CORE_MODULE],
-                support_flags=("-parse-as-library", "-swift-version", "5"),
-                harness_sources=[ROOT / "tests/fixtures/swift/PackLifecycleJourney.swift",
-                                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift"],
-                output=harness, swiftc=shutil.which("swiftc"), cwd=ROOT,
-            )
+            shutil.copy2(self.products / harness.name, harness)
             def journey(name: str) -> tuple[str, subprocess.CompletedProcess[str]]:
                 home = tmp / name
                 home.mkdir()
@@ -450,17 +464,7 @@ class PackRootResolutionTests(unittest.TestCase):
             with (modules / "damaged/workbench.json").open("a") as declaration:
                 declaration.write("\n")
             harness = tmp / "DeclaredPackJourney"
-            build_offline_fixture(
-                "declared_pack_core_only",
-                modules=[CORE_MODULE],
-                support_flags=("-parse-as-library", "-swift-version", "5"),
-                harness_sources=[ROOT / "tests/fixtures/swift/DeclaredPackJourney.swift",
-                                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift"],
-                output=harness,
-                swiftc=shutil.which("swiftc"),
-                cwd=ROOT,
-            )
+            shutil.copy2(self.products / harness.name, harness)
             save = home / "ReferencePack/Saves/Slot1.sav"
             save.parent.mkdir(parents=True)
             save.write_text("name=Hero\ngold=100\n", encoding="utf-8")

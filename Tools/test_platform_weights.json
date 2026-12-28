@@ -1,7 +1,6 @@
 {
   "tests/test_pack_root_resolution_macos.py": 263,
   "Modules/dave_the_diver/tests/test_dave_the_diver_model.py": 76,
-  "Modules/dave_the_diver/tests/test_dave_the_diver_workbench.py": 54,
   "tests/test_delivered_archive_macos.py": 51,
   "Modules/hades2/tests/test_hades2_host_delivery_delay_macos.py": 49,
   "Modules/hades2/tests/test_hades2_save_journeys_macos.py": 46,
@@ -28,7 +27,6 @@
   "Modules/hades2/tests/test_hades2_workbench_percent.py": 16,
   "Modules/deadcells/tests/test_deadcells_offline_catalog.py": 15,
   "Modules/hades/tests/test_hades_worker_catalog.py": 14,
-  "Modules/deadcells/tests/test_deadcells_worker_offline_contract.py": 13,
   "Modules/hades2/tests/test_hades2_worker_observation.py": 13,
   "Modules/dave_the_diver/tests/test_dave_the_diver_settings.py": 12,
   "Modules/hades2/tests/test_hades2_world_actions_not_durable.py": 12,
