@@ -1,4 +1,10 @@
 {
+  "core": 418,
+  "dave_the_diver": 131,
+  "deadcells": 91,
+  "hades": 107,
+  "hades2": 202,
+  "lies_of_p": 27,
   "tests/test_pack_root_resolution_macos.py": 263,
   "Modules/dave_the_diver/tests/test_dave_the_diver_model.py": 76,
   "tests/test_delivered_archive_macos.py": 51,
