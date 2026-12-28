@@ -656,7 +656,6 @@ if __MacGamingTrainerV1 == nil then
       -- first default-Hero acquisition belongs to. A title's tables don't.
       local profile = witness("profile", inventory ~= nil, SessionState,
         inventory and inventory.gameState, inventory and inventory.resources)
-      if session ~= nil then session.profile = type(GameState) == "table" end
       local hero = witness("hero", owner ~= nil, SessionState, GameState, owner and owner.run, owner and owner.hero, CurrentHubRoom)
       if hero ~= nil then
         hero.manaSupported = type(UpdateWeaponMana) == "function" and type(UpdateManaMeterUI) == "function"
@@ -9967,7 +9966,7 @@ if __MacGamingTrainerV1 == nil then
     local availableMana = observedNumber(heroOwner and heroOwner.MaxMana)
     if heroOwner ~= nil and type(GetHeroMaxAvailableMana) == "function" then
       local ok, value = pcall(GetHeroMaxAvailableMana)
-      if ok and finite(value) then availableMana = value end
+      availableMana = ok and observedNumber(value) or jsonNull
     end
     -- Native combat and resource reads define a missing balance as zero
     -- once their owner exists. A missing owner is not a zero balance.
@@ -15728,7 +15727,7 @@ if __MacGamingTrainerV1 == nil then
     if number(GameState.Resources[id]) ~= target then error("Resource setter did not reach the requested amount") end
     if id == "Money" then refreshMoney() end
   end
-  local function editVital(vital, field, value)
+  local function editVital(vital, field, value, exact)
     if vital ~= "health" and vital ~= "mana" and vital ~= "armor" then error("Unknown vital") end
     if not M.runtimeOwners.vitalAvailable(vital) then error("Vital owner is unavailable for editing") end
     if not finite(value) or value < 0 or value > 999999 then error("Vital value must be 0..999999") end
@@ -15743,6 +15742,7 @@ if __MacGamingTrainerV1 == nil then
         if number(hero.Health) < 1 then hero.Health = 1 end
       else
         if value < 1 then error("Current health must be at least 1") end
+        if exact and value > hero.MaxHealth then error("Metric target exceeds current capacity") end
         runtimeState.markMutation()
         hero.Health = math.min(value, number(hero.MaxHealth))
       end
@@ -15767,10 +15767,13 @@ if __MacGamingTrainerV1 == nil then
         local available = number(hero.MaxMana)
         if type(GetHeroMaxAvailableMana) == "function" then
           local ok, result = pcall(GetHeroMaxAvailableMana)
-          if ok and finite(result) then available = result end
+          if ok and finite(result) then available = result
+          elseif exact then error("Metric capacity unavailable") end
         end
+        available = math.max(0, available)
+        if exact and value > available then error("Metric target exceeds current capacity") end
         runtimeState.markMutation()
-        hero.Mana = math.min(value, math.max(0, available))
+        hero.Mana = math.min(value, available)
       end
       if type(M.vitalLocks.mana) == "table" then
         M.vitalLocks.mana = { current = number(hero.Mana), max = number(hero.MaxMana) }
@@ -15909,18 +15912,7 @@ if __MacGamingTrainerV1 == nil then
       -- A Workbench value is an exact target, not a request to clamp it. The
       -- actual capacity may have changed after the maximum edit's receipt.
       -- Legacy direct commands retain the original native clamp semantics.
-      if params.expectedMetricOwner ~= nil and params.field == "current" and finite(params.value)
-          and (params.vital == "health" or params.vital == "mana") then
-        local hero = M.runtimeOwners.hero()
-        local capacity = hero and (params.vital == "health" and hero.MaxHealth or hero.MaxMana)
-        if params.vital == "mana" and type(GetHeroMaxAvailableMana) == "function" then
-          local ok, value = pcall(GetHeroMaxAvailableMana)
-          if not ok or not finite(value) then error("Metric capacity unavailable") end
-          capacity = value
-        end
-        if not finite(capacity) or params.value > capacity then error("Metric target exceeds current capacity") end
-      end
-      editVital(params.vital, params.field, params.value)
+      editVital(params.vital, params.field, params.value, params.expectedMetricOwner ~= nil)
       return state(params.includeCatalogs)
     end
     if command == "set_counter" then

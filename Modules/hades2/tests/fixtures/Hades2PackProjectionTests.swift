@@ -10,6 +10,7 @@ extension FixtureContracts {
         var state = try packFields("""
         {"connected":true,"status":"ready","scene":"run","version":"1","catalogGeneration":"G",
          "hasCurrentRuntimeObservations":true,"health":27,"maxHealth":50,"healthLocked":true,
+         "workbenchMetricScope":{"hero":{"grant":"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1","phase":"eligibleOwner","token":"G:metric:hero:1","manaSupported":true}},
          "desiredLocks":{"vitals":{"health":{"current":28,"max":50}}},"desiredFeatures":{"invincibility":true},
          "activeFeatures":{"invincibility":false},"featureSupport":{"gameSpeed":true},"gameSpeed":1.125,
          "runtimeDiagnostics":{"gameSpeedAppliedValue":1.0},"capabilities":{"setHealth":true,"setResource":true},
@@ -69,11 +70,14 @@ extension FixtureContracts {
         }))
         for id in ["enemyProjectileSpeed","crit","dodge"] {
             XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls[id]?.value,.integer(42))
-            XCTAssertNil(Hades2PackWorkbench.project(state)?.controls[id]?.readback)
+            XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls[id]?.readback?.kind, id == "crit" ? .setting : nil)
         }
+        let heroToken = try XCTUnwrap(UUID(uuidString:"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1"))
+        let sessionToken = try XCTUnwrap(UUID(uuidString:"D0EE7DC5-B708-45C0-AA19-4AA5D8A68C11"))
         state["health"] = nil
         XCTAssertNil(Hades2PackWorkbench.project(state)?.controls["healthLock"]?.issue)
-        XCTAssertNotNil(Hades2PackWorkbench.project(state)?.controls["health"]?.issue)
+        XCTAssertNil(Hades2PackWorkbench.project(state)?.controls["health"]?.issue)
+        XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls["health"]?.preEntry, .init(token: heroToken, phase: .eligibleOwner))
         state["spellCharge"] = .integer(7); state["spellChargeCost"] = .integer(15)
         XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls["spellCharge"]?.detail?.arguments,["15"])
         XCTAssertEqual(Hades2PackWorkbench.project(state)?.controls["castRadius"]?.issue?.key,"hades2.stat.castUnavailable")
@@ -101,6 +105,71 @@ extension FixtureContracts {
         XCTAssertEqual(Hades2PackWorkbench.project(state)?.sessionIssues?["connect"]?.key,"hades2.status.runtimeImageRequired")
         XCTAssertFalse(Hades2PackWorkbench.declared(in:["hostCapabilities":["workbench":"workbench.json"]]))
         XCTAssertTrue(Hades2PackWorkbench.declared(in:["packSchemaVersion":1,"capabilities":["workbench":"workbench.json"]]))
+
+        // The only stopped-installation grant is the ordinary default Hero.
+        // It is not a synthetic health read or permission to mutate a PID.
+        var pending = try packFields("""
+        {"connected":false,"status":"not_running",
+         "workbenchMetricScope":{"hero":{"grant":"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1","phase":"awaitingOwner"}},
+         "desiredLocks":{}}
+        """)
+        let awaiting = try XCTUnwrap(Hades2PackWorkbench.project(pending))
+        for id in ["health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock", "armor", "armorLock"] {
+            let control = try XCTUnwrap(awaiting.controls[id])
+            XCTAssertEqual(control.preEntry, .init(token: heroToken, phase: .awaitingOwner), id)
+            XCTAssertNil(control.value, id); XCTAssertNil(control.binding, id)
+            XCTAssertNil(control.active, id); XCTAssertNil(control.issue, id)
+        }
+        for id in ["money", "rerolls", "crit", "moveSpeed", "elementFire", "biomeTime", "spellCharge"] {
+            XCTAssertNil(awaiting.controls[id]?.preEntry, id)
+            XCTAssertNotNil(awaiting.controls[id]?.issue, id)
+        }
+        pending = try packFields("""
+        {"connected":true,"status":"ready","catalogGeneration":"G","hasCurrentRuntimeObservations":true,
+         "capabilities":{"setHealth":false,"setMana":false,"setStats":true,"setResource":true},
+         "workbenchMetricScope":{"hero":{"grant":"B4190CF2-A6B5-4499-A6A7-7DBDCB719CE1","phase":"eligibleOwner","token":"G:metric:hero:1","manaSupported":true},
+          "session":{"grant":"D0EE7DC5-B708-45C0-AA19-4AA5D8A68C11","phase":"eligibleOwner","token":"G:metric:session:2"}},
+         "desiredLocks":{},"statSupport":{"crit":true},"statAvailable":{"crit":true},"money":10}
+        """)
+        let eligible = try XCTUnwrap(Hades2PackWorkbench.project(pending))
+        for id in ["health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock"] {
+            let control = try XCTUnwrap(eligible.controls[id])
+            XCTAssertEqual(control.preEntry, .init(token: heroToken, phase: .eligibleOwner), id)
+            XCTAssertNil(control.value, id); XCTAssertNil(control.issue, id)
+            XCTAssertEqual(control.binding?["expectedGeneration"], .string("G"), id)
+            XCTAssertEqual(control.binding?["expectedMetricOwner"], .string("G:metric:hero:1"), id)
+        }
+        XCTAssertEqual(eligible.controls["crit"]?.value, .null)
+        XCTAssertEqual(eligible.controls["crit"]?.readback?.kind, .setting)
+        XCTAssertEqual(eligible.controls["crit"]?.preEntry, .init(token: sessionToken, phase: .eligibleOwner))
+        XCTAssertNil(eligible.controls["critLock"]?.value, "untargeted probability cannot arm a native lock")
+        XCTAssertEqual(eligible.controls["critLock"]?.preEntry, .init(token: sessionToken, phase: .eligibleOwner))
+        XCTAssertEqual(eligible.controls["critLock"]?.binding?["expectedMetricOwner"], .string("G:metric:session:2"))
+        XCTAssertEqual(eligible.controls["money"]?.value, .integer(10))
+        XCTAssertNil(eligible.controls["money"]?.preEntry)
+        XCTAssertNotNil(eligible.controls["money"]?.issue, "a reading without an exact scope is not mutation authority")
+
+        pending["health"] = .integer(30); pending["maxHealth"] = .integer(80)
+        pending["mana"] = .integer(30); pending["maxMana"] = .integer(90)
+        pending["availableMana"] = .integer(45)
+        pending["capabilities"] = .object(["setHealth":.bool(true),"setMana":.bool(true),"setStats":.bool(true)])
+        pending["stats"] = .object(["crit":.object(["value":.integer(42),"target":.integer(42)])])
+        let ready = try XCTUnwrap(Hades2PackWorkbench.project(pending))
+        XCTAssertEqual(ready.controls["health"]?.value, .integer(30))
+        XCTAssertEqual(ready.controls["health"]?.maximum, .integer(80))
+        XCTAssertEqual(ready.controls["maxHealth"]?.preEntry, .init(token: heroToken, phase: .eligibleOwner))
+        XCTAssertEqual(ready.controls["healthLock"]?.value, .bool(false))
+        XCTAssertEqual(ready.controls["healthLock"]?.preEntry, ready.controls["health"]?.preEntry)
+        XCTAssertEqual(ready.controls["mana"]?.ceiling, .integer(45), "native unreserved capacity, not the maximum")
+        XCTAssertEqual(ready.controls["crit"]?.value, .integer(42))
+        XCTAssertEqual(ready.controls["crit"]?.readback?.kind, .setting)
+        XCTAssertEqual(ready.controls["critLock"]?.value, .bool(false))
+        pending["recovery"] = .object(["outcome":.string("unconfirmed")])
+        XCTAssertEqual(Hades2PackWorkbench.project(pending)?.controls["health"]?.preEntry, .init(token: heroToken, phase: .eligibleOwner))
+        pending["runtimeOutcomeUnknown"] = .bool(true)
+        XCTAssertNil(Hades2PackWorkbench.project(pending)?.controls["health"]?.preEntry)
+        XCTAssertNil(Hades2PackWorkbench.project(pending)?.controls["health"]?.binding)
+        XCTAssertNotNil(Hades2PackWorkbench.project(pending)?.controls["health"]?.issue)
     }
 
     func testDeclaredAcquisitionEvidence() throws {

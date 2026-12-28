@@ -50,6 +50,7 @@ final class Hades2Worker: WorkerAdapter {
     private var workbenchPicks: Object = [:]
     private var workbenchCatalog: (owner: ObjectIdentifier, generation: String, fields: Object)?
     private var workbenchBrowsableCatalog: (version: String, rows: [Object])?
+    private var metricOwners = Hades2MetricOwners()
 
     // Keep the published snapshot by value. Untouched collections share the resident's
     // immutable storage. A replay is not a fresh baseline for the next patch.
@@ -282,6 +283,7 @@ final class Hades2Worker: WorkerAdapter {
 
     private func retire(disableEffects: Bool = false, localOnly: Bool = false) throws {
         workbenchCatalog = nil
+        metricOwners.retire()
         previous = nil
         invalidateTimeWarpObservation(markDirty: false)
         let owner: ProcessLifetime
@@ -370,6 +372,10 @@ final class Hades2Worker: WorkerAdapter {
         guard reply.payload["connected"] != nil else { return reply }
         var complete = reply.payload.merging(workbenchPicks) { $1 }
         if complete["desiredFeatures"] == nil, let profiles { complete = profiles.observation().payload.merging(complete) { _, observed in observed } }
+        let candidate: Hades2Connection.Candidate?
+        if case .waiting(let waiting) = session { candidate = waiting } else { candidate = nil }
+        complete["workbenchMetricScope"] = metricOwners.observe(complete, scan: profiles?.scan.metricInstallation,
+            presence: presence, reader: reader, candidate: candidate, canOfferStopped: profiles?.isWriteBlocked == false)
         return WorkerReply(workbenchCatalogOverlay(complete), target: reply.target)
     }
 
@@ -427,6 +433,7 @@ final class Hades2Worker: WorkerAdapter {
             guard params.isEmpty else { throw WorkerFailure.invalid("Unexpected local cleanup parameters") }
             return try localCleanup(reset: action != .localDisconnect)
         }
+        if [.disconnect, .runtimeReset, .disableAll, .finishSession, .loadProfile].contains(action) { metricOwners.retire() }
         if action == .connect, connection != nil || provider != nil {
             for key in ["probeRuntime", "recoverLostAttach"] {
                 if let value = params[key], (value as? NSNumber) !== kCFBooleanTrue, (value as? NSNumber) !== kCFBooleanFalse {
@@ -1178,15 +1185,28 @@ final class Hades2Worker: WorkerAdapter {
     ) throws -> WorkerReply {
         var action = action
         var validatedParams: Object?
+        var metricOwner: String?
         do {
-            // An invalid request does not probe or retire the current observation.
+            // A known earlier terminal native outcome takes precedence over a
+            // stale scoped edit; no new request may masquerade as its cause.
             var commandParams = params
+            if declaredWorkbench, Hades2PackWorkbench.metricOwnerDomain(action.rawValue, params: commandParams) != nil {
+                try reader?.requireResidentMutation()
+            }
             if declaredWorkbench && Hades2PackWorkbench.generationBoundCommands.contains(action.rawValue) {
                 let expected = commandParams.removeValue(forKey: "expectedGeneration") as? String
                 guard let reader, reader.allowsTimeWarp,
                       Hades2PackWorkbench.matchesGeneration(expected, reader.lastRawState?["catalogGeneration"] as? String) else {
                     throw WorkerFailure("stale_action", "host.workbench.unavailable")
                 }
+            }
+            if declaredWorkbench, let domain = Hades2PackWorkbench.metricOwnerDomain(action.rawValue, params: commandParams) {
+                let supplied = commandParams.removeValue(forKey: "expectedMetricOwner") as? String
+                let scopes = reader?.lastRawState?["metricOwnerScope"] as? Object
+                let native = scopes?[domain] as? Object
+                guard let supplied, let actual = native?["token"] as? String,
+                      supplied.utf8.elementsEqual(actual.utf8) else { throw WorkerFailure("stale_action", "host.workbench.unavailable") }
+                metricOwner = supplied
             }
             if declaredWorkbench && (action == .setResource || action == .lockResource),
                let resource = commandParams["resource"] as? String, resource != "Money" {
@@ -1228,9 +1248,11 @@ final class Hades2Worker: WorkerAdapter {
                 if !reader.allowsTimeWarp {
                     _ = try reader.status()
                 }
+                var wire = mutation.wireParams
+                if let metricOwner { wire["expectedMetricOwner"] = metricOwner }
                 rawReply = try reader.mutate(
                     command: action.rawValue,
-                    params: mutation.wireParams,
+                    params: wire,
                     requestID: mutation.requestID,
                     strictReceipt: action == .setResource,
                     allowedOutcomes: action == .setResource ? ["completed", "failed"] : ["completed", "opened", "accepted", "failed", "outcome_unknown"]

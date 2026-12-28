@@ -11,6 +11,18 @@ enum Hades2PackWorkbench {
     }
     static let generationBoundCommands: Set<String> = ["set_vital", "lock_vital", "set_resource", "lock_resource",
         "set_rerolls", "lock_rerolls", "set_counter", "lock_biome_time", "set_stat", "set_element", "lock_element", "open_sell_traits"]
+    static let metricDomains = ["hero", "run", "money", "elements", "session"]
+    static let sessionStats: Set<String> = ["grasp", "crit", "enemyDamage", "enemyHealth"]
+    static let heroStats: Set<String> = ["dodge", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "manaRegen",
+        "castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost", "enemyProjectileSpeed"]
+    static let defaultHeroMetrics: Set<String> = ["health", "maxHealth", "mana", "maxMana", "armor"]
+    static func metricOwnerDomain(_ command: String, params: [String: Any]) -> String? {
+        if command == "set_resource" || command == "lock_resource" { return params["resource"] as? String == "Money" ? "money" : nil }
+        if command == "set_rerolls" || command == "lock_rerolls" { return "run" }
+        if command == "set_element" || command == "lock_element" { return "elements" }
+        if command == "set_stat", let stat = params["stat"] as? String, sessionStats.contains(stat) { return "session" }
+        return ["set_vital", "lock_vital", "set_counter", "lock_biome_time", "set_stat"].contains(command) ? "hero" : nil
+    }
     static func statLockParameters(_ params: [String: Any]) -> [String: Any] {
         guard let raw = params["locked"] as? NSNumber, CFGetTypeID(raw) == CFBooleanGetTypeID(),
               params["value"] == nil, params["preserveValue"] == nil else { return params }
@@ -81,7 +93,8 @@ enum Hades2PackWorkbench {
                                           ("armor", "setArmor", nil)] as [(String, String, String?)] {
             let value = live ? number(state[id]) : nil, max = live ? maximum.flatMap { number(state[$0]) } : nil
             let editable = canMutate && capabilities[capability] == .bool(true)
-            controls[id] = .init(value: value, issue: editable && value != nil ? nil : unavailable, binding: binding, maximum: max)
+            let ceiling = id == "mana" ? (live ? number(state["availableMana"]) : nil) : max
+            controls[id] = .init(value: value, issue: editable && value != nil ? nil : unavailable, binding: binding, maximum: max, ceiling: ceiling)
             if let maximum { controls[maximum] = .init(value: max, issue: editable && max != nil ? nil : unavailable, binding: binding) }
             let target = object(vitalLocks[id]), locked = !target.isEmpty
             let effective = live && state[id + "Locked"] == .bool(true) && (!locked || (value != nil && target["current"]?.number == value?.number && target["max"]?.number == max?.number))
@@ -122,7 +135,7 @@ enum Hades2PackWorkbench {
             let statIssue: Text = statSupport[id] == .bool(false) ? .init("hades2.workbench.unsupported") :
                 unavailableStats[id].map { .init("hades2.stat." + $0) } ?? unavailable
             controls[id] = .init(value: editableValue, issue: editable && editableValue != nil ? nil : statIssue, binding: binding,
-                readback: relative ? .init(kind: .configured, value: actual) : nil)
+                readback: relative ? .init(kind: .configured, value: actual) : id == "crit" ? .init(kind: .setting) : nil)
             controls[id + "Lock"] = .init(value: .bool(desired != nil), active: effective, issue: editable && (row["locked"] == .bool(true) || current != nil) ? nil : statIssue, binding: binding)
             if relative { controls[id + "Clear"] = .init(issue: canClear ? nil : statIssue, binding: binding) }
         }
@@ -134,6 +147,91 @@ enum Hades2PackWorkbench {
             let target = elementLocks[id], locked = target != nil && target != .null
             let effective = live && row["locked"] == .bool(true) && (!locked || (value != nil && target?.number == value?.number))
             controls["element" + id + "Lock"] = .init(value: .bool(locked), active: effective, issue: editable ? nil : unavailable, binding: binding)
+        }
+        // The Worker reports only positive native owner evidence; Core owns
+        // the draft, maximum/current ordering, first claim and paired lock.
+        let scopes = object(state["workbenchMetricScope"])
+        let recovery = object(state["recovery"])
+        let metricScopeAllowed = state["status"] != .string("restart_required") &&
+            state["runtimeImageRequired"] != .bool(true) && state["runtimeOutcomeUnknown"] != .bool(true) &&
+            state["localCleanup"] == nil &&
+            (state["recovery"] == nil || state["recovery"] == .null || recovery["outcome"] == .string("unconfirmed"))
+        for domain in metricDomains {
+            let scope = object(scopes[domain]), native = string(scope["token"])
+            let token = string(scope["grant"]).flatMap(UUID.init(uuidString:))
+            let eligible = metricScopeAllowed && canMutate && native != nil && token != nil && scope["phase"] == .string("eligibleOwner")
+            let awaiting = metricScopeAllowed && token != nil && native == nil && domain == "hero" && scope["phase"] == .string("awaitingOwner")
+            // The bool is positive permission to stage only a missing reading
+            // of this existing owner. Existing hard issues remain authoritative.
+            var stageable: [String: Bool] = [:]
+            switch domain {
+            case "money": stageable["money"] = scope["supported"] == .bool(true)
+            case "run": stageable["rerolls"] = scope["rerollsSupported"] == .bool(true)
+            case "elements":
+                let supported = object(scope["supported"])
+                for id in ["Fire", "Water", "Earth", "Air", "Aether"] { stageable["element" + id] = supported[id] == .bool(true) }
+            case "session":
+                for id in sessionStats {
+                    // Grasp reads a profile cache. The session hook itself
+                    // does not prove an unobserved profile's scalar target.
+                    stageable[id] = statSupport[id] == .bool(true) && statAvailable[id] == .bool(true) && id != "grasp"
+                }
+            default:
+                stageable = ["health": true, "maxHealth": true, "armor": true,
+                    "mana": scope["manaSupported"] == .bool(true), "maxMana": scope["manaSupported"] == .bool(true),
+                    "spellCharge": true, "biomeTime": scope["biomeActive"] == .bool(true)]
+                for id in heroStats { stageable[id] = statSupport[id] == .bool(true) && statAvailable[id] == .bool(true) }
+                for id in relativeStats {
+                    if eligible, let native { controls[id + "Clear"]?.binding?["expectedMetricOwner"] = .string(native) }
+                    else { controls[id + "Clear"]?.binding = nil; if controls[id + "Clear"]?.issue == nil { controls[id + "Clear"]?.issue = unavailable } }
+                }
+            }
+            for (id, mayStage) in stageable {
+                guard var control = controls[id] else { continue }
+                if eligible, let native, let token {
+                    control.binding?["expectedMetricOwner"] = .string(native)
+                    if mayStage, control.value == nil {
+                        // Crit is an absolute Trainer setting, not a measured
+                        // game probability; an explicit unset value is writable.
+                        if id == "crit", capabilities["setStats"] == .bool(true), number(statLocks[id]) == nil {
+                            control.value = .null
+                        }
+                        control.issue = nil
+                    }
+                    if control.issue == nil, control.binding != nil {
+                        control.preEntry = .init(token: token, phase: .eligibleOwner)
+                    }
+                } else if awaiting, let token, defaultHeroMetrics.contains(id), control.value == nil {
+                    control.binding = nil; control.issue = nil
+                    control.preEntry = .init(token: token, phase: .awaitingOwner)
+                } else {
+                    control.binding = nil
+                    if control.issue == nil { control.issue = unavailable }
+                }
+                controls[id] = control
+                let lockID = id + "Lock"
+                guard var lock = controls[lockID] else { continue }
+                let conflict = (id == "money" && desired["infiniteMoney"] == .bool(true)) ||
+                    (id == "rerolls" && desired["infiniteRerolls"] == .bool(true))
+                if eligible, let native, let token {
+                    lock.binding?["expectedMetricOwner"] = .string(native)
+                    if control.preEntry?.phase == .eligibleOwner, number(control.value) == nil,
+                       mayStage, !conflict, lock.value == .bool(false), lock.active != true {
+                        lock.value = nil; lock.active = nil; lock.issue = nil
+                        lock.preEntry = .init(token: token, phase: .eligibleOwner)
+                    } else if control.preEntry?.phase == .eligibleOwner, lock.issue == nil, lock.binding != nil {
+                        lock.preEntry = .init(token: token, phase: .eligibleOwner)
+                    }
+                } else if control.preEntry?.phase == .awaitingOwner, let token, !conflict,
+                          lock.value == .bool(false), lock.active != true {
+                    lock.value = nil; lock.active = nil; lock.issue = nil; lock.binding = nil
+                    lock.preEntry = .init(token: token, phase: .awaitingOwner)
+                } else {
+                    lock.binding = nil
+                    if lock.issue == nil { lock.issue = unavailable }
+                }
+                controls[lockID] = lock
+            }
         }
         let garden = canMutate && capabilities["matureGarden"] == .bool(true) ? string(state["gardenScopeToken"]) : nil
         controls["matureGarden"] = .init(issue: garden == nil ? .init("hades2.garden.unavailable") : nil,
@@ -260,8 +358,8 @@ enum Hades2PackWorkbench {
     }
 
     private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
-        "workbenchCatalogBrowsableOnly", "workbenchExit", "workbenchTrait", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics",
-        "health", "maxHealth", "healthLocked", "mana", "maxMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
+        "workbenchCatalogBrowsableOnly", "workbenchExit", "workbenchTrait", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "workbenchMetricScope",
+        "health", "maxHealth", "healthLocked", "mana", "maxMana", "availableMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
         "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "requestId", "actionOutcome", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
     static func inputFields(_ raw: [String: Any]) throws -> BackendFields {

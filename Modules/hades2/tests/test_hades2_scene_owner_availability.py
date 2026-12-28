@@ -712,6 +712,11 @@ do
   eq(vital("mana", "current", 80, owner).mana, 80, "current respects reserved mana")
   check(not pcall(function() vital("mana", "current", 81, owner) end) and CurrentRun.Hero.Mana == 80,
         "scoped reserved mana silently clamped")
+  GetHeroMaxAvailableMana = function() error("capacity temporarily unavailable") end
+  check(M.json(observe()):find('"availableMana":null', 1, true) ~= nil, "unavailable reserved mana was inferred from total")
+  check(not pcall(function() vital("mana", "current", 70, owner) end) and CurrentRun.Hero.Mana == 80,
+        "scoped mana wrote without actual capacity")
+  GetHeroMaxAvailableMana = function() return CurrentRun.Hero.MaxMana - 10 end
   CurrentRun.Hero.Elements = {Fire=4}
   local replacementElements = observe().metricOwnerScope
   check(replacementElements.elements.token ~= ready.elements.token and replacementElements.hero.token == owner,
