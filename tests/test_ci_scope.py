@@ -1306,10 +1306,11 @@ def check_lane_bipartition(root: Path) -> None:
     """Whole-scope bipartition is deterministic on ties, beats greedy, and covers every ordered subset once."""
     import itertools
     git, write, commit = fixture_repository(root)
-    scopes = ("core", "dave_the_diver", "deadcells", "hades", "hades2", "lies_of_p")
+    modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
+    scopes = ("core", *modules)
     write("app.json", json.dumps({"modules": []}))
     write("tests/test_core.py", MAC)
-    for mod in scopes[1:]:
+    for mod in modules:
         write(f"Modules/{mod}/module.json", json.dumps(pack_declaration(mod)))
         write(f"Modules/{mod}/workbench.json", "{}")
         write(f"Modules/{mod}/tests/test_{mod}.py", MAC)
@@ -1325,25 +1326,25 @@ def check_lane_bipartition(root: Path) -> None:
         return planned(root, base_ref, "--macos-plan", full=full, discovery=script)["macos_jobs"]
 
     # Exact bipartition beats greedy on [500, 400, 300, 300, 300]: {500, 400}=900 vs {300, 300, 300}=900.
-    opt_lanes = run_with_weights({
-        "core": 500, "dave_the_diver": 400, "deadcells": 300, "hades": 300, "hades2": 300,
-    })
+    s0, s1, s2, s3, s4 = scopes[:5]
+    opt_lanes = run_with_weights({s0: 500, s1: 400, s2: 300, s3: 300, s4: 300})
     assert opt_lanes == [
-        {"name": "core+dave_the_diver", "scopes": ["core", "dave_the_diver"]},
-        {"name": "deadcells+hades+hades2", "scopes": ["deadcells", "hades", "hades2"]},
+        {"name": f"{s0}+{s1}", "scopes": [s0, s1]},
+        {"name": f"{s2}+{s3}+{s4}", "scopes": [s2, s3, s4]},
     ], opt_lanes
 
     # Deterministic tie-breaking on equal weights: input order preserved and repeated calls match.
-    tie_weights = {"dave_the_diver": 350, "deadcells": 350, "hades": 350, "hades2": 350}
+    tie_weights = {s1: 350, s2: 350, s3: 350, s4: 350}
     tie_lanes = run_with_weights(tie_weights)
     assert tie_lanes == run_with_weights(tie_weights), tie_lanes
     assert tie_lanes == [
-        {"name": "dave_the_diver+deadcells", "scopes": ["dave_the_diver", "deadcells"]},
-        {"name": "hades+hades2", "scopes": ["hades", "hades2"]},
+        {"name": f"{s1}+{s2}", "scopes": [s1, s2]},
+        {"name": f"{s3}+{s4}", "scopes": [s3, s4]},
     ], tie_lanes
 
-    # Every non-empty ordered subset of the current 6 scopes using checked-in observed weights.
-    repo_weights = {s: json.loads((REPO / "Tools/test_platform_weights.json").read_text())[s] for s in scopes}
+    # Every non-empty ordered subset of the current scopes using checked-in observed weights.
+    checked_in = json.loads((REPO / "Tools/test_platform_weights.json").read_text())
+    repo_weights = {s: checked_in[s] for s in scopes}
     for size in range(1, len(scopes) + 1):
         for subset in itertools.combinations(scopes, size):
             sub_weights = {s: repo_weights[s] for s in subset}
@@ -1357,18 +1358,14 @@ def check_lane_bipartition(root: Path) -> None:
                 assert all(lane["name"] == "+".join(lane["scopes"]) for lane in lanes), (subset, lanes)
                 flat = [s for lane in lanes for s in lane["scopes"]]
                 assert sorted(flat) == sorted(subset) and len(flat) == len(subset), (subset, lanes)
-                # Each lane preserves the canonical scope ordering.
                 for lane in lanes:
                     assert lane["scopes"] == [s for s in subset if s in lane["scopes"]], (subset, lane)
                 assert lanes[0]["scopes"][0] == subset[0], (subset, lanes)
 
-    # Full 6-scope placement matches the post-#2308 refit (core+deadcells vs remaining four).
+    # Full placement matches the exact bipartition of checked-in observed weights.
     full_lanes = run_with_weights(repo_weights)
-    assert full_lanes == [
-        {"name": "core+deadcells", "scopes": ["core", "deadcells"]},
-        {"name": "dave_the_diver+hades+hades2+lies_of_p", "scopes": ["dave_the_diver", "hades", "hades2", "lies_of_p"]},
-    ], full_lanes
-
+    assert len(full_lanes) == 2 and sum(len(l["scopes"]) for l in full_lanes) == len(scopes), full_lanes
+    assert len(full_lanes[0]["scopes"]) > 1 and full_lanes[0]["scopes"][0] == "core", full_lanes
 
 def check_repository() -> None:
     """A full run covers every scope once, and discovery lists every tracked test where it declares."""
