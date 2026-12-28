@@ -58,12 +58,15 @@ struct HadesResidentProgram {
         let permanentResource = method == "set_resource"
             || (["lock_resource", "gain_resource"].contains(method) && values["resource"] as? String != "Money")
         let resourceOwner = values["expectedResourceOwner"] as? String
+        // Ordinary durable restoration is deliberately session-wide. An
+        // edit's compensation, however, is bound to its acknowledged save.
+        let resourceScoped = permanentResource || (method == "configure_locks" && resourceOwner != nil)
         if (rawMetric && (hero?.isEmpty != false || metric?.isEmpty != false)) ||
-            (permanentResource && resourceOwner?.isEmpty != false) {
+            (resourceScoped && resourceOwner?.isEmpty != false) {
             return source + "\nreturn \(try LuaLiteral.encode(Self.stale(id)))"
         }
-        if hero != nil || permanentResource { source += "\nlocal observed=runtime.status()" }
-        if permanentResource, let resourceOwner {
+        if hero != nil || resourceScoped { source += "\nlocal observed=runtime.status()" }
+        if resourceScoped, let resourceOwner {
             source += "\nif observed.resourceOwnerToken ~= \(try LuaLiteral.encode(resourceOwner)) then return \(try LuaLiteral.encode(Self.stale(id))) end"
         }
         if let hero {

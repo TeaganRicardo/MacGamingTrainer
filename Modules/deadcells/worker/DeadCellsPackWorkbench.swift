@@ -106,17 +106,17 @@ struct DeadCellsPackWorkbench {
 
     /// A provisional grant never contains a value or a native binding. A ready
     /// control must independently have its actual value and exact owner.
-    private func metricControl(value: Any?) -> Fields {
+    private func metricControl(value: Any?, preEntryEligible: Bool = true) -> Fields {
         if ready {
             let owner = metricOwner
             var result = control(value: value, binding: value != nil ? owner : nil,
                                  issue: value == nil || owner == nil ? unavailable : nil)
-            if value != nil, owner != nil, preEntry?["phase"] as? String == "eligibleOwner" {
+            if preEntryEligible, value != nil, owner != nil, preEntry?["phase"] as? String == "eligibleOwner" {
                 result["preEntry"] = preEntry
             }
             return result
         }
-        if let preEntry, preEntry["phase"] as? String == "awaitingOwner" { return ["preEntry": preEntry] }
+        if preEntryEligible, let preEntry, preEntry["phase"] as? String == "awaitingOwner" { return ["preEntry": preEntry] }
         return control(issue: unavailable)
     }
     private var sceneOwner: Fields? {
@@ -167,7 +167,9 @@ struct DeadCellsPackWorkbench {
                 reading = (value * 100).rounded() / 100
             }
             if DeadCellsLiveFields.metricOwnerFields.contains(metric.field) {
-                controls[metric.id] = metricControl(value: reading)
+                // Malaise needs the exact observed Hero, but cannot be
+                // entered before that mechanic exists in a particular run.
+                controls[metric.id] = metricControl(value: reading, preEntryEligible: metric.field != "heroInfection")
             } else {
                 controls[metric.id] = control(value: reading, binding: metric.editable && reading != nil ? runOwner : nil,
                                               issue: reading == nil ? unavailable : nil)
@@ -219,7 +221,7 @@ struct DeadCellsPackWorkbench {
             controls[setting.id] = result
         }
         for (id, field) in [("refillFlasks", "healings"), ("liftCurse", "curseCounter"), ("clearMalaise", "heroInfection")] {
-            controls[id] = owned(id == "liftCurse" ? metricOwner : runOwner,
+            controls[id] = owned(id == "refillFlasks" ? runOwner : metricOwner,
                                  issue: observed[field] == nil ? unavailable : nil)
         }
         controls["addScroll"] = owned(runOwner)

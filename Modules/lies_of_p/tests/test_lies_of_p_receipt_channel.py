@@ -363,7 +363,7 @@ class ReceiptTests(unittest.TestCase):
 
     def test_exact_speed_ownership_and_restore(self):
         for mode, result, rows, pending in (
-            ("event-speed", {"confirmed": True}, ["read", "reserved", "speed", "read", "reserved", "speed"], False),
+            ("event-speed", {"confirmed": True}, ["read", "reserved", "speed", "read", "reserved", "speed-preserved", "reserved", "speed"], False),
             ("event-speed-malformed", {"unconfirmed": True}, ["read", "reserved", "speed"], True),
         ):
             with self.subTest(mode=mode):

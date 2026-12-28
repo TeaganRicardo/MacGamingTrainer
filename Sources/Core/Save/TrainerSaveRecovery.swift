@@ -106,6 +106,7 @@ package final class TrainerSaveRecoveryState: ObservableObject {
     }
 
     @Published private var outstanding: Outstanding?
+    weak var saveManager: TrainerSaveManagerModel?
     package private(set) var revision = UUID()
 
     package init() {}
@@ -127,11 +128,17 @@ package final class TrainerSaveRecoveryState: ObservableObject {
     package func settle(_ confirmation: UUID, outcomeUnknown: Bool) {
         guard confirmation == revision, case .confirming(let plan) = outstanding else { return }
         outstanding = outcomeUnknown ? .unconfirmed(plan) : nil
+        if outcomeUnknown {
+            saveManager?.recordUnconfirmedWrite(id: confirmation, operation: "host.saveEditor.recovery.title") { [weak self] in
+                self?.acknowledgeReview()
+            }
+        }
     }
 
     package func acknowledgeReview() {
         guard unconfirmed != nil else { return }
         outstanding = nil
+        saveManager?.acknowledgeUnconfirmedWrite(id: revision)
     }
 }
 
@@ -254,18 +261,24 @@ package extension TrainerRecoverableSaveDocument {
         }
         sendRepair(
             "save_editor_confirm_recovery", params: ["confirmationId": plan.confirmationID, "language": language.rawValue], timeout: 30,
-            onReply: { [weak self, repairState] reply in
+            onWriteOutcome: { [repairState] outcome in
+                let unknown: Bool
+                switch outcome {
+                case .reply(let reply):
+                    unknown = reply.success ? reply.result.flatMap { TrainerSaveRecoveryReceipt($0, plan: plan) } == nil
+                        : reply.failure?.outcomeUnknown == true
+                case .failure(let failure): unknown = failure.outcomeUnknown
+                }
+                repairState.settle(confirmation, outcomeUnknown: unknown)
+            },
+            onReply: { [weak self] reply in
                 if reply.success {
-                    let receipt = reply.result.flatMap { TrainerSaveRecoveryReceipt($0, plan: plan) }
-                    repairState.settle(confirmation, outcomeUnknown: receipt == nil)
-                    self?.recovery.receipt = receipt
-                } else if let failure = reply.failure {
-                    repairState.settle(confirmation, outcomeUnknown: failure.outcomeUnknown)
-                    if !failure.outcomeUnknown { self?.showRepairFailure(failure) }
+                    self?.recovery.receipt = reply.result.flatMap { TrainerSaveRecoveryReceipt($0, plan: plan) }
+                } else if let failure = reply.failure, !failure.outcomeUnknown {
+                    self?.showRepairFailure(failure)
                 }
             },
-            onTransportFailure: { [weak self, repairState] failure in
-                repairState.settle(confirmation, outcomeUnknown: failure.outcomeUnknown)
+            onTransportFailure: { [weak self] failure in
                 if !failure.outcomeUnknown { self?.recovery.failure = failure.token }
             },
             onCompletion: { [repairState] _ in
@@ -283,6 +296,7 @@ package extension TrainerRecoverableSaveDocument {
 
     private func sendRepair(
         _ command: String, params: [String: Any], timeout: TimeInterval,
+        onWriteOutcome: ((TrainerStructuredSaveEditorClient.WriteOutcome) -> Void)? = nil,
         onReply: @escaping (BackendReply) -> Void,
         onTransportFailure: @escaping (TrainerStructuredSaveEditorClient.TransportFailure) -> Void,
         onCompletion: ((Bool) -> Void)? = nil
@@ -290,7 +304,7 @@ package extension TrainerRecoverableSaveDocument {
         client.send(
             command, params: params, operation: "host.saveEditor.recovery.title",
             announceSuccess: false, timeout: timeout, bindsWorkspace: false, lock: .workspace,
-            onReply: onReply, onTransportFailure: onTransportFailure, onCompletion: onCompletion
+            onWriteOutcome: onWriteOutcome, onReply: onReply, onTransportFailure: onTransportFailure, onCompletion: onCompletion
         )
     }
 

@@ -51,6 +51,25 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(controls["moneyLock"]?["active"] as? Bool, false)
     }
 
+    func testDisableAllFeedbackRequiresExactEffectsAndClockRelease() {
+        var receipt = HadesPreferences.detached(HadesPreferences.defaults)
+        receipt["connected"] = true
+        receipt["invincible"] = false
+        receipt["activeFeatures"] = Dictionary(uniqueKeysWithValues: HadesPreferences.featureKeys.map { ($0, false) })
+        var features = receipt["features"] as! HadesPreferences.Fields
+        features["gameSpeed"] = ["desired": 1, "actual": 1]
+        receipt["features"] = features
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("disable_all", params: [:], receipt: receipt), "disabled")
+        receipt["moneyLocked"] = true
+        receipt["moneyLock"] = 75
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("disable_all", params: [:], receipt: receipt), "unconfirmed")
+        receipt["moneyLocked"] = false
+        receipt["moneyLock"] = NSNull()
+        features["gameSpeed"] = ["desired": 1, "actual": 2]
+        receipt["features"] = features
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("disable_all", params: [:], receipt: receipt), "unconfirmed")
+    }
+
     func testMetricGrantOnlyCoversProvenOwnerAndActualCoefficient() throws {
         let token = UUID()
         var receipt = HadesPreferences.detached(HadesPreferences.defaults)

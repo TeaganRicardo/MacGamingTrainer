@@ -46,6 +46,26 @@ for raw in sys.stdin:
         if command == 'core.save.list' and not read_attempt.exists():
             read_attempt.write_text('dispatched', encoding='utf-8')
             sys.exit(7)
+        if command == 'core.save.list' and (evidence/'malformed-list').exists():
+            (evidence/'malformed-list').unlink()
+            print(json.dumps({
+                'type':'result','id':req['id'],'protocolVersion':6,
+                'moduleProtocolVersion':5,'gameID':args.game,'ok':True,
+                'result':{'snapshots':'unreadable'},
+            }), flush=True)
+            continue
+        if command == 'core.save.delete':
+            (evidence/params['snapshotId']).write_text('delete committed', encoding='utf-8')
+            if params['snapshotId'] in ('malformed-delete-a', 'wrong-operation-a'):
+                operation = ({'id': 'malformed-delete-b', 'deleted': True}
+                             if params['snapshotId'] == 'malformed-delete-a'
+                             else {'id': 'wrong-operation-a', 'deleted': False})
+                print(json.dumps({
+                    'type':'result','id':req['id'],'protocolVersion':6,
+                    'moduleProtocolVersion':5,'gameID':args.game,'ok':True,
+                    'result':{'snapshots':[], 'operation':operation},
+                }), flush=True)
+                continue
         if command == 'core.save.backup':
             name=params['name']
             (evidence/name).write_text('backup bytes committed', encoding='utf-8')
@@ -67,6 +87,8 @@ for raw in sys.stdin:
         result={'snapshots':[{'id':p.name,'name':p.name,'valid':True}
                              for p in evidence.glob('*-backup')], 'pendingRestore':None,
                 'operation':{'applied':False}}
+        if command == 'core.save.backup':
+            result['operation']={'id': name, 'name': name.strip(), 'valid':True}
         print(json.dumps({
             'type':'result','id':req['id'],'protocolVersion':6,
             'moduleProtocolVersion':5,'gameID':args.game,'ok':True,'result':result,
@@ -94,7 +116,7 @@ for raw in sys.stdin:
     elif command == 'core.save.backup':
         time.sleep(0.55)
         if params.get('name') == 'receipt-only':
-            result={'operation': {'id': 'committed-backup'}, 'stateRefreshFailed': True}
+            result={'operation': {'id': 'committed-backup', 'name': 'receipt-only', 'valid':True}, 'stateRefreshFailed': True}
         elif params.get('name') == 'provider-invalid':
             result['namingWarning']='provider_invalid'
     elif command == 'core.save.delete':
@@ -111,11 +133,13 @@ for raw in sys.stdin:
             continue
         if params:
             assert params == {'snapshotId': 'queued-restore'}
-            result['operation']={'applied': True, 'restore': {'restored': True, 'hot': True}}
+            result['operation']={'applied': True, 'snapshotId': 'queued-restore', 'restore': {'restored': True, 'hot': True, 'snapshotId': 'queued-restore'}}
             result['pendingRestore']=None
         else:
             apply_staged_calls += 1
             result['operation']={'applied': apply_staged_calls >= 2}
+            if apply_staged_calls >= 2:
+                result['operation'].update(snapshotId='restore-source', restore={'restored':True, 'snapshotId':'restore-source'})
     elif command == 'core.save.restore':
         snapshot_id=params.get('snapshotId')
         if snapshot_id == 'failed-replacement':
@@ -150,11 +174,11 @@ for raw in sys.stdin:
             continue
         assert params.get('preserveCurrent') is True
         if snapshot_id in ('queued-restore', 'rollback-retry'):
-            result['operation']={'staged': True}
+            result['operation']={'staged': True, 'snapshotId':snapshot_id}
             result['pendingRestore']={'snapshotId': snapshot_id, 'preserveCurrent': True, 'canRetryWhileRunning': True}
         else:
             assert snapshot_id == 'auto-fixture'
-            result['operation']={'restored': True, 'hot': True}
+            result['operation']={'restored': True, 'hot': True, 'snapshotId':snapshot_id}
     elif command == 'core.save.open_folder':
         if params.get('snapshotId') == 'error':
             print(json.dumps({
@@ -176,6 +200,14 @@ for raw in sys.stdin:
             }), flush=True)
             continue
         result['folder']=str(pathlib.Path(__file__).parent)
+    operations = {
+        'core.save.backup': {'id': 'auto-fixture', 'name': params.get('name', 'Automatic').strip(), 'valid':True},
+        'core.save.set_retention': dict(policy),
+        'core.save.protect': {'id': 'auto-fixture', 'protected': protected},
+        'core.save.cancel_staged': {'cancelled': True},
+    }
+    if command in operations:
+        result.setdefault('operation', operations[command])
     print(json.dumps({
         'type':'result','id':req['id'],'protocolVersion':6,
         'moduleProtocolVersion':5,'gameID':args.game,'ok':True,'result':result,
@@ -201,6 +233,8 @@ for raw in sys.stdin:
         result={'operation':{'deleted':True,'id':snapshot_id},'snapshots':[],'pendingRestore':None}
     else:
         result={'snapshots':[],'pendingRestore':None}
+        if command == 'core.save.apply_staged':
+            result['operation']={'applied':False}
     print(json.dumps({
         'type':'result','id':req['id'],'protocolVersion':6,
         'moduleProtocolVersion':5,'gameID':args.game,'ok':True,'result':result,
@@ -225,14 +259,18 @@ for raw in sys.stdin:
         name=req.get('params',{}).get('name','')
     else:
         name='old'
+    result={'snapshots':[{
+        'id':'snap','name':name,'createdAt':'2026-09-20T15:00:00',
+        'fileCount':1,'nameDetails':[],'hot':False,'path':'/tmp/snap',
+        'valid':True,'error':''
+    }],'pendingRestore':None}
+    if command == 'core.save.rename':
+        result['operation']={'id':'snap', 'name':name}
+    elif command == 'core.save.apply_staged':
+        result['operation']={'applied':False}
     print(json.dumps({
         'type':'result','id':req['id'],'protocolVersion':6,
-        'moduleProtocolVersion':5,'gameID':args.game,'ok':True,
-        'result':{'snapshots':[{
-            'id':'snap','name':name,'createdAt':'2026-09-20T15:00:00',
-            'fileCount':1,'nameDetails':[],'hot':False,'path':'/tmp/snap',
-            'valid':True,'error':''
-        }],'pendingRestore':None},
+        'moduleProtocolVersion':5,'gameID':args.game,'ok':True,'result':result,
     }), flush=True)
 '''
 

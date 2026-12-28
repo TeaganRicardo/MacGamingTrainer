@@ -128,7 +128,7 @@ enum DeadCellsLiveFields {
 
     // Native ordinary metric edits acquire the value owner reported by the
     // preceding ready receipt, never merely the current numeric run ID.
-    static let metricOwnerFields: Set<String> = Set(["life", "cells", "money", "healings", "gameTimeS", "extraJumps"]
+    static let metricOwnerFields: Set<String> = Set(["life", "cells", "money", "healings", "gameTimeS", "extraJumps", "heroInfection"]
                                                   + DeadCellsMetricLocks.runFields)
 
     static func metricOwner(_ token: String) -> Int32? {

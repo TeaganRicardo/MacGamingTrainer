@@ -6,14 +6,13 @@ enum BuildIndependentRelease {
     private struct Target {
         let kind: String
         let id: String
-        let outputArguments: [String]
 
         init(_ arguments: [String]) throws {
             if arguments == ["core"] {
-                kind = "core"; id = "core"; outputArguments = ["core"]
+                kind = "core"; id = "core"
             } else if arguments.count == 2, arguments[0] == "pack",
                       MGTModuleManifestContract.matches(arguments[1], MGTModuleManifestContract.idPattern) {
-                kind = "pack"; id = arguments[1]; outputArguments = ["pack", BuildIO.root.appendingPathComponent("Modules/\(arguments[1])").path]
+                kind = "pack"; id = arguments[1]
             } else { throw BuildToolError("Expected core or pack GAME_ID.") }
         }
     }
@@ -22,16 +21,15 @@ enum BuildIndependentRelease {
         let kind, id, displayName, version, build, revision, shortRevision, tag, minimumMacOS: String
         let architectures: [String]
         var latest: Bool { kind == "core" }
+        var archiveName: String {
+            latest ? "MacGamingTrainer-Core-\(version)-b\(build)-\(shortRevision).zip"
+                   : "MacGamingTrainer-\(id)-\(version)-\(shortRevision).zip"
+        }
 
         var notes: String {
             let product = latest ? "Core-only App. Install game packs separately." : "\(displayName) game pack. Requires compatible Core."
             return "Requires macOS \(minimumMacOS) or later (\(architectures.joined(separator: ", "))).\n\n\(product)\n\nSource: \(revision)\n"
         }
-    }
-
-    private struct Receipt: Decodable {
-        let kind, id, version, build, revision, archive, sha256, verification: String
-        let bytes: Int64
     }
 
     private static func git(_ args: String...) throws -> String {
@@ -145,27 +143,34 @@ enum BuildIndependentRelease {
                                    "Release checkout is not clean.")
     }
 
-    private static func candidate(_ log: String, plan: Plan, directory: URL) throws -> (URL, URL, String) {
-        let prefix = "MGT_ARTIFACT_RESULT "
-        let records = log.split(separator: "\n").filter { $0.hasPrefix(prefix) }
-        try MGTBuildManifest.check(records.count == 1, "Expected exactly one verified artifact receipt.")
-        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(records[0].dropFirst(prefix.count).utf8))
-        try MGTBuildManifest.check(receipt.kind == plan.kind && receipt.id == plan.id && receipt.version == plan.version &&
-                                   receipt.build == plan.build && receipt.revision == plan.shortRevision && receipt.verification == "local-macos",
-                                   "Prepared artifact does not match the release plan.")
-        let archive = URL(fileURLWithPath: receipt.archive).standardizedFileURL
+    private static func candidate(_ path: String, digest: String, plan: Plan) throws -> (URL, URL) {
+        let input = URL(fileURLWithPath: path).standardizedFileURL
+        let archive = input.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(input.lastPathComponent)
         let checksum = URL(fileURLWithPath: archive.path + ".sha256")
-        let actualParent = archive.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
-        try MGTBuildManifest.check(actualParent.path == directory.path && archive.pathExtension == "zip" &&
+        try MGTBuildManifest.check(archive.lastPathComponent == plan.archiveName &&
                                    GamePackValidator.nodeKind(atPath: archive.path) == .regular &&
                                    GamePackValidator.nodeKind(atPath: checksum.path) == .regular,
-                                   "Prepared archive or checksum is missing from the candidate directory.")
-        let digest = try GamePackValidator.sha256Hex(fileAt: archive)
-        let bytes = try FileManager.default.attributesOfItem(atPath: archive.path)[.size] as! NSNumber
-        try MGTBuildManifest.check(receipt.sha256 == digest && receipt.bytes == bytes.int64Value &&
+                                   "Tested archive name or checksum does not match the release plan.")
+        try MGTBuildManifest.check(MGTBuildManifest.matches(digest, "[0-9a-f]{64}") &&
+                                   GamePackValidator.sha256Hex(fileAt: archive) == digest &&
                                    Data(contentsOf: checksum) == Data("\(digest)  \(archive.lastPathComponent)\n".utf8),
-                                   "Prepared archive bytes or SHA-256 sidecar changed.")
-        return (archive, checksum, digest)
+                                   "Tested archive bytes or SHA-256 sidecar changed.")
+        if plan.latest {
+            try verifyCoreCandidate(archive, digest: digest, plan: plan)
+        } else {
+            // The trusted Build 2 run verifies the sealed signed contents and
+            // the Release workflow re-verifies the extracted pack. Bind this
+            // immutable ZIP to the declared product before claiming its tag.
+            let bytes = try ReleaseArchiveProof.archiveMember("\(plan.id).pack/pack.json", in: archive)
+            let manifest = try JSONDecoder().decode(GamePackManifest.self, from: bytes)
+            let source = try MGTBuildManifest.json(BuildIO.root.appendingPathComponent("Modules/\(plan.id)/module.json"))
+            let metadata = try MGTModuleManifestContract.publicMetadata(raw: source)
+            try MGTBuildManifest.check(manifest.id == plan.id && manifest.packVersion == plan.version &&
+                                       manifest.moduleProtocolVersion == metadata["protocolVersion"] as? Int &&
+                                       Set(manifest.worker.architectures) == Set(plan.architectures),
+                                       "Tested Pack identity does not match the release plan.")
+        }
+        return (archive, checksum)
     }
 
     private static func verifyCoreCandidate(_ archive: URL, digest: String, plan: Plan) throws {
@@ -182,9 +187,8 @@ enum BuildIndependentRelease {
             ], modules: [])
     }
 
-    // This is the future explicit main Release dispatch, not the ordinary
-    // Release workflow or a CI build. The owner decides when to connect it.
-    private static func publish(_ target: Target, destination: String) throws {
+    /// Publication consumes the previously accepted inner ZIP, never another build.
+    private static func publish(_ target: Target, archive: String, digest: String) throws {
         let env = ProcessInfo.processInfo.environment
         guard env["GITHUB_ACTIONS"] == "true", env["GITHUB_EVENT_NAME"] == "workflow_dispatch",
               env["GITHUB_REF"] == "refs/heads/main",
@@ -195,21 +199,12 @@ enum BuildIndependentRelease {
         let releaseRepository = try requireRepository(env, repository: repository)
         _ = try git("fetch", "--tags", "origin")
         let selected = try plan(target)
-        let directory = URL(fileURLWithPath: destination).standardizedFileURL
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let canonical = directory.resolvingSymlinksInPath().standardizedFileURL
-        var buildEnv = env
-        buildEnv["MGT_BUILD_TOOL"] = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
-        let script = BuildIO.root.appendingPathComponent("Tools/prepare_release_artifact.sh").path
-        let output = try BuildIO.run(["bash", script] + target.outputArguments + [canonical.path], env: buildEnv, capture: true)
-        print(output, terminator: "")
+        _ = try candidate(archive, digest: digest, plan: selected)
         // Never publish a stale plan or overwrite another immutable release.
         try requireSource(revision)
         _ = try requireRepository(env, repository: repository)
         _ = try git("fetch", "--tags", "origin")
-        try MGTBuildManifest.check(try plan(target) == selected, "Release plan changed while preparing the artifact.")
-        let (preparedArchive, _, digest) = try candidate(output, plan: selected, directory: canonical)
-        if selected.latest { try verifyCoreCandidate(preparedArchive, digest: digest, plan: selected) }
+        try MGTBuildManifest.check(try plan(target) == selected, "Release plan changed while verifying the artifact.")
         _ = try requireRepository(env, repository: repository)
 
         // Git refuses to overwrite an existing tag on a non-force push.
@@ -231,10 +226,18 @@ enum BuildIndependentRelease {
             _ = try requireRepository(env, repository: repository)
             let remote = try git("ls-remote", "--refs", "--exit-code", "origin", ref)
             try MGTBuildManifest.check(remote == "\(revision)\t\(ref)", "The claimed release tag does not point to the dispatched source.")
-            let (archive, checksum, _) = try candidate(output, plan: selected, directory: canonical)
+            let (archive, checksum) = try candidate(archive, digest: digest, plan: selected)
             let title = selected.latest ? selected.tag : "\(selected.displayName) Pack v\(selected.version)"
+            var notes = selected.notes
+            if selected.latest {
+                notes += "\nDownload individual game packs from https://\(releaseRepository)/releases. Extract each ZIP in Finder and drop its pack folder on the Core App.\n"
+            } else {
+                let core = try plist(Data(contentsOf: BuildIO.root.appendingPathComponent("Info.plist")))
+                let version = try MGTBuildManifest.string(core["CFBundleShortVersionString"], "Core version")
+                notes += "\nMatched Core source version: \(version). Extract the ZIP in Finder, then drop the pack folder on the compatible Core App.\n"
+            }
             try BuildIO.run(["gh", "release", "create", selected.tag, archive.path, checksum.path,
-                             "--repo", releaseRepository, "--verify-tag", "--title", title, "--notes", selected.notes,
+                             "--repo", releaseRepository, "--verify-tag", "--title", title, "--notes", notes,
                              selected.latest ? "--latest=true" : "--latest=false"])
         } catch {
             throw BuildToolError("Release tag \(selected.tag) was claimed at \(revision). Inspect the release and any draft; recover manually with the same verified artifact and tag, never reassign the tag.\n\(error)")
@@ -247,11 +250,19 @@ enum BuildIndependentRelease {
             let selected = try plan(Target(args))
             let data = try JSONEncoder().encode(selected)
             print(String(decoding: data, as: UTF8.self))
-        case "publish-independent-release":
-            guard let destination = args.last, args.count >= 2 else {
-                throw BuildToolError("Usage: publish-independent-release core OUTPUT_DIR | pack GAME_ID OUTPUT_DIR")
+        case "verify-tested-independent-release", "publish-independent-release":
+            guard args.count >= 3 else {
+                throw BuildToolError("Usage: \(command) core ARCHIVE SHA256 | pack GAME_ID ARCHIVE SHA256")
             }
-            try publish(Target(Array(args.dropLast())), destination: destination)
+            let target = try Target(Array(args.dropLast(2)))
+            let archive = args[args.count - 2], digest = args.last!
+            if command == "publish-independent-release" {
+                try publish(target, archive: archive, digest: digest)
+            } else {
+                let selected = try plan(target)
+                _ = try candidate(archive, digest: digest, plan: selected)
+                print("Tested release archive verified: \(selected.tag) \(digest)")
+            }
         default: return false
         }
         return true

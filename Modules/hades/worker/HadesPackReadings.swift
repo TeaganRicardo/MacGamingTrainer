@@ -41,11 +41,10 @@ enum HadesPackReadings {
             return "completed"
         case "disable_all":
             guard connected else { return "deferred" }
-            guard let settings = receipt["features"] as? Fields,
-                  let active = receipt["activeFeatures"] as? Fields,
-                  HadesPreferences.toggles.union(HadesPreferences.metricGates).allSatisfy({
-                      HadesPreferences.receiptBool(settings[$0]) == false && HadesPreferences.receiptBool(active[$0]) == false
-                  }) else {
+            guard HadesPreferences.residentEffectsCleared(receipt),
+                  let settings = receipt["features"] as? Fields,
+                  let speed = settings["gameSpeed"] as? Fields,
+                  BackendFiles.number(speed["actual"]) == 1, !(speed["errorPresentation"] is String) else {
                 return "unconfirmed"
             }
             return "disabled"

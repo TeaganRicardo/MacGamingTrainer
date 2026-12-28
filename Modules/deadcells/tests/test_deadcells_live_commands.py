@@ -138,7 +138,7 @@ class Overlay:
 
     counters = ("brutalityTier", "tacticTier", "survivalTier", "curseCounter", "scrollFragments")
     factors = ("movementSpeed", "damageMultiplier", "cellsMultiplier")
-    scoped = frozenset(("life", "cells", "money", "healings", "gameTimeS", "extraJumps") + counters)
+    scoped = frozenset(("life", "cells", "money", "healings", "gameTimeS", "extraJumps", "heroInfection") + counters)
 
     def __init__(self):
         self.run_id = 12
@@ -796,6 +796,8 @@ def check_lost_command_proofs(binary, work):
     material = capture("live_set", field="heroInfection", value=25.5)
     assert proven("live_set", "blocked", fields=dict(Overlay().fields, heroInfection=25.5), proof_context=material)
     assert not proven("live_set", "blocked", fields=dict(Overlay().fields, heroInfection=25), proof_context=material)
+    assert not proven("live_set", "blocked", fields=dict(Overlay().fields, heroInfection=25.5),
+                      metric_owner=72, proof_context=material)
 
     spawn = capture("live_spawn_equipment", runId=run, sceneId=scene, id="QuickSword", level=3, quality=1)
     assert proven("live_spawn_equipment", "ok", "1", spawned=["QuickSword", "3"], proof_context=spawn)
@@ -986,6 +988,33 @@ def check_workbench_percent_writes(binary, work):
     finally:
         harness.close()
     print("deadcells_workbench_percent_command_paths_ok")
+
+
+def check_malaise_metric_owner(binary, work):
+    harness = Harness(binary, work)
+    overlay = harness.overlay
+    try:
+        offline = harness.ok("pack_status")["result"]["workbench"]["controls"]
+        assert "preEntry" not in offline["malaise"] and "binding" not in offline["malaise"]
+        ready = harness.ok("pack_connect")["result"]["workbench"]["controls"]
+        old = ready["malaise"]["binding"]
+        assert old["metricOwner"] == 71 and ready["clearMalaise"]["binding"] == old
+        assert "preEntry" not in ready["malaise"]
+        # The same run may publish another Hero/metric owner.
+        overlay.metric_owner = 72
+        refused = harness.fail("pack_action", "stale_run", control="malaise", value=90, **old)
+        assert perform(refused)["target"] == 71 and overlay.fields["heroInfection"] == 12.5
+        current = harness.ok("pack_status")["result"]["workbench"]["controls"]
+        new_owner = current["clearMalaise"]["binding"]
+        assert new_owner["metricOwner"] == 72
+        missing = dict(new_owner)
+        del missing["metricOwner"]
+        assert not harness.fail("pack_action", "stale_run", control="clearMalaise", **missing)["calls"]
+        cleared = harness.ok("pack_action", control="clearMalaise", **new_owner)
+        assert perform(cleared)["target"] == 72 and overlay.fields["heroInfection"] == 0
+    finally:
+        harness.close()
+    print("deadcells_malaise_exact_owner_ok")
 
 
 def check_metric_locks(binary, work):
@@ -1627,6 +1656,7 @@ def check_commands(binary, work):
     check_health_preference_restore(binary, work)
     check_pack_workbench(binary, work)
     check_metric_locks(binary, work)
+    check_malaise_metric_owner(binary, work)
     check_pack_mutation_group_retention(binary, work)
     check_pack_preference_refusal(binary, work)
 

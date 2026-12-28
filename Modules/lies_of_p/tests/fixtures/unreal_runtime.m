@@ -2485,21 +2485,35 @@ static void unknown_speed_mailbox(MGTUnrealAPI *ue) {
     assert(mgt_mailbox_read(slot,hi,lo,3,&receipt,report,sizeof report)==MGT_MAILBOX_OK &&
         receipt.outcome==MGT_MAILBOX_SUCCESS && strstr(report,"\"speedOwned\":true") &&
         mgt_mailbox_ack(slot,hi,lo,3)==MGT_MAILBOX_OK);
-    packet=lop_defaults();packet.operation=LOP_DISABLE_ALL;
+    packet=lop_defaults();packet.mask=2;packet.binding=session.token;
+    packet.reserved=LOP_APPLY_PRESERVE_SPEED;
+    LOPPacket decoded;assert(lop_decode(&packet,sizeof packet,&decoded));
+    packet.speed=1.5f;assert(!lop_decode(&packet,sizeof packet,&decoded));packet.speed=1;
     assert(mgt_mailbox_submit(slot,hi,lo,4,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,4,&receipt,report,sizeof report)==MGT_MAILBOX_OK &&
-        receipt.outcome==MGT_MAILBOX_SUCCESS && !lop_world_speed.owned && dilation==1 &&
-        writes==before+2 && mgt_mailbox_ack(slot,hi,lo,4)==MGT_MAILBOX_OK);
-    // A real setter whose exact world/settings readback vanished is unsafe.
-    api.ue.set_dilation=set_dilation_then_lose_settings;
+        receipt.outcome==MGT_MAILBOX_SUCCESS && (atomic_load(&lop_stat_effects)&LOP_EFFECT_STAMINA) &&
+        !lop_factor_locks && lop_world_speed.owned && dilation==2 && writes==before+1 &&
+        mgt_mailbox_ack(slot,hi,lo,4)==MGT_MAILBOX_OK);
     packet=lop_defaults();packet.speed=1.5f;packet.binding=session.token;
     assert(mgt_mailbox_submit(slot,hi,lo,5,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
     assert(mgt_mailbox_read(slot,hi,lo,5,&receipt,report,sizeof report)==MGT_MAILBOX_OK &&
+        receipt.outcome==MGT_MAILBOX_SUCCESS && lop_world_speed.owned && dilation==1.5f &&
+        writes==before+2 && mgt_mailbox_ack(slot,hi,lo,5)==MGT_MAILBOX_OK);
+    packet=lop_defaults();packet.operation=LOP_DISABLE_ALL;
+    assert(mgt_mailbox_submit(slot,hi,lo,6,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
+    assert(mgt_mailbox_read(slot,hi,lo,6,&receipt,report,sizeof report)==MGT_MAILBOX_OK &&
+        receipt.outcome==MGT_MAILBOX_SUCCESS && !lop_world_speed.owned && dilation==1 &&
+        writes==before+3 && mgt_mailbox_ack(slot,hi,lo,6)==MGT_MAILBOX_OK);
+    // A real setter whose exact world/settings readback vanished is unsafe.
+    api.ue.set_dilation=set_dilation_then_lose_settings;
+    packet=lop_defaults();packet.speed=1.5f;packet.binding=session.token;
+    assert(mgt_mailbox_submit(slot,hi,lo,7,&packet,sizeof packet)==MGT_MAILBOX_OK);gameFrame();
+    assert(mgt_mailbox_read(slot,hi,lo,7,&receipt,report,sizeof report)==MGT_MAILBOX_OK &&
         receipt.outcome==MGT_MAILBOX_UNKNOWN && receipt.status==LOP_UNCONFIRMED);
-    assert(process_tainted && lop_world_speed.unknown && dilation==1.5f && writes==before+3 &&
+    assert(process_tainted && lop_world_speed.unknown && dilation==1.5f && writes==before+4 &&
         (mgt_mailbox_flags(slot)&MGT_MAILBOX_POISONED_FLAG));
-    assert(mgt_mailbox_submit(slot,hi,lo,6,&packet,sizeof packet)!=MGT_MAILBOX_OK);
-    gameFrame();assert(writes==before+3);
+    assert(mgt_mailbox_submit(slot,hi,lo,8,&packet,sizeof packet)!=MGT_MAILBOX_OK);
+    gameFrame();assert(writes==before+4);
     settings=&objects[2];
     fixture_retire_mapping(slot,wake);
     // Separate synthetic process scenario below, never production retry.

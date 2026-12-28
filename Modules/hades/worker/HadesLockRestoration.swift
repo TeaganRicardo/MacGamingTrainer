@@ -28,12 +28,12 @@ extension HadesColdConnect {
             guard let enabled = features?[toggle] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID(),
                   !enabled.boolValue else { throw invalid }
         }
-        if existing == desired { return before }
+        if desired.matchesReadback(before.fields) { return before }
         var params: HadesPreferences.Fields = ["health": preferences["healthLock"]!, "money": preferences["moneyLock"]!,
                                               "rerolls": preferences["rerollsLock"]!]
         if includeResources { params["resourceLocks"] = desired.resources }
         return try perform("configure_locks", deadline: deadline, current: current, validate: {
-            $0.hasValidLocks && validate($0) &&
+            desired.matchesReadback($0.fields) && validate($0) &&
                 (!includeResources || $0.fields["resourcesReady"] as? Bool == true)
         }, dispatch: { try dispatch($0, params) })
     }
@@ -59,6 +59,34 @@ private struct LockSettings: Equatable {
         money = values["moneyLock"] as? Int
         rerolls = values["rerollsLock"] as? Int
         resources = values["resourceLocks"] as! [String: Int]
+    }
+
+    /// Lock configuration is exact, not an adjustable gameplay suggestion.
+    /// The receipt must report both the requested lock targets and their
+    /// actual values, including the loaded-save material balances.
+    func matchesReadback(_ fields: HadesPreferences.Fields) -> Bool {
+        guard let observed = try? LockSettings(observed: fields), observed == self else { return false }
+        // A ready Hero can legitimately lack a native reading (for example,
+        // rerolls before their owner initializes). Exact armed intent survives,
+        // but the projection will not mark it active without that reading.
+        func observedValue(_ key: String, matches target: Double) -> Bool {
+            guard let raw = fields[key], !(raw is NSNull) else { return true }
+            return BackendFiles.number(raw) == target
+        }
+        if let health {
+            guard observedValue("health", matches: health["current"]!),
+                  observedValue("maxHealth", matches: health["max"]!) else { return false }
+        } else if !HadesPreferences.matchesRawLock("healthLock", locked: false, receipt: fields) { return false }
+        if let money {
+            guard observedValue("money", matches: Double(money)) else { return false }
+        } else if !HadesPreferences.matchesRawLock("moneyLock", locked: false, receipt: fields) { return false }
+        if let rerolls {
+            guard observedValue("rerolls", matches: Double(rerolls)) else { return false }
+        } else if !HadesPreferences.matchesRawLock("rerollsLock", locked: false, receipt: fields) { return false }
+        let balances = fields["resources"] as? HadesPreferences.Fields
+        return resources.allSatisfy { key, expected in
+            BackendFiles.number(balances?[key]) == Double(expected)
+        }
     }
 
     init(observed fields: HadesPreferences.Fields) throws {

@@ -885,6 +885,11 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             let applied=try apply()
             try require(applied.speedOwned && applied.speed==1.5 && channel.speedMayBeOwned && clear())
             try require(try read().speedOwned)
+            var policy=LiesOfPSettings();policy.stamina=true
+            let unchanged=try channel.exchange(.apply,settings:policy,preserveSpeed:true,
+                                               requestID:"preserve-1",current:current)
+            try require(unchanged.speedOwned && unchanged.speed==1.5 && unchanged.activeMask==2 &&
+                        channel.speedMayBeOwned && clear())
             let disabled=try channel.exchange(.apply,requestID:"disable-1",current:current)
             try require(!disabled.speedOwned && disabled.speed==1 && !channel.speedMayBeOwned && clear())
             return WorkerReply(["confirmed":true]).wireResponse

@@ -49,8 +49,10 @@ def run(binary):
                     "cancelled": "runtime_not_ready", "staleOwner": "runtime_not_ready",
                     "refused": "runtime_not_ready", "wrongRefusal": "outcome_unknown", "untyped": "outcome_unknown",
                     "badReadback": "outcome_unknown", "staleResources": "outcome_unknown",
-                    "missingResources": "not_connected", "conflict": "invalid_value"}
-        for name in [*failures, "different"]:
+                    "missingResources": "not_connected", "conflict": "invalid_value",
+                    "different": "outcome_unknown", "rawValueDrift": "outcome_unknown",
+                    "materialValueDrift": "outcome_unknown"}
+        for name in failures:
             cases[name] = copy.deepcopy(cases["houserestore"])
         cases["equivalent"]["initial"]["result"]["heroId"] = "H\u00e9ro"
         cases["equivalent"]["reply"]["result"]["heroId"] = "He\u0301ro"
@@ -63,6 +65,15 @@ def run(binary):
         cases["badReadback"]["reply"]["result"]["features"]["moneyNoDecrease"] = True
         cases["staleResources"]["reply"]["result"]["resourcesReady"] = False
         cases["different"]["reply"]["result"].update(moneyLock=73, money=73)
+        cases["rawValueDrift"]["reply"]["result"]["money"] = 74
+        cases["materialValueDrift"]["reply"]["result"]["resources"]["Gems"] = 2
+        # A saved target that is already marked armed is not enough: a fresh
+        # actual drift still needs the ordinary one-time restoration.
+        cases["retainedDrift"] = copy.deepcopy(cases["houseretained"])
+        cases["retainedDrift"]["initial"]["result"]["money"] = 74
+        expected["retainedDrift"] = expected["houserestore"]
+        cases["dormantMoney"] = copy.deepcopy(cases["houserestore"])
+        del cases["dormantMoney"]["reply"]["result"]["money"]
         (root / "locks.json").write_text(json.dumps(cases))
 
         result = launch_worker_fixture([str(binary), str(root), "locks"], journey="hades.connected_locks",
@@ -80,8 +91,9 @@ def run(binary):
                 for key in ("health", "maxHealth", "healthLock", "money", "moneyLock", "rerolls", "rerollsLock",
                             "resourceLocks", "healthLocked", "moneyLocked", "rerollsLocked", "scene", "heroId"):
                     assert row["state"][key] == state[key], (name, key)
-            elif name == "different":
-                assert row["state"]["moneyLock"] == 73 and row["ack"] and row["sent"][0]["money"] == 75
+            elif name == "dormantMoney":
+                assert row["state"]["moneyLock"] == 75 and row["state"]["moneyLocked"]
+                assert "money" not in row["state"] and row["ack"] and len(row["sent"]) == 1
             elif name in ("cancelled", "refused"):
                 assert not row["ack"] and len(row["sent"]) == 1 and row["state"]["moneyLock"] is None
             elif name == "staleOwner":
@@ -89,7 +101,8 @@ def run(binary):
             elif row["error"] in ("not_connected", "invalid_value"):
                 assert not row["sent"] and not row["ack"] and row["state"]["moneyLock"] is None
             else:
-                unconfirmed = name in ("wrongHero", "malformed", "equivalent", "badReadback", "staleResources")
+                unconfirmed = name in ("wrongHero", "malformed", "equivalent", "badReadback", "staleResources",
+                                       "different", "rawValueDrift", "materialValueDrift")
                 assert row["ack"] is unconfirmed and row["state"] is None and len(row["sent"]) == 1
                 assert marker["schemaVersion"] == 4 and len(marker["requests"]) == 1
                 record = marker["requests"][0]

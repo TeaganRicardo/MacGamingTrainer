@@ -487,11 +487,13 @@ final class LiesOfPWorker: WorkerAdapter {
     private func apply(_ next: LiesOfPSettings, requestID: String, authorizeSpeed: Bool = false) throws {
         if observation.connected {
             var admitted = next.nativeProjection(observation.policyCapabilities)
-            // Pure policy updates must never silently install an old speed
-            // preference on a new world. Only an explicit speed/Connect or
-            // profile choice, or preservation of current owned speed, permits it.
-            if !authorizeSpeed && !observation.speedOwned { admitted.speed = 1 }
-            observation = try native(recoverDefiniteRefusal: true) { try transport.apply(admitted, requestID: requestID) }
+            // Non-speed updates carry no coefficient intent. In
+            // particular, a native clamp or externally changed coefficient
+            // must not be replaced by an older desired setting.
+            if !authorizeSpeed { admitted.speed = 1 }
+            observation = try native(recoverDefiniteRefusal: true) {
+                try transport.apply(admitted, requestID: requestID, preserveSpeed: !authorizeSpeed)
+            }
         }
         settings = next
     }

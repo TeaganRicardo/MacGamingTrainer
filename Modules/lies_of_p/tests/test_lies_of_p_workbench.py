@@ -1013,6 +1013,20 @@ class Workbench(unittest.TestCase):
                 trace = self.trace(home)
                 self.assertEqual(trace[trace.index("apply:unknown")+1:], ["passive", "passive"])
 
+    def test_unrelated_policy_preserves_exact_owned_clamped_speed(self):
+        (*_, rejected, observed, toggle, explicit, cleared) = self.exchange(
+            *self.connect(), call("set_game_speed", "speed-clamp", speed=3),
+            call("status"), call("set_feature", "independent-toggle", feature="stamina", enabled=True),
+            call("set_game_speed", "explicit-speed", speed=1.5), call("disable_all"))
+        refused(rejected, "outcome_unknown")
+        self.assertTrue(rejected["error"]["completedUnconfirmed"])
+        self.assertEqual(page(observed)["controls"]["gameSpeed"]["readback"]["value"], 2)
+        self.assertEqual(page(observed)["settings"]["speed"], 1)
+        self.assertEqual(page(toggle)["controls"]["gameSpeed"]["readback"]["value"], 2)
+        self.assertTrue(page(toggle)["controls"]["keepStamina"]["active"])
+        self.assertEqual(page(explicit)["controls"]["gameSpeed"]["readback"]["value"], 1.5)
+        self.assertEqual(page(cleared)["controls"]["gameSpeed"]["readback"]["value"], 1)
+
     def test_completed_edit_receipt_does_not_publish_retired_scene(self):
         (*_, completed, denied, passive, observed, stale, updated) = self.exchange(
             *self.connect(), call("set_ergo", "retired-success", player="1", value=100),

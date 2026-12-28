@@ -76,8 +76,8 @@ final class LiesOfPReceiptChannel {
 
     func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
                   value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
-                  acquisitionNonce: String? = nil, confirmed: Bool = false, requestID: String? = nil,
-                  timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
+                  acquisitionNonce: String? = nil, confirmed: Bool = false, preserveSpeed: Bool = false,
+                  requestID: String? = nil, timeout: TimeInterval = 2, current: () throws -> Bool) throws -> LiesOfPObservation {
         let admittedRevision = refreshRevision()
         let readOnly = operation == .read || operation == .querySelectedItem || operation == .queryHumanity || operation == .queryWheel
         // An earlier unconfirmed command or a proved no-start has retired the
@@ -125,7 +125,8 @@ final class LiesOfPReceiptChannel {
             }
         }
         let packet = try LiesOfPWire.encode(operation, settings: settings, value: value, binding: admittedBinding,
-                                              selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed)
+                                              selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
+                                              preserveSpeed: preserveSpeed)
         let reservation: RecoveryRequest?
         do {
             guard !closed, try current() else { throw WorkerFailure("target_changed", "liesOfP.error.changed") }
@@ -247,8 +248,8 @@ final class LiesOfPReceiptChannel {
                 guard result.activeMask == expected, result.factorLocks == settings.factorLocks,
                       settings.mask & ~result.policyCapabilities.rawValue == 0,
                       settings.speed == 1 || result.eventCapabilities.contains(.gameSpeed),
-                      result.speedOwned == expectsOwnedSpeed,
-                      !expectsOwnedSpeed || result.speed == Double(Float(settings.speed)),
+                      preserveSpeed || result.speedOwned == expectsOwnedSpeed,
+                      preserveSpeed || !expectsOwnedSpeed || result.speed == Double(Float(settings.speed)),
                       settings.ergoGain == 1 || result.policyCapabilities.contains(.ergoGain),
                       result.ergoGainFactor == expectedGain,
                       settings.damageFactor == 1 || result.policyCapabilities.contains(.damage),
@@ -315,7 +316,7 @@ final class LiesOfPReceiptChannel {
                 throw uncertain()
             }
             balanceMayBeLocked = result.ergoTarget != nil
-            speedMayBeOwned = result.speedOwned
+            speedMayBeOwned = result.speedOwned || (preserveSpeed && result.speed == nil && priorSpeedOwnership)
             weightMayBeOwned = result.weightArmed || result.weightPending || result.weightActive == true
             if refreshRevision() != admittedRevision {
                 // A newer scene hint retires this snapshot, not the

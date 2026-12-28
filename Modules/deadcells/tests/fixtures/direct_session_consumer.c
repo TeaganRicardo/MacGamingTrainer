@@ -81,7 +81,7 @@ static int supported_operation(int32_t op) {
 
 /* The scoped numeric operations this fixture implements each carry the
  * actual current native owner in the existing target word. */
-static int scoped_operation(int32_t op) { return op == 1 || op == 2 || op == 10 || op == 12; }
+static int scoped_operation(int32_t op) { return op == 1 || op == 2 || op == 10 || op == 11 || op == 12; }
 
 static int refused(MailboxLease *lease, const MGTMailboxRequest *request, const int32_t *header,
                    size_t length, uint64_t started) {

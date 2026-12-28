@@ -360,8 +360,8 @@ final class LiesOfPTransport: LiesOfPTransporting {
     }
     #endif
 
-    func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation {
-        try exchange(.apply, settings: settings, requestID: requestID)
+    func apply(_ settings: LiesOfPSettings, requestID: String, preserveSpeed: Bool) throws -> LiesOfPObservation {
+        try exchange(.apply, settings: settings, preserveSpeed: preserveSpeed, requestID: requestID)
     }
 
     func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation {
@@ -441,14 +441,15 @@ final class LiesOfPTransport: LiesOfPTransporting {
 
     private func exchange(_ operation: LiesOfPWire.Operation, settings: LiesOfPSettings = .init(),
                           value: Int = 0, binding: String? = nil, selectedNonce: String? = nil,
-                          acquisitionNonce: String? = nil, confirmed: Bool = false, requestID: String? = nil) throws -> LiesOfPObservation {
+                          acquisitionNonce: String? = nil, confirmed: Bool = false, preserveSpeed: Bool = false,
+                          requestID: String? = nil) throws -> LiesOfPObservation {
         #if canImport(Darwin)
         guard let target = connected, let channel else {
             throw WorkerFailure("target_changed", "liesOfP.error.changed")
         }
         do {
             let result = try channel.exchange(operation, settings: settings, value: value, binding: binding,
-                                              selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
+                                              selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed, preserveSpeed: preserveSpeed,
                                               requestID: requestID, current: { try current(target) })
             return decorate(result, for: target)
         } catch let failure as WorkerFailure where operation == .read && (failure.code == "runtime_not_ready" || failure.code == "not_ready") {

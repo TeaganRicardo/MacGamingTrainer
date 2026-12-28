@@ -128,12 +128,19 @@ extension HadesColdConnect {
             catch {
                 // Never send a Hero-wide rollback to a missing or different
                 // Hero. Reconnect can reconcile the durable document later.
-                guard before.ready, result.ready, before.heroID.utf8.elementsEqual(result.heroID.utf8) else {
+                guard before.ready, result.ready, before.heroID.utf8.elementsEqual(result.heroID.utf8),
+                      let metricOwner = result.metricOwner else {
                     detach()
                     throw error
                 }
-                _ = try restoreLocks(previous, deadline: deadline, current: current) {
-                    try dispatch($0, "configure_locks", $1)
+                let rollbackTarget: HadesPreferences.Fields = ["heroId": result.heroID, "metricOwner": metricOwner]
+                _ = try restoreLocks(previous, deadline: deadline, current: current, validate: { row in
+                    row.resourceOwnerMatches(expectedOwner) && row.metricTargetMatches(rollbackTarget)
+                }) { id, params in
+                    var scoped = params
+                    scoped["target"] = rollbackTarget
+                    scoped["expectedResourceOwner"] = expectedOwner
+                    return try dispatch(id, "configure_locks", scoped)
                 }
                 throw error
             }

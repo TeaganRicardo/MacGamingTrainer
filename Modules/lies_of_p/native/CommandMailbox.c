@@ -733,6 +733,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         // Explicit Apply owns event policies; ordinary reads never activate them.
         const bool disable=packet.operation==LOP_DISABLE_ALL;
         const bool apply=packet.operation==LOP_APPLY||disable;
+        const bool preserve_speed=packet.operation==LOP_APPLY&&(packet.reserved&LOP_APPLY_PRESERVE_SPEED);
+        const uint32_t factor_locks=packet.reserved&LOP_FACTOR_LOCKS;
         const bool balance = packet.operation == LOP_ERGO_LOCK;
         const bool weight=packet.operation==LOP_WEIGHT;
         const bool selected=packet.operation==LOP_SELECTED_QUERY||packet.operation==LOP_SELECTED_SET;
@@ -744,7 +746,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         uint64_t epoch=atomic_load(&active_epoch);
         uint32_t caps=packet.binding?lop_event_capabilities():lop_intent_capabilities();
         bool hooks=lop_hooks_installed();
-        if(apply && (!lop_stat_lease_current(epoch) || (packet.mask&~caps) || (packet.reserved & ~caps) || (packet.speed!=1 && !(caps&LOP_CAP_SPEED)) ||
+        if(apply && (!lop_stat_lease_current(epoch) || (packet.mask&~caps) || (factor_locks & ~caps) || (packet.speed!=1 && !(caps&LOP_CAP_SPEED)) ||
         (packet.ergo_gain!=1 && !(caps&LOP_CAP_ERGO_GAIN)) ||
         (packet.damage!=1 && !(caps&LOP_CAP_DAMAGE)) || (packet.defense!=1 && !(caps&LOP_CAP_DEFENSE)) ||
         (packet.movement!=1 && !(caps&LOP_CAP_MOVEMENT)) || (packet.guard!=1 && !(caps&LOP_CAP_GUARD)) ||
@@ -793,7 +795,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                 }
             }
             if(!status && apply) {
-                if((packet.mask || packet.reserved || packet.value || packet.speed!=1 || packet.ergo_gain!=1 || packet.damage!=1 || packet.defense!=1 || packet.movement!=1 || packet.guard!=1 || packet.attack_speed!=1 || packet.enemy_anim!=1) && (packet.binding!=session.token ||
+                if((packet.mask || factor_locks || packet.value || packet.speed!=1 || packet.ergo_gain!=1 || packet.damage!=1 || packet.defense!=1 || packet.movement!=1 || packet.guard!=1 || packet.attack_speed!=1 || packet.enemy_anim!=1) && (packet.binding!=session.token ||
                     (session.token && lop_event_binding.token!=session.token))) status=LOP_CHANGED;
                 else {
                     if(disable) {
@@ -808,9 +810,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                         lop_damage_desired=lop_defense_desired=1;lop_damage_clear();lop_p1_forget();lop_p2_forget();
                         if(lop_weight_restore_result()==LOP_WEIGHT_UNKNOWN) {lop_weight_uncertain();status=LOP_UNCONFIRMED;}
                     }
-                    if(!status)status=lop_world_speed_apply(packet.speed,packet.binding);
+                    if(!status && !preserve_speed)status=lop_world_speed_apply(packet.speed,packet.binding);
                     if(!status) {
-                    lop_factor_locks = packet.reserved;
+                    lop_factor_locks = factor_locks;
                     atomic_store(&lop_stat_desired,packet.mask);
                     lop_ergo_desire(packet.ergo_gain);
                     lop_critical_desired=packet.value-1;
@@ -837,8 +839,14 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
             }
             // All selected/acquisition operations are still in preflight.
             // Preserve the process fence only for a potentially evaluated edit.
-            if(!status && !lop_world_speed_observe(&scene))
-                status=(packet.operation==LOP_READ || one_shot)?LOP_NOT_READY:LOP_UNCONFIRMED;
+            if(!status && !lop_world_speed_observe(&scene)) {
+                if(preserve_speed && !process_tainted && !lop_world_speed.unknown) {
+                    // An unrelated policy has no speed write to confirm.
+                    // Omit the unobservable coefficient, retain native
+                    // cleanup ownership internally, and report the policy.
+                    scene.speed=0;scene.speed_owned=false;
+                } else status=(packet.operation==LOP_READ || one_shot)?LOP_NOT_READY:LOP_UNCONFIRMED;
+            }
             if(!status) {
                 scene.intent_capabilities=lop_stat_lease_flags_current(epoch)?lop_intent_capabilities():0;
                 scene.capabilities=session.token && lop_event_binding.token==session.token

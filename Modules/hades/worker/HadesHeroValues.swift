@@ -123,8 +123,11 @@ extension HadesColdConnect {
                 catch {
                     // Only a confirmed edit reaches this branch. Restore the
                     // preceding durable locks once, never repeat the edit.
-                    _ = try restoreLocks(previous, deadline: deadline, current: current) {
-                        try dispatch($0, "configure_locks", $1)
+                    _ = try restoreLocks(previous, deadline: deadline, current: current,
+                                         validate: { $0.metricTargetMatches(target) }) { id, params in
+                        var scoped = params
+                        scoped["target"] = target
+                        return try dispatch(id, "configure_locks", scoped)
                     }
                     throw error
                 }

@@ -69,6 +69,21 @@ def run(binary):
                 del bad["activeFeatures"]["damageMultiplierLocked"]
         cases["malformed"]["steps"][1]["rows"][1]["result"]["features"].pop("moneyNoDecrease")
         cases["changedHero"]["steps"][1]["rows"][3]["result"]["heroId"] = "other"
+        cleanup_faults = ("cleanup-raw-lock", "cleanup-material-lock", "cleanup-feature")
+        for name in cleanup_faults:
+            data = copy.deepcopy(cases["house"])
+            start, disable = data["steps"][0], data["steps"][3]
+            state = disable["rows"][0]["result"]
+            if name == "cleanup-raw-lock":
+                state.update(moneyLocked=True, moneyLock=75, money=75)
+            elif name == "cleanup-material-lock":
+                state["resourceLocks"] = {"Gems": 3}
+            else:
+                state["features"]["invincibility"] = True
+                state["activeFeatures"]["invincibility"] = True
+                state["invincible"] = True
+            data["steps"] = [start, disable]
+            cases[name] = data
         (root / "input.json").write_text(json.dumps(cases))
 
         result = launch_worker_fixture([str(binary), str(root), "preferences"], journey="hades.connected_preferences",
@@ -78,6 +93,12 @@ def run(binary):
         assert outputs.keys() == cases.keys()
         for scene, wanted in expected.items():
             assert outputs[scene] == wanted, scene
+        for name in cleanup_faults:
+            first, row = outputs[name]
+            assert first == expected["house"][0]
+            assert row["error"] == "effects_unconfirmed" and row["recovery"] is None
+            assert row["desired"] == defaults() and row["state"] is not None
+            assert [c["method"] for c in row["trace"]] == ["disable_all"]
         for name, error in faults.items():
             first, row = outputs[name]
             assert first["error"] is None and row["error"] == error

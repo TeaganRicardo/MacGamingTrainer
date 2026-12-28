@@ -185,8 +185,9 @@ private final class OwnedMailbox: HadesDirectMailbox {
             let result: [String: Any] = [
                 "scene": "loading", "heroReady": false, "heroId": "", "status": "waiting",
                 "features": HadesPreferences.residentFeatures(HadesPreferences.defaults),
-                "activeFeatures": Dictionary(uniqueKeysWithValues: HadesPreferences.metricGates.map { ($0, false) }),
-                "boonRarityTarget": "Heroic", "boonForceLegendary": false, "boonForceDuo": false,
+                "activeFeatures": Dictionary(uniqueKeysWithValues:
+                    HadesPreferences.residentFeatures(HadesPreferences.defaults).keys.map { ($0, false) }),
+                "invincible": false, "boonRarityTarget": "Heroic", "boonForceLegendary": false, "boonForceDuo": false,
                 "healthLocked": false, "moneyLocked": false, "rerollsLocked": false,
                 "resourceLocks": [String: Int](),
             ]

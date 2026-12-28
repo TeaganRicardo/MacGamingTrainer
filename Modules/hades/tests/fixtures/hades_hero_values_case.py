@@ -224,6 +224,22 @@ def run(binary):
             elif fault == "hero":
                 action["request"] = cases["locked"]["steps"][1]["request"]
             cases["save-" + fault] = data
+        for fault in ("storage", "rollbackStaleSave", "missingMetricOwner"):
+            data = copy.deepcopy(cases["fixed"])
+            start, _loading, action = data["steps"][:3]
+            # A locked permanent edit succeeded with a real, still-bound Hero
+            # and save. Only persistence failed; compensation must carry that
+            # exact acknowledged scope and never enter a replacement save.
+            before = copy.deepcopy(start["rows"][-1]["result"])
+            action["rows"][0]["result"] = copy.deepcopy(before)
+            action["rows"][0]["result"]["resources"]["Gems"] = 0
+            action["rows"][0]["result"]["resourceLocks"]["Gems"] = 0
+            action["rows"].append(copy.deepcopy(start["rows"][-1]))
+            action["fault"] = "storage" if fault == "missingMetricOwner" else fault
+            if fault == "missingMetricOwner":
+                action["rows"][0]["result"].pop("metricOwner")
+            data["steps"] = [start, action]
+            cases["material-rollback-" + fault] = data
         for name in ("missing-owner", "stale-owner", "replacement-owner"):
             data = copy.deepcopy(cases["permanent"])
             data["steps"] = data["steps"][:3]
@@ -294,6 +310,26 @@ def run(binary):
                     assert actual == wanted, (name, reply["id"], actual.keys() ^ wanted.keys())
                     assert reply["targetScope"] == reference["targetScope"]
         for name in sorted(set(cases) - set(expected)):
+            if name.startswith("material-rollback-"):
+                row = outputs[name][-1]
+                assert not row["reply"]["ok"] and row["stored"] == {"schemaVersion": 99}
+                if name.endswith("missingMetricOwner"):
+                    assert [c["method"] for c in row["trace"]] == ["set_resource"]
+                    assert row["reply"]["error"]["code"] == "preferences_unsupported_schema"
+                    assert not row["ready"] and row["recovery"] is None and row["acks"] == 1
+                    continue
+                assert [c["method"] for c in row["trace"]] == ["set_resource", "configure_locks"]
+                rollback = row["trace"][1]["params"]
+                assert rollback["expectedResourceOwner"] == "save-A"
+                assert rollback["target"] == dict(OWNER, metricOwner="map-A")
+                assert rollback["resourceLocks"] == {"Gems": 8}
+                assert row["recovery"] is None
+                if name.endswith("storage"):
+                    assert row["reply"]["error"]["code"] == "preferences_unsupported_schema" and row["acks"] == 2
+                else:
+                    assert row["reply"]["error"]["code"] == "runtime_not_ready" and row["acks"] == 1
+                    assert not row["ready"]
+                continue
             if name.startswith("material-"):
                 row = outputs[name][-1]
                 assert not row["reply"]["ok"] and row["stored"]["features"] == cases[name]["desired"]
@@ -385,6 +421,7 @@ def run(binary):
                 assert row["stored"] == {"schemaVersion": 99}
                 assert [c["method"] for c in row["trace"]] == ["set_value", "configure_locks"]
                 assert row["trace"][1]["params"]["rerolls"] == 2
+                assert row["trace"][1]["params"]["target"] == dict(OWNER, metricOwner="map-A")
                 if name == "storage":
                     assert row["reply"]["error"]["code"] == "preferences_unsupported_schema"
                     assert row["reply"]["state"]["rerolls"] == 2 and row["recovery"] is None

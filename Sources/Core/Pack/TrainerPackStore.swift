@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// The Modules folder on disk.
 ///
@@ -45,8 +50,43 @@ package struct TrainerPackStore: Sendable {
         /// The folder item it was copied from.
         let item: String
         let directory: URL
+        let lease: VersionLease
+        // A genuine repair of this recorded copy can claim that exact prior
+        // record at initial mount, even when the content name did not change.
+        var repairedRecord: Record? = nil
         var name: String { manifest.packVersion + "-" + fingerprint }
         var holdsGameCode: Bool { !manifest.capabilities.residentResources.isEmpty }
+
+        package static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.manifest == rhs.manifest && lhs.fingerprint == rhs.fingerprint
+                && lhs.item == rhs.item && lhs.directory == rhs.directory
+        }
+    }
+
+    /// Stable kernel lease for one immutable active copy. Copies of Version
+    /// and its open context keep the same descriptor, including rollback trials.
+    final class VersionLease: @unchecked Sendable {
+        private let descriptor: Int32
+
+        init(_ url: URL, exclusive: Bool, blocking: Bool = false) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            guard flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | (blocking ? 0 : LOCK_NB)) == 0 else {
+                let error = errno
+                close(fd)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(error))
+            }
+            descriptor = fd
+        }
+
+        deinit { close(descriptor) }
+
+        fileprivate func lock(exclusive: Bool) throws {
+            guard flock(descriptor, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+        }
     }
 
     package struct Item: Sendable {
@@ -65,7 +105,7 @@ package struct TrainerPackStore: Sendable {
 
     /// The version that is open. It is written before that version opens, so a
     /// restarted App opens the code that a running game may already hold.
-    private struct Record: Codable {
+    struct Record: Codable, Equatable {
         var schemaVersion = 1
         let version: String
         let item: String
@@ -73,9 +113,18 @@ package struct TrainerPackStore: Sendable {
         let onTrial: Bool
         /// The version to return to if it does not.
         let previous: String?
+        // Legacy v1 records omit it. Each actual transition gets a fresh
+        // identity even if a later trial repeats the same structural fields.
+        var generation: UUID? = nil
+
+        func sameState(as other: Record) -> Bool {
+            schemaVersion == other.schemaVersion && version == other.version && item == other.item
+                && onTrial == other.onTrial && previous == other.previous
+        }
     }
 
     struct Active {
+        let record: Record
         let version: Version
         let onTrial: Bool
         let previous: Version?
@@ -97,8 +146,6 @@ package struct TrainerPackStore: Sendable {
     private var active: URL { directory.appendingPathComponent(".active", isDirectory: true) }
     private var files: FileManager { .default }
     private let readManifest: @Sendable (URL) throws -> Data
-    // Copies of this store share the same transaction boundary for player items.
-    private let itemMutation = NSLock()
 
     package init(directory: URL? = nil, readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.directory = directory ?? BackendDataLayout.root().appendingPathComponent("Modules", isDirectory: true)
@@ -159,37 +206,69 @@ package struct TrainerPackStore: Sendable {
         let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
-        try itemMutation.withLock {
+        try withItemMutation {
             // The player may have renamed items, so a name does not say which game it holds.
-            let owners = try Dictionary(uniqueKeysWithValues: items().map { ($0.name, (try? $0.result.get())?.manifest.id) })
+            let listed = try items()
+            let owners = Dictionary(uniqueKeysWithValues: listed.map { ($0.name, (try? $0.result.get())?.manifest.id) })
             let id = offered.manifest.id
-            let name = owners.filter { $0.value == id }.keys.min() ?? (1...).lazy
-                .map { ($0 == 1 ? id : "\(id)-\($0)") + "." + Self.itemExtension }
-                .first { owners[$0].flatMap { $0 } == nil }!
+            let ownerMatch: String? = owners.filter { $0.value == id }.keys.min()
+            var damagedOwner: String?
+            if ownerMatch == nil, let recorded = lastActive(id: id)?.version.item,
+               owners.keys.contains(recorded), owners[recorded].flatMap({ $0 }) == nil {
+                let path = directory.appendingPathComponent(recorded).path
+                if GamePackValidator.nodeKind(atPath: path) == .directory { damagedOwner = recorded }
+            }
+            let name: String
+            if let existing = ownerMatch ?? damagedOwner {
+                name = existing
+            } else {
+                // An ordinary file, link or different/unknown Pack owns its filename.
+                var index = 1
+                while true {
+                    let item = (index == 1 ? id : "\(id)-\(index)") + "." + Self.itemExtension
+                    if GamePackValidator.nodeKind(atPath: directory.appendingPathComponent(item).path) == nil {
+                        name = item
+                        break
+                    }
+                    index += 1
+                }
+            }
             let destination = directory.appendingPathComponent(name, isDirectory: true)
             // The player dropped the installed item onto its own App.
             guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }
-            if GamePackValidator.nodeKind(atPath: destination.path) == nil {
-                try files.moveItem(at: incoming, to: destination)
-            } else {
+            if let expected = listed.first(where: { $0.name == name }), let current = try item(name) {
+                guard sameItem(expected, current) else { throw Replaced() }
                 _ = try files.replaceItemAt(destination, withItemAt: incoming)
+            } else {
+                // For a previously free name never replace a node that
+                // appeared after discovery.
+                try files.moveItem(at: incoming, to: destination)
             }
         }
     }
 
     /// Remove an item unless another one has taken its place since it was listed.
     func remove(_ listed: Item) throws {
-        try itemMutation.withLock {
+        try withItemMutation {
             guard let current = try item(listed.name) else { return }
-            switch (listed.result, current.result) {
-            case (.success(let old), .success(let new)):
-                guard old.isSameContent(as: new) else { throw Replaced() }
-            case (.failure, .failure):
-                guard listed.trace == current.trace else { throw Replaced() }
-            default: throw Replaced()
-            }
+            guard sameItem(listed, current) else { throw Replaced() }
             try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
         }
+    }
+
+    private func sameItem(_ listed: Item, _ current: Item) -> Bool {
+        switch (listed.result, current.result) {
+        case (.success(let old), .success(let new)): return old.isSameContent(as: new)
+        case (.failure, .failure): return listed.trace == current.trace
+        default: return false
+        }
+    }
+
+    /// One transaction for App-originated folder item changes across processes.
+    private func withItemMutation<T>(_ body: () throws -> T) throws -> T {
+        let lock = active.appendingPathComponent(".leases/items.lock")
+        let lease = try VersionLease(lock, exclusive: true, blocking: true)
+        return try withExtendedLifetime(lease, body)
     }
 
     private func copyVerified(_ candidate: Candidate, to destination: URL) throws {
@@ -204,32 +283,92 @@ package struct TrainerPackStore: Sendable {
     /// Copy a candidate and verify the copy. The folder item is not read again.
     func prepare(_ candidate: Candidate) throws -> Version {
         guard !hasNewerRecord(candidate.manifest.id) else { throw NewerRecord() }
-        let version = Version(manifest: candidate.manifest, fingerprint: candidate.fingerprint, item: candidate.item,
-                              directory: copy(candidate.manifest.id, candidate.manifest.packVersion + "-" + candidate.fingerprint))
-        if (try? self.candidate(at: version.directory, item: version.item))?.isSameContent(as: candidate) == true { return version }
-        let parent = version.directory.deletingLastPathComponent()
-        try files.createDirectory(at: parent, withIntermediateDirectories: true)
-        let staging = parent.appendingPathComponent(".staging-\(UUID().uuidString)", isDirectory: true)
-        defer { try? files.removeItem(at: staging) }
-        try copyVerified(candidate, to: staging)
-        // Reached only when Core's own earlier copy no longer verifies.
-        if GamePackValidator.nodeKind(atPath: version.directory.path) != nil { try files.removeItem(at: version.directory) }
-        try files.moveItem(at: staging, to: version.directory)
+        let name = candidate.manifest.packVersion + "-" + candidate.fingerprint
+        let id = candidate.manifest.id
+        let lease = try versionLease(id, name)
+        var version = Version(manifest: candidate.manifest, fingerprint: candidate.fingerprint, item: candidate.item,
+                              directory: copy(id, name), lease: lease)
+        func intact() -> Bool {
+            (try? self.candidate(at: version.directory, item: version.item))?.isSameContent(as: candidate) == true
+        }
+        if intact() { return version }
+        // Do not repair a copy that any open context or trial still owns.
+        try lease.lock(exclusive: true)
+        // Upgrading a flock is not atomic. Recheck under the exclusive lock.
+        if !intact() {
+            if let recorded = readRecord(id), recorded.version == name { version.repairedRecord = recorded }
+            let parent = version.directory.deletingLastPathComponent()
+            try files.createDirectory(at: parent, withIntermediateDirectories: true)
+            let staging = parent.appendingPathComponent(".staging-" + name, isDirectory: true)
+            if GamePackValidator.nodeKind(atPath: staging.path) != nil { try files.removeItem(at: staging) }
+            defer { try? files.removeItem(at: staging) }
+            try copyVerified(candidate, to: staging)
+            if GamePackValidator.nodeKind(atPath: version.directory.path) != nil { try files.removeItem(at: version.directory) }
+            try files.moveItem(at: staging, to: version.directory)
+        }
+        try lease.lock(exclusive: false)
+        // A competing cleanup can acquire the lock during a downgrade;
+        // never return an unverified or deleted copy.
+        guard intact() else { throw GamePackValidationError.unreadableManifest("The active pack copy changed while acquiring its lease.") }
         return version
+    }
+
+    private func readRecord(_ id: String) -> Record? {
+        guard let data = try? Data(contentsOf: record(id)),
+              let saved = try? JSONDecoder().decode(Record.self, from: data), saved.schemaVersion == 1 else { return nil }
+        return saved
+    }
+
+    private func validCopyName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/")
     }
 
     /// The version that was open last, if its copy is still intact.
     func lastActive(id: String) -> Active? {
-        guard let data = try? Data(contentsOf: record(id)),
-              let saved = try? JSONDecoder().decode(Record.self, from: data), saved.schemaVersion == 1 else { return nil }
-        func intact(_ name: String) -> Version? {
-            guard !name.isEmpty, !name.hasPrefix("."), !name.contains("/") else { return nil }
+        // Pin the names before releasing the record transaction; verification
+        // can run outside it, without making another App wait on filesystem I/O.
+        guard let pinned = try? withRecordLock(id, exclusive: false, {
+            () -> (Record, VersionLease, VersionLease?)? in
+            guard let saved = readRecord(id), validCopyName(saved.version),
+                  let lease = try? versionLease(id, saved.version, blocking: true) else { return nil }
+            let previous = saved.previous.flatMap { name in
+                validCopyName(name) ? try? versionLease(id, name, blocking: true) : nil
+            }
+            return (saved, lease, previous)
+        }) else { return nil }
+        let (saved, lease, previousLease) = pinned
+        func intact(_ name: String, _ lease: VersionLease) -> Version? {
             let directory = copy(id, name)
             guard let current = try? candidate(at: directory, item: saved.item), current.manifest.id == id else { return nil }
-            let version = Version(manifest: current.manifest, fingerprint: current.fingerprint, item: saved.item, directory: directory)
+            let version = Version(manifest: current.manifest, fingerprint: current.fingerprint, item: saved.item,
+                                  directory: directory, lease: lease)
             return version.name == name ? version : nil
         }
-        return intact(saved.version).map { Active(version: $0, onTrial: saved.onTrial, previous: saved.previous.flatMap(intact)) }
+        let previous = saved.previous.flatMap { name in previousLease.flatMap { intact(name, $0) } }
+        return intact(saved.version, lease).map { Active(record: saved, version: $0, onTrial: saved.onTrial, previous: previous) }
+    }
+
+    /// A trial can lose its active copy during a previous App run. Recover its
+    /// already recorded rollback instead of sacrificing a verified predecessor
+    /// or leaving the otherwise usable pack unmountable.
+    func recoverLastActive(id: String) -> Active? {
+        if let current = lastActive(id: id) { return current }
+        return try? withRecordLock(id, exclusive: true) { () -> Active? in
+            guard let saved = readRecord(id), saved.onTrial, let name = saved.previous,
+                  validCopyName(saved.version), validCopyName(name),
+                  let broken = try? versionLease(id, saved.version, exclusive: true),
+                  try withExtendedLifetime(broken, { try copyIsInvalid(id, saved.version, item: saved.item) }),
+                  let lease = try? versionLease(id, name),
+                  let candidate = try? candidate(at: copy(id, name), item: saved.item), candidate.manifest.id == id else {
+                return nil
+            }
+            let previous = Version(manifest: candidate.manifest, fingerprint: candidate.fingerprint, item: saved.item,
+                                   directory: copy(id, name), lease: lease)
+            guard previous.name == name else { return nil }
+            let restored = Record(version: name, item: saved.item, onTrial: false, previous: nil, generation: UUID())
+            try publish(restored, id: id)
+            return Active(record: restored, version: previous, onTrial: false, previous: nil)
+        }
     }
 
     func lastActiveIDs() -> [String] {
@@ -238,14 +377,67 @@ package struct TrainerPackStore: Sendable {
         }.sorted()
     }
 
-    func recordActive(_ version: Version) throws { try write(version, onTrial: false) }
+    @discardableResult
+    func recordActive(_ version: Version, replacing expected: Record? = nil) throws -> Record {
+        try write(version, onTrial: false, replacing: expected)
+    }
 
-    func recordTrial(_ version: Version, previous: Version?) throws { try write(version, onTrial: true, previous: previous) }
+    @discardableResult
+    func recordTrial(_ version: Version, previous: Version?, replacing expected: Record? = nil) throws -> Record {
+        try write(version, onTrial: true, previous: previous, replacing: expected)
+    }
 
-    private func write(_ version: Version, onTrial: Bool, previous: Version? = nil) throws {
-        guard !hasNewerRecord(version.manifest.id) else { throw NewerRecord() }
-        try JSONEncoder().encode(Record(version: version.name, item: version.item, onTrial: onTrial, previous: previous?.name))
-            .write(to: record(version.manifest.id), options: .atomic)
+    private func publish(_ next: Record, id: String) throws {
+        try JSONEncoder().encode(next).write(to: record(id), options: .atomic)
+    }
+
+    private func write(_ version: Version, onTrial: Bool, previous: Version? = nil, replacing expected: Record?) throws -> Record {
+        let id = version.manifest.id
+        let next = Record(version: version.name, item: version.item, onTrial: onTrial, previous: previous?.name, generation: UUID())
+        return try withRecordLock(id, exclusive: true) {
+            guard !hasNewerRecord(id) else { throw NewerRecord() }
+            let saved = readRecord(id)
+            if let saved, saved.sameState(as: next) { return saved } // another App already recorded this outcome
+            if let expected {
+                guard saved == expected else { throw Replaced() }
+            } else if let saved, saved != version.repairedRecord {
+                // A cold-start repair may replace a genuinely broken,
+                // unleased record, not a valid or merely inaccessible one.
+                guard validCopyName(saved.version),
+                      let old = try? versionLease(id, saved.version, exclusive: true),
+                      try withExtendedLifetime(old, { try copyIsInvalid(id, saved.version, item: saved.item) }) else {
+                    throw Replaced()
+                }
+                if let previous = saved.previous, previous != version.name {
+                    guard validCopyName(previous),
+                          let rollback = try? versionLease(id, previous, exclusive: true),
+                          try withExtendedLifetime(rollback, { try copyIsInvalid(id, previous, item: saved.item) }) else {
+                        throw Replaced()
+                    }
+                }
+            }
+            try publish(next, id: id)
+            return next
+        }
+    }
+
+    /// Called only under the record lock and an exclusive copy lease.
+    private func copyIsInvalid(_ id: String, _ name: String, item: String) throws -> Bool {
+        let source = copy(id, name)
+        guard let directory = try look(at: source), directory.kind == FileAttributeType.typeDirectory.rawValue,
+              let manifest = try look(at: source.appendingPathComponent(GamePackManifest.fileName)),
+              manifest.kind == FileAttributeType.typeRegular.rawValue else { return true }
+        do {
+            let current = try candidate(at: source, item: item)
+            return current.manifest.id != id || current.manifest.packVersion + "-" + current.fingerprint != name
+        } catch let failure as GamePackValidationError {
+            switch failure {
+            case .invalidField, .malformedJSON, .invalidCommands, .symlinkRejected,
+                 .missingFile, .unexpectedFile, .fileSizeMismatch, .fileHashMismatch:
+                return true
+            default: throw failure
+            }
+        }
     }
 
     private func hasNewerRecord(_ id: String) -> Bool {
@@ -254,16 +446,50 @@ package struct TrainerPackStore: Sendable {
         return format.schemaVersion > 1
     }
 
-    /// Remove Core's copies of a game, except the one that is still needed. A
-    /// newer App's record and every copy it may name stay in any case.
-    func discardCopies(id: String, keeping kept: Version? = nil) {
-        guard !hasNewerRecord(id) else { return }
-        let parent = active.appendingPathComponent(id, isDirectory: true)
-        guard let kept else { try? files.removeItem(at: parent); return }
-        for name in (try? files.contentsOfDirectory(atPath: parent.path)) ?? []
-        where name != kept.name && name != record(id).lastPathComponent {
-            try? files.removeItem(at: parent.appendingPathComponent(name))
+    /// Remove only copies no open context, rollback or current disk record needs.
+    /// An explicit removal names the record the caller actually removed.
+    func discardCopies(id: String, keeping kept: Version? = nil, removing expected: Record? = nil) {
+        _ = try? withRecordLock(id, exclusive: true) {
+            guard !hasNewerRecord(id) else { return }
+            let parent = active.appendingPathComponent(id, isDirectory: true)
+            guard let names = try? files.contentsOfDirectory(atPath: parent.path) else { return }
+            let saved = readRecord(id)
+            var protected = Set([saved?.version, saved?.previous].compactMap { $0 })
+            var removalLeases: [String: VersionLease] = [:]
+            if kept == nil, let saved, saved == expected {
+                // Do not delete the only durable record for a version another
+                // App (or its rollback trial) still owns.
+                for name in protected where validCopyName(name) {
+                    removalLeases[name] = try? versionLease(id, name, exclusive: true)
+                }
+                if removalLeases.count == protected.count {
+                    try files.removeItem(at: record(id))
+                    protected.removeAll()
+                }
+            }
+            for name in names where name != record(id).lastPathComponent {
+                let version = name.hasPrefix(".staging-") ? String(name.dropFirst(".staging-".count)) : name
+                guard version != kept?.name, !protected.contains(version),
+                      let lease = removalLeases[version] ?? (try? versionLease(id, version, exclusive: true)) else { continue }
+                _ = withExtendedLifetime(lease) { try? files.removeItem(at: parent.appendingPathComponent(name)) }
+            }
+            // Never recursively remove a game directory: another App may
+            // already be staging a new version.
+            if kept == nil { _ = rmdir(parent.path) }
         }
+    }
+
+    private func withRecordLock<T>(_ id: String, exclusive: Bool, _ body: () throws -> T) throws -> T {
+        let lease = try versionLease(id, "record", exclusive: exclusive, blocking: true)
+        return try withExtendedLifetime(lease, body)
+    }
+
+    private func versionLease(_ id: String, _ version: String, exclusive: Bool = false, blocking: Bool = false) throws -> VersionLease {
+        // GC never removes the lockfile or its parent. Recreating its inode
+        // would let a new App bypass a still-held shared lease.
+        let url = active.appendingPathComponent(".leases", isDirectory: true)
+            .appendingPathComponent(id, isDirectory: true).appendingPathComponent(version + ".lock")
+        return try VersionLease(url, exclusive: exclusive, blocking: blocking)
     }
 
     private func copy(_ id: String, _ name: String) -> URL {

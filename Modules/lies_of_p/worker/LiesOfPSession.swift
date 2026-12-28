@@ -469,7 +469,7 @@ protocol LiesOfPTransporting: AnyObject {
     func launch() throws
     func prepare(restore: Bool) throws -> LiesOfPObservation
     func connect(until: ContinuousClock.Instant) throws -> LiesOfPObservation
-    func apply(_ settings: LiesOfPSettings, requestID: String) throws -> LiesOfPObservation
+    func apply(_ settings: LiesOfPSettings, requestID: String, preserveSpeed: Bool) throws -> LiesOfPObservation
     func setWeightPenalty(_ enabled: Bool, binding: String, requestID: String) throws -> LiesOfPObservation
     func disableAll(requestID: String) throws -> LiesOfPObservation
     func queryHumanity(binding: String, requestID: String) throws -> LiesOfPObservation
