@@ -2,46 +2,10 @@ import Foundation
 #if canImport(Darwin)
 import Darwin
 import MachO
-import MachO.dyld.utils
 #endif
 
 #if canImport(Darwin)
-/// A verification belongs to one regular file at one canonical pathname.
-/// Nanosecond change time catches writes even when modification time is
-/// deliberately restored; generation/birth time also distinguish inode reuse.
-/// Capture through the descriptor whose UUID is checked, not a prior path read.
-struct LiesOfPExecutableIdentity: Equatable {
-    let url: URL
-    private let stamp: [String]
-
-    private init?(url: URL, info: stat) {
-        guard info.st_mode & S_IFMT == S_IFREG, info.st_size > 0 else { return nil }
-        self.url = url
-        stamp = [String(info.st_dev), String(info.st_ino), String(info.st_gen), String(info.st_size),
-                 String(info.st_mode), String(info.st_birthtimespec.tv_sec), String(info.st_birthtimespec.tv_nsec),
-                 String(info.st_ctimespec.tv_sec), String(info.st_ctimespec.tv_nsec),
-                 String(info.st_mtimespec.tv_sec), String(info.st_mtimespec.tv_nsec)]
-    }
-
-    static func canonical(_ executable: URL) -> URL {
-        executable.resolvingSymlinksInPath().standardizedFileURL
-    }
-
-    static func capture(_ fd: Int32, at url: URL) -> Self? {
-        var info = stat()
-        guard fstat(fd, &info) == 0 else { return nil }
-        return Self(url: url, info: info)
-    }
-
-    /// The filename still names the exact unchanged descriptor identity.
-    /// Do not let a replacement inode (even with identical size and mtime),
-    /// a symlink retarget, or a concurrent write inherit old verification.
-    func isCurrent(at executable: URL) -> Bool {
-        guard Self.canonical(executable) == url else { return false }
-        var info = stat()
-        return lstat(url.path, &info) == 0 && Self(url: url, info: info) == self
-    }
-}
+typealias LiesOfPExecutableIdentity = ExecutableUUIDProof
 
 /// Compatibility follows the Direct modules' executable UUID contract.
 /// Signing or other authorized local modifications need not preserve the
@@ -64,49 +28,14 @@ final class LiesOfPExecutableVerifier {
     init(uuid: UUID) { self.uuid = uuid }
 
     func verify(_ executable: URL) throws -> Verification {
-        var success = false
-        defer { if !success { accepted = nil } }
-        let url = LiesOfPExecutableIdentity.canonical(executable)
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { throw Self.incompatible }
-        defer { Darwin.close(fd) }
-        guard let before = LiesOfPExecutableIdentity.capture(fd, at: url),
-              before.isCurrent(at: executable) else { throw Self.incompatible }
-        let hit = accepted == before
-        if !hit {
-            guard Self.arm64UUID(fd) == uuid else { throw Self.incompatible }
+        guard let proof = ExecutableUUIDProof.read(executable, cpu: CPU_TYPE_ARM64, reusing: accepted),
+              proof.uuid == uuid else {
+            accepted = nil
+            throw Self.incompatible
         }
-        guard LiesOfPExecutableIdentity.capture(fd, at: url) == before,
-              before.isCurrent(at: executable) else { throw Self.incompatible }
-        accepted = before
-        success = true
-        return Verification(identity: before, cacheHit: hit)
-    }
-
-    private static func arm64UUID(_ fd: Int32) -> UUID? {
-        var id: UUID?
-        let result = macho_for_each_slice_in_fd(fd) { header, _, size, stop in
-            var cursor = MemoryLayout<mach_header_64>.size
-            guard size >= cursor, header.pointee.magic == MH_MAGIC_64,
-                  header.pointee.cputype == CPU_TYPE_ARM64 else { return }
-            stop.pointee = true
-            guard header.pointee.filetype == MH_EXECUTE else { return }
-            let end = cursor + Int(header.pointee.sizeofcmds)
-            guard end <= size else { return }
-            let bytes = UnsafeRawPointer(header)
-            for _ in 0..<header.pointee.ncmds {
-                guard cursor + MemoryLayout<load_command>.size <= end else { return }
-                let command = bytes.loadUnaligned(fromByteOffset: cursor, as: load_command.self)
-                let length = Int(command.cmdsize)
-                guard length >= MemoryLayout<load_command>.size, cursor + length <= end else { return }
-                if command.cmd == LC_UUID, length == MemoryLayout<uuid_command>.size {
-                    id = UUID(uuid: bytes.loadUnaligned(fromByteOffset: cursor, as: uuid_command.self).uuid)
-                    return
-                }
-                cursor += length
-            }
-        }
-        return result == 0 ? id : nil
+        let hit = proof == accepted
+        accepted = proof
+        return Verification(identity: proof, cacheHit: hit)
     }
 }
 #endif

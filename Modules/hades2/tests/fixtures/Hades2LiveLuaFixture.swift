@@ -268,6 +268,10 @@ private final class LiveLuaSource: Hades2ConnectingSource {
         try resourceRecovery.recordUnknown(receipt)
     }
 
+    func acknowledgeUnconfirmed(_ release: () throws -> Void) throws {
+        try resourceRecovery.acknowledge(nil, release: release)
+    }
+
     func acknowledge(_ receipt: [String: Any]?) throws {
         guard pendingAck else { return }
         pendingAck = false

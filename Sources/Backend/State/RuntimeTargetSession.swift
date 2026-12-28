@@ -15,7 +15,7 @@ final class RuntimeTargetSession<Settings, Observation> {
     private(set) var pending = false
     private(set) var observed: Observation?
     private var verifiedReady = false
-    private var inFlight: RecoveryRequest?
+    private var inFlight: UUID?
     private var revision = UUID()
 
     // Admission reads the last verified observation without re-reading the journal.
@@ -81,19 +81,68 @@ final class RuntimeTargetSession<Settings, Observation> {
     /// worker exit. Only an authoritative result can complete this request.
     func begin(_ owner: Binding, method: String, requestID: String? = nil,
                receiptKey: OwnedMailboxReceiptKey? = nil) throws -> RecoveryRequest {
+        try requireAdmission(owner)
+        let request = try journal.begin(owner.lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
+        inFlight = request.dispatchID
+        return request
+    }
+
+    private func requireAdmission(_ owner: Binding) throws {
         guard binding == owner else { throw RecoveryFailure.lifetime }
         guard ready else {
             try journal.requireClear(owner.lifetime)
             throw RecoveryFailure.lifetime
         }
-        let request = try journal.begin(owner.lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
-        inFlight = request
-        return request
+    }
+
+    func beginOnline(_ owner: Binding, method: String, requestID: String? = nil,
+                     receiptKey: OwnedMailboxReceiptKey? = nil) throws -> OnlineMailboxTransaction {
+        try requireAdmission(owner)
+        let transaction = try journal.beginOnline(owner.lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
+        inFlight = transaction.dispatchID
+        return transaction
+    }
+
+    /// A delayed response cannot release the journal/ticket of another bound session.
+    private func requireOnline(_ transaction: OnlineMailboxTransaction, for owner: Binding) throws {
+        guard binding == owner, inFlight == transaction.dispatchID else { throw RecoveryFailure.lifetime }
+    }
+
+    func withdrawOnline(_ transaction: OnlineMailboxTransaction, for owner: Binding) throws {
+        try requireOnline(transaction, for: owner)
+        try transaction.withdrawNotStarted()
+        inFlight = nil
+    }
+
+    enum OnlineReceipt {
+        case confirmed([String: Any]), unconfirmed([String: Any]?)
+    }
+
+    /// The adapter proves the business result and supplies the original ticket's
+    /// release; only this session can retire its own in-flight generation.
+    func settleOnline(_ transaction: OnlineMailboxTransaction, for owner: Binding,
+                      receipt: OnlineReceipt, acknowledge: () throws -> Void) throws {
+        try requireOnline(transaction, for: owner)
+        func release() throws { try requireOnline(transaction, for: owner); try acknowledge() }
+        switch receipt {
+        case .confirmed(let proof):
+            try transaction.recordConfirmation(proof)
+            try transaction.acknowledgeConfirmed(release)
+            try requireOnline(transaction, for: owner)
+            try transaction.retireConfirmedAfterAck()
+        case .unconfirmed(let evidence):
+            try transaction.recordUnconfirmed(evidence)
+            try transaction.acknowledgeUnconfirmed(release)
+            try requireOnline(transaction, for: owner)
+            verifiedReady = false
+            observed = nil
+        }
+        inFlight = nil
     }
 
     func complete(_ request: RecoveryRequest, for owner: Binding,
                   outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil) throws {
-        guard binding == owner, inFlight?.dispatchID == request.dispatchID,
+        guard binding == owner, inFlight == request.dispatchID,
               try journal.finish(request, outcome: outcome, receipt: receipt) else { throw RecoveryFailure.lifetime }
         inFlight = nil
         if outcome == .unconfirmed { verifiedReady = false; observed = nil }
@@ -104,12 +153,20 @@ final class RuntimeTargetSession<Settings, Observation> {
     func restoreIfReady(
         _ owner: Binding, method: String, apply: (Settings, RecoveryRequest) throws -> Void
     ) throws {
+        try restoreIfReady(owner) { settings in
+            let request = try begin(owner, method: method)
+            try apply(settings, request)
+            try complete(request, for: owner)
+        }
+    }
+
+    /// Keep a newly staged configuration pending when it changes during restoration.
+    func restoreIfReady(_ owner: Binding, apply: (Settings) throws -> Void) throws {
         guard binding == owner else { throw RecoveryFailure.lifetime }
         guard ready, pending else { return }
-        let request = try begin(owner, method: method)
         let applying = revision
-        try apply(desired, request)
-        try complete(request, for: owner)
+        try apply(desired)
+        guard binding == owner else { throw RecoveryFailure.lifetime }
         if revision == applying { pending = false }
     }
 }
@@ -219,12 +276,12 @@ extension RuntimeTargetSession {
         // confirmed actions while recording this independent dispatch.
         if journal.codec.exclusive { try journal.requireClear(owner.lifetime) }
         let pending = try journal.begin(owner.lifetime, method: method, allowConfirmed: allowConfirmed)
-        inFlight = pending
+        inFlight = pending.dispatchID
         guard isCurrent() else {
             // The binding may have changed during this last preflight. Nothing
             // was sent: withdraw only our reservation, never the new binding's.
             try journal.finish(pending)
-            if inFlight?.dispatchID == pending.dispatchID {
+            if inFlight == pending.dispatchID {
                 verifiedReady = false
                 inFlight = nil
             }
@@ -235,12 +292,12 @@ extension RuntimeTargetSession {
         let reply: [String: Any]
         do { reply = try dispatch(request) }
         catch let failure as MailboxBootstrapPipes.NotSent where failure.id == request.id {
-            guard binding == owner, inFlight?.dispatchID == pending.dispatchID else { return .unknown }
+            guard binding == owner, inFlight == pending.dispatchID else { return .unknown }
             verifiedReady = false
             try complete(pending, for: owner)
             return .notSent
         } catch { return .unknown }
-        guard isCurrent(), inFlight?.dispatchID == pending.dispatchID else { return .unknown }
+        guard isCurrent(), inFlight == pending.dispatchID else { return .unknown }
         let result = request.classify(reply, refusals: definiteRefusals)
         guard result != .unknown else { return .unknown }
         // An observation made during the exchange cannot authorize a new slot.

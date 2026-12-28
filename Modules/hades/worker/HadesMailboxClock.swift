@@ -161,8 +161,8 @@ final class HadesMailboxClock {
     }
 
     private func perform(_ operation: Operation, method: String, value: Float = 1) throws -> Double {
-        let pending: RecoveryRequest
-        do { pending = try journal.begin(lifetime, method: method) }
+        let pending: OnlineMailboxTransaction
+        do { pending = try journal.beginOnline(lifetime, method: method, permitsTicketlessReply: true) }
         catch { throw HadesColdConnect.refusal(error, by: journal, for: lifetime) }
         let payload = operation == .set ? withUnsafeBytes(of: value) { Data($0) } : Data()
         func send() throws -> (MailboxReply, MailboxTicket?) {
@@ -186,39 +186,56 @@ final class HadesMailboxClock {
             let failure = Self.transportFailure(error)
             switch failure.code {
             case "not_connected", "incompatible", "runtime_not_ready", "invalid_value":
-                try finish(pending)
+                try settle { try pending.withdrawNotStarted() }
                 if case MailboxFailure.rejected(let code, _) = error, code == MGT_RDV_UNAUTHORIZED,
                    method == "disconnect", !changed { throw error }
             case "debugger_protocol" where operation == .current,
                  "time_warp_verify_failed" where operation == .current:
                 // A definite read refusal proves no speed. Only retire this
                 // exact reservation; a replaced journal must remain blocked.
-                try finish(pending)
+                try settle { try pending.withdrawNotStarted() }
             default: box.poison()
             }
             throw failure
         }
+        func requireOwner() throws {
+            guard endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
+        }
+        try settle { try requireOwner() }
+        var receipt: [String: Any] = ["method": method, "gameSpeed": reply.number, "connected": true]
         if let ticket {
-            let receipt: [String: Any] = ["method": method, "ackId": "native-speed-\(reply.value)",
-                                         "ackSequence": reply.value, "connected": true]
-            try finish(pending, confirming: receipt)
-            do { try box.acknowledge(ticket) }
+            receipt["ackId"] = "native-speed-\(reply.value)"
+            receipt["ackSequence"] = reply.value
+            try settle { try pending.recordConfirmation(receipt) }
+            do {
+                try pending.acknowledgeConfirmed {
+                    try requireOwner()
+                    try box.acknowledge(ticket)
+                }
+            }
             catch {
                 throw WorkerFailure("restart_required", "hades.error.commandResultConnectionLost",
                                     diagnostic: String(describing: error))
             }
+            try settle {
+                try requireOwner()
+                try pending.retireConfirmedAfterAck()
+            }
+        } else {
+            // A classified synchronous reset returns a finite native value,
+            // not a retained ticket. Do not invent an ownership token or ACK.
+            try settle {
+                try pending.recordConfirmation(receipt)
+                try requireOwner()
+                try pending.retireConfirmedWithoutTicket()
+            }
         }
-        try finish(pending)
         if operation != .current { changed = reply.number != 1 }
         return HadesPreferences.speedCoefficient(reply.number)
     }
 
-    private func finish(_ request: RecoveryRequest, confirming receipt: [String: Any]? = nil) throws {
-        do {
-            guard try journal.finish(request, outcome: receipt == nil ? nil : .confirmed, receipt: receipt) else {
-                throw RecoveryFailure.lifetime
-            }
-        } catch {
+    private func settle(_ action: () throws -> Void) throws {
+        do { try action() } catch {
             box.poison()
             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: String(describing: error))
         }

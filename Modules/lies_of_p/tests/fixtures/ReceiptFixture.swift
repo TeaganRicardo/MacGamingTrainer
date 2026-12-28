@@ -14,12 +14,14 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         }
     }
 
-    private func expect(_ code: String, earlier: Bool? = nil, completed: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
+    private func expect(_ code: String, earlier: Bool? = nil, completed: Bool? = nil,
+                        unknown: Bool? = nil, line: Int = #line, _ body: () throws -> Void) throws {
         do {
             try body()
         } catch let failure as WorkerFailure {
             try require(failure.code == code && (earlier == nil || failure.earlierAction == earlier) &&
-                        (completed == nil || failure.completedUnconfirmed == completed), line: line)
+                        (completed == nil || failure.completedUnconfirmed == completed) &&
+                        (unknown == nil || failure.outcomeUnknown == unknown), line: line)
             return
         }
         try require(false, line: line)
@@ -358,6 +360,18 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(saved?.requests.first?.requestID == (apply ? "options-both" : "write-1"))
             try require(saved?.requests.first?.method == (apply ? "apply" : "ergo"))
         }
+        if mode == "confirmed-same-lifetime" {
+            let before = try Data(contentsOf: journal.path)
+            try expect("restart_required", earlier: false, completed: false, unknown: false) {
+                do { try journal.prepare(owner) }
+                catch let failure as RecoveryFailure {
+                    throw LiesOfPTransport.recoveryFailure(failure, journal: journal, owner: owner)
+                }
+            }
+            try require(try journal.read()?.requests.first?.outcome == .confirmed &&
+                        journal.unresolvedRequestID(for: owner) == nil && Data(contentsOf: journal.path) == before)
+            return WorkerReply(["denied": true]).wireResponse
+        }
         if mode == "completed-same-lifetime" {
             let before = try Data(contentsOf: journal.path)
             let rows = try journal.unconfirmed(in: owner)
@@ -403,9 +417,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             game: UUID(uuidString: "11223344-5566-7788-99AA-BBCCDDEEFF01")!,
             helperFile: URL(fileURLWithPath: params["helper"] as! String), cpu: CPU_TYPE_ARM64,
             isCurrent: current)
-        let lifecycle = LiesOfPLifecycle()
-        let listener = lifecycle.listener(for: pid)
-        let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: listener)
+        let lifecycle = WorkerMailboxLifecycle()
+        let (mailbox, listener) = try lifecycle.installLiesOfPLease(for: pid, current: endpoint.isCurrent) { listener in
+            (try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: listener), listener)
+        }
         let channel = LiesOfPReceiptChannel(lifetime: owner, mailbox: mailbox, journal: journal,
                                            version: "fixture", lifecycle: lifecycle)
         defer { try? channel.close() }
@@ -420,17 +435,54 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try require(waiting?.awaitingObservation == true && waiting?.binding == nil)
         }
         let first = try read()
+        if mode == "confirmed-ack-failure" {
+            // The real peer has evaluated and returned the requested value.
+            // Fail the actual CommandMailbox ACK only once the durable
+            // confirmation is visible at the final owner check.
+            var injected = false
+            try expect("restart_required", earlier: false, completed: false, unknown: false) {
+                _ = try channel.exchange(.ergo, value: 101, binding: "17", requestID: "write-1", current: {
+                    if !injected, try journal.read()?.requests.first?.outcome == .confirmed {
+                        injected = true
+                        mailbox.poison()
+                    }
+                    return current()
+                })
+            }
+            let saved = try journal.read()!
+            let row = saved.requests.first!
+            try require(injected && saved.lifetime.same(owner) && saved.requests.count == 1 &&
+                        row.requestID == "write-1" && row.method == "ergo" && row.outcome == .confirmed &&
+                        BackendFiles.integer(row.receipt?["ackSequence"]) == 2 && row.receipt?["binding"] as? String == "17")
+            let before = try Data(contentsOf: journal.path)
+            try require(!channel.isUsable && (try channel.passive(for: owner, current: current)) == nil)
+            try expect("restart_required", earlier: false, completed: false, unknown: false) { _ = try read() }
+            try expect("restart_required", earlier: false, completed: false, unknown: false) {
+                _ = try channel.exchange(.ergo, value: 102, binding: "17", requestID: "not-replayed", current: current)
+            }
+            try require(try journal.unresolvedRequestID(for: owner) == nil && Data(contentsOf: journal.path) == before)
+            return WorkerReply(["confirmed": true]).wireResponse
+        }
         if mode == "lifecycle-inflight" {
             // The native command has a definitive receipt; deliver a newer
             // lifecycle event between native execution and its final owner
             // check/ACK. No arbitrary delay is needed to order the race.
-            var ownerChecks = 0
+            var ownerChecks = 0, provedBeforeACK = false
             let receipt = try channel.exchange(.ergo, value: 100, binding: "17", requestID: "write-1", current: {
                 ownerChecks += 1
                 if ownerChecks == 2 { listener(3) }
+                // Admission is first, business proof is second, and the
+                // current-owner guard inside the physical ACK is third.
+                if ownerChecks == 3 {
+                    let row = try journal.read()?.requests.first
+                    try require(row?.outcome == .confirmed && row?.requestID == "write-1" &&
+                                row?.receipt?["binding"] as? String == "17" &&
+                                (row?.receipt?["ackSequence"] as? Int ?? 0) > 0)
+                    provedBeforeACK = true
+                }
                 return current()
             })
-            try require(receipt.ergo == 100 && receipt.binding == "17" && receipt.retiredByLifecycle)
+            try require(provedBeforeACK && receipt.ergo == 100 && receipt.binding == "17" && receipt.retiredByLifecycle)
             let projected = receipt.currentProjection
             try require(projected.awaitingObservation && projected.binding == nil && projected.ergo == nil)
             try require(try channel.passive(for: owner, current: current)?.awaitingObservation == true && clear())
@@ -446,7 +498,7 @@ final class SelectedWorkerAdapter: WorkerAdapter {
             try expect("runtime_not_ready") {
                 _ = try channel.exchange(.ergo, value: 100, binding: "17", requestID: "old-scene", current: current)
             }
-            let replacement = lifecycle.listener(for: pid)
+            let replacement = lifecycle.installLiesOfPLease(for: pid, current: endpoint.isCurrent) { $0 }
             _ = try read()
             listener(3) // retired socket cannot invalidate the replacement
             try require(try channel.passive(for: owner, current: current)?.binding == "17")

@@ -14,8 +14,8 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     private let helper: URL
     private let appID: String
     private let journal: RuntimeRecoveryJournal
-    private let lifecycle = DeadCellsMailboxLifecycle()
-    private var metricAuthority = MetricPreEntryAuthority<DeadCellsMailboxLifecycle.Lease, Int32>()
+    private let lifecycle = WorkerMailboxLifecycle()
+    private var metricAuthority = MetricPreEntryAuthority<WorkerMailboxLifecycle.Lease, Int32>()
     // Only a previously verified stopped installation can extend its provisional
     // grant across the first discovery, before the native lease is installed.
     private var pendingInstallation: URL?
@@ -285,8 +285,8 @@ final class DeadCellsLiveSession {
     private let endpoint: MailboxEndpoint
     private let journal: RuntimeRecoveryJournal
     private let session: Session
-    private let lifecycle: DeadCellsMailboxLifecycle
-    private var lifecycleLease: DeadCellsMailboxLifecycle.Lease?
+    private let lifecycle: WorkerMailboxLifecycle
+    private var lifecycleLease: WorkerMailboxLifecycle.Lease?
     private let handoff: Handoff
     private var lease: CommandMailbox?
     /// The game answered the first connection with a definite refusal.
@@ -294,10 +294,10 @@ final class DeadCellsLiveSession {
 
     var isCurrent: Bool { endpoint.isCurrent() }
     var usable: Bool { lease != nil && lease?.tainted == false && session.binding != nil }
-    var metricLease: DeadCellsMailboxLifecycle.Lease? { usable && isCurrent ? lifecycleLease : nil }
+    var metricLease: WorkerMailboxLifecycle.Lease? { usable && isCurrent ? lifecycleLease : nil }
 
     init(_ target: BackendTarget, game: UUID, helper: URL, journal: RuntimeRecoveryJournal,
-         lifecycle: DeadCellsMailboxLifecycle,
+         lifecycle: WorkerMailboxLifecycle,
          handoff: @escaping Handoff) throws {
         guard FileManager.default.fileExists(atPath: helper.path) else {
             throw WorkerFailure("incompatible", "deadcells.live.unsupportedBuild",
@@ -448,15 +448,11 @@ final class DeadCellsLiveSession {
             guard peer.ready else { throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun") }
             guard valid(owner, deadline), lease == nil else { throw MailboxFailure.notSent(ETIMEDOUT) }
             let lifecycle = self.lifecycle
-            let token = lifecycle.beginLease(pid: owner.lifetime.pid, current: endpoint.isCurrent)
-            lifecycleLease = token
-            do {
+            lifecycleLease = try lifecycle.installLease(pid: owner.lifetime.pid, current: endpoint.isCurrent) { token in
                 lease = try CommandMailbox(endpoint, onWakeEvent: { code in
-                    if code == 2 { lifecycle.runtimeReady(from: token) }
+                    if code == 2 { lifecycle.receive(.runtimeReady, from: token) }
                 })
-            } catch {
-                retireLifecycleLease()
-                throw error
+                return token
             }
             if let lease, lease.receiptPending {
                 // A lost producer's completed slot may become retained only
@@ -494,26 +490,23 @@ final class DeadCellsLiveSession {
         let nextKey = lease.nextReceiptKey
         let receiptKey = OwnedMailboxReceiptKey(nextKey, requestID: recoverableID,
                                                 lifetime: owner.lifetime, proofContext: recoveryContext)
-        let pending: RecoveryRequest?
+        let transaction: OnlineMailboxTransaction?
         if mutating {
-            if let requestID, try journal.unconfirmed(in: owner.lifetime).contains(where: {
-                $0.requestID?.utf8.elementsEqual(requestID.utf8) == true
-            }) {
-                throw Self.earlierUnknown.aboutEarlierAction(requestID: requestID).asCompletedUnconfirmed
+            if let earlier = try journal.earlierUnconfirmedRequestID(requestID, for: owner.lifetime) {
+                throw Self.earlierUnknown.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
             }
-            pending = try recovering(owner.lifetime) {
-                try journal.begin(owner.lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
+            transaction = try recovering(owner.lifetime) {
+                try journal.beginOnline(owner.lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
             }
-        } else { pending = nil }
+        } else { transaction = nil }
         func retireObservation() throws {
             if let previous = session.observed {
                 try session.observe(previous, for: owner, verifiedReady: false)
             }
         }
         func withdraw(_ error: Error) -> Error {
-            guard let pending else { return error }
-            if (try? journal.finish(pending)) == true { return error }
-            return unknown("Cannot withdraw the \(method) record")
+            do { try transaction?.withdrawNotStarted(); return error }
+            catch { return unknown("Cannot withdraw the \(method) record") }
         }
         func retireReadTransport() -> WorkerFailure {
             // A lost read did not mutate gameplay. If its same native
@@ -526,12 +519,11 @@ final class DeadCellsLiveSession {
             throw retireReadTransport()
         }
         func completedUnconfirmed(_ ticket: MailboxTicket, _ detail: String) throws -> Never {
-            if let pending {
-                var evidence: [String: Any] = ["method": method, "affectsPreferences": affectsPreferences]
-                evidence["ackSequence"] = nextKey.sequence
-                guard (try? journal.finish(pending, outcome: .unconfirmed, receipt: evidence)) == true else {
-                    throw unknown("Cannot record the \(method) completion")
-                }
+            if let transaction {
+                let evidence: [String: Any] = ["method": method, "affectsPreferences": affectsPreferences,
+                                               "ackSequence": nextKey.sequence]
+                do { try transaction.recordUnconfirmed(evidence) }
+                catch { throw unknown("Cannot record the \(method) completion") }
             }
             // Exact transport completion is independent of semantic success.
             // Keep the effect unresolved, but do not strand an otherwise
@@ -540,8 +532,11 @@ final class DeadCellsLiveSession {
                 ? WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown",
                                 diagnostic: detail).asCompletedUnconfirmed
                 : Self.observationUnavailable
-            do { try lease.acknowledge(ticket) }
-            catch {
+            do {
+                if let transaction {
+                    try transaction.acknowledgeUnconfirmed { try lease.acknowledge(ticket) }
+                } else { try lease.acknowledge(ticket) }
+            } catch {
                 // Completion is preserved in the journal, but ACK failed:
                 // native transport is no longer safe. Do not mark the
                 // route reusable just because its business result ended.
@@ -612,19 +607,23 @@ final class DeadCellsLiveSession {
         case .refused(let failure):
             refusal = (failure, false)
         }
-        if let pending {
+        if let transaction {
             let confirmation: [String: Any] = ["method": method, "ackSequence": reply.sequence, "runId": Int(receipt.runID)]
-            guard (try? journal.finish(pending, outcome: .confirmed, receipt: confirmation)) == true else {
-                throw unknown("Cannot record the \(method) receipt")
+            do { try transaction.recordConfirmation(confirmation) }
+            catch { throw unknown("Cannot record the \(method) receipt") }
+        }
+        do {
+            let acknowledge = {
+                guard self.valid(owner, deadline) else { throw Self.disconnected }
+                try lease.acknowledge(reply.ticket)
             }
-        }
-        guard valid(owner, deadline) else {
+            if let transaction {
+                try transaction.acknowledgeConfirmed(acknowledge)
+                try transaction.retireConfirmedAfterAck()
+            } else { try acknowledge() }
+        } catch {
             throw mutating ? retire(Self.restartRequired) : retireReadTransport()
         }
-        do { try lease.acknowledge(reply.ticket) } catch {
-            throw mutating ? retire(Self.restartRequired) : retireReadTransport()
-        }
-        if let pending, (try? journal.finish(pending)) != true { throw retire(Self.restartRequired) }
         do { try session.observe(receipt, for: owner, verifiedReady: true) }
         catch {
             throw retire(WorkerFailure("recovery_failed", "deadcells.live.ioError", diagnostic: String(describing: error)))

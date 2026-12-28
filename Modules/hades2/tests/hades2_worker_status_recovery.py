@@ -112,24 +112,28 @@ def check_status_recovery(root, run, journal):
 
     # A terminal native ERROR has an explicit ACK ticket, unlike the lost
     # transport above. A later status establishes a new current baseline.
-    _, terminal, replay, fresh, passive = worker(
-        [status, status, dict(status, id="again"), observe],
-        [*start, ["status:1", "terminal-error"], ack, ["status:0", json.dumps(second)], ack, owner])
-    assert terminal == replay
-    assert terminal["error"]["code"] == "outcome_unknown" and terminal["error"]["completedUnconfirmed"]
-    waiting = terminal["state"]
-    assert waiting["connected"] and waiting["status"] == "waiting"
-    assert not waiting["hasCurrentRuntimeObservations"] and waiting["catalogGeneration"] is None
-    assert fresh["ok"] and fresh["result"]["health"] == 44
-    assert passive["ok"] and passive["result"]["status"] == "ready"
-    row, = json.loads(journal.read_bytes())["requests"]
-    assert row["method"] == "status" and row["outcome"] == "unconfirmed"
-    assert row["receipt"]["ackSequence"] > 0
-    before = journal.read_bytes()
-    worker([], start)
-    assert journal.read_bytes() == before
-    worker([], start, identity="birth-B")
-    assert not journal.exists()
+    # The intermediate page ACK transfers bytes; it must not settle the status.
+    first_page = json.dumps(dict(__trainerStatusPage="{", offset=0, totalBytes=9000))
+    for terminal_frames in ([["status:1", "terminal-error"]],
+                            [["status:1", first_page], ack, ["page::1", "terminal-error"]]):
+        _, terminal, replay, fresh, passive = worker(
+            [status, status, dict(status, id="again"), observe],
+            [*start, *terminal_frames, ack, ["status:0", json.dumps(second)], ack, owner])
+        assert terminal == replay
+        assert terminal["error"]["code"] == "outcome_unknown" and terminal["error"]["completedUnconfirmed"]
+        waiting = terminal["state"]
+        assert waiting["connected"] and waiting["status"] == "waiting"
+        assert not waiting["hasCurrentRuntimeObservations"] and waiting["catalogGeneration"] is None
+        assert fresh["ok"] and fresh["result"]["health"] == 44
+        assert passive["ok"] and passive["result"]["status"] == "ready"
+        row, = json.loads(journal.read_bytes())["requests"]
+        assert row["method"] == "status" and row["outcome"] == "unconfirmed"
+        assert row["receipt"]["ackSequence"] > 0
+        before = journal.read_bytes()
+        worker([], start)
+        assert journal.read_bytes() == before
+        worker([], start, identity="birth-B")
+        assert not journal.exists()
 
     # A refusal has no action of its own, even when the preceding snapshot did.
     prior = ["status:0", json.dumps(dict(first, **previous))]

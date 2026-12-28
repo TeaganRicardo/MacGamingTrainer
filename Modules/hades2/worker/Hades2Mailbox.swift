@@ -25,6 +25,7 @@ protocol Hades2ResidentSource: AnyObject {
     func acknowledge(_ receipt: [String: Any]?) throws
     var hasPendingReceipt: Bool { get }
     func recordUnknown(_ receipt: [String: Any]?) throws
+    func acknowledgeUnconfirmed(_ release: () throws -> Void) throws
     func invalidateGeneration()
     func close(allowSpeedReset: Bool) throws
 }
@@ -33,6 +34,7 @@ extension Hades2ResidentSource {
     var supportsTimeWarp: Bool { false }
     var hasPendingReceipt: Bool { false }
     func recordUnknown(_ receipt: [String: Any]?) throws {}
+    func acknowledgeUnconfirmed(_ release: () throws -> Void) throws { try release() }
     func invalidateGeneration() {}
     func currentSpeed() throws -> Double {
         throw WorkerFailure("time_warp_helper_missing", "host.timeWarp.error.helperMissing",
@@ -78,28 +80,45 @@ struct Hades2ResourceChange {
     }
 }
 
-/// One connected writer. Persist uncertainty before dispatch and a verified
-/// receipt before release. A failed ACK must leave the confirmed row in place.
+/// Associates the shared online transaction with the exact resident reply
+/// being decoded. Native receipt proof, failures and the slot's ACK stay here;
+/// journal ownership and phase transitions belong to the shared Backend.
 final class Hades2ResourceRecovery {
     private let journal: RuntimeRecoveryJournal
     private let lifetime: ProcessLifetime
-    private var mutation: RecoveryRequest?
+    private var mutation: OnlineMailboxTransaction?
 
     init(journal: RuntimeRecoveryJournal, lifetime: ProcessLifetime) {
         self.journal = journal
         self.lifetime = lifetime
     }
 
-    /// Match the adapter's durable guard even after a lost reply has
-    /// poisoned the lease. Never probe the resident for an uncertain result.
+    private static func earlierFailure(_ earlier: EarlierMailboxOutcome?) -> WorkerFailure {
+        let failure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
+            .aboutEarlierAction(requestID: earlier?.requestID)
+        return earlier?.completedUnconfirmed == true ? failure.asCompletedUnconfirmed : failure
+    }
+
     func requireUsable(tainted: Bool) throws {
         guard tainted else { return }
-        if let document = try? journal.read(), lifetime.same(document.lifetime),
-           document.requests.contains(where: { $0.outcome == .unknown }) {
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-                .aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
+        if let earlier = journal.earlierMailboxOutcome(for: lifetime) {
+            throw Self.earlierFailure(earlier)
         }
         throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
+    }
+
+    static func begin(_ journal: RuntimeRecoveryJournal, lifetime: ProcessLifetime, method: String,
+                      requestID: String? = nil, receiptKey: OwnedMailboxReceiptKey? = nil,
+                      allowConfirmed: Bool = false, permitsTicketlessReply: Bool = false) throws -> OnlineMailboxTransaction {
+        do {
+            return try journal.beginOnline(lifetime, method: method, requestID: requestID,
+                                           receiptKey: receiptKey, allowConfirmed: allowConfirmed,
+                                           permitsTicketlessReply: permitsTicketlessReply)
+        } catch RecoveryFailure.unknown {
+            throw earlierFailure(journal.earlierMailboxOutcome(for: lifetime, requestID: requestID))
+        } catch RecoveryFailure.confirmed {
+            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
+        }
     }
 
     /// A captured command also records a durable preference after its receipt,
@@ -110,38 +129,23 @@ final class Hades2ResourceRecovery {
         return OwnedMailboxReceiptKey(next, requestID: requestID, lifetime: lifetime)
     }
 
-    /// `receiptKey` names the receipt of the one submission `execute` makes.
+    /// Keep the reservation across transport and the caller's business decoder.
     func send(method: String, requestID: String?, receiptKey: OwnedMailboxReceiptKey? = nil,
               tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
-        let request: RecoveryRequest
-        do {
-            request = try journal.begin(lifetime, method: method, requestID: requestID, receiptKey: receiptKey)
-        } catch RecoveryFailure.unknown {
-            let failure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-            if (try? journal.requireClear(lifetime)) != nil,
-               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
-                throw failure.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
-            }
-            throw failure.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
-        } catch RecoveryFailure.confirmed {
-            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
-        }
+        let transaction = try Self.begin(journal, lifetime: lifetime, method: method,
+                                         requestID: requestID, receiptKey: receiptKey)
         do {
             let data = try execute()
-            mutation = request
+            mutation = transaction
             return data
         } catch let failure as Hades2CompletedFailure {
-            guard try journal.finish(request, outcome: .unconfirmed, receipt: ["ackSequence": failure.sequence]) else {
-                throw RecoveryFailure.lifetime
-            }
-            try failure.acknowledge()
+            try transaction.recordUnconfirmed(["ackSequence": failure.sequence])
+            try transaction.acknowledgeUnconfirmed(failure.acknowledge)
             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
         } catch {
-            // Core proves refusal or cancellation before claim. A lost/ambiguous result remains durable.
-            if !tainted(), try !journal.finish(request) { throw RecoveryFailure.lifetime }
-            // A native preflight may race an asynchronous prior action.
-            // Never substitute the latest journal row for an unreported ID;
-            // the next valid status supplies the actual original action.
+            // The source has already classified refusal/cancellation. Never
+            // convert a poisoned, ambiguous publication into a refusal.
+            if !tainted() { try transaction.withdrawNotStarted() }
             throw error
         }
     }
@@ -151,24 +155,19 @@ final class Hades2ResourceRecovery {
     }
 
     func recordUnknown(_ receipt: [String: Any]?) throws {
-        guard let mutation else { return }
-        guard try journal.finish(mutation, outcome: .unconfirmed, receipt: receipt) else {
-            throw RecoveryFailure.lifetime
-        }
-        self.mutation = nil
+        try mutation?.recordUnconfirmed(receipt)
     }
 
     func acknowledge(_ receipt: [String: Any]?, release: () throws -> Void) throws {
-        if let mutation {
-            guard let receipt, try journal.finish(mutation, outcome: .confirmed, receipt: receipt) else {
-                throw RecoveryFailure.lifetime
-            }
+        guard let mutation else { return try release() }
+        if let receipt {
+            try mutation.recordConfirmation(receipt)
+            try mutation.acknowledgeConfirmed(release)
+            try mutation.retireConfirmedAfterAck()
+        } else {
+            try mutation.acknowledgeUnconfirmed(release)
         }
-        try release()
-        if let mutation {
-            guard try journal.finish(mutation) else { throw RecoveryFailure.lifetime }
-            self.mutation = nil
-        }
+        self.mutation = nil
     }
 }
 
@@ -351,8 +350,10 @@ final class Hades2Mailbox: Hades2ConnectingSource {
                 stickyTainted = true
                 throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown", diagnostic: failure.detail)
             }
-            throw Hades2CompletedFailure(sequence: failure.sequence,
-                                         acknowledge: { try activeMailbox.acknowledge(failure.ticket) })
+            throw Hades2CompletedFailure(sequence: failure.sequence, acknowledge: {
+                guard self.endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
+                try activeMailbox.acknowledge(failure.ticket)
+            })
         } catch let failure as WorkerFailure where failure.code == "resident_generation_missing" {
             if slotClosed {
                 // CommandMailbox.c closed this slot when lua_State changed.
@@ -492,6 +493,10 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         try resourceRecovery.recordUnknown(receipt)
     }
 
+    func acknowledgeUnconfirmed(_ release: () throws -> Void) throws {
+        try resourceRecovery.acknowledge(nil, release: release)
+    }
+
     func acknowledge(_ receipt: [String: Any]?) throws {
         guard let ticket, let activeMailbox = mailbox else { throw MailboxFailure.unacknowledged }
         self.ticket = nil
@@ -530,19 +535,10 @@ extension Hades2Mailbox {
             throw WorkerFailure("waiting", "hades2.error.commandNotExecuted", diagnostic: "Host deadline reached")
         }
         let activeMailbox = try ensureMailbox()
-        let pending: RecoveryRequest?
+        let pending: OnlineMailboxTransaction?
         do {
-            pending = operation == .current ? nil : try journal.begin(lifetime, method: "time_warp.set_speed",
-                                                                        requestID: requestID)
-        } catch RecoveryFailure.unknown {
-            let failure = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-            if (try? journal.requireClear(lifetime)) != nil,
-               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
-                throw failure.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
-            }
-            throw failure.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
-        } catch RecoveryFailure.confirmed {
-            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
+            pending = operation == .current ? nil : try Hades2ResourceRecovery.begin(journal, lifetime: lifetime,
+                method: "time_warp.set_speed", requestID: requestID, permitsTicketlessReply: true)
         } catch RecoveryFailure.lifetime {
             throw WorkerFailure("disconnected", "host.timeWarp.error.disconnected")
         }
@@ -553,7 +549,7 @@ extension Hades2Mailbox {
                 operation.classify($0, expected: speed)
             }
         } catch {
-            if let pending, !tainted, try !journal.finish(pending) { throw RecoveryFailure.lifetime }
+            if let pending, !tainted { try pending.withdrawNotStarted() }
             switch error {
             case MailboxFailure.unknown(let detail):
                 stickyTainted = true
@@ -579,8 +575,11 @@ extension Hades2Mailbox {
         if let pending {
             let receipt: [String: Any] = ["actionOutcome": "completed", "gameSpeed": reply.number]
             do {
-                guard try journal.finish(pending, outcome: .confirmed, receipt: receipt),
-                      try journal.finish(pending) else { throw RecoveryFailure.lifetime }
+                try pending.recordConfirmation(receipt)
+                // This control synchronously returned its final readback.
+                // Recheck the endpoint without manufacturing a native ACK.
+                guard endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
+                try pending.retireConfirmedWithoutTicket()
             } catch {
                 // The game already runs at the new speed, so this is not a definite failure.
                 stickyTainted = true

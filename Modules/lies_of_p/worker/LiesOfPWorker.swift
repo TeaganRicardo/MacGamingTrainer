@@ -151,11 +151,13 @@ final class LiesOfPWorker: WorkerAdapter {
             var next = settings
             next[keyPath: resource.setting] = enabled
             try apply(next, requestID: request.id)
-            let eligible=resource.canBeActive(in:observation)
-            let active=eligible && observation.activeMask & resource.bit != 0
-            if !enabled { feedback = active ? .unconfirmed : .disabled }
-            else if active { feedback = .enabled }
-            else { feedback = eligible ? .unconfirmed : .deferred }
+            let eligible = resource.canBeActive(in: observation)
+            if !observation.connected { feedback = enabled ? .deferred : .disabled }
+            else if let active = resource.observedActive(in: observation) {
+                if !enabled { feedback = active ? .unconfirmed : .disabled }
+                else if active { feedback = .enabled }
+                else { feedback = eligible ? .unconfirmed : .deferred }
+            } else { feedback = .deferred }
         case .setGameSpeed:
             guard params.count == 1, let speed = params["speed"]?.number, LiesOfPSettings.validSpeed(speed) else {
                 throw WorkerFailure("invalid_value", "liesOfP.error.speed")
@@ -515,7 +517,7 @@ final class LiesOfPWorker: WorkerAdapter {
             let previous = observation
             var confirmed: LiesOfPObservation?
             var needsRestart = failure.outcomeUnknown && !failure.completedUnconfirmed
-            var routeUnavailable = failure.code == "observation_unavailable"
+            var routeUnavailable = ["observation_unavailable", "restart_required"].contains(failure.code)
             func passiveFailureState() -> LiesOfPObservation? {
                 guard let fresh = try? transport.status(passive: true),
                       previous.pid == nil || fresh.pid == previous.pid else { return nil }
@@ -545,7 +547,7 @@ final class LiesOfPWorker: WorkerAdapter {
                     // A new observation fault is not a second failed write.
                     // A proved no-start keeps its still-admitted lease.
                     needsRestart = readFailure.earlierAction && readFailure.outcomeUnknown
-                    routeUnavailable = readFailure.code == "observation_unavailable"
+                    routeUnavailable = ["observation_unavailable", "restart_required"].contains(readFailure.code)
                     if readFailure.code == "runtime_not_ready" || readFailure.code == "not_ready" ||
                        routeUnavailable || needsRestart {
                         confirmed = passiveFailureState()

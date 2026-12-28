@@ -6,13 +6,23 @@ import Darwin
 final class LiesOfPTransport: LiesOfPTransporting {
     private let installation: LiesOfPInstallation
     private let journal: RuntimeRecoveryJournal
-    private let lifecycle = LiesOfPLifecycle()
+    private let lifecycle = WorkerMailboxLifecycle()
     private static let unavailable = WorkerFailure("not_ready", "liesOfP.error.notReady")
     private static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
     private static let observationFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
 
-    private func earlierAction(_ owner: ProcessLifetime) -> WorkerFailure {
-        Self.unknown.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: owner))
+    static let restartRequired = WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
+
+    /// A recorded success with a lost final ACK is a blocked transport, not
+    /// an unknown gameplay result. Identify only an actual earlier unknown.
+    static func recoveryFailure(_ failure: RecoveryFailure, journal: RuntimeRecoveryJournal,
+                                owner: ProcessLifetime, requestID: String? = nil) -> WorkerFailure {
+        guard failure == .unknown,
+              let earlier = journal.earlierMailboxOutcome(for: owner, requestID: requestID) else {
+            return restartRequired
+        }
+        let result = unknown.aboutEarlierAction(requestID: earlier.requestID)
+        return earlier.completedUnconfirmed ? result.asCompletedUnconfirmed : result
     }
     #if canImport(Darwin)
     private var verified: (target: BackendTarget, proof: LiesOfPExecutableVerifier.Verification)?
@@ -32,7 +42,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
     }
 
     func makeLifecycleObserver(emit: @escaping (UUID, UInt64, BackendLifecycleSignal) -> Void) -> (any WorkerLifecycleObserver)? {
-        lifecycle.configure(emit)
+        lifecycle.setEmitter(emit)
         return lifecycle
     }
 
@@ -207,8 +217,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
             if let pending = try journal.read(), !owner.replaces(pending.lifetime),
                pending.requests.contains(where: { $0.outcome != .unconfirmed }) {
                 close()
-                return decorate(.init(state: .restartRequired, pid: owner.pid,
-                                      earlierRequestID: try journal.unresolvedRequestID(for: owner)), for: target)
+                let earlier = journal.earlierMailboxOutcome(for: owner)
+                return decorate(.init(state: earlier == nil ? .transportUnavailable : .restartRequired,
+                                      pid: owner.pid, earlierRequestID: earlier?.requestID), for: target)
             }
             if connected?.lifetime.same(owner) == true, let channel {
                 guard channel.isUsable else {
@@ -274,7 +285,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
         }
         close()
         do { try journal.prepare(lifetime) }
-        catch is RecoveryFailure { throw earlierAction(lifetime) }
+        catch let failure as RecoveryFailure { throw Self.recoveryFailure(failure, journal: journal, owner: lifetime) }
         let endpoint = try installation.endpoint(for: target)
         func requireTime(_ seconds: TimeInterval) throws {
             guard ContinuousClock.now.advanced(by: .seconds(seconds)) < deadline else { throw Self.unavailable }
@@ -305,7 +316,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
                 case .unknown: throw Self.unknown
                 case .released: try noteListener(target)
                 }
-            } catch is RecoveryFailure { throw earlierAction(lifetime) }
+            } catch let failure as RecoveryFailure { throw Self.recoveryFailure(failure, journal: journal, owner: lifetime) }
             // A successful debugger release is not a ready mailbox. Require
             // a fresh authenticated listener; no attach fallback if missing.
             try requireTime(MailboxEndpoint.exchangeSeconds)
@@ -322,7 +333,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
                 try requireTime(5)
                 guard try current(target) else { throw Self.unavailable }
                 do {
-                    let mailbox = try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: lifecycle.listener(for: lifetime.pid))
+                    let mailbox = try lifecycle.installLiesOfPLease(for: lifetime.pid, current: endpoint.isCurrent) { listener in
+                        try CommandMailbox(endpoint, wakeConsumer: true, onWakeEvent: listener)
+                    }
                     channel = LiesOfPReceiptChannel(lifetime: lifetime, mailbox: mailbox, journal: journal,
                                                     version: installation.version, lifecycle: lifecycle)
                 } catch MailboxFailure.restartRequired { throw Self.observationFailure }

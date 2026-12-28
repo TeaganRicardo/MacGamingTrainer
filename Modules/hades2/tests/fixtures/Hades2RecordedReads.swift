@@ -96,6 +96,11 @@ private final class RecordedReads: Hades2ResidentSource {
         try resourceRecovery?.recordUnknown(receipt)
     }
 
+    func acknowledgeUnconfirmed(_ release: () throws -> Void) throws {
+        if let resourceRecovery { try resourceRecovery.acknowledge(nil, release: release) }
+        else { try release() }
+    }
+
     func requireUsable() throws { try resourceRecovery?.requireUsable(tainted: tainted) }
     func status(acknowledgedRevision: Int?) throws -> Data {
         let data = try result("status:\(acknowledgedRevision ?? 0)")
@@ -108,7 +113,7 @@ private final class RecordedReads: Hades2ResidentSource {
         return data
     }
     func catalog(generation: String) -> Data { read("catalog:" + generation) }
-    func page(offset: Int, catalogGeneration: String?) -> Data { read("page:\(catalogGeneration ?? ""):\(offset)") }
+    func page(offset: Int, catalogGeneration: String?) throws -> Data { try result("page:\(catalogGeneration ?? ""):\(offset)") }
     func setResource(_ change: Hades2ResourceChange, acknowledgedRevision: Int) throws -> Data {
         guard let resourceRecovery else { throw WorkerFailure("operation_failed", "host.backend.error.operationFailed") }
         return try resourceRecovery.send(change, tainted: { tainted }) {

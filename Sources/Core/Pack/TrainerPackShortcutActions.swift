@@ -60,23 +60,9 @@ extension TrainerPackModel {
             if let failure = reply.failure { failed(failure) }
             guard self.acceptsWorkbenchReceipt(reply) else { return }
             let report = reply.result?[WorkbenchState.payloadKey] as? [String: Any]
-            if self.following.runtimeReadiness != nil {
-                // The raw report may describe a retired native scene even when
-                // the current durable-setting acknowledgement itself is valid.
-                let declared = (report?["shortcutFeedback"] as? String).flatMap(WorkbenchState.ShortcutFeedback.init(rawValue:))
-                if report?["shortcutFeedback"] != nil, declared == nil || declared == .unconfirmed {
-                    confirmed = .unconfirmed
-                } else if let expectedToggle, self.state?.controls[id]?.value == .bool(expectedToggle) {
-                    confirmed = expectedToggle ? .deferred : .disabled
-                } else if case .speed(let row, _) = entry.target, self.state?.controls[row.id]?.value?.number != nil {
-                    confirmed = .deferred
-                } else {
-                    confirmed = .unconfirmed
-                }
-            } else {
-                confirmed = WorkbenchState.ShortcutFeedback.confirm(report,
-                    controlID: id, expectedToggle: expectedToggle, independent: reply.isIndependentTargetReply)
-            }
+            confirmed = WorkbenchState.ShortcutFeedback.confirm(report,
+                controlID: id, expectedToggle: expectedToggle, independent: reply.isIndependentTargetReply,
+                awaitingRuntime: self.following.runtimeReadiness != nil)
         }
         let feedback: (Bool) -> Void = { [weak self] success in
             guard let self, !retired, owner == self.services.targetObservation else { return }

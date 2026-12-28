@@ -74,7 +74,11 @@ enum Hades2PackWorkbench {
         for id in ["prepareSigning", "restoreSigning"] { controls[id] = .init(issue: maintenanceIssue) }
         for id in ["invincibility", "infiniteHealth", "infiniteMana", "infiniteMoney", "infiniteRerolls", "forceEnableRerolls",
                    "instantCastCooldown", "hexAlwaysReady", "infiniteAmmo", "autoMiniGames", "moneyMultiplierEnabled", "resourceMultiplierEnabled", "boonRarityEnabled"] {
-            controls[id] = .init(value: desired[id], active: live && active[id] == .bool(true),
+            let observed: Bool?
+            if !connected { observed = false }
+            else if live, state["status"] == .string("ready"), case .bool(let value) = active[id] { observed = value }
+            else { observed = nil }
+            controls[id] = .init(value: desired[id], active: observed,
                 issue: support[id] == .bool(false) ? .init("hades2.workbench.unsupported") : (desired[id] == nil ? unavailable : nil),
                 dormant: object(state["dormantFeatures"])[id] == .bool(true))
         }
@@ -450,9 +454,15 @@ enum Hades2PackWorkbench {
                 return "completed"
             }
             guard case .bool(let enabled) = requested, object(state["desiredFeatures"])[feature] == requested else { return nil }
-            if !enabled { return "disabled" }
-            if !ready || object(state["dormantFeatures"])[feature] == .bool(true) { return "deferred" }
-            if object(state["activeFeatures"])[feature] == requested { return "enabled" }
+            // A refused/unsent preference can return an older native snapshot,
+            // even one whose active bit happens to match the newly saved intent.
+            if let error = state["preferenceApplyError"], error != .null { return "unconfirmed" }
+            if let error = object(state["featureErrorPresentations"])[feature], error != .null { return "unconfirmed" }
+            if !connected { return enabled ? "deferred" : "disabled" }
+            if state["runtimeOutcomeUnknown"] == .bool(true) { return "unconfirmed" }
+            guard ready, object(state["capabilities"])["setFeature"] == .bool(true) else { return "deferred" }
+            if enabled && object(state["dormantFeatures"])[feature] == .bool(true) { return "deferred" }
+            if object(state["activeFeatures"])[feature] == requested { return enabled ? "enabled" : "disabled" }
             return "unconfirmed"
         case "reset_desired": return connected ? "unconfirmed" : "deferred"
         case "disable_all":
