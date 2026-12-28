@@ -1667,6 +1667,7 @@
               {
                 "kind": "choice",
                 "id": "currentRunTrait",
+                "retainChoice": true,
                 "title": "hades2.traits.manager",
                 "param": "subject",
                 "sorted": true
@@ -2138,6 +2139,7 @@
                 {
                   "kind": "choice",
                   "id": "worldExitDoor",
+                  "retainChoice": true,
                   "title": "hades2.worldActions.exit",
                   "param": "doorToken"
                 },
