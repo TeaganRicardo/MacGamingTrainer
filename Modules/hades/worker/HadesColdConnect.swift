@@ -149,10 +149,15 @@ final class HadesColdConnect {
     static let earlierUnknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").aboutEarlierAction
 
     /// Why `journal` did not admit or settle a request.
-    static func refusal(_ error: Error, by journal: RuntimeRecoveryJournal, for lifetime: ProcessLifetime) -> WorkerFailure {
+    static func refusal(_ error: Error, by journal: RuntimeRecoveryJournal, for lifetime: ProcessLifetime,
+                        requestID: String? = nil) -> WorkerFailure {
         var reason = error
         if case RecoveryFailure.unknown = error {
-            // A new reservation reports any row already there as unknown, even a confirmed one.
+            if let earlier = journal.earlierMailboxOutcome(for: lifetime, requestID: requestID) {
+                let failure = earlierUnknown.aboutEarlierAction(requestID: earlier.requestID)
+                return earlier.completedUnconfirmed ? failure.asCompletedUnconfirmed : failure
+            }
+            // A new reservation can also be blocked by a confirmed row.
             reason = RecoveryFailure.lifetime
             do { try journal.requireClear(lifetime) } catch { reason = error }
         }
@@ -168,13 +173,7 @@ final class HadesColdConnect {
     private func checkingRecovery<T>(_ lifetime: ProcessLifetime, requestID: String? = nil,
                                      _ action: () throws -> T) throws -> T {
         do { return try action() }
-        catch RecoveryFailure.unknown {
-            if (try? journal.requireClear(lifetime)) != nil,
-               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
-                throw Self.earlierUnknown.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
-            }
-            throw Self.refusal(RecoveryFailure.unknown, by: journal, for: lifetime)
-        } catch { throw Self.refusal(error, by: journal, for: lifetime) }
+        catch { throw Self.refusal(error, by: journal, for: lifetime, requestID: requestID) }
     }
 
     func requireClear() throws {
@@ -332,10 +331,10 @@ final class HadesColdConnect {
         let lost = WorkerFailure("restart_required", "hades.error.commandResultConnectionLost")
         guard valid() else { throw disconnected }
         let pending = try checkingRecovery(owner.lifetime, requestID: requestID) {
-            try journal.begin(owner.lifetime, method: read.method, requestID: requestID, receiptKey: receiptKey)
+            try journal.beginOnline(owner.lifetime, method: read.method, requestID: requestID, receiptKey: receiptKey)
         }
         guard valid() else {
-            guard (try? journal.finish(pending)) == true else { throw unknown }
+            guard (try? pending.withdrawNotStarted()) != nil else { throw unknown }
             throw disconnected
         }
         // A keyed request carries the Host's own ID, so that its receipt names it.
@@ -344,11 +343,11 @@ final class HadesColdConnect {
             guard valid(), sequence > 0 else { throw unknown }
             var evidence: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": sequence]
             if let requestID { evidence["requestId"] = requestID }
-            guard (try? journal.finish(pending, outcome: .unconfirmed, receipt: evidence)) == true else { throw unknown }
+            guard (try? pending.recordUnconfirmed(evidence)) != nil else { throw unknown }
             // The old snapshot cannot authorize a subsequent command, even
             // while the native terminal ticket is being released.
             detach()
-            do { try acknowledge() } catch { throw unknown }
+            do { try pending.acknowledgeUnconfirmed(acknowledge) } catch { throw unknown }
             throw unknown.asCompletedUnconfirmed
         }
         let receipt: Receipt
@@ -358,7 +357,8 @@ final class HadesColdConnect {
             try completeUnconfirmed(sequence: failure.sequence, acknowledge: failure.acknowledge)
         }
         catch let refusal as NotStarted {
-            guard refusal.id == id, session.binding == owner, (try? journal.finish(pending)) == true else { throw unknown }
+            guard refusal.id.utf8.elementsEqual(id.utf8), session.binding == owner,
+                  (try? pending.withdrawNotStarted()) != nil else { throw unknown }
             // Only a native, acknowledged generation change proves the old
             // status never ran. Retire its journal entry before changing slots.
             // The new status gets a fresh ID and cannot renew a second time.
@@ -369,8 +369,8 @@ final class HadesColdConnect {
             throw refusal.failure
         }
         catch let refusal as Refusal {
-            guard case .command = read, refusal.id == id, valid(),
-                  (try? journal.finish(pending)) == true else { throw unknown }
+            guard case .command = read, refusal.id.utf8.elementsEqual(id.utf8), valid(),
+                  (try? pending.withdrawNotStarted()) != nil else { throw unknown }
             throw refusal
         } catch { throw unknown }
         guard valid(), receipt.sequence > 0 else { throw unknown }
@@ -386,10 +386,10 @@ final class HadesColdConnect {
         var confirmation: [String: Any] = ["method": read.method, "ackId": id, "ackSequence": receipt.sequence,
                                            "connected": true, "heroId": observation.heroID]
         if let requestID { confirmation["requestId"] = requestID }
-        guard (try? journal.finish(pending, outcome: .confirmed, receipt: confirmation)) == true else { throw unknown }
+        guard (try? pending.recordConfirmation(confirmation)) != nil else { throw unknown }
         guard valid() else { throw lost }
-        do { try receipt.acknowledge() } catch { throw lost }
-        guard valid(), (try? journal.finish(pending)) == true else { throw lost }
+        do { try pending.acknowledgeConfirmed(receipt.acknowledge) } catch { throw lost }
+        guard valid(), (try? pending.retireConfirmedAfterAck()) != nil else { throw lost }
         guard valid() else { throw disconnected }
         do { try session.observe(observation, for: owner, verifiedReady: observation.ready) }
         catch { throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error)) }

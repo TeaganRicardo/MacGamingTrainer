@@ -54,29 +54,46 @@ struct WorkbenchState: Codable, Equatable {
             failure.outcomeUnknown && !failure.earlierAction
         }
 
-        /// The received result, not the most recent mutable page state, owns the sound.
+        /// The accepted receipt, not mutable page state or a Worker's positive
+        /// feedback tag alone, confirms a standard toggle. Other actions need
+        /// their own operation-specific evidence from the Worker.
         static func confirm(_ report: [String: Any]?, controlID: String? = nil,
-                            expectedToggle: Bool? = nil, independent: Bool = false) -> Self {
-            if let tag = report?["shortcutFeedback"] as? String {
-                guard let declared = Self(rawValue: tag) else { return .unconfirmed }
-                // An independent toggle can change durable intent, never a live effect.
-                // An explicitly confirmed OFF intent needs no live effect.
-                if independent, declared == .disabled, expectedToggle == false, let controlID,
-                   let control = (report?["controls"] as? [String: Any])?[controlID] as? [String: Any],
-                   let value = control["value"], (try? BackendValue(value)) == .bool(false) { return .disabled }
-                if independent, expectedToggle != nil, [.enabled, .disabled, .completed].contains(declared) { return .deferred }
-                return declared
-            }
-            if independent { return .deferred }
+                            expectedToggle: Bool? = nil, independent: Bool = false,
+                            awaitingRuntime: Bool = false) -> Self {
             guard let report else { return .unconfirmed }
-            if let reportConnected = report["connected"], (try? BackendValue(reportConnected)) == .bool(false) { return .deferred }
-            guard let controlID, let expectedToggle,
-                  let control = (report["controls"] as? [String: [String: Any]])?[controlID],
-                  let choice = control["value"], (try? BackendValue(choice)) == .bool(expectedToggle),
-                  let active = control["active"], (try? BackendValue(active)) == .bool(expectedToggle) else {
+            let tag = report["shortcutFeedback"]
+            let declared = (tag as? String).flatMap(Self.init(rawValue:))
+            guard tag == nil || declared != nil else { return .unconfirmed }
+            if declared == .unconfirmed { return .unconfirmed }
+            let connected = report["connected"].flatMap { try? BackendValue($0) }
+            guard let expected = expectedToggle else {
+                if awaitingRuntime { return .unconfirmed }
+                return declared ?? (independent || connected == .bool(false) ? .deferred : .unconfirmed)
+            }
+
+            let control = controlID.flatMap { (report["controls"] as? [String: [String: Any]])?[$0] }
+            let choice = control?["value"].flatMap { try? BackendValue($0) }
+            // A detached acknowledgement may confirm saved OFF intent, never
+            // a native effect. Otherwise keep its existing deferred feedback.
+            if independent || connected == .bool(false) {
+                return !expected && declared == .disabled && choice == .bool(false) ? .disabled : .deferred
+            }
+            guard let control, choice == .bool(expected) else { return .unconfirmed }
+            // A deferred effect may be saved without a current native owner.
+            // The tag is not authority to acknowledge a different choice.
+            if declared == .deferred { return .deferred }
+            if (declared == .enabled && !expected) || (declared == .disabled && expected) {
                 return .unconfirmed
             }
-            return .completed
+            if awaitingRuntime { return .deferred }
+            guard connected == .bool(true) else { return .unconfirmed }
+            if expected, control["dormant"].flatMap({ try? BackendValue($0) }) == .bool(true) {
+                return .deferred
+            }
+            guard let active = control["active"], (try? BackendValue(active)) == .bool(expected) else {
+                return .unconfirmed
+            }
+            return declared ?? .completed
         }
     }
 
@@ -324,25 +341,13 @@ struct WorkbenchState: Codable, Equatable {
             self.preEntry = preEntry
         }
 
-        /// Bindings are opaque wire values. Changing the sign of a real zero
-        /// (including inside an aggregate binding) changes the receipt identity.
         static func sameBinding(_ lhs: BackendFields?, _ rhs: BackendFields?) -> Bool {
-            sameFields(lhs ?? [:], rhs ?? [:])
-        }
-
-        private static func sameFields(_ lhs: BackendFields, _ rhs: BackendFields) -> Bool {
-            lhs.count == rhs.count && lhs.allSatisfy { key, value in sameValue(value, rhs[key]) }
+            BackendValue.object(lhs ?? [:]).sameWireIdentity(as: .object(rhs ?? [:]))
         }
 
         fileprivate static func sameValue(_ lhs: BackendValue?, _ rhs: BackendValue?) -> Bool {
             guard let lhs, let rhs else { return lhs == nil && rhs == nil }
-            switch (lhs, rhs) {
-            case (.real(let a), .real(let b)): return a.bitPattern == b.bitPattern
-            case (.object(let a), .object(let b)): return sameFields(a, b)
-            case (.array(let a), .array(let b)):
-                return a.count == b.count && zip(a, b).allSatisfy { sameValue($0.0, $0.1) }
-            default: return lhs == rhs
-            }
+            return lhs.sameWireIdentity(as: rhs)
         }
 
         static func == (lhs: Control, rhs: Control) -> Bool {

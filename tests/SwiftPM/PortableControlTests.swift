@@ -141,6 +141,33 @@ final class PortableControlTests: XCTestCase {
         XCTAssertEqual(Feedback.confirm(inactive.merging(["shortcutFeedback": "deferred"]) { _, value in value },
                                         controlID: "flag", expectedToggle: true), .deferred)
         XCTAssertEqual(Feedback.confirm(active, controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        func toggle(_ value: Any, _ actual: Any?, _ tag: Any? = nil, expected: Bool = false,
+                    connected: Any = true, dormant: Bool = false, retired: Bool = false) -> Feedback {
+            var control: [String: Any] = ["value": value, "dormant": dormant]
+            control["active"] = actual
+            var report: [String: Any] = ["connected": connected, "controls": ["flag": control]]
+            report["shortcutFeedback"] = tag
+            return Feedback.confirm(report, controlID: "flag", expectedToggle: expected, awaitingRuntime: retired)
+        }
+        for tag in [nil, "completed", "disabled"] as [String?] {
+            XCTAssertEqual(toggle(false, true, tag), .unconfirmed) // OFF was saved; the effect is still ON.
+            XCTAssertEqual(toggle(true, false, tag), .unconfirmed)
+            XCTAssertEqual(toggle(false, nil, tag), .unconfirmed)
+        }
+        XCTAssertEqual(toggle(false, false, "disabled"), .disabled)
+        XCTAssertEqual(toggle(false, false), .completed)
+        XCTAssertEqual(toggle(true, true, "enabled", expected: true), .enabled)
+        XCTAssertEqual(toggle(false, false, "enabled"), .unconfirmed)
+        XCTAssertEqual(toggle(true, true, "disabled", expected: true), .unconfirmed)
+        XCTAssertEqual(toggle(false, "false", "disabled"), .unconfirmed)
+        XCTAssertEqual(toggle(false, 0, "disabled"), .unconfirmed)
+        XCTAssertEqual(toggle(0, false, "disabled"), .unconfirmed)
+        XCTAssertEqual(toggle(false, false, "disabled", connected: 1), .unconfirmed)
+        XCTAssertEqual(toggle(false, false, 123), .unconfirmed)
+        XCTAssertEqual(toggle(false, false, "disabled", retired: true), .deferred)
+        XCTAssertEqual(toggle(true, true, "enabled", expected: true, dormant: true), .deferred)
+        XCTAssertEqual(toggle(false, true, "disabled", connected: false), .disabled) // explicitly saved offline intent
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "completed"], awaitingRuntime: true), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(active), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(nil), .unconfirmed)
         let float = Double(Float(0.6))

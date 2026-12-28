@@ -23,11 +23,11 @@ def build_fixture_mailbox(module, declaration, *, cold):
     if cold:
         # Simulate PID reuse at the exact native claim boundary. The real
         # producer and its POSTED packet survive, but its recorded birth does not.
-        anchor = "    if (epoch && (atomic_load_explicit(&dave_exited_epoch, memory_order_acquire) >= epoch ||"
+        anchor = "    if (mgtLeaseLost(&dave_watch)) lost = true;"
         assert source.count(anchor) == 1
         source = source.replace(anchor, """    const char *stale = getenv("MGT_DAVE_FIXTURE_STALE_PRODUCER");
     if (slot && epoch && stale && mgt_mailbox_state(slot) == MGT_MAILBOX_POSTED && unlink(stale) == 0)
-        ++dave_live_producer.sec;
+        ++dave_watch.producer.sec;
 """ + anchor)
     else:
         # The mounted Host shares the synthetic game's main queue. Step 31

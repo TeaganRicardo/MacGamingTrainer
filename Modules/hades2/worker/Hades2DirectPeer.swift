@@ -62,11 +62,7 @@ final class Hades2DirectPeer: Hades2PreparedPeer {
     }
 
     static func liveIdentity(for target: BackendTarget) -> ProcessLifetime? {
-        let owner = target.lifetime
-        guard let live = ProcessLifetime.identify(owner.pid), live.same(owner),
-              let path = TrainerTargetExecutable.path(for: live.pid),
-              TrainerTargetExecutable(path).url == target.executable.url else { return nil }
-        return live
+        target.currentLifetime()
     }
 
     func current() -> ProcessLifetime? {

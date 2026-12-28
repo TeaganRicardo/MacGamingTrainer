@@ -142,6 +142,15 @@ struct LiesOfPResource {
     }
     var eventCapability: LiesOfPEventCapabilities { .init(rawValue: bit) }
 
+    /// An acknowledged saved policy without a current, supported player
+    /// observation is not evidence of an inactive native effect.
+    func observedActive(in observation: LiesOfPObservation) -> Bool? {
+        if observation.state != .connected { return false }
+        guard !observation.awaitingObservation, !observation.retiredByLifecycle,
+              observation.binding != nil, observation.eventCapabilities.contains(eventCapability) else { return nil }
+        return canBeActive(in: observation) && observation.activeMask & bit != 0
+    }
+
     static let gauges: [Self] = [
         .init(id: "health", toggle: "keepHealth", bit: 1, setting: \.health, reading: \.health),
         .init(id: "stamina", toggle: "keepStamina", bit: 2, setting: \.stamina, reading: \.stamina),

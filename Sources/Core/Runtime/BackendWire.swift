@@ -478,6 +478,25 @@ enum BackendValue: Codable, Equatable {
         }
     }
 
+    /// Compare opaque receipt/selection identifiers, not presentation values.
+    /// Swift String equality deliberately normalizes equivalent Unicode; wire IDs do not.
+    func sameWireIdentity(as other: Self) -> Bool {
+        switch (self, other) {
+        case (.real(let a), .real(let b)): return a.bitPattern == b.bitPattern
+        case (.string(let a), .string(let b)): return a.utf8.elementsEqual(b.utf8)
+        case (.array(let a), .array(let b)):
+            return a.count == b.count && zip(a, b).allSatisfy { $0.0.sameWireIdentity(as: $0.1) }
+        case (.object(let a), .object(let b)):
+            guard a.count == b.count else { return false }
+            return a.allSatisfy { key, value in
+                guard let index = b.index(forKey: key) else { return false }
+                let entry = b[index]
+                return key.utf8.elementsEqual(entry.key.utf8) && value.sameWireIdentity(as: entry.value)
+            }
+        default: return self == other
+        }
+    }
+
     var foundation: Any { foundation(exactIntegers: false) }
 
     /// With `exactIntegers`, an integer that neither 64 bits nor a Double can

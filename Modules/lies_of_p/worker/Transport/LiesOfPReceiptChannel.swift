@@ -9,7 +9,7 @@ final class LiesOfPReceiptChannel {
     private let mailbox: CommandMailbox
     private let journal: RuntimeRecoveryJournal
     private let version: String
-    private let lifecycle: LiesOfPLifecycle
+    private let lifecycle: WorkerMailboxLifecycle
     private var observationRevision: UUID
     private var lastConfirmed: LiesOfPObservation?
     private(set) var awaitingObservation = false
@@ -24,8 +24,10 @@ final class LiesOfPReceiptChannel {
     private static let observationFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
     private static let unconfirmed = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
 
-    private func earlierAction() -> WorkerFailure {
-        Self.unknown.aboutEarlierAction(requestID: try? journal.unresolvedRequestID(for: lifetime))
+    private func recoveryFailure(_ error: RecoveryFailure, requestID: String? = nil) -> WorkerFailure {
+        let failure = LiesOfPTransport.recoveryFailure(error, journal: journal, owner: lifetime, requestID: requestID)
+        if failure.completedUnconfirmed { invalidateObservation() }
+        return failure
     }
 
     private func invalidateObservation() {
@@ -43,7 +45,7 @@ final class LiesOfPReceiptChannel {
     }
 
     init(lifetime: ProcessLifetime, mailbox: CommandMailbox, journal: RuntimeRecoveryJournal,
-         version: String, lifecycle: LiesOfPLifecycle) {
+         version: String, lifecycle: WorkerMailboxLifecycle) {
         self.lifetime = lifetime
         self.mailbox = mailbox
         self.journal = journal
@@ -127,30 +129,26 @@ final class LiesOfPReceiptChannel {
         let packet = try LiesOfPWire.encode(operation, settings: settings, value: value, binding: admittedBinding,
                                               selectedNonce: selectedNonce, acquisitionNonce: acquisitionNonce, confirmed: confirmed,
                                               preserveSpeed: preserveSpeed)
-        let reservation: RecoveryRequest?
+        let reservation: OnlineMailboxTransaction?
         do {
             guard !closed, try current() else { throw WorkerFailure("target_changed", "liesOfP.error.changed") }
             if readOnly {
-                do { try journal.requireClear(lifetime) } catch { throw earlierAction() }
+                do { try journal.requireClear(lifetime) }
+                catch let failure as RecoveryFailure { throw recoveryFailure(failure) }
                 reservation = nil
             } else {
                 // begin checks and records under the same journal lock. A
                 // competing reservation cannot pass a stale preliminary read.
-                do { reservation = try journal.begin(lifetime, method: String(describing: operation), requestID: requestID) }
-                catch is RecoveryFailure {
-                    if let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: lifetime) {
-                        invalidateObservation()
-                        throw Self.unconfirmed.aboutEarlierAction(requestID: earlier)
-                    }
-                    throw earlierAction()
-                }
+                do { reservation = try journal.beginOnline(lifetime, method: String(describing: operation), requestID: requestID) }
+                catch let failure as RecoveryFailure { throw recoveryFailure(failure, requestID: requestID) }
             }
         } catch {
             lastConfirmed = nil
             throw error
         }
-        func complete() throws {
-            if let reservation, try !journal.finish(reservation) { throw RecoveryFailure.lifetime }
+        func acknowledge(_ ticket: MailboxTicket) throws {
+            guard try current() else { throw RecoveryFailure.lifetime }
+            try mailbox.acknowledge(ticket)
         }
         func uncertain() -> WorkerFailure {
             lastConfirmed = nil
@@ -167,14 +165,12 @@ final class LiesOfPReceiptChannel {
             invalidateObservation()
             if let reservation {
                 let context = admittedBinding.map { ["binding": $0] }
-                do {
-                    guard try journal.finish(reservation, outcome: .unconfirmed, receipt: context) else {
-                        throw RecoveryFailure.lifetime
-                    }
-                } catch { return uncertain() }
+                do { try reservation.recordUnconfirmed(context) } catch { return uncertain() }
+                do { try reservation.acknowledgeUnconfirmed { try acknowledge(ticket) } }
+                catch { mailbox.poison() }
+            } else {
+                do { try acknowledge(ticket) } catch { mailbox.poison() }
             }
-            do { try mailbox.acknowledge(ticket) }
-            catch { mailbox.poison() }
             return readOnly ? Self.observationFailure : Self.unconfirmed
         }
 
@@ -210,14 +206,14 @@ final class LiesOfPReceiptChannel {
             case MailboxFailure.restartRequired, MailboxFailure.unacknowledged:
                 // This new reservation was never sent. A poisoned route is
                 // an availability failure, not a new unknown gameplay edit.
-                do { try complete() } catch { throw uncertain() }
+                do { try reservation?.withdrawNotStarted() } catch { throw uncertain() }
                 throw Self.observationFailure
             default:
                 throw uncertain()
             }
             // This call proved it never evaluated the request, or gave an
             // acknowledged definite refusal. Only its own reservation may go.
-            do { try complete() }
+            do { try reservation?.withdrawNotStarted() }
             catch { throw uncertain() }
             speedMayBeOwned = priorSpeedOwnership
             weightMayBeOwned=priorWeightOwnership
@@ -309,11 +305,30 @@ final class LiesOfPReceiptChannel {
             // The terminal envelope is authenticated, but only a current
             // target can authorize a fresh observation.
             guard try current() else { throw RecoveryFailure.lifetime }
-            do {
-                try mailbox.acknowledge(receipt.ticket)
-                try complete()
-            } catch {
-                throw uncertain()
+            if let reservation {
+                // The operation-specific readback above, not ACK alone,
+                // proves this dispatch completed. No packet is replayable.
+                var evidence: [String: Any] = ["ackSequence": receipt.sequence]
+                if let requestID { evidence["requestId"] = requestID }
+                if let binding = result.binding { evidence["binding"] = binding }
+                do { try reservation.recordConfirmation(evidence) }
+                catch { throw uncertain() }
+                do {
+                    try reservation.acknowledgeConfirmed { try acknowledge(receipt.ticket) }
+                    guard try current() else { throw RecoveryFailure.lifetime }
+                    try reservation.retireConfirmedAfterAck()
+                } catch {
+                    // The game's effect was confirmed and recorded. Losing
+                    // the route cannot turn it into a new unknown mutation.
+                    lastConfirmed = nil
+                    awaitingObservation = false
+                    mailbox.poison()
+                    throw LiesOfPTransport.restartRequired
+                }
+            } else {
+                // A read holds a transport ticket but never a write journal.
+                do { try acknowledge(receipt.ticket) }
+                catch { throw uncertain() }
             }
             balanceMayBeLocked = result.ergoTarget != nil
             speedMayBeOwned = result.speedOwned || (preserveSpeed && result.speed == nil && priorSpeedOwnership)

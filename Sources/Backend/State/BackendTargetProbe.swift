@@ -12,6 +12,17 @@ enum BackendTargetError: Error {
 struct BackendTarget {
     let lifetime: ProcessLifetime
     let executable: TrainerTargetExecutable
+
+    /// A path observation cannot bridge two different process lifetimes.
+    func currentLifetime(
+        identify: (pid_t) -> ProcessLifetime? = ProcessLifetime.identify,
+        path: (pid_t) -> String? = TrainerTargetExecutable.path
+    ) -> ProcessLifetime? {
+        guard let before = identify(lifetime.pid), before.same(lifetime),
+              let actual = path(lifetime.pid), TrainerTargetExecutable(actual).url == executable.url,
+              let after = identify(lifetime.pid), after.same(lifetime) else { return nil }
+        return after
+    }
 }
 
 /// Use the native kernel start time to produce the same normalized UTC
@@ -141,8 +152,7 @@ struct BackendTargetProbe {
         }
         guard let found = selected else { return nil }
         try verifyBuild(found)
-        guard let current = identify(found.lifetime.pid), current.same(found.lifetime),
-              let executable = path(current.pid), TrainerTargetExecutable(executable).url == found.executable.url else {
+        guard found.currentLifetime(identify: identify, path: path) != nil else {
             throw BackendTargetError.replaced
         }
         return found

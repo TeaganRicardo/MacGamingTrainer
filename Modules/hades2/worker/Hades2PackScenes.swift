@@ -70,14 +70,6 @@ enum Hades2PackScenes {
         project(state, ready: state["connected"] == .bool(true) && state["status"] == .string("ready")
             && state["hasCurrentRuntimeObservations"] != .bool(false) && text(state["catalogGeneration"]) != nil)
     }
-    static func equal(_ a: BackendValue, _ b: BackendValue) -> Bool {
-        switch (a,b) {
-        case (.string(let l), .string(let r)): return l.utf8.elementsEqual(r.utf8)
-        case (.array(let l), .array(let r)): return l.count == r.count && zip(l,r).allSatisfy { equal($0.0,$0.1) }
-        case (.object(let l), .object(let r)): return l.count == r.count && l.allSatisfy { key, value in r[key].map { equal(value,$0) } == true }
-        default: return Control.sameBinding(["v": a], ["v": b])
-        }
-    }
     static func parameters(_ command: String, params: [String: Any], current: BackendFields) throws -> (String, [String: Any]) {
         let row: String, selector: String
         switch command {
@@ -92,7 +84,7 @@ enum Hades2PackScenes {
         let stale = WorkerFailure("stale_action", "host.workbench.unavailable")
         guard let id = params[selector] as? String, let supplied = params["selectionEvidence"] as? [String: Any], let original = supplied[id] as? [String: Any],
               let expected = fields(project(current)[row]?.binding?["selectionEvidence"])[id],
-              let typed = try? original.mapValues(BackendValue.init), equal(.object(typed), expected),
+              let typed = try? original.mapValues(BackendValue.init), BackendValue.object(typed).sameWireIdentity(as: expected),
               let nativeCommand = original["command"] as? String, var args = original["params"] as? [String: Any] else { throw stale }
         if command == "apply_world_exit", params["doorToken"] as? String != args["doorToken"] as? String { throw stale }
         switch command {

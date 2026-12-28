@@ -169,16 +169,20 @@ final class DaveLive {
         try direct.exchange(request.frame) { try Snapshot($0, request: request) }
     }
 
-    /// Withdraw the record of a packet the game never started.
-    private func exchange(_ packet: Packet, _ request: RecoveryRequest,
+    /// Live and retained replies use the same Dave packet proof. The shared
+    /// transaction owns journal ordering; the transport releases its actual ticket.
+    private func exchange(_ packet: Packet, _ transaction: OnlineMailboxTransaction, method: String, requestID: String?,
                           for owner: RuntimeTargetSession<DavePreferences, Snapshot>.Binding) throws -> Snapshot {
         do {
-            return try direct.exchange(packet.frame, unconfirmed: { sequence in
-                try self.session.complete(request, for: owner, outcome: .unconfirmed,
-                    receipt: ["ackSequence": sequence])
+            return try direct.exchange(packet.frame, settle: { (snapshot: Snapshot?, sequence, acknowledge) in
+                let receipt = snapshot.map {
+                    RuntimeTargetSession<DavePreferences, Snapshot>.OnlineReceipt.confirmed(
+                        $0.receipt(method: method, requestID: requestID, sequence: sequence))
+                } ?? .unconfirmed(["ackSequence": sequence])
+                try self.session.settleOnline(transaction, for: owner, receipt: receipt, acknowledge: acknowledge)
             }) { try Snapshot($0, request: packet) }
         } catch let idle as DaveDirect.NotStarted {
-            try session.complete(request, for: owner)
+            try session.withdrawOnline(transaction, for: owner)
             throw idle
         }
     }
@@ -208,15 +212,12 @@ final class DaveLive {
     private func notAdmitted(_ error: Error, requestID: String? = nil) -> WorkerFailure {
         switch error {
         case RecoveryFailure.unknown:
-            let owner = session.binding?.lifetime
-            if let owner, (try? journal.requireClear(owner)) != nil,
-               let earlier = try? journal.earlierUnconfirmedRequestID(requestID, for: owner) {
-                return Self.unknown.aboutEarlierAction(requestID: earlier).asCompletedUnconfirmed
+            let earlier = session.binding.flatMap { journal.earlierMailboxOutcome(for: $0.lifetime, requestID: requestID) }
+            if let earlier, earlier.completedUnconfirmed {
+                return Self.unknown.aboutEarlierAction(requestID: earlier.requestID).asCompletedUnconfirmed
             }
             close()
-            if let owner, let id = try? journal.unresolvedRequestID(for: owner) {
-                return Self.unknown.aboutEarlierAction(requestID: id)
-            }
+            if let id = earlier?.requestID { return Self.unknown.aboutEarlierAction(requestID: id) }
             return Self.earlierUnknown
         case is RecoveryFailure:
             close()
@@ -363,9 +364,11 @@ final class DaveLive {
         var admitted = false
         do {
             var result: Snapshot?
-            try session.restoreIfReady(owner, method: "restore_desired") { [self] settings, request in
+            try session.restoreIfReady(owner) { [self] settings in
+                let method = "restore_desired"
+                let transaction = try session.beginOnline(owner, method: method)
                 admitted = true
-                result = try exchange(Self.settingsPacket(settings), request, for: owner)
+                result = try exchange(Self.settingsPacket(settings), transaction, method: method, requestID: nil, for: owner)
             }
             if let result {
                 try session.observe(result, for: owner, verifiedReady: true)
@@ -531,17 +534,16 @@ final class DaveLive {
         let result: Snapshot
         // Settings are already saved, and every command is one packet.
         let receiptKey = OwnedMailboxReceiptKey(direct.nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
-        let request: RecoveryRequest
+        let transaction: OnlineMailboxTransaction
         do {
-            request = try session.begin(owner, method: command.rawValue, requestID: requestID, receiptKey: receiptKey)
+            transaction = try session.beginOnline(owner, method: command.rawValue, requestID: requestID, receiptKey: receiptKey)
         } catch {
             let failure = notAdmitted(error, requestID: requestID)
             if resetting || disconnecting { throw failure }
             try rejectUnsent(failure, previous: previous)
         }
         do {
-            result = try exchange(packet, request, for: owner)
-            try session.complete(request, for: owner)
+            result = try exchange(packet, transaction, method: command.rawValue, requestID: requestID, for: owner)
             try session.observe(result, for: owner, verifiedReady: true)
             observationCurrent = true
         } catch let idle as DaveDirect.NotStarted {

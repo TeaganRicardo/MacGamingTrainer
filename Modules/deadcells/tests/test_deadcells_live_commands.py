@@ -1488,7 +1488,7 @@ def build_live_commands_fixture(work):
         WORKER / "DeadCellsLiveFields.swift", WORKER / "DeadCellsLiveObservation.swift",
         WORKER / "DeadCellsLivePayload.swift", WORKER / "DeadCellsLiveReceipt.swift",
         WORKER / "DeadCellsLiveCommands.swift", WORKER / "DeadCellsPreferences.swift",
-        WORKER / "DeadCellsWorkerLifecycle.swift",
+        ROOT / "Sources/Backend/State/WorkerMailboxLifecycle.swift",
         WORKER / "DeadCellsPackSession.swift", WORKER / "DeadCellsPackWorkbench.swift",
         WORKSHOP / "DeadCellsLiveCatalog.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",

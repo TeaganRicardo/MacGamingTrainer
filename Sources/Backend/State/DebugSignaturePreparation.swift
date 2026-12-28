@@ -538,25 +538,9 @@ struct DebugSignaturePreparation {
     /// A matching signature hash is not an installation identity: signing
     /// two originals can yield identical bytes. Record the exact file that
     /// our own atomic install published, never infer ownership from dates.
-    private func fileIdentity(_ info: stat) -> String? {
-        guard info.st_mode & S_IFMT == S_IFREG else { return nil }
-        return [String(info.st_dev), String(info.st_ino), String(info.st_gen), String(info.st_size),
-                String(info.st_birthtimespec.tv_sec), String(info.st_birthtimespec.tv_nsec),
-                String(info.st_ctimespec.tv_sec), String(info.st_ctimespec.tv_nsec),
-                String(info.st_mtimespec.tv_sec), String(info.st_mtimespec.tv_nsec)].joined(separator: ":")
-    }
+    private func fileIdentity(at url: URL) -> String? { RegularFileIdentity.at(url)?.persistedStamp }
 
-    private func fileIdentity(at url: URL) -> String? {
-        var info = stat()
-        guard lstat(url.path, &info) == 0 else { return nil }
-        return fileIdentity(info)
-    }
-
-    private func fileIdentity(fd: Int32) -> String? {
-        var info = stat()
-        guard fstat(fd, &info) == 0 else { return nil }
-        return fileIdentity(info)
-    }
+    private func fileIdentity(fd: Int32) -> String? { RegularFileIdentity.of(fd)?.persistedStamp }
 
     private func installationProof(_ record: Object, current: String) -> String? {
         guard record["prepared_sha256"] as? String == current,

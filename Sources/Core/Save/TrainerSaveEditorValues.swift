@@ -218,21 +218,7 @@ package struct TrainerSaveEditorNavigation: Equatable {
     package var parameter: Any { value.foundation(exactIntegers: true) }
 
     package static func == (lhs: Self, rhs: Self) -> Bool {
-        equal(lhs.value, rhs.value)
-    }
-
-    private static func equal(_ lhs: BackendValue, _ rhs: BackendValue) -> Bool {
-        switch (lhs, rhs) {
-        case (.string(let l), .string(let r)): return l.utf8.elementsEqual(r.utf8)
-        case (.real(let l), .real(let r)): return l.bitPattern == r.bitPattern
-        case (.array(let l), .array(let r)): return l.count == r.count && zip(l, r).allSatisfy { equal($0.0, $0.1) }
-        case (.object(let l), .object(let r)):
-            let right = Dictionary(uniqueKeysWithValues: r.map { (Data($0.key.utf8), $0.value) })
-            return l.count == r.count && l.allSatisfy { key, value in
-                right[Data(key.utf8)].map { equal(value, $0) } == true
-            }
-        default: return lhs == rhs
-        }
+        lhs.value.sameWireIdentity(as: rhs.value)
     }
 }
 

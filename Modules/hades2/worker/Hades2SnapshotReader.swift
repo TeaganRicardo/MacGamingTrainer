@@ -176,14 +176,10 @@ final class Hades2SnapshotReader {
         try source.requireUsable()
         // Every explicit status can synchronize resident state, not just the
         // first one. Passive observation and catalogs never enter this path.
-        let pending: RecoveryRequest?
+        let pending: OnlineMailboxTransaction?
         do {
-            pending = try journal?.begin(source.lifetime, method: "status", allowConfirmed: initial != nil)
-        } catch RecoveryFailure.unknown {
-            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
-                .aboutEarlierAction(requestID: try? journal?.unresolvedRequestID(for: source.lifetime))
-        } catch RecoveryFailure.confirmed {
-            throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
+            pending = try journal.map { try Hades2ResourceRecovery.begin($0, lifetime: source.lifetime,
+                method: "status", allowConfirmed: initial != nil) }
         } catch RecoveryFailure.lifetime {
             throw WorkerFailure("disconnected", "hades2.error.notAttached")
         }
@@ -194,17 +190,16 @@ final class Hades2SnapshotReader {
             crossed = true
             let reply = try accept(decodeSnapshot(raw, initial: initial, statusReceipt: pending), initial: initial, statusReceipt: pending)
             try initial?.requireOwner()
-            try finishStatus(pending)
+            try settleStatus { try pending?.retireConfirmedAfterAck() }
             return reply
         } catch let failure as Hades2CompletedFailure {
-            try finishStatus(pending, outcome: .unconfirmed, receipt: ["ackSequence": failure.sequence])
-            try failure.acknowledge()
+            try completeStatusUnconfirmed(pending, receipt: ["ackSequence": failure.sequence], release: failure.acknowledge)
             invalidateGeneration()
             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
         } catch let failure as WorkerFailure where !crossed && !source.tainted &&
             (failure.earlierAction || !["outcome_unknown", "restart_required", "restore_failed", "recovery_failed"].contains(failure.code)) {
             // Only a proved pre-reply refusal can withdraw the reservation.
-            try finishStatus(pending)
+            try settleStatus { try pending?.withdrawNotStarted() }
             if failure.earlierAction {
                 // An older, incompatible resident may fail its initial
                 // baseline. But an authenticated earlier-action refusal
@@ -221,12 +216,21 @@ final class Hades2SnapshotReader {
         }
     }
 
-    private func finishStatus(_ request: RecoveryRequest?, outcome: RecoveryOutcome? = nil, receipt: Object? = nil) throws {
-        guard let request, let journal else { return }
-        guard try journal.finish(request, outcome: outcome, receipt: receipt) else {
+    private func settleStatus(_ settle: () throws -> Void) throws {
+        do { try settle() }
+        catch RecoveryFailure.lifetime {
             let lost = WorkerFailure("disconnected", "hades2.error.notAttached")
             connectionError = lost
             throw lost
+        }
+    }
+
+    private func completeStatusUnconfirmed(_ transaction: OnlineMailboxTransaction?, receipt: Object?,
+                                           release: () throws -> Void) throws {
+        guard let transaction else { return try release() }
+        try settleStatus {
+            try transaction.recordUnconfirmed(receipt)
+            try transaction.acknowledgeUnconfirmed(release)
         }
     }
 
@@ -454,30 +458,30 @@ final class Hades2SnapshotReader {
     }
 
     private func decodeSnapshot(_ raw: Data, initial: InitialStatus? = nil,
-                                statusReceipt: RecoveryRequest? = nil) throws -> Object {
+                                statusReceipt: OnlineMailboxTransaction? = nil) throws -> Object {
         do { return try snapshot(raw, catalogGeneration: nil, initial: initial) }
         catch let failure as Hades2CompletedFailure {
-            if statusReceipt != nil {
-                try finishStatus(statusReceipt, outcome: .unconfirmed, receipt: ["ackSequence": failure.sequence])
+            if let statusReceipt {
+                try completeStatusUnconfirmed(statusReceipt, receipt: ["ackSequence": failure.sequence], release: failure.acknowledge)
             } else {
                 try source.recordUnknown(["ackSequence": failure.sequence])
+                try source.acknowledgeUnconfirmed(failure.acknowledge)
             }
-            try failure.acknowledge()
             invalidateGeneration()
             throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
         } catch { throw try completeUnconfirmed(statusReceipt: statusReceipt) }
     }
 
-    private func completeUnconfirmed(statusReceipt: RecoveryRequest? = nil, receipt: Object? = nil) throws -> WorkerFailure {
+    private func completeUnconfirmed(statusReceipt: OnlineMailboxTransaction? = nil, receipt: Object? = nil) throws -> WorkerFailure {
         // A decoded value/shape error is not transport loss when the exact
         // completed native ticket is still held. Persist before ACK.
         guard source.hasPendingReceipt, connectionError == nil else { return unresolved() }
-        if statusReceipt != nil {
-            try finishStatus(statusReceipt, outcome: .unconfirmed, receipt: receipt)
+        if let statusReceipt {
+            try completeStatusUnconfirmed(statusReceipt, receipt: receipt) { try release() }
         } else {
             try source.recordUnknown(receipt)
+            try release()
         }
-        try release()
         invalidateGeneration()
         return WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
     }
@@ -490,7 +494,7 @@ final class Hades2SnapshotReader {
     }
 
     private func accept(_ wire: Object, receiptSpec: ReceiptSpec? = nil,
-                        initial: InitialStatus? = nil, statusReceipt: RecoveryRequest? = nil) throws -> WorkerReply {
+                        initial: InitialStatus? = nil, statusReceipt: OnlineMailboxTransaction? = nil) throws -> WorkerReply {
         var state: Object
         let receipt: Object?
         var generationReset = false
@@ -552,12 +556,16 @@ final class Hades2SnapshotReader {
         if let statusReceipt {
             try initial?.requireOwner()
             let receipt = state.filter { ["requestId", "actionOutcome", "applied", "lastAction"].contains($0.key) }
-            try finishStatus(statusReceipt, outcome: .confirmed, receipt: receipt)
+            try settleStatus { try statusReceipt.recordConfirmation(receipt) }
             try initial?.requireOwner()
         }
         do {
             // ACK failure takes precedence over the observation diagnostic.
-            try release(receipt)
+            if let statusReceipt {
+                try settleStatus { try statusReceipt.acknowledgeConfirmed { try release(receipt) } }
+            } else {
+                try release(receipt)
+            }
             if let detail = wire["__trainerActionObservationError"] as? String {
                 throw WorkerFailure("action_observation_failed", "hades2.error.actionObservationFailed", diagnostic: detail)
             }

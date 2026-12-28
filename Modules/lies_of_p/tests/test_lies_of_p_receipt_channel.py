@@ -447,6 +447,25 @@ class ReceiptTests(unittest.TestCase):
             self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read", "read", "reserved", "write"])
             self.assertEqual(json.loads(journal.read_text())["requests"][0]["requestId"], "write-1")
 
+    def test_confirmed_write_lost_ack_blocks_route_without_unknown_or_replay(self):
+        mode = "confirmed-ack-failure"
+        work = self.base / mode
+        work.mkdir(mode=0o700)
+        journal, trace = work / "journal.json", work / "trace"
+        with owned_peer(self.host, self.lib, work, journal, trace, mode) as pid:
+            self.assertEqual(self.invoke(work, journal, pid, "birth-A", mode), {"confirmed": True})
+            before = journal.read_bytes()
+            row, = json.loads(before)["requests"]
+            self.assertEqual((row["requestId"], row["outcome"]), ("write-1", "confirmed"))
+            self.assertEqual(self.invoke(work, journal, pid, "birth-A", "confirmed-same-lifetime"), {"denied": True})
+            self.assertEqual(journal.read_bytes(), before)
+            self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write"])
+        with owned_peer(self.host, self.lib, work, journal, trace, "fresh") as replacement:
+            self.assertNotEqual(replacement, pid)
+            self.assertEqual(self.invoke(work, journal, replacement, "birth-B", "fresh"), {"confirmed": True})
+            self.assertEqual(trace.read_text().splitlines(), ["read", "reserved", "write", "read", "read", "reserved", "write"])
+            self.assertFalse(journal.exists())
+
     def test_unknown_never_replayed_after_worker_restart(self):
         for mode in ("lost", "retired", "disk-replaced"):
             with self.subTest(mode=mode):
