@@ -1,0 +1,1308 @@
+{
+  "connected": false,
+  "status": {
+    "key": "demonicMahjong.status.planned"
+  },
+  "controls": {
+    "health": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "maxHealth": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "soul": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "maxSoul": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "coins": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "coinMultiplier": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "merit": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "essence": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "playerScore": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "opponentScore": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "baseScore": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "fanCount": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "scoreMultiplier": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "independentMultiplier": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "finalScoreMultiplier": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "drawsPerTurn": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "drawsRemaining": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "winSlots": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "winsRemaining": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "skillUsesRemaining": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "spiritSlots": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "spiritStorageSlots": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "offeringSlots": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "infiniteHealth": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "infiniteSoul": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "infiniteGold": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "freeMetaPurchases": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "gameSpeed": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "oneHealthChallenge": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "keepOfferings": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "opponentNoScore": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "autoWin": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "refreshShop": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "shopStockChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example figurine A",
+            "zh-CN": "示例灵俑甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example relic A",
+            "zh-CN": "示例遗物甲"
+          }
+        },
+        {
+          "id": "example3",
+          "names": {
+            "en": "Example tribute A",
+            "zh-CN": "示例祭品甲"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "chooseShopStock": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "acquireSpiritChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example figurine A",
+            "zh-CN": "示例灵俑甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example figurine B",
+            "zh-CN": "示例灵俑乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "acquireSpirit": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "spiritInstance": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example slot 1",
+            "zh-CN": "示例槽位1"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example slot 2",
+            "zh-CN": "示例槽位2"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "spiritReplacement": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "Example figurine A",
+                "zh-CN": "示例灵俑甲"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example figurine B",
+                "zh-CN": "示例灵俑乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "Example figurine A",
+                "zh-CN": "示例灵俑甲"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example figurine B",
+                "zh-CN": "示例灵俑乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "replaceSpirit": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "removeSpirit": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "spiritLevelInput": {
+      "variants": {
+        "example1": {
+          "selected": 1
+        },
+        "example2": {
+          "selected": 1
+        }
+      }
+    },
+    "setSpiritLevel": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "spiritGrowthInput": {
+      "variants": {
+        "example1": {
+          "selected": 1
+        },
+        "example2": {
+          "selected": 1
+        }
+      }
+    },
+    "setSpiritGrowth": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "spiritChargeInput": {
+      "variants": {
+        "example1": {
+          "selected": 1
+        },
+        "example2": {
+          "selected": 1
+        }
+      }
+    },
+    "setSpiritCharge": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "acquireRelicChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example relic A",
+            "zh-CN": "示例遗物甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example relic B",
+            "zh-CN": "示例遗物乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "acquireRelic": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "relicInstance": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example slot 1",
+            "zh-CN": "示例槽位1"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example slot 2",
+            "zh-CN": "示例槽位2"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "relicReplacement": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "Example relic A",
+                "zh-CN": "示例遗物甲"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example relic B",
+                "zh-CN": "示例遗物乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "Example relic A",
+                "zh-CN": "示例遗物甲"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example relic B",
+                "zh-CN": "示例遗物乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "replaceRelic": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "removeRelic": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "acquireOfferingChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example tribute A",
+            "zh-CN": "示例祭品甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example tribute B",
+            "zh-CN": "示例祭品乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "acquireOffering": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "offeringInstance": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example slot 1",
+            "zh-CN": "示例槽位1"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example slot 2",
+            "zh-CN": "示例槽位2"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "offeringReplacement": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "Example tribute A",
+                "zh-CN": "示例祭品甲"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example tribute B",
+                "zh-CN": "示例祭品乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "Example tribute A",
+                "zh-CN": "示例祭品甲"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example tribute B",
+                "zh-CN": "示例祭品乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "replaceOffering": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "removeOffering": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "handTileInstance": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example tile 1",
+            "zh-CN": "示例牌1"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example tile 2",
+            "zh-CN": "示例牌2"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "handTileKind": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "One Character",
+                "zh-CN": "一万"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Nine Dots",
+                "zh-CN": "九筒"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "East",
+                "zh-CN": "东"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "One Character",
+                "zh-CN": "一万"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Nine Dots",
+                "zh-CN": "九筒"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "East",
+                "zh-CN": "东"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "handTileSpirit": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "None",
+                "zh-CN": "无"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example tile spirit A",
+                "zh-CN": "示例牌灵甲"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "Example tile spirit B",
+                "zh-CN": "示例牌灵乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "None",
+                "zh-CN": "无"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example tile spirit A",
+                "zh-CN": "示例牌灵甲"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "Example tile spirit B",
+                "zh-CN": "示例牌灵乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "handTileVariant": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "None",
+                "zh-CN": "无"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example variant A",
+                "zh-CN": "示例宝牌甲"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "Example variant B",
+                "zh-CN": "示例宝牌乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "None",
+                "zh-CN": "无"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example variant A",
+                "zh-CN": "示例宝牌甲"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "Example variant B",
+                "zh-CN": "示例宝牌乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "replaceHandTile": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "setHandTileSpirit": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "setHandTileVariant": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "removeHandTile": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "addHandTileChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "One Character",
+            "zh-CN": "一万"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Nine Dots",
+            "zh-CN": "九筒"
+          }
+        },
+        {
+          "id": "example3",
+          "names": {
+            "en": "East",
+            "zh-CN": "东"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "addHandTile": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "deckTileInstance": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example tile 1",
+            "zh-CN": "示例牌1"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example tile 2",
+            "zh-CN": "示例牌2"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "deckTileKind": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "One Character",
+                "zh-CN": "一万"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Nine Dots",
+                "zh-CN": "九筒"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "East",
+                "zh-CN": "东"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "One Character",
+                "zh-CN": "一万"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Nine Dots",
+                "zh-CN": "九筒"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "East",
+                "zh-CN": "东"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "deckTileSpirit": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "None",
+                "zh-CN": "无"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example tile spirit A",
+                "zh-CN": "示例牌灵甲"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "Example tile spirit B",
+                "zh-CN": "示例牌灵乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "None",
+                "zh-CN": "无"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example tile spirit A",
+                "zh-CN": "示例牌灵甲"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "Example tile spirit B",
+                "zh-CN": "示例牌灵乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "deckTileVariant": {
+      "variants": {
+        "example1": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "None",
+                "zh-CN": "无"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example variant A",
+                "zh-CN": "示例宝牌甲"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "Example variant B",
+                "zh-CN": "示例宝牌乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        },
+        "example2": {
+          "choices": [
+            {
+              "id": "example1",
+              "names": {
+                "en": "None",
+                "zh-CN": "无"
+              }
+            },
+            {
+              "id": "example2",
+              "names": {
+                "en": "Example variant A",
+                "zh-CN": "示例宝牌甲"
+              }
+            },
+            {
+              "id": "example3",
+              "names": {
+                "en": "Example variant B",
+                "zh-CN": "示例宝牌乙"
+              }
+            }
+          ],
+          "selected": "example1"
+        }
+      }
+    },
+    "replaceDeckTile": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "setDeckTileSpirit": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "setDeckTileVariant": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "removeDeckTile": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "addDeckTileChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "One Character",
+            "zh-CN": "一万"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Nine Dots",
+            "zh-CN": "九筒"
+          }
+        },
+        {
+          "id": "example3",
+          "names": {
+            "en": "East",
+            "zh-CN": "东"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "addDeckTile": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockCharacterChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example character A",
+            "zh-CN": "示例角色甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example character B",
+            "zh-CN": "示例角色乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "unlockCharacter": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockAllCharacters": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "maxCharacterLevels": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockAllCollections": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockAllPatterns": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "characterLevelSubject": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example character A",
+            "zh-CN": "示例角色甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example character B",
+            "zh-CN": "示例角色乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "characterLevel": {
+      "variants": {
+        "example1": {
+          "selected": 1
+        },
+        "example2": {
+          "selected": 1
+        }
+      }
+    },
+    "setCharacterLevel": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "activeSkillLevel": {
+      "variants": {
+        "example1": {
+          "selected": 1
+        },
+        "example2": {
+          "selected": 1
+        }
+      }
+    },
+    "setActiveSkillLevel": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "passiveSkillLevel": {
+      "variants": {
+        "example1": {
+          "selected": 1
+        },
+        "example2": {
+          "selected": 1
+        }
+      }
+    },
+    "setPassiveSkillLevel": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "talentSubject": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example talent A",
+            "zh-CN": "示例天赋甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example talent B",
+            "zh-CN": "示例天赋乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "talentLevel": {
+      "variants": {
+        "example1": {
+          "selected": 1
+        },
+        "example2": {
+          "selected": 1
+        }
+      }
+    },
+    "unlockTalent": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "setTalentLevel": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockSpiritCollectionChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example figurine A",
+            "zh-CN": "示例灵俑甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example figurine B",
+            "zh-CN": "示例灵俑乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "unlockSpiritCollection": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockRelicCollectionChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example relic A",
+            "zh-CN": "示例遗物甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example relic B",
+            "zh-CN": "示例遗物乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "unlockRelicCollection": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockOfferingCollectionChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example tribute A",
+            "zh-CN": "示例祭品甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example tribute B",
+            "zh-CN": "示例祭品乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "unlockOfferingCollection": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockTileCollectionChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "One Character",
+            "zh-CN": "一万"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Nine Dots",
+            "zh-CN": "九筒"
+          }
+        },
+        {
+          "id": "example3",
+          "names": {
+            "en": "East",
+            "zh-CN": "东"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "unlockTileCollection": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockPatternChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example pattern A",
+            "zh-CN": "示例番型甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example pattern B",
+            "zh-CN": "示例番型乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "unlockPattern": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "unlockDifficultyChoice": {
+      "choices": [
+        {
+          "id": "example1",
+          "names": {
+            "en": "Example difficulty A",
+            "zh-CN": "示例难度甲"
+          }
+        },
+        {
+          "id": "example2",
+          "names": {
+            "en": "Example difficulty B",
+            "zh-CN": "示例难度乙"
+          }
+        }
+      ],
+      "selected": "example1"
+    },
+    "unlockDifficulty": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    }
+  }
+}

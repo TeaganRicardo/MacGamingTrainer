@@ -1,0 +1,17 @@
+[
+  {
+    "name": "status",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "planned",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  }
+]

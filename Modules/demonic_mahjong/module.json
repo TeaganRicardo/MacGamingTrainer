@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "demonic_mahjong",
+  "displayName": "Demonic Mahjong",
+  "packVersion": "0.0.1",
+  "protocolVersion": 1,
+  "commandContract": {
+    "metadata": "commands.json"
+  },
+  "buildRequirements": {
+    "swiftWorker": true
+  },
+  "app": {
+    "bundleIdentifier": "com.gao.macgamingtrainer.demonic-mahjong",
+    "displayName": "Mac Gaming Trainer - Demonic Mahjong"
+  },
+  "targetApplication": {
+    "processName": "Demonic Mahjong",
+    "executablePathSuffix": "Demonic Mahjong.app/Contents/MacOS/Demonic Mahjong"
+  },
+  "steamAppId": "3444020",
+  "hostCapabilities": {
+    "recoversLostOutcomes": false,
+    "quitResetSettingsPaths": [],
+    "presentationKeyPrefix": "demonicMahjong.",
+    "workbench": "workbench.json"
+  },
+  "appResources": [
+    {
+      "source": "workbench.json",
+      "destination": "workbench.json"
+    },
+    {
+      "source": "planned-state.json",
+      "destination": "planned-state.json"
+    },
+    {
+      "source": "demonic_mahjong.en.json",
+      "destination": "demonic_mahjong.en.json"
+    },
+    {
+      "source": "demonic_mahjong.zh-CN.json",
+      "destination": "demonic_mahjong.zh-CN.json"
+    }
+  ]
+}
