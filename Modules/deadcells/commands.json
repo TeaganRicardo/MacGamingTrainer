@@ -9,7 +9,7 @@
   {"name": "workshop_catalog", "timeoutSeconds": 15.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "pureObservation": true},
   {"name": "item_description_catalog", "timeoutSeconds": 6.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "pureObservation": true},
   {"name": "save_editor_inventory", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "pureObservation": true},
-  {"name": "save_editor_open", "timeoutSeconds": 35.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
+  {"name": "save_editor_open", "timeoutSeconds": 35.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "pureObservation": true},
   {"name": "save_editor_target", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false},
   {"name": "save_editor_query", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "pureObservation": true},
   {"name": "save_editor_detail", "timeoutSeconds": 30.0, "requiresTrustedTarget": false, "supportsOfflineIntent": false, "requiresTargetOwnership": false, "pureObservation": true},
