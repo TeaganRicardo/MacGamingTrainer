@@ -358,6 +358,17 @@ Core connects when the game appears or the player asks. After the player disconn
 
 **Settings.** `settings` are what the Worker keeps only in memory and would lose, such as switches chosen before the game runs. Report only confirmed ones. Core gives them back unread through `restore`, but not to another version of the pack.
 
+## Show a page before it works
+
+The owner reviews a new game's functions on its real page before they are built ([§13.3](game-module-standard.md#133-get-the-list-reviewed)). That page needs no game connection:
+
+- **`module.json`:** as in the reference pack, with the game's own `id`, names and `targetApplication`. Leave out `supportedBuild`, `nativeLibraries` and `saveManagement` for now.
+- **`commands.json`:** `status` and `planned`, both without a trusted target, offline intent or ownership.
+- **`workbench.json`:** the complete page. `session` has only `refresh`, which sends `status`. Every control sends `planned`.
+- **Worker:** `status` reports `connected: false` and gives every declared ID an `issue` such as "Planned. Not built yet." Core then draws each control disabled, with that reason. `planned` is refused.
+
+[Build the pack](#try-a-pack) and drop it on the App. Keep it on the work branch: the checks for a merge expect tests that it doesn't have. Later the real commands replace `planned`, and the page stays.
+
 ## Install, update and remove
 
 The player drops a pack on the window or copies it into `~/Library/Application Support/MacGamingTrainer/Modules`. That folder is what is installed, but Core runs its own verified copy under `.active`, so replacing or deleting an item cannot change a version in use ([`TrainerPackStore`](../../Sources/Core/Pack/TrainerPackStore.swift)). A ZIP is refused with a note to open it in Finder: files that Finder unpacks stay marked as downloaded. If two items hold the same game, the higher `packVersion` wins.

@@ -296,55 +296,64 @@ Look here before writing one of these in a Worker.
 
 ## 13. New Module End-to-End Checklist
 
-For a new pack, take every step. For a control or a new connection route in a shipped pack, start at 13.2. The cases behind each step are in [#2324](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2324).
+A new game starts with its full function list. The owner reviews that list before anything is built. In a shipped pack, a new function takes the same steps with only its own rows. The history behind each step is in [#2324](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2324).
 
 ### 13.1 Claim the work
 
 Search with `gh pr list --state all --search "<feature>"`, and look at the issue and the remote branches. If someone is building the same result, or replacing what you would build on, join them or stop. Otherwise say on the issue that you have it.
 
-Connect to a game that the player started from Steam, with the injectors in [§8.4](#84-injection) and the code in [§12](#12-shared-code-to-reuse). Attaching needs the owner's OK. Ask now, once for this game and build.
+### 13.2 List every function
 
-### 13.2 One row per control, before its code
+Write `Modules/<id>/evidence/functions.md`. Read three sources to the end:
 
-Keep `Modules/<id>/evidence/controls.md`. In a shipped pack, only the controls you touch need rows.
+1. **Trainers for this game:** FLiNG, Wand (formerly WeMod) and Fearless Revolution. Take every entry, including options inside an entry. A Cheat Engine table is text, and its scripts show which value or instruction they change. If a page or table needs a login, ask the owner for the file. Read it, and never run a trainer or table.
+2. **Our other packs:** their `workbench.json` and texts. A function they share keeps its name and what the player gets, with every later fix.
+3. **The game itself:** everything the player spends, loses, waits for, rolls for or chooses. This gives the additions that no trainer has.
 
-| Control | Player gets; not covered | Game function; who else uses it | Belongs to | State |
+Every entry you found gets a row, also when you merge or drop it:
+
+| Control | From | Decision and why | Player gets; not covered | Root hook |
 | --- | --- | --- | --- | --- |
-| `keepStamina` | Dodging costs nothing, even at 0. Not covered: scripted drains | `ConsumeStamina`, also called by a cutscene | character | `built` |
+| `keepStamina` | FLiNG "Infinite Stamina" | change: it refills, ours blocks the cost | Dodging costs nothing, even at 0. Not covered: scripted drains | `ConsumeStamina`; all 6 callers read, one is a cutscene |
+| – | Wand "Unlimited Dodges" | merge into `keepStamina` | | |
 
-- **Player gets.** Look up the same control in the other packs, with its later fixes. Copy its name and what the player gets, not its mechanism, because engines differ. If the row leaves open what happens at zero, after switching off, or with another character, or if it needs a new look, ask the owner. Ask everything at once, with a picture for looks.
-- **Game function.** Read it in the game's own files: its callers, its side effects and whether it waits. Every address, class and name you plan to use must be found there.
-- **Belongs to.** The process, save, run, character, room or item whose value changes.
-- **State.** `planned`; `built`; or `seen` with date, game build, commit and what the screen showed. A success reply, a value read back, a fixture or a working sibling is only `built`. Changing how a control works makes it `built` again.
+| Decide | When | Past example |
+| --- | --- | --- |
+| **keep** | A player wants the effect. Cover every case they would expect | Damage counts by who caused it, not by weapon ([#1339](https://github.com/TeaganRicardo/MacGamingTrainer/issues/1339)) |
+| **change** | It refills, covers only some cases, only improves odds, or replaces something the game can do itself | Infinite Gold blocks the cost and gains still count ([#536](https://github.com/TeaganRicardo/MacGamingTrainer/issues/536)). The game's own reroll button is enabled instead of adding ours ([#377](https://github.com/TeaganRicardo/MacGamingTrainer/issues/377)) |
+| **merge** | Two entries serve one intention. Different results stay apart | Battery and tool uses became one switch ([#2238](https://github.com/TeaganRicardo/MacGamingTrainer/pull/2238)). Wearing an outfit doesn't unlock it (#1339) |
+| **drop** | The game has no such mechanic, or another row already gives the result | Hades has no plants or mining ([#572](https://github.com/TeaganRicardo/MacGamingTrainer/issues/572)). A rarity multiplier gave way to a minimum rarity ([#395](https://github.com/TeaganRicardo/MacGamingTrainer/issues/395)) |
+| **add** | The game has a system worth changing that no trainer covers. Mark it as an addition | Choosing the next room and its reward ([#832](https://github.com/TeaganRicardo/MacGamingTrainer/issues/832)) |
+| **ask** | It skips the game, such as instant cooking or unlocking everything. Mark it "skips the game" | The owner decides each one |
 
-### 13.3 One short journey in the real game
+Add only functions for playing the game. The owner doesn't want side tools such as Workshop Export. [What a pack decides](hard-ui-specification.md#what-a-pack-decides) covers sections, names, locks and warnings.
 
-Build Connect, Disconnect, one number, one switch and one action, and nothing else that acts on the game. Put them on the page and compare a screenshot at its narrowest width with a shipped pack. Push the commit, [build that pack](game-pack-workbench.md#try-a-pack) and play it:
+**Root hook.** Find the one place where the game decides the cost or effect, so that every case passes through it. Follow the callers in REA, or in the game's scripts, until nothing goes around it. A symptom, or one of several callers, is not the root. Hades game speed was built three times before someone found the engine's own time scale ([#744](https://github.com/TeaganRicardo/MacGamingTrainer/pull/744)). Write down who else uses the place: a scripted death may share it. If there is no single place, name them all. If you can't settle a row, write `open` and what is missing, and leave it on the list.
 
-> Open the trainer, start the game from Steam, wait at the title, start a new run. With values below full, use each control, then spend, get hit or move. Pass a loading screen, die or finish. Load another save and check its own values. Disconnect, connect, restart the game.
+### 13.3 Get the list reviewed
 
-**Go on** when these rows are `seen` and the connection held. From then on, at most five controls may wait to be seen. At five, play before you build more.
+Build [the real page with nothing working](game-pack-workbench.md#show-a-page-before-it-works), with every kept, changed and added function in its place. Its `help` says what the player gets. Give the owner the pack, a screenshot and the table, and ask everything at once: the `ask` rows, the additions and the `open` rows.
 
-**Nobody can play.** Post the journey as a short script for the owner. Meanwhile do what needs no running game: the page, 13.4 and the Save Editor. "Go ahead", "merge it" or "no live game this time" doesn't raise the limit. The owner raises it by naming the controls to build unseen. They stay `built`.
+Until the owner approves, build nothing that acts on the game. Afterwards, come back only if what the player gets would change. Hooks, order and code are yours.
 
-### 13.4 Tests that can prove you wrong
+### 13.4 Build and test
 
-One session won't show these. **Go on** when each that applies has a test that fails once its guard is removed:
+Work from the approved rows. Playing the real game is not a required step. Reading the game settles most questions, and these stand-in tests cover much of the rest. Each one that applies has to fail once its guard is removed:
 
 - **Another owner.** Prepare a write, replace its save, run, character or item, then send it. It is refused and the new value is untouched.
-- **Loading.** The game stalls past the timeout, or one reading is missing. The connection stays and no setting is reset: missing is not a new owner.
+- **Starting and loading.** Another library is loaded first. The trainer connects at the title and a run starts later. Frames are drawn while updates stop past the timeout. The connection stays and no setting is reset.
 - **Reads and switches.** A status read changes nothing in the game, even with effects stored. A half-full value stays half full when a "keep" switch goes on.
 
 Take addresses, replies and saves from the game's files or a capture. A value you typed into both the code and the test repeats your mistake. The stand-in waits where the game waits and lacks what it lacks.
 
 ### 13.5 Merge
 
-Another session reviews the exact head and posts its findings. List in the PR every control that nobody has seen working. In a shipped pack, list only those you touched:
+Another session reviews the exact head and posts its findings. The PR names what reading and tests did not settle, such as `open` rows or how an effect looks. That doesn't block the merge. No control may be missing from the list; this prints any that are:
 
 ```sh
 m=Modules/<id>
-jq -r '..|objects|select(.id and (.action or .edit or .actions))|.id' $m/workbench.json | sort -u |
-while read -r c; do grep -qE "^\| \`?$c\`? \|.*\| \`?seen\`? 20" $m/evidence/controls.md || echo "$c"; done
+jq -r '.sections[].groups[]|(.metrics,.rows,[.row],[.editor])[]?|select(.id)|.id' $m/workbench.json |
+while read -r c; do grep -q "^| \`$c\`" $m/evidence/functions.md || echo "$c"; done
 ```
 
 A fix also says, for each other command and pack with the same mechanism, whether it has the fault.
