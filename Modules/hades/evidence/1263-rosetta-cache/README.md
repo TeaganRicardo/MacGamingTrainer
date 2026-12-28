@@ -20,7 +20,7 @@ export MACOSX_DEPLOYMENT_TARGET
 
 Use empty build trees and prefixes. Rebuild xz, zstd, z3 and LLVM/Clang from source into `$DEPS`, then build LLDB. Build the shared LLVM and Clang libraries in the same prefix as their matching headers and CMake packages.
 
-Keep both exports during **configure and build**, including the separate [Python-disabled pilot](../../../../docs/reference/core/lldb-worker-feasibility.md). A parent `-D` setting alone does not reach independent CMake projects configured at build time. The [toolchain environment variable](https://cmake.org/cmake/help/latest/envvar/CMAKE_TOOLCHAIN_FILE.html) applies to fresh CMake trees without their own toolchain; the deployment environment also covers compiler invocations that honor it. Neither export retargets prebuilt libraries. A cached or explicitly selected toolchain can take precedence, and a build that drops the environment needs its own explicit configuration.
+Keep both exports during **configure and build**, including the separate [Python-disabled pilot](https://github.com/TeaganRicardo/MacGamingTrainer/blob/710c02096414504efe896ee9bfeff207de6e3801/docs/reference/core/lldb-worker-feasibility.md). A parent `-D` setting alone does not reach independent CMake projects configured at build time. The [toolchain environment variable](https://cmake.org/cmake/help/latest/envvar/CMAKE_TOOLCHAIN_FILE.html) applies to fresh CMake trees without their own toolchain; the deployment environment also covers compiler invocations that honor it. Neither export retargets prebuilt libraries. A cached or explicitly selected toolchain can take precedence, and a build that drops the environment needs its own explicit configuration.
 
 ```bash
 patchdir="$MGT_REPO/Modules/hades/evidence/1263-rosetta-cache"
@@ -39,7 +39,7 @@ cmake -G Ninja -S "$LLVM_SOURCE/lldb" -B "$LLDB_BUILD" \
 cmake --build "$LLDB_BUILD" --target lldb lldb-python-scripts lldbPluginScriptInterpreterPython lldb-argdumper
 ```
 
-Before preparation, check each linked library selected by `Tools/bundled_lldb_runtime.py` (`LIBRARIES`) with `xcrun vtool -arch arm64 -show-build "$image"`. Check the **minos** field against `app.json`, not the linked SDK. A higher minimum requires rebuilding that dependency and its consumers. For the [opt-in native candidate](../../../../docs/reference/core/lldb-worker-feasibility.md#retain-one-checked-pilot-for-comparison-1486), verify all four source archives and set the Xcode compiler paths **before configuring any prefix**. Ordinary Python staging does not select that candidate.
+Before preparation, check each linked library selected by `Tools/bundled_lldb_runtime.py` (`LIBRARIES`) with `xcrun vtool -arch arm64 -show-build "$image"`. Check the **minos** field against `app.json`, not the linked SDK. A higher minimum requires rebuilding that dependency and its consumers. For the [opt-in native candidate](https://github.com/TeaganRicardo/MacGamingTrainer/blob/710c02096414504efe896ee9bfeff207de6e3801/docs/reference/core/lldb-worker-feasibility.md#retain-one-checked-pilot-for-comparison-1486), verify all four source archives and set the Xcode compiler paths **before configuring any prefix**. Ordinary Python staging does not select that candidate.
 
 Clear the dependency overrides before staging the regular App:
 

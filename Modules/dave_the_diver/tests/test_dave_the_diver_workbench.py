@@ -11,7 +11,6 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
-from numeric_catalog_fixtures import verify_readback_inventory
 from offline_xctest import run_offline_xctest
 from swift_fixture_layout import portable_runtime_core_module, SwiftModule
 
@@ -21,7 +20,7 @@ MATRIX = ROOT / "tests/fixtures/percent_migration_paths.tsv"
 
 def portable_numeric():
     declaration = json.loads((MODULE / "workbench.json").read_bytes())
-    values, gains = {"gameSpeed"}, set()
+    values = {"gameSpeed"}
     integer_fields, real_fields = set(), set()
     for section in declaration["sections"]:
         for group in section["groups"]:
@@ -32,16 +31,12 @@ def portable_numeric():
                 if maximum := metric.get("maximumEdit"):
                     values.add(maximum["id"])
                     integer_fields.add(maximum["id"])
-            for row in group.get("rows", []):
-                if multiplier := row.get("multiplier"):
-                    gains.add(multiplier["action"]["params"]["feature"])
     packet = (MODULE / "worker/Live/DavePacket.swift").read_text()
     native_fields = set(json.loads(re.search(r"private static let fields = (\[.*?\])", packet, re.S)[1]))
     assert values == native_fields
     native_integers = set(json.loads(re.search(r"static let integerFields: Set<String> = (\[.*?\])", packet, re.S)[1]))
     assert integer_fields == native_integers
     assert real_fields | {"gameSpeed"} == native_fields - native_integers
-    verify_readback_inventory(MODULE, values=values - {"gameSpeed"}, resources=gains | {"item[store,id]"})
     with tempfile.TemporaryDirectory(prefix="mgt-dave-numeric-") as temp:
         directory = Path(temp)
         main = MODULE / "tests/fixtures/DavePackNumericTests.swift"

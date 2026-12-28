@@ -1,86 +1,36 @@
 # Automatic pre-edit backup retention
 
-> **Note:** The legacy Python Core Save modules (`Backend/core/save_retention.py`,
-> `save_snapshots.py`, `save_service.py`) were retired in #1728 / #1944. Active
-> Save transactions live under `Sources/Backend/Save/`.
+Every save edit first copies the files it replaces. This page says which of those copies Core may delete, and when. [`SaveRetention.swift`](../../../Sources/Backend/Save/SaveRetention.swift) owns the default limits and the cleanup; games have no part in it.
 
-Core Save owns this policy, its snapshot metadata, and its confirmed transaction
-checkpoint. The default count and byte budgets are declared once in Core Save;
-Save Management reads and edits those values through the Core Save API. A module
-does not infer backup ownership from game meaning.
+## Which copies can be deleted
 
-## Origin, explicit protection and recovery
+A backup records why it was made (`origin` in its manifest):
 
-New snapshot manifests declare actual creation origin:
+- `automaticPreEdit`: made before an edit. The only kind Core may delete.
+- `manual`: the player asked for it.
+- `preRestore`: made before a restore, or before repairing a damaged save slot.
+- `unclassified`: the manifest names no origin. Do not guess one from the backup's name.
 
-- `manual`: an explicit backup request, including an automatically generated
-  display name. Manual copies never enter automatic retention.
-- `automaticPreEdit`: the verified pre-write snapshot created by a selected
-  file replacement. It starts with `retentionEligible=false`.
-- `preRestore`: a copy deliberately preserved before whole-set restore. It is
-  outside this edit-backup policy.
-- `unclassified`: a pre-existing manifest with no origin declaration. It remains
-  readable and manageable, and is never inferred to be automatic from its name,
-  localized presentation or `automaticName` flag.
+An `automaticPreEdit` copy becomes deletable only after its edit was written and verified. The copy of a failed or interrupted edit stays, even after later edits succeed, because it may hold the only good bytes. Rollback folders are recovery data, not backups, and are never part of this cleanup.
 
-A verified successful replacement is the only service checkpoint that marks its
-new pre-edit snapshot eligible. Failed/interrupted transactions and a failure to
-persist that acknowledgement keep the copy outside automatic eviction, including
-after a later successful edit or backend restart. Rollback directories remain
-separate recovery evidence and never become snapshot eviction candidates.
+Renaming a backup protects it. In Save Management the player can also choose Keep This Backup, and later Allow Automatic Cleanup.
 
-Renaming an automatic copy or supplying an explicit name protects it. Save
-Management also offers Keep This Backup and, for a successfully committed
-automatic copy, an explicit Allow Automatic Cleanup action. Protection does not
-change creation origin. Manual, pre-restore and unclassified copies remain
-outside retention regardless of naming.
+## When cleanup runs
 
-## Cleanup checkpoint and budget
+Cleanup runs once after each successful edit. It deletes the oldest deletable copies until both the count and the byte limit are met. It always keeps the copy that edit just made, even if that copy alone exceeds the byte limit, and any copy a queued restore needs.
 
-The budget applies to verified, confirmed, unprotected automatic pre-edit copies.
-After a successful replacement and verification of the newly created backup,
-Core removes the oldest eligible copies until both configured count and logical
-byte limits are satisfied. It always keeps the new verified pre-edit recovery
-point, even if that single copy exceeds the byte budget. Pending restore inputs
-are pinned. An indeterminate staged restore or a retained rollback directory
-pauses the automatic sweep until recovery is resolved.
+Nothing else deletes backups: not changing the limits, starting the App, listing, renaming, making a manual backup or restoring.
 
-Saving a policy does not itself delete anything. Listing, launching the app,
-manually creating a backup, renaming/protecting a backup and ordinary restores
-do not trigger eviction. There is no periodic cleanup or automatic retry.
-Invalid policy data pauses deletion rather than silently applying defaults.
-A policy written by a newer version also pauses deletion, and saving a policy
-over it is refused. A queued restore from a newer version pauses deletion as well,
-because the backups it needs are unknown.
+Cleanup deletes nothing while:
 
-Retention runs after the save transaction has committed, verified and completed
-its rollback cleanup. A maintenance error returns separate retention feedback;
-it cannot turn successful Apply into failure, rerun the edit, or roll back the
-installed bytes. Save Management shows the remaining copies and warning. The
-next successful edit may perform another single sweep.
+- the policy file is invalid or was written by a newer version (Core also refuses to overwrite a newer one);
+- a queued restore has an unknown result or came from a newer version, or a rollback folder is unresolved;
+- the size of a deletable copy cannot be read.
 
-## Storage reporting
+A cleanup failure is reported on its own. It must not turn a successful edit into a failed one, repeat it or roll it back.
 
-Inventory bytes are measured from actual contained directory entries, including
-manifest and extra/invalid files. They are logical file bytes, excluding directory
-and filesystem allocation/compression overhead; symbolic links are not followed.
-Snapshot, recovery and interrupted-capture counts/bytes are reported separately.
-Interrupted captures are the `.snapshot-*` and `.preparing-*` directories that no
-running operation owns; the operation holds a lock on its directory. They stay
-until the player deletes them in Save Management. A size that cannot
-be read is explicitly unknown; displayed totals then contain only known bytes.
-Unknown eligible-copy sizes pause eviction. Protected and unclassified storage
-remains visible and may exceed the automatic budget.
+## Sizes and leftovers
 
-Core protocol commands are `core.save.set_retention` (`maxCount`, `maxBytes`)
-and `core.save.protect` (`snapshotId`, boolean `protected`). The existing inventory
-returns `retention`, `storageUsage` and each snapshot's origin/protection/size.
-Its `leftovers` list interrupted captures and set-aside restore markers, and
-`core.save.delete_leftover` (`name`) deletes one of them.
-The policy sheet preserves a focused draft during background observations and
-refreshes unfocused fields. Its own acknowledged save owns field disabling;
-generic inventory refresh does not interrupt editing. The native control fixture
-exercises Return/blur, explicit Save acknowledgement and feedback, and both
-protection menu actions through the real Core service and temporary save roots.
-Visual acceptance, real saves, game reload and later game-authored save behavior
-remain user-run.
+Sizes are the bytes of the files in each backup folder, including the manifest. A size that cannot be read is reported as unknown, never as zero.
+
+A capture that was interrupted leaves a `.snapshot-*` or `.preparing-*` folder. Once no running operation holds its lock, Save Management lists it, along with queued restores that were set aside as unreadable. Only the player deletes these.

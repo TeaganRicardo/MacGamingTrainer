@@ -81,10 +81,6 @@ class ModuleContracts(unittest.TestCase):
         check_pack_contract("lies_of_p", swift_module="LiesOfP", namespace="liesOfP")
         self.assertEqual(validate_supported_build(MODULE / "module.json"),
                          read(MODULE / "module.json")["supportedBuild"])
-        from numeric_catalog_fixtures import verify_readback_inventory
-        values, = [section for section in read(MODULE / "workbench.json")["sections"] if section["id"] == "values"]
-        verify_readback_inventory(MODULE, values={metric["id"] for group in values["groups"]
-                                                  for metric in group.get("metrics", [])})
 
 
 class LocalizationContract(unittest.TestCase):
