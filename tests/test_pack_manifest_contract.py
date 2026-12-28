@@ -1593,7 +1593,7 @@ done
             entry["inputs"][0]["retainChoice"] = True
             reseal(workbench, json.dumps(mixed))
             self.run_tool("verify-pack", pack)
-            entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third"})
+            entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third", "retainChoice": False})
             reseal(workbench, json.dumps(mixed))
             verify_refused("setQuality may have one input, two choices, or a choice followed by a number")
 
