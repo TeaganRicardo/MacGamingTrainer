@@ -145,7 +145,7 @@ struct LiesOfPResource {
     /// An acknowledged saved policy without a current, supported player
     /// observation is not evidence of an inactive native effect.
     func observedActive(in observation: LiesOfPObservation) -> Bool? {
-        if !observation.connected { return false }
+        if observation.state != .connected { return false }
         guard !observation.awaitingObservation, !observation.retiredByLifecycle,
               observation.binding != nil, observation.eventCapabilities.contains(eventCapability) else { return nil }
         return canBeActive(in: observation) && observation.activeMask & bit != 0
