@@ -78,6 +78,11 @@ protocol SaveEditorCodec {
     associatedtype Document
     var batchPlanner: SaveBatchPlanner<Document>? { get }
     var defaultTarget: Bool { get }
+    /// False only for codecs that also serve unversioned, direct editor clients.
+    var requiresVersionedOpen: Bool { get }
+    /// Editor writes have their own eligibility, independent of backup/restore.
+    /// A caller may further restrict this permission but cannot widen it.
+    var permitsRunningEdits: Bool { get }
     /// An in-place edit may address records by their position in the
     /// selected file. Such codecs must not rebind a draft to newer bytes.
     var pinsTargetContents: Bool { get }
@@ -106,6 +111,9 @@ protocol SaveEditorCodec {
 extension SaveEditorCodec {
     var batchPlanner: SaveBatchPlanner<Document>? { nil }
     var defaultTarget: Bool { false }
+    // Preserve the existing SDK behavior for already shipped codecs.
+    var requiresVersionedOpen: Bool { false }
+    var permitsRunningEdits: Bool { true }
     var pinsTargetContents: Bool { false }
     func failure(_ refusal: SaveEditorRefusal) -> SaveFailure { refusal.failure }
     func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? { nil }
@@ -263,7 +271,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     /// Direct codec probes may omit the wire contract. A numbered request must
     /// select the supported Core contract before any file is read.
     private func contract(requested: Any?) throws -> Int? {
-        guard let requested else { return nil }
+        if requested == nil && !codec.requiresVersionedOpen { return nil }
         guard BackendFiles.integer(requested) == TrainerSaveEditorContract.version else {
             throw SaveFailure("save_editor_contract_unsupported", "host.saveEditor.unsupportedContract",
                               "This Worker does not answer the requested Save Editor contract.")
@@ -564,7 +572,8 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
     }
 
     private func apply(_ doc: Document, _ params: SaveObject, _ language: String) throws -> SaveObject {
-        guard let hot = saveBool(params["allowRunning"] ?? true) else { throw SaveFailure.editor("Invalid allowRunning.") }
+        guard let requested = saveBool(params["allowRunning"] ?? true) else { throw SaveFailure.editor("Invalid allowRunning.") }
+        let allowRunning = doc.codec.permitsRunningEdits && requested
         let planner = doc.codec.batchPlanner
         guard let pending = (params["draftEntryIds"] ?? [String]()) as? [String], planner != nil || pending.isEmpty else {
             throw SaveFailure.value("Confirm pending drafts first.")
@@ -599,7 +608,7 @@ final class CoreSaveEditor<Codec: SaveEditorCodec> {
             }
             let expectedHashes = doc.codec.pinsTargetContents ? [key: destination.digest] : [:]
             result = try service.replace([key: bytes], expectedPaths: [key: destination.path],
-                                         expectedHashes: expectedHashes, allowRunning: hot) {
+                                         expectedHashes: expectedHashes, allowRunning: allowRunning) {
                 guard try doc.codec.encode(doc.codec.decode(file.data())) == bytes else {
                     throw SaveFailure.restore("Installed data did not round-trip.")
                 }

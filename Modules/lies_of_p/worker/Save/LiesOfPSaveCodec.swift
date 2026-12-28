@@ -38,6 +38,8 @@ private struct LiesOfPSaveMember: Equatable {
 /// scalar rules. Level is derived from changes to invested points; humanity
 /// synchronizes its stored band. Items must already exist.
 struct LiesOfPSaveCodec: SaveEditorCodec {
+    let requiresVersionedOpen = true
+    let permitsRunningEdits = false
     // The same physical rotation can acquire new contents while the
     // editor is open. Item occurrence IDs belong to the captured bytes.
     let pinsTargetContents = true
@@ -557,23 +559,4 @@ struct LiesOfPSaveCodec: SaveEditorCodec {
         }
     }
 
-}
-
-/// Core defaults an editor Apply to hot-capable; this pack never does. Keep
-/// the forced flag through the shared transaction so it rechecks process
-/// presence during installation, not just at command receipt.
-enum LiesOfPSaveAdmission {
-    static func parameters(_ command: String, _ params: SaveObject) throws -> SaveObject {
-        var result = params
-        if command == "save_editor_open", BackendFiles.integer(params["contract"]) != TrainerSaveEditorContract.version {
-            throw WorkerFailure("save_editor_contract_unsupported", "host.saveEditor.unsupportedContract")
-        }
-        if command == "save_editor_apply" {
-            if let raw = params["allowRunning"], saveBool(raw) == nil {
-                throw WorkerFailure.invalid("Invalid allowRunning.")
-            }
-            result["allowRunning"] = false
-        }
-        return result
-    }
 }
