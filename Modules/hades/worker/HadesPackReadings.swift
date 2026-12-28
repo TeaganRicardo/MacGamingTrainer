@@ -43,7 +43,7 @@ enum HadesPackReadings {
             guard connected else { return "deferred" }
             guard let settings = receipt["features"] as? Fields,
                   let active = receipt["activeFeatures"] as? [String: Bool],
-                  HadesPreferences.toggles.allSatisfy({ settings[$0] as? Bool == false && active[$0] != true }) else {
+                  HadesPreferences.toggles.union(HadesPreferences.metricGates).allSatisfy({ settings[$0] as? Bool == false && active[$0] != true }) else {
                 return "unconfirmed"
             }
             return "disabled"
@@ -311,6 +311,10 @@ enum HadesPackReadings {
                     }
                     result[id] = ["value": HadesPreferences.speedCoefficient(desired), "readback": readback]
                 }
+            } else if let lock = HadesPreferences.lockControls[id], let enabled = value as? Bool {
+                let dormant = (receipt["dormantFeatures"] as? [String: Bool])?[id] == true
+                let confirmed = ready && enabled && active[id] == true && !dormant
+                result[lock] = ["value": enabled, "active": confirmed]
             } else if HadesPreferences.toggles.contains(id) {
                 result[id] = ["value": value, "active": ownerReady(id, in: receipt) && active[id] == true]
             } else if HadesPreferences.featureKeys.contains(id) {
