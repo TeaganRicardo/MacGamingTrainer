@@ -6,6 +6,14 @@ import Darwin
 import Glibc
 #endif
 
+/// An ephemeral, Worker-issued scope for a local metric draft. Neither
+/// phase supplies a command or replaces the control's native owner binding.
+struct MetricPreEntry: Codable, Equatable {
+    enum Phase: String, Codable { case awaitingOwner, eligibleOwner }
+    var token: UUID
+    var phase: Phase
+}
+
 /// Where a game's data is, and the one file in it that the Host looks for before a
 /// worker runs. The Host and every worker compile this, so it belongs to the Host
 /// protocol: changing it needs a new `hostProtocolVersion`.
