@@ -124,6 +124,21 @@ struct Router {
         return !nonBuildDocumentation(path)
     }
 
+    /// Inputs owned by the independently built Core App, not by installed
+    /// GamePacks or their mounted compatibility fixture. Shared Core runtime
+    /// and app.json remain broad because they govern pack compatibility.
+    func coreAppInput(_ path: String) -> Bool {
+        ["Info.plist", "AppIcon.icns", "Sources/App.swift", "build.sh",
+         "Tools/build_app_products.sh", "Tools/BuildSupport/InfoPlist.swift"].contains(path)
+            || path.hasPrefix("Resources/Assets.xcassets/")
+    }
+
+    /// Worker-only runtime inputs affect every independent pack, not the
+    /// Core App binary. Core's test scope still verifies shared contracts.
+    func sharedPackInput(_ path: String) -> Bool {
+        ["Sources/Backend/", "Native/CommandMailbox/", "Native/ProcessTimeWarp/"].contains { path.hasPrefix($0) }
+    }
+
     static func coreTest(_ path: String) -> Bool {
         let parts = path.components(separatedBy: "/")
         return parts.count == 2 && parts[0] == "tests" && parts[1].hasPrefix("test_") && parts[1].hasSuffix(".py")
@@ -183,14 +198,21 @@ struct Router {
                 return (false, parityPacks.sorted(), parityPacks.isEmpty
                     ? "only tests or non-build documentation changed" : "mounted pack parity inputs changed")
             }
-            var owners = Set<String>()
+            var app = false, sharedPacks = false, owners = Set<String>()
             for path in inputs {
-                guard let module = owner(path) else { return (true, allPacks, "shared or unknown ownership in \(path)") }
-                owners.insert(module)
+                if coreAppInput(path) { app = true }
+                else if sharedPackInput(path) { sharedPacks = true }
+                else if let module = owner(path) { owners.insert(module) }
+                else { return (true, allPacks, "shared or unknown ownership in \(path)") }
             }
-            let packs = owners.union(parityPacks).sorted()
+            let packs = (sharedPacks ? independent : owners.union(parityPacks)).sorted()
+            if app && packs.isEmpty { return (true, [], "Core App-only build inputs") }
+            if sharedPacks {
+                return (app, packs, app ? "Core App and shared independent-pack build inputs" : "shared independent-pack build inputs")
+            }
             if !packs.isEmpty {
-                return (false, packs, "build inputs only in independent packs (\(packs.joined(separator: ", ")))")
+                let reason = app ? "Core App and independent pack build inputs" : "build inputs only in independent packs"
+                return (app, packs, "\(reason) (\(packs.joined(separator: ", ")))")
             }
             return (true, allPacks, "empty diff")
         } catch { return (true, allPacks, "build inputs could not be determined (\(error))") }
@@ -206,11 +228,6 @@ struct Router {
             }
         }
         let full = env["MGT_CI_FULL"] == "1"
-        // Linux main keeps full coverage except a proven docs-only range.
-        // Reuse this planner instead of compiling it for a separate query.
-        if !macos && full && env["GITHUB_EVENT_NAME"] == "push" && documentationOnly(base: base) {
-            return skipped(macos: false)
-        }
         var scopes = allScopes, reason = "full run", paths: [String] = [], artifactPaths: [String]?
         let linuxOnly = Set([".github/workflows/linux-contracts.yml", "Tools/run_linux_checks.sh",
                              "Tools/python_static_checks.py", "Tools/python_static_requirements.txt"])
@@ -261,7 +278,7 @@ struct Router {
         for path in paths {
             if nonBuildDocumentation(path) { continue }
             if let owner = owner(path) { touched.insert(owner) }
-            else if Self.coreTest(path) { touched.insert("core") }
+            else if Self.coreTest(path) || coreAppInput(path) { touched.insert("core") }
             else if !path.hasPrefix("tests/") { return (allScopes, "full suite for shared or unknown ownership in \(path)") }
         }
         if let reason = facts.sharedUncertainty { return (allScopes, "full suite because \(reason)") }

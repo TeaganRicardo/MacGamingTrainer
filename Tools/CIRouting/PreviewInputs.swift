@@ -59,6 +59,7 @@ extension Router {
             }
         }
         return Set(paths.filter { path in
+            if coreAppInput(path) { return false }
             if exact.contains(path) || trees.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return true }
             guard let game = owner(path), games.contains(game) else { return false }
             return packaged(game, path: String(path.dropFirst("Modules/\(game)/".count)))
