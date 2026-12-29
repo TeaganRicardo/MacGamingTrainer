@@ -18,6 +18,7 @@ struct TrainerFileTransformEditor: View {
     @Environment(\.trainerCloseToolWindow) private var closeWindow
     @State private var draft = TrainerFileTransformDraft()
     @State private var draftGeneration: UInt64 = 0
+    @State private var exportFolderUnavailable = false
 
     var body: some View {
         TrainerSheetScaffold(title: text(tool.key("title")),
@@ -64,6 +65,7 @@ struct TrainerFileTransformEditor: View {
         .trainerDismissTextEditingOnClickAway()
         .environment(\.trainerDraftGeneration, draftGeneration)
         .onChange(of: catalog) { resetDraft() }
+        .alert(text("host.fileTransform.folderUnavailable"), isPresented: $exportFolderUnavailable) {}
     }
 
     private var sourceRow: some View {
@@ -208,7 +210,8 @@ struct TrainerFileTransformEditor: View {
                     Text(receipt.folder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Spacer()
                     TrainerSecondaryActionButton(title: text("host.showInFinder"), widthRole: .sheet) {
-                        NSWorkspace.shared.activateFileViewerSelecting([receipt.folder])
+                        guard let folder = receipt.currentFolder else { exportFolderUnavailable = true; return }
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
                     }
                 }
             }
