@@ -102,14 +102,30 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     checkout = Path(temporary)
     for name in ("Info.plist", "app.json"):
         shutil.copy2(ROOT / name, checkout / name)
-    for directory in ("Tools", "Modules", "Resources/Localization"):
+    for directory in ("Tools", "Resources/Localization"):
         for source in source_tree_entries(ROOT, ROOT / directory):
             relative = source.relative_to(ROOT)
-            if directory == "Modules" and len(relative.parts) > 2 and relative.parts[2] in {"backend", "tests"}:
-                continue
             destination = checkout / relative
             destination.parent.mkdir(exist_ok=True, parents=True)
             shutil.copy2(source, destination)
+
+    # Two representative source-only declarations prove --all, identity and
+    # version/negative paths without exporting every real game's source. The
+    # production current-tree declaration check is now separate.
+    template = ROOT / "ContractFixtures/reference_pack"
+    first = checkout / "Modules/reference_pack"
+    shutil.copytree(template, first)
+    second = checkout / "Modules/reference_other"
+    shutil.copytree(template, second)
+    for file in second.rglob("*"):
+        if file.is_file():
+            value = file.read_text()
+            value = (value.replace("reference_pack", "reference_other")
+                     .replace("reference-pack", "reference-other")
+                     .replace("referencePack", "referenceOther")
+                     .replace("Reference Pack", "Reference Other"))
+            file.write_text(value)
+            file.rename(file.with_name(file.name.replace("reference_pack", "reference_other")))
 
     good = validate(checkout, "--all", "--json", save_contract=True)
     assert good.returncode == 0, good.stderr
@@ -143,7 +159,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     fixture_layout = checkout / "fixture-layout"
     fixture = json.loads(subprocess.check_output([native, "--fixture-layout", ROOT, fixture_layout], text=True))
     assert [row[0] for row in fixture["modules"]] == ["TrainerCore"]
-    refused = subprocess.run([native, "--fixture-layout", ROOT, fixture_layout, module_id], capture_output=True, text=True)
+    refused = subprocess.run([native, "--fixture-layout", checkout, fixture_layout, module_id], capture_output=True, text=True)
     assert refused.returncode == 1 and "swiftModule" in refused.stderr, refused
 
     # Only the Core source and a tiny probe compile here. Neither Bundle/App

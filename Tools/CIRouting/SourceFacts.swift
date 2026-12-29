@@ -8,6 +8,8 @@ extension Router {
     }
 
     func mountedOwners(_ path: String) -> Set<String> {
+        if compatibilityOnlyInput(path) { return [] }
+        if reverseCompatibilityInput(path) { return modules }
         if path == "tests/stage5_pack_parity.py" || path.hasPrefix("tests/fixtures/swift/pack_parity/") {
             return modules
         }
@@ -47,7 +49,7 @@ extension Router {
         let candidates = macos ? paths.filter { testEntrypoint($0) && !buildInput($0) } : []
         // A Core App-only input no longer selects all module tests. Still
         // trace any mixed shared fixture to its actual consuming modules.
-        let relevant = paths.filter { !coreAppInput($0) }
+        let relevant = paths.filter { !coreAppInput($0) && !compatibilityOnlyInput($0) && !reverseCompatibilityInput($0) }
         let shared = relevant.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) } &&
             relevant.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
         let owned = relevant.filter { owner($0) != nil && testInput($0) && mountedOwners($0).isEmpty }

@@ -1,24 +1,23 @@
 name: Native speed previews
 
 # The foreground XCTest is independent of the regular Build 2 gate.
-# Same input scope and full-run cadence as the previously integrated preview.
+# Run on affected inputs, and on explicit full verification.
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: '17 3 * * *'
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 env:
-  MGT_CI_FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
+  MGT_CI_FULL: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.run_attempt > 1 && format('rerun-{0}', github.run_id) || 'push') || github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
+  # Each main push owns its before..head scope; later pushes cannot replace it.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

@@ -1,5 +1,6 @@
 """Exercise the actual check runners without a native toolchain or game data."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -51,6 +52,24 @@ def check_runners(work: Path) -> None:
 
 
 def check_required_gates() -> None:
+    # Each scoped main push owns its own Git range; GitHub's concurrency queue
+    # cancels a waiting run sharing the same group even without cancel-in-progress.
+    for filename in ("build2-macos.yml", "linux-contracts.yml", "native-speed-preview.yml"):
+        source = (ROOT / ".github/workflows" / filename).read_text()
+        assert "\n  schedule:" not in source, filename
+        assert "github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id)" in source, filename
+        assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in source, filename
+        full_policy = next(line for line in source.splitlines() if "MGT_CI_FULL:" in line)
+        assert "'workflow_dispatch'" in full_policy and "'full-ci'" in full_policy, filename
+        if filename == "build2-macos.yml":
+            assert "options: [full, core-release]" in source and "default: full" in source
+            assert "inputs.verification != 'core-release'" in full_policy
+            assert "MGT_CI_CORE_RELEASE: ${{ (github.event_name == 'workflow_dispatch' && inputs.verification == 'core-release')" in source
+            assert "env.MGT_CI_CORE_RELEASE == '1'" in source.split("  app:\n", 1)[1].split("  packs:\n", 1)[0]
+            assert "name: compatibility (${{ needs.scope.outputs.compatibility }})" in source
+        else:
+            assert "inputs.verification" not in full_policy
+
     def run(workflow, name, environment):
         source = (ROOT / ".github/workflows" / workflow).read_text()
         step = source.split(f"      - name: {name}\n", 1)[1]
@@ -63,6 +82,8 @@ def check_required_gates() -> None:
         "SCOPE": "success", "RUN": "true", "APP_PLANNED": "true",
         "APP": "success", "TESTS": "success", "PACKS": "skipped", "PACKS_PLANNED": "[]",
         "MACOS_JOBS_PLANNED": '[{"name":"core"}]',
+        "COMPATIBILITY_PLANNED": "none", "COMPATIBILITY": "skipped",
+        "PACK_BATCHES_PLANNED": "[]",
     }
     cases = (
         ("linux-contracts.yml", "Require planned checks", linux, ("SCOPE", "CHECKS")),
@@ -77,11 +98,36 @@ def check_required_gates() -> None:
     docs = mac | {"RUN": "false", "APP_PLANNED": "false", "APP": "skipped", "TESTS": "skipped",
                   "MACOS_JOBS_PLANNED": "[]"}
     assert run("build2-macos.yml", "Require every macOS job", docs) == 0
-    pack = docs | {"RUN": "true", "PACKS_PLANNED": '["fixture"]', "PACKS": "success"}
+    pack = docs | {"RUN": "true", "PACKS_PLANNED": '["fixture"]', "PACKS": "success",
+                   "PACK_BATCHES_PLANNED": '[{"name":"fixture","packs":["fixture"]}]'}
     assert run("build2-macos.yml", "Require every macOS job", pack) == 0
     for state in ("", "failure", "cancelled", "pending", "skipped"):
         assert run("build2-macos.yml", "Require every macOS job", pack | {"PACKS": state}) != 0
     assert run("build2-macos.yml", "Require every macOS job", mac | {"PACKS": "success"}) != 0
     assert run("build2-macos.yml", "Require every macOS job", pack | {"RUN": "false"}) != 0
-    for key in ("RUN", "APP_PLANNED", "PACKS_PLANNED", "MACOS_JOBS_PLANNED"):
+    for selection in ("representative", "all"):
+        compatibility = docs | {"RUN": "true", "COMPATIBILITY_PLANNED": selection, "COMPATIBILITY": "success"}
+        assert run("build2-macos.yml", "Require every macOS job", compatibility) == 0
+        assert run("build2-macos.yml", "Require every macOS job", pack | {
+            "COMPATIBILITY_PLANNED": selection, "COMPATIBILITY": "success"}) == 0
+        for state in ("", "failure", "cancelled", "pending", "skipped"):
+            assert run("build2-macos.yml", "Require every macOS job", compatibility | {"COMPATIBILITY": state}) != 0
+        assert run("build2-macos.yml", "Require every macOS job", compatibility | {"RUN": "false"}) != 0
+    assert run("build2-macos.yml", "Require every macOS job", docs | {"COMPATIBILITY": "success"}) != 0
+    assert run("build2-macos.yml", "Require every macOS job", mac | {"COMPATIBILITY_PLANNED": "unknown"}) != 0
+    two_batches = pack | {"PACKS_PLANNED": '["alpha","beta"]',
+                          "PACK_BATCHES_PLANNED": '[{"name":"alpha","packs":["alpha"]},{"name":"beta","packs":["beta"]}]'}
+    assert run("build2-macos.yml", "Require every macOS job", two_batches) == 0
+    for batches in ("[]", '[{"name":"alpha","packs":["alpha"]}]',
+                    '[{"name":"alpha","packs":["alpha"]},{"name":"alpha","packs":["alpha"]}]',
+                    '[{"name":"wrong","packs":["alpha","beta"]}]'):
+        assert run("build2-macos.yml", "Require every macOS job", two_batches | {"PACK_BATCHES_PLANNED": batches}) != 0
+    hundred = [f"pack{i}" for i in range(100)]
+    batches = [{"name": "+".join(hundred[i:i+5]), "packs": hundred[i:i+5]} for i in range(0, 100, 5)]
+    hundred_plan = pack | {"PACKS_PLANNED": json.dumps(hundred), "PACK_BATCHES_PLANNED": json.dumps(batches)}
+    assert run("build2-macos.yml", "Require every macOS job", hundred_plan) == 0
+    oversized = [{"name": "+".join(hundred), "packs": hundred}]
+    assert run("build2-macos.yml", "Require every macOS job",
+               hundred_plan | {"PACK_BATCHES_PLANNED": json.dumps(oversized)}) != 0
+    for key in ("RUN", "APP_PLANNED", "PACKS_PLANNED", "PACK_BATCHES_PLANNED", "MACOS_JOBS_PLANNED", "COMPATIBILITY_PLANNED"):
         assert run("build2-macos.yml", "Require every macOS job", mac | {key: ""}) != 0, key

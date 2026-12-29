@@ -122,6 +122,14 @@ def test_release_dispatch():
             module = repo / "Modules" / game
             module.mkdir(parents=True)
             (module / "module.json").write_text(json.dumps(dict(id=game, packVersion="1.0.0")))
+        pins = repo / "tests/fixtures/pack_compatibility/releases.json"
+        pins.parent.mkdir(parents=True)
+        pins.write_text(json.dumps({"releases": [{"tag": tag} for tag in (
+            "pack-alpha-v1.0.0", "pack-alpha-v1.10.0", "pack-beta-v1.0.0")]}))
+        core_pin = repo / "tests/fixtures/core_compatibility/release.json"
+        core_pin.parent.mkdir()
+        core = {"tag": "v0.7.0", "revision": "a" * 40, "sha256": "b" * 64}
+        core_pin.write_text(json.dumps({"id": "core", **core}))
         git("add", ".")
         git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "candidate", "--no-gpg-sign")
         revision = git("rev-parse", "HEAD")
@@ -138,17 +146,76 @@ def test_release_dispatch():
             if game != "core":
                 path.with_name(name + ".sha256").write_text(f"{digests[game]}  {name}\n")
 
+        (pack_folder / "reverse-core-admission.json").write_text(json.dumps({
+            "schemaVersion": 1, "sourceRevision": revision, "core": core,
+            "candidates": {game: {"archive": f"MacGamingTrainer-{game}-1.0.0-{short}.zip",
+                                  "sha256": digests[game], "outcome": "admitted",
+                                  "missingCapabilities": []} for game in ("alpha", "beta")},
+        }))
         journal = root / "journal.jsonl"
         fake = root / "fake.py"
         fake.write_text(r"""
-import hashlib, json, os, pathlib, shutil, sys
+import hashlib, json, os, pathlib, shutil, subprocess, sys
 cmd, *args = sys.argv[1:]
 mode = os.environ.get("MODE", "")
 def log(*row):
     with open(os.environ["JOURNAL"], "a") as out: out.write(json.dumps(row) + "\n")
 sha = os.environ["GITHUB_SHA"]
 if cmd == "gh":
-    if args[0] == "api":
+    if args[0] == "api" and args[1].endswith("/releases/latest"):
+        assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/releases/latest"
+        log("latest-core")
+        if mode == "latest-core-failed": sys.exit(1)
+        result = {"tag_name": "v0.7.0", "draft": False, "prerelease": False}
+        if mode == "latest-core-newer": result["tag_name"] = "v0.7.0+b14"
+        if mode == "latest-core-pack": result["tag_name"] = "pack-alpha-v1.0.0"
+        if mode == "latest-core-draft": result["draft"] = True
+        if mode == "latest-core-prerelease": result["prerelease"] = True
+        if mode == "latest-core-missing": result.pop("tag_name")
+        print(json.dumps(result))
+    elif args[0] == "api" and args[1].endswith("/releases?per_page=100"):
+        assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100"
+        assert "--paginate" in args
+        log("stable-releases")
+        if mode == "release-list-failed": sys.exit(1)
+        def release(tag, draft=False, prerelease=False):
+            return dict(tag_name=tag, draft=draft, prerelease=prerelease)
+        # Two deliberately unsorted pages; 1.10.0 must outrank 1.9.0.
+        pages = [[release("v0.9.0"), release("pack-alpha-v1.10.0"),
+                  release("pack-beta-v99.0.0", draft=True)],
+                 [release("pack-alpha-v1.9.0"), release("pack-beta-v1.0.0"),
+                  release("pack-alpha-v9.0.0", prerelease=True)]]
+        if mode == "missing-newest": pages[1].append(release("pack-alpha-v1.11.0"))
+        if mode == "missing-new-pack": pages[1].append(release("pack-gamma-v1.0.0"))
+        for page in pages:
+            subprocess.run(["jq", "-r", args[-1]], input=json.dumps(page), text=True, check=True)
+    elif args[0] == "api" and "/jobs?" in args[1]:
+        assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['CANDIDATE_RUN']}/jobs?filter=latest&per_page=100"
+        assert "--paginate" in args and 'select(.name == "compatibility (all)")' in args[-1]
+        log("compatibility")
+        if mode in ("missing-compatibility", "representative-compatibility"):
+            pass  # Neither has an all-cohort job.
+        else:
+            row = "\t".join(("0" * 40 if mode == "wrong-compatibility-sha" else sha,
+                              "in_progress" if mode == "unfinished-compatibility" else "completed",
+                              "failure" if mode == "failed-compatibility" else "success"))
+            print(row)
+            if mode == "duplicate-compatibility": print(row)
+    elif args[0] == "api" and "/artifacts?" in args[1]:
+        assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['CANDIDATE_RUN']}/artifacts?per_page=100"
+        assert "--paginate" in args and "select(.expired == false)" in args[-1]
+        prefix = "MGT-pack-candidates-" + sha
+        suffixes = {
+            "batched": ["-alpha", "-beta"],
+            "missing-batch": ["-alpha"],
+            "duplicate-batch": ["-alpha", "-alpha+beta"],
+            "mixed-batch": ["", "-alpha"],
+            "wrong-batch": ["-alpha_extra", "-beta"],
+            "batched-corrupt": ["-alpha", "-beta"],
+        }.get(mode, [""])
+        print("\n".join(prefix + suffix for suffix in suffixes))
+        log("artifacts")
+    elif args[0] == "api":
         log("run", args[-1])
         value = dict(head_sha=sha, head_branch="main", repository=dict(full_name=os.environ["GITHUB_REPOSITORY"]),
                      path=".github/workflows/build2-macos.yml@main", event="workflow_dispatch", status="completed", conclusion="success")
@@ -163,11 +230,41 @@ if cmd == "gh":
         assert args[2] == os.environ["CANDIDATE_RUN"]
         assert args[args.index("--repo") + 1] == os.environ["GITHUB_REPOSITORY"]
         kind = "core" if name == "MacGamingTrainer-" + sha else "packs"
-        assert name == ("MacGamingTrainer-" if kind == "core" else "MGT-pack-candidates-") + sha
-        log("download", kind)
+        prefix = ("MacGamingTrainer-" if kind == "core" else "MGT-pack-candidates-") + sha
+        assert name == prefix or (kind == "packs" and name.startswith(prefix + "-"))
+        suffix = name.removeprefix(prefix)
+        ids = suffix[1:].split("+") if suffix else []
+        log("download", kind + (":" + "+".join(ids) if ids else ""))
         for path in (pathlib.Path(os.environ["ARTIFACTS"]) / kind).iterdir():
+            if path.name == "reverse-core-admission.json":
+                if mode == "reverse-missing": continue
+                receipt = json.loads(path.read_bytes())
+                if ids:
+                    receipt["candidates"] = {game: row for game, row in receipt["candidates"].items() if game in ids}
+                if mode == "reverse-schema": receipt["schemaVersion"] = 2
+                if mode == "reverse-source": receipt["sourceRevision"] = sha[:8]
+                if mode == "reverse-core-tag": receipt["core"]["tag"] = "v0.6.9"
+                if mode == "reverse-core-revision": receipt["core"]["revision"] = "c" * 40
+                if mode == "reverse-core-sha": receipt["core"]["sha256"] = "c" * 64
+                candidate = receipt["candidates"].get("alpha")
+                if candidate is not None:
+                    if mode == "reverse-archive": candidate["archive"] = "wrong.zip"
+                    if mode == "reverse-digest": candidate["sha256"] = "0" * 64
+                    if mode == "reverse-required":
+                        candidate.update(outcome="requires-new-core", missingCapabilities=["future_capability"])
+                    if mode == "reverse-missing-capability": candidate["missingCapabilities"] = ["future_capability"]
+                    if mode == "reverse-wrong-id":
+                        receipt["candidates"]["another"] = receipt["candidates"].pop("alpha")
+                if mode == "reverse-second-refused":
+                    receipt["candidates"]["beta"].update(outcome="requires-new-core", missingCapabilities=["new_capability"])
+                (out / path.name).write_text(json.dumps(receipt) +
+                                             ("\n" + json.dumps(receipt) if mode == "reverse-duplicate" else ""))
+                continue
             if mode == "missing-beta" and "-beta-" in path.name: continue
+            if ids and not any("-" + game + "-" in path.name for game in ids): continue
             shutil.copy2(path, out / path.name)
+            if mode == "batched-corrupt" and "-beta-" in path.name and path.suffix == ".zip":
+                with (out / path.name).open("ab") as changed: changed.write(b"changed")
     elif args[:2] == ["release", "view"]:
         log("prior-pack", args[2])
         if mode == "missing-prior": sys.exit(1)
@@ -245,6 +342,39 @@ else: raise AssertionError(cmd)
         for mode in ("wrong-sha", "wrong-workflow", "wrong-repo", "wrong-event", "failed-run"):
             rows = run(mode)
             assert [row[0] for row in rows] == ["run"], rows
+        missing_compatibility = ("missing-compatibility", "representative-compatibility",
+                                 "wrong-compatibility-sha", "unfinished-compatibility",
+                                 "failed-compatibility", "duplicate-compatibility")
+        for mode in missing_compatibility:
+            for target in ("core", "all"):
+                rows = run(mode, target=target)
+                assert [row[0] for row in rows] == ["run", "compatibility"], rows
+        rows = run("missing-compatibility", target="pack", pack="alpha",
+                   expected={"alpha": digests["alpha"]}, succeeds=True)
+        assert not any(row[0] in ("compatibility", "stable-releases") for row in rows)
+        for mode in ("missing-newest", "missing-new-pack", "release-list-failed"):
+            for target in ("core", "all"):
+                rows = run(mode, target=target)
+                assert [row[0] for row in rows] == ["run", "compatibility", "stable-releases"], rows
+        rows = run("missing-newest", target="pack", pack="alpha",
+                   expected={"alpha": digests["alpha"]}, succeeds=True)
+        assert "latest-core" in [row[0] for row in rows]
+        assert not any(row[0] == "stable-releases" for row in rows)
+        for mode in ("latest-core-failed", "latest-core-newer", "latest-core-pack",
+                     "latest-core-draft", "latest-core-prerelease", "latest-core-missing"):
+            rows = run(mode, target="pack", pack="alpha", expected={"alpha": digests["alpha"]})
+            assert [row[0] for row in rows] == ["run", "latest-core"], rows
+        rows = run("latest-core-newer")
+        assert [row[0] for row in rows] == ["run", "compatibility", "stable-releases", "latest-core"], rows
+        for mode in ("reverse-missing", "reverse-duplicate", "reverse-schema", "reverse-source", "reverse-core-tag",
+                     "reverse-core-revision", "reverse-core-sha", "reverse-archive", "reverse-digest",
+                     "reverse-required", "reverse-missing-capability", "reverse-wrong-id"):
+            run(mode, target="pack", pack="alpha", expected={"alpha": digests["alpha"]})
+        run("reverse-required")
+        run("reverse-second-refused")  # every selected Pack must be admitted before any tag
+        rows = run("reverse-second-refused", target="pack", pack="alpha",
+                   expected={"alpha": digests["alpha"]}, succeeds=True)
+        assert [row[1] for row in rows if row[0] == "publish"] == ["alpha"], rows
         run(expected={"core": digests["core"]})
         run("missing-beta")
         run(expected=digests | {"core": "0" * 64})
@@ -259,6 +389,14 @@ else: raise AssertionError(cmd)
         rows = run(target="pack", pack="alpha", expected={"alpha": digests["alpha"]}, succeeds=True)
         assert [row[1] for row in rows if row[0] == "download"] == ["packs"]
         assert [row[1] for row in rows if row[0] == "publish"] == ["alpha"]
+        rows = run("batched", succeeds=True)
+        assert [row[1] for row in rows if row[0] == "download"] == ["core", "packs:alpha", "packs:beta"]
+        assert [row[1] for row in rows if row[0] == "publish"] == ["alpha", "beta", "core"]
+        rows = run("batched", target="pack", pack="beta", expected={"beta": digests["beta"]}, succeeds=True)
+        assert [row[1] for row in rows if row[0] == "download"] == ["packs:beta"]
+        assert [row[1] for row in rows if row[0] == "publish"] == ["beta"]
+        for mode in ("missing-batch", "duplicate-batch", "mixed-batch", "wrong-batch", "batched-corrupt"):
+            run(mode)
         git("remote", "add", "origin", str(repo))
         git("tag", "pack-alpha-v1.0.0", "v0.6.1")
         git("tag", "pack-beta-v1.0.0")
@@ -270,7 +408,8 @@ else: raise AssertionError(cmd)
         run("wrong-prior-bytes", target="core")
         run("wrong-prior-sidecar", target="core")
         run(target="core", expected=digests | {"beta": "0" * 64})
-        rows = run(target="core", succeeds=True)
+        rows = run("latest-core-newer", target="core", succeeds=True)
+        assert not any(row[0] == "latest-core" for row in rows)
         assert [row[1] for row in rows if row[0] == "download"] == ["core"]
         assert [row[1] for row in rows if row[0] == "prior-bytes"] == ["alpha", "beta"]
         assert [row[1] for row in rows if row[0] == "publish"] == ["core"]

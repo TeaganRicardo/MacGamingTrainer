@@ -110,7 +110,7 @@ enum BuildPackArtifact {
         let requirements = try MGTModuleManifestContract.object(raw["buildRequirements"] ?? [:], "buildRequirements")
         let needsTimeWarp = try MGTModuleManifestContract.bool(requirements["processTimeWarp"], false, "processTimeWarp")
         if needsTimeWarp {
-            try BuildVerify.equalFile(BuildIO.root.appendingPathComponent("Native/ProcessTimeWarp/vendor/fishhook/LICENSE"),
+            try BuildVerify.equalFile(BuildIO.root.appendingPathComponent(MGTProductInputPaths.timeWarpSources + "/vendor/fishhook/LICENSE"),
                                       pack.appendingPathComponent("native/LICENSE.fishhook"))
         }
 

@@ -1,0 +1,54 @@
+{
+  "representative": [
+    "pack-deadcells-v1.0.0",
+    "pack-hades2-v1.0.0",
+    "pack-lies_of_p-v1.1.0"
+  ],
+  "releases": [
+    {
+      "id": "dave_the_diver",
+      "version": "1.0.0",
+      "tag": "pack-dave_the_diver-v1.0.0",
+      "revision": "08a3592265e31c77092fa8a05056f74409f2fc6e",
+      "asset": "MacGamingTrainer-dave_the_diver-1.0.0-08a35922.zip",
+      "sha256": "c6ad9b8fd14163f4ae97c3508c285ac5446f91ee87ccaa6657f9fcb92feba030",
+      "bytes": 893801
+    },
+    {
+      "id": "deadcells",
+      "version": "1.0.0",
+      "tag": "pack-deadcells-v1.0.0",
+      "revision": "08a3592265e31c77092fa8a05056f74409f2fc6e",
+      "asset": "MacGamingTrainer-deadcells-1.0.0-08a35922.zip",
+      "sha256": "dc432fcae467931a2d5138534ddb55318ab66c389534d3ac7d10bcbe48995f4c",
+      "bytes": 1542417
+    },
+    {
+      "id": "hades",
+      "version": "1.0.0",
+      "tag": "pack-hades-v1.0.0",
+      "revision": "08a3592265e31c77092fa8a05056f74409f2fc6e",
+      "asset": "MacGamingTrainer-hades-1.0.0-08a35922.zip",
+      "sha256": "eab2cd65db1ee36d98295b1522fd7244bf6f3a04834223935ca55a9331fe3bb7",
+      "bytes": 2510094
+    },
+    {
+      "id": "hades2",
+      "version": "1.0.0",
+      "tag": "pack-hades2-v1.0.0",
+      "revision": "08a3592265e31c77092fa8a05056f74409f2fc6e",
+      "asset": "MacGamingTrainer-hades2-1.0.0-08a35922.zip",
+      "sha256": "0e80cd22546bdb07b63c29cd9d10d43726f59d48bfeaf94e04f3658cc438d476",
+      "bytes": 2356683
+    },
+    {
+      "id": "lies_of_p",
+      "version": "1.1.0",
+      "tag": "pack-lies_of_p-v1.1.0",
+      "revision": "08a3592265e31c77092fa8a05056f74409f2fc6e",
+      "asset": "MacGamingTrainer-lies_of_p-1.1.0-08a35922.zip",
+      "sha256": "3128da20b45995bbc01f7ceae5342f34c1d7fafd00591cb88ab45b60bdd9ead3",
+      "bytes": 1844231
+    }
+  ]
+}

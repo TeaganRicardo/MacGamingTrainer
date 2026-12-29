@@ -236,18 +236,17 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
     return (enumName, lines.joined(separator: "\n"))
 }
 func workerSharedCoreSources(_ root: URL, layout: WorkerBindingLayout) -> [URL] {
-    let runtime = ["Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/WorkbenchState.swift", "Sources/Core/Runtime/TrainerTargetExecutable.swift", "Sources/Core/Save/TrainerSaveRequest.swift"]
-    let paths = layout == .flattened ? ["Sources/Core/Runtime/TrainerJSON.swift"] + runtime : runtime
-    return paths.map { root.appendingPathComponent($0) }
+    let paths = MGTProductInputPaths.workerCoreSources
+    return (layout == .flattened ? paths : Array(paths.dropFirst())).map { root.appendingPathComponent($0) }
 }
 
 func sharedSources(_ root: URL) throws -> [URL] {
-    let fm = FileManager.default, backend = root.appendingPathComponent("Sources/Backend")
+    let fm = FileManager.default, backend = root.appendingPathComponent(MGTProductInputPaths.backendSources)
     let files: [URL]
     if fm.fileExists(atPath: root.appendingPathComponent(".git").path) {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--", "Sources/Backend"]
+        process.arguments = ["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--", MGTProductInputPaths.backendSources]
         process.standardOutput = pipe
         try process.run()
         let bytes = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()

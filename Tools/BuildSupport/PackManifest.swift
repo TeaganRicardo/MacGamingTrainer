@@ -38,6 +38,52 @@ enum BuildPackManifest {
         guard rootKind == .directory else {
             throw BuildToolError("Pack path is not a directory: \(resolvedPack.path)")
         }
+        let manifest = try project(manifestURL: manifestURL, workerRelativePath: workerRelativePath,
+                                   architectures: architectures, collectFiles: { try collectFiles(in: resolvedPack) }) { path in
+            try Data(contentsOf: resolvedPack.appendingPathComponent(path))
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        var encoded = try encoder.encode(manifest)
+        encoded.append(10)
+
+        let destination = (outputURL ?? resolvedPack.appendingPathComponent(GamePackManifest.fileName)).standardizedFileURL
+        _ = try GamePackValidator.validateManifestData(encoded)
+        try encoded.write(to: destination, options: .atomic)
+        if destination == resolvedPack.appendingPathComponent(GamePackManifest.fileName).standardizedFileURL {
+            return try GamePackValidator.validatePack(at: resolvedPack)
+        }
+        return manifest
+    }
+
+    /// Check the current source declarations, not a hypothetical built Pack.
+    /// No manifest is written and there are no fabricated binary/file proofs.
+    static func validateSourceDeclaration(manifestURL: URL) throws {
+        let source = manifestURL.deletingLastPathComponent()
+        let raw = try MGTBuildManifest.json(manifestURL)
+        let id = try MGTBuildManifest.string(raw["id"], "id")
+        let resources = try MGTBuildManifest.array(raw["appResources"], "appResources")
+        var sources: [String: URL] = [:]
+        for entry in resources {
+            let resource = try MGTBuildManifest.object(entry, "appResource")
+            let name = try MGTBuildManifest.relative(resource["destination"], "appResources.destination")
+            let path = try MGTBuildManifest.resourceSource(resource["source"], build: raw["supportedBuild"] as? [String: Any])
+            sources[name] = try MGTBuildManifest.resolved(source, path, "appResource source")
+        }
+        func readResource(_ name: String) throws -> Data {
+            guard let url = sources[name] else { throw BuildToolError("Missing declared source resource: \(name)") }
+            return try Data(contentsOf: url)
+        }
+        let declaration = try project(manifestURL: manifestURL, workerRelativePath: "worker/\(id)-worker",
+                                      architectures: [], collectFiles: nil, resource: readResource)
+        _ = try GamePackValidator.validateDeclaration(declaration)
+        _ = try GamePackWorkbench.load(for: declaration, resource: readResource)
+    }
+
+    private static func project(
+        manifestURL: URL, workerRelativePath: String, architectures: [String],
+        collectFiles: (() throws -> [GamePackManifest.FileEntry])?, resource: (String) throws -> Data
+    ) throws -> GamePackManifest {
         let manifestData = try Data(contentsOf: manifestURL)
         guard let raw = try MGTMetadataJSON.decode(manifestData) as? [String: Any] else {
             throw BuildToolError("Module manifest must be a JSON object: \(manifestURL.path)")
@@ -141,22 +187,28 @@ enum BuildPackManifest {
         let effectiveArches = try MGTBuildManifest.workerPlatform(raw).resolvedArchitectures(architectures)
         let signingIdentifier = try BuildSigning.workerIdentifier(rawManifest: raw, id: id)
 
-        let fileEntries = try collectFiles(in: resolvedPack)
-        guard let workerEntry = fileEntries.first(where: { $0.path == cleanWorkerPath }) else {
-            throw BuildToolError("Staged worker binary missing from pack directory: \(cleanWorkerPath)")
+        let files = try collectFiles?()
+        let workerHash: String
+        if let files {
+            guard let entry = files.first(where: { $0.path == cleanWorkerPath }) else {
+                throw BuildToolError("Staged worker binary missing from pack directory: \(cleanWorkerPath)")
+            }
+            workerHash = entry.sha256
+        } else {
+            workerHash = "" // No compiled worker, and no serialized manifest.
         }
         let worker = GamePackManifest.WorkerBinary(
             path: cleanWorkerPath,
             architectures: effectiveArches,
-            sha256: workerEntry.sha256,
+            sha256: workerHash,
             signingIdentifier: signingIdentifier
         )
 
         let workbench = try capabilities.workbench.map { path in
-            let workbenchURL = resolvedPack.appendingPathComponent(try MGTModuleManifestContract.relative(path, "workbench path"))
-            return try JSONDecoder().decode(GamePackWorkbench.self, from: Data(contentsOf: workbenchURL))
+            try JSONDecoder().decode(GamePackWorkbench.self,
+                                     from: resource(try MGTModuleManifestContract.relative(path, "workbench path")))
         }
-        let manifest = GamePackManifest(
+        return GamePackManifest(
             packSchemaVersion: GamePackManifest.currentSchemaVersion,
             id: id,
             displayName: displayName,
@@ -172,22 +224,8 @@ enum BuildPackManifest {
             capabilities: capabilities,
             commands: commandRules,
             resources: resources,
-            files: fileEntries
+            files: files ?? []
         )
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        var encoded = try encoder.encode(manifest)
-        encoded.append(10)
-
-        let destination = (outputURL ?? resolvedPack.appendingPathComponent(GamePackManifest.fileName)).standardizedFileURL
-        let encodedData = encoded
-        _ = try GamePackValidator.validateManifestData(encodedData)
-        try encodedData.write(to: destination, options: .atomic)
-        if destination == resolvedPack.appendingPathComponent(GamePackManifest.fileName).standardizedFileURL {
-            return try GamePackValidator.validatePack(at: resolvedPack)
-        }
-        return manifest
     }
 
     private static func collectFiles(in root: URL) throws -> [GamePackManifest.FileEntry] {
@@ -232,6 +270,18 @@ enum BuildPackManifest {
 
     static func run(_ command: String, _ arguments: [String]) throws -> Bool {
         switch command {
+        case "validate-pack-declarations":
+            guard arguments == ["--all"] else { throw BuildToolError("Usage: validate-pack-declarations --all") }
+            let root = BuildManifest.root()
+            // Keep the same module/command metadata and source path checks as
+            // the actual producer, then read the declared workbench resources.
+            try BuildManifest.validate(["--all"], root: root) { declaration, manifest in
+                _ = try commands(declaration.deletingLastPathComponent().appendingPathComponent("commands.json"), manifest: manifest)
+            }
+            for id in try MGTBuildManifest.discoverModuleIDs(root: root) {
+                try validateSourceDeclaration(manifestURL: root.appendingPathComponent("Modules/\(id)/module.json"))
+            }
+            return true
         case "emit-pack-manifest":
             var manifestPath: String?
             var packDirPath: String?

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-# mgt-test: both
-"""Portable Core percent fields and control presentation contracts."""
+"""Portable Core percent fields and control declarations (synthetic SwiftUI)."""
 
 from copy import deepcopy
 import json

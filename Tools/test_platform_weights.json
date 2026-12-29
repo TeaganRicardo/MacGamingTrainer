@@ -13,7 +13,7 @@
   "tests/test_development_worker_macos.py": 43,
   "tests/test_pack_manifest_contract.py": 41,
   "Modules/hades/tests/test_hades_direct_session.py": 38,
-  "tests/test_backend_request_interaction.py": 34,
+  "tests/test_offline_xctest_runner.py": 34,
   "tests/test_backend_request_outcomes.py": 33,
   "Modules/hades/tests/test_hades_worker_save_replay.py": 32,
   "Modules/hades2/tests/test_hades2_worker_reads.py": 31,
@@ -42,6 +42,5 @@
   "Modules/hades2/tests/test_hades2_rendezvous_time_warp_macos.py": 2,
   "tests/test_lua_literal.py": 2,
   "tests/test_owned_mailbox_receipts.py": 2,
-  "tests/test_core_percent_fields.py": 1,
   "tests/test_process_time_warp_bindings_macos.py": 1
 }
