@@ -38,7 +38,7 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
                     topPadding: 0, bottomPadding: 0
                 )
             }
-            if let error = model.recovery.failure, !model.repairUnconfirmed {
+            if let error = model.recovery.failure, !model.repairUnconfirmed, model.recoveryInventoryFailure == nil {
                 TrainerSaveEditorFailureBanner(failures: [error], topPadding: 0, bottomPadding: 0)
             }
             if let plan = model.unconfirmedRepair {
@@ -60,6 +60,8 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
                     Text(text("wholeSetRestore")).font(.callout)
                 }
                 Text(text("openAgain")).font(.callout)
+            } else if let error = model.recoveryInventoryFailure {
+                TrainerSaveEditorFailureBanner(failures: [error], topPadding: 0, bottomPadding: 0)
             } else if let plan = model.repairPlan {
                 files(plan)
                 Text(text("sourceDigest", [plan.sourceSHA256])).font(.caption.monospaced()).textSelection(.enabled)
@@ -91,6 +93,12 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
                                                  widthRole: .sheet) {
                         guard active(), model.unconfirmedRepair?.reviewID == pending.reviewID else { return }
                         model.acknowledgeRepairReview()
+                    }
+                } else if model.recoveryInventoryFailure != nil && model.repairReceipt == nil {
+                    TrainerSecondaryActionButton(title: localization.localized("host.saveEditor.refreshFiles"),
+                                                 enabled: !model.busy, widthRole: .sheet) {
+                        guard choosing(), model.recoveryInventoryFailure != nil else { return }
+                        model.refreshRecoveryInventory()
                     }
                 } else if let plan = model.repairPlan {
                     Group {

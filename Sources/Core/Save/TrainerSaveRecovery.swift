@@ -170,6 +170,7 @@ package final class TrainerSaveRecoveryState: ObservableObject {
 
 package struct TrainerSaveRecoveryDraft {
     package init() {}
+    fileprivate let id = UUID()
     package var sourceID = ""
     package var targetID = ""
     package var prepared: (plan: TrainerSaveRecoveryPlan, lifecycle: UUID, revision: UUID)?
@@ -185,6 +186,7 @@ package protocol TrainerRecoverableSaveDocument: AnyObject, ObservableObject {
     var recovery: TrainerSaveRecoveryDraft { get set }
     var recoverySources: [TrainerSaveRecoveryFile] { get }
     var recoveryTargets: [TrainerSaveRecoveryFile] { get }
+    var recoveryInventoryFailure: TrainerTextToken? { get }
     var sourceIssues: [TrainerSaveSourceIssue] { get }
     var snapshotID: String? { get }
     var language: TrainerPresentationLanguage { get }
@@ -211,7 +213,7 @@ package extension TrainerRecoverableSaveDocument {
     }
     var unconfirmedRepair: TrainerSaveRecoveryPlan? { repairState.unconfirmed }
     var repairUnconfirmed: Bool { unconfirmedRepair != nil }
-    var canChooseRepair: Bool { canWriteRecovery && repairState.available }
+    var canChooseRepair: Bool { canWriteRecovery && repairState.available && recoveryInventoryFailure == nil }
 
     private var repairSelection: (TrainerSaveRecoveryFile, TrainerSaveRecoveryFile)? {
         guard let source = recoverySources.first(where: { $0.id.utf8.elementsEqual(recovery.sourceID.utf8) }),
@@ -259,13 +261,14 @@ package extension TrainerRecoverableSaveDocument {
               let revision = repairState.beginPreview() else { return }
         recovery.failure = nil
         let lifecycle = client.backendLifecycleID
+        let draft = recovery.id
         let snapshot = snapshotID
         var params: [String: Any] = ["source": source.identity, "target": target.identity, "language": language.rawValue]
         if let snapshot { params["snapshotId"] = snapshot }
         sendRepair(
             "save_editor_preview_recovery", params: params, timeout: 35,
             onReply: { [weak self] reply in
-                guard let self, self.repairState.revision == revision else { return }
+                guard let self, self.recovery.id == draft, self.repairState.revision == revision else { return }
                 guard reply.success, let result = reply.result,
                       let plan = TrainerSaveRecoveryPlan(result, source: source, target: target,
                                                          snapshotID: snapshot) else {
@@ -274,7 +277,10 @@ package extension TrainerRecoverableSaveDocument {
                 }
                 self.recovery.prepared = (plan, lifecycle, revision)
             },
-            onTransportFailure: { [weak self] failure in self?.recovery.failure = failure.token }
+            onTransportFailure: { [weak self] failure in
+                guard let self, self.recovery.id == draft, self.repairState.revision == revision else { return }
+                self.recovery.failure = failure.token
+            }
         )
     }
 

@@ -81,6 +81,12 @@ for line in sys.stdin:
             result["recoveryTargets"].append({"rootId": "main", "relativePath": "cassé.json"})
         if Path(__file__).with_name("omit-default").exists():
             del result["defaultSource"]
+        fault = Path(__file__).with_name("bad-inventory")
+        if fault.exists():
+            if fault.read_text() == "malformed":
+                result["recoveryTargets"] = "unavailable"
+            else:
+                reply.update(ok=False, error={"code": "save_busy", "presentation": "host.save.error.busy"})
     elif command in ("save_editor_open", "save_editor_target"):
         gate = Path(__file__).with_name("hold-target")
         if command == "save_editor_target":
@@ -220,7 +226,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
         "save_editor_target", "save_editor_stage", "save_editor_apply", "save_editor_close",
     }] == ["save_editor_target", "save_editor_target", "save_editor_stage"] + ["save_editor_target"] * 8 + ["save_editor_close"]
     previews = [r for r in commands if r["command"] == "save_editor_preview_recovery"]
-    assert [r["params"].get("snapshotId") for r in previews] == [None, "source-backup"]
+    assert [r["params"].get("snapshotId") for r in previews] == [None, "source-backup", "source-backup"]
     assert not any(r["command"] == "save_editor_confirm_recovery" for r in commands)
     print("core_save_editor_ownership_macos_ok", flush=True)
     for locale in ("en", "zh-CN"):
