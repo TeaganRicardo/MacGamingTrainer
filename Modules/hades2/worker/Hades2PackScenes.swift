@@ -51,6 +51,14 @@ enum Hades2PackScenes {
         }
         c["chaosGateProbability"] = probability(state["chaosGateProbability"])
         c["generateChaosGate"] = scope(fields(state["chaosGateTarget"]), ready: ready, absent: "hades2.chaosGate.unavailable.scene")
+        c.merge(facilityControls(state, ready: ready)) { _, value in value }
+        c.merge(world(state, ready: ready)) { _, value in value }
+        c.merge(catalog(state, ready: ready)) { _, value in value }
+        c.merge(traits(state, ready: ready)) { _, value in value }
+        return c
+    }
+    private static func facilityControls(_ state: BackendFields, ready: Bool) -> [String: Control] {
+        var c: [String: Control] = [:]
         var facilities: [Choice] = [], targets: BackendFields = [:]
         if ready { for row in rows(state["facilityChoices"] ?? state["facilityOptions"]) {
             guard let id = text(row["id"]), let label = text(row["labelKey"]) else { continue }
@@ -60,30 +68,46 @@ enum Hades2PackScenes {
         } }
         c["facilityChoice"] = .init(choices: facilities, selected: facilities.first(where: { $0.enabled == true }).map { .string($0.id) })
         c["generateChamberFacility"] = action(targets, reason: text(state["facilityReason"]) ?? "hades2.facility.empty")
-        c.merge(world(state, ready: ready)) { _, value in value }
-        c.merge(catalog(state, ready: ready)) { _, value in value }
-        c.merge(traits(state, ready: ready)) { _, value in value }
-        c.merge(Hades2PackAcquisition.project(state, ready: ready)) { _, value in value }
         return c
     }
+    static func isReady(_ state: BackendFields) -> Bool {
+        state["connected"] == .bool(true) && state["status"] == .string("ready")
+            && state["hasCurrentRuntimeObservations"] != .bool(false) && state["runtimeOutcomeUnknown"] != .bool(true)
+            && text(state["catalogGeneration"]) != nil
+    }
     static func project(_ state: BackendFields) -> [String: Control] {
-        project(state, ready: state["connected"] == .bool(true) && state["status"] == .string("ready")
-            && state["hasCurrentRuntimeObservations"] != .bool(false) && text(state["catalogGeneration"]) != nil)
+        project(state, ready: isReady(state))
     }
     static func parameters(_ command: String, params: [String: Any], current: BackendFields) throws -> (String, [String: Any]) {
-        let row: String, selector: String
-        switch command {
-        case "generate_chamber_facility": row = "generateChamberFacility"; selector = "facility"
-        case "apply_world_exit": row = "applyWorldExit"; selector = "selection"
-        case "apply_world_occurrence": row = "applyNextOccurrence"; selector = "target"
-        case "spawn_reward":
-            switch params["packGroup"] as? String { case "olympian": row = "spawnOlympian"; case "pickup": row = "spawnPickup"; case "special": row = "spawnSpecial"; default: throw WorkerFailure("invalid_request", "hades2.error.selectReward") }
-            selector = "selection"
-        default: row = command; selector = "subject"
-        }
         let stale = WorkerFailure("stale_action", "host.workbench.unavailable")
+        guard isReady(current) else { throw stale }
+        // Validate against the same control as the visible menu without
+        // rebuilding other directories such as all traits for a pickup.
+        let row: String, selector: String, controls: [String: Control]
+        switch command {
+        case "generate_chamber_facility":
+            row = "generateChamberFacility"; selector = "facility"
+            controls = facilityControls(current, ready: true)
+        case "apply_world_exit", "apply_world_occurrence":
+            row = command == "apply_world_exit" ? "applyWorldExit" : "applyNextOccurrence"
+            selector = command == "apply_world_exit" ? "selection" : "target"
+            controls = world(current, ready: true)
+        case "spawn_reward":
+            switch params["packGroup"] as? String {
+            case "olympian": row = "spawnOlympian"
+            case "pickup": row = "spawnPickup"
+            case "special": row = "spawnSpecial"
+            default: throw WorkerFailure("invalid_request", "hades2.error.selectReward")
+            }
+            selector = "selection"
+            controls = catalog(current, ready: true)
+        default:
+            guard traitCommands.contains(command) else { throw stale }
+            row = command; selector = "subject"
+            controls = traits(current, ready: true)
+        }
         guard let id = params[selector] as? String, let supplied = params["selectionEvidence"] as? [String: Any], let original = supplied[id] as? [String: Any],
-              let expected = fields(project(current)[row]?.binding?["selectionEvidence"])[id],
+              let expected = fields(controls[row]?.binding?["selectionEvidence"])[id],
               let typed = try? original.mapValues(BackendValue.init), BackendValue.object(typed).sameWireIdentity(as: expected),
               let nativeCommand = original["command"] as? String, var args = original["params"] as? [String: Any] else { throw stale }
         if command == "apply_world_exit", params["doorToken"] as? String != args["doorToken"] as? String { throw stale }
@@ -249,7 +273,12 @@ enum Hades2PackScenes {
     private static func catalog(_ state: BackendFields, ready: Bool) -> [String:Control] {
         func ordered(_ input:[BackendFields]) -> [BackendFields] { input.sorted { l,r in for key in ["sortSection","sortGroup","sortOrder"] { let a=l[key]?.number ?? .infinity,b=r[key]?.number ?? .infinity; if a != b { return a<b } }; return (text(l["id"]) ?? "") < (text(r["id"]) ?? "") } }
         let browseOnly = state["workbenchCatalogBrowsableOnly"] == .bool(true)
-        let raw = ordered(rows(state["rewards"] ?? state["boons"])), cap = fields(state["capabilities"]), generation = browseOnly ? nil : text(state["catalogGeneration"])
+        // Exact rewards use a separate directory. A native picker exposed by
+        // one of those rewards still belongs in the special-reward menu.
+        let raw = ordered(rows(state["rewards"] ?? state["boons"]).filter {
+            $0["group"] != .string("exact") || $0["nativeChoice"] == .bool(true)
+        })
+        let cap = fields(state["capabilities"]), generation = browseOnly ? nil : text(state["catalogGeneration"])
         let staticSources = Set(raw.filter{isBrowsable($0) && $0["nativeChoice"] == .bool(true)}.compactMap{text($0["sourceId"])})
         var special = raw.filter{$0["group"] == .string("special")}, seen=Set<String>(), c:[String:Control]=[:]
         for item in raw where item["nativeChoice"] == .bool(true) { guard let source=text(item["sourceId"]),seen.insert(source).inserted else {continue}; var row=item;row["id"] = .string("native-choice:"+source);row["kind"] = .string("native_choice");row["name"] = item["nativeChoiceTitle"] ?? item["sectionTitle"];row["englishName"] = item["nativeChoiceEnglishTitle"] ?? item["englishSectionTitle"];row["officialDescription"] = nil;row["sortOrder"] = .integer(.min);special.append(row) }

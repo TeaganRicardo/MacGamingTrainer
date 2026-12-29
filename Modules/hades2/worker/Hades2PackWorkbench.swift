@@ -243,7 +243,10 @@ enum Hades2PackWorkbench {
         let garden = canMutate && capabilities["matureGarden"] == .bool(true) ? string(state["gardenScopeToken"]) : nil
         controls["matureGarden"] = .init(issue: garden == nil ? .init("hades2.garden.unavailable") : nil,
             binding: garden.map { ["scopeToken": .string($0)] })
-        controls.merge(Hades2PackScenes.project(state, ready: canMutate && state["status"] == .string("ready"))) { _, value in value }
+        let ready = Hades2PackScenes.isReady(state)
+        controls.merge(Hades2PackScenes.project(state, ready: ready)) { _, value in value }
+        let acquisition = Hades2PackAcquisition.project(state, ready: ready)
+        controls.merge(acquisition.controls) { _, value in value }
         let rarity = object(state["boonRarity"]), raritySupported = support["boonRarityEnabled"] != .bool(false), rarityEnabled = desired["boonRarityEnabled"] == .bool(true)
         controls["boonMinimumRarity"] = .init(value: rarity["target"], issue: raritySupported && rarity["target"] != nil ? nil : unavailable,
             choices: ["Common", "Rare", "Epic", "Heroic"].map { .init(id: $0, title: .init("hades2.rarity." + $0)) })
@@ -271,6 +274,7 @@ enum Hades2PackWorkbench {
         let revision = object(state["runtimeDiagnostics"])["revision"]
         return .init(connected: connected, waiting: !connected && state["status"] == .string("waiting"),
                      status: status.map { .init($0) }, detail: detail, controls: controls,
+                     lists: acquisition.lists.isEmpty ? nil : acquisition.lists,
                      connectionMode: .attachable, sessionIssues: sessionIssues,
                      currentIssues: currentIssues(state, controls: controls, materials: materials),
                      gameVersion: version.isEmpty ? nil : version, runtimeRevision: string(revision) ?? number(revision).map { String(describing: $0.foundation) },
@@ -373,6 +377,40 @@ enum Hades2PackWorkbench {
         if raw["connected"] == nil { return try raw.mapValues(BackendValue.init) }
         return try raw.filter { reportKeys.contains($0.key) }.mapValues(BackendValue.init)
     }
+    /// Keep shortcut feedback on the existing workbench object. A successful
+    /// response can then encode the entire catalog once, directly into the reply.
+    private struct Report: Codable {
+        let state: WorkbenchState
+        let feedback: String?
+        private enum Keys: String, CodingKey { case shortcutFeedback }
+
+        init?(_ input: BackendFields, materials: WorkbenchState.ResourceObservation?,
+              request: WorkerInvocation?, notice: WorkbenchState.ReceiptNotice?) {
+            guard var state = project(input, materials: materials) else { return nil }
+            state.notice = notice
+            self.state = state
+            feedback = string(input["localCleanup"]) != nil ? "unconfirmed"
+                : request.flatMap { shortcutFeedback($0, state: input) }
+        }
+        init(from decoder: Decoder) throws {
+            state = try WorkbenchState(from: decoder)
+            feedback = try decoder.container(keyedBy: Keys.self).decodeIfPresent(String.self, forKey: .shortcutFeedback)
+        }
+        func encode(to encoder: Encoder) throws {
+            try state.encode(to: encoder)
+            var extra = encoder.container(keyedBy: Keys.self)
+            try extra.encodeIfPresent(feedback, forKey: .shortcutFeedback)
+        }
+    }
+
+    private struct Body: Codable {
+        let workbench: Report
+        let profiles: BackendValue?
+        let shortcuts: BackendValue?
+        let loadedProfile: BackendValue?
+        let operation: BackendValue?
+    }
+
     struct Response: WorkerResponse {
         let reply: WorkerReply
         let input: BackendFields
@@ -380,22 +418,24 @@ enum Hades2PackWorkbench {
         let request: WorkerInvocation
         let notice: WorkbenchState.ReceiptNotice?
         func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
-            let output = try Hades2PackWorkbench.fields(input, materials: materials, request: request, notice: notice)
-            return try TypedWorkerReply(body: output, target: .init(evidence: reply.target)).encode(id: id, identity: identity)
+            let target = BackendTargetScope(evidence: reply.target)
+            guard let report = Report(input, materials: materials, request: request, notice: notice) else {
+                return try TypedWorkerReply(body: input, target: target).encode(id: id, identity: identity)
+            }
+            let body = Body(workbench: report, profiles: input["profiles"], shortcuts: input["shortcuts"],
+                            loadedProfile: input["loadedProfile"], operation: input["operation"])
+            return try TypedWorkerReply(body: body, target: target).encode(id: id, identity: identity)
         }
     }
+
+    /// Error observations must provide their state as discrete wire fields.
     static func fields(_ input: BackendFields, materials: WorkbenchState.ResourceObservation? = nil,
                        request: WorkerInvocation? = nil, notice: WorkbenchState.ReceiptNotice? = nil) throws -> BackendFields {
-        guard var state = project(input, materials: materials) else { return input }
-        state.notice = notice
+        guard let report = Report(input, materials: materials, request: request, notice: notice) else { return input }
         var output = input.filter { ["profiles", "shortcuts", "loadedProfile", "operation"].contains($0.key) }
-        var report = try state.wireFields()
-        if string(input["localCleanup"]) != nil {
-            report["shortcutFeedback"] = .string("unconfirmed")
-        } else if let request, let feedback = shortcutFeedback(request, state: input) {
-            report["shortcutFeedback"] = .string(feedback)
-        }
-        output[WorkbenchState.payloadKey] = .object(report)
+        var state = try report.state.wireFields()
+        state["shortcutFeedback"] = report.feedback.map(BackendValue.string)
+        output[WorkbenchState.payloadKey] = .object(state)
         return output
     }
 
