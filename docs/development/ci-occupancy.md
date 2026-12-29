@@ -27,6 +27,12 @@ bash Tools/run_macos_checks.sh --scope core --overlap-offline
 Both runners accept `all` or one owner. Keep a shared assertion with its
 owner and exercise the game-specific behavior through the Pack.
 
+The macOS runner runs tests serially by default. CI uses `--overlap-offline`
+to run one [listed headless test](../../Tools/run_macos_checks.sh) at a time
+alongside the foreground tests. Each background test gets a private `HOME`
+and `TMPDIR`. Required native numeric journeys stay in the foreground and
+must report their completion marker. A failure in either slot fails the scope.
+
 | Scope | Behavior and inputs |
 | --- | --- |
 | `core` | The real macOS TrainerCore target, Host lifecycle, AppKit, installation, recovery and saves. The macOS probes link the package object list. Instrumented builds stay separate. |
