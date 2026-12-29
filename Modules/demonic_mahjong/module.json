@@ -16,7 +16,8 @@
   },
   "targetApplication": {
     "processName": "Demonic Mahjong",
-    "executablePathSuffix": "Demonic Mahjong.app/Contents/MacOS/Demonic Mahjong"
+    "executablePathSuffix": "Demonic Mahjong.app/Contents/MacOS/Demonic Mahjong",
+    "bundleIdentifier": "com.itaotuo.wodima"
   },
   "steamAppId": "3444020",
   "hostCapabilities": {
@@ -41,6 +42,18 @@
     {
       "source": "demonic_mahjong.zh-CN.json",
       "destination": "demonic_mahjong.zh-CN.json"
+    },
+    {
+      "source": "@supportedBuild/installed_source_hashes.json",
+      "destination": "demonic_mahjong.installed_source_hashes.json"
     }
-  ]
+  ],
+  "supportedBuild": {
+    "architecture": "arm64",
+    "buildVersion": "0.2.75",
+    "steamBuildID": "26865333",
+    "uuid": "F1FC9A34-6F1D-3D1C-8CF7-19CD6786EC2F",
+    "originalExecutableSHA256": "3b7368d47ce3f45264d0b3f289eacda9e99acfdaaa335531bcf02cac85005dbb",
+    "referenceDirectory": "evidence/0.2.75-26865333"
+  }
 }

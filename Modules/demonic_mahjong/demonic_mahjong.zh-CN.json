@@ -210,6 +210,11 @@
     "demonicMahjong.section.match": "对局与商店",
     "demonicMahjong.section.inventory": "灵俑与物品",
     "demonicMahjong.section.tiles": "麻将牌",
-    "demonicMahjong.section.progression": "局外成长"
+    "demonicMahjong.section.progression": "局外成长",
+    "demonicMahjong.status.absent": "游戏未运行。",
+    "demonicMahjong.status.unknown": "无法确认游戏进程。",
+    "demonicMahjong.status.unsupported": "目前仅已确认 Apple 芯片原生游戏版本用于开发。",
+    "demonicMahjong.status.incompatible": "运行的游戏与已记录版本不一致。",
+    "demonicMahjong.status.verified": "已找到记录的游戏版本，游戏连接尚未实现。"
   }
 }

@@ -210,6 +210,11 @@
     "demonicMahjong.section.match": "Match & Shop",
     "demonicMahjong.section.inventory": "Figurines & Items",
     "demonicMahjong.section.tiles": "Tiles",
-    "demonicMahjong.section.progression": "Progression"
+    "demonicMahjong.section.progression": "Progression",
+    "demonicMahjong.status.absent": "Game is not running.",
+    "demonicMahjong.status.unknown": "Could not identify the game process.",
+    "demonicMahjong.status.unsupported": "Only the native Apple Silicon game build has been identified for development.",
+    "demonicMahjong.status.incompatible": "The running game does not match the recorded build.",
+    "demonicMahjong.status.verified": "Recorded game build found. Gameplay connection is not implemented yet."
   }
 }

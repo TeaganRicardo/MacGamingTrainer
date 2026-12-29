@@ -10,7 +10,14 @@ from portable_worker_fixture import worker_exchange
 
 def check(pack: Path):
     manifest = pack / "pack.json"
-    worker = pack / json.loads(manifest.read_text())["worker"]["path"]
+    spec = json.loads(manifest.read_text())
+    assert spec["targetApplication"]["bundleIdentifier"] == "com.itaotuo.wodima"
+    assert spec["supportedBuild"]["steamBuildID"] == "26865333"
+    assert spec["supportedBuild"]["uuid"] == "F1FC9A34-6F1D-3D1C-8CF7-19CD6786EC2F"
+    assert spec["supportedBuild"]["architecture"] == "arm64"
+    source = json.loads((pack / "demonic_mahjong.installed_source_hashes.json").read_text())
+    assert source["target"]["gameVersion"] == spec["supportedBuild"]["buildVersion"]
+    worker = pack / spec["worker"]["path"]
     # No valid launch on macOS: never open Steam during a contract check.
     requests = [
         {"id": "before", "command": "status"},
@@ -28,6 +35,9 @@ def check(pack: Path):
         assert replies[2]["error"]["code"] == "target_unidentified", replies[2]
     before = replies[0]["result"]["workbench"]
     assert before["connected"] is False
+    if sys.platform == "linux":
+        assert before["status"]["key"] == "demonicMahjong.status.unknown"
+        assert "gameVersion" not in before
     assert replies[-1]["result"]["workbench"] == before
 
 
