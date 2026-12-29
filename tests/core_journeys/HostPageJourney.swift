@@ -5,6 +5,72 @@ private protocol PageProbeID { static var id: String { get } }
 private enum AlphaPageProbe: PageProbeID { static let id = "alpha_ui_fixture" }
 private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 
+@MainActor
+private func verifyMetricReflow() {
+    final class Values: ObservableObject {
+        @Published var pointSize: CGFloat = 14
+        @Published var width: CGFloat = 400
+        @Published var columns = 2
+        @Published var count = 3
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        var body: some View {
+            TrainerMetricGrid(columns: values.columns) {
+                ForEach(0..<values.count, id: \.self) { index in
+                    TrainerTextField(title: "Value", text: .constant("100"), accessibilityIdentifier: "cell.\(index)",
+                                     font: .systemFont(ofSize: index == 0 ? values.pointSize : 14))
+                }
+            }
+            .frame(width: values.width)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    let values = Values(), window = NSWindow(
+        contentRect: NSRect(x: -12000, y: -12000, width: 680, height: 300), styleMask: [.titled],
+        backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: Panel(values: values))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func field(_ index: Int, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.identifier?.rawValue == "cell.\(index)" { return field }
+        return view.subviews.lazy.compactMap { field(index, in: $0) }.first
+    }
+    waitWindow(host, message: "mounted three metric fields") { field(2, in: host) != nil }
+    let first = field(0, in: host)!, second = field(1, in: host)!, third = field(2, in: host)!
+    func rect(_ field: NSTextField) -> NSRect { field.convert(field.bounds, to: host) }
+    let initial = rect(first)
+    check(initial.width == 194 && rect(third).minY == initial.maxY + 12, "initial grid spacing")
+    guard window.makeFirstResponder(second), let editor = second.currentEditor() as? NSTextView else {
+        fail("could not begin grid edit")
+    }
+    editor.selectAll(nil)
+    editor.insertText("007", replacementRange: editor.selectedRange())
+    values.pointSize = 30
+    waitWindow(host, message: "a taller first field pushed the next row down at constant width") {
+        let grown = rect(first)
+        return grown.height > initial.height && grown.height == first.intrinsicContentSize.height
+            && rect(third).minY == grown.maxY + 12
+    }
+    values.width = 624
+    values.columns = 3
+    values.count = 4
+    waitWindow(host, message: "new column and partial final row used the updated width") {
+        guard let fourth = field(3, in: host) else { return false }
+        return rect(first).width == 200 && rect(third).minX == rect(first).minX + 424
+            && rect(fourth).minY == rect(first).maxY + 12
+    }
+    values.columns = 2
+    values.pointSize = 14
+    values.count = 3
+    waitWindow(host, message: "shrunken fields released the old row height") {
+        rect(first).height == initial.height && rect(first).width == 306 && rect(third).minY == initial.maxY + 12
+    }
+    check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
+}
+
 private enum ProbeModule<Page: PageProbeID>: TrainerGameModule {
     static var descriptor: GameModuleDescriptor {
         GameModuleDescriptor(id: Page.id, displayName: Page.id, targetProcessName: Page.id,
@@ -148,6 +214,7 @@ func verifyRetainedHostPages() {
     check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "s", "English duration unit changed")
     check(TrainerStatMetricUnit.count.suffix(using: localization).isEmpty, "Count must remain unitless")
     check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
+    verifyMetricReflow()
     localization.language = .zhCN
     let alpha = TrainerGameContext<ProbeModule<AlphaPageProbe>>(
         session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor))

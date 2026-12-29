@@ -378,6 +378,22 @@ package struct TrainerTextField: NSViewRepresentable {
         private let emphasis = CAShapeLayer()
         private var didRequestFocus = false
         private var changingNativeAvailability = false
+        private var measuredSize: NSSize?
+
+        // SwiftUI can ask this single-line editor for several widths during
+        // the same layout pass. AppKit owns the lifetime of its natural size.
+        fileprivate var layoutSize: NSSize {
+            if let measuredSize { return measuredSize }
+            let size = intrinsicContentSize
+            measuredSize = size
+            return size
+        }
+
+        override func invalidateIntrinsicContentSize() {
+            measuredSize = nil
+            super.invalidateIntrinsicContentSize()
+        }
+
         override var isEnabled: Bool {
             get { super.isEnabled }
             set {
@@ -544,7 +560,8 @@ package struct TrainerTextField: NSViewRepresentable {
         }
     }
     package func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? nsView.intrinsicContentSize.width, height: nsView.intrinsicContentSize.height)
+        let size = (nsView as? Field)?.layoutSize ?? nsView.intrinsicContentSize
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
     }
     package static func dismantleNSView(_ field: NSTextField, coordinator: Coordinator) { coordinator.cancel(field) }
 
