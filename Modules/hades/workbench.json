@@ -1141,7 +1141,8 @@
                   "acquireExact"
                 ]
               ],
-              "settingsSubject": "exactTrait"
+              "settingsSubject": "exactTrait",
+              "confirmSettingsChange": true
             }
           }
         },

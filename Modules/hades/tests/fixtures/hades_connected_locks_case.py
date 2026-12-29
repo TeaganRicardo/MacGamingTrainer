@@ -97,7 +97,10 @@ def run(binary):
             elif name in ("cancelled", "refused"):
                 assert not row["ack"] and len(row["sent"]) == 1 and row["state"]["moneyLock"] is None
             elif name == "staleOwner":
-                assert not row["ack"] and row["state"] is None and len(row["sent"]) == 1
+                assert not row["ack"] and marker is None and len(row["sent"]) == 1
+                assert row["state"]["connected"] and row["state"]["status"] == "waiting"
+                assert not row["state"]["heroReady"] and row["state"]["target"] == {"heroId": ""}
+                assert "money" not in row["state"] and row["state"]["moneyLock"] is None
             elif row["error"] in ("not_connected", "invalid_value"):
                 assert not row["sent"] and not row["ack"] and row["state"]["moneyLock"] is None
             else:

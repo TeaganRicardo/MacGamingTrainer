@@ -44,6 +44,7 @@ def check(binary, root):
         "toHouse": journey("courtyard", house),
         "sameRoom": journey("run", run),
         "oldToken": journey("house", house, stale_token=True),
+        "staleRoom": journey("run", run, fault="refused", effects=["0:0:0", "0:0:0"]),
         "endedRun": journey("run", house),
         "newRun": journey("house", run),
         "newRoom": journey("run", receipt("spawn_reward", "run", room="B")),
@@ -74,7 +75,7 @@ def check(binary, root):
         trace = [dict(method="connect", values={})]
         if name != "oldToken":
             values = dict(target={"heroId": "first"}, reward="GemDrop", requestId="gem")
-            if name in ("sameRoom", "endedRun", "newRoom"):
+            if name in ("sameRoom", "endedRun", "newRoom", "staleRoom"):
                 values["roomId"] = "A"
             trace.append(dict(method="spawn_reward", values=values))
         assert summary["trace"] == trace and action["sends"] == len(trace), name
@@ -82,7 +83,7 @@ def check(binary, root):
         assert reply["id"] == "gem" and reply["ok"] is (name in success), name
         assert action["ready"] is (name in success or name == "oldToken"), name
         marker = root / name / "runtime-request.json"
-        if name in success or name == "oldToken":
+        if name in success or name in ("oldToken", "staleRoom"):
             assert not marker.exists(), name
         if name in success:
             assert reply["targetScope"] == {"kind": "process", "pid": 42}
@@ -95,7 +96,7 @@ def check(binary, root):
             continue
         assert "result" not in reply and "state" not in reply
         failure = reply["error"]
-        if name == "oldToken":
+        if name in ("oldToken", "staleRoom"):
             assert (failure["code"], failure["presentation"]) == ("runtime_not_ready", "hades.error.staleRoom")
             continue
         confirmed = name == "lostAck"

@@ -129,7 +129,9 @@ enum Occurrence {
                 if sends < adapter.trace.count, step["fault"] != nil,
                    (decoded["error"] as? [String: Any])?["code"] as? String == "runtime_not_ready" {
                     let pending = try adapter.journal.read()
-                    precondition(pending == nil && adapter.connection.observed == nil)
+                    let waiting = adapter.connection.observed
+                    precondition(pending == nil && waiting?.ready == false && waiting?.heroID == "")
+                    precondition(waiting?.fields["world"] == nil && waiting?.hasLoadedResources == false)
                 }
                 let row: [String: Any] = ["case": name, "reply": decoded,
                                            "sends": adapter.trace.count, "ready": adapter.connection.ready]
