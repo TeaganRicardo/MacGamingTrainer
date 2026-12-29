@@ -240,7 +240,7 @@ private func checkAcknowledgedHistory(_ directory: URL) throws {
     check(try refusal.outcome == .settledRefusal && refusal.receipt == nil &&
           replacement.matchesTerminal(lifetime, expected: refusal),
           "known no-start retains its own disposition without a success proof")
-    check(try !replacement.settleOwnedMailbox(lifetime, key: second, receipt: ["actual": 19], release: {}),
+    check(try !replacement.settleOwnedMailbox(lifetime, expected: refusal, receipt: ["actual": 19], release: {}),
           "refusal cannot be promoted to successful gameplay")
     try replacement.requireClear(lifetime)
     let third = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 2, requestID: "genuine-unknown")!

@@ -53,7 +53,7 @@ extension RuntimeRecoveryJournal {
                 return true
             }
             if row.outcome == .confirmed, let receipt = row.receipt {
-                return try settleOwnedMailbox(owner, key: key, receipt: receipt, release: {})
+                return try settleOwnedMailbox(owner, expected: row, receipt: receipt, release: {})
             }
             return false
         }
@@ -66,7 +66,7 @@ extension RuntimeRecoveryJournal {
             (receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue && receipt.status == 0 ||
              receipt.outcome == MGT_MAILBOX_ERROR.rawValue && receipt.status != 0)
         if complete, receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, row.outcome == .confirmed, let recorded = row.receipt,
-           try settleOwnedMailbox(owner, key: key, receipt: recorded, release: {
+           try settleOwnedMailbox(owner, expected: row, receipt: recorded, release: {
                try Self.accept(key.retained, on: lease, until: deadline, now: now)
            }) { return true }
         if row.outcome == .confirmed {
@@ -76,7 +76,7 @@ extension RuntimeRecoveryJournal {
         if row.outcome == .unknown, receipt.key == key.retained,
            receipt.outcome == MGT_MAILBOX_SUCCESS.rawValue, receipt.status == 0,
            let proven = prove(row, receipt),
-           try settleOwnedMailbox(owner, key: key, receipt: proven, release: {
+           try settleOwnedMailbox(owner, expected: row, receipt: proven, release: {
                try Self.accept(key.retained, on: lease, until: deadline, now: now)
            }) {
             return true
@@ -86,7 +86,7 @@ extension RuntimeRecoveryJournal {
         // module cannot prove the requested effect. Keep the original row;
         // never acknowledge it as a confirmed game mutation.
         if complete, (row.outcome == .unconfirmed || mayReleaseUnconfirmed(row, receipt)),
-           try releaseUnconfirmedOwnedMailbox(owner, key: key, release: {
+           try releaseUnconfirmedOwnedMailbox(owner, expected: row, release: {
             try Self.accept(key.retained, on: lease, until: deadline, now: now)
         }) {
             throw RecoveredUnconfirmedOutcome()

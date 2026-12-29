@@ -400,16 +400,47 @@ private func checkRecoveryRules(in directory: URL) throws {
         return ["actual": 7]
     })
     try require(proofs == 0 && pending.calls == ["close"])
-    // A different valid dispatch can never fill in for the one observed
-    // before acquiring the lease, even if key, method and result coincide.
-    let otherDispatch = try settled("other-dispatch.json")
-    let changed = ScriptedLease(receipt(key))
-    changed.receiptPending = false
-    try require(try !historical.recoverOutcome(owner, requestID: "lost", acquire: { _ in
-        try Data(contentsOf: otherDispatch.path).write(to: historical.path, options: .atomic)
-        return changed
-    }) { _, _ in nil })
-    try require(changed.calls == ["close"])
+    // Swap one independently valid row during lease acquisition. The key
+    // names a native ticket, not the Worker dispatch that observed it. Loss
+    // of identity must leave the replacement byte-for-byte intact.
+    let race = RuntimeRecoveryJournal(path: directory.appendingPathComponent("race.json"), codec: format)
+    func encoded(_ row: RecoveryDocument.Entry) throws -> Data {
+        try JSONSerialization.data(withJSONObject: format.encode(.init(lifetime: owner, requests: [row])))
+    }
+    for outcome in [RecoveryOutcome.unknown, .confirmed, .unconfirmed, .settled, .settledRefusal] {
+        let proof = outcome == .unknown || outcome == .settledRefusal ? nil : ["actual": 7]
+        let original = RecoveryDocument.Entry(id: "é", method: "café", requestID: "lost",
+                                             outcome: outcome, receipt: proof, ownedMailbox: owned)
+        let changedID = RecoveryDocument.Entry(id: "e\u{301}", method: original.method, requestID: "lost",
+                                              outcome: outcome, receipt: proof, ownedMailbox: owned)
+        let changedMethod = RecoveryDocument.Entry(id: original.id, method: "cafe\u{301}", requestID: "lost",
+                                                  outcome: outcome, receipt: proof, ownedMailbox: owned)
+        var replacements = [changedID, changedMethod]
+        var changedResult = original
+        if proof != nil {
+            changedResult.receipt = ["actual": 8]
+            replacements.append(changedResult)
+        }
+        if outcome == .unknown {
+            changedResult.outcome = .confirmed
+            changedResult.receipt = ["actual": 7]
+            replacements.append(changedResult)
+        }
+        for replacement in replacements {
+            let bytes = try encoded(replacement)
+            for pending in [false, true] {
+                try encoded(original).write(to: race.path, options: .atomic)
+                let changed = ScriptedLease(receipt(key))
+                changed.receiptPending = pending
+                try require(try !race.recoverOutcome(owner, requestID: "lost", acquire: { _ in
+                    try bytes.write(to: race.path, options: .atomic)
+                    return changed
+                }, mayReleaseUnconfirmed: { _, _ in true }) { _, _ in ["actual": 7] })
+                try require(try Data(contentsOf: race.path) == bytes)
+                try require(changed.calls == (pending && !outcome.historical ? ["read", "reject", "close"] : ["close"]))
+            }
+        }
+    }
 
     let uncertain = RuntimeRecoveryJournal(path: directory.appendingPathComponent("uncertain.json"), codec: format)
     let tx = try uncertain.beginOnline(owner, method: "set", receiptKey: owned)

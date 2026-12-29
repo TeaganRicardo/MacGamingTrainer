@@ -376,17 +376,32 @@ final class RuntimeRecoveryJournal {
         return index
     }
 
+    /// The native key alone cannot distinguish a replacement dispatch. Under
+    /// the journal lock, compare the exact entry seen before acquiring a lease
+    /// while allowing unrelated retained rows to change.
+    private static func ownedMailboxRow(in document: RecoveryDocument, _ lifetime: ProcessLifetime,
+                                        matching expected: RecoveryDocument.Entry) throws -> Int? {
+        guard let key = expected.ownedMailbox,
+              expected.requestID?.utf8.elementsEqual(key.requestID.utf8) == true,
+              let index = ownedMailboxRow(in: document, lifetime, requestID: key.requestID) else { return nil }
+        let current = document.requests[index]
+        guard current.id.utf8.elementsEqual(expected.id.utf8),
+              current.method.utf8.elementsEqual(expected.method.utf8),
+              current.ownedMailbox == key, current.outcome == expected.outcome,
+              try receiptProof(current.receipt) == receiptProof(expected.receipt) else { return nil }
+        return index
+    }
+
     /// Settle the row `ownedMailboxRow` returned, as an acknowledged success
     /// settles: record the proven receipt, let `release` unblock the game, then
     /// retire the row. Returns false, having changed nothing, when the journal
     /// no longer holds exactly that row. If `release` fails, the row stays
     /// confirmed: its outcome is known even though the game still holds it.
-    func settleOwnedMailbox(_ lifetime: ProcessLifetime, key: OwnedMailboxReceiptKey, receipt: [String: Any],
-                            release: () throws -> Void) throws -> Bool {
+    func settleOwnedMailbox(_ lifetime: ProcessLifetime, expected: RecoveryDocument.Entry,
+                            receipt: [String: Any], release: () throws -> Void) throws -> Bool {
         let request: RecoveryRequest? = try locked {
             guard codec.supportsOwnedMailbox, var document = try read(),
-                  let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
-                  document.requests[index].ownedMailbox == key,
+                  let index = try Self.ownedMailboxRow(in: document, lifetime, matching: expected),
                   !document.requests[index].outcome.historical else { return nil }
             let recorded = document.requests[index]
             guard !receipt.isEmpty else { return nil }
@@ -411,12 +426,11 @@ final class RuntimeRecoveryJournal {
     /// Release an authenticated terminal mailbox result whose business
     /// outcome is not proven. Persist the original unresolved record before
     /// permitting the native slot to run another command.
-    func releaseUnconfirmedOwnedMailbox(_ lifetime: ProcessLifetime, key: OwnedMailboxReceiptKey,
+    func releaseUnconfirmedOwnedMailbox(_ lifetime: ProcessLifetime, expected: RecoveryDocument.Entry,
                                          release: () throws -> Void) throws -> Bool {
         let preserved: Bool = try locked {
             guard codec.supportsOwnedMailbox, !codec.exclusive, var document = try read(),
-                  let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
-                  document.requests[index].ownedMailbox == key,
+                  let index = try Self.ownedMailboxRow(in: document, lifetime, matching: expected),
                   document.requests[index].outcome != .confirmed,
                   !document.requests[index].outcome.historical else { return false }
             document.requests[index].outcome = .unconfirmed
@@ -518,15 +532,12 @@ final class RuntimeRecoveryJournal {
     /// concurrent change to the original dispatch invalidates its snapshot,
     /// even if a later dispatch happens to use the same method and key.
     func matchesTerminal(_ lifetime: ProcessLifetime, expected: RecoveryDocument.Entry) throws -> Bool {
-        guard let key = expected.ownedMailbox,
+        guard codec.supportsOwnedMailbox,
               expected.outcome == .unconfirmed || (codec.retainsAcknowledgedReceipts && expected.outcome.historical)
         else { return false }
         return try locked {
-            guard let current = try ownedMailboxRow(lifetime, requestID: key.requestID),
-                  current.id.utf8.elementsEqual(expected.id.utf8),
-                  current.method.utf8.elementsEqual(expected.method.utf8),
-                  current.ownedMailbox == key, current.outcome == expected.outcome else { return false }
-            return try Self.receiptProof(current.receipt) == Self.receiptProof(expected.receipt)
+            guard let document = try read() else { return false }
+            return try Self.ownedMailboxRow(in: document, lifetime, matching: expected) != nil
         }
     }
 

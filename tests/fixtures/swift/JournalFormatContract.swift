@@ -72,12 +72,12 @@ func checkJournalFormat(_ format: JournalFormat, version: Int, previous declared
     do { _ = try refused.read(); check(false) }
     catch BackendStorageError.unsupportedVersion(let found) { check(found == version + 1) }
     fails { _ = try refused.ownedMailboxRow(owner, requestID: requestID) }
-    fails { _ = try refused.settleOwnedMailbox(owner, key: key(), receipt: [:]) { releases += 1 } }
+    fails { _ = try refused.settleOwnedMailbox(owner, expected: row!, receipt: [:]) { releases += 1 } }
     fails { try refused.prepare(replacement) }
     fails { _ = try refused.begin(owner, method: "write", receiptKey: key()) }
     try check(Data(contentsOf: newer) == future && releases == 0)
 
-    try check(journal.settleOwnedMailbox(owner, key: key(), receipt: ["requestId": requestID]) { releases += 1 })
+    try check(journal.settleOwnedMailbox(owner, expected: row!, receipt: ["requestId": requestID]) { releases += 1 })
     check(releases == 1)
     let settled = try stored(url)
     let record = (settled["requests"] as! [[String: Any]])[0]
@@ -136,10 +136,10 @@ func checkJournalFormat(_ format: JournalFormat, version: Int, previous declared
         let pending = try upgraded.ownedMailboxRow(owner, requestID: requestID)
         check(pending?.ownedMailbox == bound && pending?.outcome == (confirmed ? .confirmed : .unknown))
         if confirmed {
-            try check(!upgraded.settleOwnedMailbox(owner, key: bound, receipt: ["actual": 4]) { check(false) })
+            try check(!upgraded.settleOwnedMailbox(owner, expected: pending!, receipt: ["actual": 4]) { check(false) })
         }
         try check(Data(contentsOf: path) == original)
-        try check(upgraded.settleOwnedMailbox(owner, key: bound, receipt: proof) { releases += 1 })
+        try check(upgraded.settleOwnedMailbox(owner, expected: pending!, receipt: proof) { releases += 1 })
         try check(stored(path)["schemaVersion"] as? Int == version)
         let retained = try upgraded.ownedMailboxRow(owner, requestID: requestID)
         check(retained?.outcome == .settled && retained?.ownedMailbox == bound && retained?.receipt?["actual"] as? Int == 3)
