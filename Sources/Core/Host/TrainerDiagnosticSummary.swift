@@ -58,16 +58,14 @@ package struct BackendDiagnosticSummary: Codable {
     private enum Key: String, CodingKey { case checks, diagnostics }
     package init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
-        if fields.contains(.diagnostics) {
-            checks = try fields.decode(Self.self, forKey: .diagnostics).checks
-        } else { checks = try fields.decode([BackendDiagnosticCheck].self, forKey: .checks) }
+        // Match the export path. Only the result can be an envelope.
+        // A matching key inside the report belongs to the Pack.
+        let report = fields.contains(.diagnostics)
+            ? try fields.nestedContainer(keyedBy: Key.self, forKey: .diagnostics) : fields
+        checks = try report.decode([BackendDiagnosticCheck].self, forKey: .checks)
     }
     package func encode(to encoder: Encoder) throws {
         var fields = encoder.container(keyedBy: Key.self)
         try fields.encode(checks, forKey: .checks)
-    }
-
-    package struct Nested: Decodable {
-        package let diagnostics: BackendDiagnosticSummary
     }
 }

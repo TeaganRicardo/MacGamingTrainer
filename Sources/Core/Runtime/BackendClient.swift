@@ -55,6 +55,16 @@ package struct BackendReply {
     let hello: BackendHello?
     let save: BackendSaveReply?
     let managementPayload: Data?
+
+    /// Passive diagnostics can use a Pack-specific command. Inspect only the
+    /// envelope keys so unrelated status receipts stay lazy.
+    fileprivate static func carriesDiagnostics(_ result: [String: Any]?, _ body: TrainerJSON.Receipt?) -> Bool {
+        if let result { return result["diagnostics"] != nil || result["checks"] != nil }
+        return body?.hasMember("diagnostics", in: "result") == true || body?.hasMember("checks", in: "result") == true
+    }
+
+    var hasDiagnosticReport: Bool { Self.carriesDiagnostics(projectedResult, deferredBody) }
+
     package var isForCurrentTarget: Bool { targetAccepted }
     package var processTargetIdentifier: Int? {
         if case .process(let pid) = targetScope { return pid }
@@ -659,8 +669,7 @@ final class BackendClient {
             save: success && TrainerSaveRequest.Command(rawValue: request.command) != nil
                 ? (try? JSONDecoder().decode(BackendSaveReply.Read.self, from: received.payload))?.result : nil,
             managementPayload: success && (BackendManagementCommand(rawValue: request.command) != nil
-                || received.result?["diagnostics"] != nil
-                || received.deferredBody?.hasMember("diagnostics", in: "result") == true)
+                || BackendReply.carriesDiagnostics(received.result, received.deferredBody))
                 ? received.payload : nil
         )
 

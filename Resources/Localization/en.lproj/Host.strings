@@ -301,6 +301,7 @@
 "host.save.allowAutomaticCleanup" = "Allow Automatic Cleanup";
 
 
+"host.diagnostics.unreadable" = "The App couldn’t read the latest diagnostic results. Run diagnostics again.";
 "host.diagnostics.empty" = "No diagnostic results yet.";
 "host.diagnostics.failed" = "Failed";
 "host.diagnostics.unknown" = "Unknown";

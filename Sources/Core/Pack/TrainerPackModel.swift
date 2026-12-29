@@ -622,7 +622,7 @@ final class TrainerPackModel: TrainerHostModel {
         following.runtimeReadiness = nil
         state = nil
         unreadableState = false
-        management.checks = []
+        management.diagnosticReport = []
         retireEdits(keepingAwaiting: keepingAwaiting)
     }
 
@@ -704,7 +704,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         if let statusText { state.status = statusText }
         self.state = state
-        management.checks = []
+        management.diagnosticReport = []
         retireEdits(keepingAwaiting: keepingAwaiting)
     }
 

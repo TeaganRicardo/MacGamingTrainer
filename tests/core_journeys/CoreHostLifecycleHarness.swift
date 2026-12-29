@@ -129,6 +129,23 @@ private func verifyDiagnosticControls() {
         ready(true, true, true) && hasAXText("2/2", in: host) && hasAXText("Second result", in: host)
             && !hasAXText("First result", in: host) && !hasAXText("Fixture warning", in: host)
     }
+    // Older Workers can omit IDs. Two checks with the same synthesized
+    // identity must still show both outcomes after a refresh.
+    report.checks = [entry("A", .passed, "Current success"), entry("A", .failed, "Current failure")]
+    waitWindow(host, message: "diagnostics display both checks with one legacy identity") {
+        hasAXText("1/2", in: host) && hasAXText("Current success", in: host)
+            && hasAXText("Current failure", in: host) && !hasAXText("Corrected", in: host)
+    }
+    report.checks = []
+    report.error = strings.localized("host.diagnostics.unreadable")
+    waitWindow(host, message: "unreadable diagnostics do not advertise an empty result") {
+        hasAXText(report.error, in: host) && !hasAXText(strings.localized("host.diagnostics.empty"), in: host)
+            && !hasAXText("Current success", in: host) && !hasAXText("0/0", in: host)
+    }
+    report.error = ""
+    waitWindow(host, message: "a valid empty report restores its count") {
+        hasAXText("0/0", in: host) && hasAXText(strings.localized("host.diagnostics.empty"), in: host)
+    }
     // Dismissal can leave native controls alive until the sheet closes.
     // Their callbacks must belong to the retired presentation only.
     let stale = [button(rerun), button(export), button(done)]

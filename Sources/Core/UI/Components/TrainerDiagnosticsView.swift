@@ -123,9 +123,11 @@ package struct TrainerDiagnosticsView: View {
     package var body: some View {
         let presentationID = lifetime.id
         TrainerSheetScaffold(title: labels.title, icon: TrainerSemanticIcon.Tool.diagnostics, width: 700, minimumWidth: 360) {
-            Text("\(passed)/\(checks.count)").font(.headline).monospacedDigit()
-                .contentTransition(.opacity)
-                .animation(TrainerMotion.animation(.transientFeedback), value: "\(passed)/\(checks.count)")
+            if !checks.isEmpty || error.isEmpty {
+                Text("\(passed)/\(checks.count)").font(.headline).monospacedDigit()
+                    .contentTransition(.opacity)
+                    .animation(TrainerMotion.animation(.transientFeedback), value: "\(passed)/\(checks.count)")
+            }
             TrainerLoadingIndicator()
                 .opacity(busy ? 1 : 0)
                 .animation(TrainerMotion.animation(.transientFeedback), value: busy)
@@ -148,11 +150,13 @@ package struct TrainerDiagnosticsView: View {
         } content: {
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    if checks.isEmpty && !busy {
+                    if checks.isEmpty && !busy && error.isEmpty {
                         TrainerEmptyState(text: localization.localized("host.diagnostics.empty"))
                             .transition(.opacity)
                     }
-                    ForEach(checks) { check in
+                    // Older Workers may omit IDs. The same localized check
+                    // can occur twice with different evidence and outcomes.
+                    ForEach(Array(checks.enumerated()), id: \.offset) { _, check in
                         TrainerListCard {
                             HStack(alignment: .top, spacing: 12) {
                                 TrainerGlyph(check.status.icon)
@@ -170,7 +174,7 @@ package struct TrainerDiagnosticsView: View {
                         }
                     }
                 }
-                .animation(TrainerMotion.animation(.transientFeedback), value: checks.isEmpty && !busy)
+                .animation(TrainerMotion.animation(.transientFeedback), value: checks.isEmpty && !busy && error.isEmpty)
             }.frame(minHeight: 260, maxHeight: 430)
             Text(error).foregroundStyle(theme.warning).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)

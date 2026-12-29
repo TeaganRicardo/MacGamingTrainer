@@ -301,6 +301,7 @@
 "host.save.allowAutomaticCleanup" = "允许自动整理";
 
 
+"host.diagnostics.unreadable" = "无法读取最新的诊断结果，请重新运行诊断。";
 "host.diagnostics.empty" = "暂无诊断结果。";
 "host.diagnostics.failed" = "未通过";
 "host.diagnostics.unknown" = "未知";
