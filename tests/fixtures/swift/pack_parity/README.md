@@ -65,7 +65,10 @@ matching live Worker process, and receive a successful declared startup
 refresh. The fixture then retires only its own process and children.
 A change requiring a new Core capability must first have a compatible
 published Core and refreshed Core pin; an unreleased Host cannot silently
-serve as the already-installed user's Core.
+serve as the already-installed user's Core. The current supported shipped
+Core is 0.7.0. If the product deliberately supports multiple Core protocol
+generations later, pin and exercise their supported compatibility boundary
+versions rather than every historical build.
 
 Each game owns `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` with an `@MainActor enum <Owner>PackParity: MountedPackParityOwner`. The script finds the games by their manifests and writes the list of owners itself, so shared code names no game. Other Swift files in the same folder are compiled with it.
 

@@ -168,10 +168,38 @@ final class Router {
                 path.hasPrefix("Resources/Localization/") ||
                 ["Sources/Core/Pack/TrainerPackRows.swift", "Sources/Core/Pack/TrainerPackView.swift",
                  "Sources/Core/Pack/TrainerPacksView.swift", "Sources/Core/Pack/TrainerPackSearchEntry.swift",
+                 "Sources/Core/Pack/TrainerFileTransformWindow.swift", "Sources/Core/Pack/TrainerFileTransformEditor.swift",
+                 "Sources/Core/Save/TrainerSaveEditorView.swift", "Sources/Core/Save/TrainerSaveManagerView.swift",
+                 "Sources/Core/Save/TrainerSaveRecoveryView.swift", "Sources/Core/Host/TrainerPresentationLanguage.swift",
                  "Sources/Core/Input/TrainerPercentField.swift", "Sources/Core/Input/TrainerPercentFieldFeedback.swift",
                  "Sources/Core/Input/TrainerShortcutCapture.swift"].contains(path)
         }
         return coreInputs.allSatisfy(presentation) ? "representative" : "all"
+    }
+
+    /// Version-only release metadata still requires the actual signed Core
+    /// product/archive check, but neither Linux nor Core behavioral journeys.
+    /// Compare complete property lists; malformed or otherwise changed
+    /// content retains ordinary verification.
+    func versionMetadataOnly(base: String, paths: [String]) -> Bool {
+        guard paths == ["Info.plist"] else { return false }
+        func read(_ ref: String) throws -> [String: Any]? {
+            let data = try command(["git", "-C", root.path, "show", "\(ref):Info.plist"])
+            return try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        }
+        do {
+            guard var before = try read(base), var after = try read("HEAD") else { return false }
+            let keys = ["CFBundleShortVersionString", "CFBundleVersion"]
+            func versions(_ fields: inout [String: Any]) -> [String]? {
+                guard let version = fields.removeValue(forKey: keys[0]) as? String,
+                      let build = fields.removeValue(forKey: keys[1]) as? String,
+                      version.range(of: #"\A[0-9]+\.[0-9]+\.[0-9]+\z"#, options: .regularExpression) != nil,
+                      build.range(of: #"\A[1-9][0-9]*\z"#, options: .regularExpression) != nil else { return nil }
+                return [version, build]
+            }
+            guard let old = versions(&before), let new = versions(&after), old != new else { return false }
+            return NSDictionary(dictionary: before).isEqual(NSDictionary(dictionary: after))
+        } catch { return false }
     }
 
     /// A bounded group is just a matrix row, not a second scheduler. Whole
@@ -369,6 +397,11 @@ final class Router {
         if !changed.isEmpty && paths.isEmpty {
             return skipped(macos: macos)
         }
+        if !full && versionMetadataOnly(base: base, paths: paths) {
+            if !macos { return skipped(macos: false, reason: "version-only product metadata") }
+            return try result(scopes: [], app: true, packs: [], compatibility: "none",
+                              reason: "version-only product metadata; Core App-only build inputs")
+        }
         let facts = facts(base: base, paths: paths, macos: macos)
         if !full {
             if let error = facts.scopeError {
@@ -428,9 +461,9 @@ final class Router {
         return (scopes, "isolated scopes (\(scopes.joined(separator: ", ")))")
     }
 
-    private func skipped(macos: Bool) -> [String: Any] {
+    private func skipped(macos: Bool, reason: String? = nil) -> [String: Any] {
         ["run": false, "scopes": [], "macos_jobs": [], "app": false, "packs": [], "compatibility": "none", "pack_batches": [],
-         "reason": macos ? "no macOS inputs" : "documentation-only change"]
+         "reason": reason ?? (macos ? "no macOS inputs" : "documentation-only change")]
     }
 
     private func result(scopes: [String], app: Bool, packs: [String], compatibility: String, reason: String) throws -> [String: Any] {
