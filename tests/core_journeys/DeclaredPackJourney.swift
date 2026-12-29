@@ -737,9 +737,36 @@ struct DeclaredPackJourney {
                 fail("A transient missing coefficient lost the focused speed draft or submitted it")
             }
         }
-        observeSpeed(missing)
-        guard window.makeFirstResponder(nil) else { fail("Could not end a suspended speed edit") }
+        var newer = missing, newerReport = speedReport, newerFields = speedFields
+        newerFields["speed"]?["value"] = 1.25
+        newerReport["controls"] = newerFields
+        newer[WorkbenchState.payloadKey] = newerReport
+        observeSpeed(newer)
+        guard editor === speedField.currentEditor(), editor.string == "0137" else {
+            fail("A newer same-owner speed replaced an active draft")
+        }
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("Escape returns to the latest speed") {
+            speedField.currentEditor() == nil && speedField.stringValue == "125"
+        }
+        guard window.makeFirstResponder(speedField) else { fail("Cannot refocus the speed field") }
         observeSpeed(original)
+        guard window.makeFirstResponder(nil) else { fail("Cannot end an unchanged speed edit") }
+        wait("unchanged blur returns to the latest speed") { speedField.stringValue == "110" }
+        for cancel in [false, true] {
+            guard window.makeFirstResponder(speedField), let gapEditor = speedField.currentEditor() as? NSTextView else {
+                fail("Cannot start a suspended speed edit")
+            }
+            gapEditor.selectAll(nil)
+            gapEditor.insertText("0137", replacementRange: gapEditor.selectedRange())
+            observeSpeed(missing)
+            if cancel { gapEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+            else if !window.makeFirstResponder(nil) { fail("Could not end a suspended speed edit") }
+            wait("ending an edit during a reading gap shows the unavailable state") {
+                speedField.currentEditor() == nil && speedField.stringValue.isEmpty && !speedField.isEnabled
+            }
+            observeSpeed(original)
+        }
         guard speedField.stringValue == "110", window.makeFirstResponder(speedField),
               let nextEditor = speedField.currentEditor() as? NSTextView else {
             fail("A suspended speed edit did not yield to the next coefficient")

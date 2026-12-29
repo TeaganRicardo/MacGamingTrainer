@@ -125,7 +125,12 @@ package struct TrainerTimeWarpRow: View {
                     onEditingChanged: { active in
                         guard generation == owner() else { return }
                         editing = active
-                        if !active { preview = nil }
+                        if !active {
+                            // Escape and unchanged blur restore the initial draft.
+                            // A newer reading may have arrived while it owned focus.
+                            preview = nil
+                            input = text()
+                        }
                     },
                     onCommit: { finish($0, generation: generation) }
                 )
