@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import subprocess
 import sys
 import tempfile
@@ -161,6 +162,33 @@ def check_descriptors(root, worker, manifest):
     assert not file.exists()
 
 
+def check_termination(root, worker, manifest):
+    """SIGTERM must release the adapter even if the writer never sends EOF."""
+    identity = json.loads(manifest.read_bytes())["id"]
+    session = root / "termination"
+    session.mkdir(mode=0o700)
+    (session / "session.json").write_text(json.dumps(dict(version=1, inlineBytes=4096, hostPID=os.getpid())))
+    env = dict(PATH=os.defpath, HOME=str(root), CFFIXED_USER_HOME=str(root), TMPDIR=str(root),
+               MGT_JSONL_SESSION_V1=str(session))
+    request = {"id": "ready", "command": "status", "params": {"probe": "lease", "root": str(session)}}
+    with subprocess.Popen([worker, manifest, "--game", identity], env=env, cwd=root,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        try:
+            process.stdin.write(json.dumps(request).encode() + b'\n{"id":"partial"')
+            process.stdin.flush()
+            assert select.select([process.stdout], [], [], 10)[0], "no response to lease request"
+            ready = json.loads(process.stdout.readline())
+            assert ready["id"] == "ready" and ready["ok"], ready
+            process.terminate()
+            assert process.wait(timeout=5) == 0
+            assert process.stdout.read() == b"", "partial command processed during shutdown"
+            assert (session / "closed").read_bytes() == b"closed", "stdin retired before adapter cleanup"
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
 def check_session_record(root, worker, manifest):
     """An independent v1 writer exercises the actual worker startup decoder."""
     session = root / "v1-session"
@@ -220,6 +248,7 @@ if __name__ == "__main__":
         check(root, worker, manifest)
         check_request_member_replay(root, worker, manifest)
         check_session_record(root, worker, manifest)
+        check_termination(root, worker, manifest)
         check_descriptors(root, worker, manifest)
         if len(sys.argv) == 4:
             check_error_presentations(root, worker, manifest, set(json.loads(Path(sys.argv[3]).read_bytes())))
