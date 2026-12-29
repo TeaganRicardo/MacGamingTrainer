@@ -181,9 +181,8 @@ package final class TrainerPackLibrary: ObservableObject {
         let store = store
         notice = nil
         Task { [weak self] in
-            // This reads every file of the item once more.
             let failure = await Task.detached { () -> String? in
-                do { for item in listed { try store.remove(item) }; return nil } catch { return String(describing: error) }
+                do { try store.remove(listed); return nil } catch { return String(describing: error) }
             }.value
             guard let self else { return }
             if let failure {

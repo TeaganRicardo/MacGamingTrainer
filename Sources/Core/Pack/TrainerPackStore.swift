@@ -283,13 +283,34 @@ package struct TrainerPackStore: Sendable {
         }
     }
 
-    /// Remove an item unless another one has taken its place since it was listed.
     func remove(_ listed: Item) throws {
+        try remove([listed])
+    }
+
+    /// Check the entire reviewed set before deleting its first copy. The
+    /// lease serializes Core writers. Finder can still change a later target,
+    /// so repeat its identity check immediately before each removal.
+    func remove(_ listed: [Item]) throws {
+        guard !listed.isEmpty else { return }
         try withItemMutation {
-            guard let current = try item(listed.name) else { return }
-            guard listed.removalTarget == current.removalTarget, sameItem(listed, current) else { throw Replaced() }
-            try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
+            let present = listed.count == 1 ? listed : try listed.filter { try removalURL($0) != nil }
+            for target in present {
+                if let url = try removalURL(target) { try files.removeItem(at: url) }
+            }
         }
+    }
+
+    private func removalURL(_ listed: Item) throws -> URL? {
+        let url = directory.appendingPathComponent(listed.name, isDirectory: true)
+        guard let current = try item(listed.name) else {
+            // A missing copy is already removed. A file or link at its old
+            // path is a replacement even if it is no longer a listed Pack.
+            guard try look(at: url) == nil else { throw Replaced() }
+            return nil
+        }
+        guard listed.removalTarget == current.removalTarget, sameItem(listed, current),
+              try look(at: url) == listed.trace else { throw Replaced() }
+        return url
     }
 
     private func sameItem(_ listed: Item, _ current: Item) -> Bool {

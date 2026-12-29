@@ -230,9 +230,12 @@ private func concurrentInstallAndRemove(_ packs: URL) throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pack-items-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let change = ConcurrentItemChange()
-    let store = TrainerPackStore(directory: directory, readManifest: change.read)
+    let store = TrainerPackStore(directory: directory) { try change.read($0) }
     try store.install(from: packs.appendingPathComponent("v1"))
-    let listed = try store.items().first!
+    try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"),
+                                     to: directory.appendingPathComponent("second.mgtpack"))
+    let listed = try store.items()
+    guard listed.count == 2 else { fail("Missing concurrent removal targets") }
     change.arm()
     let completed = DispatchGroup()
     DispatchQueue.global().async(group: completed) {
@@ -250,6 +253,50 @@ private func concurrentInstallAndRemove(_ packs: URL) throws {
     guard !overlapped else { fail("An update read the destination owner during the removal transaction") }
     let installed = try store.items().map { try $0.result.get().manifest.packVersion }
     guard installed == ["2.0.0"] else { fail("Removing the old item did not leave the concurrent update") }
+}
+
+private func reviewedBatchRemoval(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-removal-" + UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = TrainerPackStore(directory: directory)
+    let first = directory.appendingPathComponent("a"), last = directory.appendingPathComponent("b")
+    let extra = directory.appendingPathComponent("c"), replacement = directory.appendingPathComponent(".new")
+    for url in [first, last] { try files.copyItem(at: packs.appendingPathComponent("v1"), to: url) }
+    let reviewed = try store.items()
+    guard reviewed.map(\.name) == ["a", "b"] else { fail("Missing batch fixtures") }
+
+    // Simulate an external replacement of the first copy while checking the
+    // last. The preflight alone cannot authorize a later deletion.
+    try files.copyItem(at: first, to: replacement)
+    let changing = TrainerPackStore(directory: directory) { url in
+        let files = FileManager.default
+        if url.deletingLastPathComponent().lastPathComponent == "b", files.fileExists(atPath: replacement.path) {
+            _ = try files.replaceItemAt(first, withItemAt: replacement)
+        }
+        return try Data(contentsOf: url)
+    }
+    guard (try? changing.remove(reviewed)) == nil, !files.fileExists(atPath: replacement.path),
+          files.fileExists(atPath: first.path), files.fileExists(atPath: last.path) else {
+        fail("A replacement during batch verification was deleted")
+    }
+
+    let current = try store.items()
+    try files.removeItem(at: last)
+    try Data("ordinary file".utf8).write(to: last)
+    guard (try? store.remove(current)) == nil, files.fileExists(atPath: first.path),
+          try Data(contentsOf: last) == Data("ordinary file".utf8) else { fail("Ignored a non-Pack replacement") }
+    try files.removeItem(at: last)
+    try files.copyItem(at: first, to: extra)
+    try store.remove(current)
+    try store.remove(current)
+    guard try store.items().map(\.name) == ["c"] else { fail("Removal acquired an unreviewed copy") }
+    try files.copyItem(at: extra, to: first)
+    let both = try store.items()
+    try files.copyItem(at: extra, to: last)
+    try store.remove(both)
+    guard try store.items().map(\.name) == ["b"] else { fail("Failed to remove exactly the two reviewed copies") }
 }
 
 private func launchListing(_ packs: URL) throws {
@@ -654,6 +701,7 @@ private func verifyPendingModule(_ app: Journey, update: String? = nil, hold: St
 private func coldStart(_ packs: URL) throws {
     try launchListing(packs)
     try concurrentInstallAndRemove(packs)
+    try reviewedBatchRemoval(packs)
     try opaqueActiveRecord(packs)
     try protectedActiveCopy(packs)
     let store = TrainerPackStore()
@@ -803,6 +851,19 @@ private func coldStart(_ packs: URL) throws {
             let duplicate = store.directory.appendingPathComponent("another-copy.mgtpack")
             try verifyChangedRemoval(item, rowID: Journey.game) {
                 try FileManager.default.copyItem(at: item, to: duplicate)
+            }
+            // Replace the last reviewed copy before a folder observation can
+            // reach Core. A stale request must not consume the first one.
+            guard let reviewed = app.row(Journey.game), reviewed.removal.targets.map(\.name) ==
+                [duplicate, item].map({ Data($0.lastPathComponent.utf8) }) else { fail("Missing reviewed copies") }
+            let replacement = store.directory.appendingPathComponent(".replacement-" + UUID().uuidString)
+            try FileManager.default.copyItem(at: item, to: replacement)
+            _ = try FileManager.default.replaceItemAt(item, withItemAt: replacement)
+            app.library.notice = nil
+            app.library.remove(reviewed)
+            app.wait("refusal of a stale multi-copy removal") { app.library.notice?.key == "host.modules.removeFailed" }
+            guard [duplicate, item].allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
+                fail("A stale multi-copy removal deleted an earlier reviewed copy")
             }
             try FileManager.default.removeItem(at: duplicate)
             app.wait("retiring the duplicate") { app.row(duplicate.lastPathComponent) == nil }
