@@ -4,25 +4,51 @@ import SwiftUI
 /// rows cannot recycle native editors or their view-local drafts.
 package struct TrainerMetricGrid: Layout {
     private let columns: Int
+    private let fittingHeaders: Bool
     private let spacing: CGFloat = 12
 
-    package init(columns: Int = 4) {
+    package init(columns: Int = 4, fittingHeaders: Bool = false) {
         self.columns = columns
+        self.fittingHeaders = fittingHeaders
     }
 
-    private struct Metrics {
-        let width: CGFloat
+    package struct Cache {
+        fileprivate var proposedWidth: CGFloat?
+        fileprivate var measured: Metrics?
+    }
+
+    package func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    package func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache = Cache()
+    }
+
+    fileprivate struct Metrics {
+        let columns: Int
+        let count: Int
         let columnWidth: CGFloat
         let rowHeights: [CGFloat]
-        let spacing: CGFloat
-        var size: CGSize {
-            CGSize(width: width, height: rowHeights.reduce(0, +) + CGFloat(max(0, rowHeights.count - 1)) * spacing)
-        }
+        let size: CGSize
     }
 
-    private func metrics(width proposedWidth: CGFloat?, subviews: Subviews) -> Metrics {
+    private func columnCount(width: CGFloat?, subviews: Subviews) -> Int {
+        guard fittingHeaders, columns > 1, let width else { return columns }
+        let minimum = subviews.reduce(CGFloat.zero) { max($0, $1[TrainerMetricHeaderWidth.self]) }
+        var count = columns
+        while count > 1, CGFloat(count) * minimum + CGFloat(count - 1) * spacing > width { count -= 1 }
+        return count
+    }
+
+    private func metrics(width proposedWidth: CGFloat?, subviews: Subviews, cache: inout Cache) -> Metrics {
         let constrainedWidth = proposedWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
-        let width = constrainedWidth ?? (subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0)
+        let columns = columnCount(width: constrainedWidth, subviews: subviews)
+        // Height proposals never affect row heights. Placement can also
+        // reuse an ideal measurement when given exactly its resolved width.
+        if let measured = cache.measured, measured.columns == columns, measured.count == subviews.count,
+           constrainedWidth == cache.proposedWidth || constrainedWidth == measured.size.width {
+            return measured
+        }
+        let width = constrainedWidth ?? subviews.reduce(CGFloat.zero) { max($0, $1.sizeThatFits(.unspecified).width) }
             * CGFloat(columns) + CGFloat(columns - 1) * spacing
         let columnWidth = max(0, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         var rowHeights = Array(repeating: CGFloat.zero, count: (subviews.count + columns - 1) / columns)
@@ -30,15 +56,20 @@ package struct TrainerMetricGrid: Layout {
             rowHeights[index / columns] = max(rowHeights[index / columns],
                 subviews[index].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height)
         }
-        return Metrics(width: width, columnWidth: columnWidth, rowHeights: rowHeights, spacing: spacing)
+        let height = rowHeights.reduce(0, +) + CGFloat(max(0, rowHeights.count - 1)) * spacing
+        let measured = Metrics(columns: columns, count: subviews.count, columnWidth: columnWidth, rowHeights: rowHeights,
+                               size: CGSize(width: width, height: height))
+        cache = Cache(proposedWidth: constrainedWidth, measured: measured)
+        return measured
     }
 
-    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        metrics(width: proposal.width, subviews: subviews).size
+    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        metrics(width: proposal.width, subviews: subviews, cache: &cache).size
     }
 
-    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let measured = metrics(width: bounds.width, subviews: subviews)
+    package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let measured = metrics(width: bounds.width, subviews: subviews, cache: &cache)
+        let columns = measured.columns
         var y = bounds.minY
         for index in subviews.indices {
             let row = index / columns

@@ -164,6 +164,7 @@ final class FakeRunningApp: NSRunningApplication, @unchecked Sendable {
     private let _bundle: String?
     private let _url: URL?
     private let _name: String?
+    private(set) var executableQueries = 0
 
     init(pid: pid_t, bundle: String?, url: URL?, name: String?) {
         self._pid = pid
@@ -175,7 +176,7 @@ final class FakeRunningApp: NSRunningApplication, @unchecked Sendable {
 
     override var processIdentifier: pid_t { _pid }
     override var bundleIdentifier: String? { _bundle }
-    override var executableURL: URL? { _url }
+    override var executableURL: URL? { executableQueries += 1; return _url }
     override var localizedName: String? { _name }
 }
 
@@ -447,6 +448,40 @@ private func verifyTextFieldLifecycle() {
     print("trainer_text_field_lifecycle_ok")
 }
 
+@MainActor
+private func verifyShortcutCapturePersistence() {
+    enum Action: String { case edit }
+    let defaults = InMemoryDefaults()
+    func open() -> TrainerShortcutStore<Action> {
+        TrainerShortcutStore(orderedActions: [.edit], defaultLayout: [.edit: HotkeyChord.controlOptionDigit(1)!],
+                             storage: .init(moduleID: "capture", defaults: defaults))
+    }
+    func capture(_ code: UInt16, _ text: String) -> HotkeyChord? {
+        HotkeyChord.capture(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.control, .option],
+            timestamp: 0, windowNumber: 0, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code
+        )!)
+    }
+    let cases: [(UInt16, String, String)] = [
+        (76, "\u{3}", "⌤"), (76, "", "⌤"), (71, "\u{F739}", "⌧"), (115, "\u{F729}", "↖"),
+        (121, "\u{F72D}", "⇟"), (105, "\u{F710}", "F13"), (90, "\u{F717}", "F20"), (0, "é", "É"),
+    ]
+    for (code, text, label) in cases {
+        guard let chord = capture(code, text) else { fail("key \(code) did not capture") }
+        var store = open()
+        check(chord.displayText == "⌃⌥" + label && store.set(.edit, chord: chord) == .applied
+              && open().chord(.edit) == chord, "key \(code) lost its label or binding on reload")
+    }
+    for text in ["", "\u{3}", "\u{7F}", "\u{80}", "\u{F7FF}"] {
+        check(capture(200, text) == nil, "unknown nonprinting key accepted")
+    }
+    defaults.set(["keyCode": 76, "modifiers": 0, "keyLabel": "\u{3}"], forKey: "capture.shortcut.edit")
+    check(open().chord(.edit).displayText == "⌤", "lost a legacy keypad Enter override")
+    check(HotkeyChord(payload: ["keyCode": 18, "modifiers": 0, "keyLabel": "\u{3}"]) == nil,
+          "accepted a control label on a different physical key")
+}
+
 @main
 struct Runner {
     @MainActor
@@ -616,6 +651,48 @@ struct Runner {
                 executablePathSuffix: LifecycleModuleSpec.suffix
             )
             check(!monitor.isRunning, "parallel fixture was discovered as this run's target")
+
+            // A pending UI callback must not run inside an explicit snapshot.
+            // It could replace a context before the caller has checked its result.
+            @MainActor final class Delivery { var happened = false }
+            let delivery = Delivery()
+            RunLoop.main.perform { MainActor.assumeIsolated { delivery.happened = true } }
+            monitor.refresh()
+            check(!delivery.happened, "presence lookup re-entered the main run loop")
+            waitUntil(message: "normal UI delivery after the presence lookup") { delivery.happened }
+
+            let own = try spawnTargetProcess(at: targetURL)
+            defer { terminateTarget(own) }
+            guard let first = monitor.refreshForDisplay(), first == monitor.refreshForDisplay() else {
+                fail("repeated appearance did not share the display lookup")
+            }
+            check(!monitor.isRunning, "appearance blocked until the target lookup finished")
+            waitUntil(message: "display lookup found only this fixture") {
+                monitor.targetObservation.runningProcessIdentifiers == [own.processIdentifier]
+            }
+            check(monitor.launchGeneration == 0 && monitor.activationGeneration == 0,
+                  "display discovery fabricated an event")
+
+            let explicit = monitor.refreshForDisplay()
+            monitor.refresh()
+            check(explicit?.isCancelled == true, "an unchanged explicit snapshot did not supersede the display lookup")
+            guard let older = monitor.refreshForDisplay() else { fail("missing deferred lookup") }
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: 41023)
+            let finished = Delivery()
+            Task { await older.value; finished.happened = true }
+            waitUntil(message: "superseded display task settled") { finished.happened }
+            check(older.isCancelled && monitor.targetObservation.processIdentifier == 41023
+                  && monitor.targetObservation.runningProcessIdentifiers == [own.processIdentifier, 41023]
+                  && monitor.launchGeneration == 1,
+                  "a stale display lookup overwrote the definitive launch")
+
+            var retired: TrainerTargetProcessMonitor? = TrainerTargetProcessMonitor(
+                processName: LifecycleModuleSpec.processName, bundleIdentifier: LifecycleModuleSpec.bundleID,
+                executablePathSuffix: LifecycleModuleSpec.suffix
+            )
+            let discarded = retired?.refreshForDisplay()
+            retired = nil
+            waitUntil(message: "retiring a page monitor cancelled its display lookup") { discarded?.isCancelled == true }
         }
 
         // Keep a live launcher before exec so launch readiness proves the
@@ -674,6 +751,14 @@ struct Runner {
             }
             check(!monitor.isRunning && monitor.launchGeneration == 0 && monitor.activationGeneration == 0,
                   "conflicting bundle identity fell back to a matching executable name")
+            check(imposter.executableQueries == 0, "read a conflicting application's executable before rejecting its identity")
+            let elsewhere = FakeRunningApp(pid: 41013, bundle: LifecycleModuleSpec.bundleID,
+                url: LifecycleModuleSpec.fakeAppURL.deletingLastPathComponent().appendingPathComponent("different"),
+                name: LifecycleModuleSpec.processName)
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didLaunchApplicationNotification,
+                object: NSWorkspace.shared, userInfo: [NSWorkspace.applicationUserInfoKey: elsewhere])
+            check(!monitor.isRunning && monitor.launchGeneration == 0,
+                  "matching bundle identity bypassed the declared executable suffix")
             let bundleless = FakeRunningApp(pid: 41012, bundle: nil,
                 url: LifecycleModuleSpec.fakeAppURL, name: LifecycleModuleSpec.processName)
             NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didLaunchApplicationNotification,
@@ -964,8 +1049,13 @@ struct Runner {
             defer { context.session.stop() }
             func holdRequest() -> URL {
                 let release = workerURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
-                context.session.send("wait", params: ["release": release.path], operation: "hold", announceSuccess: false)
+                var dispatched = false
+                context.session.send("wait", params: ["release": release.path], operation: "hold", announceSuccess: false,
+                                     started: { dispatched = true })
                 check(context.backendStatus.busy && !context.canTerminate, "shared request did not block quit")
+                // Busy includes a request waiting for the worker greeting.
+                // This case needs an in-flight reply before discovery.
+                waitUntil(message: "held request was dispatched") { dispatched }
                 return release
             }
             let discoveryRequest = holdRequest()
@@ -1484,6 +1574,7 @@ struct Runner {
 
         // 8. Rendered TrainerShortcutSettingsView localization & capture (en & zh-CN).
         recordPhase("8.shortcut-settings-views")
+        verifyShortcutCapturePersistence()
         do {
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 localization.language = language

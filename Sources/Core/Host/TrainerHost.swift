@@ -36,7 +36,7 @@ struct TrainerHostView<Module: TrainerGameWorkbench>: View {
         .environment(\.trainerToolWindows, context.toolWindows.actions(localization: localization, theme: theme))
         .environment(\.trainerGamePageVisibility, context.pageVisibility)
         .onAppear {
-            context.targetMonitor.refresh()
+            context.targetMonitor.refreshForDisplay()
         }
     }
 }

@@ -4,6 +4,7 @@ import SwiftUI
 /// observation refreshes while keeping every unfocused field synchronized.
 package struct TrainerObservedDrafts<Field: Hashable>: Equatable {
     package private(set) var values: [Field: String]
+    private var readingsBeforeEditRefresh: [Field: String] = [:]
 
     package init(_ values: [Field: String] = [:]) {
         self.values = values
@@ -29,21 +30,33 @@ package struct TrainerObservedDrafts<Field: Hashable>: Equatable {
 
     /// Opt-in for a complete snapshot covering every focusable field.
     /// An absent key retires its old owner even if native focus has already ended.
-    /// An empty reading releases focus; a still-observed focused field retains
-    /// its draft. Update only changed readings after initial population, so an
+    /// An empty reading releases focus unless the same field remains editable
+    /// without a reading. Update only changed readings after initial population, so an
     /// unrelated observation cannot overwrite a disclosure-suspended draft.
     package mutating func observe(_ observed: [Field: String], previous: [Field: String]? = nil,
-                                  releasingLostFocus focus: inout Field?) {
+                                  releasingLostFocus focus: inout Field?, canEditEmpty: Bool = false) {
         values = values.filter { observed[$0.key] != nil }
-        if let field = focus, observed[field]?.isEmpty != false {
+        if let field = focus, observed[field] == nil || (!canEditEmpty && observed[field]?.isEmpty == true) {
             values[field] = observed[field]
             focus = nil
+        } else if let field = focus, let prior = previous?[field], prior != observed[field],
+                  readingsBeforeEditRefresh[field] == nil {
+            readingsBeforeEditRefresh[field] = prior
         }
         for (field, text) in observed where field != focus {
             if previous?[field] != text || values[field] == nil {
                 values[field] = text
             }
         }
+    }
+
+    /// A background refresh left the native draft alone. If Escape or an
+    /// unchanged blur put the old reading back, catch up now. Rejected text
+    /// and suspended drafts belong to the user and must survive focus loss.
+    fileprivate mutating func endEditing(_ field: Field, observed: [Field: String]) {
+        guard let initial = readingsBeforeEditRefresh.removeValue(forKey: field),
+              values[field] == initial, let latest = observed[field] else { return }
+        values[field] = latest
     }
 
     /// Updates a single field from an observation when it is not focused (or forced).
@@ -54,6 +67,7 @@ package struct TrainerObservedDrafts<Field: Hashable>: Equatable {
 
     package mutating func reset(to defaults: [Field: String] = [:]) {
         values = defaults
+        readingsBeforeEditRefresh.removeAll()
     }
 }
 
@@ -94,14 +108,19 @@ extension View {
     package func trainerObservedDrafts<Field: Hashable>(
         _ drafts: Binding<TrainerObservedDrafts<Field>>,
         observed: [Field: String],
-        releasingLostFocus focus: Binding<Field?>
+        releasingLostFocus focus: Binding<Field?>,
+        canEditEmpty: @escaping (Field) -> Bool = { _ in false }
     ) -> some View {
         onChange(of: observed, initial: true) { previous, next in
             var current = focus.wrappedValue
+            let editable = current.map { next[$0]?.isEmpty == true && canEditEmpty($0) } ?? false
             // SwiftUI supplies equal old/new values for the initial callback.
             drafts.wrappedValue.observe(next, previous: previous == next ? nil : previous,
-                                        releasingLostFocus: &current)
+                                        releasingLostFocus: &current, canEditEmpty: editable)
             if focus.wrappedValue != current { focus.wrappedValue = current }
+        }
+        .onChange(of: focus.wrappedValue) { previous, _ in
+            if let previous { drafts.wrappedValue.endEditing(previous, observed: observed) }
         }
     }
 
