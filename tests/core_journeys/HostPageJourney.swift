@@ -334,6 +334,58 @@ private func verifyPackPickerRefresh() {
 }
 
 @MainActor
+private func verifyRetainedSectionAfterReflow() {
+    struct Panel: View {
+        let navigation: TrainerSectionNavigation
+        @EnvironmentObject var localization: TrainerLocalizationStore
+        var body: some View {
+            TrainerWorkbenchViewport(navigation: navigation) {
+                VStack(spacing: 0) {
+                    // Localized metric labels can change the number of preceding rows.
+                    Color.clear.frame(height: localization.language == .en ? 480 : 400)
+                    PageHelpLabelProbe(id: "destination").frame(height: 80).trainerSectionTarget("destination")
+                    Color.clear.frame(height: 600)
+                }
+            } feedback: { EmptyView() }
+        }
+    }
+    let navigation = TrainerSectionNavigation(), visibility = TrainerGamePageVisibility()
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(navigation: navigation).trainerTheme(.standard)
+        .environmentObject(localization).environment(\.trainerGamePageVisibility, visibility))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 260),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func marker(_ view: NSView) -> NSView? {
+        if view.identifier?.rawValue == "destination.swiftui-label" { return view }
+        return view.subviews.lazy.compactMap(marker).first
+    }
+    waitWindow(host, message: "mounted section") { marker(host)?.enclosingScrollView != nil }
+    let label = marker(host)!, scroll = label.enclosingScrollView!, clip = scroll.contentView
+    func aligned() -> Bool { abs(label.convert(label.bounds, to: scroll).minY) < 1 }
+    navigation.navigate(to: "destination")
+    waitWindow(host, message: "jumped to section") { navigation.selection == "destination" && aligned() }
+    visibility.setVisible(false)
+    waitWindow(host, message: "hid page at selected section") { scroll.isHidden }
+    let height = scroll.documentView!.bounds.height
+    localization.language = .zhCN
+    visibility.setVisible(true)
+    waitWindow(host, message: "selected heading followed shorter translated content") {
+        !scroll.isHidden && scroll.documentView!.bounds.height < height && aligned()
+    }
+    clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + 32))
+    scroll.reflectScrolledClipView(clip)
+    let manual = clip.bounds.origin
+    localization.language = .en
+    waitWindow(host, message: "restored longer content") { scroll.documentView!.bounds.height == height }
+    pump()
+    check(clip.bounds.origin == manual, "reflow overrode a player's manual scroll")
+}
+
+@MainActor
 @Observable
 private final class RetainedSearchQuery {
     var text = ""
@@ -411,6 +463,7 @@ func verifyRetainedHostPages() {
     verifyPopupNaturalSize()
     verifyPackPickerRefresh()
     verifyRetainedSearch()
+    verifyRetainedSectionAfterReflow()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
