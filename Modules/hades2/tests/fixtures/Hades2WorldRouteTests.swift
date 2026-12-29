@@ -2,7 +2,7 @@
 import Foundation
 import XCTest
 
-final class FixtureContracts: XCTestCase {
+extension FixtureContracts {
     func testOneShotWorldRouteFlags() throws {
         let door = "exit:1:2:3:4:5"
         let actions: [(String, String, [String: String])] = [

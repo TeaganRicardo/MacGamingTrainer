@@ -1,17 +1,17 @@
 import Foundation
 
 extension Router {
-    /// The foreground preview has its own independent hosted check.
+    /// The foreground preview is a required consumer when its inputs change.
     /// Scenario metadata selects actual module declarations, sealed assets and the native peer.
     func nativePreviewOnlyPath(_ path: String) -> Bool {
-        path == ".github/workflows/native-speed-preview.yml" || path.hasPrefix("tests/native_speed_preview/")
+        path.hasPrefix("tests/native_speed_preview/")
     }
 
     func nativePreviewPlan(base: String) throws -> [String: Any] {
         guard try nativePreviewAvailable() else {
             return ["run": false, "reason": "no native speed preview scenarios"]
         }
-        if env["MGT_CI_FULL"] == "1" { return ["run": true, "reason": "full run"] }
+        if env["MGT_CI_FULL"] == "1" || env["MGT_CI_CORE_RELEASE"] == "1" { return ["run": true, "reason": "full run"] }
         let changed: [String]
         do { changed = try changedPaths(base) }
         catch {
@@ -25,7 +25,7 @@ extension Router {
     func nativePreviewAvailable() throws -> Bool {
         let scenarios = root.appendingPathComponent("tests/native_speed_preview/fixture_scenarios.json")
         let exists = FileManager.default.fileExists(atPath: scenarios.path)
-        if !exists && FileManager.default.fileExists(atPath: root.appendingPathComponent(".github/workflows/native-speed-preview.yml").path) {
+        if !exists && FileManager.default.fileExists(atPath: root.appendingPathComponent(".github/workflows/build2-macos.yml").path) {
             throw RoutingFailure("Native speed preview scenario list is missing")
         }
         return exists
@@ -34,9 +34,11 @@ extension Router {
     func nativePreviewInputs(_ paths: [String]) throws -> Set<String> {
         guard try nativePreviewAvailable() else { return [] }
         var exact: Set<String> = [
-            ".github/workflows/native-speed-preview.yml", "Tools/ci_scope.sh",
+            ".github/workflows/build2-macos.yml", "Tools/ci_scope.sh",
             "Tools/CIRouting/main.swift", "Tools/CIRouting/PreviewInputs.swift",
-            "app.json", "tests/fixtures/swift/InMemoryDefaults.swift",
+            ".github/actions/macos-python/action.yml", "Tools/ci_prerequisites/python.sh", "Tools/python_runtime.json",
+            "app.json", "Package.swift", "tests/fixtures/swift/InMemoryDefaults.swift",
+            "tests/swift_build.py", "tests/swift_test_toolchain.py",
             // The native pack emitter compiles these BuildSupport symlink targets.
             "Tools/BindingGenerator/Validation.swift", "Tools/BindingGenerator/BindingSources.swift",
             "Tools/BindingGenerator/ExactNumericDecimal.swift",

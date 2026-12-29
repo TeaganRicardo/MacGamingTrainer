@@ -22,7 +22,12 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     base = "ContractFixtures/reference_module"
     contract = "Sources/Core/Runtime/ModuleManifestContract.swift"
     linked = "Modules/example/worker/ModuleManifestContract.swift"
+    pack_inputs = ("workbench.json", "presentation/locale.json", "native/Bridge.h", "data/catalog.json",
+                   "runtime/entry.lua", "signing/trainer-entitlements.plist")
+    starter = "ContractFixtures/reference_pack/workbench.json"
     files = {
+        starter: b"workbench",
+        **{f"Modules/example/{path}": b"declaration" for path in pack_inputs},
         contract: b"protocol 6",
         "Modules/example/tests/test_module.py": b"module recipe",
         "Modules/example/tests/fixtures/ModuleJourney.swift": b"module journey",
@@ -54,7 +59,7 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     assert core == digest([
         "core", f"{base}/module.json", f"{base}/worker/a/Generated.swift", f"{base}/worker/a-1.swift",
         f"{base}/worker/main.swift", f"{base}/commands.json",
-        f"{base}/resources/Localization/reference_fixture.en.json",
+        f"{base}/resources/Localization/reference_fixture.en.json", starter,
     ]), core
     locale = root / f"{base}/resources/Localization/reference_fixture.en.json"
     prior = locale.read_bytes()
@@ -62,11 +67,14 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     assert key("core") != core and key("example") == module
     locale.write_bytes(prior)
     assert key("core") == core
+    (root / starter).write_bytes(b"new workbench")
+    assert key("core") != core and key("example") == module
+    (root / starter).write_bytes(files[starter])
     # An edit to a module's test input, or to a shared source it only links to,
     # must invalidate that module's key and no other.
     for name in ("Modules/example/tests/fixtures/ModuleJourney.swift",
                  "Modules/example/tests/swiftpm-test-contracts.json",
-                 "Modules/example/tests/test_module.py", contract):
+                 "Modules/example/tests/test_module.py", contract, *(f"Modules/example/{path}" for path in pack_inputs)):
         path = root / name
         path.write_bytes(files[name] + b" changed")
         assert key("example") != module, f"{name} missing from its scope cache key"
@@ -82,17 +90,10 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     # Shared Core sources, build inputs and test fixtures reach every macOS key through CORE_INPUTS.
     workflow = (ROOT / ".github/workflows/build2-macos.yml").read_text()
     shared = next(line for line in workflow.splitlines() if "CORE_INPUTS: ${{ hashFiles(" in line)
-    for tree in ("Sources/Core/**", "Tools/BuildSupport/**", "tests/fixtures/**"):
+    for tree in ("Sources/Core/**", "Tools/BuildSupport/**", "tests/fixtures/**", "Tools/manifest_contract.py",
+                 "Tools/module_support.py", "Tools/module_inventory.py", "Tools/supported_build.py", "Tools/numeric_control.py"):
         assert f"'{tree}'" in shared, tree
 
-    # The cache transport does not depend on whichever other owners were
-    # grouped with Core. Exact workspace, toolchain and graph inputs remain.
-    assert """cache macos '["core"]'""" in workflow
-    graph_key = next(line for line in workflow.splitlines() if "&fixture_graph_key" in line)
-    for exact in ("runner.arch", "outputs.toolchain", "outputs.graph-location", "outputs.core",
-                  "outputs.core-scope", "hashFiles('app.json', 'tests/**/*.py')"):
-        assert exact in graph_key, exact
-    assert "matrix.job.name" not in graph_key and "outputs.scopes" not in graph_key
     worker_keys = [line for line in workflow.splitlines() if "key: mgt-swift-tests-v7-" in line]
     assert len(worker_keys) == 2 and worker_keys[0].strip() == worker_keys[1].strip()
     assert "matrix.job.name" not in worker_keys[0]

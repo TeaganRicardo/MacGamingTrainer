@@ -8,18 +8,17 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
-from build_swift_worker import build_worker  # noqa: E402
+from fixture_worker_build import build_fixture_worker  # noqa: E402
 from macos_fixture_policy import FixtureWorker, launch_fixture  # noqa: E402
 from package_app import package_app_resources  # noqa: E402
-from swiftpm_offline_fixture import build_offline_fixture as compile_offline_host  # noqa: E402
-from swift_fixture_layout import portable_runtime_core_module  # noqa: E402
+from swift_build import build_probe as compile_offline_host  # noqa: E402
 
 
 def build_offline_fixture(root):
-    build_worker("deadcells", root / "worker", optimize=False)
+    build_fixture_worker(ROOT, "deadcells", root / "worker", optimize=False)
     main = root / "main.swift"
     main.write_text((Path(__file__).with_name("fixtures") / "OfflineContractHost.swift").read_text())
-    compile_offline_host("deadcells_worker_offline_contract", modules=[portable_runtime_core_module(ROOT)], harness_sources=[main], output=root / "host")
+    compile_offline_host("deadcells_worker_offline_contract", core=True, harness_sources=[main], output=root / "host")
 
 
 def check_isolated_contract(products):

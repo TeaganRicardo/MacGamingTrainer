@@ -9,6 +9,7 @@
 | [Save support in a Worker](swift-save-worker.md) | Add or change backups, restores or a Save Editor |
 | [Worker loop](worker-loop.md) | Build a Worker and send it commands without the App |
 | [Supported build update](supported-game-build-update.md) | Follow a game update |
+| [CI verification](ci-occupancy.md) | Select checks, trace product dependencies or compare runner time |
 | [Release checklist](release-checklist.md) | Prepare a release |
 | [Backup retention](../reference/core/automatic-backup-retention.md), [management sheets](../reference/core/management-workflows.md) | Change these parts of Core |
 

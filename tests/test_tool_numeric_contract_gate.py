@@ -291,7 +291,7 @@ def check_scopes(root, rows, command_binary):
     write(".git/info/exclude", "__pycache__/\n")
     (root / "Tools").mkdir()
     for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py",
-                 "test_platform.sh", "test_platform.swift", "test_platform_weights.json",
+                 "test_platform.sh", "test_platform.swift",
                  "run_linux_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
     write("Tools/python_static_checks.py", """print('{"sources": []}')""")
@@ -568,7 +568,7 @@ let title = "6 × 4"
 def check_native_execution(root):
     tools = root / "Tools"
     tools.mkdir(parents=True)
-    for name in ("test_platform.sh", "test_platform.swift", "test_platform_weights.json",
+    for name in ("test_platform.sh", "test_platform.swift",
                  "run_linux_checks.sh", "run_macos_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, tools / name)
     # Isolate the preflight's effect on the required Linux outcome. Generated
@@ -726,8 +726,8 @@ def check_failed_binding_bootstrap(root, tools, path, base_env):
     )
     for gate in ("generate_module_commands.sh", "validate_game_module.sh"):
         (tools / gate).write_text('[[ "$MGT_BINDING_TOOL" == */binding-tool ]]\n')
-    workflow = (ROOT / ".github/workflows/linux-contracts.yml").read_text()
-    step = workflow.split("      - name: Run portable tests\n", 1)[1].split("\n      - name:", 1)[0]
+    workflow = (ROOT / ".github/workflows/build2-macos.yml").read_text()
+    step = workflow.split("      - name: Run portable tests\n", 1)[1].split("\n  backend-contracts:", 1)[0]
     body = dedent(step.split("        run: |\n", 1)[1])
     result = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", body], cwd=root, capture_output=True, text=True,

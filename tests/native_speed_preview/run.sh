@@ -11,6 +11,7 @@ mkdir -p "$work"
 bash "$root/tests/native_speed_preview/prepare_workbench.sh" "$work"
 # The XCTest target inherits the already-staged App deployment minimum.
 xcrun swift "$root/tests/native_speed_preview/prepare_project.swift" "$work"
+python3 "$root/tests/native_speed_preview/check_deployment.py" "$work"
 xcodebuild -project "$work/NativeSpeedPreview.xcodeproj" -scheme NativeSpeedPreview \
   -destination 'platform=macOS' -parallel-testing-enabled NO \
   -derivedDataPath "$2" -resultBundlePath "$3" \

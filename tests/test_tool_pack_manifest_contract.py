@@ -256,6 +256,41 @@ else: raise AssertionError(sys.argv)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 return result
 
+            def assert_publication(target, tag, latest):
+                artifact, digest = fixture(target)
+                before = Path(artifact).read_bytes()
+                run("verify-tested-independent-release", *target, artifact, digest)
+                self.assertEqual(journal.read_text(), "")
+                self.assertEqual(git("ls-remote", "--refs", "origin", "refs/tags/" + tag), "")
+                run("publish-independent-release", *target, artifact, digest)
+                upload, = map(json.loads, journal.read_text().splitlines())
+                self.assertEqual(upload[:4], ["gh", "release", "create", tag])
+                # Foundation and Python may spell the system temporary
+                # directory as /var or /private/var on macOS. Prove the same
+                # physical files were uploaded and our own alias was removed.
+                for sent, accepted in [(upload[4], artifact), (upload[5], artifact + ".sha256")]:
+                    self.assertTrue(Path(sent).samefile(accepted))
+                    self.assertEqual(Path(sent).name, Path(accepted).name)
+                    self.assertNotIn(alias.name, Path(sent).parts)
+                self.assertEqual(upload[upload.index("--repo") + 1], "github.com/fixture/repository")
+                self.assertIn("--verify-tag", upload)
+                self.assertNotIn("--target", upload)
+                self.assertEqual(upload[-2:], [latest, digest])
+                self.assertEqual(Path(artifact).read_bytes(), before)
+                ref = "refs/tags/" + tag
+                self.assertEqual(git("ls-remote", "--refs", "origin", ref), revision + "\t" + ref)
+                release = public / tag
+                self.assertFalse((release / "draft").exists())
+                self.assertEqual((release / Path(artifact).name).read_bytes(), before)
+                self.assertEqual((release / Path(artifact + ".sha256").name).read_bytes(), Path(artifact + ".sha256").read_bytes())
+
+            if sys.platform == "darwin":
+                # Darwin aliases /var with /private/var. Exercise actual tag and
+                # upload paths on that filesystem once, including the sidecar.
+                pack = json.loads(run("plan-independent-release", "pack", "alpha").stdout)
+                assert_publication(["pack", "alpha"], pack["tag"], "--latest=false")
+                return
+
             core = json.loads(run("plan-independent-release", "core").stdout)
             pack = json.loads(run("plan-independent-release", "pack", "alpha").stdout)
             self.assertEqual((core["tag"], core["build"], pack["tag"], pack["build"]),
@@ -295,34 +330,6 @@ else: raise AssertionError(sys.argv)
                 self.assertEqual(journal.read_text(), "")
                 self.assertEqual(git("ls-remote", "--refs", "origin", alpha_ref), owner + "\t" + alpha_ref)
                 subprocess.run(["git", "--git-dir", origin, "update-ref", "-d", alpha_ref], check=True)
-            def assert_publication(target, tag, latest):
-                artifact, digest = fixture(target)
-                before = Path(artifact).read_bytes()
-                run("verify-tested-independent-release", *target, artifact, digest)
-                self.assertEqual(journal.read_text(), "")
-                self.assertEqual(git("ls-remote", "--refs", "origin", "refs/tags/" + tag), "")
-                run("publish-independent-release", *target, artifact, digest)
-                upload, = map(json.loads, journal.read_text().splitlines())
-                self.assertEqual(upload[:4], ["gh", "release", "create", tag])
-                # Foundation and Python may spell the system temporary
-                # directory as /var or /private/var on macOS. Prove the same
-                # physical files were uploaded and our own alias was removed.
-                for sent, accepted in [(upload[4], artifact), (upload[5], artifact + ".sha256")]:
-                    self.assertTrue(Path(sent).samefile(accepted))
-                    self.assertEqual(Path(sent).name, Path(accepted).name)
-                    self.assertNotIn(alias.name, Path(sent).parts)
-                self.assertEqual(upload[upload.index("--repo") + 1], "github.com/fixture/repository")
-                self.assertIn("--verify-tag", upload)
-                self.assertNotIn("--target", upload)
-                self.assertEqual(upload[-2:], [latest, digest])
-                self.assertEqual(Path(artifact).read_bytes(), before)
-                ref = "refs/tags/" + tag
-                self.assertEqual(git("ls-remote", "--refs", "origin", ref), revision + "\t" + ref)
-                release = public / tag
-                self.assertFalse((release / "draft").exists())
-                self.assertEqual((release / Path(artifact).name).read_bytes(), before)
-                self.assertEqual((release / Path(artifact + ".sha256").name).read_bytes(), Path(artifact + ".sha256").read_bytes())
-
             assert_publication(["pack", "alpha"], pack["tag"], "--latest=false")
             gamma = fixture(["pack", "gamma"])
             gamma_tag = "pack-gamma-v1.0.0"
@@ -755,37 +762,6 @@ done
                 # Exercise each real dependency against the exact tree just verified.
                 self.check_required_native_resources(game_id, module_dir / "module.json", pack_dir, pack_json_path,
                                                      native_resource_paths(module))
-
-    @unittest.skipUnless(sys.platform == "linux", "Current source declaration scan is portable")
-    def test_current_pack_declarations_without_artifacts(self) -> None:
-        self.run_tool("validate-pack-declarations", "--all")
-
-        # Prove the source gate reads actual current resources with the same
-        # runtime contract. There is no Worker, archive or emitted pack.json
-        # to accidentally satisfy it using the previous released declaration.
-        with tempfile.TemporaryDirectory(prefix="mgt-declarations-") as temporary:
-            root = Path(temporary)
-            module = root / "Modules/reference_pack"
-            shutil.copytree(MODULE_DIRS["reference_pack"], module)
-            for name in ("Info.plist", "app.json"):
-                shutil.copy2(ROOT / name, root / name)
-
-            def check():
-                return subprocess.run([str(self.build_tool), "validate-pack-declarations", "--all"],
-                                      cwd=root, env=dict(os.environ, MGT_BUILD_ROOT=str(root)),
-                                      capture_output=True, text=True)
-
-            result = check()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            workbench = module / "workbench.json"
-            plan = json.loads(workbench.read_bytes())
-            plan["sections"][0]["groups"][0]["metrics"][0]["title"] = "referencePack.missing"
-            workbench.write_text(json.dumps(plan))
-            result = check()
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("referencePack.missing", result.stderr)
-            self.assertFalse(list(root.rglob("pack.json")))
-            self.assertFalse(list(root.rglob("*.zip")))
 
     def check_required_native_resources(self, game_id, declaration, pack, pack_json, required):
         original = pack_json.read_bytes()

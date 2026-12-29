@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only Actions occupancy ledger for #1770/#2332 (not a CI gate)."""
+"""Read-only Actions occupancy ledger for #1770/#2334 (not a CI gate)."""
 
 import argparse
 from collections import defaultdict
@@ -9,11 +9,8 @@ import subprocess
 
 BASELINE_MINUTES = 3869.75
 BASELINE_EVENTS = {"push": 30, "pull_request": 54}
-WORKFLOWS = {
-    "build2-macos.yml": "macos",
-    "linux-contracts.yml": "linux",
-    "native-speed-preview.yml": "macos",
-}
+VERIFY = "build2-macos.yml"
+WORKFLOWS = {VERIFY, "linux-contracts.yml", "native-speed-preview.yml"}
 # Keep the historical ledger's substantive jobs, plus independent Packs and
 # compatibility. Scope and aggregate checks are separate rather than hidden.
 COORDINATION = {"scope", "build", "backend-contracts", "preview-check"}
@@ -32,18 +29,26 @@ def api(repo, path, **params):
     return json.loads(subprocess.check_output(command, text=True))
 
 
+def workflow_file(run):
+    return run["path"].split("@", 1)[0].rsplit("/", 1)[-1]
+
+
 def collect(repo, window, run_ids):
     if run_ids:
         runs = [api(repo, f"actions/runs/{run}") for run in run_ids]
     else:
         runs = []
-        for workflow in WORKFLOWS:
-            for event in BASELINE_EVENTS:
-                params = {"created": window, "event": event, "per_page": 100}
-                if event == "push":
-                    params["branch"] = "main"
-                for page in api(repo, f"actions/workflows/{workflow}/runs", **params):
-                    runs.extend(page["workflow_runs"])
+        # A removed workflow file can no longer be resolved by name. The
+        # repository endpoint retains its historical runs across the cutover.
+        for event in BASELINE_EVENTS:
+            params = {"created": window, "event": event, "per_page": 100}
+            if event == "push":
+                params["branch"] = "main"
+            pages = api(repo, "actions/runs", **params)
+            fetched = [run for page in pages for run in page["workflow_runs"]]
+            if len(fetched) != pages[0]["total_count"] or len(fetched) >= 1000:
+                raise ValueError("incomplete Actions window, use a shorter interval")
+            runs.extend(run for run in fetched if workflow_file(run) in WORKFLOWS)
     records = []
     for run in runs:
         if run["status"] != "completed":
@@ -60,16 +65,24 @@ def collect(repo, window, run_ids):
 def summarize(records, window=None):
     buckets = defaultdict(lambda: defaultdict(float))
     observations = []
+    generations = set()
+    ids = set()
     for record in records:
         run = record["run"]
         if run["status"] != "completed" or len(record["attempts"]) != run["run_attempt"]:
             raise ValueError(f"run {run['id']} is incomplete")
-        workflow = run["path"].split("@", 1)[0].rsplit("/", 1)[-1]
-        platform = WORKFLOWS[workflow]
+        workflow = workflow_file(run)
+        if workflow not in WORKFLOWS or run["id"] in ids:
+            raise ValueError(f"unknown workflow or duplicate run {run['id']}")
+        ids.add(run["id"])
+        unified = workflow == VERIFY and run.get("name") == "Verify"
+        generations.add("verify" if unified else "legacy")
+        platform = "mixed" if unified else "linux" if workflow == "linux-contracts.yml" else "macos"
         event = run["event"]
         bucket = buckets[(workflow, event)]
         bucket["runs"] += 1
         seen = set()
+        occupied = []
         used = coordination = cancelled = retried = 0
         for attempt_number, jobs in enumerate(record["attempts"], start=1):
             for job in jobs:
@@ -85,6 +98,19 @@ def summarize(records, window=None):
                 duration = (instant(job["completed_at"]) - instant(job["started_at"])).total_seconds()
                 if duration < 0:
                     raise ValueError(f"job {job['id']} has invalid timing")
+                steps = {}
+                for step in job.get("steps", []):
+                    if step["conclusion"] == "skipped" or not step.get("started_at") or not step.get("completed_at"):
+                        continue
+                    seconds = (instant(step["completed_at"]) - instant(step["started_at"])).total_seconds()
+                    if seconds < 0:
+                        raise ValueError(f"job {job['id']} has invalid step timing")
+                    name = step["name"]
+                    steps[name] = steps.get(name, 0) + seconds
+                occupied.append({"id": job["id"], "name": job["name"], "attempt": attempt_number,
+                                 "runner": job.get("runner_name"), "labels": job.get("labels", []),
+                                 "conclusion": job["conclusion"], "seconds": duration, "steps": steps,
+                                 "coordination": job["name"] in COORDINATION})
                 if job["name"] in COORDINATION:
                     coordination += duration
                     continue
@@ -93,6 +119,7 @@ def summarize(records, window=None):
                     cancelled += duration
                 if attempt_number > 1:
                     retried += duration
+        bucket["occupiedSeconds"] += used + coordination
         bucket["substantiveSeconds"] += used
         bucket["coordinationSeconds"] += coordination
         bucket["cancelledJobSeconds"] += cancelled
@@ -101,13 +128,16 @@ def summarize(records, window=None):
         observations.append({"id": run["id"], "workflow": workflow, "platform": platform,
                              "event": event, "head": run["head_sha"], "conclusion": run["conclusion"],
                              "attempts": len(record["attempts"]), "substantiveSeconds": used,
-                             "coordinationSeconds": coordination,
-                             "wallSeconds": (instant(run["updated_at"]) - instant(run["run_started_at"])).total_seconds()})
+                             "coordinationSeconds": coordination, "occupiedSeconds": used + coordination,
+                             "cancelledJobSeconds": cancelled, "retriedSeconds": retried, "jobs": occupied,
+                             "wallSeconds": (instant(run["updated_at"]) - instant(run["created_at"])).total_seconds()})
     # A partial cohort cannot establish a matched event mix. Explicit run IDs
     # are useful for matched routes; only windows with both baseline event types
     # for all active workflows get a normalized estimate.
     active = {workflow for workflow, event in buckets if event in BASELINE_EVENTS}
-    complete = bool(window) and {"build2-macos.yml", "linux-contracts.yml"} <= active and all(
+    # Never average partial old workflows into the new all-in-one denominator.
+    required = {VERIFY} if generations == {"verify"} else {VERIFY, "linux-contracts.yml"}
+    complete = bool(window) and len(generations) == 1 and required <= active and all(
         (workflow, event) in buckets for workflow in active for event in BASELINE_EVENTS
     )
     normalized = sum(bucket["substantiveSeconds"] / bucket["runs"] * BASELINE_EVENTS[event] / 60

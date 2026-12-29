@@ -11,7 +11,7 @@ struct AppPublicationChecks {
         case copy, candidateRename, verification, removeFailed, restorePrevious
     }
     struct Failure: Error { let description: String }
-    static let files = FileManager.default
+    static var files: FileManager { .default }
     static let product = "Product.app"
     static let relativePayload = "Contents/Resources/payload.txt"
 
@@ -98,7 +98,11 @@ struct AppPublicationChecks {
                 let backup = backups[0]
                 try check(Data(contentsOf: backup.appendingPathComponent(relativePayload)) == original)
                 try check(entries.filter { (try? payload($0)) == "old" } == backups)
-                try check(String(describing: error).contains("preserved backup at \(backup.path)"))
+                // Foundation can enumerate /var via its /private alias. Check
+                // the exact path the caller supplied and its actual contents.
+                let reported = dist.appendingPathComponent(backup.lastPathComponent)
+                try check(String(describing: error).contains("preserved backup at \(reported.path)"))
+                try check(Data(contentsOf: reported.appendingPathComponent(relativePayload)) == original)
             }
         }
     }

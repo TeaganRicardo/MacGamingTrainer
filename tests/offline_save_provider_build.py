@@ -8,8 +8,18 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from headless_worker import worker_fixture_localization_files
-from swift_fixture_layout import portable_linux_flags, portable_save_support_module
-from swiftpm_offline_fixture import build_offline_fixture
+from swift_build import build_probe, worker_headers
+
+
+def save_sources() -> list[Path]:
+    """Wire, filesystem publication and every implementation in the Worker Save engine."""
+    backend = ROOT / "Sources/Backend"
+    return [
+        ROOT / "Sources/Core/Runtime/TrainerJSON.swift", ROOT / "Sources/Core/Runtime/BackendWire.swift",
+        ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
+        backend / "State/BackendFiles.swift", backend / "State/AtomicFilePublication.swift",
+        backend / "State/LinuxSHA256.swift", *sorted((backend / "Save").glob("*.swift")),
+    ]
 
 
 def build_offline_save_provider(
@@ -22,17 +32,14 @@ def build_offline_save_provider(
 ) -> Path:
     os.environ.setdefault("MGT_WORKER_LOCALIZATION_FILES", worker_fixture_localization_files(ROOT, module_id))
     scratch.mkdir(parents=True, exist_ok=True)
-    linux_flags = portable_linux_flags(ROOT)
     probe = scratch / product
-    build_offline_fixture(
+    build_probe(
         f"{module_id}_offline_save_provider",
-        modules=[portable_save_support_module(ROOT)],
-        harness_sources=sources,
+        harness_sources=[*save_sources(), *sources],
         output=probe,
-        flags=(*linux_flags, *flags),
-        support_flags=linux_flags,
+        flags=(*worker_headers(), *flags),
         cwd=ROOT,
     )
     if not probe.is_file():
-        raise FileNotFoundError(f"Missing SwiftPM Save fixture executable: {probe}")
+        raise FileNotFoundError(f"Missing Save fixture executable: {probe}")
     return probe

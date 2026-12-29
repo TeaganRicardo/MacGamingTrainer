@@ -16,7 +16,7 @@ WORKSHOP = WORKER / "Workshop"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import translations_mo  # noqa: E402
 from offline_xctest import run_offline_xctest  # noqa: E402
-from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from swift_build import build_probe  # noqa: E402
 
 
 def item(id, group, name=None, tags=(), **fields):
@@ -218,7 +218,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
 
     # Keep the independently generated PAK reads, original 15-second process
     # bound, and input-byte checks on the separate archive executable.
-    build_offline_fixture("deadcells_offline_catalog", modules=[], flags=flags, harness_sources=[main, *sources], output=binary)
+    build_probe("deadcells_offline_catalog", flags=flags, harness_sources=[main, *sources], output=binary)
 
     def read(name, data):
         file = work / name

@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 
-from swiftpm_offline_fixture import build_offline_fixture
+from swift_build import build_probe
 from lies_of_p_save import prepare
 
 
@@ -34,7 +34,7 @@ def build(output):
     if sys.platform == "linux":
         sources.append(state / "LinuxSHA256.swift")
         flags = ["-I", ROOT / "Native/LinuxWorker"]
-    build_offline_fixture("lies_of_p_save", modules=[], private=True, flags=flags, output=output, harness_sources=sources)
+    build_probe("lies_of_p_save", flags=flags, output=output, harness_sources=sources)
 
 
 def run():

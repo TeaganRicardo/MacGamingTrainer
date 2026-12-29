@@ -1,6 +1,5 @@
 import CoreFoundation
 import Foundation
-@testable import TrainerCore
 import XCTest
 
 final class DeadCellsPreferenceTests: XCTestCase {

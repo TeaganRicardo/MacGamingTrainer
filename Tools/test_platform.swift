@@ -9,6 +9,11 @@ private let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: t
 private let files = FileManager.default
 private let usage = "usage: test_platform.sh <linux|macos> [--scope SCOPE] [--native-numeric-coverage]"
 
+// A Pack ID cannot start with @. Top-level suites with these prefixes
+// have an independent owner, even if a future Pack is called "tool".
+private let shared = ["@native", "@sdk", "@tool"]
+private func ownerGlob(_ scope: String) -> String { "tests/test_\(scope.dropFirst())_*.py" }
+
 private struct Options {
     let platform: String
     var scope = ProcessInfo.processInfo.environment["MGT_CI_SCOPE"].flatMap { $0.isEmpty ? nil : $0 } ?? "all"
@@ -34,7 +39,7 @@ private struct Options {
         if coverage && platform != "macos" {
             throw DiscoveryError("--native-numeric-coverage requires a macOS scope")
         }
-        if scope != "all", scope != "core" {
+        if scope != "all", scope != "core", !shared.contains(scope) {
             guard scope.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil,
                   (try? root.appendingPathComponent("Modules/\(scope)/module.json")
                     .resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
@@ -73,7 +78,9 @@ private func tracked(_ scope: String) throws -> [Entrypoint] {
     let globs: [String]
     switch scope {
     case "all": globs = [":(glob)tests/test_*.py", ":(glob)Modules/*/tests/test_*.py"]
-    case "core": globs = [":(glob)tests/test_*.py"]
+    case "core":
+        globs = [":(glob)tests/test_*.py"] + shared.map { ":(exclude,glob)" + ownerGlob($0) }
+    case let owner where shared.contains(owner): globs = [":(glob)" + ownerGlob(owner)]
     default: globs = [":(glob)Modules/\(scope)/tests/test_*.py"]
     }
     return try trackedPaths(globs).map(Entrypoint.init)
@@ -85,9 +92,11 @@ private func trackedPaths(_ globs: [String]) throws -> [String] {
     git.arguments = ["git", "ls-files", "-z", "--"] + globs
     git.currentDirectoryURL = root
     git.standardOutput = output
+    let done = DispatchSemaphore(value: 0)
+    git.terminationHandler = { _ in done.signal() }
     try git.run()
     let data = output.fileHandleForReading.readDataToEndOfFile()
-    git.waitUntilExit()
+    done.wait()
     guard git.terminationStatus == 0, let paths = String(data: data, encoding: .utf8) else {
         throw DiscoveryError("cannot read tracked test paths")
     }
@@ -142,22 +151,17 @@ private func moduleScopes() throws -> [String] {
     return ["core"] + ids.sorted()
 }
 
-private func macOSWeights(scopes: [String]) throws -> String {
-    let data = try Data(contentsOf: root.appendingPathComponent("Tools/test_platform_weights.json"))
-    let weights = try JSONDecoder().decode([String: Int].self, from: data)
-    var totals: [String: Int] = [:]
-    for scope in scopes {
+private func macOSScopes(_ scopes: [String]) throws -> String {
+    let active = try scopes.filter { scope in
         let options = try Options(["macos", "--scope", scope])
-        let paths = try tracked(options.scope).filter { $0.platform != "linux" }
-        if !paths.isEmpty { totals[scope] = weights[scope] ?? paths.reduce(0) { $0 + (weights[$1.path] ?? 5) } }
+        return try tracked(options.scope).contains { $0.platform != "linux" }
     }
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    return String(decoding: try encoder.encode(totals), as: UTF8.self)
+    return String(decoding: try JSONEncoder().encode(active), as: UTF8.self)
 }
 
 private func run(_ options: Options) throws -> [String] {
     if options.coverage {
+        if shared.contains(options.scope) { return [] }
         return try (options.scope == "all" ? moduleScopes() : [options.scope]).flatMap { scope in
             var requirements = try tracked(scope).compactMap { test -> String? in
                 guard test.platform != "linux", let native = test.native else { return nil }
@@ -179,8 +183,8 @@ if arguments.contains("--help") || arguments.contains("-h") {
     exit(0)
 }
 do {
-    if arguments.first == "--macos-weights" {
-        print(try macOSWeights(scopes: Array(arguments.dropFirst())))
+    if arguments.first == "--macos-scopes" {
+        print(try macOSScopes(Array(arguments.dropFirst())))
     } else {
         for line in try run(Options(arguments)) { print(line) }
     }

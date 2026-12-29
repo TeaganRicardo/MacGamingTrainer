@@ -48,7 +48,8 @@ def build(base: Path) -> Path:
     shutil.copyfile(MODULE / "tests/fixtures/WorkerTransport.swift", source / "worker/WorkerTransport.swift")
     tool = compile_build_tool(base / "mgt-build-tool")
     pack = base / "pack"
-    subprocess.run([tool, "build-pack", "--module-dir", source, "--output", pack], cwd=ROOT, check=True, timeout=240)
+    subprocess.run([tool, "build-pack", "--module-dir", source, "--output", pack,
+                    "--compiler", ROOT / "tests/fixtures/fixture-swiftc"], cwd=ROOT, check=True, timeout=240)
     subprocess.run([tool, "verify-pack", pack], cwd=ROOT, check=True, timeout=60)
     return pack
 

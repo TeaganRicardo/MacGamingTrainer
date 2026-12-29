@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKER = ROOT / "Modules/deadcells/worker"
 WORKSHOP = WORKER / "Workshop"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
-from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from swift_build import build_probe  # noqa: E402
 
 
 FIELDS = [
@@ -1534,7 +1534,7 @@ def build_live_commands_fixture(work):
         ROOT / "Sources/Backend/State/WorkerObservation.swift",
         ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
     ]
-    build_offline_fixture("deadcells_scripted_commands", modules=[], flags=(),
+    build_probe("deadcells_scripted_commands", flags=(),
                           harness_sources=[main, *sources], output=binary)
     return binary
 

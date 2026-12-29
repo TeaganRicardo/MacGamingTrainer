@@ -21,8 +21,8 @@ import sys
 import tempfile
 
 from macos_fixture_policy import launch_fixture
-from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
-from swiftpm_offline_fixture import build_offline_fixture
+from swift_build import ROOT
+from swift_build import build_probe
 
 from module_inventory import discover_module_manifests
 from released_core_compatibility import publish_admission_receipt, stage_released_core, verify_candidate_admission
@@ -223,11 +223,10 @@ def compile_mounted_harness(base: Path, inputs: dict[str, tuple[Path, Path]]) ->
         session_fixture.write_text(session_source.read_text() + "\n" +
                                    (fixtures / "pack_parity/FixturePackSession.swift").read_text())
         patched[session_source] = session_fixture
-    build_offline_fixture(
+    build_probe(
         "stage5_four_pack_mounted_parity" if inputs else "stage5_released_pack_compatibility",
         patched=patched,
-        modules=[SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)],
-        support_flags=("-parse-as-library", "-swift-version", "5"),
+        core=True,
         harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", fixtures / "pack_parity/ReleasedDataUpgrade.swift",
                          registry, fixtures / "NativeAccessibility.swift",
                          fixtures / "InMemoryDefaults.swift", ROOT / "Sources/ProductMigrations.swift",

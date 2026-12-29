@@ -6,7 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-usage() { echo "usage: run_macos_checks.sh [--scope <all|core|module_id>] [--overlap-offline]" >&2; exit 2; }
+usage() { echo "usage: run_macos_checks.sh [--scope <all|core|@native|@sdk|@tool|module_id>] [--overlap-offline]" >&2; exit 2; }
 scope="${MGT_CI_SCOPE:-all}"
 overlap_offline=0
 while (($#)); do
@@ -54,7 +54,9 @@ if ! numeric_contracts="$(bash Tools/test_platform.sh macos --scope "$scope" --n
   exit 2
 fi
 
-export MGT_MACOS_TEST_SCOPE="$scope"
+# One immutable package graph across both process groups. Standalone
+# invocations do not inherit the marker left by another lane or checkout.
+export MGT_MACOS_TEST_SCOPE="$scope" MGT_SWIFT_TEST_SESSION="$LANE_TMP"
 native_contract() {
   awk -F '\t' -v test="$1" '$1 == test { print $2 "\t" $3 }' <<< "$numeric_contracts"
 }
@@ -99,7 +101,7 @@ offline_eligible() {
   case "$1" in
     tests/test_backend_request_outcomes.py|\
     tests/test_delivered_archive_macos.py|tests/test_development_worker_macos.py|\
-    tests/test_swift_build_cache_macos.py|\
+    tests/test_tool_swift_build_cache_macos.py|\
     Modules/hades/tests/test_hades_worker_save_replay.py) return 0 ;;
     *) return 1 ;;
   esac

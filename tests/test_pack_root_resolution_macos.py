@@ -19,11 +19,7 @@ import unittest
 from build_support_fixture import compile_build_tool
 from core_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import launch_fixture, native_numeric_contract
-from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
-from swiftpm_offline_fixture import OfflineExecutable, build_offline_executables
-
-
-CORE_MODULE = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
+from swift_build import ROOT, build_probe
 
 
 class PackRootResolutionTests(unittest.TestCase):
@@ -36,14 +32,10 @@ class PackRootResolutionTests(unittest.TestCase):
         defaults = fixtures / "InMemoryDefaults.swift"
         started = time.monotonic()
 
-        def product(name: str, *extra: Path) -> OfflineExecutable:
-            return OfflineExecutable(cls.products / name, [fixtures / f"{name}.swift", *extra, defaults],
-                                     modules=[CORE_MODULE], flags=("-parse-as-library", "-swift-version", "5"))
-
-        build_offline_executables("pack_root_core_only", [
-            product("DeclaredPackJourney", fixtures / "NativeAccessibility.swift"),
-            product("PackLifecycleJourney"),
-        ], swiftc=shutil.which("swiftc"), cwd=ROOT)
+        for name, extra in (("DeclaredPackJourney", [fixtures / "NativeAccessibility.swift"]),
+                            ("PackLifecycleJourney", [])):
+            build_probe(name, core=True, output=cls.products / name,
+                        harness_sources=[fixtures / f"{name}.swift", *extra, defaults])
         print(f"Pack root harness build {time.monotonic() - started:.2f}s", flush=True)
 
     def test_packs_install_update_wait_and_roll_back_in_a_running_core(self) -> None:
@@ -274,7 +266,8 @@ class PackRootResolutionTests(unittest.TestCase):
                                                         game.name: "mgt-othergame"}),
             }
             with ThreadPoolExecutor(3) as pool:
-                list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0]), builds.items()))
+                list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0],
+                                               "--compiler", ROOT / "tests/fixtures/fixture-swiftc"), builds.items()))
             # The same compiled v2 Worker, with an explicit local session
             # contract. No additional native or Worker compilation.
             shutil.copytree(packs / "v2", packs / "availability")

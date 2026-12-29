@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hades II desired factors vs. stat percentages, tested with offline preference decoding."""
+"""Hades II Worker and Workbench contracts, including preferences, receipts and exact numeric bounds."""
 import json
 from pathlib import Path
 import sys
@@ -7,11 +7,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from numeric_catalog_fixtures import worker_preference_sources
+import os
+from hades2_test_resources import localization_files
+from hades2_worker_observations import fixtures
+from hades2_worker_text_label_fixture import prepare_text_label_fixture
 from offline_xctest import run_offline_xctest
-from swift_fixture_layout import portable_runtime_core_module
+from swift_build import worker_contract_sources, worker_headers
 
-HARNESS = (Path(__file__).parent / "fixtures/Hades2WorkbenchPercentTests.swift").read_text(encoding="utf-8")
 
 if __name__ == "__main__":
     module = ROOT / "Modules/hades2"
@@ -25,18 +27,45 @@ if __name__ == "__main__":
     assert bindings["multipliers"] == factors, (
         f"hades2: game settings inventory; expected {factors}, got {bindings['multipliers']}"
     )
-    with tempfile.TemporaryDirectory(prefix="mgt-hades2-workbench-percent-") as temp:
+    runtime = (ROOT / "Modules/hades2/runtime/hades.lua").read_text(encoding="utf-8")
+    replay = runtime[runtime.index("runtimeConfig.preferenceReplayCommands = {"):runtime.index(
+        "function M.dispatchBatch", runtime.index("runtimeConfig.preferenceReplayCommands = {")
+    )]
+    assert "set_next_room_reward" not in runtime
+    assert 'command == "set_next_occurrence"' not in runtime
+    assert "set_next_occurrence" not in replay
+    assert "M.nextRoomReward" not in runtime
+    assert "nextRoomRewardToken" not in runtime
+    assert 'command == "apply_world_exit"' in runtime
+    assert 'command == "cancel_world_exit"' in runtime
+
+    with tempfile.TemporaryDirectory(prefix="mgt-hades2-contracts-") as temp:
         directory = Path(temp)
-        main = directory / "main.swift"
-        main.write_text(HARNESS, encoding="utf-8")
-        worker = worker_preference_sources("hades2", "Hades2", directory)
-        run_offline_xctest("hades2_workbench_percent",
-            modules=[portable_runtime_core_module(ROOT)],
+        cases = Path(__file__).parent / "fixtures"
+        names, inputs, expected = zip(*fixtures())
+        corpus = directory / "observation.json"
+        corpus.write_text(json.dumps({"names": names, "inputs": inputs, "expected": expected}, ensure_ascii=False))
+        os.environ["MGT_WORKER_LOCALIZATION_FILES"] = json.dumps([str(p) for p in localization_files()])
+        run_offline_xctest("hades2_worker_contracts",
             test_sources=[
-                main, ROOT / "tests/fixtures/PercentPathExpectations.swift",
-                *worker,
+                *worker_contract_sources("hades2", directory, [
+                    "Hades2CommandValidation", "Hades2DesiredReconciler", "Hades2Preferences",
+                    "Hades2ResidentObservation", "Hades2PublishedState", "Hades2PackWorkbench",
+                    "Hades2PackScenes", "Hades2PackMaterials", "Hades2PackAcquisition",
+                    "Hades2TextIndex", "Hades2TextRendering", "Hades2RuntimeErrorPresentation.generated",
+                ]),
+                ROOT / "tests/fixtures/PercentPathExpectations.swift",
+                *(cases / f"Hades2{suite}Tests.swift" for suite in (
+                    "WorkerObservation", "PackProjection", "TextLabel", "Preference",
+                    "WorldRoute", "CommandFlag", "WorkbenchPercent",
+                )),
             ],
-            methods=["testWorkbenchPercent"],
-            inputs={"MATRIX": ROOT / "tests/fixtures/percent_migration_paths.tsv", "WORKBENCH": module / "workbench.json"}, cwd=ROOT,
+            inputs={
+                "CORPUS": corpus, "LABEL_CORPUS": prepare_text_label_fixture(directory),
+                "FIXTURES": cases / "profiles", "COMMANDS": module / "commands.json",
+                "MATRIX": ROOT / "tests/fixtures/percent_migration_paths.tsv", "WORKBENCH": module / "workbench.json",
+            },
+            support_flags=worker_headers(),
         )
+        print(f"Hades II Worker {len(inputs)} observation, catalog and pagination cases passed")
         print("hades2_workbench_percent_ok")

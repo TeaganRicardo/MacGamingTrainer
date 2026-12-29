@@ -1,5 +1,4 @@
 import Foundation
-import TrainerCore
 import XCTest
 
 /// The actual checked-in pack's percent fields, not a frontend's parallel list.

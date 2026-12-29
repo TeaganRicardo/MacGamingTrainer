@@ -19,14 +19,14 @@ tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
 
 ## 2. Get the candidate
 
-After the version change and release fixes are on `main`, freeze that commit. Run [Build 2 macOS](../../.github/workflows/build2-macos.yml) by hand on main with `verification=full` for the first all-products release. For an independent Core release, `verification=core-release` builds and uploads the Core only, runs its native checks and mounts all pinned supported released Packs without rebuilding them. An ordinary successful main push can be used for an independent Pack release if it uploaded that Pack and its batch's `reverse-core-admission.json` proves admission of the exact candidate by the [pinned published Core](../../tests/fixtures/core_compatibility/release.json). Release verifies that this Core tag is still the repository's public stable Latest. A development candidate proved to require an unreleased Core may pass CI but cannot be published; publish compatible Core independently, refresh the immutable pin and run fresh Pack verification before publishing the Pack. For a Core (or all-products) release, the same successful candidate run must also contain a successful `compatibility (all)` job at that exact main revision. A metadata-only push or representative compatibility result is not enough for publication. Before publication, Release checks that this tested source's [immutable Pack corpus](../../tests/fixtures/pack_compatibility/releases.json) contains the highest stable semantic-version tag published for every Pack. Refresh verified pins after independent Pack releases, retaining any still-supported older tags, and run the Core release verification again at the new main revision. A PR's temporary merge-commit artifact is not a release candidate. Artifacts are kept for 14 days.
+After the version change and release fixes are on `main`, freeze that commit. Run [Verify](../../.github/workflows/build2-macos.yml) by hand on main with `verification=full` for the first all-products release. For an independent Core release, `verification=core-release` builds and uploads the Core only, runs its native checks and mounts all pinned supported released Packs without rebuilding them. An ordinary successful main push can be used for an independent Pack release if it uploaded that Pack and its batch's `reverse-core-admission.json` proves admission of the exact candidate by the [pinned published Core](../../tests/fixtures/core_compatibility/release.json). Publish verifies that this Core tag is still the repository's public stable Latest. A development candidate proved to require an unreleased Core may pass CI but cannot be published; publish compatible Core independently, refresh the immutable pin and run fresh Pack verification before publishing the Pack. For a Core (or all-products) release, the same successful candidate run must also contain a successful `compatibility (all)` job at that exact main revision. A metadata-only push or representative compatibility result is not enough for publication. Before publication, Publish checks that this tested source's [immutable Pack corpus](../../tests/fixtures/pack_compatibility/releases.json) contains the highest stable semantic-version tag published for every Pack. Refresh verified pins after independent Pack releases, retaining any still-supported older tags, and run the Core release verification again at the new main revision. A PR's temporary merge-commit artifact is not a release candidate. Artifacts are kept for 14 days.
 
 | Artifact | Contains |
 | --- | --- |
-| `MacGamingTrainer-<commit>` | `MacGamingTrainer.zip`; its SHA-256 is in the App job summary |
+| `MacGamingTrainer-<commit>` | `MacGamingTrainer.zip`; its SHA-256 is in the Core job summary |
 | `MGT-pack-candidates-<commit>` (single batch), or `MGT-pack-candidates-<commit>-<game IDs joined by +>` (multiple batches) | One ZIP per selected game in that batch, each with a `.sha256` file |
 
-Record the full commit, successful Build 2 run ID and SHA-256 of each inner ZIP from the verified job output/sidecar. The digest of the GitHub Actions wrapper is not the inner ZIP digest. Test these files: another local build with the same version is a different file. Keep the recorded values independently of the downloaded files.
+Record the full commit, successful Verify run ID and SHA-256 of each inner ZIP from the verified job output/sidecar. The digest of the GitHub Actions wrapper is not the inner ZIP digest. Test these files: another local build with the same version is a different file. Keep the recorded values independently of the downloaded files.
 
 ### Build a candidate locally
 
@@ -37,8 +37,8 @@ bash Tools/prepare_release_artifact.sh core /tmp/mgt-candidates
 bash Tools/prepare_release_artifact.sh pack Modules/GAME_ID /tmp/mgt-candidates
 ```
 
-Build 2 builds the Core candidate from a clean checkout with no game or fixture
-sources, retaining its exact Git revision. The archive refusal test reuses that
+Verify builds the Core candidate from a clean checkout without Modules or
+ContractFixtures, retaining its exact Git revision. The archive refusal test reuses that
 same ZIP. When changing source enumeration or the standalone build recipe,
 use the explicit macOS test `python3 tests/test_delivered_archive_macos.py --standalone-export`
 to additionally exercise a no-Git export. It is not a release candidate and
@@ -71,12 +71,12 @@ It takes only a ZIP built by CI, and fails if the bytes, version, commit, archit
 
 Before the first independent release, extend the active `release-tag-immutability` ruleset to include `refs/tags/pack-*-v*`, retaining the existing Core tag rules. Confirm all six candidates' acceptance and the chosen ad hoc signing policy. Do not change or reuse any claimed tag.
 
-Dispatch [Release](../../.github/workflows/release.yml) on the same final `main` revision:
+Dispatch [Publish](../../.github/workflows/release.yml) on the same final `main` revision:
 
 - `target=all` for the first independent set; leave `pack_id` blank. Supply the successful `candidate_run` from step 2 and `tested_sha256` as a JSON object keyed by `core` and the five actual module IDs, each value the independently recorded 64-character inner ZIP checksum.
-- Later: `target=core` with only the Core digest, or `target=pack`, its `pack_id`, and only that pack's digest. A Pack version advances independently. If recovering the first cohort with `target=core`, supply the entire originally accepted digest map: Release downloads every previously published Pack ZIP and checksum and matches them against the recorded values and exact source tags before publishing Core.
+- Later: `target=core` with only the Core digest, or `target=pack`, its `pack_id`, and only that pack's digest. A Pack version advances independently. If recovering the first cohort with `target=core`, supply the entire originally accepted digest map: Publish downloads every previously published Pack ZIP and checksum and matches them against the recorded values and exact source tags before publishing Core.
 
-Release fetches the exact successful main Build 2 artifacts, checks the recorded digests, verifies the same extracted archive against the source and native signature/SDK/entitlements, and plans every selected tag **before** claiming any. It does not build, re-sign or repackage the accepted ZIPs; the generic App artifact is renamed without changing its bytes. The native publication command accepts the verified versioned archive and recorded digest:
+Publish fetches the exact successful main Verify artifacts, checks the recorded digests, verifies the same extracted archive against the source and native signature/SDK/entitlements, and plans every selected tag **before** claiming any. It does not build, re-sign or repackage the accepted ZIPs; the generic App artifact is renamed without changing its bytes. The native publication command accepts the verified versioned archive and recorded digest:
 
 ```bash
 "$tool" verify-tested-independent-release core ARCHIVE TESTED_SHA256
@@ -89,7 +89,7 @@ Release fetches the exact successful main Build 2 artifacts, checks the recorded
 
 Core tags are `vX.Y.Z`, or `vX.Y.Z+bN` for a later build of the same version. Pack tags are `pack-GAME_ID-vX.Y.Z`, never repository latest. During the first cohort, publish the five Packs first and Core last, so players following the latest App have game downloads available. [ReleasePublication.swift](../../Tools/BuildSupport/ReleasePublication.swift) preserves exact tag/repository/source identity and non-force tag claim.
 
-The Release workflow serializes publications in the `release` concurrency group. If any upload/tag claim fails, stop instead of changing/reusing a tag. Inspect the remote tag/release and any draft, recover by hand with the same accepted ZIP and checksum; the original Build 2 artifacts and failed publication's versioned files are retained. If a candidate itself changes, re-test it before publishing a new version. No release is overwritten.
+The Publish workflow serializes publications in the `release` concurrency group. If any upload/tag claim fails, stop instead of changing/reusing a tag. Inspect the remote tag/release and any draft, recover by hand with the same accepted ZIP and checksum; the original Verify artifacts and failed publication's versioned files are retained. If a candidate itself changes, re-test it before publishing a new version. No release is overwritten.
 
 ### Signing and downloads
 

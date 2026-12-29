@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 from build_support_fixture import compile_build_tool
-from swiftpm_offline_fixture import build_offline_fixture, fixture_minimum_macos
+from swift_build import build_probe, fixture_minimum_macos
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT = shutil.which("swiftc")
@@ -169,9 +169,9 @@ def main():
         entrypoint.write_text(ENTRYPOINT, encoding="utf-8")
         executable = localization_root / "host-presentation"
         fixtures = ROOT / "tests/fixtures/swift"
-        build_offline_fixture(
+        build_probe(
             "host_presentation",
-            harness_sources=[fixtures / "InMemoryDefaults.swift",
+            core=True, harness_sources=[fixtures / "InMemoryDefaults.swift",
                              fixtures / "HostLocalizationBehaviorJourney.swift",
                              fixtures / "HostFeedbackDiagnosticsJourney.swift",
                              fixtures / "HostHotkeyHoldJourney.swift",

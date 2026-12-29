@@ -38,7 +38,7 @@ Test the changed behavior through the narrowest applicable check. Use `bash Tool
 
 For numeric edits, follow [Numbers](docs/development/game-module-standard.md#55-numbers) and test the values listed under [Tests & Checks](docs/development/game-module-standard.md#11-tests--checks).
 
-The required PR checks are `backend-contracts` and `build`. Use [CI scope planning](Tools/ci_scope.sh) and the [Linux](.github/workflows/linux-contracts.yml) and [macOS](.github/workflows/build2-macos.yml) workflows as the source of truth for scopes, builds and runner setup.
+The required PR checks are `backend-contracts` and `build`. Use [CI scope planning](Tools/ci_scope.sh) and the [Verify](.github/workflows/build2-macos.yml) workflow as the source of truth for scopes, builds and runner setup.
 
 Branch from current `main`. Never add `Co-authored-by:` trailers for AI agents or tools in commits or PR descriptions. Keep one change per PR. Merge only when the exact head passes required checks. Squash-merge pinned to the checked head. Report what the real App or game did not verify; don't keep an issue open solely for owner acceptance.
 
