@@ -72,8 +72,10 @@ extension Hades2SaveCodec {
         var cards = [SaveObject]()
         if progress || domain == "arcana" || domain == "discover" || domain == "entities" && ["all", "growth"].contains(scope) {
             if domain == "arcana" { page["nativeEvidenceUnavailable"] = !hasStoryDeclaration }
+            // An explicit discovery search should find the same known cards
+            // as an Arcana search, even before the first card is recorded.
             cards = try Hades2SaveArcana.rows(document.gameState(), labels: .init(text, language),
-                                              search: domain != "discover" && !needle.isEmpty)
+                                              search: !needle.isEmpty)
         }
         var equipment = [SaveObject]()
         if domain == "weapons" || domain == "discover" || domain == "entities" && ["all", "growth"].contains(scope) {
@@ -248,6 +250,15 @@ extension Hades2SaveCodec {
     private func discover(_ rows: [SaveObject], document: Hades2SaveDocument,
                           search: String, filter: String, zh: Bool) throws -> [SaveObject] {
         let state = try document.gameState()
+        func cardOwner(_ path: [String], displayed: Any?) throws -> String {
+            // A default level of one does not establish card ownership.
+            // Explicit Lua nil cannot be traversed as a table.
+            guard let cards = try state.child(path[1]) else { return "absent" }
+            guard case .table = cards else { return "unknown" }
+            guard let record = try cards.child(path[2]) else { return "absent" }
+            guard case .table = record else { return "unknown" }
+            return try record.child(path[3]) != nil || Hades2SaveEntityPage.meaningful(displayed) ? "observed" : "absent"
+        }
         let rank = ["observed": 0, "absent": 1, "ambiguous": 2, "unknown": 3]
         let messages = [
             "readOnly": (BackendFiles.localizedText("hades2.worker.saveProjection.recognized.state.is.read.only.because.independent.write.ownershi", "zh-CN"),
@@ -298,10 +309,7 @@ extension Hades2SaveCodec {
                 owner = unknown ? "unknown" : item != nil || Hades2SaveEntityPage.meaningful(row["value"]) ? "observed" : "absent"
             }
             else if (row["id"] as! String).hasPrefix("card:") {
-                let path = row["path"] as! [String]
-                let record = try state.child(path[1])?.child(path[2])
-                if case .null = record { owner = "unknown" }
-                else { owner = try record?.child(path[3]) != nil || (row["value"] as? NSNumber)?.doubleValue != 0 ? "observed" : "absent" }
+                owner = try cardOwner(row["path"] as! [String], displayed: row["value"])
             }
             else if let present = row["beforePresent"] as? Bool { owner = present ? "observed" : "absent" }
             else { owner = try state.child(row["rawId"] as! String) == nil ? "absent" : "observed" }
