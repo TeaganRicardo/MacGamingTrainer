@@ -30,19 +30,32 @@ def check(worker: Path, manifest: Path):
             {"id": "absent", "command": "connect"},
             {"id": "maintenance", "command": "prepare"},
         ])
+    chord = {"keyCode": 7, "modifiers": 256, "keyLabel": "X"}
+    shortcuts = {"_layoutVersion": 1, "increaseGameSpeed": chord}
     requests.extend([
         {"id": "local", "command": "local_disconnect"},
         {"id": "after", "command": "status"},
         {"id": "speedDeferred", "command": "set_game_speed", "params": {"value": 1.75}},
         {"id": "speedStatus", "command": "status"},
+        {"id": "profileSave", "command": "save_profile", "params": {"name": "Fixture Speed", "shortcuts": shortcuts}},
+        {"id": "profileList", "command": "list_profiles"},
         {"id": "speedDetach", "command": "local_disconnect"},
         {"id": "speedRestored", "command": "restore_settings", "params": {"speedPoints": 125}},
         {"id": "invalidRestore", "command": "restore_settings", "params": {"speedPoints": 301}},
         {"id": "speedCleared", "command": "local_disable_all"},
         {"id": "speedAfter", "command": "status"},
+        {"id": "profileLoad", "command": "load_profile", "params": {"name": "Fixture Speed"}},
+        {"id": "profileDelete", "command": "delete_profile", "params": {"name": "Fixture Speed"}},
+        {"id": "profileMissing", "command": "load_profile", "params": {"name": "Fixture Speed"}},
+        {"id": "profilePersist", "command": "save_profile", "params": {"name": "Persistent Fixture", "shortcuts": shortcuts}},
     ])
     with TemporaryDirectory() as temp:
-        replies = worker_exchange(worker, manifest, Path(temp), requests)
+        home = Path(temp)
+        replies = worker_exchange(worker, manifest, home, requests)
+        root = home / "Library/Application Support/MacGamingTrainer/demonic_mahjong/profiles"
+        records = [json.loads(file.read_text()) for file in root.glob("*.json")]
+        assert len(records) == 1 and records[0]["settings"] == {"speedPoints": 175}, records
+        assert records[0]["shortcuts"] == shortcuts, records
     assert [reply["id"] for reply in replies] == [req["id"] for req in requests]
     results = {reply["id"]: reply for reply in replies}
     assert results["rejected"]["error"]["code"] == "invalid_request", results["rejected"]
@@ -87,7 +100,7 @@ def check(worker: Path, manifest: Path):
     # effective gameplay readback, including after detached status/release.
     for key, value in [("speedDeferred", 1.75), ("speedStatus", 1.75),
                        ("speedDetach", 1.75), ("speedRestored", 1.25),
-                       ("speedCleared", 1), ("speedAfter", 1)]:
+                       ("speedCleared", 1), ("speedAfter", 1), ("profileLoad", 1.75)]:
         reply = results[key]["result"]["workbench"]
         assert reply["connected"] is False
         assert reply["settings"]["speedPoints"] == int(value * 100)
@@ -95,6 +108,11 @@ def check(worker: Path, manifest: Path):
         assert speed["value"] == value and speed["readback"]["kind"] == "configured", speed
         assert "value" not in speed["readback"] or speed["readback"]["value"] is None
     assert results["invalidRestore"]["error"]["code"] == "invalid_request"
+    for id in ("profileSave", "profileList", "profileLoad"):
+        assert [row["name"] for row in results[id]["result"]["profiles"]] == ["Fixture Speed"], results[id]
+    assert results["profileLoad"]["result"]["shortcuts"] == shortcuts
+    assert results["profileDelete"]["result"]["profiles"] == []
+    assert results["profileMissing"]["error"]["code"] == "profile_not_found"
 
 
 def check_source(worker: Path):

@@ -1862,6 +1862,9 @@
     }
   ],
   "management": {
+    "profiles": {
+      "help": "demonicMahjong.profile.help"
+    },
     "saveEditor": {
       "icons": {
         "progression": "chart",

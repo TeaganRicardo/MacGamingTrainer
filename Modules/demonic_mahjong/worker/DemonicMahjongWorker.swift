@@ -6,6 +6,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
     private let target: DemonicMahjongTarget
     private let session: DemonicMahjongSession
     private let saves: WorkerSave<DemonicMahjongSaveCodec>
+    private let profiles: DemonicMahjongProfiles
     private let itemNames: DemonicMahjongInventory.NameTerms
     private let relicTerms: DemonicMahjongMapRelics.IDTerms
     private let inventoryCatalog: DemonicMahjongSavedInventory.Catalog
@@ -14,6 +15,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         let manifestURL = WorkerConfiguration.manifestURL
         target = try DemonicMahjongTarget(manifestURL: manifestURL, dataDirectory: dataDirectory)
         session = DemonicMahjongSession(target: target, dataDirectory: dataDirectory)
+        profiles = DemonicMahjongProfiles(dataDirectory: dataDirectory)
         let root = manifestURL.deletingLastPathComponent()
         itemNames = try JSONDecoder().decode(DemonicMahjongInventory.NameTerms.self,
             from: Data(contentsOf: root.appendingPathComponent("demonic_mahjong.item_name_terms.json")))
@@ -116,6 +118,8 @@ final class DemonicMahjongWorker: WorkerAdapter {
             throw WorkerFailure.invalid("Unknown command")
         }
         switch command {
+        case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
+            return try profile(command, request: request)
         case .status, .launch, .connect, .disconnect, .localDisconnect, .prepare, .restore,
              .disableAll, .localDisableAll, .quit, .localQuit:
             guard request.params.isEmpty else { throw WorkerFailure.invalid("Unsupported command parameters") }
@@ -303,4 +307,24 @@ final class DemonicMahjongWorker: WorkerAdapter {
         default: throw WorkerFailure.invalid("Unknown command")
         }
     }
+
+    private func profile(_ command: SelectedWorkerCommand, request: WorkerInvocation) throws -> any WorkerResponse {
+        let action: ProfileCommandAction = switch command {
+        case .saveProfile: .save
+        case .loadProfile: .load
+        case .deleteProfile: .delete
+        case .manageNewerProfile: .manageNewer
+        default: .list
+        }
+        let (result, loaded) = try profiles.run(action, params: request.moduleParameters(), currentPoints: session.desiredSpeed)
+        guard let loaded else { return WorkerReply(result).wireResponse }
+        let observation = try session.setSpeed(.init(points: loaded), requestID: request.id,
+                                               until: request.replyDeadline(timeout: command.timeout))
+        let receipt = reply(observation)
+        var body = receipt.body
+        body.profiles = try result["profiles"].map(BackendValue.init)
+        body.shortcuts = try result["shortcuts"].map(BackendValue.init)
+        return TypedWorkerReply(body: body, target: receipt.target)
+    }
+
 }

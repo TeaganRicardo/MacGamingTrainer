@@ -349,6 +349,42 @@
     "requiresTargetOwnership": true
   },
   {
+    "name": "list_profiles",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_profile",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "load_profile",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "delete_profile",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "manage_newer_profile",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
     "name": "restore_settings",
     "timeoutSeconds": 6,
     "requiresTrustedTarget": true,
