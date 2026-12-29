@@ -240,6 +240,53 @@ class FixtureWorkerBuildTests(unittest.TestCase):
     def product(self, mode="debug"):
         return self.root / "scratch" / GAME / mode / PRODUCT
 
+    def test_development_worker_uses_its_target_and_private_header_cache(self):
+        tool = compile_build_tool(self.root / "tool")
+        declaration = json.loads(self.declaration.read_bytes())
+        declaration["buildRequirements"]["minimumMacOS"] = "14.6"
+        self.declaration.write_text(json.dumps(declaration))
+        output = self.root / "worker"
+        log = self.root / "compiler.jsonl"
+        wrapper = self.root / "swiftc"
+        wrapper.write_text(f"#!{sys.executable}\n" + r"""
+import json, os, sys
+with open(os.environ["COMPILER_LOG"], "a") as sink:
+    print(json.dumps([sys.argv[1:], os.environ.get("SDKROOT")]), file=sink)
+compiler = os.environ["REAL_COMPILER"]
+os.execv(compiler, [compiler, *sys.argv[1:]])
+""")
+        wrapper.chmod(0o755)
+        env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"],
+                   COMPILER_LOG=str(log), REAL_COMPILER=shutil.which("swiftc"))
+        env.pop("SDKROOT", None)
+
+        def build():
+            result = subprocess.run([tool, "build-development-worker", self.project, GAME, output],
+                                    env=env, capture_output=True, text=True, check=True)
+            return json.loads(result.stdout)
+
+        report = build()
+        self.assertEqual(self.read(output), "debug ordinary 1 1")
+        stamp = self.header.stat()
+        self.write_header(2)
+        os.utime(self.header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(build()["action"], "cold")
+        self.assertEqual(self.read(output), "debug ordinary 1 2")
+        invocations = [json.loads(row) for row in log.read_text().splitlines()]
+        compiles = [(args, sdk) for args, sdk in invocations if "-c" in args]
+        links = [(args, sdk) for args, sdk in invocations if "-o" in args and "-c" not in args]
+        self.assertEqual((len(compiles), len(links)), (2, 2))
+        for args, _ in compiles:
+            with self.subTest(phase="compile"):
+                cache = Path(args[args.index("-module-cache-path") + 1])
+                self.assertEqual(cache, Path(report["cache"]) / "objects/ModuleCache")
+                self.assertTrue({"-g", "-Onone", "-DDEBUG"} <= set(args))
+        if sys.platform == "darwin":
+            for args, sdk in compiles + links:
+                with self.subTest(phase="target", compile="-c" in args):
+                    self.assertEqual(args[args.index("-target") + 1], f"{platform.machine()}-apple-macosx14.6")
+                    self.assertEqual(args[args.index("-sdk") + 1], sdk)
+
     def test_development_snapshot_copies_every_declared_resource(self):
         tool = compile_build_tool(self.root / "tool")
         module = self.declaration.parent

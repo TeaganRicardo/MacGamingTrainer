@@ -82,6 +82,15 @@ enum DirectWorkers {
         )
     }
 
+    #if os(macOS)
+    static func macOSSDK() throws -> String {
+        let configured = ProcessInfo.processInfo.environment["SDKROOT"] ?? ""
+        if !configured.isEmpty && !configured.hasPrefix("/Library/Developer/CommandLineTools/") { return configured }
+        return try BuildIO.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture: true)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    #endif
+
     // The Swift driver's linker must see the same SDK as the compiler.
     static func compilerEnvironment(sdk: String?) -> [String: String] {
         var environment = ProcessInfo.processInfo.environment
@@ -250,13 +259,7 @@ enum DirectWorkers {
                 let minimum = try MGTBuildManifest.workerPlatform(manifest).minimumMacOS
                 target = "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)"
             }
-            if target?.contains("-apple-macos") == true {
-                let configured = ProcessInfo.processInfo.environment["SDKROOT"] ?? ""
-                sdk = !configured.isEmpty && !configured.hasPrefix("/Library/Developer/CommandLineTools/")
-                    ? configured
-                    : try BuildIO.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture: true)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+            if target?.contains("-apple-macos") == true { sdk = try macOSSDK() }
             #endif
             try build(root: root, id: args[1], output: URL(fileURLWithPath: args[2]),
                       compiler: compiler, target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: overrides)
