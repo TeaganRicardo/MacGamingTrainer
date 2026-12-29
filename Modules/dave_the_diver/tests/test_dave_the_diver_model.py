@@ -1228,8 +1228,11 @@ def check_numeric_workbench(products):
                 env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
                          MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous,
                          MGT_FIXTURE_PHASE_FILE=str(phase)),
-                phase_file=phase,
-                budgets={"dave_the_diver.workbench": 15.0}, text=True, capture_output=True,
+                phase_file=phase, diagnostics=(home / "ui.log",),
+                # Bitrise completes this whole UI journey in 13.5-14.6s;
+                # a 15s outer cutoff masked a late predicate's own 15s deadline.
+                # Leave bounded containment headroom without extending any predicate.
+                budgets={"dave_the_diver.workbench": 45.0}, text=True, capture_output=True,
                 native_completion=completion,
             )
         if result.returncode:
