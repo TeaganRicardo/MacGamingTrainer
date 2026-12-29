@@ -56,12 +56,12 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
 
         // Same generic Core compound cards, not a second module-drawn UI.
         journey.checkEditorLayouts(model, state: "detached", lines: [
-            "spiritEditor": [["title","spiritInstance"], ["spiritReplacement","replaceSpirit","removeSpirit"],
-                             ["spiritGrowthInput","setSpiritGrowth","spiritChargeInput","setSpiritCharge"]],
+            // No current physical subject: the conditional growth/charge and
+            // hand attachment rows are intentionally absent when detached.
+            "spiritEditor": [["title","spiritInstance"], ["spiritReplacement","replaceSpirit","removeSpirit"]],
             "relicEditor": [["title","relicInstance"], ["relicReplacement","replaceRelic","removeRelic"]],
             "offeringEditor": [["title","offeringInstance"], ["offeringReplacement","replaceOffering","removeOffering"]],
-            "handTileEditor": [["title","handTileInstance"], ["handTileKind","replaceHandTile","removeHandTile"],
-                               ["handTileSpirit","setHandTileSpirit","handTileVariant","setHandTileVariant"]],
+            "handTileEditor": [["title","handTileInstance"], ["handTileKind","replaceHandTile","removeHandTile"]],
             "deckTileEditor": [["title","deckTileInstance"], ["deckTileKind","replaceDeckTile","removeDeckTile"]],
             "characterEditor": [["title","characterLevelSubject"],
                                 ["characterLevel","setCharacterLevel","activeSkillLevel","setActiveSkillLevel","passiveSkillLevel","setPassiveSkillLevel"]],
@@ -69,7 +69,43 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
             "spiritCollectionEditor": [["title","unlockSpiritCollectionChoice"], ["unlockSpiritCollection","unlockSpiritAvailability"]],
             "relicCollectionEditor": [["title","unlockRelicCollectionChoice"], ["unlockRelicCollection","unlockRelicAvailability"]]
         ])
+        try captureIfRequested(journey, model: model)
         try save(journey, context: context, model: model)
+    }
+
+    /// Optional screenshots of the same real Core page during this mounted
+    /// journey. Never create a second fixture run or use review examples.
+    private static func captureIfRequested(_ journey: MountedPackParity, model: TrainerPackModel) throws {
+        guard let path = ProcessInfo.processInfo.environment["MGT_MAHJONG_CAPTURE_DIR"] else { return }
+        let root = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let previous = model.expandedSections
+        model.expandedSections.formUnion(model.workbench.sections.map(\.id))
+        defer { model.expandedSections = previous; journey.changeLanguage(.en) }
+        for (language, name) in [(TrainerPresentationLanguage.en, "en"), (.zhCN, "zh-CN")] {
+            journey.changeLanguage(language)
+            let width: CGFloat = 843
+            let host = NSHostingView(rootView: TrainerPackView(model: model).frame(width: width)
+                .environmentObject(journey.localization).trainerTheme(.standard))
+            host.sizingOptions = []
+            let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: width, height: 4000),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            let height = ceil(host.fittingSize.height)
+            window.setContentSize(NSSize(width: width, height: height))
+            host.layoutSubtreeIfNeeded()
+            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+                window.contentView = nil; window.close(); continue
+            }
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            if let png = bitmap.representation(using: .png, properties: [:]) {
+                try png.write(to: root.appendingPathComponent("DemonicMahjong-\(name).png"))
+            }
+            window.contentView = nil; window.close()
+        }
     }
 
     private static func save(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>,
