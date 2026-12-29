@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import sys
 import textwrap
 import time
 
@@ -145,11 +146,22 @@ def _check_native_driver(work: Path) -> None:
         if case == "scopes-failed":
             assert (job / "summary").read_text().count("(failure)") == 2
 
+    # Portable lanes may run as background shell jobs with SIGINT ignored.
+    # setsid isolates a process group but preserves ignored dispositions, and
+    # Bash cannot trap a signal ignored at startup. Restore the foreground
+    # driver's defaults in the child only, without changing the test pool.
+    launch = (
+        "import os, signal, sys\n"
+        "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
+        "os.execvp('bash', ['bash', sys.argv[1]])\n"
+    )
     for case, sig in (("cancel-pack", signal.SIGINT), ("cancel-app", signal.SIGTERM),
                       ("cancel-register-app", signal.SIGINT)):
         job = work / case
         markers = [job / "producer.pid", job / "runner.pid"]
-        proc = subprocess.Popen(["bash", driver], env=environment(job), start_new_session=True,
+        proc = subprocess.Popen([sys.executable, "-I", "-S", "-c", launch, driver],
+                                env=environment(job), start_new_session=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
             deadline = time.monotonic() + 8
@@ -161,7 +173,10 @@ def _check_native_driver(work: Path) -> None:
             else:
                 proc.send_signal(sig)
             # Both blockers inherit the pipe. EOF proves neither was abandoned.
-            output, _ = proc.communicate(timeout=5)
+            try:
+                output, _ = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired as error:
+                raise AssertionError(f"{case} did not retire both jobs, driver status {proc.poll()}") from error
             assert proc.returncode == 128 + sig, (case, proc.returncode, output)
             assert (job / "scopes").read_text().splitlines() == ["alpha"]
             assert not (job / "core-only").exists()
