@@ -229,20 +229,8 @@ enum NumericGate {
         }
     }
 
-    private static func process(root: URL, args: [String]) throws -> (String, Int32) {
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = args
-        process.currentDirectoryURL = root
-        process.standardOutput = pipe
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (String(decoding: data, as: UTF8.self), process.terminationStatus)
-    }
-
     private static func tracked(root: URL, path: String) throws -> [String] {
-        let (out, status) = try process(root: root, args: ["git", "--literal-pathspecs", "ls-files", "-z", "--", path])
+        let (out, status) = try runBindingCommand(root: root, args: ["git", "--literal-pathspecs", "ls-files", "-z", "--", path])
         guard status == 0 else { throw GenerationError("Cannot enumerate tracked Swift sources: \(path)") }
         return out.split(separator: "\0").map(String.init)
     }
@@ -261,7 +249,7 @@ enum NumericGate {
                   FileManager.default.fileExists(atPath: file.path) else { continue }
             let source = try String(contentsOf: file, encoding: .utf8)
             guard components.contains(where: source.contains) else { continue }
-            let (parse, status) = try process(root: root, args: ["swiftc", "-frontend", "-dump-parse", file.path])
+            let (parse, status) = try runBindingCommand(root: root, args: ["swiftc", "-frontend", "-dump-parse", file.path])
             guard status == 0 else { throw GenerationError("\(name): cannot parse numeric editor uses.") }
             var counts: [String: Int] = [:]
             var processed: Int?

@@ -242,18 +242,30 @@ func workerSharedCoreSources(_ root: URL, layout: WorkerBindingLayout) -> [URL] 
     return (layout == .flattened ? paths : Array(paths.dropFirst())).map { root.appendingPathComponent($0) }
 }
 
+/// The generator also builds standalone without BuildIO. Subscribe before
+/// launch and drain stdout before waiting for the final exit status.
+func runBindingCommand(root: URL? = nil, args: [String]) throws -> (String, Int32) {
+    let process = Process(), pipe = Pipe(), exited = DispatchSemaphore(value: 0)
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = args
+    if let root { process.currentDirectoryURL = root }
+    process.standardOutput = pipe
+    process.terminationHandler = { _ in exited.signal() }
+    try process.run()
+    let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+    exited.wait()
+    return (String(decoding: bytes, as: UTF8.self), process.terminationStatus)
+}
+
 func sharedSources(_ root: URL) throws -> [URL] {
     let fm = FileManager.default, backend = root.appendingPathComponent(MGTProductInputPaths.backendSources)
     let files: [URL]
     if fm.fileExists(atPath: root.appendingPathComponent(".git").path) {
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--", MGTProductInputPaths.backendSources]
-        process.standardOutput = pipe
-        try process.run()
-        let bytes = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw GenerationError("Cannot list indexed backend sources") }
-        files = String(decoding: bytes, as: UTF8.self).split(separator: "\0").map { root.appendingPathComponent(String($0)) }
+        let (output, status) = try runBindingCommand(
+            args: ["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--", MGTProductInputPaths.backendSources]
+        )
+        guard status == 0 else { throw GenerationError("Cannot list indexed backend sources") }
+        files = output.split(separator: "\0").map { root.appendingPathComponent(String($0)) }
     } else {
         files = (fm.enumerator(at: backend, includingPropertiesForKeys: [.isDirectoryKey])?.allObjects as? [URL] ?? []).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
     }

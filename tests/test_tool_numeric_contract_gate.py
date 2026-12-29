@@ -343,6 +343,22 @@ let title = "6 × 4"
     result = linux_runner("product")
     assert result.returncode == 0 and "PASS: Modules/product/tests/test_product_numeric.py" in result.stdout, result
 
+    # A parser can fill its pipe and close stdout before reporting failure.
+    # The gate must drain all output and still reject the nonzero exit.
+    with tempfile.TemporaryDirectory(prefix="mgt-parser-failure-") as temporary:
+        parser = Path(temporary) / "swiftc"
+        parser.write_text("#!/bin/sh\nprintf '%262144s' ''\nexec 1>&-\nsleep 0.05\nexit 7\n")
+        parser.chmod(0o755)
+        plan = Path(temporary) / "plan"
+        plan.write_text("Modules/product/tests/test_product_numeric.py\n")
+        failed = subprocess.run(
+            [command_binary, "--command-contract", root, "--check", "--scope", "product",
+             "--require-portable-numeric", "--portable-plan", plan],
+            env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"]},
+            capture_output=True, text=True, timeout=20,
+        )
+        assert failed.returncode == 2 and "Authored.swift: cannot parse numeric editor uses" in failed.stderr, failed
+
     # A second use in the same previously reviewed file must fail too.
     authored.write_text(
         'let countEditor = TrainerCore.TrainerNumberField()\nlet otherEditor = TrainerNumberField()\n',
