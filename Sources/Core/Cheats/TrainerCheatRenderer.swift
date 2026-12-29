@@ -84,6 +84,7 @@ package struct TrainerCheatMultiplierRow: View {
             title: definition.label.resolve(using: localization),
             icon: definition.icon,
             state: state,
+            helpText: definition.help?.resolve(using: localization) ?? "",
             text: $text,
             valueID: valueDefinition.id,
             toggleID: definition.id,

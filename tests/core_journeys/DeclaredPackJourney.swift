@@ -480,6 +480,41 @@ private func selectSecondaryMetricReset(in host: NSView, title: String, resetLab
     wait("enabled action in the native secondary metric reset menu") { selected }
 }
 
+@MainActor
+private func verifyMultiplierLabelHelp(_ model: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
+    let row = try JSONDecoder().decode(GamePackWorkbench.Row.self, from: Data(#"""
+        {"kind":"toggle","id":"enabled","title":"referencePack.enabled","help":"referencePack.enabled.help",
+         "icon":"shield","action":{"command":"set_enabled","valueParam":"value"},
+         "multiplier":{"id":"power","percent":{"minimum":25,"maximum":300,"factor":true},"preset":1,
+         "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}}}
+        """#.utf8))
+    let definition = TrainerCheatDefinition(id: "toggle", kind: .toggle, label: .key("referencePack.power"),
+        help: .key("referencePack.power.help"), icon: .bolt, action: .init(command: "set_enabled"))
+    let value = TrainerCheatDefinition(id: "value", kind: .value, label: .key("referencePack.power"),
+        icon: .bolt, action: .init(command: "set_value"))
+    let field = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: value.id, percent: 25...300,
+        binding: .init(valueID: value.id, toggleID: definition.id))
+    let state = TrainerFeatureControlState(isOn: false, isInteractive: false, canEditValue: true,
+        opacity: 1, indicatorColor: .blue, helpText: "toggle status", isWarning: false)
+    let host = NSHostingView(rootView: VStack {
+        TrainerPackRow(model: model, row: row)
+        TrainerCheatMultiplierRow(definition: definition, valueDefinition: value, field: field, preset: 1,
+            state: state, text: .constant("100"), onCommit: { $0.text }, action: {})
+    }.trainerTheme(.standard).environmentObject(localization))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 720, height: 220),
+        styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    wait("both multiplier labels expose their own help, independently of toggle status") {
+        let nodes = nativeAccessibilityControls(host)
+        return ["referencePack.power", "referencePack.enabled"].allSatisfy { key in
+            nodes.contains { $0.text == localization.string(key) && $0.help == localization.string(key + ".help") }
+        }
+    }
+}
+
 /// A Core with no game compiled in opens a genuine, separately built pack,
 /// renders its declared native page, receives a real Worker action result, and quits.
 @main
@@ -533,6 +568,7 @@ struct DeclaredPackJourney {
         wait("the Worker's first report and native declared page") {
             shows(gold: "100", gifts: "0") && !context.session.currentStatus.busy
         }
+        try verifyMultiplierLabelHelp(model, localization)
         guard context.session.isStarted, context.session.hasTargetOwnership,
               context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
             fail("The independent pack has no real Worker or offline workbench")

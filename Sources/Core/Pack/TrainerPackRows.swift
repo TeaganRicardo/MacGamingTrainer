@@ -15,7 +15,7 @@ struct TrainerPackRow: View {
         switch row.kind {
         case .toggle:
             if let multiplier = row.multiplier {
-                TrainerPackMultiplierRow(model: model, row: row, multiplier: multiplier)
+                TrainerPackMultiplierRow(model: model, row: row, multiplier: multiplier, helpText: help)
                     .id(model.controlGeneration(multiplier.id))
             } else if let options = row.options {
                 TrainerPackOptionToggleRow(model: model, row: row, options: options)
@@ -569,6 +569,7 @@ private struct TrainerPackMultiplierRow: View {
     let model: TrainerPackModel
     let row: GamePackWorkbench.Row
     let multiplier: GamePackWorkbench.Multiplier
+    let helpText: String
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var draft: String?
@@ -584,7 +585,8 @@ private struct TrainerPackMultiplierRow: View {
                                                canEditValue: issue == nil, opacity: toggle.opacity,
                                                indicatorColor: toggle.indicatorColor, helpText: toggle.helpText, isWarning: toggle.isWarning)
         TrainerFeatureMultiplierRow(title: localization.string(row.title), icon: .declared(row.icon), state: state,
-            text: Binding(get: { draft ?? text }, set: { draft = $0 }), valueID: multiplier.id, toggleID: row.id,
+            helpText: helpText, text: Binding(get: { draft ?? text }, set: { draft = $0 }),
+            valueID: multiplier.id, toggleID: row.id,
             percentPreset: multiplier.percent.field.editable(multiplier.preset),
             reset: multiplier.resetTitle.flatMap { label in multiplier.percent.reset.map { reset in
                 (localization.string(label, arguments: [localization.string(row.title)]), !editing && model.number(multiplier.id) != reset, {
