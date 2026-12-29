@@ -45,12 +45,21 @@ extension RuntimeRecoveryJournal {
         // retained receipt proves that the transport is released, not that
         // an unconfirmed game effect has succeeded.
         if !lease.receiptPending {
+            if row.outcome.historical {
+                // ACK was proved and durably retired, even though its Host
+                // reply may have vanished. No retained ticket should exist.
+                guard try matchesAcknowledged(owner, key: key, outcome: row.outcome, receipt: row.receipt) else { return false }
+                if row.outcome == .settledRefusal { throw RecoveredNotStartedOutcome() }
+                return true
+            }
             if row.outcome == .unconfirmed { throw RecoveredUnconfirmedOutcome() }
             if row.outcome == .confirmed, let receipt = row.receipt {
                 return try settleOwnedMailbox(owner, key: key, receipt: receipt, release: {})
             }
             return false
         }
+        // A historical ACK cannot accept any still-pending native ticket.
+        guard !row.outcome.historical else { return false }
         let receipt: MailboxRetainedReceipt
         do { receipt = try Self.unsettled { try lease.readRetained(key.retained) } }
         catch MailboxFailure.receiptMismatch { return false }

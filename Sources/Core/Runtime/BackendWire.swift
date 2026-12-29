@@ -410,6 +410,8 @@ enum BackendOutcomeRecovery {
         let settled: Bool
         /// The original action ended and released its slot; no claim of success.
         var releasedUnconfirmed: Bool? = nil
+        /// The original action never executed, established by its exact native refusal.
+        var releasedNotStarted: Bool? = nil
     }
 }
 
