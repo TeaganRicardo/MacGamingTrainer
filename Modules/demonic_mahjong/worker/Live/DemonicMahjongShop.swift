@@ -78,6 +78,9 @@ enum DemonicMahjongShop {
         if let owner=status.shopStockOwner {
             guard DemonicMahjongMatch.validOwner(owner),available(status),status.shopOwner==owner,!choices.isEmpty else{return false}
         }else if !choices.isEmpty{return false}
+        if let pendingOwner = status.shopStockPendingOwner {
+            guard result == "queued", DemonicMahjongMatch.validOwner(pendingOwner) else { return false }
+        }
         switch result {
         case "none","missed":return status.shopStockPending==nil && status.shopStockActual==nil
         case "queued":return status.shopStockPending.flatMap(StockKey.init) != nil && status.shopStockActual==nil
@@ -87,16 +90,21 @@ enum DemonicMahjongShop {
     }
     struct StockRequest:Codable {
         let owner,key:String
+        var cancel:Bool { key == "cancel" }
         init(_ params:BackendFields)throws{
             guard Set(params.keys)==["shopStockOwner","id"],case .string(let owner)=params["shopStockOwner"],
-                  DemonicMahjongMatch.validOwner(owner),case .string(let key)=params["id"],StockKey(key) != nil else{
+                  DemonicMahjongMatch.validOwner(owner),case .string(let key)=params["id"],key == "cancel" || StockKey(key) != nil else{
                 throw WorkerFailure.invalid("Invalid current native shop stock choice.")
             }
             self.owner=owner;self.key=key
         }
-        private var valid:Bool {DemonicMahjongMatch.validOwner(owner)&&StockKey(key) != nil}
+        private var valid:Bool { DemonicMahjongMatch.validOwner(owner) && (cancel || StockKey(key) != nil) }
         private func admits(_ status:DemonicMahjongNativeStatus)->Bool {
-            status.runtimeReady&&stockConsistent(status)&&status.shopStockOwner==owner&&status.shopStockChoices?.contains(key)==true
+            guard status.runtimeReady, stockConsistent(status) else { return false }
+            if cancel {
+                return status.shopStockResult == "queued" && status.shopStockPendingOwner == owner
+            }
+            return status.shopStockResult != "queued" && status.shopStockOwner == owner && status.shopStockChoices?.contains(key) == true
         }
         private struct NativeReceipt:Decodable {
             let command,owner,stock:String
@@ -105,14 +113,22 @@ enum DemonicMahjongShop {
             let status:DemonicMahjongNativeStatus
         }
         private func decode(_ data:Data)->DemonicMahjongMutation.Receipt? {
+            let target:Int32 = cancel ? 0 : 1
             guard let proof=try? JSONDecoder().decode(NativeReceipt.self,from:data),
                   proof.command=="choose_shop_stock",proof.owner==owner,proof.stock==key,
-                  proof.requested==1,proof.actual==1,proof.status.consistent,admits(proof.status),
-                  proof.status.shopStockResult=="queued",proof.status.shopStockPending==key,
-                  proof.status.shopStockActual==nil else{return nil}
-            // This is an exact receipt of queueing; never evidence of the
-            // item actually appearing. The next native stock list proves that.
-            return .init(status:proof.status,proof:["command":proof.command,"owner":owner,"stock":key,"queued":true])
+                  proof.requested==target,proof.actual==target,proof.status.consistent,proof.status.runtimeReady,
+                  stockConsistent(proof.status) else{return nil}
+            if cancel {
+                guard proof.status.shopStockResult == "none", proof.status.shopStockPendingOwner == nil,
+                      proof.status.shopStockPending == nil, proof.status.shopStockActual == nil else { return nil }
+            } else {
+                guard proof.status.shopStockResult == "queued", proof.status.shopStockPending == key,
+                      proof.status.shopStockActual == nil,
+                      proof.status.shopStockPendingOwner.map(DemonicMahjongMatch.validOwner) == true else { return nil }
+            }
+            // Queue/cancel are exact intent receipts only; neither asserts
+            // that a requested item has appeared in the game's current stock.
+            return .init(status:proof.status,proof:["command":proof.command,"owner":owner,"stock":key,"queued":!cancel])
         }
         func mutation()throws->DemonicMahjongMutation {
             guard valid else{throw WorkerFailure.invalid("Invalid shop stock identity.")}
@@ -139,8 +155,16 @@ enum DemonicMahjongShop {
             state.controls["shopStockChoice"] = .init(issue:stockIssue,choices:[])
             state.controls["chooseShopStock"] = .init(issue:stockIssue);return
         }
+        if status.shopStockResult == "queued", let pending = status.shopStockPending.flatMap(StockKey.init) {
+            let choice = WorkbenchState.Choice(id:"cancel", names:["en":pending.label(language:"en",names:names),
+                "zh-CN":pending.label(language:"zh-CN",names:names)])
+            let token: BackendFields? = writable ? status.shopStockPendingOwner.map { ["shopStockOwner":.string($0)] } : nil
+            state.controls["shopStockChoice"] = .init(value:.string("cancel"),choices:[choice],inputEnabled:false)
+            state.controls["chooseShopStock"] = .init(issue:token==nil ? stockIssue:nil,binding:token,
+                button:.init(token != nil ? "host.cancel" : "demonicMahjong.shop.stockQueuedButton"),latched:token != nil)
+            return
+        }
         let button:WorkbenchState.Text? = switch status.shopStockResult {
-        case "queued": .init("demonicMahjong.shop.stockQueuedButton")
         case "applied": .init("demonicMahjong.shop.stockAppliedButton")
         case "missed": .init("demonicMahjong.shop.stockMissedButton")
         default:nil

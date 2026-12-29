@@ -479,6 +479,7 @@
     "demonicMahjong.issue.shopUnavailable": "当前界面无法进行原生商店刷新。",
     "demonicMahjong.issue.shopStockUnavailable": "等待一次原生商店生成，观察其真实可用商品池。",
     "demonicMahjong.shop.stockQueued": "已预约下次符合条件的商店刷新，当前商品尚未改变。",
+    "demonicMahjong.shop.stockCancelled": "已取消安排的下次商店商品。",
     "demonicMahjong.shop.stockQueuedButton": "已预约",
     "demonicMahjong.shop.stockAppliedButton": "已出现",
     "demonicMahjong.shop.stockMissedButton": "未出现",

@@ -780,7 +780,8 @@
                 "kind": "choice",
                 "id": "acquireSpiritChoice",
                 "title": "demonicMahjong.input.acquireSpiritChoice",
-                "param": "id"
+                "param": "id",
+                "retainChoice": true
               }
             ]
           }
@@ -1032,7 +1033,8 @@
                 "kind": "choice",
                 "id": "acquireOfferingChoice",
                 "title": "demonicMahjong.input.acquireOfferingChoice",
-                "param": "id"
+                "param": "id",
+                "retainChoice": true
               }
             ]
           }

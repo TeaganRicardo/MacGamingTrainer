@@ -24,6 +24,9 @@ struct MethodInfo { int id; };
 static Class unityClass = {1}, intClass = {2}, boolClass = {3}, decimalClass = {4}, matchListClass = {6};
 static Method isAlive = {1}, instanceID = {2}, addDraws = {3}, addScore = {4}, setScore = {5}, fromInt64 = {6}, subtract = {7}, changeWinSlots = {8}, destroySpirit = {9}, forceWin = {10}, compareDecimal = {11};
 static int forcedWins;
+static Method getProgress={12},setProgress={13},getProgressBuffList={14},applyProgressGrowth={15};
+static bool retireProgressCallback;
+static int progressInvokes;
 static int mutations, inventoryMutations;
 static Object *destroyFixtureList;
 static Object **destroyFixtureItems;
@@ -70,6 +73,10 @@ static void readField(Object *owner, Field *field, void *out) {
     memcpy(out, (char *)owner + field->offset, field->size);
     if (field == changeRootOnRead) currentRoot = NULL;
     if (field == replaceReferenceOnRead && owner == replaceReferenceOwner) *referenceToReplace = replacementReference;
+}
+static void writeField(Object *owner, Field *field, void *value) {
+    assert(owner&&field);
+    memcpy((unsigned char*)owner+field->offset,value,field->size);
 }
 static Object *boxedField(Field *field, Object *owner) {
     Object *value;
@@ -159,6 +166,16 @@ static Object *invoke(const Method *method, void *owner, void **args, Exception 
         boxedInt.ints[0]=a>b?1:a<b?-1:0;
         return &boxedInt;
     }
+    if(method->id==12) {boxedInt.ints[0]=((Object*)owner)->ints[0];return &boxedInt;}
+    if(method->id==13) {++progressInvokes;((Object*)owner)->ints[0]=*(int32_t*)args[0];return NULL;}
+    if(method->id==14) return ((Object*)owner)->refs[2];
+    if(method->id==15) {
+        ++progressInvokes;Object *display=owner,*buff=display->refs[3];float current;
+        memcpy(&current,&buff->ints[0],sizeof(current));current+=*(float*)args[1];
+        memcpy(&buff->ints[0],&current,sizeof(current));
+        if(retireProgressCallback)currentRoot=NULL;
+        return NULL;
+    }
     assert(method->id == 2 && owner);
     boxedInt.ints[0] = ((Object *)owner)->unityID;
     return &boxedInt;
@@ -177,6 +194,7 @@ static void mockBindings(void) {
     managed.class_is_inited = initialized;
     managed.field_static_get_value = readStatic;
     managed.field_get_value = readField;
+    managed.field_set_value = writeField;
     managed.field_get_value_object = boxedField;
     managed.runtime_invoke = invoke;
     managed.object_unbox = unbox;
@@ -497,6 +515,62 @@ static void testRemoveSpirit(void) {
     puts("demonic_mahjong_remove_owned_spirit_ok");
 }
 
+static void testSpiritProgress(void) {
+    Class listType={5},arrayType={6},payloadType={7},savedType={8},buffType={9},buffListType={10};
+    inventoryAPI.pipeline=&unityClass;
+    inventoryAPI.scenePipeline=inventoryAPI.playerPipeline=&swapField;
+    inventoryAPI.pipelinePlayer=&playerField;inventoryAPI.pipelineSpirit=&soulField;
+    inventoryAPI.destroySpirit=&destroySpirit;
+    inventoryAPI.spiritDisplays=(InventoryList){.type=&listType,.reference=&soulField,.size=&int0,
+        .version=&int1,.items=&handField,.array=&arrayType,.element=&unityClass};
+    inventoryAPI.spiritItem=(InventoryDisplay){.type=&unityClass,.payload=&payloadType,.payloadField=&statsField,
+        .id=&int0,.level=&int1,.levelOnPayload=true};
+    spiritProgressAPI.saved=&savedType;spiritProgressAPI.savedData=&handField;
+    spiritProgressAPI.savedID=&int0;spiritProgressAPI.savedGrowth=spiritProgressAPI.savedCharge=&int1;
+    spiritProgressAPI.cat=spiritProgressAPI.pixiu=&unityClass;spiritProgressAPI.catReady=spiritProgressAPI.growthReady=true;
+    spiritProgressAPI.catThreshold=&int2;spiritProgressAPI.getCatCount=&getProgress;spiritProgressAPI.setCatCount=&setProgress;
+    spiritProgressAPI.buff=&buffType;spiritProgressAPI.buffList=&buffListType;
+    spiritProgressAPI.growthBuff=&swapField;spiritProgressAPI.buffValue=&int0;spiritProgressAPI.growthMulti=&int2;
+    spiritProgressAPI.getBuffList=&getProgressBuffList;spiritProgressAPI.applyGrowth=&applyProgressGrowth;
+    Object catPayload={.klass=&payloadType,.ints={140,1,5}},catSaved={.klass=&savedType,.ints={140,1}};
+    Object pixiuPayload={.klass=&payloadType,.ints={112,1}},pixiuSaved={.klass=&savedType,.ints={112,0}};
+    Object pixiuBuff={.klass=&buffType},buffList={.klass=&buffListType};
+    float initial=10;
+    memcpy(&pixiuBuff.ints[0],&initial,sizeof(initial));memcpy(&pixiuSaved.ints[1],&initial,sizeof(initial));
+    Object cat={.klass=&unityClass,.unityID=-31,.refs={NULL,&catPayload,&catSaved},.ints={2}};
+    Object pixiu={.klass=&unityClass,.unityID=-32,.refs={NULL,&pixiuPayload,&pixiuSaved,&pixiuBuff}};
+    MockInventoryArray array={.base={.klass=&arrayType,.ints={2}},.items={&cat,&pixiu}};
+    Object list={.klass=&listType,.refs={NULL,NULL,&array.base},.ints={2,7}};
+    Object spirit={.klass=&unityClass,.unityID=-12,.refs={NULL,&list},.ints={0,4}};
+    Object player={.klass=&unityClass,.unityID=-22,.refs={&spirit}};
+    Object pipeline={.klass=&unityClass,.unityID=-23,.refs={&player,&spirit,&buffList}};
+    player.refs[3]=&pipeline;
+    Object scene={.klass=&unityClass,.unityID=-42,.refs={&player,NULL,NULL,&pipeline},.ints={0,0,0,9}};
+    currentRoot=&scene;
+    MahjongInventoryObservation obs;
+    assert(observeInventory(&obs,true)&&obs.spiritItems.count==2&&obs.spiritOwner[0]);
+    char wire[144],json[1024];
+    assert(formatSpiritProgress(&obs,json,sizeof(json))>0&&strstr(json,"\"charge\":2,\"maximum\":4")&&strstr(json,"\"growthBits\":1092616192"));
+    SpiritProgressRequest req;
+    snprintf(wire,sizeof(wire),"spirit_progress:%s:7:-31:140:2:1:4",obs.spiritOwner);
+    MGTMailboxRequest packet={1,(const unsigned char*)wire,strlen(wire)};
+    assert(parseSpiritProgress(&packet,&req));uint32_t actual;bool has;
+    assert(executeSpiritProgress(req,&actual,&has)==INVENTORY_CONFIRMED&&has&&actual==4&&cat.ints[0]==4&&catSaved.ints[1]==4);
+    req.target=5;assert(executeSpiritProgress(req,&actual,&has)==INVENTORY_NOT_STARTED&&cat.ints[0]==4);
+    snprintf(wire,sizeof(wire),"spirit_progress:%s:7:-32:112:2:0:1101004800",obs.spiritOwner);
+    packet.length=strlen(wire);assert(parseSpiritProgress(&packet,&req));
+    assert(executeSpiritProgress(req,&actual,&has)==INVENTORY_CONFIRMED&&has&&actual==1101004800U);
+    assert((uint32_t)pixiuBuff.ints[0]==1101004800U&&(uint32_t)pixiuSaved.ints[1]==1101004800U&&cat.ints[0]==4);
+    // A callback that actually changes the scene leaves the intermediate
+    // outcome unknown; never perform a stale save-mirror write afterward.
+    req.target=spiritGrowthBits(30.0f);retireProgressCallback=true;
+    assert(executeSpiritProgress(req,&actual,&has)==INVENTORY_UNCONFIRMED&&!has&&
+        (uint32_t)pixiuSaved.ints[1]==1101004800U);
+    retireProgressCallback=false;disposeInventory(&obs);clearInventoryBinding();currentRoot=NULL;
+    assert(progressInvokes==3);
+    puts("demonic_mahjong_exact_spirit_progress_ok");
+}
+
 int main(void) {
     mockBindings();
     testExactDecimals();
@@ -674,6 +748,7 @@ int main(void) {
     testInventoryItems();
     testOfferingGuard();
     testRemoveSpirit();
+    testSpiritProgress();
     testInventoryNameTerm();
     return 0;
 }

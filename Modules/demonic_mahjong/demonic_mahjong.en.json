@@ -479,6 +479,7 @@
     "demonicMahjong.issue.shopUnavailable": "The ordinary shop refresh is not available on this screen.",
     "demonicMahjong.issue.shopStockUnavailable": "Wait for an ordinary shop generation to observe its actual eligible stock.",
     "demonicMahjong.shop.stockQueued": "Queued for the next eligible shop refresh; no offer has changed yet.",
+    "demonicMahjong.shop.stockCancelled": "Queued shop arrangement cleared.",
     "demonicMahjong.shop.stockQueuedButton": "Queued",
     "demonicMahjong.shop.stockAppliedButton": "Offered",
     "demonicMahjong.shop.stockMissedButton": "Not offered",

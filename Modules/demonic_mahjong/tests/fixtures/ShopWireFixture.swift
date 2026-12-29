@@ -25,10 +25,10 @@ enum ShopWireFixture {
         try check(choose.admits(status),"choice from observed native candidate pool")
         let wrong=try DemonicMahjongShop.StockRequest(["shopStockOwner":.string(owner),"id":.string("1:10003:2")]).mutation()
         try check(!wrong.admits(status),"unobserved item cannot be queued")
-        let queued=initial.merging(["shopStockResult":"queued","shopStockPending":target]){_,n in n}
+        let queued=initial.merging(["shopStockResult":"queued","shopStockPending":target,"shopStockPendingOwner":replacement]){_,n in n}
         let chooseReceipt:[String:Any]=["command":"choose_shop_stock","owner":owner,"stock":target,"requested":1,"actual":1,"status":queued]
         try check(choose.decode(try bytes(chooseReceipt)) != nil,"queue receipt verifies exact intent only")
-        let applied=queued.merging(["shopStockResult":"applied","shopStockPending":NSNull(),"shopStockActual":target]){_,n in n}
+        let applied=queued.merging(["shopStockResult":"applied","shopStockPending":NSNull(),"shopStockPendingOwner":NSNull(),"shopStockActual":target]){_,n in n}
         try check(choose.decode(try bytes(chooseReceipt.merging(["status":applied]){_,n in n})) == nil,
             "actual offer proof is distinct from queued command receipt")
         let recovered=try DemonicMahjongShop.recover(method:choose.method,proofContext:choose.proofContext)
@@ -40,7 +40,25 @@ enum ShopWireFixture {
             page.controls["shopStockChoice"]?.choices?.map(\.id)==[target,other],"actual generation binds stock picker")
         let queuedStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(queued))
         DemonicMahjongShop.project(&page,status:queuedStatus,writable:true)
-        try check(page.controls["chooseShopStock"]?.button?.key=="demonicMahjong.shop.stockQueuedButton","queued is not offered")
+        try check(page.controls["chooseShopStock"]?.button?.key=="host.cancel" &&
+            page.controls["chooseShopStock"]?.latched==true &&
+            page.controls["chooseShopStock"]?.binding==["shopStockOwner":.string(replacement)] &&
+            page.controls["shopStockChoice"]?.value == .string("cancel") &&
+            page.controls["shopStockChoice"]?.inputEnabled==false,"queued reversible intent freezes selection and offers Cancel")
+        let cancel=try DemonicMahjongShop.StockRequest(["shopStockOwner":.string(replacement),"id":.string("cancel")]).mutation()
+        try check(cancel.admits(queuedStatus) && !choose.admits(queuedStatus),"cancel uses exact queued authority, not old picker")
+        let oldCancel=try DemonicMahjongShop.StockRequest(["shopStockOwner":.string(owner),"id":.string("cancel")]).mutation()
+        try check(!oldCancel.admits(queuedStatus),"previous picker token cannot cancel new intent")
+        let cancelled:[String:Any]=["command":"choose_shop_stock","owner":replacement,"stock":"cancel","requested":0,"actual":0,"status":initial]
+        try check(cancel.decode(try bytes(cancelled)) != nil,"neutral cancel confirmed only on empty intent")
+        try check(cancel.decode(try bytes(cancelled.merging(["status":queued]){_,n in n})) == nil,"stale queue not release proof")
+        let recoveredCancel=try DemonicMahjongShop.recover(method:cancel.method,proofContext:cancel.proofContext)
+        try check(recoveredCancel?.decode(try bytes(cancelled)) != nil,"same exact retained cancellation proof")
+        let committed=queued.merging(["shopStockPendingOwner":NSNull()]){_,n in n}
+        let committedStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(committed))
+        DemonicMahjongShop.project(&page,status:committedStatus,writable:true)
+        try check(!cancel.admits(committedStatus) && page.controls["chooseShopStock"]?.binding==nil &&
+            page.controls["chooseShopStock"]?.button?.key=="demonicMahjong.shop.stockQueuedButton","cannot undo a choice already submitted to native generation")
         let appliedStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(applied))
         DemonicMahjongShop.project(&page,status:appliedStatus,writable:true)
         try check(page.controls["chooseShopStock"]?.button?.key=="demonicMahjong.shop.stockAppliedButton","actual offer visible distinctly")

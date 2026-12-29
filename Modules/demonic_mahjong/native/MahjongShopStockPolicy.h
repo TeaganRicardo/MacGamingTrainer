@@ -13,6 +13,10 @@ static bool stockMayChoose(bool sameOwner,ShopStockOutcome outcome,bool returned
     return sameOwner&&outcome==STOCK_QUEUED&&!returned&&from<INT32_MAX&&generation==from+1&&
         validStock(native)&&validStock(target)&&native.rarity==target.rarity;
 }
+static bool stockCanCancel(bool sameOwner,ShopStockOutcome outcome,bool returned,int32_t from,int32_t generation){
+    return sameOwner&&outcome==STOCK_QUEUED&&!returned&&from<INT32_MAX&&
+        (generation==from||generation==from+1);
+}
 static ShopStockOutcome stockAfterGeneration(ShopStockOutcome outcome,int32_t from,int32_t generation,bool settled,bool actuallyOffered){
     if(outcome!=STOCK_QUEUED||from==INT32_MAX||generation<=from)return outcome;
     if(generation>from+1)return STOCK_MISSED;

@@ -17,6 +17,12 @@ int main(void){
     assert(stockAfterGeneration(STOCK_QUEUED,4,5,true,true)==STOCK_APPLIED);
     assert(stockAfterGeneration(STOCK_QUEUED,4,6,true,true)==STOCK_MISSED);
     assert(stockAfterGeneration(STOCK_NONE,4,5,true,true)==STOCK_NONE);
+    assert(stockCanCancel(true,STOCK_QUEUED,false,4,4));
+    assert(stockCanCancel(true,STOCK_QUEUED,false,4,5));
+    assert(!stockCanCancel(false,STOCK_QUEUED,false,4,5));
+    assert(!stockCanCancel(true,STOCK_QUEUED,true,4,5));
+    assert(!stockCanCancel(true,STOCK_QUEUED,false,4,6));
+    assert(!stockCanCancel(true,STOCK_APPLIED,false,4,5));
     puts("demonic_mahjong_shop_stock_generation_policy_ok");
     return 0;
 }

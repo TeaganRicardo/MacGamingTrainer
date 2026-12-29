@@ -235,7 +235,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongShop.StockRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)),
-                notice: .init(text: .init("demonicMahjong.shop.stockQueued"), tone: .information))
+                notice: .init(text: .init(edit.cancel ? "demonicMahjong.shop.stockCancelled" : "demonicMahjong.shop.stockQueued"), tone: .information))
         case .altarReroll:
             let edit = try DemonicMahjongAltar.ForceRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,

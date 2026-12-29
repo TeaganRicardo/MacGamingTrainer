@@ -251,7 +251,10 @@ static bool stockSelectionAvailable(MatchOwner *event,int32_t *count,MahjongShop
         sameMatchBinding(&shopBinding,shop->owner)&&sameMatchBinding(&stockPoolOwner,*event)&&
         stockPoolCount==*count&&stockPoolSize>0;
 }
-typedef struct {char owner[33],key[40];ShopStock stock;} ShopStockRequest;
+static bool stockCancellationAvailable(MatchOwner owner,int32_t count){
+    return stockCanCancel(sameMatchBinding(&stockIntentOwner,owner),stockOutcome,stockReturned,stockIntentCount,count);
+}
+typedef struct {char owner[33],key[40];ShopStock stock;bool cancel;} ShopStockRequest;
 static bool parseShopStock(const MGTMailboxRequest *request,ShopStockRequest *out){
     const char prefix[]="choose_shop_stock:";size_t n=sizeof(prefix)-1;
     if(request->length<n+38||request->length>=n+73||memcmp(request->source,prefix,n))return false;
@@ -260,6 +263,8 @@ static bool parseShopStock(const MGTMailboxRequest *request,ShopStockRequest *ou
     char *owner=text+n,*tail=owner+33;
     if(owner[32]!=':')return false;
     for(size_t i=0;i<32;++i)if(!((owner[i]>='0'&&owner[i]<='9')||(owner[i]>='a'&&owner[i]<='f')))return false;
+    out->cancel=!strcmp(tail,"cancel");
+    if(out->cancel){memcpy(out->owner,owner,32);out->owner[32]=0;memcpy(out->key,"cancel",7);return true;}
     char *end;long value[3];
     for(size_t i=0;i<3;++i){
         if(*tail<'0'||*tail>'9')return false;
@@ -274,8 +279,15 @@ static bool parseShopStock(const MGTMailboxRequest *request,ShopStockRequest *ou
 }
 static MatchOutcome executeShopStock(ShopStockRequest req,int32_t *actual,bool *hasActual){
     *hasActual=false;MatchOwner event;int32_t count;MahjongShopObservation shop;
+    if(req.cancel){
+        if(strcmp(stockIntentOwner.token,req.owner)||!stockEventOwner(&event,&count)||
+            !stockCancellationAvailable(event,count))return MATCH_NOT_STARTED;
+        clearShopStockIntent();*actual=0;*hasActual=true;return MATCH_CONFIRMED;
+    }
     if(strcmp(shopBinding.token,req.owner)||!stockSelectionAvailable(&event,&count,&shop)||
-        count==INT32_MAX||!stockPoolHas(req.stock)||!bindMatchOwner(&stockIntentOwner,event))return MATCH_NOT_STARTED;
+        count==INT32_MAX||!stockPoolHas(req.stock)||
+        (stockOutcome==STOCK_QUEUED&&sameMatchBinding(&stockIntentOwner,event))||
+        !bindMatchOwner(&stockIntentOwner,event))return MATCH_NOT_STARTED;
     stockIntent=req.stock;stockIntentCount=count;stockOutcome=STOCK_QUEUED;stockReturned=false;
     *actual=1;*hasActual=true;return MATCH_CONFIRMED; // confirms queued intent only
 }
@@ -295,15 +307,16 @@ static int formatShopStock(char *text,size_t capacity,bool includeChoices){
         stockOutcome=stockAfterGeneration(stockOutcome,stockIntentCount,count,settled,offered);
     }
     bool available=includeChoices&&present&&stockSelectionAvailable(&event,&count,&shop);
-    char token[36]="null",pending[48]="null",actual[48]="null";
+    char token[36]="null",pendingOwner[36]="null",pending[48]="null",actual[48]="null";
+    if(present&&stockCancellationAvailable(event,count))snprintf(pendingOwner,sizeof(pendingOwner),"\"%s\"",stockIntentOwner.token);
     if(available)snprintf(token,sizeof(token),"\"%s\"",shopBinding.token);
     if(present&&(stockOutcome==STOCK_QUEUED||stockOutcome==STOCK_APPLIED)){
         char key[40];stockKey(stockIntent,key);
         snprintf(stockOutcome==STOCK_QUEUED?pending:actual,48,"\"%s\"",key);
     }
     const char *result=!present?"none":stockOutcome==STOCK_QUEUED?"queued":stockOutcome==STOCK_APPLIED?"applied":stockOutcome==STOCK_MISSED?"missed":"none";
-    int n=snprintf(text,capacity,"\"shopStockOwner\":%s,\"shopStockPending\":%s,\"shopStockActual\":%s,\"shopStockResult\":\"%s\",\"shopStockChoices\":[",
-        token,pending,actual,result);
+    int n=snprintf(text,capacity,"\"shopStockOwner\":%s,\"shopStockPendingOwner\":%s,\"shopStockPending\":%s,\"shopStockActual\":%s,\"shopStockResult\":\"%s\",\"shopStockChoices\":[",
+        token,pendingOwner,pending,actual,result);
     if(n<0||(size_t)n>=capacity)return -1;
     size_t used=(size_t)n;
     if(available)for(size_t i=0;i<stockPoolSize;++i){
