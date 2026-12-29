@@ -302,7 +302,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// An unavailable native route may project disconnected readings while
     /// the player still needs to end the local session/automatic following.
     var localDisconnectAvailable: Bool {
-        (readsWithoutLiveTarget || reportedConnectRefusal != nil
+        (readsWithoutLiveTarget
             || hadWorker && (!status.backendAvailable || !status.protocolCompatible))
             && workbench.session.localDisconnect != nil && services.targetObservation.isRunning && !isHeld
     }

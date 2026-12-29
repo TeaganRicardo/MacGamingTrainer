@@ -1124,12 +1124,23 @@ private func changes(_ app: Journey, game: String) throws {
     // App replacement is local teardown, not a claim of game reset.
     let quits = count("fixture_local_quit")
     let declaredRefusal = app.settings.deletingLastPathComponent().appendingPathComponent("fixture-declarative-refusal")
-    try Data().write(to: declaredRefusal)
+    let incompatible = "host.status.incompatible"
+    try Data(incompatible.utf8).write(to: declaredRefusal)
     guard app.restart() == "6.0.0." else { fail("relaunch lost the active pack") }
     app.wait("fresh app, same lifetime") { app.context() != nil && !app.context()!.backendStatus.busy }
     guard count("fixture_local_quit") == quits + 1, count("fixture_disconnect") == nativeDisconnect,
           count("set_gold") == writes + 4 else { fail("App replacement reran a live mutation or skipped local quit") }
     let reopenedContext = app.context()!
+    app.wait("detached Connect refusal") {
+        reopenedContext.model.state?.sessionIssues?["connect"]?.key == incompatible && !reopenedContext.backendStatus.busy
+    }
+    guard !reopenedContext.model.localDisconnectAvailable, !reopenedContext.model.hostActionsEnabled,
+          case .unavailable(let title, let reason)? = reopenedContext.model.primaryConnectionAction,
+          title.key == "host.connectGame", reason.key == incompatible else {
+        fail("a detached Connect refusal offered to release an unconfirmed live session")
+    }
+    try Data("host.status.restartRequired".utf8).write(to: declaredRefusal, options: .atomic)
+    reopenedContext.model.refresh()
     // A fresh Host has not seen a failed command. The successfully projected
     // route refusal itself must expose the real sidebar local-release action.
     app.wait("local detach from a declaratively refused route") {

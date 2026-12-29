@@ -225,9 +225,9 @@ class PackRootResolutionTests(unittest.TestCase):
             desired = 'settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]'
             observed[desired] = desired + """,
             connectionMode: fixtureObservedReadiness ? .attachable : nil,
-            sessionIssues: fixtureObservedReadiness && FileManager.default.fileExists(
-                atPath: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal").path)
-                ? ["connect": .init("host.status.restartRequired")] : nil"""
+            sessionIssues: fixtureObservedReadiness ? (try? String(
+                contentsOf: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal"),
+                encoding: .utf8)).map { ["connect": .init($0)] } : nil"""
             observed['controls["health"]?.maximum'] = """
         if FileManager.default.fileExists(atPath: blocked.path) { controls["gold"]?.value = nil }
         controls["health"]?.maximum"""
