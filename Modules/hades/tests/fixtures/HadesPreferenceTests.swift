@@ -135,9 +135,22 @@ final class HadesPreferenceTests: XCTestCase {
         }
         let catalog = try HadesCatalog(directory: root.appendingPathComponent("data"))
         let packTraits = try catalog.packTraits(in: root)
+        let cached = try HadesPackReadings.CatalogWireValues(packTraits)
+        func checkReceipt(_ report: [String: Any]?) throws {
+            var body: [String: Any] = ["operation": "test", "error": NSNull(), "sample": -0.0]
+            body["workbench"] = report
+            let reply = WorkerReply(body, scope: .process(42))
+            let identity = WorkerConfiguration.identity
+            let expected = try reply.wireResponse.encode(id: "observe", identity: identity)
+            let actual = try cached.response(reply).encode(id: "observe", identity: identity)
+            XCTAssertTrue(try BackendValue(TrainerJSON.object(with: expected)).sameWireIdentity(
+                as: BackendValue(TrainerJSON.object(with: actual))))
+        }
+        try checkReceipt(nil)
         var report: [String: Any] = ["controls": [String: [String: Any]]()]
         var receipt = HadesPreferences.detached(HadesPreferences.defaults)
         packTraits.add(to: &report, receipt: receipt)
+        try checkReceipt(report)
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: report))
         let lists = try XCTUnwrap(report["lists"] as? [String: [[String: Any]]])
         let initial = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
@@ -170,6 +183,9 @@ final class HadesPreferenceTests: XCTestCase {
             "level": 3, "canEdit": false, "canRemove": false, "limitation": "duplicateName"]
         receipt["traits"] = [a, b]
         packTraits.add(to: &report, receipt: receipt, observedPID: 42)
+        try checkReceipt(report)
+        let invalid = cached.response(WorkerReply(["workbench": report, "invalid": Date()]))
+        XCTAssertThrowsError(try invalid.encode(id: "observe", identity: WorkerConfiguration.identity))
         let live = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertFalse((live["acquireExact"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
         XCTAssertFalse((live["acquireChaos"]?["allowedSubjects"] as? [String] ?? []).isEmpty)
@@ -227,6 +243,7 @@ final class HadesPreferenceTests: XCTestCase {
 
         receipt["heroReady"] = false
         packTraits.add(to: &report, receipt: receipt, observedPID: 42)
+        try checkReceipt(report)
         let retired = try XCTUnwrap(report["controls"] as? [String: [String: Any]])
         XCTAssertEqual((retired["currentTrait"]?["choices"] as? [[String: Any]])?.count, 0)
         XCTAssertNil(retired["setTraitLevel"]?["binding"])
