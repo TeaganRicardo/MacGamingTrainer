@@ -2,7 +2,6 @@
 
 import json
 import os
-import plistlib
 from pathlib import Path
 import shutil
 import sys
@@ -187,87 +186,6 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
         rejected = subprocess.run(["bash", ROOT / "build.sh", *retired], env=env, capture_output=True)
         assert rejected.returncode == 2 and b"Usage: ./build.sh" in rejected.stderr, rejected
         assert not (tools / "invocations").exists() and not output.exists()
-
-
-def test_app_asset_catalog_reuse():
-    with TemporaryDirectory(prefix="mgt-assets-") as temporary:
-        root = Path(temporary)
-        count = root / "actool.calls"
-        actool = root / "actool"
-        actool.write_text(f"#!{sys.executable}\n" + """
-import os
-from pathlib import Path
-import plistlib
-import sys
-
-catalog = Path(sys.argv[1])
-def arg(option):
-    return sys.argv[sys.argv.index(option) + 1]
-
-with Path(os.environ["ACTOOL_CALLS"]).open("a") as stream:
-    stream.write("compile\\n")
-data = (catalog / "Contents.json").read_bytes()
-compiled = Path(arg("--compile"))
-(compiled / "Assets.car").write_bytes(data)
-(compiled / "additional-resource").write_bytes(b"keep all actool outputs")
-Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
-    "NSAccentColorName": arg("--accent-color"),
-    "FixtureSDK": os.environ["SDKROOT"],
-    "FixtureMinimum": arg("--minimum-deployment-target"),
-}))
-""")
-        actool.chmod(0o755)
-        cache = root / "cache"
-
-        def build(name, inputs=b"same inputs", sdk="MacOSX.sdk", minimum="26.0", accent="AccentColor",
-                  cached=True, toolchain="xcode-a/sdk-a"):
-            staging = root / name
-            catalog = staging / "Assets.xcassets"
-            catalog.mkdir(parents=True)
-            (catalog / "Contents.json").write_bytes(inputs)
-            resources = staging / "App.app/Contents/Resources"
-            resources.mkdir(parents=True)
-            info = staging / "partial.plist"
-            env = dict(os.environ, ACTOOL_CALLS=str(count), MGT_BUILD_APP_ASSET_TOOLCHAIN=toolchain)
-            env.pop("MGT_BUILD_APP_ASSET_CACHE_DIR", None)
-            if cached:
-                env["MGT_BUILD_APP_ASSET_CACHE_DIR"] = str(cache)
-            run = subprocess.run(
-                [sys.executable, ROOT / "Tools/app_asset_catalog.py", actool, catalog,
-                 resources, info, root / sdk, minimum, accent],
-                env=env, capture_output=True, text=True, check=True,
-            )
-            assert (resources / "Assets.car").read_bytes() == inputs
-            assert (resources / "additional-resource").read_bytes() == b"keep all actool outputs"
-            assert plistlib.loads(info.read_bytes()) == {
-                "NSAccentColorName": accent, "FixtureSDK": str(root / sdk), "FixtureMinimum": minimum,
-            }
-            return run.stdout.strip()
-
-        assert build("unified") == "MGT_APP_ASSET_CACHE miss"
-        baseline, = cache.iterdir()
-        # Simulate an Actions archive restored into a different runner temp path.
-        restored = root / "runner-restored-assets"
-        shutil.copytree(cache, restored)
-        cache = restored
-        for diagnostic in ("diagnostic-a", "diagnostic-b", "diagnostic-c"):
-            assert build(diagnostic) == "MGT_APP_ASSET_CACHE hit"
-        assert count.read_text().splitlines() == ["compile"]
-
-        assert build("new-asset", inputs=b"new bytes") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-sdk", sdk="MacOSX-next.sdk") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-deployment", minimum="27.0") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-accent", accent="Blue") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-xcode-build", toolchain="xcode-b/sdk-a") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-sdk-build", toolchain="xcode-a/sdk-b") == "MGT_APP_ASSET_CACHE miss"
-        (cache / baseline.name / "resources/Assets.car").write_bytes(b"corrupt cached output")
-        assert build("corrupt-restored", cached=True) == "MGT_APP_ASSET_CACHE miss"
-        assert build("repaired-restored") == "MGT_APP_ASSET_CACHE hit"
-        actool.write_text(actool.read_text() + "\n# changed compiler at the same path\n")
-        assert build("new-actool-at-the-same-path") == "MGT_APP_ASSET_CACHE miss"
-        assert build("cold-release", cached=False) == ""
-        assert count.read_text().splitlines() == ["compile"] * 10
-        assert len(list(cache.iterdir())) == 8
 
 
 def test_build_identity_checkout_states():
@@ -808,7 +726,6 @@ if __name__ == "__main__":
     test_core_link_inputs()
     test_linked_host_modules()
     test_static_development_package()
-    test_app_asset_catalog_reuse()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()

@@ -140,7 +140,17 @@ enum BuildAssets {
         ])
         let cache = url(directory)
         try fm.createDirectory(at: cache, withIntermediateDirectories: true)
-        let entry = cache.appendingPathComponent(sha(Data(material.utf8)))
+        let key = sha(Data(material.utf8))
+        let entry = cache.appendingPathComponent(key)
+        // Keep one stable lock inode per key, outside the replaceable entry.
+        // A repair must not remove another build's files mid-copy.
+        let lock = open(cache.appendingPathComponent(".\(key).lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o666)
+        guard lock >= 0 else { throw Failure("Cannot open asset cache lock: \(String(cString: strerror(errno)))") }
+        defer { close(lock) }
+        while flock(lock, LOCK_EX) != 0 {
+            if errno != EINTR { throw Failure("Cannot acquire asset cache lock: \(String(cString: strerror(errno)))") }
+        }
+
         let compiled = entry.appendingPathComponent("resources"), metadata = entry.appendingPathComponent("info.plist")
         var hit = false
         do {

@@ -49,7 +49,9 @@ struct BuildAssetsChecks {
         try require(count() == 1, "Warm restore compiled again")
         try require(Data(contentsOf: a.0.appendingPathComponent("Assets.car")) == Data(contentsOf: b.0.appendingPathComponent("Assets.car")), "Assets differ")
         try require(Data(contentsOf: a.1) == Data(contentsOf: b.1), "Asset plist differs")
-        let entry = try fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil).first!
+        let entries = try fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        try require(entries.count == 1, "Expected one compiled asset entry")
+        let entry = entries[0]
         try Data("corrupt".utf8).write(to: entry.appendingPathComponent("resources/Assets.car"))
         _ = try compile("repaired")
         try require(count() == 2, "Corrupt assets reused")
