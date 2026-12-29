@@ -299,6 +299,63 @@ private func reviewedBatchRemoval(_ packs: URL) throws {
     guard try store.items().map(\.name) == ["b"] else { fail("Failed to remove exactly the two reviewed copies") }
 }
 
+/// File URLs can decompose names on macOS. Preserve the new spelling with
+/// a direct filesystem operation, as another writer can do.
+private let decomposedPack = "cafe\u{301}.mgtpack", composedPack = "caf\u{e9}.mgtpack"
+
+private func damagedOwnerAlias(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-owner-" + UUID().uuidString)
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: directory) }
+    let store = TrainerPackStore(directory: directory)
+    let previous = directory.appendingPathComponent(decomposedPack)
+    try files.copyItem(at: packs.appendingPathComponent("v1"), to: previous)
+    let prepared = try store.prepare(store.items().first!.result.get())
+    try store.recordActive(prepared)
+    try files.removeItem(at: previous)
+    guard mkdir(directory.path + "/" + composedPack, 0o755) == 0 else { fail("Missing damaged owner alias") }
+    let marker = previous.appendingPathComponent("user-note")
+    try Data("keep".utf8).write(to: marker)
+    guard try store.items().first!.name.utf8.elementsEqual(composedPack.utf8) else { fail("Lost owner spelling") }
+    try store.install(from: packs.appendingPathComponent("v2"))
+    guard files.fileExists(atPath: marker.path), try Data(contentsOf: marker) == Data("keep".utf8),
+          try store.items().compactMap({ try? $0.result.get().manifest.packVersion }) == ["2.0.0"] else {
+        fail("Installation overwrote a different damaged folder")
+    }
+}
+
+@MainActor
+private func equivalentRename(_ app: Journey) throws {
+    let files = FileManager.default, store = app.library.store
+    let original = store.directory.appendingPathComponent(Journey.game + ".mgtpack")
+    let renamed = store.directory.appendingPathComponent(decomposedPack)
+    let staged = store.directory.appendingPathComponent(".renaming")
+    let destination = store.directory.path + "/" + composedPack
+    func waitForRow(_ name: String) {
+        app.becomeActive()
+        app.wait("the exact renamed Pack") {
+            app.row(Journey.game)?.removal.targets.map(\.name) == [Data(name.utf8)]
+        }
+    }
+    try files.moveItem(at: original, to: renamed)
+    waitForRow(decomposedPack)
+    guard let listed = try store.items().first(where: { $0.name.utf8.elementsEqual(decomposedPack.utf8) }),
+          let before = store.lastActive(id: Journey.game), before.record.item.utf8.elementsEqual(decomposedPack.utf8)
+    else { fail("Missing first spelling of renamed Pack") }
+    try files.moveItem(at: renamed, to: staged)
+    guard rename(staged.path, destination) == 0 else { fail("Could not preserve renamed Pack spelling") }
+    waitForRow(composedPack)
+    let after = store.lastActive(id: Journey.game)
+    _ = try? store.remove(listed)
+    guard let after, after.record.item.utf8.elementsEqual(composedPack.utf8), after.version != before.version,
+          after.record.generation != before.record.generation, access(destination, F_OK) == 0 else {
+        fail("The renamed Pack lost its active spelling or was removed by a stale request")
+    }
+    guard rename(destination, original.path) == 0 else { fail("Could not restore original Pack name") }
+    waitForRow(original.lastPathComponent)
+}
+
 private func launchListing(_ packs: URL) throws {
     let files = FileManager.default
     let directory = files.temporaryDirectory.appendingPathComponent("pack-listing-" + UUID().uuidString)
@@ -702,6 +759,7 @@ private func coldStart(_ packs: URL) throws {
     try launchListing(packs)
     try concurrentInstallAndRemove(packs)
     try reviewedBatchRemoval(packs)
+    try damagedOwnerAlias(packs)
     try opaqueActiveRecord(packs)
     try protectedActiveCopy(packs)
     let store = TrainerPackStore()
@@ -730,6 +788,7 @@ private func coldStart(_ packs: URL) throws {
         }
     }
     checkBoth(since: 0)
+    try equivalentRename(app)
     // Resume a first pack still on trial while opening the other recorded copy.
     let start = app.log.count
     guard let other = store.lastActive(id: Journey.other) else { fail("Missing installed pack") }

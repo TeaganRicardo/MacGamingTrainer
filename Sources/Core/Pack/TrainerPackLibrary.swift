@@ -241,7 +241,8 @@ package final class TrainerPackLibrary: ObservableObject {
                 if order != .orderedSame { return order == .orderedAscending }
                 let current = active[first.manifest.id]
                 func rank(_ offer: TrainerPackStore.Candidate) -> Int {
-                    offer.fingerprint != current?.fingerprint ? 0 : offer.item != current?.item ? 1 : 2
+                    guard let current, offer.fingerprint == current.fingerprint else { return 0 }
+                    return offer.item.utf8.elementsEqual(current.item.utf8) ? 2 : 1
                 }
                 return rank(first) < rank(second)
             }
@@ -340,7 +341,7 @@ package final class TrainerPackLibrary: ObservableObject {
 
     /// The player renamed the item. Its content is already in use.
     private func follow(_ item: TrainerPackStore.Candidate, renamedFrom current: TrainerPackStore.Version) {
-        guard item.item != current.item else { return }
+        guard !item.item.utf8.elementsEqual(current.item.utf8) else { return }
         let renamed = TrainerPackStore.Version(manifest: current.manifest, fingerprint: current.fingerprint,
                                                item: item.item, directory: current.directory, lease: current.lease)
         let id = current.manifest.id
@@ -583,7 +584,9 @@ package final class TrainerPackLibrary: ObservableObject {
             return Row(id: id, name: current.manifest.displayName, version: current.manifest.packVersion,
                        status: status, detail: detail, removal: .init(gameID: id, targets: listed.map(\.removalTarget)))
         }
-        for item in items where !active.contains(where: { belongs(item, to: $0.key, named: $0.value.item) && $0.value.item == item.name }) {
+        for item in items where !active.contains(where: {
+            $0.value.item.utf8.elementsEqual(item.name.utf8) && belongs(item, to: $0.key, named: $0.value.item)
+        }) {
             let removal = Row.Removal(gameID: nil, targets: [item.removalTarget])
             switch item.result {
             case .failure(let problem):
@@ -591,7 +594,7 @@ package final class TrainerPackLibrary: ObservableObject {
                                 status: .refused(problem.token(item.name)), detail: problem.description, removal: removal))
                 logOnce(item.name, problem)
             case .success(let candidate):
-                let reason = candidates[candidate.manifest.id]?.item == item.name ? reason(candidate)
+                let reason = candidates[candidate.manifest.id]?.item.utf8.elementsEqual(item.name.utf8) == true ? reason(candidate)
                     : TrainerTextToken(key: "host.modules.refused.otherCopy")
                 guard let reason else { continue }
                 next.append(Row(id: item.name, name: candidate.manifest.displayName,

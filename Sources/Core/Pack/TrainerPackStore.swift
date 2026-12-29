@@ -63,7 +63,7 @@ package struct TrainerPackStore: Sendable {
 
         package static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.manifest == rhs.manifest && lhs.fingerprint == rhs.fingerprint
-                && lhs.item == rhs.item && lhs.directory == rhs.directory
+                && lhs.item.utf8.elementsEqual(rhs.item.utf8) && lhs.directory == rhs.directory
         }
     }
 
@@ -134,8 +134,12 @@ package struct TrainerPackStore: Sendable {
         var generation: UUID? = nil
 
         func sameState(as other: Record) -> Bool {
-            schemaVersion == other.schemaVersion && version == other.version && item == other.item
+            schemaVersion == other.schemaVersion && version == other.version && item.utf8.elementsEqual(other.item.utf8)
                 && onTrial == other.onTrial && previous == other.previous
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.generation == rhs.generation && lhs.sameState(as: rhs)
         }
     }
 
@@ -245,12 +249,12 @@ package struct TrainerPackStore: Sendable {
         try withItemMutation {
             // The player may have renamed items, so a name does not say which game it holds.
             let listed = try items()
-            let owners = Dictionary(uniqueKeysWithValues: listed.map { ($0.name, (try? $0.result.get())?.manifest.id) })
             let id = offered.manifest.id
-            let ownerMatch: String? = owners.filter { $0.value == id }.keys.min()
+            let ownerMatch = listed.first { (try? $0.result.get().manifest.id) == id }?.name
             var damagedOwner: String?
             if ownerMatch == nil, let recorded = lastActive(id: id)?.version.item,
-               owners.keys.contains(recorded), owners[recorded].flatMap({ $0 }) == nil {
+               let item = listed.first(where: { $0.name.utf8.elementsEqual(recorded.utf8) }),
+               case .failure = item.result {
                 let path = directory.appendingPathComponent(recorded).path
                 if GamePackValidator.nodeKind(atPath: path) == .directory { damagedOwner = recorded }
             }
@@ -272,8 +276,8 @@ package struct TrainerPackStore: Sendable {
             let destination = directory.appendingPathComponent(name, isDirectory: true)
             // The player dropped the installed item onto its own App.
             guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }
-            if let expected = listed.first(where: { $0.name == name }), let current = try item(name) {
-                guard sameItem(expected, current) else { throw Replaced() }
+            if let expected = listed.first(where: { $0.name.utf8.elementsEqual(name.utf8) }), let current = try item(name) {
+                guard sameItem(expected, current), try hasName(name, at: destination) else { throw Replaced() }
                 _ = try files.replaceItemAt(destination, withItemAt: incoming)
             } else {
                 // For a previously free name never replace a node that
@@ -308,9 +312,15 @@ package struct TrainerPackStore: Sendable {
             guard try look(at: url) == nil else { throw Replaced() }
             return nil
         }
-        guard listed.removalTarget == current.removalTarget, sameItem(listed, current),
+        guard listed.removalTarget == current.removalTarget, sameItem(listed, current), try hasName(listed.name, at: url),
               try look(at: url) == listed.trace else { throw Replaced() }
         return url
+    }
+
+    /// A path lookup can resolve a renamed file with different UTF-8 bytes.
+    /// Read the directory entry's spelling before replacing or removing it.
+    private func hasName(_ name: String, at url: URL) throws -> Bool {
+        try url.resourceValues(forKeys: [.nameKey]).name?.utf8.elementsEqual(name.utf8) == true
     }
 
     private func sameItem(_ listed: Item, _ current: Item) -> Bool {
