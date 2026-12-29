@@ -94,6 +94,8 @@ enum BuildPackManifest {
             throw BuildToolError("Module manifest requires hostCapabilities to emit pack.json: \(manifestURL.path)")
         }
 
+        // Resolve ownership before binding generation reads any legacy frontend fields.
+        let effectiveArches = try MGTBuildManifest.workerPlatform(raw).resolvedArchitectures(architectures)
         let commandsURL = manifestURL.deletingLastPathComponent().resolvingSymlinksInPath()
             .appendingPathComponent("commands.json")
         let binding = try commands(commandsURL, manifest: raw)
@@ -156,7 +158,6 @@ enum BuildPackManifest {
         }
 
         let cleanWorkerPath = try MGTModuleManifestContract.relative(workerRelativePath, "worker path")
-        let effectiveArches = try MGTBuildManifest.workerPlatform(raw).resolvedArchitectures(architectures)
         let signingIdentifier = try BuildSigning.workerIdentifier(rawManifest: raw, id: id)
 
         let files = try collectFiles?()

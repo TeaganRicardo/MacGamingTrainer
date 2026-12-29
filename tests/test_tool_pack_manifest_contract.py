@@ -557,7 +557,6 @@ done
             self.assertEqual(json.loads((root / "pack/pack.json").read_text())["worker"]["architectures"], [os.uname().machine])
             self.assertEqual(env["SDKROOT"], str(root / "incorrect-sdk"))
 
-    @unittest.skipUnless(sys.platform == "linux", "Portable declaration projection; Darwin compiler SDK has its own case")
     def test_frontend_free_pack_platform_and_binding(self) -> None:
         # Both the emitter and source verifier use the same pure pack platform.
         # Inert payload is only a portable manifest test; the hosted native
