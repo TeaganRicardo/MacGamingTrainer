@@ -116,6 +116,10 @@ def check_declared_pack(root, worker, declaration):
     manifest = pack / "pack.json"
     rules = {row["name"]: row for row in json.loads(manifest.read_bytes())["commands"]}
     assert rules["quit"]["requiresTargetOwnership"] is True and rules["quit"]["requiresTrustedTarget"] is False
+    for name in ("prepare", "restore"):
+        assert rules[name]["requiresTargetOwnership"] is True
+        assert rules[name]["requiresTrustedTarget"] is False
+        assert rules[name]["supportsOfflineIntent"] is False
     assert json.loads((pack / "workbench.json").read_bytes())["session"]["refreshAfterSaveRestore"] is True
     home = root / "pack-home"
     commands = [

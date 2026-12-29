@@ -946,12 +946,20 @@ private struct DavePackHost {
         waitForPack("desired speed while clock is blocked") {
             model.number("gameSpeed") == 1.25 && probe.control("gameSpeed")?.readback?.value == nil && probe.ready
         }
+        var pendingSound: TrainerHotkeyFeedback?
+        var pendingStep: Bool?
+        model.performShortcut("increaseGameSpeed", play: { pendingSound = $0 }, receipt: { pendingStep = $0 })
+        waitForPack("configured shortcut while clock is blocked") {
+            pendingSound != nil && pendingStep != nil && model.number("gameSpeed") == 1.35 && probe.ready
+        }
+        precondition(pendingSound == .deferred && pendingStep == false && probe.control("gameSpeed")?.readback?.value == nil,
+                     "The connected clock is unavailable. The shortcut must defer without repeating.")
         precondition(step(0) % 100 == 15)
         _ = step(45)
         model.refreshFromHost()
-        waitForPack("game releases its clock") { probe.values[.gameSpeed] == 1.25 && probe.ready }
+        waitForPack("game releases its clock") { probe.values[.gameSpeed] == 1.35 && probe.ready }
         let speedRequests = try requestCount(log, "set_game_speed", sink: logSink)
-        enter("125%", in: "trainer.speed.gameSpeed.field")
+        enter("135%", in: "trainer.speed.gameSpeed.field")
         let unchanged = try requestCount(log, "set_game_speed", sink: logSink)
         precondition(unchanged == speedRequests)
         enter("", in: "trainer.speed.gameSpeed.field")
