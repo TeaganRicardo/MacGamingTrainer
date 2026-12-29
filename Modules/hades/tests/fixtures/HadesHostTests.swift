@@ -3,6 +3,36 @@ import XCTest
 @testable import TrainerCore
 
 final class HadesHostTests: XCTestCase {
+    func testAcquisitionHeaderSwitchesRequireReviewWhenSettingsChange() throws {
+        let workbench = try declaredWorkbench()
+        let editor = try XCTUnwrap(workbench.editors.first { $0.id == "exactAcquisition" })
+        XCTAssertTrue(editor.layout.confirmSettingsChange)
+        XCTAssertEqual(editor.layout.settingsSubject, "exactTrait")
+        func inputs(_ subject: String) -> [String] {
+            editor.headerParts(for: subject).compactMap { part in
+                guard case .input(let input, let reader, _) = part, reader.subjectInput == subject else { return nil }
+                XCTAssertEqual(reader.confirmAdjustment, "hades.acquisition.confirmAdjusted")
+                return input.id
+            }
+        }
+        XCTAssertEqual(inputs("exactTrait"), ["exactLevel", "exactRarity"])
+        XCTAssertEqual(inputs("chaosBlessing"), ["chaosRarity"])
+    }
+
+    func testAdjustedValueShowsBothAmountsInEachLanguage() throws {
+        let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
+        for language in TrainerPresentationLanguage.allCases {
+            let path = module.appendingPathComponent("presentation/Localization/hades.\(language.rawValue).json")
+            let entries = try XCTUnwrap(TrainerModuleStringTable.decodeTable(Data(contentsOf: path)))
+            let table = TrainerModuleStringTable(tables: [language: entries])
+            let message = table.string("hades.error.valueAdjusted", language: language, arguments: ["901", "123"])
+            let requested = try XCTUnwrap(message.range(of: "901"))
+            let observed = try XCTUnwrap(message.range(of: "123"))
+            XCTAssertLessThanOrEqual(requested.upperBound, observed.lowerBound)
+            XCTAssertFalse(message.contains("%@"))
+        }
+    }
+
     func testBilingualGlobalResourceSearchUsesActualDeclaredCatalog() throws {
         let module = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_HADES_PACK_FIXTURE_ROOT"]))
         let workbench = try declaredWorkbench()

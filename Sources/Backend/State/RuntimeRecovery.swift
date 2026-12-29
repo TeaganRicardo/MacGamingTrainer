@@ -133,10 +133,11 @@ extension OwnedMailboxReceiptKey {
     /// The key a restarted worker can settle `requestID` with, from the lease's
     /// next receipt key. Nil when no receipt could prove the request later.
     ///
-    /// Key a request only if its one submission is its whole durable effect and
-    /// its receipt, without the lost worker's memory, shows how it ended. A
-    /// command that saves a setting after its receipt, polls, or sends more than
-    /// once stays unkeyed: a proven receipt would hide its missing part.
+    /// Key a request only if a single submitted command and its receipt
+    /// determine the entire outcome without the lost Worker's memory. A
+    /// setting derived entirely from a verified reply may be committed by the
+    /// same idempotent operation before both live and recovered confirmation.
+    /// Commands that still need another effect after confirmation stay unkeyed.
     init?(_ next: MailboxRetainedKey?, requestID: String?, lifetime: ProcessLifetime, proofContext: Data? = nil) {
         guard let next, let requestID, lifetime.nativeReceiptStartToken != nil else { return nil }
         self.init(generationHigh: next.generationHigh, generationLow: next.generationLow,
@@ -397,15 +398,20 @@ final class RuntimeRecoveryJournal {
     /// retire the row. Returns false, having changed nothing, when the journal
     /// no longer holds exactly that row. If `release` fails, the row stays
     /// confirmed: its outcome is known even though the game still holds it.
+    /// Commit only reply-derived local state here, never another game command.
+    /// This runs under the journal lock and must tolerate a crash before write.
     func settleOwnedMailbox(_ lifetime: ProcessLifetime, expected: RecoveryDocument.Entry,
-                            receipt: [String: Any], release: () throws -> Void) throws -> Bool {
+                            receipt: [String: Any], beforeConfirmation: () throws -> Void = {},
+                            release: () throws -> Void) throws -> Bool {
         let request: RecoveryRequest? = try locked {
             guard codec.supportsOwnedMailbox, var document = try read(),
                   let index = try Self.ownedMailboxRow(in: document, lifetime, matching: expected),
                   !document.requests[index].outcome.historical else { return nil }
             let recorded = document.requests[index]
             guard !receipt.isEmpty else { return nil }
-            if recorded.outcome != .unknown {
+            if recorded.outcome == .unknown {
+                try beforeConfirmation()
+            } else {
                 guard recorded.outcome == .confirmed,
                       try Self.receiptProof(recorded.receipt) == Self.receiptProof(receipt) else { return nil }
             }
@@ -487,7 +493,8 @@ final class RuntimeRecoveryJournal {
     @discardableResult
     func finish(
         _ request: RecoveryRequest, outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil,
-        expectedOutcome: RecoveryOutcome? = nil, expectedReceipt: Data? = nil
+        expectedOutcome: RecoveryOutcome? = nil, expectedReceipt: Data? = nil,
+        beforeConfirmation: () throws -> Void = {}
     ) throws -> Bool {
         // Historical proof is produced only by the owned ACK/no-start
         // retirement transition, never by an arbitrary journal update.
@@ -496,6 +503,7 @@ final class RuntimeRecoveryJournal {
             guard let (original, index) = try ownedRow(request, expecting: expectedOutcome, receiptProof: expectedReceipt) else { return false }
             var document = original
             if let outcome {
+                if expectedOutcome == .unknown && outcome == .confirmed { try beforeConfirmation() }
                 document.requests[index].outcome = outcome
                 document.requests[index].receipt = receipt
             } else {
@@ -720,10 +728,10 @@ final class OnlineMailboxTransaction {
     }
 
     /// Record a proved business receipt before releasing its transport.
-    func recordConfirmation(_ receipt: [String: Any]) throws {
+    func recordConfirmation(_ receipt: [String: Any], beforeConfirmation: () throws -> Void = {}) throws {
         guard request.entry.ownedMailbox == nil || !receipt.isEmpty else { throw RecoveryFailure.unknown }
         try transition(from: .reserved, to: .confirmed, expecting: .unknown,
-                       outcome: .confirmed, receipt: receipt)
+                       outcome: .confirmed, receipt: receipt, beforeConfirmation: beforeConfirmation)
     }
 
     /// Native completion does not prove the requested effect. Persist its
@@ -768,12 +776,15 @@ final class OnlineMailboxTransaction {
     }
 
     private func transition(from prior: Phase, to next: Phase, expecting expected: RecoveryOutcome,
-                            outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil) throws {
+                            outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil,
+                            beforeConfirmation: () throws -> Void = {}) throws {
         guard phase == prior else { throw RecoveryFailure.lifetime }
         phase = .spent
         let proof = try RuntimeRecoveryJournal.receiptProof(receipt)
         guard try journal.finish(request, outcome: outcome, receipt: receipt, expectedOutcome: expected,
-                                 expectedReceipt: receiptProof) else { throw RecoveryFailure.lifetime }
+                                 expectedReceipt: receiptProof, beforeConfirmation: beforeConfirmation) else {
+            throw RecoveryFailure.lifetime
+        }
         receiptProof = proof
         phase = next
     }

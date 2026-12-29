@@ -5,6 +5,46 @@ import Foundation
 enum HadesPackReadings {
     typealias Fields = [String: Any]
 
+    /// Only immutable pack definitions can be shared between replies. Action
+    /// bindings, allowed subjects and current effects come from each receipt.
+    struct CatalogWireValues {
+        private let lists: BackendValue
+        private let inputs: BackendFields
+
+        init(_ traits: HadesPackTraitCatalog) throws {
+            lists = try BackendValue(traits.lists)
+            inputs = try traits.acquisitionInputs.mapValues(BackendValue.init)
+        }
+
+        func response(_ reply: WorkerReply) -> any WorkerResponse {
+            Response(reply: reply, catalog: self)
+        }
+
+        // The router marks the action dispatched before calling encode. A
+        // malformed receipt must retain the normal unknown-outcome semantics.
+        private struct Response: WorkerResponse {
+            let reply: WorkerReply
+            let catalog: CatalogWireValues
+
+            func encode(id: String, identity: BackendProtocolExpectation) throws -> Data {
+                var body = reply.payload
+                guard var report = body.removeValue(forKey: "workbench") as? Fields,
+                      report.removeValue(forKey: "lists") != nil,
+                      let controls = report.removeValue(forKey: "controls") as? [String: Fields] else {
+                    return try reply.wireResponse.encode(id: id, identity: identity)
+                }
+                var fields = try body.mapValues(BackendValue.init)
+                var workbench = try report.mapValues(BackendValue.init)
+                let live = try controls.filter { catalog.inputs[$0.key] == nil }.mapValues(BackendValue.init)
+                workbench["controls"] = .object(catalog.inputs.merging(live) { _, current in current })
+                workbench["lists"] = catalog.lists
+                fields["workbench"] = .object(workbench)
+                return try TypedWorkerReply(body: fields, target: .init(evidence: reply.target))
+                    .encode(id: id, identity: identity)
+            }
+        }
+    }
+
     struct PermanentResource: Equatable {
         let amount: Double
         let lockedAt: Int?

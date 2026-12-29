@@ -400,6 +400,45 @@ private func checkRecoveryRules(in directory: URL) throws {
         return ["actual": 7]
     })
     try require(proofs == 0 && pending.calls == ["close"])
+    // A reply-derived preference must be durable before a positive ACK.
+    // Failing either save leaves the proof retryable, while losing the ACK
+    // after confirmation must never commit the preference twice.
+    let storage = RuntimeRecoveryJournal(path: directory.appendingPathComponent("storage.json"), codec: format)
+    let original = try storage.beginOnline(owner, method: "set", receiptKey: owned)
+    let proof = ["actual": 7]
+    struct WriteFailed: Error {}
+    do {
+        try original.recordConfirmation(proof) { throw WriteFailed() }
+        throw Failure.check(#line)
+    } catch is WriteFailed {}
+    try require(try storage.ownedMailboxRow(owner, requestID: "lost")?.outcome == .unknown)
+    var writes = 0
+    func commit(_ lease: ScriptedLease, writable: Bool = true) throws -> Bool {
+        try storage.recoverOutcome(owner, requestID: "lost", acquire: { _ in lease }, beforeConfirmation: {
+            guard writable else { throw WriteFailed() }
+            writes += 1
+        }) { _, _ in proof }
+    }
+    let unwritable = ScriptedLease(receipt(key))
+    do {
+        _ = try commit(unwritable, writable: false)
+        throw Failure.check(#line)
+    } catch is WriteFailed {}
+    try require(try unwritable.calls == ["read", "close"] && writes == 0 &&
+                storage.ownedMailboxRow(owner, requestID: "lost")?.outcome == .unknown)
+    let interrupted = ScriptedLease(receipt(key))
+    interrupted.accepts = [lost]
+    do {
+        _ = try commit(interrupted)
+        throw Failure.check(#line)
+    } catch let failure as MailboxFailure { try require(failure == lost) }
+    try require(try interrupted.calls == ["read", "accept", "close"] && writes == 1 &&
+                storage.ownedMailboxRow(owner, requestID: "lost")?.outcome == .confirmed)
+    try require(try commit(ScriptedLease(receipt(key))) && writes == 1)
+    let again = ScriptedLease(receipt(key))
+    again.receiptPending = false
+    try require(try commit(again) && writes == 1 && again.calls == ["close"])
+
     // Swap one independently valid row during lease acquisition. The key
     // names a native ticket, not the Worker dispatch that observed it. Loss
     // of identity must leave the replacement byte-for-byte intact.
@@ -435,7 +474,9 @@ private func checkRecoveryRules(in directory: URL) throws {
                 try require(try !race.recoverOutcome(owner, requestID: "lost", acquire: { _ in
                     try bytes.write(to: race.path, options: .atomic)
                     return changed
-                }, mayReleaseUnconfirmed: { _, _ in true }) { _, _ in ["actual": 7] })
+                }, mayReleaseUnconfirmed: { _, _ in true }, beforeConfirmation: {
+                    throw Failure.check(#line)
+                }) { _, _ in ["actual": 7] })
                 try require(try Data(contentsOf: race.path) == bytes)
                 try require(changed.calls == (pending && !outcome.historical ? ["read", "reject", "close"] : ["close"]))
             }

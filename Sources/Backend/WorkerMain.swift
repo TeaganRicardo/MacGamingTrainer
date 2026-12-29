@@ -8,18 +8,112 @@ import Glibc
 
 @main
 enum WorkerMain {
-    // BackendProcess.stop closes stdin and sends SIGTERM concurrently. Keep
-    // adapter cleanup on the serial request thread, never inside the handler.
-    private static let stopping = Atomic(false)
+    // The signal handler, a lost reader or normal teardown takes this
+    // writer once. Its hangup wakes every reader or writer waiting in poll.
+    private static let shutdownWriter = Atomic<Int32>(-1)
+    private static var stopping: Bool { shutdownWriter.load(ordering: .relaxed) < 0 }
+
+    private static func requestStop() {
+        let saved = errno
+        let writer = shutdownWriter.exchange(-1, ordering: .relaxed)
+        if writer >= 0 { _ = close(writer) }
+        errno = saved
+    }
+
+    private static func shutdownNotification() throws -> Int32 {
+        // Never close or reuse the Host's input from a signal handler. A
+        // concurrent read can otherwise restart on an unrelated descriptor.
+        var wakeup: [Int32] = [-1, -1]
+        guard fcntl(STDIN_FILENO, F_GETFD) >= 0, pipe(&wakeup) == 0 else {
+            throw BackendFileChannel.posixError()
+        }
+        guard fcntl(wakeup[0], F_SETFD, FD_CLOEXEC) == 0,
+              fcntl(wakeup[1], F_SETFD, FD_CLOEXEC) == 0 else {
+            let error = BackendFileChannel.posixError()
+            _ = close(wakeup[0])
+            _ = close(wakeup[1])
+            throw error
+        }
+        shutdownWriter.store(wakeup[1], ordering: .relaxed)
+        signal(SIGTERM) { _ in WorkerMain.requestStop() }
+        return wakeup[0]
+    }
+
+    /// The Host can stop draining output before SIGTERM. Keep regular files
+    /// and terminals unchanged, and never change the process-wide SIGPIPE policy.
+    private static func prepareOutput() throws {
+        var info = stat()
+        guard fstat(STDOUT_FILENO, &info) == 0 else { throw BackendFileChannel.posixError() }
+        #if canImport(Darwin)
+        let kind = info.st_mode & mode_t(S_IFMT)
+        guard kind == mode_t(S_IFIFO) || kind == mode_t(S_IFSOCK) else { return }
+        guard fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1) == 0 else { throw BackendFileChannel.posixError() }
+        #else
+        let kind = info.st_mode & Glibc.S_IFMT
+        guard kind == Glibc.S_IFIFO || kind == Glibc.S_IFSOCK else { return }
+        #endif
+        let flags = fcntl(STDOUT_FILENO, F_GETFL)
+        guard flags >= 0, fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw BackendFileChannel.posixError()
+        }
+    }
+
+    /// Hold the output lock across every partial write. Only a stop or a
+    /// vanished reader can abandon an in-progress frame, never normal stdin EOF.
+    private static func sendFrame(_ frame: Data, notification: Int32) throws {
+        #if os(Linux)
+        // Match the Host's thread-local policy. Consume our own broken-pipe
+        // signal before restoring a writer that normally has it unblocked.
+        var blocked = sigset_t(), previous = sigset_t()
+        sigemptyset(&blocked)
+        sigaddset(&blocked, SIGPIPE)
+        let error = pthread_sigmask(SIG_BLOCK, &blocked, &previous)
+        guard error == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(error)) }
+        defer {
+            if sigismember(&previous, SIGPIPE) == 0 {
+                var pending = sigset_t()
+                sigpending(&pending)
+                if sigismember(&pending, SIGPIPE) == 1 {
+                    var signal: Int32 = 0
+                    sigwait(&blocked, &signal)
+                }
+            }
+            pthread_sigmask(SIG_SETMASK, &previous, nil)
+        }
+        #endif
+        try frame.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count && !stopping {
+                let count = write(STDOUT_FILENO, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                if count > 0 { offset += count; continue }
+                guard count < 0 else { throw POSIXError(.EIO) }
+                if errno == EINTR { continue }
+                if errno == EPIPE { requestStop(); return }
+                guard errno == EAGAIN || errno == EWOULDBLOCK else { throw BackendFileChannel.posixError() }
+                var outputs = [
+                    pollfd(fd: STDOUT_FILENO, events: Int16(POLLOUT), revents: 0),
+                    pollfd(fd: notification, events: Int16(POLLIN), revents: 0),
+                ]
+                let ready = poll(&outputs, 2, -1)
+                if ready < 0 {
+                    if errno == EINTR { continue }
+                    throw BackendFileChannel.posixError()
+                }
+                if outputs[1].revents != 0 { return }
+            }
+        }
+    }
 
     static func main() {
         if CommandLine.arguments.count == 3 { exit(SelectedWorkerAdapter.helper(CommandLine.arguments[2])) }
-        stopping.store(false, ordering: .relaxed)
-        signal(SIGTERM) { _ in
-            if !WorkerMain.stopping.exchange(true, ordering: .relaxed) { _ = close(STDIN_FILENO) }
-        }
         do {
-            try run()
+            try prepareOutput()
+            let notification = try shutdownNotification()
+            defer {
+                requestStop()
+                _ = close(notification)
+            }
+            try run(notification: notification)
         } catch {
             let detail = (error as? WorkerFailure)?.diagnostic ?? BackendDiagnostic.detail(for: error)
             fputs("Worker failed: \(detail)\n", stderr)
@@ -27,7 +121,7 @@ enum WorkerMain {
         }
     }
 
-    private static func run() throws {
+    private static func run(notification: Int32) throws {
         let args = CommandLine.arguments
         let env = ProcessInfo.processInfo.environment
         let identity = WorkerConfiguration.identity
@@ -78,8 +172,8 @@ enum WorkerMain {
         let output = NSLock()
         func write(_ data: Data, id: String?) throws {
             output.lock(); defer { output.unlock() }
-            guard !stopping.load(ordering: .relaxed) else { return }
-            try FileHandle.standardOutput.write(contentsOf: channel.frame(data, id: id))
+            guard !stopping else { return }
+            try sendFrame(channel.frame(data, id: id), notification: notification)
         }
         let router = try WorkerRouter(adapter: adapter, identity: sessionIdentity, emitLifecycle: { subscription, sequence, signal in
             let event = BackendLifecycleEvent(identity: sessionIdentity, subscription: subscription, sequence: sequence, signal: signal)
@@ -89,10 +183,10 @@ enum WorkerMain {
         #if canImport(Darwin)
         let lifecycle = router.lifecycle.map { WorkerLifecycleMonitor(channel: channel, observer: $0) }
         defer { lifecycle?.stop(); router.stopLifecycle() }
-        try serve(channel, router, write: write, greeted: { lifecycle?.start() })
+        try serve(channel, router, notification: notification, write: write, greeted: { lifecycle?.start() })
         #else
         defer { router.stopLifecycle() }
-        try serve(channel, router, write: write, greeted: {})
+        try serve(channel, router, notification: notification, write: write, greeted: {})
         #endif
     }
 
@@ -103,8 +197,8 @@ enum WorkerMain {
                                     home: URL(fileURLWithPath: home, isDirectory: true))
     }
 
-    private static func serve(_ channel: BackendFileChannel, _ router: WorkerRouter, write: (Data, String?) throws -> Void,
-                              greeted: () -> Void) throws {
+    private static func serve(_ channel: BackendFileChannel, _ router: WorkerRouter, notification: Int32,
+                              write: (Data, String?) throws -> Void, greeted: () -> Void) throws {
         func accept(_ line: Data, oversized: Bool) throws {
             var id: String?
             var hello = false
@@ -129,9 +223,9 @@ enum WorkerMain {
             } catch {
                 response = try router.errorReply(id, .invalid(BackendDiagnostic.detail(for: error)))
             }
-            if stopping.load(ordering: .relaxed) { return }
+            if stopping { return }
             try write(response, id)
-            if hello { greeted() }
+            if hello && !stopping { greeted() }
         }
 
         // Drain an overlong control as a single error, without buffering the
@@ -139,9 +233,21 @@ enum WorkerMain {
         var bytes = [UInt8](repeating: 0, count: 8192)
         var line = Data()
         var oversized = false
-        while !stopping.load(ordering: .relaxed) {
+        var inputs = [
+            pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0),
+            pollfd(fd: notification, events: Int16(POLLIN), revents: 0),
+        ]
+        while !stopping {
+            let ready = poll(&inputs, 2, -1)
+            if stopping { return }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                throw BackendFileChannel.posixError()
+            }
+            if inputs[1].revents != 0 { return }
+            // POLLHUP can arrive together with final input. Read through EOF.
             let count = read(STDIN_FILENO, &bytes, bytes.count)
-            if stopping.load(ordering: .relaxed) { return }
+            if stopping { return }
             if count < 0 {
                 if errno == EINTR { continue }
                 throw BackendFileChannel.posixError()
@@ -156,7 +262,7 @@ enum WorkerMain {
                 if line.count + end - offset > channel.inlineBytes { oversized = true }
                 if !oversized { line.append(contentsOf: bytes[offset..<end]) }
                 if bytes[end - 1] == 10 {
-                    if stopping.load(ordering: .relaxed) { return }
+                    if stopping { return }
                     try accept(line, oversized: oversized)
                     line.removeAll(keepingCapacity: true)
                     oversized = false

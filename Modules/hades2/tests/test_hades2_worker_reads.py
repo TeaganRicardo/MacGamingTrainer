@@ -18,6 +18,7 @@ FIXTURES = MODULE / "tests/fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 import build_swift_worker
 from build_inputs import runtime_source_files
+from diagnostics_report_contract import assert_diagnostic_report
 from hades2_session_contract import fixture_text, run
 from hades2_worker_scenes import DATA_DIR
 from swift_build import build_probe, main_actor_entrypoint
@@ -251,6 +252,27 @@ def check_declared_read_ownership(root):
     print("hades2_declared_native_catalog_and_passive_receipts_ok")
 
 
+def check_compatibility_report(root):
+    # The player sees a localized result. The exported report keeps the path.
+    scans = root / "scans.json"
+    symbols = root / "backend/symbols.json"
+    scans.write_text("[{}]")
+    symbols.parent.mkdir(exist_ok=True)
+    (root / "requests.json").write_text(json.dumps([dict(id="report", command="diagnostics_passive")]))
+    try:
+        for present in (False, True):
+            if present:
+                symbols.write_text("{}")
+            reply, = run(root)
+            check = next(item for item in assert_diagnostic_report(reply)["checks"] if item["id"] == "symbols")
+            assert check["ok"] is present and check["diagnostic"] == str(symbols), check
+            status = "Present" if present else "Missing"
+            assert check["detail"] == "hades2.diagnostics.detail.compatibility" + status, check
+    finally:
+        symbols.unlink(missing_ok=True)
+        scans.unlink(missing_ok=True)
+
+
 def check_metric_existing_process(root):
     # Exercise actual Worker scan and publication against a synthetic compatible
     # ARM64 bundle, never a retail process. The recorded probe owns the PIDs.
@@ -468,6 +490,7 @@ if __name__ == "__main__":
         failed_page_release(root)
         check_declared_read_ownership(root)
         check_metric_existing_process(root)
+        check_compatibility_report(root)
         print(f"Hades II diagnostic worker: {len(actual)} Host IPC replies checked")
         limit = LUA_TRANSPORT_RESULT_LIMIT_BYTES
         subprocess.run([sys.executable, "-I", "-S", MODULE / "tests/hades2_session_contract.py", root,

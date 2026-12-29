@@ -27,6 +27,9 @@ NOT_A_KEY_CONTEXT = re.compile(
 SWIFT_TOKENS = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*[\s\S]*?\*/')
 LUA_TOKENS = re.compile(r'--\[\[[\s\S]*?\]\]|--[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'')
 CJK_RE = re.compile(r"[\u3400-\u9fff]")
+# Host and pack strings both use numbered brace arguments. Leave ordinary
+# percentages and adjacent words alone, including "50% speed".
+PRINTF_ARGUMENT = re.compile(r"%(?:[1-9]\d*\$)?[-+#]*\d*(?:\.\d+)?(?:hh|ll|[hlLztj])?(?:@|[diuoxXfFeEgGaAcCsSp](?![A-Za-z]))")
 
 
 def load_strings_table(path: Path) -> dict[str, str]:
@@ -74,6 +77,9 @@ def verify_language_pair_parity(tables: dict[str, dict[str, dict[str, str]]]) ->
         for key in zh:
             assert key.startswith(namespace + "."), (namespace, key)
             assert zh[key].strip() and en[key].strip(), f"{key} is blank"
+            for language in LANGUAGES:
+                if token := PRINTF_ARGUMENT.search(pair[language][key]):
+                    raise AssertionError(f"{language} {key} uses {token.group()!r} instead of a numbered brace argument")
             assert set(re.findall(r"\{\d+\}", zh[key])) == set(re.findall(r"\{\d+\}", en[key])), key
 
 

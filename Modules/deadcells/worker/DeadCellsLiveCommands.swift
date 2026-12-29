@@ -1145,12 +1145,12 @@ final class DeadCellsLiveController {
         return .mismatch(WorkerFailure("action_unavailable", "deadcells.live.actionUnavailable"))
     }
 
-    /// The adapter's presentation arguments are Python `str(value)` values.
+    /// The Host resolves module keys in presentation arguments for each language.
     private static func displayText(_ value: DeadCellsLiveValue) -> String {
         switch value {
         case .integer(let value): return String(value)
         case .number(let value): return String(value)
-        case .boolean(let value): return value ? "True" : "False"
+        case .boolean(let value): return value ? "deadcells.live.flagOn" : "deadcells.live.flagOff"
         }
     }
 

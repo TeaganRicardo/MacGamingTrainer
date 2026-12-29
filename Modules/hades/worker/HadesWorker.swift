@@ -8,6 +8,9 @@ final class HadesWorker: WorkerAdapter {
     private let declaredWorkbench: Bool
     private let catalog: HadesCatalog
     private let packTraits: HadesPackTraitCatalog?
+    // Non-workbench operations need no conversion. If a definition cannot
+    // be shared, the standard reply encoder still validates the full result.
+    private lazy var wireCatalog = packTraits.flatMap { try? HadesPackReadings.CatalogWireValues($0) }
     private let packChoices: (rewards: [String: [HadesCatalog.Row]], chamberObjects: [HadesCatalog.Row])?
     private let profiles: ProfileStore
     private let preferenceStore: VersionedDocumentStore
@@ -90,7 +93,9 @@ final class HadesWorker: WorkerAdapter {
         case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         case .observeStatus where params["diagnostics"] as? Bool == true:
             return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
-        default: return reply.wireResponse
+        default:
+            guard reply.payload["workbench"] != nil, let wireCatalog else { return reply.wireResponse }
+            return wireCatalog.response(reply)
         }
     }
 

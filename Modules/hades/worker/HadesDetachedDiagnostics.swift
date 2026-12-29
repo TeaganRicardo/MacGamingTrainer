@@ -45,14 +45,23 @@ extension HadesPresence.Observation {
            let entries = data["symbols"] as? [String: Any], !entries.isEmpty {
             add("symbols", "hades.diagnostics.detail.symbolCount", ok: true, arguments: [String(entries.count)])
         } else {
-            add("symbols", symbols.path, ok: false)
+            add("symbols", "hades.diagnostics.detail.compatibilityMissing", ok: false)
+            checks[checks.count - 1]["diagnostic"] = symbols.path
         }
-        add("nativeMailbox", unavailable, ok: nil, labels: ["—"])
+        add("nativeMailbox", observation == nil ? unavailable : "hades.diagnostics.detail.commandReceived",
+            ok: observation == nil ? nil : true, labels: display)
         let roots = saves.spec.roots.map { saves.roots[$0.id]! }
         let present = roots.allSatisfy { (try? saveDirectory($0)) == true }
         add("saves", roots.map(\.path).joined(separator: " · "), ok: roots.isEmpty ? nil : present)
-        // LLDB and its Python binding belong to the legacy worker, not this route.
-        add("rosetta", unavailable, ok: nil)
+        // The supported game is Intel-only. A verified response from it on
+        // Apple Silicon is evidence of Rosetta, unlike install metadata alone.
+        #if arch(arm64)
+        let translated = observation.map { $0.pid == verifiedTarget?.lifetime.pid } == true
+        #else
+        let translated = false
+        #endif
+        add("rosetta", translated ? "hades.diagnostics.detail.rosettaActive" : unavailable,
+            ok: translated ? true : nil)
         if ambiguous {
             let failure = BackendTargetError.ambiguous.workerFailure
             add("process", failure.presentation, ok: false, labels: display, arguments: failure.presentationArguments)
@@ -64,8 +73,13 @@ extension HadesPresence.Observation {
         }
         if let observation {
             add("connection", "hades.diagnostics.detail.connectedPid", ok: true, name: "connection",
-                arguments: [String(observation.pid), "Direct"])
-            add("luaRevision", unavailable, ok: nil)
+                arguments: [String(observation.pid)])
+            if let revision = observation.fields["runtimeRevision"] as? String,
+               !revision.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                add("luaRevision", revision, ok: true)
+            } else {
+                add("luaRevision", unavailable, ok: nil)
+            }
             checks.append(contentsOf: observation.sceneChecks)
         } else {
             add("connection", "host.disconnected", ok: nil, name: "connection")

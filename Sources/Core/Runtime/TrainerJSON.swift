@@ -447,8 +447,37 @@ package enum TrainerJSON {
                            fieldSeparator: onField, indexNumber: index)
     }
 
+    /// Check JSON's ASCII number grammar without compiling a regex per token.
+    /// Leave precision, overflow and the original spelling to the caller.
     fileprivate static func validNumberToken(_ token: String) -> Bool {
-        token.wholeMatch(of: #/-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/#) != nil
+        var bytes = token.utf8.makeIterator()
+        var current = bytes.next()
+        func consume(_ character: Unicode.Scalar) -> Bool {
+            guard current == UInt8(ascii: character) else { return false }
+            current = bytes.next()
+            return true
+        }
+        func digits() -> Bool {
+            var found = false
+            while let digit = current, (48...57).contains(digit) {
+                found = true
+                current = bytes.next()
+            }
+            return found
+        }
+        _ = consume("-")
+        guard consume("0") || digits() else { return false }
+        if consume("."), !digits() { return false }
+        if consume("e") || consume("E") {
+            _ = consume("+") || consume("-")
+            guard digits() else { return false }
+        }
+        return current == nil
+    }
+
+    fileprivate static func wideIntegerToken(_ token: String) -> Bool {
+        let digits = token.utf8.dropFirst(token.utf8.first == UInt8(ascii: "-") ? 1 : 0)
+        return digits.count >= 19 && digits.first != UInt8(ascii: "0") && digits.allSatisfy { (48...57).contains($0) }
     }
 
     private static func rewriteNumbers(_ data: Data, rejectTrailingCommas: Bool, uniqueKeys: Bool,
@@ -755,7 +784,7 @@ package struct LosslessJSONScalars {
                     number = nil
                 } else if let integer = Int(token), token == String(integer) || token == "-0" {
                     number = NSNumber(value: integer)
-                } else if token.wholeMatch(of: #/-?[1-9][0-9]{18,}/#) != nil {
+                } else if TrainerJSON.wideIntegerToken(token) {
                     // An oversized integer remains an opaque span, not a rounded Double.
                     number = nil
                 } else if let real = Double(token), TrainerJSON.validNumberToken(token) {

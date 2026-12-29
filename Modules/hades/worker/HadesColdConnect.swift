@@ -49,6 +49,17 @@ final class HadesColdConnect {
             return supplied.utf8.elementsEqual(owner.utf8)
         }
 
+        /// A verified no-effect refusal can invalidate the entire scene while the
+        /// process still owns active settings. A fresh receipt can restore readiness.
+        init(awaitingRefreshFor pid: Int32) {
+            self.pid = pid
+            scene = "unknown"
+            heroID = ""
+            ready = false
+            fields = ["status": "waiting", "scene": scene, "heroReady": false,
+                      "heroId": heroID, "resourcesReady": false]
+        }
+
         init(_ bytes: Data, id: String, read: Exchange, pid: Int32) throws {
             let envelope = try BackendFiles.json(bytes)
             guard Set(envelope.keys) == ["__mgtReceipt", "result"],
@@ -293,8 +304,9 @@ final class HadesColdConnect {
                  .resourcesNotReady, .runtimeNotReady, .chamberObjectExists, .chamberObjectPlacement,
                  .chamberObjectData: retainsOwner = false
             }
-            if retainsOwner && valid() {
-                do { try session.observe(previous, for: owner, verifiedReady: previous.ready) }
+            if valid() {
+                let next = retainsOwner ? previous : Observation(awaitingRefreshFor: previous.pid)
+                do { try session.observe(next, for: owner, verifiedReady: next.ready) }
                 catch {
                     if session.binding == owner { detach() }
                     throw WorkerFailure("recovery_failed", "hades.error.recoveryFailed", diagnostic: String(describing: error))

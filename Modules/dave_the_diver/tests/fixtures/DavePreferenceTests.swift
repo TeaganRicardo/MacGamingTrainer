@@ -210,6 +210,43 @@ final class FixtureContracts: XCTestCase {
             XCTAssertTrue(current.value == 538)
             let currentLock = try DaveLive.packet(.setLock, ["field": "gold", "locked": true, "generation": 1], observed: snap)
             XCTAssertTrue(currentLock.enabled)
+            // Reopen the on-disk settings as a replacement Worker would.
+            // A proved refusal must leave both the old lock and unrelated
+            // settings intact. A proved edit uses the observed save owner.
+            let lockStore = VersionedDocumentStore(path: url.appendingPathExtension("locks"), versions: 1...6)
+            let originalLocks = try speed.withLock("bei", value: 18, owner: owner)
+            try originalLocks.save(lockStore, trainer: "first")
+            func settleLock(_ packet: DaveLive.Packet, command: SelectedWorkerCommand,
+                            accepted: Bool, locked: Bool, value: Float = 4305,
+                            differentOwner: Bool = false) throws -> DavePreferences {
+                var words = packet.echo + observation.dropFirst(packet.echo.count)
+                words[6] = accepted ? 1 : 0
+                words[15] = locked ? 1 << 12 : 0
+                words[gold] = value.bitPattern
+                if differentOwner { words[25] ^= 1 }
+                let prior = try DavePreferences.load(lockStore, trainer: "first")
+                let live = try DaveLive.Snapshot(words, request: packet)
+                let proof = try XCTUnwrap(DaveLive.Snapshot.provenRetainedReply(
+                    try JSONEncoder().encode(words), method: command.rawValue))
+                let changed = try proof.snapshot.confirmedLocks(for: proof.packet, in: prior)
+                XCTAssertEqual(try live.confirmedLocks(for: packet, in: prior), changed)
+                if !accepted { XCTAssertNil(changed) }
+                if let changed { try changed.save(lockStore, trainer: "first") }
+                return try DavePreferences.load(lockStore, trainer: "first")
+            }
+            let unlock = try DaveLive.packet(.setLock, ["field": "gold", "locked": false, "generation": 1], observed: snap)
+            XCTAssertEqual(try settleLock(currentLock, command: .setLock, accepted: false, locked: false), originalLocks)
+            XCTAssertEqual(try settleLock(current, command: .setValue, accepted: true, locked: false, value: 538), originalLocks)
+            let enabled = try originalLocks.withLock("gold", value: 4700, owner: owner)
+            XCTAssertEqual(try settleLock(currentLock, command: .setLock, accepted: true, locked: true, value: 4700), enabled)
+            XCTAssertEqual(try settleLock(unlock, command: .setLock, accepted: false, locked: true), enabled)
+            XCTAssertEqual(try settleLock(current, command: .setValue, accepted: false, locked: true), enabled)
+            XCTAssertEqual(try settleLock(current, command: .setValue, accepted: true, locked: true, value: 538,
+                                          differentOwner: true), enabled)
+            let edited = try enabled.withLock("gold", value: 538, owner: owner)
+            XCTAssertEqual(try settleLock(current, command: .setValue, accepted: true, locked: true, value: 538), edited)
+            XCTAssertEqual(try settleLock(unlock, command: .setLock, accepted: true, locked: false), originalLocks)
+
             var ownerUnknown = observation
             ownerUnknown[25] = 0
             ownerUnknown[26] = 0
@@ -341,8 +378,8 @@ final class FixtureContracts: XCTestCase {
             for (request, frame) in receipts {
                 var words = try XCTUnwrap(replies.first { $0.starts(with: request.echo) && $0[12] == UInt32(frame.generation) })
                 func prove(_ command: SelectedWorkerCommand) throws -> [String: Any]? {
-                    DaveLive.Snapshot.provenRetainedReceipt(try JSONEncoder().encode(words), method: command.rawValue,
-                                                            requestID: "lost", sequence: 4)
+                    DaveLive.Snapshot.provenRetainedReply(try JSONEncoder().encode(words), method: command.rawValue)?
+                        .snapshot.receipt(method: command.rawValue, requestID: "lost", sequence: 4)
                 }
                 func carries(_ command: SelectedWorkerCommand) throws -> Bool {
                     DaveLive.Snapshot.carriesRetainedReceipt(try JSONEncoder().encode(words), method: command.rawValue)
@@ -383,8 +420,8 @@ final class FixtureContracts: XCTestCase {
             // business meaning. The production typed proof still rejects
             // malformed arrays, booleans and diagnostic text.
             for bytes in ["", "[]", "{}", "[1,-2]", "[1,a]", "[1", "MGT_OUTCOME_UNKNOWN: lost"] {
-                XCTAssertNil(DaveLive.Snapshot.provenRetainedReceipt(Data(bytes.utf8),
-                    method: SelectedWorkerCommand.waterCrops.rawValue, requestID: "lost", sequence: 4))
+                XCTAssertNil(DaveLive.Snapshot.provenRetainedReply(Data(bytes.utf8),
+                    method: SelectedWorkerCommand.waterCrops.rawValue))
             }
             XCTAssertTrue(kinds.isSuperset(of: [settings, [.setValue], [.setLock], [.setItemCount], [.waterCrops], [.ripenCrops], [.breedFish],
                                                 [.disableAll], [.disconnect]]))

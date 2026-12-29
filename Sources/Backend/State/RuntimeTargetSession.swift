@@ -121,12 +121,13 @@ final class RuntimeTargetSession<Settings, Observation> {
     /// The adapter proves the business result and supplies the original ticket's
     /// release; only this session can retire its own in-flight generation.
     func settleOnline(_ transaction: OnlineMailboxTransaction, for owner: Binding,
-                      receipt: OnlineReceipt, acknowledge: () throws -> Void) throws {
+                      receipt: OnlineReceipt, beforeConfirmation: () throws -> Void = {},
+                      acknowledge: () throws -> Void) throws {
         try requireOnline(transaction, for: owner)
         func release() throws { try requireOnline(transaction, for: owner); try acknowledge() }
         switch receipt {
         case .confirmed(let proof):
-            try transaction.recordConfirmation(proof)
+            try transaction.recordConfirmation(proof, beforeConfirmation: beforeConfirmation)
             try transaction.acknowledgeConfirmed(release)
             try requireOnline(transaction, for: owner)
             try transaction.retireConfirmedAfterAck()

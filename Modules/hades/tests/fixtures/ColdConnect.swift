@@ -198,11 +198,13 @@ enum ColdConnect {
                 let key = clean ? "hades.error." + reason!.rawValue : "host.backend.error.targetOutcomeUnknown"
                 precondition(failure.presentation == key, name)
             }
-            precondition(sends == 1 && !connection.ready && connection.observed == nil, name)
+            precondition(sends == 1 && !connection.ready, name)
             let marker = try BackendFiles.read(file)
             if clean {
-                precondition(marker == nil, name)
+                precondition(marker == nil && connection.observed?.heroID == "", name)
+                precondition(connection.observed?.scene == "unknown" && connection.observed?.hasLoadedResources == false, name)
             } else {
+                precondition(connection.observed == nil, name)
                 let row = try wireRow(marker!, method: command)
                 precondition(row["outcome"] as? String == "unknown" && row["receipt"] is NSNull, name)
             }

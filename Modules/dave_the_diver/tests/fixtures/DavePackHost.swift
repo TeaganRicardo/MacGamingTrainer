@@ -115,7 +115,7 @@ private struct DavePackHost {
         let log = URL(fileURLWithPath: args[3])
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         let session = TrainerBackendSession.fixturePack(pack: pack, ownedWorker: URL(fileURLWithPath: args[2]))
-        if args.count == 4 || args.last == "numeric" {
+        if args.count == 4 || args.last == "numeric" || args.last == "quit" {
             let step = serveDaveFixture()
             let numeric = args.last == "numeric"
             if numeric {
@@ -143,6 +143,29 @@ private struct DavePackHost {
             precondition(model.connectionMode == .attachable)
             // The compatible game was started externally. Only Core may request the initial connection.
             waitForPack("automatic connection to existing session") { model.connected && model.ready }
+            if args.last == "quit" {
+                model.toggleLock(.gold)
+                waitForPack("lock before disconnect") { model.locked == [.gold] && model.ready && session.hasNothingPending }
+                context.performConnectionAction()
+                waitForPack("detach before quit") { !model.connected && model.ready && session.hasNothingPending }
+                let detachedReads = step(47)
+                _ = step(0)
+                precondition(step(47) > detachedReads, "Disconnect stopped tracking the locked save for reconnect")
+                context.performConnectionAction()
+                waitForPack("restore the lock before quit") {
+                    model.connected && model.locked == [.gold] && model.ready && session.hasNothingPending
+                }
+                context.beginTermination()
+                var done = false
+                context.prepareForTermination { done = true }
+                waitForPack("quit with a locked save") { done }
+                let quits = try requestCount(log, "quit", sink: logSink)
+                precondition(quits == 1)
+                let finalReads = step(47)
+                _ = step(0)
+                precondition(step(47) == finalReads, "Quit kept reading the save after discarding lock intent")
+                return
+            }
             let oxygen = model.row("oxygen")
             let ammo = model.row("ammo")
             precondition(model.values.count == 22 && model.values[.oxygenLevel] == 40 && model.values[.rounds] == 4)
@@ -946,12 +969,20 @@ private struct DavePackHost {
         waitForPack("desired speed while clock is blocked") {
             model.number("gameSpeed") == 1.25 && probe.control("gameSpeed")?.readback?.value == nil && probe.ready
         }
+        var pendingSound: TrainerHotkeyFeedback?
+        var pendingStep: Bool?
+        model.performShortcut("increaseGameSpeed", play: { pendingSound = $0 }, receipt: { pendingStep = $0 })
+        waitForPack("configured shortcut while clock is blocked") {
+            pendingSound != nil && pendingStep != nil && model.number("gameSpeed") == 1.35 && probe.ready
+        }
+        precondition(pendingSound == .deferred && pendingStep == false && probe.control("gameSpeed")?.readback?.value == nil,
+                     "The connected clock is unavailable. The shortcut must defer without repeating.")
         precondition(step(0) % 100 == 15)
         _ = step(45)
         model.refreshFromHost()
-        waitForPack("game releases its clock") { probe.values[.gameSpeed] == 1.25 && probe.ready }
+        waitForPack("game releases its clock") { probe.values[.gameSpeed] == 1.35 && probe.ready }
         let speedRequests = try requestCount(log, "set_game_speed", sink: logSink)
-        enter("125%", in: "trainer.speed.gameSpeed.field")
+        enter("135%", in: "trainer.speed.gameSpeed.field")
         let unchanged = try requestCount(log, "set_game_speed", sink: logSink)
         precondition(unchanged == speedRequests)
         enter("", in: "trainer.speed.gameSpeed.field")
