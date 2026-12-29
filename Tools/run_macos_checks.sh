@@ -106,7 +106,6 @@ offline_eligible() {
     Modules/deadcells/tests/test_deadcells_worker_offline.py|\
     Modules/hades/tests/test_hades_worker_save_replay.py|\
     Modules/hades2/tests/test_hades2_worker_reads.py|\
-    Modules/hades2/tests/test_hades2_worker_save_replay.py|\
     Modules/hades2/tests/test_hades2_worker_save_selection.py) return 0 ;;
     *) return 1 ;;
   esac

@@ -56,7 +56,10 @@ func saveDocument() throws {
                 try doc.encoded().write(to: file.appendingPathExtension("edited"))
             }
         } catch {
-            if !name.hasPrefix("reject-") { throw error }
+            if !name.hasPrefix("reject-") {
+                FileHandle.standardError.write(Data("Unexpected rejection of Save case \(name)\n".utf8))
+                throw error
+            }
         }
     }
 }

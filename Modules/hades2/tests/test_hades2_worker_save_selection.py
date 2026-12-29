@@ -1,14 +1,16 @@
 # mgt-test: macos
-"""Exercise Hades II source failures and single-slot recovery without a game or App."""
+"""Exercise the Apple codec, source authority and single-slot recovery in isolated Save trees."""
 
 from hades2_test_resources import localization_files
 import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import sys
 import tempfile
+import traceback
 import zlib
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,15 +19,24 @@ sys.path.insert(0, str(ROOT / "tests"))
 from hades2_raw_corpus import header, original  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from hades2_save_fixture_build import compile_save_fixture  # noqa: E402
+from test_hades2_installed_source_hashes import exercise as source_evidence  # noqa: E402
 
-HARNESS = (Path(__file__).parent / "fixtures/Hades2WorkerSaveSelection.swift").read_text(encoding="utf-8")
+FIXTURES = Path(__file__).with_name("fixtures")
 
 
 def checked(body):
     return b"SGB1" + struct.pack("<I", zlib.adler32(body)) + body
 
 
-if __name__ == "__main__":
+def replay(binary):
+    with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-replay-") as temporary:
+        root = Path(temporary)
+        corpus = shutil.copy2(Path(__file__).with_name("hades2_raw_corpus.py"), root / "raw_corpus.py")
+        launch_fixture([sys.executable, "-I", "-S", corpus, binary, root / "cases"],
+                       journey="hades2.save_document_worker", provisional=True, check=True)
+
+
+def selection(binary):
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-selection-") as temporary:
         base = Path(temporary)
         manifest = json.loads((MODULE / "module.json").read_bytes())
@@ -48,12 +59,30 @@ if __name__ == "__main__":
             (saves / name).write_bytes(data)
             stamp = 1_725_000_000_000_000_000 + (1 if name == "Profile1.v.sav" else 0)
             os.utime(saves / name, ns=(stamp, stamp))
-        main, binary = base / "main.swift", base / "save-selection"
-        main.write_text(HARNESS)
-        compile_save_fixture(binary, [main])
         launch_fixture(
-            [binary, base, hashlib.sha256(valid).hexdigest(), hashlib.sha256(files["Profile2.sav"]).hexdigest()],
+            [binary, base / "module.json", hashlib.sha256(valid).hexdigest(),
+             hashlib.sha256(files["Profile2.sav"]).hexdigest(), "--selection"],
             journey="hades2.save_source_classification", provisional=True,
             env=dict(os.environ, HOME=str(base), MGT_WORKER_LOCALIZATION_FILES=json.dumps(
                 [str(p) for p in localization_files(MODULE)])), check=True,
         )
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-probes-") as temporary:
+        root = Path(temporary)
+        main = shutil.copy2(FIXTURES / "Hades2WorkerSaveSelection.swift", root / "main.swift")
+        binary = root / "save-probe"
+        compile_save_fixture(binary, [main, FIXTURES / "Hades2SaveDocumentProbe.swift",
+                                      FIXTURES / "InstalledSourceHashesProbe.swift"])
+        # Keep separate watchdogs and run the remaining cases after any failure.
+        failures = []
+        for name, check in (("replay", replay), ("source evidence", source_evidence), ("selection", selection)):
+            try:
+                check(binary)
+            except (Exception, SystemExit):
+                print(f"FAILED Hades II Save {name}", file=sys.stderr, flush=True)
+                traceback.print_exc()
+                failures.append(name)
+        if failures:
+            raise SystemExit("Failed Hades II Save probes: " + ", ".join(failures))

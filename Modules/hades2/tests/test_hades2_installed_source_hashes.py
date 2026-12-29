@@ -111,25 +111,14 @@ def exercise(binary):
         )
 
 
-def native_sources(full):
+def portable_sources():
     worker = MODULE / "worker"
     backend = ROOT / "Sources/Backend"
-    sources = [TESTS / "fixtures/InstalledSourceHashesProbe.swift"]
-    if full:
-        core = ROOT / "Sources/Core/Runtime"
-        sources += [
-            core / "BackendWire.swift", core / "TrainerJSON.swift",
-            backend / "WorkerAdapter.swift", backend / "State/BackendFiles.swift", backend / "State/AtomicFilePublication.swift",
-            ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
-            *sorted((backend / "Save").glob("*.swift")),
-            *(file for file in sorted(worker.glob("Hades2Save*.swift")) if file.name not in ("Hades2SaveEditor.swift", "Hades2SaveContract.swift")),
-            worker / "Hades2TextIndex.swift", worker / "Hades2TextRendering.swift",
-        ]
-    else:
-        sources += [
-            backend / "Save/SaveFiles.swift", worker / "Hades2SaveSources.swift",
-            worker / "Hades2SaveResources.generated.swift",
-        ]
+    sources = [
+        TESTS / "fixtures/InstalledSourceHashesProbe.swift",
+        backend / "Save/SaveFiles.swift", worker / "Hades2SaveSources.swift",
+        worker / "Hades2SaveResources.generated.swift",
+    ]
     if sys.platform == "linux":
         sources.append(backend / "State/LinuxSHA256.swift")
     return sources
@@ -138,12 +127,14 @@ def native_sources(full):
 def main():
     # The existing Apple codec replay runs the projection checks. This portable
     # entrypoint exercises the authority reader without requiring Compression.
-    flags = ["-I", ROOT / "Native/LinuxWorker"] if sys.platform == "linux" else []
+    flags = ["-D", "HADES2_SOURCE_HASHES_ONLY"]
+    if sys.platform == "linux":
+        flags += ["-I", ROOT / "Native/LinuxWorker"]
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-evidence-build-") as directory:
         root = Path(directory)
         harness, binary = root / "main.swift", root / "evidence"
         harness.write_text("try installedSourceHashes()\n")
-        build_probe("hades2_installed_source_hashes", flags=flags, output=binary, harness_sources=[*native_sources(False), harness])
+        build_probe("hades2_installed_source_hashes", flags=flags, output=binary, harness_sources=[*portable_sources(), harness])
         exercise(binary)
 
 
