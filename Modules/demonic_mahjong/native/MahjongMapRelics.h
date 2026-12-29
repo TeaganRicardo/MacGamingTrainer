@@ -137,10 +137,18 @@ static bool mapRelicCatalog(MahjongMapOwner map,MapRelicObservation *out) {
     return sameMapOwner(map)&&mapRelicListStill(locks,mapRelicAPI.locked,lockArray,nLocks,lockVersion)&&
         matchCurrentField(map.global,mapRelicAPI.regularCatalog,mapRelicAPI.catalogArray,regular);
 }
+// Map persistent inventory is never the authority while a physical match is alive.
+static bool mapInventoryPhase(void) {
+    if(!matchAPI.scene||!matchAPI.instance)return false;
+    if(!managed.class_is_inited(matchAPI.scene))return true;
+    Object *scene;int32_t identity;
+    return staticObject(matchAPI.scene,matchAPI.instance,matchAPI.scene,&scene)&&
+        unityIdentity(scene,matchAPI.scene,&identity)==OWNER_ABSENT;
+}
 static bool readMapRelics(MapRelicObservation *out,bool catalog) {
     *out=(MapRelicObservation){0};
     MahjongMapOwner map;Object *list,*array;int32_t seed;
-    if(!mapRelicAPI.ready||!readMapOwner(&map)||!economyRun(map,&seed)||
+    if(!mapRelicAPI.ready||!mapInventoryPhase()||!readMapOwner(&map)||!economyRun(map,&seed)||
         !objectField(map.saver,mapRelicAPI.savedList,mapRelicAPI.owned.type,&list)||
         !mapRelicListData(list,mapRelicAPI.owned,sizeof(Object*),&array,&out->count,&out->version))return false;
     out->owned=calloc(out->count?out->count:1,sizeof(*out->owned));if(!out->owned)return false;
@@ -155,7 +163,7 @@ static bool readMapRelics(MapRelicObservation *out,bool catalog) {
         out->catalogKnown=mapRelicCatalog(map,out);
         if(!out->catalogKnown){free(out->catalog);out->catalog=NULL;out->catalogCount=0;}
     }
-    if(!sameMapOwner(map)||!mapRelicListStill(list,mapRelicAPI.owned,array,out->count,out->version)||
+    if(!mapInventoryPhase()||!sameMapOwner(map)||!mapRelicListStill(list,mapRelicAPI.owned,array,out->count,out->version)||
         !matchCurrentField(map.saver,mapRelicAPI.savedList,mapRelicAPI.owned.type,list)){
         disposeMapRelics(out);return false;
     }

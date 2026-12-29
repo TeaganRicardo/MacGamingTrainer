@@ -75,7 +75,7 @@ static SpeedOutcome executeSpeed(int32_t points, int32_t *actual, bool *hasActua
     if (points != 100) {
         // Don't install or enable anything while the real stock game is paused.
         float stock = gameSpeedGet(&speedState);
-        if (!validStock(stock) || stock == 0 || !installSpeedHooks()) return SPEED_NOT_STARTED;
+        if (!validSpeedStock(stock) || stock == 0 || !installSpeedHooks()) return SPEED_NOT_STARTED;
     }
     return changeSpeed(&speedState, points, actual, hasActual);
 }
@@ -86,7 +86,7 @@ static bool clearSpeed(void) {
 }
 static void formatSpeed(bool *available, char value[24]) {
     int32_t points;
-    *available = speedSlotsCurrent() && validStock(speedState.get());
+    *available = speedSlotsCurrent() && validSpeedStock(speedState.get());
     memcpy(value, "null", 5);
     if (*available && actualSpeed(&speedState, &points))
         snprintf(value, 24, "%d.%02d", points / 100, points % 100);

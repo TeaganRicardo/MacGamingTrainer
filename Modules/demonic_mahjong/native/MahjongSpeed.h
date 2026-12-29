@@ -16,10 +16,10 @@ typedef struct {
 } MahjongSpeed;
 typedef enum { SPEED_NOT_STARTED, SPEED_CONFIRMED, SPEED_UNCONFIRMED } SpeedOutcome;
 
-static bool validStock(float value) { return isfinite(value) && value >= 0; }
+static bool validSpeedStock(float value) { return isfinite(value) && value >= 0; }
 static float scaleStock(float value, int32_t points) { return value * ((float)points / 100.0f); }
 static bool ownsSpeed(MahjongSpeed *speed, float raw) {
-    return speed->owned && validStock(raw) && raw == speed->readback;
+    return speed->owned && validSpeedStock(raw) && raw == speed->readback;
 }
 static float gameSpeedGet(MahjongSpeed *speed) {
     float raw = speed->get();
@@ -27,14 +27,14 @@ static float gameSpeedGet(MahjongSpeed *speed) {
 }
 static void gameSpeedSet(MahjongSpeed *speed, float stock) {
     float effective = scaleStock(stock, speed->points);
-    if (speed->points == 100 || !validStock(stock) || !validStock(effective)) {
+    if (speed->points == 100 || !validSpeedStock(stock) || !validSpeedStock(effective)) {
         speed->set(stock);
         speed->points = 100;
         float read = speed->get();
-        if (speed->owned && (!validStock(read) || read != stock)) {
+        if (speed->owned && (!validSpeedStock(read) || read != stock)) {
             // An attempted neutral stock write did not prove release.
             speed->resetPending = true;
-            if (validStock(read)) speed->readback = read;
+            if (validSpeedStock(read)) speed->readback = read;
             return;
         }
         speed->owned = speed->resetPending = false;
@@ -43,12 +43,12 @@ static void gameSpeedSet(MahjongSpeed *speed, float stock) {
     speed->stock = stock;
     speed->set(effective);
     speed->readback = speed->get();
-    speed->owned = validStock(speed->readback);
+    speed->owned = validSpeedStock(speed->readback);
     speed->resetPending = false;
 }
 static bool actualSpeed(MahjongSpeed *speed, int32_t *points) {
     float raw = speed->get();
-    if (!validStock(raw) || speed->resetPending) return false;
+    if (!validSpeedStock(raw) || speed->resetPending) return false;
     if (speed->points == 100 && !speed->owned) { *points = 100; return true; }
     if (!ownsSpeed(speed, raw) || speed->stock == 0 ||
         raw != scaleStock(speed->stock, speed->points)) return false;
@@ -58,7 +58,7 @@ static bool actualSpeed(MahjongSpeed *speed, int32_t *points) {
 static bool neutralSpeed(MahjongSpeed *speed) {
     float raw = speed->get();
     speed->points = 100; // all subsequent stock writes are neutral, even if readback fails
-    if (!validStock(raw)) { speed->resetPending = speed->owned; return false; }
+    if (!validSpeedStock(raw)) { speed->resetPending = speed->owned; return false; }
     if (speed->resetPending && !ownsSpeed(speed, raw)) {
         if (raw != speed->stock) return false;
         speed->owned = speed->resetPending = false;
@@ -67,9 +67,9 @@ static bool neutralSpeed(MahjongSpeed *speed) {
     if (ownsSpeed(speed, raw) && raw != speed->stock) {
         speed->set(speed->stock);
         float restored = speed->get();
-        if (!validStock(restored) || restored != speed->stock) {
+        if (!validSpeedStock(restored) || restored != speed->stock) {
             speed->resetPending = true;
-            if (validStock(restored)) speed->readback = restored;
+            if (validSpeedStock(restored)) speed->readback = restored;
             return false;
         }
     }
@@ -88,7 +88,7 @@ static SpeedOutcome changeSpeed(MahjongSpeed *speed, int32_t points, int32_t *ac
     }
     float raw = speed->get();
     float stock = ownsSpeed(speed, raw) ? speed->stock : raw;
-    if (!validStock(stock) || stock == 0 || !validStock(scaleStock(stock, points)) || speed->resetPending)
+    if (!validSpeedStock(stock) || stock == 0 || !validSpeedStock(scaleStock(stock, points)) || speed->resetPending)
         return SPEED_NOT_STARTED;
     if (speed->points == points && actualSpeed(speed, actual)) {
         *hasActual = true;

@@ -275,11 +275,12 @@ static int formatEventChoice(char *text,size_t capacity,bool includeChoices){
     }
     bool named=false;
     if(present)for(int32_t i=0;i<s.choices;++i)named|=s.rows[i].payload&&eventNameTerm(s.rows[i].term);
-    bool available=present&&named&&includeChoices&&eventHooksAvailable()&&bindMatchOwner(&eventAuthority,s.owner);
-    if(!available)clearMatchBinding(&eventAuthority);
+    bool authority=present&&named&&eventHooksAvailable()&&bindMatchOwner(&eventAuthority,s.owner);
+    bool available=authority&&includeChoices;
+    if(!authority)clearMatchBinding(&eventAuthority);
     const char *states[]={"idle","armed","applied","expired","unconfirmed"};
     char token[36]="null",term[100]="null";
-    if(available)snprintf(token,sizeof(token),"\"%s\"",eventAuthority.token);
+    if(authority&&(available||eventState==EVENT_ARMED))snprintf(token,sizeof(token),"\"%s\"",eventAuthority.token);
     if(eventTargetTerm[0])snprintf(term,sizeof(term),"\"%s\"",eventTargetTerm);
     int n=snprintf(text,capacity,"{\"owner\":%s,\"version\":%d,\"available\":%s,\"target\":%d,\"term\":%s,\"state\":\"%s\",\"choices\":[",
         token,present?s.version:0,available?"true":"false",eventTarget,term,states[eventState]);

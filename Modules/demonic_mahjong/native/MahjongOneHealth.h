@@ -61,14 +61,17 @@ static bool installChallengeMatch(void) {
     }
     return challengeMatchAvailable();
 }
-typedef struct {MatchBinding *binding;int32_t cap;bool match;} ChallengeOwner;
+typedef struct {MatchBinding *binding;int32_t cap;bool match;MatchOwner capability;} ChallengeOwner;
 static bool currentChallengeOwner(ChallengeOwner *out,bool bind) {
+    MatchOwner run;bool active;
+    if(!challengeCurrentRun(&run,&active)||!active)return false;
     VitalObservation match;
     if(readVitals(&match)&&match.healthOwner.count&&match.maxHealth.present&&
         match.savedMaxHealth.present&&match.maxHealth.value==match.savedMaxHealth.value&&challengeMatchAvailable()){
         if(bind&&!bindMatchOwner(&healthBinding,match.healthOwner))return false;
         if(!sameMatchBinding(&healthBinding,match.healthOwner))return false;
-        *out=(ChallengeOwner){&healthBinding,match.maxHealth.value,true};return true;
+        match.healthOwner.seed=run.seed;
+        *out=(ChallengeOwner){&healthBinding,match.maxHealth.value,true,match.healthOwner};return true;
     }
     Object *scene;
     int32_t sceneID;
@@ -82,7 +85,8 @@ static bool currentChallengeOwner(ChallengeOwner *out,bool bind) {
     if(mapGuardAvailable(guardImage)&&mapWriteAvailable()&&readMapGuardValue(GUARD_HEALTH,&map)&&mapVitalMirror(GUARD_HEALTH,map)){
         if(bind&&!bindMatchOwner(&mapGuardBinding[GUARD_HEALTH],map.owner))return false;
         if(!sameMatchBinding(&mapGuardBinding[GUARD_HEALTH],map.owner))return false;
-        *out=(ChallengeOwner){&mapGuardBinding[GUARD_HEALTH],map.cap,false};return true;
+        map.owner.seed=run.seed;
+        *out=(ChallengeOwner){&mapGuardBinding[GUARD_HEALTH],map.cap,false,map.owner};return true;
     }
     return false;
 }
@@ -101,27 +105,26 @@ static bool restoreChallengeSaveWithoutScene(int32_t previous) {
     Object *scene,*global,*manager,*saver,*gameSaver;int32_t slot,id;
     // Only when the match is definitively absent/ended and the map is
     // absent does the current exact Saver stand alone as the cap owner.
-    if(!staticObject(matchAPI.scene,matchAPI.instance,matchAPI.scene,&scene))return true;
+    if(!staticObject(matchAPI.scene,matchAPI.instance,matchAPI.scene,&scene))return false;
     OwnerObservation sceneState=unityIdentity(scene,matchAPI.scene,&id);
-    if(sceneState==OWNER_UNKNOWN)return true;
-    if(sceneState==OWNER_PRESENT){
-        uint8_t ended;
-        managed.field_get_value(scene,matchAPI.roundEnded,&ended);
-        if(!ended)return true;
-    }
+    uint8_t ended=0;
+    if(sceneState==OWNER_PRESENT)managed.field_get_value(scene,matchAPI.roundEnded,&ended);
     if(!staticObject(api.global,api.globalInstance,api.global,&global)||
-        unityIdentity(global,api.global,&id)!=OWNER_ABSENT||
+        !challengeStandaloneSaveAllowed(sceneState,ended!=0,unityIdentity(global,api.global,&id))||
         !currentNativeSave(&manager,&saver,&gameSaver,&slot)||!challengeSameSave()||
-        !vitalAPI.savedMaxHealth||!vitalAPI.saveHPMax)return true;
+        !vitalAPI.savedMaxHealth||!vitalAPI.saveHPMax)return false;
     MatchInt cap=matchReadInt(saver,vitalAPI.savedMaxHealth);
-    if(!cap.present||cap.value!=1)return true;
+    if(!cap.present)return false;
+    if(cap.value!=1)return true;
     Object *ignored;
     bool invoked=callChecked(vitalAPI.saveHPMax,saver,(void *[]){&previous},&ignored);
     MatchInt actual=matchReadInt(saver,vitalAPI.savedMaxHealth);
-    return invoked&&sameSave(manager,saver,gameSaver,slot)&&actual.present&&actual.value==previous;
+    return invoked&&sameSave(manager,saver,gameSaver,slot)&&challengeSameSave()&&actual.present&&actual.value==previous;
 }
 static bool clearChallenge(void) {
-    if(!challengeSameSave()){retireChallenge();return true;}
+    ChallengeSaveState state=challengeReleaseSaveState();
+    if(state==CHALLENGE_NO_HOLD)return true;
+    if(state!=CHALLENGE_SAME_SAVE){retireChallenge();return state==CHALLENGE_REPLACED_SAVE;}
     int32_t previous=oneHealth.previous;
     ChallengeOwner owner;
     if(!currentChallengeOwner(&owner,true)){
@@ -130,8 +133,8 @@ static bool clearChallenge(void) {
     if(owner.cap!=1){retireChallenge();return true;}
     int32_t actual;bool hasActual;
     MatchOutcome result=changeChallengeCap(owner,previous,&actual,&hasActual);
-    retireChallenge();
-    return result==MATCH_CONFIRMED&&hasActual&&actual==previous;
+    bool same=challengeSameSave();retireChallenge();
+    return same&&result==MATCH_CONFIRMED&&hasActual&&actual==previous;
 }
 typedef struct {char owner[33];int32_t requested;} ChallengeRequest;
 static bool parseChallenge(const MGTMailboxRequest *request,ChallengeRequest *out) {
@@ -147,8 +150,9 @@ static MatchOutcome executeChallenge(ChallengeRequest request,int32_t *actual,bo
         bool restored=clearChallenge();*actual=0;*hasActual=true;
         return restored?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
     }
-    ChallengeOwner owner;MatchOwner save;
-    if(!guardCurrentSave(&save)||!currentChallengeOwner(&owner,false)||strcmp(owner.binding->token,request.owner)||owner.cap<1)
+    ChallengeOwner owner;MatchOwner save;bool active;
+    if(!challengeCurrentRun(&save,&active)||!active||!currentChallengeOwner(&owner,false)||strcmp(challengeBinding.token,request.owner)||
+        !sameMatchBinding(&challengeBinding,owner.capability)||owner.cap<1)
         return MATCH_NOT_STARTED;
     if(challengeSameSave()){
         if(owner.cap!=1)return MATCH_NOT_STARTED;
@@ -160,8 +164,8 @@ static MatchOutcome executeChallenge(ChallengeRequest request,int32_t *actual,bo
     bool mapReady=mapGuardAvailable(guardImage)&&installMapGuards(guardImage);
     if(process_tainted||(owner.match?!matchReady:!mapReady))return MATCH_NOT_STARTED;
     MatchOwner now;
-    if(!guardCurrentSave(&now)||now.seed!=save.seed||now.refs[0]!=save.refs[0]||now.refs[1]!=save.refs[1]||now.refs[2]!=save.refs[2]||
-        !currentChallengeOwner(&owner,false)||strcmp(owner.binding->token,request.owner)||!bindMatchOwner(&oneHealth.save,save))
+    if(!challengeCurrentRun(&now,&active)||!active||now.seed!=save.seed||now.refs[0]!=save.refs[0]||now.refs[1]!=save.refs[1]||now.refs[2]!=save.refs[2]||
+        !currentChallengeOwner(&owner,false)||strcmp(challengeBinding.token,request.owner)||!sameMatchBinding(&challengeBinding,owner.capability)||!bindMatchOwner(&oneHealth.save,save))
         return MATCH_NOT_STARTED;
     oneHealth.previous=owner.cap;
     int32_t cap;bool hasCap;
@@ -170,16 +174,17 @@ static MatchOutcome executeChallenge(ChallengeRequest request,int32_t *actual,bo
     if(hasCap&&cap==1){*actual=1;*hasActual=true;}
     // Keep the exact previous-cap witness after an unconfirmed write. A
     // later release may still verify and restore the held cap, never replay.
-    return result==MATCH_CONFIRMED&&*hasActual?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
+    return result==MATCH_CONFIRMED&&*hasActual&&challengeSameSave()?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
 }
 static void formatChallenge(char text[256]) {
     bool same=challengeSameSave();
-    ChallengeOwner owner;bool available=currentChallengeOwner(&owner,false);
+    ChallengeOwner owner;bool available=currentChallengeOwner(&owner,false)&&bindMatchOwner(&challengeBinding,owner.capability);
+    if(!available)clearChallengeBinding();
     bool enabled=oneHealth.save.token[0]!=0;
     const char *active=available&&(!enabled||same)?(enabled&&owner.cap==1&&
         (owner.match?challengeMatchFullyInstalled():mapGuardFullyInstalled())?"true":"false"):"null";
     char token[36]="null";
-    if(available)snprintf(token,sizeof(token),"\"%s\"",owner.binding->token);
+    if(available)snprintf(token,sizeof(token),"\"%s\"",challengeBinding.token);
     snprintf(text,256,"\"oneHealthAvailable\":%s,\"oneHealthEnabled\":%s,\"oneHealth\":%s,\"oneHealthOwner\":%s",
         available?"true":"false",enabled?"true":"false",active,token);
 }
