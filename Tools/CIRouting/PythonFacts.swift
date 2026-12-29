@@ -8,15 +8,19 @@ struct PythonFacts {
     let platform: String
 
     init(_ text: String) {
-        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").components(separatedBy: "\n")
-        let header = Self.platformHeader(lines)
-        var reader = PythonSourceReader(text)
+        // The token reader and the lines used for source positions must see
+        // identical Python newlines. Most tracked sources already use LF.
+        let source = text.utf8.contains(13)
+            ? text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") : text
+        let header = Self.platformHeader(source)
+        var reader = PythonSourceReader(source)
         let statements = reader.statements()
         platform = header ?? (reader.uncertain || statements.contains(where: Self.hasUnfinishedAssignment)
                               ? "both" : Self.legacyPlatform(statements))
         guard text.contains("tests") else { directories = []; return }
         if reader.uncertain { directories = ["tests"]; return }
 
+        let lines = source.components(separatedBy: "\n")
         var named = [String: Bool]()
         for statement in statements {
             let tokens = statement.tokens
@@ -29,12 +33,12 @@ struct PythonFacts {
             }
         }
 
+        let compounds: Set<String> = ["if", "elif", "else", "for", "while", "try", "except", "finally",
+                                       "with", "def", "class", "async", "match", "case"]
         var used = Set<String>()
         for statement in statements {
             let tokens = statement.tokens
             guard let first = tokens.first, let last = tokens.last else { continue }
-            let compounds: Set<String> = ["if", "elif", "else", "for", "while", "try", "except", "finally",
-                                           "with", "def", "class", "async", "match", "case"]
             if !compounds.contains(first.name ?? ""),
                lines.indices.contains(first.line), lines.indices.contains(last.endLine),
                lines[first.line...last.endLine].contains(where: { $0.contains("sys.path") }) {
@@ -73,11 +77,20 @@ struct PythonFacts {
     }
 
     static func sharedDirectory(_ literal: String) -> String? {
-        let start = literal.drop(while: { $0 == "." || $0 == "/" })
-        let path = String(start.reversed().drop(while: { $0 == "/" }).reversed())
-        guard path == "tests" || path.hasPrefix("tests/"), let name = path.split(separator: "/").last,
-              !name.contains(".") else { return nil }
-        return path
+        let path = literal.drop(while: { $0 == "." || $0 == "/" })
+        guard path == "tests" || path.hasPrefix("tests/") else { return nil }
+        var components: [Substring] = []
+        for part in path.split(separator: "/") where part != "." {
+            // A glob reads every matching file below its fixed directory,
+            // including additions and deletions that no source names.
+            if part.contains("*") || part.contains("?") || part.contains("[") {
+                return components.joined(separator: "/")
+            }
+            if part == ".." { return "tests" }
+            components.append(part)
+        }
+        guard let name = components.last, !name.contains(".") else { return nil }
+        return components.joined(separator: "/")
     }
 
     private static func interpolatedDirectories(_ raw: String) -> Set<String> {
@@ -112,7 +125,11 @@ struct PythonFacts {
         return result
     }
 
-    private static func platformHeader(_ lines: [String]) -> String? {
+    private static func platformHeader(_ source: String) -> String? {
+        // Match test_platform.swift's first two lines, including a shebang
+        // terminated by a separator that Python's lexer doesn't count as LF.
+        guard source.hasPrefix("#") else { return nil }
+        let lines = source.split(maxSplits: 2, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let i = lines.first?.hasPrefix("#!") == true ? 1 : 0
         let prefix = "# mgt-test:"
         guard lines.indices.contains(i), lines[i].hasPrefix(prefix) else { return nil }
@@ -235,9 +252,8 @@ private struct PythonSourceReader {
     var uncertain = false
     static let prefixes: Set<String> = ["r", "u", "f", "fr", "rf", "b", "br", "rb", "t", "tr", "rt"]
 
-    init(_ source: String) {
-        // Keep logical source positions aligned with ordinary Python newlines.
-        bytes = Array(source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").utf8)
+    init(_ normalizedSource: String) {
+        bytes = Array(normalizedSource.utf8)
     }
 
     func byte(_ delta: Int = 0) -> UInt8? {

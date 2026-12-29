@@ -148,7 +148,13 @@ final class SourceIndex {
     }
 
     private static func nonPythonDirectories(_ text: String) -> Set<String> {
-        guard text.contains("tests") else { return [] }
+        // Every match either descends through tests/ or quotes the directory
+        // directly or after ./ or ../. Skip catalog prose such as "contests".
+        // SourceIndex already rejected NUL-containing blobs.
+        guard text.withCString({ bytes in
+            strstr(bytes, "tests/") != nil || strstr(bytes, "\"tests") != nil ||
+            strstr(bytes, "'tests") != nil || strstr(bytes, "/tests") != nil
+        }) else { return [] }
         return Set(testsPath.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
             for i in 1...2 {
                 if let range = Range(match.range(at: i), in: text) { return PythonFacts.sharedDirectory(String(text[range])) }

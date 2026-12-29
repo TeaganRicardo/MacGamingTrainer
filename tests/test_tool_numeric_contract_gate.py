@@ -593,9 +593,9 @@ def check_native_execution(root):
     (tools / "validate_game_module.sh").write_text("exit 0")
     (tools / "generate_module_commands.sh").write_text("exit 0")
     module = root / "Modules/unbundled"
-    (module / "tests").mkdir(parents=True)
-    (module / "module.json").write_text('{"id":"unbundled"}')
     path = module / "tests/test_unbundled_model_flow.py"
+    path.parent.mkdir(parents=True)
+    (module / "module.json").write_text('{"id":"unbundled"}')
     subprocess.run(["git", "init", "-q", "--template=", root], check=True)
     source = r'''
 import os
@@ -644,7 +644,7 @@ elif MODE == "verified":
     subprocess.run(["git", "-C", root, "add", "Modules"], check=True)
     linux_only = coverage()
     assert linux_only.returncode == 2 and "unbundled: no tracked macOS test" in linux_only.stderr, linux_only
-    base_env = dict(os.environ, PYTHONPATH=str(ROOT / "tests"), NUMERIC_FIXTURE_MODE="empty")
+    base_env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent), NUMERIC_FIXTURE_MODE="empty")
 
     def runner(script, env=base_env):
         return subprocess.run(

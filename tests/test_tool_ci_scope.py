@@ -9,11 +9,13 @@ import plistlib
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import textwrap
 import traceback
 
 from ci_cache_fixture import check_test_cache
+from ci_checkout_inventory import check_repository
 from ci_product_inputs_fixture import check_product_inputs
 from ci_runner_fixture import check_required_gates, check_runners
 
@@ -238,8 +240,9 @@ def check_scenarios(root: Path) -> None:
 
     # Each kind of module-owned test resource stays isolated to that single module.
     for owner, lanes, reason in (("alpha", "", ALPHA_TESTS), ("beta", "beta", BETA_TESTS)):
-        for resource in ("fixtures/sample.json", "sample_helper.py", "sample_journey_budgets.py", "SwiftPM/Package.swift"):
-            write(f"Modules/{owner}/tests/{resource}", "{}\n")
+        for resource in ("tests/fixtures/sample.json", "tests/sample_helper.py",
+                         "tests/sample_journey_budgets.py", "tests/SwiftPM/Package.swift"):
+            write(f"Modules/{owner}/{resource}", "{}\n")
             current = commit()
             expect(previous, owner, lanes, "", reason)
             expect(previous, ALL, "beta", EVERY_APP, FULL_RUN, full=True)
@@ -646,6 +649,58 @@ def check_declared_module_scopes(root: Path) -> None:
         assert [scope for row in plan["macos_jobs"] for scope in row["scopes"]] == [owner], plan
         base = current
 
+    # Checkout inventory is checked during planning. Adding or removing
+    # a test or changing its numeric marker still runs its own suite.
+    native = "#!/usr/bin/env python3\n# mgt-test: macos model.layout layout_ok\n"
+    for path, content in (
+        ("tests/fixtures/Layout.swift", "enum Layout {}\n"),
+        ("tests/test_core_model.py", native),
+        ("tests/test_core_model.py", native + "print('layout_ok')\n"),
+        ("tests/test_core_model.py", native.replace("layout_ok", "grid_ok")),
+        ("tests/test_extra_model.py", MAC),
+        ("tests/test_extra_model.py", None),
+        # The planner must retain any Mac entry the compiled tool discovers,
+        # including declaration lines separated from a shebang by form feed.
+        ("tests/test_extra_model.py", "#!/usr/bin/env python3\f# mgt-test:both\npass\n"),
+        ("tests/test_extra_model.py", None),
+        ("tests/fixtures/model.pyi", "value: int\n"),
+        ("tests/fixtures/model.pyi", "value: float\n"),
+        ("tests/fixtures/model.pyi", None),
+        ("Modules/tool/tests/test_worker.py", "# mgt-test: both\n"),
+        ("Modules/tool/tests/test_worker.py", "# mgt-test: both\nprint('same owner')\n"),
+        ("Modules/tool/tests/fixture.py", "value = 1\n"),
+        ("Modules/tool/tools/fixture.pyi", "value: int\n"),
+    ):
+        if content is None:
+            (root / path).unlink()
+        else:
+            write(path, content)
+        current = commit()
+        plan = planned(root, base, "--verify-plan", discovery=discovery)
+        owner = "tool" if path.startswith("Modules/") else "core"
+        assert plan["portable"]["scopes"] == [owner], (path, plan)
+        assert plan["mac"]["scopes"] == [owner], (path, plan)
+        base = current
+
+    # A Linux entry can double as a fixture consumed by a Pack suite on
+    # both platforms, even when the consumer never names the file itself.
+    write("Modules/product/tests/test_product_model.py",
+          '# mgt-test: both\nfrom pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n'
+          'inputs = [p.read_text() for p in ROOT.glob("tests/test_*.py")]\n')
+    base = commit()
+    data = "tests/test_data.py"
+    for content in ("value = 1\n", "value = 2\n", None):
+        if content is None:
+            (root / data).unlink()
+        else:
+            write(data, content)
+        current = commit()
+        plan = planned(root, base, "--verify-plan", discovery=discovery)
+        assert plan["portable"]["scopes"] == ["core", "product"], plan
+        assert plan["mac"]["macos_scopes"] == ["core", "product"], plan
+        assert not plan["mac"]["packs"] and not plan["mac"]["app"], plan
+        base = current
+
     # A shared entrypoint can export helpers too. Follow both direct and
     # transitive imports, including cycles, without building a signed Pack.
     source = "tests/test_tool_contract.py"
@@ -729,6 +784,9 @@ def check_shared_inputs(root: Path) -> None:
         ('KIT = ROOT / "tests/fixtures/kit"\n', other),
         ('KIT = ROOT / "tests" / "fixtures" / "kit"\n', other),
         ('HELPERS = (ROOT / "tests").glob("*.py")\n', helper),
+        ('HELPERS = ROOT.glob("./tests/**/*.py")\n', helper),
+        ('HELPERS = ROOT.glob("tests/[a-z]*.py")\n', helper),
+        ('HELPERS = (ROOT / "tests/./").glob("*.py")\n', helper),
         ('HELPERS = sorted(Path(__file__).resolve().parents[3].joinpath("tests").iterdir())\n', helper),
         ('subprocess.run(["probe", str(ROOT / "tests")])\n', helper),
     ):
@@ -740,6 +798,7 @@ def check_shared_inputs(root: Path) -> None:
         ('label = f"{result.testsRun} tests"\n', "core"),
         ('path = f"{ROOT}/tests"\n', "core beta"),
         ('path = ROOT / "tests" / "kit"\n', "core"),
+        ('paths = ROOT.glob("tests/kit/*.py")\n', "core"),
         ('path = ROOT / "tests" / selected\n', "core beta"),
         ('path = (ROOT / "tests" / "kit").parent\n', "core beta"),
         ('folder = PREFIX + ROOT / "Modules"\npath = folder / "tests"\n', "core beta"),
@@ -833,9 +892,10 @@ with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as l
     elif name == "probe_foreground_last.py":
         wait_for("native-numeric-done")
 """
-    (root / "tests").mkdir()
     for test in plan:
-        (root / test).write_text(fixture)
+        script = root / test
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(fixture)
     index = root / "plan"
     for trial, overlap, failure, entries in (
         ("serial", False, "", plan),
@@ -1011,13 +1071,65 @@ def check_discovery(root: Path) -> None:
         assert discovered(root, platform, "--scope", "core") == [shared]
         assert discovered(root, platform, "--scope", "alpha") == alpha
     assert native_scopes(root, "core", "alpha") == ["core", "alpha"]
-    # Both routes must inspect the fixture's modified checkout, not the
-    # source directory from which the native tool was compiled.
-    interpreted = {key: value for key, value in DISCOVERY_ENV.items() if key != "MGT_TEST_PLATFORM_TOOL"}
-    args = ["bash", root / "Tools/test_platform.sh", "macos", "--scope", "all"]
-    assert subprocess.check_output(args, text=True, env=interpreted) == subprocess.check_output(
-        args, text=True, env=DISCOVERY_ENV,
-    )
+    # Swift's driver interprets @native as a response file if the caller
+    # has a file called native. Both local and hosted discovery need the
+    # literal scope and must inspect the requesting checkout.
+    native = "tests/test_native_probe.py"
+    write(native, MAC)
+    git("add", "--", native)
+    write("native", "core\n")
+    local_env = {key: value for key, value in DISCOVERY_ENV.items() if key != "MGT_TEST_PLATFORM_TOOL"}
+    for env in (local_env, DISCOVERY_ENV):
+        scopes = subprocess.check_output(
+            ["bash", root / "Tools/test_platform.sh", "--macos-scopes", "core", "@native", "alpha"],
+            text=True, cwd=root, env=env,
+        )
+        assert json.loads(scopes) == ["core", "@native", "alpha"], scopes
+        selected = subprocess.check_output(
+            ["bash", root / "Tools/test_platform.sh", "macos", "--scope", "all"],
+            text=True, cwd=root, env=env,
+        )
+        assert selected.splitlines() == [local, native, shared], selected
+
+
+def check_checkout_inventory(root: Path) -> None:
+    """Exercise the same independent index check as the Linux planner."""
+    git, write, commit = fixture_repository(root)
+    for name in ("test_platform.sh", "python_static_checks.py", "build_inputs.py", "module_inventory.py"):
+        write(f"Tools/{name}", (REPO / "Tools" / name).read_text())
+    gate = "tests/ci_checkout_inventory.py"
+    write(gate, (REPO / gate).read_text())
+    write("app.json", '{"modules":[]}')
+    write("Modules/alpha/module.json", json.dumps(pack_declaration("alpha")))
+    write("Modules/alpha/tests/pack_parity/AlphaPackParity.swift", "")
+    write("tests/stage5_pack_parity.py", "")
+    write("tests/fixtures/swift/pack_parity/MountedPackParity.swift", "")
+    write("tests/test_shared.py", "# mgt-test:\tboth core.fixture shared_ok\n")
+    write(ALPHA, "# mgt-test:macos\n")
+    for owner in ("native", "sdk", "tool"):
+        write(f"tests/test_{owner}_probe.py", "pass\n")
+    commit()
+
+    def inspect() -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-IB", root / gate, ROUTER], text=True, capture_output=True, timeout=20,
+            env={**DISCOVERY_ENV, "MGT_CI_CORE_RELEASE": "1", "MGT_CI_SCOPE": "core", "PYTHONOPTIMIZE": "1"},
+        )
+
+    valid = inspect()
+    assert valid.returncode == 0 and "ci_checkout_inventory_ok" in valid.stderr, valid
+    # Tracked but outside any declared Pack: the static inventory must flag it.
+    orphan = "Modules/absent/tests/helper.pyi"
+    write(orphan, "")
+    git("add", "--", orphan)
+    missing = inspect()
+    assert missing.returncode != 0 and orphan in missing.stderr, missing
+    git("rm", "-fq", "--", orphan)
+    # A discovery tool may agree on the full list and still skip a single owner.
+    script = "Tools/test_platform.sh"
+    write(script, 'if [[ "$1" == linux && "$3" == core ]]; then exit 0; fi\n' + (REPO / script).read_text())
+    skipped = inspect()
+    assert skipped.returncode != 0 and "AssertionError: core" in skipped.stderr, skipped
 
 
 def check_independent_pack_routes(root: Path) -> None:
@@ -1355,7 +1467,8 @@ def check_linux_event_policy(root: Path) -> None:
     write("Modules/beta/module.json", json.dumps(pack_declaration("beta")))
     write("Modules/beta/tests/test_beta.py", "pass\n")
     # Only bypass compilation; every policy decision still uses the actual native router.
-    wrapper = "exec " + shlex.quote(str(ROUTER)) + ' "$@" "$PWD" ' + shlex.quote(str(DISCOVERY)) + "\n"
+    wrapper = '[[ "$1" == --check-inventory ]] || exit 5\nshift\n'
+    wrapper += "exec " + shlex.quote(str(ROUTER)) + ' "$@" "$PWD" ' + shlex.quote(str(DISCOVERY)) + "\n"
     write("Tools/ci_scope.sh", wrapper)
     initial = commit()
 
@@ -1448,68 +1561,6 @@ def check_linux_event_policy(root: Path) -> None:
 
 
 
-def check_repository() -> None:
-    """A full run covers every scope once, and discovery lists every tracked test where it declares."""
-    modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
-    scopes = ["core", "@native", "@sdk", "@tool", *modules]
-    verification = json.loads(subprocess.check_output(
-        [ROUTER, "--base", "HEAD", "--verify-plan", REPO, REPO / "Tools/test_platform.sh"],
-        text=True, env={**DISCOVERY_ENV, "MGT_CI_FULL": "1"},
-    ))
-    plan, preview = verification["mac"], verification["preview"]
-    assert verification["portable"]["scopes"] == scopes
-    lanes = verification["macos_jobs"]
-    active = native_scopes(REPO, *scopes)
-    assert plan.pop("macos_scopes") == active
-    assert plan.pop("compatibility") == "all"
-    batches = plan.pop("pack_batches")
-    assert [item for row in batches for item in row["packs"]] == modules
-    assert all(0 < len(row["packs"]) <= 5 for row in batches)
-    assert not json.loads((REPO / "app.json").read_text())["modules"]
-    packs = modules
-    assert plan == {
-        "run": True, "scopes": scopes, "app": True, "reason": FULL_RUN,
-        "packs": packs,
-    }, plan
-    assert preview["run"] is (REPO / "tests/native_speed_preview/fixture_scenarios.json").exists()
-    assigned = [scope for lane in lanes for scope in lane["scopes"]]
-    assert len(assigned) == len(set(assigned)) and sorted(assigned) == sorted(active), lanes
-    assert [p for lane in lanes for p in lane["packs"]] == packs
-    assert all(len(lane["packs"]) <= 5 and len(lane["scopes"]) <= 5 for lane in lanes)
-    assert [lane["name"] for lane in lanes if lane["app"]] == ["compatibility (all)"]
-    assert sum(lane["preview"] for lane in lanes) == int(preview["run"])
-
-    paths = subprocess.check_output(
-        ["git", "-C", REPO, "ls-files", ":(glob)tests/test_*.py", ":(glob)Modules/*/tests/test_*.py"], text=True,
-    ).splitlines()
-    declared = {}
-    for path in paths:
-        lines = (REPO / path).read_text().splitlines()
-        header = lines[lines[0].startswith("#!")]
-        declared[path] = header.split()[2:] if header.startswith("# mgt-test: ") else ["linux"]
-    macos = [path for path in paths if declared[path][0] in ("macos", "both")]
-    assert discovered(REPO, "macos", "--scope", "all") == macos
-    assert discovered(REPO, "linux", "--scope", "all") == [path for path in paths if declared[path][0] in ("linux", "both")]
-
-    def owner(path):
-        if path.startswith("Modules/"):
-            return path.split("/")[1]
-        return next((scope for scope in scopes if scope.startswith("@") and path.startswith(f"tests/test_{scope[1:]}_")), "core")
-
-    owned = {scope: [path for path in macos if owner(path) == scope] for scope in scopes}
-    for platform in ("linux", "macos"):
-        for scope in scopes:
-            selected = discovered(REPO, platform, "--scope", scope)
-            assert selected == [p for p in paths if owner(p) == scope and declared[p][0] in (platform, "both")], scope
-    assert active == [owner for owner, tests in owned.items() if tests]
-    coverage = []
-    for scope, tests in owned.items():
-        coverage.extend("\t".join((path, *declared[path][1:])) for path in tests if declared[path][1:])
-        if scope in packs:
-            coverage.append(f"tests/stage5_pack_parity.py\tnative.stage5_pack_parity.{scope}\tstage5_pack_parity_scope_ok_{scope}")
-    assert discovered(REPO, "macos", "--scope", "all", "--native-numeric-coverage") == coverage
-
-
 def isolated(check: Callable[[Path], None]) -> None:
     with tempfile.TemporaryDirectory(prefix=f"mgt-ci-{check.__name__}-") as temporary:
         check(Path(temporary))
@@ -1523,7 +1574,7 @@ with ThreadPoolExecutor(max_workers=2) as pool:
         check_scenarios, check_independent_pack_routes, check_core_independence,
         check_test_cache, check_native_speed_preview_routing, check_linux_event_policy,
         check_linux_only_test_scoping, check_declared_module_scopes, check_runners,
-        check_macos_offline_slot, check_discovery,
+        check_macos_offline_slot, check_discovery, check_checkout_inventory,
     )]
     # Keep both failures visible if a shared input and another group fail.
     shared_inputs_failed = False
@@ -1540,7 +1591,7 @@ with ThreadPoolExecutor(max_workers=2) as pool:
 check_required_gates()
 with tempfile.TemporaryDirectory() as temporary:
     check_product_inputs(Path(temporary), planned, fixture_repository)
-check_repository()
+check_repository(REPO, ROUTER, DISCOVERY_ENV)
 if shared_inputs_failed:
     raise SystemExit("CI shared input scenarios failed")
 print("ci_scope_ok")

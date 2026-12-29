@@ -11,9 +11,15 @@ establish the eventual main revision or its release artifact.
 
 Run the planner from a committed checkout. It reads Git trees, so an edit
 that exists only in the working directory will be absent from the diff.
+The Linux planning step uses the runner's Python standard library and the
+compiled Swift discovery tool to check the full checkout before emitting a
+plan. It compares tracked Python sources, platform declarations, numeric
+completion markers and owner assignments against the index. Test additions
+and deletions therefore run their owning suites without also selecting the
+portable tooling suite for an inventory check.
 
 ```sh
-bash Tools/ci_scope.sh --base "$(git merge-base origin/main HEAD)" --verify-plan
+bash Tools/ci_scope.sh --check-inventory --base "$(git merge-base origin/main HEAD)" --verify-plan
 bash Tools/run_linux_checks.sh --scope @sdk
 bash Tools/run_macos_checks.sh --scope core --overlap-offline
 ```

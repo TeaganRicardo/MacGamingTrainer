@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def check_runners(work: Path) -> None:
     tools = work / "Tools"
     tools.mkdir(parents=True)
-    (work / "tests").mkdir()
+    probe = work / "tests/test_probe.py"
+    probe.parent.mkdir()
     for platform in ("linux", "macos"):
         shutil.copy2(ROOT / "Tools" / f"run_{platform}_checks.sh", tools)
     (tools / "test_platform.sh").write_text(
@@ -27,7 +28,7 @@ def check_runners(work: Path) -> None:
     )
     (tools / "python_static_checks.py").write_text('print(\'{"sources": []}\')\n')
     (tools / "generate_module_commands.sh").write_text("exit 0\n")
-    (work / "tests/test_probe.py").write_text(
+    probe.write_text(
         'import os\n'
         'from pathlib import Path\n'
         'assert Path(os.environ["HOME"]) == Path(os.environ["TMPDIR"]) / "home"\n'

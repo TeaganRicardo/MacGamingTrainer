@@ -85,7 +85,7 @@ jobs:
             fi
           fi
           echo "Verify source $(git rev-parse HEAD) tree $(git show -s --format=%T HEAD) base $base" | tee -a "$GITHUB_STEP_SUMMARY"
-          plans="$(bash Tools/ci_scope.sh --base "$base" --verify-plan)"
+          plans="$(bash Tools/ci_scope.sh --check-inventory --base "$base" --verify-plan)"
           jq -e '
             ([.portable.run, .mac.run, .preview.run] | all(type == "boolean")) and
             (.portable.scopes | type == "array" and length == (unique | length)) and
