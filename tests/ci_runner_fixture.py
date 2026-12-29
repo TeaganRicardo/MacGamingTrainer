@@ -72,8 +72,9 @@ def _check_native_driver(work: Path) -> None:
         'cp dist/product "$4"\n'
     )
     verifier.chmod(0o755)
-    (source / "tests").mkdir()
-    (source / "tests/test_delivered_archive_macos.py").write_text(
+    probe = source / "tests/test_delivered_archive_macos.py"
+    probe.parent.mkdir()
+    probe.write_text(
         'import sys\nfrom pathlib import Path\nassert Path(sys.argv[2]).read_text() == "candidate\\n"\n'
     )
     block = 'echo "$$" > "$RUNNER_TEMP/$role.pid"\nexec sleep 20\n'

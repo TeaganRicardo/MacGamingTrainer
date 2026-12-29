@@ -775,6 +775,17 @@ def check_declared_module_scopes(root: Path) -> None:
     assert plan["mac"]["scopes"] == ["@tool", "product"], plan
     assert not plan["mac"]["packs"] and not plan["mac"]["app"], plan
 
+    # Exercise the real driver fixture too. Creating its private archive
+    # probe must not turn every change under tests/ into a tooling request.
+    driver = "tests/ci_runner_fixture.py"
+    write(driver, (REPO / driver).read_text())
+    write("tests/test_tool_driver.py", "from ci_runner_fixture import check_runners\n")
+    base = commit()
+    write("tests/test_private_core.py", "pass\n")
+    commit()
+    plan = planned(root, base, "--verify-plan", discovery=discovery)
+    assert plan["portable"]["scopes"] == ["core"] and not plan["macos_jobs"], plan
+
 
 def check_shared_inputs(root: Path) -> None:
     HEADER = "from pathlib import Path\nimport sys\nROOT = Path(__file__).resolve().parents[3]\n"
