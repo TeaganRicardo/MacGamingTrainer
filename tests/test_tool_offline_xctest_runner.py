@@ -6,6 +6,8 @@ import io
 import os
 from pathlib import Path
 import re
+import select
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -29,17 +31,57 @@ def verify_compiler_process_group(folder: Path) -> None:
         group, directory, forwarded = output.read_text().splitlines()
         assert int(group) == process.pid and Path(directory).resolve() == cwd.resolve()
         assert forwarded == "spaces = 中文"
+    slow = ["sh", "-c", 'sleep 2; touch "$1"', "child", cwd / "leaked"]
     try:
-        compile_swift(["sh", "-c", 'sleep 2; touch "$1"', "child", cwd / "leaked"], timeout=0.2)
-    except subprocess.TimeoutExpired:
-        pass
+        compile_swift(slow, timeout=0.2)
+    except subprocess.TimeoutExpired as error:
+        assert error.cmd == slow and error.timeout == 0.2
     else:
         raise AssertionError("Unbounded compiler")
+    for script, code in (("exit 143", 143), ("kill -TERM $$", -signal.SIGTERM)):
+        command = ["sh", "-c", script]
+        try:
+            compile_swift(command, timeout=10)
+        except subprocess.CalledProcessError as error:
+            assert error.returncode == code and error.cmd == command
+        else:
+            raise AssertionError("A failed compiler was accepted")
+
+
+def verify_compiler_cancellation(folder: Path) -> None:
+    compiler_caller = """
+from concurrent.futures import ThreadPoolExecutor
+import sys
+from swift_build import compile_swift
+args = ["sh", "-c", '(while test -e "$1"; do sleep 0.05; done) & echo ready; wait', "compiler", sys.argv[1]]
+if sys.argv[2] == "main":
+    compile_swift(args, timeout=20)
+else:
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(compile_swift, args, timeout=20).result()
+"""
+    for mode, interrupt in (("main", signal.SIGTERM), ("thread", signal.SIGKILL)):
+        gate = folder / mode
+        gate.touch()
+        with subprocess.Popen([sys.executable, "-c", compiler_caller, gate, mode], stdout=subprocess.PIPE,
+                              start_new_session=True, cwd=Path(__file__).resolve().parent) as caller:
+            try:
+                assert select.select([caller.stdout], [], [], 10)[0]
+                assert caller.stdout.readline() == b"ready\n"
+                caller.send_signal(interrupt)
+                # The compiler and its descendant both hold the pipe until they exit.
+                caller.communicate(timeout=4)
+                assert caller.returncode == -interrupt
+            finally:
+                gate.unlink(missing_ok=True)
+                if caller.poll() is None:
+                    caller.kill()
 
 
 with TemporaryDirectory(prefix="mgt-native-xctest-") as temporary:
     folder = Path(temporary)
     verify_compiler_process_group(folder)
+    verify_compiler_cancellation(folder)
     probe = folder / "NativeRunnerProbe.swift"
     original = (ROOT / "tests/fixtures/swift" / probe.name).read_text()
     probe.write_text(original)

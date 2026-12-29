@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import platform
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -46,19 +47,35 @@ def compile_swift(args: Sequence[str | Path], *, cwd: Path = ROOT, timeout: floa
     if timeout is None:
         subprocess.run(args, cwd=cwd, check=True)
         return
-    # Only bounded builds own a separate group. The lane owns all other children.
-    with subprocess.Popen(args, cwd=cwd, start_new_session=True) as process:
+    # A deadline must retire just this compiler group. Closing the owner's
+    # endpoint also retires it if the test is cancelled from another thread.
+    guard = Path(__file__).with_name("swift_compile_guard.py")
+    owner, watcher = socket.socketpair()
+    command = [sys.executable, "-I", "-S", guard, str(watcher.fileno()), *args]
+    with owner, watcher, subprocess.Popen(
+        command, cwd=cwd, pass_fds=(watcher.fileno(),), start_new_session=True
+    ) as process:
+        watcher.close()
         try:
             process.wait(timeout=timeout)
-        except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+        except BaseException as error:
+            if process.returncode is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+            if isinstance(error, subprocess.TimeoutExpired):
+                raise subprocess.TimeoutExpired(args, timeout) from None
             raise
         if process.returncode:
             raise subprocess.CalledProcessError(process.returncode, args)
+        with owner.makefile("rb") as result:
+            code, failure = json.load(result)
+    if failure is not None:
+        raise OSError(failure, os.strerror(failure), args[0])
+    if code != 0:
+        raise subprocess.CalledProcessError(code, args)
 
 
 def _generation(command: list[str], plan: dict, *, started_ns: int | None = None) -> str | None:
