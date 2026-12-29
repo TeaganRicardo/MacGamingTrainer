@@ -237,44 +237,6 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws
     lines += ["}", ""]
     return (enumName, lines.joined(separator: "\n"), rows)
 }
-func workerSharedCoreSources(_ root: URL, layout: WorkerBindingLayout) -> [URL] {
-    let paths = MGTProductInputPaths.workerCoreSources
-    return (layout == .flattened ? paths : Array(paths.dropFirst())).map { root.appendingPathComponent($0) }
-}
-
-/// The generator also builds standalone without BuildIO. Subscribe before
-/// launch and drain stdout before waiting for the final exit status.
-func runBindingCommand(root: URL? = nil, args: [String]) throws -> (String, Int32) {
-    let process = Process(), pipe = Pipe(), exited = DispatchSemaphore(value: 0)
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = args
-    if let root { process.currentDirectoryURL = root }
-    process.standardOutput = pipe
-    process.terminationHandler = { _ in exited.signal() }
-    try process.run()
-    let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
-    exited.wait()
-    return (String(decoding: bytes, as: UTF8.self), process.terminationStatus)
-}
-
-func sharedSources(_ root: URL) throws -> [URL] {
-    let fm = FileManager.default, backend = root.appendingPathComponent(MGTProductInputPaths.backendSources)
-    let files: [URL]
-    if fm.fileExists(atPath: root.appendingPathComponent(".git").path) {
-        let (output, status) = try runBindingCommand(
-            args: ["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--", MGTProductInputPaths.backendSources]
-        )
-        guard status == 0 else { throw GenerationError("Cannot list indexed backend sources") }
-        files = output.split(separator: "\0").map { root.appendingPathComponent(String($0)) }
-    } else {
-        files = (fm.enumerator(at: backend, includingPropertiesForKeys: [.isDirectoryKey])?.allObjects as? [URL] ?? []).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
-    }
-    let initial = workerSharedCoreSources(root, layout: .swiftPM)
-    return try initial + files.filter { $0.pathExtension == "swift" && $0.lastPathComponent != "BackendFiles.swift" }.sorted { $0.path < $1.path }.map {
-        guard $0.resolvingSymlinksInPath().standardizedFileURL == $0.standardizedFileURL else { throw GenerationError("Symlink runtime input: \($0.path)") }
-        return $0
-    }
-}
 enum WorkerBindingLayout {
     case flattened, swiftPM
 }
@@ -331,8 +293,7 @@ func generate(root: URL, name: String, target: URL, games: [String], scriptedFix
     }
     let worker = try workerBinding(manifest: manifest, module: module, layout: .swiftPM)
     var result = ["WorkerBinding.swift": Data(worker.utf8)]
-    for source in try sharedSources(root) {
-        guard result[source.lastPathComponent] == nil else { throw GenerationError("Duplicate Swift worker filename: \(source.lastPathComponent)") }
+    for source in try MGTProductInputPaths.swiftPMWorkerSources(root) {
         result[source.lastPathComponent] = try Data(contentsOf: source)
     }
     return result

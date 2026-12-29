@@ -71,8 +71,7 @@ def main():
         for relative in ["Sources/Core", "Sources/Backend", "ContractFixtures/reference_module"]:
             src, dst = ROOT / relative, exported / relative
             dst.parent.mkdir(parents=True, exist_ok=True)
-            if src.is_dir(): shutil.copytree(src, dst)
-            else: shutil.copy2(src, dst)
+            shutil.copytree(src, dst)
         module = exported / "ContractFixtures/reference_module"
         output = scratch / "mutated"
         metadata = module / "commands.json"
@@ -81,22 +80,47 @@ def main():
         def run(expect_success=True):
             result = subprocess.run([binary, exported, output, "ReferenceFixtureWorker", module / "worker"], capture_output=True, text=True)
             assert (result.returncode == 0) == expect_success, result.stderr
+            return result.stderr
         run()
         expected = generated("ReferenceFixtureWorker", module / "worker", [])
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
+        # A source export can contain directories whose names end in .swift
+        # and generated scratch files. Only production source files belong in
+        # the plugin's output list, including real sources inside the former.
+        backend = exported / "Sources/Backend"
+        nested = backend / "Fixture.swift" / "NestedFixture.swift"
+        cached = backend / "__pycache__" / "Transient.swift"
+        for source in (nested, cached):
+            source.parent.mkdir()
+            source.write_text(f"enum {source.stem} {{}}\n")
+        run()
+        assert {p.name for p in output.glob("*.swift")} == set(expected) | {nested.name}
+        assert (output / nested.name).read_bytes() == nested.read_bytes()
+        # A second file with a storage basename is a collision, even though
+        # the canonical copy belongs to the separate storage module.
+        collision = nested.with_name("BackendFiles.swift")
+        collision.write_text("enum OtherStorage {}\n")
+        assert "Duplicate Swift worker filename: BackendFiles.swift" in run(False)
+        collision.unlink()
         for mutation in ["timeout", "step", "missing_label", "pair"]:
             rows = json.loads(json.dumps(original))
-            if mutation == "timeout": rows[0]["timeoutSeconds"] = 0
+            if mutation == "timeout":
+                rows[0]["timeoutSeconds"] = 0
             else:
                 value = next(c for r in rows for c in r.get("controls", []) if c["kind"] == "value")
-                if mutation == "step": value["numeric"]["step"] = -1
-                elif mutation == "missing_label": value["labelKey"] = "does.not.exist"
-                else: value["numeric"]["toggleId"] = "doesNotExist"
+                if mutation == "step":
+                    value["numeric"]["step"] = -1
+                elif mutation == "missing_label":
+                    value["labelKey"] = "does.not.exist"
+                else:
+                    value["numeric"]["toggleId"] = "doesNotExist"
             metadata.write_text(json.dumps(rows))
             try:
                 generated("ReferenceFixtureWorker", module / "worker", [])
-            except ValueError: pass
-            else: raise AssertionError(f"Oracle accepted invalid {mutation}")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"Oracle accepted invalid {mutation}")
             run(False)
         metadata.write_text(json.dumps(original))
         rows = json.loads(json.dumps(original))
@@ -120,7 +144,20 @@ def main():
         run()
         expected = generated("ReferenceFixtureWorker", module / "worker", [])
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
-        print(f"PASS: {len(cases)} generation cases, {total} byte-identical files; export/mutation/stale/unchanged-output checks")
+
+        # In a checkout the index selects names, but the working tree owns the bytes.
+        subprocess.run(["git", "init", "-q", exported], check=True)
+        subprocess.run(["git", "-C", exported, "add", "-f", "Sources/Backend"], check=True)
+        extra = backend / "NewInput.swift"
+        extra.write_text("enum Before {}\n")
+        run()
+        assert not (output / extra.name).exists()
+        subprocess.run(["git", "-C", exported, "add", "-f", extra], check=True)
+        extra.write_text("enum After {}\n")
+        run()
+        assert (output / extra.name).read_bytes() == extra.read_bytes()
+        assert not (output / cached.name).exists()
+        print(f"PASS: {len(cases)} generation cases, {total} byte-identical files; checkout/export/mutation/stale/unchanged-output checks")
 
 
 if __name__ == "__main__":
