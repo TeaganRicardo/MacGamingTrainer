@@ -202,6 +202,16 @@ private func checkSceneOwnerTransport(luaBinary: String, fixtureScript: String, 
     let baseline = try lua.observe()
     check(baseline["scene"] as? String == "crossroads", "expected crossroads baseline")
 
+    // Exercise the generated batch source at a small transport limit. A page
+    // must contain only bytes of the original observation.
+    let smallBatch = try Hades2LuaCodec.batchSource(calls: [], generation: generation,
+                                                    acknowledgedRevision: nil, resultLimit: 1_024)
+    let firstPage = try lua.eval("small-batch", smallBatch)
+    let page = try JSONSerialization.jsonObject(with: Data(firstPage.utf8)) as! [String: Any]
+    check(firstPage.utf8.count <= 1_024 && page["__trainerStatusPage"] is String,
+          "oversized preference replay was not paged")
+
+
     let desired: [String: Any] = [
         "damageMultiplier": 2.0,
         "moneyMultiplier": 2.0,
@@ -212,7 +222,7 @@ private func checkSceneOwnerTransport(luaBinary: String, fixtureScript: String, 
     ]
     let calls = Hades2DesiredReconciler.executableCalls(desired: desired, observed: baseline, forceFull: true)
     check(!calls.isEmpty, "expected executable replay calls in crossroads")
-    let batch = try Hades2LuaCodec.batchSource(calls: calls, generation: generation, acknowledgedRevision: nil)
+    let batch = try Hades2LuaCodec.batchSource(calls: calls, generation: generation, acknowledgedRevision: nil, resultLimit: 262_144)
     let hubText = try lua.eval("replay", batch)
     let hub = try JSONSerialization.jsonObject(with: Data(hubText.utf8)) as! [String: Any]
     let activeFeatures = hub["activeFeatures"] as? [String: Any] ?? [:]
@@ -254,7 +264,7 @@ private func checkSceneOwnerTransport(luaBinary: String, fixtureScript: String, 
         "vitalLocks": [String: Any](),
     ]
     let unlockCalls = Hades2DesiredReconciler.executableCalls(desired: clearedDesired, observed: hubBeforeUnlock, forceFull: true)
-    let unlockBatch = try Hades2LuaCodec.batchSource(calls: unlockCalls, generation: generation, acknowledgedRevision: nil)
+    let unlockBatch = try Hades2LuaCodec.batchSource(calls: unlockCalls, generation: generation, acknowledgedRevision: nil, resultLimit: 262_144)
     let releasedText = try lua.eval("unlock-replay", unlockBatch)
     let released = try JSONSerialization.jsonObject(with: Data(releasedText.utf8)) as! [String: Any]
     let releasedLocks = released["residentDesiredLocks"] as? [String: Any] ?? [:]
@@ -287,7 +297,7 @@ private func checkHistoricalDurableReplay(luaBinary: String, fixtureScript: Stri
         let generation = try lua.eval("gen", "return __MacGamingTrainerV1.traitInventoryGeneration")
         let observed = try lua.observe()
         let calls = Hades2DesiredReconciler.executableCalls(desired: desired, observed: observed, forceFull: true)
-        let batch = try Hades2LuaCodec.batchSource(calls: calls, generation: generation, acknowledgedRevision: nil)
+        let batch = try Hades2LuaCodec.batchSource(calls: calls, generation: generation, acknowledgedRevision: nil, resultLimit: 262_144)
         let result = try lua.eval("historical-replay", batch)
         return try JSONSerialization.jsonObject(with: Data(result.utf8)) as! [String: Any]
     }
@@ -350,7 +360,7 @@ private func checkHistoricalTrayHandoff(luaBinary: String, fixtureScript: String
     let generation = try lua.eval("generation", "return __MacGamingTrainerV1.traitInventoryGeneration")
     let mutation = try Hades2LuaCodec.mutationSource(command: "set_resource",
         params: ["resource": "MetaCurrency", "amount": 123, "requestId": "historical-tray"],
-        generation: generation, acknowledgedRevision: nil)
+        generation: generation, acknowledgedRevision: nil, resultLimit: 262_144)
     _ = try lua.eval("open-tray", """
         ActiveScreens = { TraitTrayScreen = {} }
         trayCloses = 0
@@ -369,9 +379,15 @@ private func checkHistoricalTrayHandoff(luaBinary: String, fixtureScript: String
           "handoff modified resource before a fresh admitted request")
     check(try lua.eval("close-count", "return tostring(trayCloses)") == "1", "tray was not closed once")
 
-    let installed = try lua.eval("after-handoff", mutation)
+    let bounded = try Hades2LuaCodec.mutationSource(command: "set_resource",
+        params: ["resource": "MetaCurrency", "amount": 123, "requestId": "historical-tray"],
+        generation: generation, acknowledgedRevision: nil, resultLimit: 1_024)
+    let installed = try lua.eval("after-handoff", bounded)
+    check(installed.utf8.count <= 1_024, "oversized action receipt")
     let receipt = try JSONSerialization.jsonObject(with: Data(installed.utf8)) as! [String: Any]
     let lastAction = receipt["lastAction"] as? [String: Any]
+    check(receipt["__trainerActionObservationError"] is String && receipt["__trainerStatusPage"] == nil,
+          "oversized action lost its single-frame witness")
     check(receipt["requestId"] as? String == "historical-tray" &&
           receipt["applied"] as? Bool == true && lastAction?["requestId"] as? String == "historical-tray",
           "fresh action lost its exact receipt")
@@ -389,7 +405,7 @@ private func checkHistoricalTrayHandoff(luaBinary: String, fixtureScript: String
     // can see a completed action without a usable resource observation.
     let lostMutation = try Hades2LuaCodec.mutationSource(command: "set_resource",
         params: ["resource": "MetaCurrency", "amount": 245, "requestId": "historical-lost-view"],
-        generation: generation, acknowledgedRevision: nil)
+        generation: generation, acknowledgedRevision: nil, resultLimit: 262_144)
     _ = try lua.eval("reopen-tray", "ActiveScreens.TraitTrayScreen = {}; return 'ok'")
     let nextClosing = try lua.eval("next-handoff", lostMutation)
     let nextMarker = try JSONSerialization.jsonObject(with: Data(nextClosing.utf8)) as! [String: Any]

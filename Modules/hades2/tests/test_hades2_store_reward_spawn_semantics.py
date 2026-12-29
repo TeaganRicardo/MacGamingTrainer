@@ -106,6 +106,7 @@ LootData = {
   },
   UnsafeLoot = {
     Name = "UnsafeLoot",
+    RequiredPackage = "MustNotLoad",
     SetupEvents = {
       { FunctionName = "DangerousSetup", Args = {} },
     },
@@ -282,6 +283,53 @@ local function packagePresent(name)
   return false
 end
 
+local function expectCleanRefusal(reward, needle)
+  local requestId = "preflight-" .. reward
+  local previous = M.lastActionReceipt
+  local ok, message = pcall(M.dispatch, "spawn_reward", {
+    reward = reward, requestId = requestId, includeCatalogs = false,
+  })
+  check(not ok and contains(message, needle), "unexpected refusal for " .. reward .. ": " .. tostring(message))
+  check(not M.terminalActionUnknown and not contains(message, "MGT_OUTCOME_UNKNOWN"),
+    "clean refusal tainted " .. reward .. ": " .. tostring(message))
+  eq(M.requests[requestId], nil, "clean refusal consumed request ID")
+  eq(M.lastActionReceipt, previous, "clean refusal replaced prior receipt")
+end
+
+-- An unavailable shop reward must refuse before any draw or game mutation.
+do
+  local resolve = GetEligibleInteractedGod
+  GetEligibleInteractedGod = function() return nil end
+  for _, reward in ipairs({ "RandomLoot", "BoostedRandomLoot" }) do
+    expectCleanRefusal(reward, "No eligible Olympian boon")
+  end
+  GetEligibleInteractedGod = resolve
+  local before = copy(calls)
+  for _, case in ipairs({
+    { "WeaponUpgradeDrop", "CreateWeaponLoot" }, { "ShopHermesUpgrade", "CreateHermesLoot" },
+    { "RandomLoot", "GiveLoot" }, { "SpellDrop", "SpawnRoomReward" },
+    { "TalentDrop", "CreateConsumableItem" }, { "TalentDrop", "SpawnObstacle" },
+    { "SpecialLoot", "CreateLoot" }, { "SpecialLoot", "PregenerateSpells" },
+    { "SpecialLoot", "LoadPackages" }, { "trait:TemporaryDiscountTrait", "GetProcessedTraitData" },
+    { "trait:TemporaryDiscountTrait", "AddTraitToHero" }, { "trait:TemporaryDiscountTrait", "ShallowCopyTable" },
+  }) do
+    local name = case[2]
+    local original = _G[name]
+    _G[name] = nil
+    expectCleanRefusal(case[1], "missing " .. name)
+    _G[name] = original
+  end
+  for name, count in pairs(before) do eq(calls[name], count, "preflight reached " .. name) end
+
+  -- A cached catalog may outlive the concrete definition.
+  local loot, trait, consumable = LootData.SpecialLoot, TraitData.TemporaryDiscountTrait, ConsumableData.TalentDrop
+  LootData.SpecialLoot, TraitData.TemporaryDiscountTrait, ConsumableData.TalentDrop = nil, nil, nil
+  expectCleanRefusal("SpecialLoot", "Loot reward is unavailable")
+  expectCleanRefusal("trait:TemporaryDiscountTrait", "Trait reward is unavailable")
+  expectCleanRefusal("TalentDrop", "Consumable reward is unavailable")
+  LootData.SpecialLoot, TraitData.TemporaryDiscountTrait, ConsumableData.TalentDrop = loot, trait, consumable
+end
+
 -- Store traits use processed native data, recalculate durations, and invalidate
 -- already-instantiated shop options when price semantics change.
 do
@@ -311,6 +359,11 @@ do
   local existing = { Name = "TemporaryDiscountTrait", Id = 700, RemainingUses = 4 }
   resetTraits(existing)
   TraitData.TemporaryDiscountTrait.IncreaseUsesOnStack = true
+  local update, beforeProcessing = UpdateTraitNumber, calls.processed
+  UpdateTraitNumber = nil
+  expectCleanRefusal("trait:TemporaryDiscountTrait", "missing UpdateTraitNumber")
+  eq(calls.processed, beforeProcessing, "missing stack callback still processed store trait")
+  UpdateTraitNumber = update
   local beforeAdd, beforeUpdate = calls.add, calls.updateTrait
   M.dispatch("spawn_reward", {
     reward = "trait:TemporaryDiscountTrait",
@@ -333,6 +386,11 @@ do
     Activated = true,
   }
   resetTraits(extension)
+  local use, beforeProcessing = UseHeroTraitsWithValue, calls.processed
+  UseHeroTraitsWithValue = nil
+  expectCleanRefusal("trait:TemporaryDiscountTrait", "missing UseHeroTraitsWithValue")
+  eq(calls.processed, beforeProcessing, "unavailable extension still processed store trait")
+  UseHeroTraitsWithValue = use
   local beforeBoss = calls.useBossExtension
   M.dispatch("spawn_reward", {
     reward = "trait:TemporaryDiscountTrait",
@@ -378,12 +436,26 @@ do
   check(lastGiveArgs.BoughtFromShop == true, "random boon wrapper lost shop semantics")
   check(lastGiveLoot.CanReceiveGift == false, "random boon wrapper kept gift interaction")
 
+  local draws, pools = 0, 0
+  GetEligibleInteractedGods = function() pools = pools + 1; return {} end
+  GetRandomValue = function(pool) draws = draws + 1; return pool[1] end
+  expectCleanRefusal("BoostedRandomLoot", "No eligible Olympian boon")
+  eq(draws, 0, "empty pool spent an RNG draw")
+  GetEligibleInteractedGods = function() pools = pools + 1; return { "PoseidonUpgrade" } end
   local boosted = M.dispatch("spawn_reward", {
     reward = "BoostedRandomLoot",
     requestId = "shop-boosted-random",
     includeCatalogs = false,
   })
   eq(boosted.lootObjectId, 604, "boosted random boon object id")
+  eq(lastGiveArgs.ForceLootName, "PoseidonUpgrade", "boosted boon ignored prepared pool")
+  local duplicate = M.dispatch("spawn_reward", {
+    reward = "BoostedRandomLoot", requestId = "shop-boosted-random", includeCatalogs = false,
+  })
+  check(duplicate.duplicate and duplicate.lootObjectId == 604, "duplicate lost its receipt")
+  eq(pools, 2, "eligibility repeated on success or duplicate")
+  eq(draws, 1, "duplicate drew a second boon")
+  eq(calls.giveLoot, 2, "refusal or duplicate spawned a boon")
   check(type(lastGiveArgs.BoonRaritiesOverride) == "table", "boosted random boon lost rarity override")
   eq(lastGiveArgs.BoonRaritiesOverride.Legendary, 0.1, "boosted Legendary weight")
   eq(lastGiveArgs.BoonRaritiesOverride.Epic, 0.25, "boosted Epic weight")
@@ -429,15 +501,27 @@ do
   eq(lastCreateLootArgs.Name, "SpecialLoot", "generic loot created wrong reward")
   check(lastCreateLootArgs.AutoLoadPackages == true, "generic loot lost package autoload")
 
-  local beforeCreate = calls.createLoot
-  expectError("Unsupported loot setup event: DangerousSetup", function()
-    M.dispatch("spawn_reward", {
-      reward = "UnsafeLoot",
-      requestId = "generic-loot-unsafe",
-      includeCatalogs = false,
-    })
-  end)
+  local beforeCreate, beforeLoad = calls.createLoot, calls.loadPackages
+  expectCleanRefusal("UnsafeLoot", "Unsupported loot setup event: DangerousSetup")
+  LootData.UnsafeLoot.SetupEvents = { { FunctionName = "PregenerateSpells", Args = { BlockInteract = true } } }
+  expectCleanRefusal("UnsafeLoot", "Unsupported loot setup arguments")
+  LootData.UnsafeLoot.SetupEvents = { [2] = { FunctionName = "DangerousSetup" } }
+  expectCleanRefusal("UnsafeLoot", "Unsupported loot setup event")
   eq(calls.createLoot, beforeCreate, "unsafe setup event reached CreateLoot")
+  eq(calls.loadPackages, beforeLoad, "unsafe setup event reached LoadPackages")
+
+  -- A failure after package loading starts is still uncertain and never retried.
+  LoadPackages = function() calls.loadPackages = calls.loadPackages + 1; error("partial load") end
+  for _ = 1, 2 do
+    expectError("MGT_OUTCOME_UNKNOWN", function()
+      M.dispatch("spawn_reward", {
+        reward = "SpecialLoot", requestId = "partial-loot-load", includeCatalogs = false,
+      })
+    end)
+  end
+  check(M.terminalActionUnknown, "post-effect failure lost terminal unknown")
+  eq(calls.loadPackages, beforeLoad + 1, "repeated package load after failure")
+  eq(calls.createLoot, beforeCreate, "failed package load reached CreateLoot")
 end
 
 print("hades2_store_reward_spawn_runtime_ok")

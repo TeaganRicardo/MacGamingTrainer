@@ -22,6 +22,7 @@ protocol Hades2ResidentSource: AnyObject {
                    acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data
     func currentSpeed() throws -> Double
     func setSpeed(_ speed: Double, requestID: String?) throws -> Double
+    func acknowledgePage() throws
     func acknowledge(_ receipt: [String: Any]?) throws
     var hasPendingReceipt: Bool { get }
     func recordUnknown(_ receipt: [String: Any]?) throws
@@ -462,7 +463,8 @@ final class Hades2Mailbox: Hades2ConnectingSource {
             command: command,
             params: params,
             generation: generation,
-            acknowledgedRevision: acknowledgedRevision
+            acknowledgedRevision: acknowledgedRevision,
+            resultLimit: resultLimit
         )
         // Journal the key of the receipt this exact lease will write, before submitting.
         let activeMailbox = try ensureMailbox()
@@ -480,7 +482,8 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         let source = try Hades2LuaCodec.batchSource(
             calls: calls,
             generation: generation,
-            acknowledgedRevision: acknowledgedRevision
+            acknowledgedRevision: acknowledgedRevision,
+            resultLimit: resultLimit
         )
         return try resourceRecovery.send(method: "replay_preferences", requestID: nil, tainted: { self.tainted }) {
             try self.execute(source, timeout: overrideTimeout ?? 5.0)
@@ -497,11 +500,22 @@ final class Hades2Mailbox: Hades2ConnectingSource {
         try resourceRecovery.acknowledge(nil, release: release)
     }
 
-    func acknowledge(_ receipt: [String: Any]?) throws {
+    private func takeRelease() throws -> () throws -> Void {
         guard let ticket, let activeMailbox = mailbox else { throw MailboxFailure.unacknowledged }
         self.ticket = nil
         guard endpoint.isCurrent() else { throw RecoveryFailure.lifetime }
-        try resourceRecovery.acknowledge(receipt) { try activeMailbox.acknowledge(ticket) }
+        return { try activeMailbox.acknowledge(ticket) }
+    }
+
+    // A continuation page releases its transport slot only. The mutation
+    // reservation stays open until the entire snapshot has been validated.
+    func acknowledgePage() throws {
+        let release = try takeRelease()
+        try release()
+    }
+
+    func acknowledge(_ receipt: [String: Any]?) throws {
+        try resourceRecovery.acknowledge(receipt, release: takeRelease())
     }
 
     var recoveryLease: (any RetainedReceiptLease)? { mailbox }

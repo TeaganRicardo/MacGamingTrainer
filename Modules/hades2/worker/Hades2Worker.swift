@@ -46,7 +46,7 @@ final class Hades2Worker: WorkerAdapter {
     private let declaredWorkbench: Bool
     private var workbenchMaterials = Hades2PackMaterials()
     private var workbenchLastNotice: BackendValue?
-    private var workbenchCatalog: (owner: ObjectIdentifier, generation: String, fields: Object)?
+    private var workbenchCatalog: (owner: ObjectIdentifier, generation: String, revision: Int?, fields: Object)?
     private var workbenchBrowsableCatalog: (version: String, rows: [Object])?
     private var metricOwners = Hades2MetricOwners()
 
@@ -319,14 +319,16 @@ final class Hades2Worker: WorkerAdapter {
             defer { saves.codec.finishRequest() }
             return try saves.worker.service.managementReply(request.command, fields: request.params)
         }
+        let priorCatalogRevision = reader?.catalogRevision
         let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)
         if declaredWorkbench, reply.payload["connected"] != nil {
-            if ["status", "connect", "resource_status"].contains(request.command) {
-                // One resident catalog per verified generation; never poll in
-                // an idle Worker or consume an action's mutation deadline.
+            // Mutations refresh the directory only when their accepted observation
+            // changed its revision. Passive reads never issue a resident request.
+            let changed = reader?.catalogRevision != nil && reader?.catalogRevision != priorCatalogRevision
+            if changed || ["status", "connect", "resource_status"].contains(request.command) {
                 do { try observeWorkbenchCatalogIfNeeded(reply) }
                 catch let failure as WorkerFailure {
-                    // Catalog read is not a failed successful attach or status.
+                    // A failed catalog read preserves the preceding result.
                     // It has no current directory authority; expose its actual
                     // reason and retry only on a later explicit observation.
                     var unavailable = reply.payload
@@ -379,9 +381,10 @@ final class Hades2Worker: WorkerAdapter {
 
     private func observeWorkbenchCatalogIfNeeded(_ reply: WorkerReply) throws {
         guard let reader, reader.allowsTimeWarp, let generation = reply.payload["catalogGeneration"] as? String,
-              reply.payload["status"] as? String == "ready",
+              reply.payload["status"] as? String == "ready", !reader.residentMutationUnavailable,
+              BackendFiles.integer(reply.payload["catalogRevision"]) == reader.catalogRevision,
               (reply.payload["hasCurrentRuntimeObservations"] as? NSNumber) !== kCFBooleanFalse else { return }
-        if let cached = workbenchCatalog, cached.owner == ObjectIdentifier(reader),
+        if let cached = workbenchCatalog, cached.owner == ObjectIdentifier(reader), cached.revision == reader.catalogRevision,
            Hades2PackWorkbench.matchesGeneration(cached.generation, generation) { return }
         // A missing or superseded catalog does not authorize any action.
         guard let catalog = try reader.catalog(generation) else { return }
@@ -390,7 +393,7 @@ final class Hades2Worker: WorkerAdapter {
 
     private func installWorkbenchCatalog(_ catalog: WorkerReply, generation: String, reader: Hades2SnapshotReader) {
         let fields = catalog.payload.filter { ["boons", "rewards", "nativeRarityOrder", "occurrenceTargets"].contains($0.key) }
-        workbenchCatalog = (ObjectIdentifier(reader), generation, fields)
+        workbenchCatalog = (ObjectIdentifier(reader), generation, reader.catalogRevision, fields)
         if let version = reader.lastRawState?["version"] as? String, !version.isEmpty,
            let rows = (fields["rewards"] ?? fields["boons"]) as? [Object] {
             workbenchBrowsableCatalog = (version, Hades2PackScenes.browsableCatalog(rows))
@@ -400,6 +403,7 @@ final class Hades2Worker: WorkerAdapter {
     private func workbenchCatalogOverlay(_ state: Object) -> Object {
         if let catalog = workbenchCatalog, let reader, reader.allowsTimeWarp, catalog.owner == ObjectIdentifier(reader),
            Hades2PackWorkbench.matchesGeneration(catalog.generation, state["catalogGeneration"] as? String),
+           catalog.revision == reader.catalogRevision, catalog.revision == BackendFiles.integer(state["catalogRevision"]),
            (state["connected"] as? NSNumber) === kCFBooleanTrue,
            (state["hasCurrentRuntimeObservations"] as? NSNumber) !== kCFBooleanFalse {
             return state.merging(catalog.fields) { observed, _ in observed }
@@ -551,6 +555,7 @@ final class Hades2Worker: WorkerAdapter {
         case .disconnect where session != nil:
             guard let last = latest else { throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
             profiles?.runtimeDirty = true
+            let disconnectingReader = reader
             func detached(restart: Bool) -> WorkerReply {
                 var state = last.projected(disconnected: true) ?? [:]
                 state["pid"] = last.owner.pid
@@ -558,6 +563,11 @@ final class Hades2Worker: WorkerAdapter {
                 state["hasCurrentRuntimeObservations"] = false
                 state["status"] = restart ? "restart_required" : "disconnected"
                 state["recovery"] = presence.recovery(observing: last.owner) ?? NSNull()
+                // The cleanup observation itself may first report an earlier
+                // asynchronous failure. Lua hooks are gone, native effects may remain.
+                if disconnectingReader?.residentMutationUnavailable == true {
+                    state["localCleanup"] = "host.backend.error.effectsUnconfirmed"
+                }
                 let reply = WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid])
                 return projectConnected(reply, owner: last.owner, includeApplyError: false)
             }
@@ -1166,6 +1176,11 @@ final class Hades2Worker: WorkerAdapter {
             }
             profiles?.runtimeDirty = false
             preferenceApplyError = nil
+            if activeReader.residentMutationUnavailable {
+                var state = projected.payload
+                state["localCleanup"] = "host.backend.error.intentClearedEffectsUnconfirmed"
+                return publish(WorkerReply(state, target: projected.target), full: true)
+            }
             return publish(projected, full: true)
         } catch let failure as WorkerFailure {
             if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }

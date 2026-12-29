@@ -185,8 +185,13 @@ end
 
 -- The native offer roll. Exact acquisition must never reach it: this is where
 -- the Boon Rarity panel acts on naturally offered boons.
+local nativeOptions
 SetTraitsOnLoot = function(loot)
   calls.setTraits = calls.setTraits + 1
+  if nativeOptions then
+    loot.UpgradeOptions = DeepCopyTable(nativeOptions)
+    return loot.UpgradeOptions
+  end
   loot.UpgradeOptions = {}
   local wanted = loot.Traits and loot.Traits[1] or nil
   if wanted == eligibleTarget then
@@ -546,6 +551,12 @@ if scenario == "forced-equipment" then
   check(GameState.TraitsTaken == priorTraits and priorTraits.Original, "forced effects replaced durable trait progression")
   for key, value in pairs(priorTraits) do eq(value, nativeTraitsTaken[key], "forced effects entered durable trait progression") end
   eq(GameState.LastPickedTraitName, lastPickedAfterNativeSwap, "forced equipment changed last-picked progression")
+  local close = M.hooks.KeepsakeScreenClose.original
+  M.dispatch("disable_all", {})
+  check(KeepsakeScreenClose == close and not M.hooks.KeepsakeScreenClose,
+    "forced keepsake callback survived Disable All")
+  check(not M.forcedKeepsake and not M.forcedArcana, "forced equipment owner survived Disable All")
+  eq(GameState.Resources.Money, 125, "retiring forced equipment replayed a one-time action")
   print("hades2_exact_boon_acquisition_runtime_ok")
   return
 end
@@ -953,6 +964,54 @@ do
   eq(added.StackNum, 3, "ordinary requested level")
   eq(result.actionOutcome, "completed", "ordinary action outcome")
   managedCatalogState()
+
+  -- Only natural boon choices can be raised, and only to levels offered by
+  -- that trait. Exercise the shipped hook after a native roll.
+  nativeOptions = { { ItemName = "ZeusCastBoon", Type = "Trait", Rarity = "Common" } }
+  for _, source in ipairs({
+    { Name = "WeaponUpgrade", ForceCommon = true },
+    { Name = "StackUpgrade", StackOnly = true },
+    { Name = "NPCReward" },
+    { GodLoot = true, StackOnly = true },
+    { GodLoot = true, TransformingTraits = true },
+    { GodLoot = true, ForceCommon = true },
+  }) do
+    eq(SetTraitsOnLoot(source)[1].Rarity, "Common", "non-boon or native common-only offer changed")
+  end
+  eq(SetTraitsOnLoot({ GodLoot = true }, { ForceCommon = true })[1].Rarity,
+    "Common", "forced common argument lost")
+  eq(SetTraitsOnLoot({ TreatAsGodLootByShops = true }, { BlockRarities = { Heroic = true } })[1].Rarity,
+    "Epic", "blocked Heroic did not fall back to the best available rarity")
+  local savedLevels = TraitData.ZeusCastBoon.RarityLevels
+  TraitData.ZeusCastBoon.RarityLevels = { Common = {}, Epic = {} }
+  eq(SetTraitsOnLoot({ GodLoot = true })[1].Rarity, "Epic", "fabricated an unsupported Heroic")
+  eq(SetTraitsOnLoot({ GodLoot = true }, { BlockRarities = { Epic = true } })[1].Rarity,
+    "Common", "fabricated a blocked or unsupported rarity")
+  TraitData.ZeusCastBoon.RarityLevels = savedLevels
+  nativeOptions = {
+    { ItemName = "ZeusLegendaryBoon", Type = "Trait", Rarity = "Legendary" },
+    { ItemName = "ZeusCastBoon", Type = "Consumable", Rarity = "Common" },
+    { ItemName = "ZeusCastBoon", Type = "Trait", Rarity = "Perfect" },
+  }
+  local mixed = SetTraitsOnLoot({ GodLoot = true })
+  eq(mixed[1].Rarity, "Legendary", "native fixed rarity changed")
+  eq(mixed[2].Rarity, "Common", "consumable changed")
+  eq(mixed[3].Rarity, "Perfect", "native higher rarity was reduced")
+
+  eligibleTarget = "ZeusLegendaryBoon"
+  nativeOptions = {
+    { ItemName = "ZeusCastBoon", Type = "Trait", Rarity = "Common" },
+    { ItemName = "FallbackGold", Type = "Consumable", Rarity = "Common" },
+  }
+  local offer = { GodLoot = true, PriorityUpgrades = { eligibleTarget } }
+  eq(SetTraitsOnLoot(offer, { BlockRarities = { Legendary = true } })[1].ItemName,
+    "ZeusCastBoon", "forced a blocked Legendary")
+  eq(SetTraitsOnLoot(offer, { ExclusionNames = { eligibleTarget } })[1].ItemName,
+    "ZeusCastBoon", "reintroduced a reroll exclusion")
+  local promoted = SetTraitsOnLoot(offer)
+  eq(promoted[1].ItemName, eligibleTarget, "eligible Legendary was not offered")
+  eq(promoted[2].ItemName, "FallbackGold", "forced Legendary replaced a non-trait reward")
+  nativeOptions, eligibleTarget = nil, "ZeusCastBoon"
 
   -- The same Boon Rarity configuration still raises a natural offer.
   local natural = { Name = "ZeusUpgrade", GodLoot = true, Traits = { "ZeusCastBoon" } }

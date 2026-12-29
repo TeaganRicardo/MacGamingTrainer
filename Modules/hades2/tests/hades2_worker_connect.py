@@ -235,7 +235,52 @@ def check_connect(root, run, directory):
             assert state["recovery"]["outcome"] == outcome, (fault, state)
             record, = json.loads(journal.read_bytes())["requests"]
             assert record["method"] == "disable_all" and record["outcome"] == outcome, (fault, record)
+    # Lua can release local hooks after an earlier action closed native trust.
+    # ACK that cleanup and release the independent speed lease, but do not
+    # claim that the native effects were restored or settle the earlier action.
+    earlier = dict(command="set_rerolls", requestId="prior", outcome="outcome_unknown")
+    def uncertain(revision):
+        return json.dumps(dict(row, __trainerObservation=dict(generation="first", revision=revision, retained=[]),
+                               runtimeOutcomeUnknown=True, lastAction=earlier))
+    for reset in (False, True):
+        commands, frames, events = [connect], [first, ack], [*acknowledged]
+        if reset:
+            commands.append(dict(id="disable", command="disable_all"))
+        commands.append(disconnect)
+        for revision in range(1, len(commands)):
+            event = f"mutate:disable_all:first:{revision}"
+            frames.extend([[event, uncertain(revision + 1)], ack])
+            events.extend([event, "ack"])
+        replies = journey("ready", commands, frames, [*events, "close"], reset=True)
+        assert all(reply["ok"] for reply in replies), replies
+        if reset:
+            assert replies[1]["result"]["localCleanup"] == "host.backend.error.intentClearedEffectsUnconfirmed"
+        detached = replies[-1]["result"]
+        assert not detached["connected"] and detached["localCleanup"] == "host.backend.error.effectsUnconfirmed"
+        record, = json.loads(journal.read_bytes())["requests"]
+        assert record["outcome"] == "unconfirmed" and record["receipt"] == earlier
+
     print("Hades II explicit disconnect: reset receipt, refusal, unknown fence and lost ACK checked")
+
+    def paged(key, body):
+        # A page ACK releases the bytes, never the pending business outcome.
+        encoded = json.dumps(dict(json.loads(body), padding="a" * 8200))
+        return [[key, json.dumps(dict(__trainerStatusPage=encoded[:4096], offset=0, totalBytes=len(encoded)))],
+                ack, ["page::4096", json.dumps(dict(__trainerStatusPage=encoded[4096:], offset=4096,
+                                                   totalBytes=len(encoded)))], ack]
+
+    # Both locks carry a Host request ID for deduplication. Their resident
+    # response is a plain observation, so it may need continuation pages.
+    for command, params in (("lock_resource", dict(resource="MetaCurrency", locked=True)),
+                            ("lock_rerolls", dict(locked=True))):
+        lock = dict(id="lock", command=command, params=params)
+        event = "mutate:" + command + ":first:1"
+        body = json.dumps(dict(row, health=64, __trainerObservation=dict(generation="first", revision=2, retained=[])))
+        joined, locked, repeated = journey("ready", [connect, lock, lock],
+            [first, ack, *paged(event, body)], [*acknowledged, event, "ack", "page::4096", "ack", "close"], reset=True)
+        assert joined["ok"] and locked["ok"] and locked == repeated, locked
+        assert locked["result"]["health"] == 64 and not journal.exists()
+    print("Hades II paged resource and reroll locks completed once and retired their journals")
 
     # The Pack sends one Quit command. The existing same-lifetime Worker
     # performs the durable reset, native cleanup and release, never an attach.
@@ -252,10 +297,12 @@ def check_connect(root, run, directory):
         join = [first, ack, ["replay:first:1:invincibility", completed("replay_preferences", 2)], ack]
         joining = [*acknowledged, "replay:first:1:invincibility", "ack"]
         joined, finished = journey("ready", [connect, quit_request],
-            [*join, owner, owner, owner, ["mutate:disable_all:first:2", completed("disable_all", 3)], ack,
+            [first, ack, *paged(*join[2]), owner, owner, owner,
+             *paged("mutate:disable_all:first:2", completed("disable_all", 3)),
              owner, ["mutate:disable_all:first:3", completed("disable_all", 4)], ack],
-            [*joining, "observe", "observe", "observe", "mutate:disable_all:first:2", "ack",
-             "observe", "mutate:disable_all:first:3", "ack", "close"], reset=True, profiles=True)
+            [*joining, "page::4096", "ack", "observe", "observe", "observe", "mutate:disable_all:first:2",
+             "ack", "page::4096", "ack", "observe", "mutate:disable_all:first:3", "ack", "close"],
+            reset=True, profiles=True)
         assert joined["ok"] and finished["ok"] and finished["result"]["connected"] is False, finished
         assert json.loads(prefs.read_bytes())["invincibility"] is False
         assert not journal.exists()

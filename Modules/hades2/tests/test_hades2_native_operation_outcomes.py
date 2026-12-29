@@ -30,6 +30,27 @@ assert(not ok and tostring(message):find('MGT_OUTCOME_UNKNOWN', 1, true),
 '''
 
 cases = {}
+cases['cleanup_after_unrelated_fault_in_open_menu'] = (
+    BASE
+    + r'''
+M.dispatch('set_feature', { feature = 'forceEnableRerolls', value = true })
+local source = { Name = 'MacGamingTrainerSpecial_Arachne', ObjectId = -1, BlockReroll = false,
+  UpgradeOptions = { copy(basePool[1]), copy(basePool[2]), copy(basePool[3]) } }
+local screen = OpenUpgradeChoiceMenu(source)
+local button = screen.Components.RerollButton
+assert(button.Visible and button.RerollFunctionName == 'MacGamingTrainerForceRerollChoice')
+ShowRerollUI = function() error('unrelated presentation fault') end
+local ok, message = pcall(M.dispatch, 'set_rerolls', { amount = 7, requestId = 'counter' })
+assert(not ok and tostring(message):find('MGT_OUTCOME_UNKNOWN', 1, true))
+local writes = 0
+SetAlpha = function() writes = writes + 1 end
+assert(M.dispatch('cleanup', { includeCatalogs = false }).runtimeOutcomeUnknown)
+assert(not button.Visible and not button.OnPressedFunctionName and not button.RerollFunctionName)
+assert(not MacGamingTrainerForceRerollChoice and not M.guardWrapper and not next(M.hooks))
+assert(writes == 0 and source.BlockReroll == false, 'cleanup mutated native UI or lost the original owner flag')
+'''
+    + ASSERT_UNKNOWN
+)
 cases['rollback_owner_changed'] = (
     BASE
     + r'''
