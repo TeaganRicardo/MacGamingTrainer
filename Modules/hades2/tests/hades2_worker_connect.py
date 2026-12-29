@@ -276,11 +276,20 @@ def check_connect(root, run, directory):
 
         join = [first, ack, ["replay:first:1:invincibility", completed("replay_preferences", 2)], ack]
         joining = [*acknowledged, "replay:first:1:invincibility", "ack"]
+        def paged(key, body):
+            # A page ACK releases the bytes, never the pending business outcome.
+            encoded = json.dumps(dict(json.loads(body), padding="a" * 8200))
+            return [[key, json.dumps(dict(__trainerStatusPage=encoded[:4096], offset=0, totalBytes=len(encoded)))],
+                    ack, ["page::4096", json.dumps(dict(__trainerStatusPage=encoded[4096:], offset=4096,
+                                                       totalBytes=len(encoded)))], ack]
+
         joined, finished = journey("ready", [connect, quit_request],
-            [*join, owner, owner, owner, ["mutate:disable_all:first:2", completed("disable_all", 3)], ack,
+            [first, ack, *paged(*join[2]), owner, owner, owner,
+             *paged("mutate:disable_all:first:2", completed("disable_all", 3)),
              owner, ["mutate:disable_all:first:3", completed("disable_all", 4)], ack],
-            [*joining, "observe", "observe", "observe", "mutate:disable_all:first:2", "ack",
-             "observe", "mutate:disable_all:first:3", "ack", "close"], reset=True, profiles=True)
+            [*joining, "page::4096", "ack", "observe", "observe", "observe", "mutate:disable_all:first:2",
+             "ack", "page::4096", "ack", "observe", "mutate:disable_all:first:3", "ack", "close"],
+            reset=True, profiles=True)
         assert joined["ok"] and finished["ok"] and finished["result"]["connected"] is False, finished
         assert json.loads(prefs.read_bytes())["invincibility"] is False
         assert not journal.exists()

@@ -119,7 +119,8 @@ final class Hades2SnapshotReader {
         let requireOwner: () throws -> Void
     }
 
-    private func snapshot(_ first: Data, catalogGeneration: String?, initial: InitialStatus? = nil) throws -> Object {
+    private func snapshot(_ first: Data, catalogGeneration: String?, initial: InitialStatus? = nil,
+                          allowPages: Bool = true) throws -> Object {
         func decode(_ data: Data) throws -> Object {
             guard let row = try TrainerJSON.request(with: data) as? Object else {
                 throw Hades2ResidentObservation.Failure("Expected a resident snapshot object")
@@ -132,13 +133,16 @@ final class Hades2SnapshotReader {
         let result = Result { () throws -> Object in
             let row = try decode(first)
             guard row["__trainerStatusPage"] != nil else { return row }
+            guard allowPages else {
+                throw Hades2ResidentObservation.Failure("Action receipt must fit one reply")
+            }
             let pageLimit = ContinuousClock.now.advanced(by: source.pageTimeout)
             let bytes = try Hades2ResidentObservation.readPages(
                 first: row, resultLimit: source.resultLimit, deadline: min(initial?.deadline ?? pageLimit, pageLimit),
                 acknowledge: {
                     try initial?.requireLease()
                     pending = false
-                    try release()
+                    try release(intermediate: true)
                 }, readNext: { offset in
                     try initial?.requireLease()
                     let data = try self.source.page(offset: offset, catalogGeneration: catalogGeneration)
@@ -152,9 +156,10 @@ final class Hades2SnapshotReader {
         return try result.get()
     }
 
-    private func release(_ receipt: Object? = nil) throws {
+    private func release(_ receipt: Object? = nil, intermediate: Bool = false) throws {
         do {
-            try source.acknowledge(receipt)
+            if intermediate { try source.acknowledgePage() }
+            else { try source.acknowledge(receipt) }
         } catch {
             observation.invalidate()
             text.revalidate()
@@ -440,7 +445,7 @@ final class Hades2SnapshotReader {
             } catch let failure as WorkerFailure where failure.code == "lua_error" {
                 throw Hades2RuntimeErrorPresentation.present(command: command, failure: failure)
             }
-            let wire = try decodeSnapshot(raw)
+            let wire = try decodeSnapshot(raw, allowPages: spec.requestID == nil)
             guard wire.count == 1, let handoff = wire["__trainerTraitTrayHandoff"] as? String else {
                 return try accept(wire, receiptSpec: spec)
             }
@@ -459,8 +464,8 @@ final class Hades2SnapshotReader {
     }
 
     private func decodeSnapshot(_ raw: Data, initial: InitialStatus? = nil,
-                                statusReceipt: OnlineMailboxTransaction? = nil) throws -> Object {
-        do { return try snapshot(raw, catalogGeneration: nil, initial: initial) }
+                                statusReceipt: OnlineMailboxTransaction? = nil, allowPages: Bool = true) throws -> Object {
+        do { return try snapshot(raw, catalogGeneration: nil, initial: initial, allowPages: allowPages) }
         catch let failure as Hades2CompletedFailure {
             if let statusReceipt {
                 try completeStatusUnconfirmed(statusReceipt, receipt: ["ackSequence": failure.sequence], release: failure.acknowledge)

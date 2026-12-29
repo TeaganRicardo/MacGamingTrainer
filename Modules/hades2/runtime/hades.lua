@@ -14536,21 +14536,26 @@ if __MacGamingTrainerV1 == nil then
       if not ok then return receiptOnly(record, duplicate, result) end
       return addResultFields(result, record, duplicate)
     end
-    local function encodeObservation(result)
+    local function encodeObservation(result, limit)
       local ok, payload = pcall(M.json, result)
-      if ok then
+      local record = type(result) == "table" and M.requests[result.requestId] or nil
+      if ok and (not record or not limit or #payload <= limit) then
         if type(result) == "table" then runtimeState.mutationResults[result] = nil end
         return payload
       end
-      local record = M.requests[result.requestId]
       if record == nil then
         if runtimeState.mutationResults[result] then error(nativeOperations.taint("Mutation result could not be encoded")) end
         error(payload)
       end
-      -- Once action work has a receipt, unrelated state must not mask it.
-      if result.__trainerActionObservationError == nil then
-        ok, payload = pcall(M.json, receiptOnly(record, result.duplicate, payload))
-        if ok then return payload end
+      -- A retained action must prove its outcome in the first reply. Large
+      -- observations can be refreshed separately, without repeating the action.
+      if ok or result.__trainerActionObservationError == nil then
+        local detail = ok and "Action observation exceeded the reply limit" or payload
+        ok, payload = pcall(M.json, receiptOnly(record, result.duplicate, detail))
+        if ok and (not limit or #payload <= limit) then
+          runtimeState.mutationResults[result] = nil
+          return payload
+        end
       end
       error(nativeOperations.taint("Action receipt could not be encoded"))
     end
@@ -14607,7 +14612,6 @@ if __MacGamingTrainerV1 == nil then
       latestReceipt = function() return M.lastActionReceipt end,
     }
   end)()
-  M.encodeObservation = actionLedger.encodeObservation
 
   do
     local statusPayload, catalogPayload
@@ -14659,14 +14663,15 @@ if __MacGamingTrainerV1 == nil then
       return M.readCatalogPage(generation, 0, limit)
     end
 
-    function M.encodeStatus(result, limit)
-      local payload = M.encodeObservation(result)
+    function M.encodeObservation(result, limit)
       statusPayload = nil
-      if #payload <= limit then return payload end
+      local payload = actionLedger.encodeObservation(result, limit)
+      if not limit or #payload <= limit then return payload end
       -- Subsequent reads transfer these same bytes without observing the game again.
       statusPayload = payload
       return M.readStatusPage(0, limit)
     end
+    M.encodeStatus = M.encodeObservation
   end
 
   local rewardAcquisition = (function()

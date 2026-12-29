@@ -151,17 +151,18 @@ private final class RecordedReads: Hades2ResidentSource {
         }
     }
 
-    func acknowledge(_ receipt: [String: Any]?) throws {
-        func release() throws {
-            let detail = read("ack")
-            if !detail.isEmpty {
-                retainedAfterFailedACK = true
-                throw Hades2ResidentObservation.Failure(String(decoding: detail, as: UTF8.self))
-            }
-            terminalTicket = false
+    func acknowledgePage() throws {
+        let detail = read("ack")
+        if !detail.isEmpty {
+            retainedAfterFailedACK = true
+            throw Hades2ResidentObservation.Failure(String(decoding: detail, as: UTF8.self))
         }
-        if let resourceRecovery { try resourceRecovery.acknowledge(receipt, release: release) }
-        else { try release() }
+        terminalTicket = false
+    }
+
+    func acknowledge(_ receipt: [String: Any]?) throws {
+        if let resourceRecovery { try resourceRecovery.acknowledge(receipt, release: acknowledgePage) }
+        else { try acknowledgePage() }
     }
 }
 
