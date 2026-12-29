@@ -6,7 +6,7 @@ from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_occupancy import collect, summarize, VERIFY  # noqa: E402
+from ci_occupancy import collect, summarize, summarize_capture, VERIFY  # noqa: E402
 
 
 def sample(number, event, workflow=VERIFY, name="Verify"):
@@ -37,6 +37,16 @@ old = [sample(i, event, path, "legacy") for i, (event, path) in enumerate(
 assert summarize(old, "closed")["eventMixEstimateMinutes"] == result["eventMixEstimateMinutes"] * 2
 assert summarize(old[:-1], "closed")["eventMixEstimateMinutes"] is None
 assert summarize(old + cohort, "closed")["eventMixEstimateMinutes"] is None
+# Both workflows can have both events and still lack a matching build.
+partial = deepcopy(old)
+partial[-1]["run"]["head_sha"] = "b" * 40
+assert summarize(partial, "closed")["eventMixEstimateMinutes"] is None
+extra = [sample(10, "push", VERIFY, "legacy"), sample(11, "push", "linux-contracts.yml", "legacy")]
+assert summarize(old + extra[:1], "closed")["eventMixEstimateMinutes"] is None
+assert summarize(old + extra, "closed")["eventMixEstimateMinutes"] == result["eventMixEstimateMinutes"] * 2
+topic = deepcopy(cohort)
+topic[0]["run"]["head_branch"] = "topic"
+assert summarize(topic, "closed")["eventMixEstimateMinutes"] is None
 missing = deepcopy(push)
 missing["attempts"][0][0].pop("completed_at")
 for invalid in ([missing], [pr, pr], [dict(push, attempts=[])]):
@@ -63,6 +73,57 @@ assert historical["jobs"][2]["pickupSeconds"] is None
 duplicate = deepcopy(push)
 duplicate["attempts"][1][0] = dict(duplicate["attempts"][0][0], id=12, created_at="2026-01-01T00:01:00Z")
 assert summarize([duplicate])["observations"] == summarize([push])["observations"]
+
+# Preserve the validated page counts in the raw capture. A missing job, a
+# swapped attempt or a job from another run must not make retries look cheap.
+pages = []
+for number, jobs in enumerate(push["attempts"], start=1):
+    entries = [dict(job, run_id=1, run_attempt=number, status="completed") for job in jobs]
+    pages.append([dict(total_count=len(jobs), jobs=entries)])
+with patch("ci_occupancy.api", side_effect=[push["run"], *pages]):
+    captured, = collect("test/repo", None, [1])
+assert summarize([captured])["observations"] == [row]
+first, second = captured["attempts"]
+for attempts in ([first[:-1], second], [first, first[:2]], [first, [second[0], second[0]]],
+                 [first, [second[0], dict(second[1], run_id=2)]],
+                 [first, [second[0], dict(second[1], status="in_progress")]],
+                 [first, [second[0], dict(second[1], runner_id=None)]],
+                 [first, [second[0], dict(second[1], runner_id=None, steps=[])]]):
+    try:
+        summarize([dict(captured, attempts=attempts)])
+    except ValueError:
+        continue
+    raise AssertionError("Accepted inconsistent captured jobs")
+
+# Cancelled queued jobs can have timestamps spanning the entire workflow.
+# An assigned gate on the same run still occupies the runner.
+cancelled = deepcopy(captured)
+cancelled["run"]["conclusion"] = "cancelled"
+cancelled["attempts"][0][2].update(runner_id=0, runner_name="", steps=[])
+cancelled["attempts"][1][1].update(name="build", conclusion="cancelled")
+group = summarize([cancelled])["groups"][0]
+assert group["occupiedSeconds"] == 15 and group["coordinationSeconds"] == 10
+assert group["cancelledRunSeconds"] == group["cancelledJobSeconds"] == 5
+
+# Lost step timings limit attribution, but all assigned runner time counts.
+for steps in (None, [], [dict(second[1]["steps"][0], completed_at=None)]):
+    incomplete = deepcopy(captured)
+    incomplete["attempts"][1][1]["steps"] = steps
+    replay = summarize([incomplete])["observations"][0]
+    assert replay["occupiedSeconds"] == row["occupiedSeconds"]
+    assert replay["jobs"][-1]["steps"] == {} and replay["jobs"][-1]["stepTimingComplete"] is False
+
+# Dropping an entire run can leave both event kinds in a unified cohort.
+runs = [*cohort, sample(3, "push")]
+capture = dict(records=runs, window="closed", runIds=[1, 2, 3])
+assert summarize_capture(capture) == summarize(runs, "closed")
+assert summarize_capture(dict(records=cohort, window="closed")) == result
+try:
+    summarize_capture(dict(capture, records=cohort))
+except ValueError:
+    pass
+else:
+    raise AssertionError("Accepted missing run in saved capture")
 
 # Pagination must not hide work if a page is missing or repeated.
 for page in ({"total_count": 2, "jobs": [{"id": 1}]},

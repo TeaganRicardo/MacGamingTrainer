@@ -8,6 +8,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from ci_checkout_inventory import check_python_sources
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -67,17 +69,8 @@ sys.exit(int(os.environ.get("MODULE_EXIT", "0")) if sys.argv[0].endswith(".py") 
 
 
 def main():
-    tracked = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "Tools", "tests", "Modules"],
-        cwd=ROOT,
-        text=True,
-    ).split("\0")
-    expected = {
-        p for p in tracked if p.endswith((".py", ".pyi")) and "__pycache__" not in Path(p).parts
-        and (p.startswith(("Tools/", "tests/")) or (p.startswith("Modules/") and p.split("/")[2] in ("tools", "tests")))
-    }
     real = listing(ROOT)
-    assert set(real["sources"]) == expected
+    check_python_sources(ROOT, real["sources"])
     with TemporaryDirectory(prefix="mgt-static-host-") as temporary:
         root = Path(temporary)
         (root / "Tools").mkdir()
@@ -101,7 +94,7 @@ def main():
         assert clean.returncode == 0 and "python_static_checks_ok" in clean.stdout, clean.stdout + clean.stderr
 
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        subprocess.run(["git", "add", "--", "Tools", "tests", "Modules", "pyproject.toml"], cwd=root, check=True)
+        subprocess.run(["git", "add", "--", "Tools", shared, "Modules", "pyproject.toml"], cwd=root, check=True)
         broken_beta = write(root, "Modules/beta/tests/new_driver.py", "def broken():\n    return missing_value\n")
         assert broken_beta.relative_to(root).as_posix() not in listing(root)["sources"]
         assert checks(root).returncode == 0

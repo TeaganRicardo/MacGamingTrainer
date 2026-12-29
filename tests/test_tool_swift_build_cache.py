@@ -57,6 +57,15 @@ class BuildSupportBootstrapTests(unittest.TestCase):
             self.assertEqual(tool_path(), first)
             self.assertEqual(first.stat().st_ino, first_stat.st_ino)
             self.assertEqual(first.stat().st_mtime_ns, first_stat.st_mtime_ns)
+            if sys.platform == "darwin":
+                # The product driver sets SDKROOT. The fixture bootstrap may
+                # leave it unset, but compile.sh explicitly selects macOS.
+                sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+                with mock.patch.dict(os.environ, {"SDKROOT": sdk}):
+                    explicit = tool_path()
+                    del os.environ["SDKROOT"]
+                    self.assertEqual(tool_path(), explicit)
+                    self.assertEqual(explicit.stat().st_ino, first_stat.st_ino)
             first_copy = disposable_tool("first-copy")
             self.assertNotEqual(first_copy.stat().st_ino, first_stat.st_ino)
             self.assertEqual(first_copy.read_bytes(), first.read_bytes())

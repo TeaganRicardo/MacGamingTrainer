@@ -12,8 +12,10 @@ private func pump(_ seconds: TimeInterval = 0.08) {
 }
 private func wait(_ description: String, _ condition: () -> Bool) {
     let deadline = Date().addingTimeInterval(8)
-    while !condition() && Date() < deadline { pump(0.01) }
-    check(condition(), description)
+    while !condition() {
+        check(Date() < deadline, description)
+        pump(0.01)
+    }
 }
 private func fields(in view: NSView) -> [NSTextField] {
     if let field = view as? NSTextField { return [field] }
@@ -25,7 +27,9 @@ private func edit(_ field: NSTextField, in window: NSWindow, text: String, submi
     editor.selectAll(nil)
     editor.insertText(text, replacementRange: editor.selectedRange())
     if submit { editor.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
-    pump()
+    // The native editor has delivered the change. Let SwiftUI render the
+    // corresponding controls before inspecting Save or its disabled reason.
+    window.contentView?.layoutSubtreeIfNeeded()
 }
 private func requests(_ command: String, log: URL) -> [[String: Any]] {
     let data = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
@@ -39,7 +43,6 @@ private func press(_ root: Any, title: String) {
         check(false, "missing actual button \(title)"); return
     }
     check(control.enabled && control.press(), "actual button did not press: \(title)")
-    pump()
 }
 // SwiftUI presents `.alert` as an AppKit alert, whose buttons are real controls.
 private func alertButtons(_ view: NSView) -> [NSButton] {
@@ -166,7 +169,10 @@ enum RetentionJourney {
             press(host, title: localization.localized("host.save.retention.title"))
             wait("Automatic Backups did not open its native sheet") { window.attachedSheet?.contentView != nil }
             let view = window.attachedSheet!.contentView!
-            wait("retention editor did not mount") { fields(in: view).filter { $0.isEditable }.count == 2 }
+            wait("retention editor did not mount") {
+                let inputs = fields(in: view).filter { $0.isEditable }
+                return window.attachedSheet?.isVisible == true && inputs.count == 2 && inputs.allSatisfy { !$0.stringValue.isEmpty }
+            }
             return view
         }
         let saveTitle = localization.localized("host.save.retention.save")
@@ -197,6 +203,7 @@ enum RetentionJourney {
         let bytes = fields(in: sheetContent).first { $0.placeholderString == localization.localized("host.save.retention.bytes") }!
         check(count.stringValue == "20" && bytes.stringValue == "256", "initial policy did not render")
         edit(count, in: sheet, text: "0", submit: true)
+        pump() // Give an unintended Return submission a chance to reach the Worker.
         let saveButton = namedNativeControl(sheetContent, role: "AXButton", name: saveTitle)
         check(saveButton?.enabled == false,
               "invalid count left the actual Save Policy button enabled")
@@ -227,6 +234,7 @@ enum RetentionJourney {
         check(bytes.stringValue == "8", "unfocused native value did not refresh from observation")
         check(requests("core.save.set_retention", log: log).isEmpty, "background observation committed the draft")
         press(sheetContent, title: saveTitle)
+        pump() // Observe the sheet while the Worker deliberately holds its reply.
         check(model.busy && window.attachedSheet != nil, "Save sheet closed before the backend acknowledgement")
         wait("Save acknowledgement did not close the sheet") { !model.busy && window.attachedSheet == nil }
         check(model.retention?.maxCount == 4 && model.retention?.maxBytes == 8 * 1024 * 1024,
@@ -280,8 +288,8 @@ enum RetentionJourney {
             !model.busy && window.attachedSheet == nil && model.retention?.maxBytes == 3 * 1024 * 1024
         }
 
-        // Exercise the actual popup and NSMenuItem target/action. The timer
-        // selects its item inside AppKit's native tracking run loop.
+        // Exercise the actual popup and NSMenuItem target/action. Select
+        // only after this menu enters AppKit's tracking loop.
         func popups(_ view: NSView) -> [NSPopUpButton] {
             if let popup = view as? NSPopUpButton { return [popup] }
             return view.subviews.flatMap(popups)
@@ -294,15 +302,21 @@ enum RetentionJourney {
                 check(false, "missing actual backup overflow popup"); return
             }
             var used = false
-            let timer = Timer(timeInterval: 0.15, repeats: false) { _ in
+            let observer = NotificationCenter.default.addObserver(
+                forName: NSMenu.didBeginTrackingNotification, object: menu, queue: .main
+            ) { notification in
                 MainActor.assumeIsolated {
-                    use(menu)
-                    used = true
-                    menu.cancelTrackingWithoutAnimation()
+                    guard let tracking = notification.object as? NSMenu else { return }
+                    RunLoop.main.perform(inModes: [.eventTracking]) {
+                        MainActor.assumeIsolated {
+                            use(tracking)
+                            used = true
+                            tracking.cancelTrackingWithoutAnimation()
+                        }
+                    }
                 }
             }
-            RunLoop.main.add(timer, forMode: .common)
-            RunLoop.main.add(timer, forMode: .eventTracking)
+            defer { NotificationCenter.default.removeObserver(observer) }
             popup.performClick(nil)
             wait("actual backup menu did not open") { used }
         }
@@ -427,6 +441,7 @@ enum RetentionJourney {
         wait("inline rename editor did not mount") { fields(in: host).contains { $0.isEditable } }
         let renameField = fields(in: host).first { $0.isEditable }!
         edit(renameField, in: window, text: "Renamed Backup", submit: true)
+        pump() // The optimistic name must persist across a run-loop turn.
         check(model.busy, "rename completed before optimistic display check")
         check(hasText(host, "Renamed Backup"),
               "optimistic rename name did not render while rename request was in flight")
@@ -441,7 +456,6 @@ enum RetentionJourney {
         // Bulk selection control and Delete Selected bar.
         let selection = nativeAccessibilityControls(host).first { $0.identifier?.hasPrefix("trainer.save.select.") == true && $0.enabled }
         check(selection?.press() == true, "bulk selection control did not activate")
-        pump()
         wait("bulk selection bar did not render") {
             hasText(host, localization.localized("host.selectedCount", arguments: ["1"]))
         }
@@ -449,7 +463,6 @@ enum RetentionJourney {
               "Delete Selected action missing or disabled")
         let deselection = nativeAccessibilityControls(host).first { $0.identifier == selection?.identifier }
         check(deselection?.press() == true, "bulk selection control did not deactivate")
-        pump()
         wait("bulk selection bar did not dismiss") {
             namedNativeControl(host, role: "AXButton", name: localization.localized("host.deleteSelected")) == nil
         }
@@ -605,7 +618,7 @@ enum RetentionJourney {
             fixture("fixture.next_listing", params: result)
             model.refresh()
             wait("inventory observation did not complete") { !model.busy }
-            pump()
+            host.layoutSubtreeIfNeeded()
         }
         // A backup can disappear and reappear with the same displayed
         // metadata while a native Restore or Delete confirmation is open.

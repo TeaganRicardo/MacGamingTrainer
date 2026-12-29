@@ -82,7 +82,7 @@ Open the Core App from `dist/` and drop the verified pack directory onto it. Rep
 
 `app.json` declares the Core App with an empty bundled-module list; `Info.plist` owns its product version and build identity. Each pack is built from its own `module.json`, with independent Worker deployment and version. Hades includes live combat/resource, trait/effect, room/world and management controls, Profiles, diagnostics, and an offline semantic Save Editor with explicit source/target selection. Automated checks cover the implementation. Each module's `module.json` declares its supported game build.
 
-The packaged app is written under `dist/`; the exact path is printed by the build script. For a repository in a cloud-synced directory, use `MGT_BUILD_OUTPUT_DIR=/absolute/local/path ./build.sh` to keep the signed App on a local filesystem.
+The build prints the exact App path and defaults to `dist/`. If your checkout is in a cloud-synced folder, the sync provider can add Finder metadata that breaks strict signature verification. Build into a folder outside sync with `MGT_BUILD_OUTPUT_DIR="$HOME/Library/Developer/MacGamingTrainer/dist" ./build.sh` and open the App from the printed path.
 
 ### Swift Package Manager
 

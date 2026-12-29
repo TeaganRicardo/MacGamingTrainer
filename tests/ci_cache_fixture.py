@@ -16,6 +16,73 @@ def check_test_cache(work: Path) -> None:
     subprocess.run(["bash", str(ROOT / "Tools/CICache/compile.sh"), str(cache_tool)], check=True)
     assert json.loads(subprocess.check_output([cache_tool, "toolchain"])) == json.loads(json.dumps(job_toolchain_snapshot()))
     _check_cache_key(work / "cache-fixture", cache_tool)
+    _check_shared_tests(work / "shared-cache", cache_tool)
+
+
+def _check_shared_tests(root: Path, cache_tool: Path) -> None:
+    inputs = ("tests/fixtures/shared.swift", "tests/SwiftPMPlugins/Plugin/Entry.swift",
+              "tests/swift_build.py", "tests/swift_test_toolchain.py")
+    for name in inputs:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"original")
+
+    def key(*, valid=True):
+        result = subprocess.run([cache_tool, "shared-tests"], cwd=root, text=True, capture_output=True)
+        if not valid:
+            assert result.returncode != 0 and not result.stdout, result
+            return None
+        assert result.returncode == 0 and len(result.stdout.strip()) == 16, result
+        return result.stdout.strip()
+
+    original = key()
+    for name in inputs:
+        path = root / name
+        path.write_bytes(b"modified")
+        assert key() != original, name
+        path.write_bytes(b"original")
+        assert key() == original
+    extra = root / "tests/fixtures/added.bin"
+    extra.write_bytes(b"\0binary")
+    added = key()
+    assert added != original
+    extra.chmod(0o755)
+    assert key() != added
+    extra.unlink()
+    assert key() == original
+
+    for name in ("first", "second"):
+        (root / name).write_bytes(b"data")
+    extra.symlink_to("../../first")
+    linked = key()
+    assert linked != original
+    extra.unlink()
+    extra.symlink_to("../../second")
+    retargeted = key()
+    assert retargeted != linked
+    (root / "second").write_bytes(b"edit")
+    assert key() != retargeted
+    (root / "second").unlink()
+    key(valid=False)
+    extra.unlink()
+    extra.symlink_to(".")
+    key(valid=False)
+    extra.unlink()
+    outside = root.parent / "outside-input"
+    outside.write_bytes(b"external")
+    extra.symlink_to(outside)
+    key(valid=False)
+    extra.unlink()
+    alias = root / "source"
+    alias.mkdir()
+    extra.symlink_to("../../source", target_is_directory=True)
+    empty = key()
+    (alias / "new.bin").write_bytes(b"payload")
+    assert key() != empty
+    extra.unlink()
+    assert key() == original
+    (root / inputs[-1]).unlink()
+    key(valid=False)
 
 
 def _check_cache_key(root: Path, cache_tool: Path) -> None:
@@ -87,12 +154,14 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     (root / "Modules/other/tests/swiftpm-test-contracts.json").write_text("unrelated graph edit")
     assert key("core") == core and key("example") == module
 
-    # Shared Core sources, build inputs and test fixtures reach every macOS key through CORE_INPUTS.
+    # Common production and shared test inputs both reach every macOS key.
     workflow = (ROOT / ".github/workflows/build2-macos.yml").read_text()
     shared = next(line for line in workflow.splitlines() if "CORE_INPUTS: ${{ hashFiles(" in line)
-    for tree in ("Sources/Core/**", "Tools/BuildSupport/**", "tests/fixtures/**", "Tools/manifest_contract.py",
+    for tree in ("Sources/Core/**", "Tools/BuildSupport/**", "Tools/manifest_contract.py",
                  "Tools/module_support.py", "Tools/module_inventory.py", "Tools/supported_build.py", "Tools/numeric_control.py"):
         assert f"'{tree}'" in shared, tree
+    assert 'shared_tests="$("$cache_tool" shared-tests)"' in workflow
+    assert 'echo "core=$CORE_INPUTS-$shared_tests" >> "$GITHUB_OUTPUT"' in workflow
 
     worker_keys = [line for line in workflow.splitlines() if "key: mgt-swift-tests-v7-" in line]
     assert len(worker_keys) == 2 and worker_keys[0].strip() == worker_keys[1].strip()

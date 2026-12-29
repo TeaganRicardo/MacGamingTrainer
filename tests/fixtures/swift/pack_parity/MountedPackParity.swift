@@ -518,9 +518,9 @@ extension MountedPackParity {
         var isCaption = false
     }
 
-    /// The controls and captions of one editor, in the coordinates of its mounted page.
-    private func drawn(_ editor: GamePackWorkbench.ChoiceEditor, on page: NSView,
-                       accessible: [NativeAccessibilityControl]) -> [Drawn] {
+    /// Read fresh geometry for every sample. A full page can contain many
+    /// editors, so resolve the visible native controls once per layout pass.
+    private func drawn(_ editors: [GamePackWorkbench.ChoiceEditor], on page: NSView) -> [[Drawn]] {
         let theme = TrainerTheme.standard
         func native(_ view: NSView) -> NSRect { view.superview!.convert(view.alignmentRect(forFrame: view.frame), to: page) }
         func shown(_ control: NativeAccessibilityControl) -> NSRect {
@@ -529,39 +529,55 @@ extension MountedPackParity {
         func width(_ text: String, _ size: CGFloat) -> CGFloat {
             ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width)
         }
-        var result: [Drawn] = []
-        for input in editor.inputs {
-            let id = "trainer.input." + input.id
-            if let menu = popup(id, in: page) {
-                result.append(Drawn(name: input.id, frame: native(menu), needs: 144))
-            } else if let number = field(id, in: page) {
-                result.append(Drawn(name: input.id, frame: native(number), needs: theme.inlineFieldWidth))
+        let accessible = nativeAccessibilityControls(page)
+        let buttons = Dictionary(grouping: accessible, by: { $0.identifier })
+        let texts = accessible.compactMap { item -> (text: String, frame: NSRect)? in
+            guard item.role == "AXStaticText", let text = item.text, !text.isEmpty else { return nil }
+            return (text, shown(item))
+        }
+        let menus = descendants(NSPopUpButton.self, in: page) { _ in true }
+            .map { (id: $0.accessibilityIdentifier(), view: $0) }
+        let fields = descendants(NSTextField.self, in: page) { _ in true }
+            .map { (id: $0.accessibilityIdentifier(), placeholder: $0.placeholderString, view: $0) }
+        let searches = fields.filter { $0.view.isEditable && !$0.id.hasPrefix("trainer.") }.map { native($0.view) }
+
+        return editors.map { editor in
+            var result: [Drawn] = []
+            for input in editor.inputs {
+                let id = "trainer.input." + input.id
+                let choices = menus.filter { $0.id == id }
+                if choices.count == 1, let menu = choices.first {
+                    result.append(Drawn(name: input.id, frame: native(menu.view), needs: 144))
+                } else {
+                    let numbers = fields.filter { $0.id == id || $0.placeholder == id }
+                    if numbers.count == 1, let number = numbers.first {
+                        result.append(Drawn(name: input.id, frame: native(number.view), needs: theme.inlineFieldWidth))
+                    }
+                }
             }
-        }
-        for row in editor.rows {
-            for button in accessible where button.identifier == "trainer.action." + row.id {
-                // Core lets a button's text shrink to 78%, and a tall button hold two lines of it.
-                let frame = shown(button), lines: CGFloat = frame.height > 32 ? 2 : 1
-                result.append(Drawn(name: row.id, frame: frame, needs: ceil(width(button.label ?? "", 13) * 0.78 / lines) + 8))
+            for row in editor.rows {
+                for button in buttons["trainer.action." + row.id] ?? [] {
+                    // Core lets a button's text shrink to 78%, and a tall button hold two lines of it.
+                    let frame = shown(button), lines: CGFloat = frame.height > 32 ? 2 : 1
+                    result.append(Drawn(name: row.id, frame: frame, needs: ceil(width(button.label ?? "", 13) * 0.78 / lines) + 8))
+                }
             }
-        }
-        // A caption can repeat the title, but only below it.
-        let title = localization.string(editor.title)
-        let texts = accessible.filter { $0.role == "AXStaticText" && $0.text?.isEmpty == false }.map { (text: $0.text!, frame: shown($0)) }
-        let heading = texts.filter { $0.text == title }.min { $0.frame.minY < $1.frame.minY }
-        if let heading {
-            result.append(Drawn(name: "title", frame: heading.frame, needs: width(title, 11)))
-            let search = descendants(NSTextField.self, in: page) { $0.isEditable && !$0.accessibilityIdentifier().hasPrefix("trainer.") }
-                .map(native).min { abs($0.midY - heading.frame.midY) < abs($1.midY - heading.frame.midY) }
-            if editor.searchInput != nil, let search {
-                result.append(Drawn(name: "search", frame: search.insetBy(dx: -theme.controlPadding, dy: 0), needs: 100))
+            // A caption can repeat the title, but only below it.
+            let title = localization.string(editor.title)
+            let heading = texts.filter { $0.text == title }.min { $0.frame.minY < $1.frame.minY }
+            if let heading {
+                result.append(Drawn(name: "title", frame: heading.frame, needs: width(title, 11)))
+                let search = searches.min { abs($0.midY - heading.frame.midY) < abs($1.midY - heading.frame.midY) }
+                if editor.searchInput != nil, let search {
+                    result.append(Drawn(name: "search", frame: search.insetBy(dx: -theme.controlPadding, dy: 0), needs: 100))
+                }
             }
+            let top = result.map { $0.frame.minY }.min() ?? 0, bottom = result.map { $0.frame.maxY }.max() ?? 0
+            for item in texts where item.frame != heading?.frame && item.frame.midY > top && item.frame.midY < bottom {
+                result.append(Drawn(name: item.text, frame: item.frame, needs: width(item.text, 10), isCaption: true))
+            }
+            return result
         }
-        let top = result.map { $0.frame.minY }.min() ?? 0, bottom = result.map { $0.frame.maxY }.max() ?? 0
-        for item in texts where item.frame != heading?.frame && item.frame.midY > top && item.frame.midY < bottom {
-            result.append(Drawn(name: item.text, frame: item.frame, needs: width(item.text, 10), isCaption: true))
-        }
-        return result
     }
 
     /// Check each mounted editor against its owner-declared line layout.
@@ -599,12 +615,8 @@ extension MountedPackParity {
     }
 
     // Constrain the actual content independently of desktop size and scrollbar preferences.
-    private func mount(_ model: TrainerPackModel, width: CGFloat, in window: NSWindow) -> NSView {
-        let page = TrainerPackView(model: model)
-        let host = NSHostingView(rootView: page.frame(width: width).environmentObject(localization).trainerTheme(.standard))
-        host.sizingOptions = []
-        window.contentView = host
-        return host
+    private func page(_ model: TrainerPackModel, width: CGFloat) -> some View {
+        TrainerPackView(model: model).frame(width: width).environmentObject(localization).trainerTheme(.standard)
     }
 
     /// Some older dashboards fit four cards across even with their longest English header.
@@ -630,7 +642,9 @@ extension MountedPackParity {
         }
         changeLanguage(.en)
         model.expandedSections.insert(sectionID)
-        let host = mount(model, width: width, in: window)
+        let host = NSHostingView(rootView: page(model, width: width))
+        host.sizingOptions = []
+        window.contentView = host
         let identifiers = metrics.prefix(8).map { metric in
             switch metric.style {
             case .vital: return localization.string(metric.title) + ".current"
@@ -672,14 +686,19 @@ extension MountedPackParity {
             window.close()
             changeLanguage(.en)
         }
-        func check(width: CGFloat) {
-            let host = mount(model, width: width, in: window)
-            defer { window.contentView = nil }
+        var measuredWidth: CGFloat?
+        func layout(at width: CGFloat) -> some View {
+            page(model, width: width)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
+        }
+        func check(_ host: NSView, width: CGFloat) {
             var latest: [[Drawn]] = []
-            wait("\(state) editors in \(localization.language.rawValue) at \(Int(width)) points") {
+            wait("\(state) editors in \(localization.language.rawValue) at \(Int(width)) points",
+                 details: { "measured width: \(String(describing: measuredWidth))" }) {
                 host.layoutSubtreeIfNeeded()
-                let accessible = nativeAccessibilityControls(host), before = latest
-                latest = editors.map { drawn($0, on: host, accessible: accessible) }
+                guard measuredWidth == width else { return false }
+                let before = latest
+                latest = drawn(editors, on: host)
                 return latest == before && !latest.contains { $0.isEmpty }
             }
             let card = NSRect(x: host.bounds.midX - width / 2, y: 0, width: width, height: host.bounds.height).insetBy(dx: padding, dy: 0)
@@ -694,10 +713,19 @@ extension MountedPackParity {
         }
         for language in TrainerPresentationLanguage.allCases {
             changeLanguage(language)
-            // This command-line fixture has no NSApplication event loop to drain
-            // the temporary accessibility trees between successive measurements.
-            for width: CGFloat in [760, 843, 963] {
-                autoreleasepool { check(width: width) }
+            // Start each language with a fresh narrow page. Resize that same
+            // mounted view and collect new native geometry at every width.
+            measuredWidth = nil
+            let host = NSHostingView(rootView: layout(at: 760))
+            host.sizingOptions = []
+            window.contentView = host
+            defer { window.contentView = nil }
+            autoreleasepool { check(host, width: 760) }
+            for width: CGFloat in [843, 963] {
+                autoreleasepool {
+                    host.rootView = layout(at: width)
+                    check(host, width: width)
+                }
             }
         }
     }
