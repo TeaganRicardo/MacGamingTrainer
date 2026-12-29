@@ -14,9 +14,9 @@
     "demonicMahjong.control.coinMultiplier": "金币获取倍率",
     "demonicMahjong.control.coinMultiplier.help": "调整金币实际获得倍率，不改变支出；100%为原始获得量。",
     "demonicMahjong.control.merit": "修为",
-    "demonicMahjong.control.merit.help": "设置局外修为，不改变本局金币。",
+    "demonicMahjong.control.merit.help": "设置当前本地档案的修为，不改变局内金币。由游戏按正常流程保存。",
     "demonicMahjong.control.essence": "精魄",
-    "demonicMahjong.control.essence.help": "设置局外精魄，与修为独立。",
+    "demonicMahjong.control.essence.help": "设置当前本地档案的精魄，不改变修为。由游戏按正常流程保存。",
     "demonicMahjong.control.playerScore": "玩家比分",
     "demonicMahjong.control.playerScore.help": "设置本场比分，不改仅供预览的分数。",
     "demonicMahjong.control.opponentScore": "对手比分",
@@ -225,6 +225,8 @@
     "demonicMahjong.manage.prepareHelp": "备份游戏原始可执行文件，然后重新签名以便修改器连接。存档不会被修改。",
     "demonicMahjong.manage.restore": "恢复游戏文件",
     "demonicMahjong.manage.restoreHelp": "恢复原始游戏可执行文件；保留现有存档和备份。",
-    "demonicMahjong.status.notInstalled": "未找到游戏安装。"
+    "demonicMahjong.status.notInstalled": "未找到游戏安装。",
+    "demonicMahjong.issue.profileUnavailable": "当前本地档案暂不可编辑。",
+    "demonicMahjong.issue.matchUnavailable": "当前对局暂不可编辑。"
   }
 }

@@ -14,9 +14,9 @@
     "demonicMahjong.control.coinMultiplier": "Gold Multiplier",
     "demonicMahjong.control.coinMultiplier.help": "Scale coins gained, without changing the cost of purchases. 100% is the normal gain.",
     "demonicMahjong.control.merit": "Merit",
-    "demonicMahjong.control.merit.help": "Set the profile-level talent resource independently of run coins.",
+    "demonicMahjong.control.merit.help": "Set the current local profile’s Merit, independently of run coins. The game handles normal saving.",
     "demonicMahjong.control.essence": "Essence",
-    "demonicMahjong.control.essence.help": "Set the profile-level essence resource independently of merit.",
+    "demonicMahjong.control.essence.help": "Set the current local profile’s Essence, independently of Merit. The game handles normal saving.",
     "demonicMahjong.control.playerScore": "Player Score",
     "demonicMahjong.control.playerScore.help": "Set the current match score, not a derived score preview.",
     "demonicMahjong.control.opponentScore": "Opponent Score",
@@ -225,6 +225,8 @@
     "demonicMahjong.manage.prepareHelp": "Back up the original game executable and re-sign it to allow the trainer to connect. Your saves are not changed.",
     "demonicMahjong.manage.restore": "Restore Game Files",
     "demonicMahjong.manage.restoreHelp": "Restore the original game executable. Your saves and backups stay in place.",
-    "demonicMahjong.status.notInstalled": "Game installation not found."
+    "demonicMahjong.status.notInstalled": "Game installation not found.",
+    "demonicMahjong.issue.profileUnavailable": "The current local profile is not available for editing.",
+    "demonicMahjong.issue.matchUnavailable": "The current match is not available for editing."
   }
 }

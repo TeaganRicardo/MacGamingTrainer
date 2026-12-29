@@ -1,0 +1,323 @@
+#ifndef MGT_MAHJONG_MATCH_H
+#define MGT_MAHJONG_MATCH_H
+#include "MahjongManaged.h"
+#include <stdio.h>
+#include <inttypes.h>
+#include <stdlib.h>
+
+// All references are reacquired through SceneHelper on the Unity main thread.
+// These are observations of specific game fields, not evidence that a write,
+// scoring callback or action can be invoked. Never cache a scene object.
+typedef struct {
+    bool present;
+    int32_t value;
+} MatchInt;
+typedef struct {
+    bool present;
+    char value[40]; // signed 96-bit integer with at most 28 decimal places
+} MatchDecimal;
+typedef struct {
+    OwnerObservation owner;
+    int32_t sceneInstance;
+    bool roundEndedKnown, roundEnded;
+    MatchInt playerInstance, statisticsInstance, scoreboardInstance;
+    MatchInt health, maxHealth, soul, maxSoul;
+    MatchInt turnCount, openingSwapsLeft, drawsLeft, drawsTotal, fetchNumber;
+    MatchInt huSlotCursor;
+    char drawOwner[33];
+    MatchDecimal playerScore, opponentScore, statisticsPlayerScore, statisticsOpponentScore;
+} MahjongMatchObservation;
+
+static struct {
+    bool ready;
+    Class *scene, *player, *stats, *scoreboard, *hp, *soul, *hand, *swap, *draws, *hu, *decimal;
+    Field *instance, *scenePlayer, *sceneStats, *sceneBoard, *roundEnded, *battleSeed;
+    Field *playerHP, *playerSoul, *playerHand, *playerSwap, *playerHu;
+    Field *hpValue, *hpMax, *soulValue, *soulMax;
+    Field *turnCount, *statsPlayer, *statsOpponent, *boardPlayer, *boardOpponent;
+    Field *initSwaps, *drawOwner, *swapDrawOwner, *drawsLeft, *drawsTotal, *fetchNumber, *huCursor;
+    Field *decimalFlags, *decimalHigh, *decimalLow, *decimalMiddle;
+    const Method *addDraws;
+} matchAPI;
+
+static bool bindMatch(const Image *game, const Image *core) {
+    matchAPI.ready = false;
+#define MATCH_CLASS(name,ns,type) matchAPI.name = managed.class_from_name(game, ns, type)
+    MATCH_CLASS(scene, "MaJiang.PlayMaJiang", "SceneHelper");
+    MATCH_CLASS(player, "MaJiang.PlayMaJiang.Player", "PlayerManager");
+    MATCH_CLASS(stats, "MaJiang.PlayMaJiang", "InRoundStatistics");
+    MATCH_CLASS(scoreboard, "MaJiang.PlayMaJiang.UI.ScoreBarComp", "ScoreBoard");
+    MATCH_CLASS(hp, "MaJiang.PlayMaJiang.UI", "PlayerHp");
+    MATCH_CLASS(soul, "MaJiang.PlayMaJiang.UI", "PlayerSoul");
+    MATCH_CLASS(hand, "MaJiang.PlayMaJiang.Player", "PlayerHandPaiMianContainer");
+    MATCH_CLASS(swap, "MaJiang.PlayMaJiang.Player", "PlayerSwapPaiMianContainer");
+    MATCH_CLASS(draws, "MaJiang.PlayMaJiang.Player", "PlayerSwapPaiLeftCount");
+    MATCH_CLASS(hu, "MaJiang.PlayMaJiang.Player.HuPai", "HuPaiSlots");
+#undef MATCH_CLASS
+    matchAPI.decimal = managed.class_from_name(core, "System", "Decimal");
+    Class *classes[] = {matchAPI.scene, matchAPI.player, matchAPI.stats, matchAPI.scoreboard, matchAPI.hp,
+        matchAPI.soul, matchAPI.hand, matchAPI.swap, matchAPI.draws, matchAPI.hu};
+    for (size_t i = 0; i < sizeof(classes) / sizeof(*classes); i++)
+        if (!classes[i] || !managed.class_is_assignable_from(api.unityObject, classes[i]))
+            return false;
+    if (!matchAPI.decimal || !managed.class_is_valuetype(matchAPI.decimal)) return false;
+#define MATCH_FIELD(field,owner,name,type) matchAPI.field = typedField(matchAPI.owner, name, matchAPI.type, false)
+#define MATCH_INT(field,owner,name) matchAPI.field = typedField(matchAPI.owner, name, api.integer, false)
+    matchAPI.instance = typedField(matchAPI.scene, "<Instance>k__BackingField", matchAPI.scene, true);
+    MATCH_FIELD(scenePlayer, scene, "<PlayerManager>k__BackingField", player);
+    MATCH_FIELD(sceneStats, scene, "<InRoundStatistics>k__BackingField", stats);
+    MATCH_FIELD(sceneBoard, scene, "_scoreBoard", scoreboard);
+    matchAPI.roundEnded = typedField(matchAPI.scene, "_roundEnded", api.boolean, false);
+    MATCH_FIELD(playerHP, player, "_playerHp", hp);
+    MATCH_FIELD(playerSoul, player, "<PlayerSoul>k__BackingField", soul);
+    MATCH_FIELD(playerHand, player, "<PlayerHandPaiMianContainer>k__BackingField", hand);
+    MATCH_FIELD(playerSwap, player, "<PlayerSwapPaiMianContainer>k__BackingField", swap);
+    MATCH_FIELD(playerHu, player, "<HuPaiSlots>k__BackingField", hu);
+    MATCH_INT(battleSeed, scene, "<BattleSeed>k__BackingField");
+    MATCH_INT(hpValue, hp, "<Hp>k__BackingField");
+    MATCH_INT(hpMax, hp, "hpMax");
+    MATCH_INT(soulValue, soul, "_currentSoul");
+    MATCH_INT(soulMax, soul, "maxSoul");
+    MATCH_INT(turnCount, stats, "TurnCount");
+    MATCH_FIELD(statsPlayer, stats, "_playerScore", decimal);
+    MATCH_FIELD(statsOpponent, stats, "_aiScore", decimal);
+    MATCH_FIELD(boardPlayer, scoreboard, "<PlayerScore>k__BackingField", decimal);
+    MATCH_FIELD(boardOpponent, scoreboard, "<AIScore>k__BackingField", decimal);
+    MATCH_INT(initSwaps, hand, "_initSwapLeftCount");
+    MATCH_FIELD(drawOwner, stats, "playerSwapPaiLeftCount", draws);
+    MATCH_FIELD(swapDrawOwner, swap, "_playerSwapPaiLeftCount", draws);
+    MATCH_INT(drawsLeft, draws, "<SwapPaiLeftCount>k__BackingField");
+    MATCH_INT(drawsTotal, draws, "_totalCount");
+    MATCH_INT(fetchNumber, swap, "<CanFetchNumber>k__BackingField");
+    MATCH_INT(huCursor, hu, "_huPaiSlotIndex");
+    MATCH_INT(decimalFlags, decimal, "flags");
+    MATCH_INT(decimalHigh, decimal, "hi");
+    MATCH_INT(decimalLow, decimal, "lo");
+    MATCH_INT(decimalMiddle, decimal, "mid");
+    Class *empty = managed.class_from_name(core, "System", "Void");
+    matchAPI.addDraws = signature(matchAPI.draws, "AddLeftCount", false, empty, 2,
+        (Class *[]){api.integer, api.boolean});
+#undef MATCH_INT
+#undef MATCH_FIELD
+    matchAPI.ready = matchAPI.instance && matchAPI.scenePlayer && matchAPI.sceneStats && matchAPI.sceneBoard && matchAPI.roundEnded;
+    return matchAPI.ready;
+}
+
+// Decimal's native fields are resolved as exact managed Int32 metadata,
+// never reinterpreted as binary floating point or assumed object offsets.
+static bool matchDecimalText(uint32_t flags, uint32_t hi, uint32_t lo, uint32_t mid, char out[40]) {
+    unsigned scale = (flags >> 16) & 0xff;
+    if ((flags & UINT32_C(0x7f00ffff)) || scale > 28) return false;
+    unsigned __int128 magnitude = ((unsigned __int128)hi << 64) | ((uint64_t)mid << 32) | lo;
+    char rev[29];
+    size_t n = 0;
+    do {
+        rev[n++] = (char)('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude);
+    size_t pos = 0;
+    if ((flags >> 31) && (n != 1 || rev[0] != '0')) out[pos++] = '-';
+    // Expand leading zeroes before the decimal separator. No precision is lost.
+    size_t digits = n > scale ? n : scale + 1;
+    while (digits) {
+        if (digits == scale) out[pos++] = '.';
+        --digits;
+        out[pos++] = digits < n ? rev[digits] : '0';
+    }
+    out[pos] = 0;
+    return true;
+}
+
+static MatchInt matchReadInt(Object *owner, Field *field) {
+    MatchInt r = {0};
+    if (!owner || !field) return r;
+    managed.field_get_value(owner, field, &r.value);
+    r.present = true;
+    return r;
+}
+static MatchDecimal matchReadDecimal(Object *owner, Field *field) {
+    MatchDecimal r = {0};
+    if (!owner || !field || !matchAPI.decimalFlags || !matchAPI.decimalHigh ||
+        !matchAPI.decimalLow || !matchAPI.decimalMiddle) return r;
+    Object *box = managed.field_get_value_object(field, owner);
+    if (!isObject(box, matchAPI.decimal)) return r;
+    uint32_t flags, hi, lo, mid;
+    managed.field_get_value(box, matchAPI.decimalFlags, &flags);
+    managed.field_get_value(box, matchAPI.decimalHigh, &hi);
+    managed.field_get_value(box, matchAPI.decimalLow, &lo);
+    managed.field_get_value(box, matchAPI.decimalMiddle, &mid);
+    r.present = matchDecimalText(flags, hi, lo, mid, r.value);
+    return r;
+}
+static Object *matchChild(Object *owner, Field *field, Class *type, MatchInt *instance) {
+    Object *child;
+    int32_t id = 0;
+    if (!objectField(owner, field, type, &child) || unityIdentity(child, type, &id) != OWNER_PRESENT) return NULL;
+    if (instance) *instance = (MatchInt){true, id};
+    return child;
+}
+static bool matchCurrentField(Object *owner, Field *field, Class *type, Object *expected) {
+    Object *now;
+    return objectField(owner, field, type, &now) && now == expected;
+}
+enum { MATCH_DRAW_REF_COUNT = 5 };
+typedef struct {
+    Object *refs[MATCH_DRAW_REF_COUNT]; // only for this synchronous main-thread command
+    int32_t seed;
+} MatchDrawOwner;
+
+static struct {
+    uintptr_t refs[MATCH_DRAW_REF_COUNT];
+    int32_t seed;
+    char token[33];
+} drawBinding;
+static void clearDrawBinding(void) {
+    for (size_t i = 0; i < MATCH_DRAW_REF_COUNT; ++i)
+        if (drawBinding.refs[i]) managed.gchandle_free(drawBinding.refs[i]);
+    memset(&drawBinding, 0, sizeof(drawBinding));
+}
+static bool sameDrawBinding(MatchDrawOwner owner) {
+    if (!drawBinding.token[0] || drawBinding.seed != owner.seed) return false;
+    for (size_t i = 0; i < MATCH_DRAW_REF_COUNT; ++i)
+        if (!owner.refs[i] || !drawBinding.refs[i] || managed.gchandle_get_target(drawBinding.refs[i]) != owner.refs[i])
+            return false;
+    return true;
+}
+static bool bindDrawOwner(MatchDrawOwner owner) {
+    if (sameDrawBinding(owner)) return true;
+    clearDrawBinding();
+    for (size_t i = 0; i < MATCH_DRAW_REF_COUNT; ++i) {
+        if (!owner.refs[i] || !(drawBinding.refs[i] = managed.gchandle_new_weakref(owner.refs[i], false))) {
+            clearDrawBinding();
+            return false;
+        }
+    }
+    drawBinding.seed = owner.seed;
+    uint64_t nonce[2];
+    arc4random_buf(nonce, sizeof(nonce));
+    snprintf(drawBinding.token, sizeof(drawBinding.token), "%016" PRIx64 "%016" PRIx64, nonce[0], nonce[1]);
+    return true;
+}
+static bool observeMatchOwner(MahjongMatchObservation *out, MatchDrawOwner *drawOwner) {
+    *drawOwner = (MatchDrawOwner){0};
+    *out = (MahjongMatchObservation){0};
+    if (!matchAPI.ready || !managed.thread_current()) return false;
+    Object *scene;
+    if (!staticObject(matchAPI.scene, matchAPI.instance, matchAPI.scene, &scene)) return true;
+    out->owner = unityIdentity(scene, matchAPI.scene, &out->sceneInstance);
+    if (out->owner != OWNER_PRESENT) return true;
+    uint8_t ended;
+    managed.field_get_value(scene, matchAPI.roundEnded, &ended);
+    out->roundEndedKnown = true;
+    out->roundEnded = ended != 0;
+    MatchInt seed = matchReadInt(scene, matchAPI.battleSeed);
+    Object *stats = matchChild(scene, matchAPI.sceneStats, matchAPI.stats, &out->statisticsInstance);
+    Object *board = matchChild(scene, matchAPI.sceneBoard, matchAPI.scoreboard, &out->scoreboardInstance);
+    Object *player = matchChild(scene, matchAPI.scenePlayer, matchAPI.player, &out->playerInstance);
+    if (stats) {
+        out->turnCount = matchReadInt(stats, matchAPI.turnCount);
+        out->statisticsPlayerScore = matchReadDecimal(stats, matchAPI.statsPlayer);
+        out->statisticsOpponentScore = matchReadDecimal(stats, matchAPI.statsOpponent);
+    }
+    if (board) {
+        out->playerScore = matchReadDecimal(board, matchAPI.boardPlayer);
+        out->opponentScore = matchReadDecimal(board, matchAPI.boardOpponent);
+    }
+    Object *hp = matchChild(player, matchAPI.playerHP, matchAPI.hp, NULL);
+    Object *soul = matchChild(player, matchAPI.playerSoul, matchAPI.soul, NULL);
+    Object *hand = matchChild(player, matchAPI.playerHand, matchAPI.hand, NULL);
+    Object *swap = matchChild(player, matchAPI.playerSwap, matchAPI.swap, NULL);
+    Object *draws = matchChild(stats, matchAPI.drawOwner, matchAPI.draws, NULL);
+    Object *swapDraws = matchChild(swap, matchAPI.swapDrawOwner, matchAPI.draws, NULL);
+    Object *hu = matchChild(player, matchAPI.playerHu, matchAPI.hu, NULL);
+    out->health = matchReadInt(hp, matchAPI.hpValue);
+    out->maxHealth = matchReadInt(hp, matchAPI.hpMax);
+    out->soul = matchReadInt(soul, matchAPI.soulValue);
+    out->maxSoul = matchReadInt(soul, matchAPI.soulMax);
+    out->openingSwapsLeft = matchReadInt(hand, matchAPI.initSwaps);
+    out->fetchNumber = matchReadInt(swap, matchAPI.fetchNumber);
+    // Both scene-statistics and active swap-container fields must identify the
+    // same counter before reporting it as current. No guessing from a stale UI.
+    if (draws && draws == swapDraws) {
+        out->drawsLeft = matchReadInt(draws, matchAPI.drawsLeft);
+        out->drawsTotal = matchReadInt(draws, matchAPI.drawsTotal);
+    }
+    out->huSlotCursor = matchReadInt(hu, matchAPI.huCursor);
+    // All game-specific accesses above are backing-field reads; verify the
+    // primary root and exact child references before projecting observations.
+    Object *current;
+    int32_t sceneID = 0;
+    uint8_t endedAgain;
+    managed.field_get_value(scene, matchAPI.roundEnded, &endedAgain);
+    if (!staticObject(matchAPI.scene, matchAPI.instance, matchAPI.scene, &current) || current != scene ||
+        unityIdentity(current, matchAPI.scene, &sceneID) != OWNER_PRESENT || sceneID != out->sceneInstance ||
+        endedAgain != ended ||
+        (stats && !matchCurrentField(scene, matchAPI.sceneStats, matchAPI.stats, stats)) ||
+        (player && !matchCurrentField(scene, matchAPI.scenePlayer, matchAPI.player, player)) ||
+        (board && !matchCurrentField(scene, matchAPI.sceneBoard, matchAPI.scoreboard, board))) {
+        *out = (MahjongMatchObservation){0};
+        return true;
+    }
+    if (hp && !matchCurrentField(player, matchAPI.playerHP, matchAPI.hp, hp))
+        out->health.present = out->maxHealth.present = false;
+    if (soul && !matchCurrentField(player, matchAPI.playerSoul, matchAPI.soul, soul))
+        out->soul.present = out->maxSoul.present = false;
+    if (hand && !matchCurrentField(player, matchAPI.playerHand, matchAPI.hand, hand))
+        out->openingSwapsLeft.present = false;
+    if (swap && !matchCurrentField(player, matchAPI.playerSwap, matchAPI.swap, swap)) {
+        out->fetchNumber.present = out->drawsLeft.present = out->drawsTotal.present = false;
+    }
+    if (draws && (!matchCurrentField(stats, matchAPI.drawOwner, matchAPI.draws, draws) ||
+                  !matchCurrentField(swap, matchAPI.swapDrawOwner, matchAPI.draws, draws)))
+        out->drawsLeft.present = out->drawsTotal.present = false;
+    if (hu && !matchCurrentField(player, matchAPI.playerHu, matchAPI.hu, hu))
+        out->huSlotCursor.present = false;
+    MatchInt seedAgain = matchReadInt(scene, matchAPI.battleSeed);
+    if (!out->roundEnded && seed.present && seedAgain.present && seed.value == seedAgain.value &&
+        out->drawsLeft.present && out->drawsTotal.present)
+        *drawOwner = (MatchDrawOwner){{scene, player, stats, swap, draws}, seed.value};
+    return true;
+}
+static bool observeMatch(MahjongMatchObservation *out) {
+    MatchDrawOwner owner;
+    bool ok = observeMatchOwner(out, &owner);
+    if (ok && matchAPI.addDraws && owner.refs[0] && bindDrawOwner(owner))
+        memcpy(out->drawOwner, drawBinding.token, sizeof(out->drawOwner));
+    else
+        clearDrawBinding();
+    return ok;
+}
+
+static const char *matchJSONInt(MatchInt r, char text[24]) {
+    if (!r.present) return "null";
+    snprintf(text, 24, "%d", r.value);
+    return text;
+}
+static const char *matchJSONDecimal(MatchDecimal r, char text[42]) {
+    if (!r.present) return "null";
+    snprintf(text, 42, "\"%s\"", r.value);
+    return text;
+}
+static int formatMatch(const MahjongMatchObservation *r, char *text, size_t capacity) {
+    char i[14][24], d[4][42], ownerText[36] = "null";
+    if (r->drawOwner[0]) snprintf(ownerText, sizeof(ownerText), "\"%s\"", r->drawOwner);
+    return snprintf(text, capacity,
+        "{\"ownerObservation\":\"%s\",\"sceneInstance\":%s,\"roundEnded\":%s,"
+        "\"playerInstance\":%s,\"statisticsInstance\":%s,\"scoreboardInstance\":%s,"
+        "\"health\":%s,\"maxHealth\":%s,\"soul\":%s,\"maxSoul\":%s,"
+        "\"turnCount\":%s,\"openingSwapsLeft\":%s,\"drawsLeft\":%s,\"drawsTotal\":%s,"
+        "\"fetchNumber\":%s,\"huSlotCursor\":%s,\"drawOwner\":%s,\"playerScore\":%s,\"opponentScore\":%s,"
+        "\"statisticsPlayerScore\":%s,\"statisticsOpponentScore\":%s}",
+        ownerObservationName(r->owner),
+        matchJSONInt((MatchInt){r->owner == OWNER_PRESENT, r->sceneInstance}, i[0]),
+        r->roundEndedKnown ? (r->roundEnded ? "true" : "false") : "null",
+        matchJSONInt(r->playerInstance, i[1]), matchJSONInt(r->statisticsInstance, i[2]),
+        matchJSONInt(r->scoreboardInstance, i[3]), matchJSONInt(r->health, i[4]),
+        matchJSONInt(r->maxHealth, i[5]), matchJSONInt(r->soul, i[6]), matchJSONInt(r->maxSoul, i[7]),
+        matchJSONInt(r->turnCount, i[8]), matchJSONInt(r->openingSwapsLeft, i[9]),
+        matchJSONInt(r->drawsLeft, i[10]), matchJSONInt(r->drawsTotal, i[11]),
+        matchJSONInt(r->fetchNumber, i[12]), matchJSONInt(r->huSlotCursor, i[13]), ownerText,
+        matchJSONDecimal(r->playerScore, d[0]), matchJSONDecimal(r->opponentScore, d[1]),
+        matchJSONDecimal(r->statisticsPlayerScore, d[2]), matchJSONDecimal(r->statisticsOpponentScore, d[3]));
+}
+#endif

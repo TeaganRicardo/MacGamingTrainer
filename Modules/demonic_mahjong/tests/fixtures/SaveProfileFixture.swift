@@ -23,6 +23,7 @@ private func refuses(_ label: String, _ action: () throws -> Void) throws {
 
 @main struct Fixture {
     static func main() throws {
+        try ProgressionWireFixture.run()
         let base = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let home = base.appendingPathComponent("home")
         let storage = base.appendingPathComponent("storage")

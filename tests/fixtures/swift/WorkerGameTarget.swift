@@ -248,6 +248,35 @@ private func checkOnlineSession(_ directory: URL) throws {
           "stale completion cannot write, ACK or replay on a replacement binding")
 }
 
+/// A Worker dies after ACK but before retiring its exact confirmed journal
+/// row. The replacement can name that receipt even though no native peer has
+/// retained it. Old terminal-unconfirmed history remains nonblocking.
+private func checkConfirmedRecoveryWithoutRetainedReceipt(_ directory: URL) throws {
+    let path = directory.appendingPathComponent("ack-before-retire.json")
+    let codec = JournalFormat.availableReceipts(version: 3, previous: .ownedMailboxReceipts(version: 2))
+    let journal = RuntimeRecoveryJournal(path: path, codec: codec)
+    let lifetime = ProcessLifetime(pid: 20, identity: "same-process")
+    let key = OwnedMailboxReceiptKey(generationHigh: 1, generationLow: 2, sequence: 3, requestID: "lost-ack-reply")!
+    let mutation = try journal.beginOnline(lifetime, method: "set", requestID: key.requestID, receiptKey: key)
+    let receipt = ["actual": 19]
+    try mutation.recordConfirmation(receipt)
+    try mutation.acknowledgeConfirmed {}
+    let replacement = RuntimeRecoveryJournal(path: path, codec: codec)
+    check(try replacement.confirmedRecoveryRequestID(for: lifetime) == key.requestID,
+          "replacement discovers the exact confirmed request without a retained native receipt")
+    check(try replacement.confirmedRecoveryRequestID(for: .init(pid: 20, identity: "other-process")) == nil,
+          "no recovery authority for reused PID")
+    check(try replacement.settleOwnedMailbox(lifetime, key: key, receipt: receipt, release: {}),
+          "healthy no-pending lease retires already-confirmed result")
+    check(try replacement.confirmedRecoveryRequestID(for: lifetime) == nil, "settled receipt does not keep route blocked")
+
+    let terminalKey = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 1, requestID: "terminal-history")!
+    let terminal = try journal.beginOnline(lifetime, method: "set", requestID: terminalKey.requestID, receiptKey: terminalKey)
+    try terminal.recordUnconfirmed(nil)
+    try terminal.acknowledgeUnconfirmed {}
+    check(try replacement.confirmedRecoveryRequestID(for: lifetime) == nil, "terminal-unconfirmed history is not a confirmed recovery request")
+}
+
 /// A game folder without an application bundle, in any Steam library.
 private func checkInstalledFile(_ home: URL) throws {
     let files = FileManager.default
@@ -414,6 +443,7 @@ enum WorkerGameTargetTest {
         #endif
         try checkInstalledFile(home)
         try checkOnlineSession(home)
+        try checkConfirmedRecoveryWithoutRetainedReceipt(home)
         let uniqueHome = home.appendingPathComponent("unique")
         try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)
         try checkUniqueInstall(uniqueHome)

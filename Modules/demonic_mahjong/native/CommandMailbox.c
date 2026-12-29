@@ -44,25 +44,29 @@ static void mahjong_rendezvous_queued(uint32_t peer_pid) {
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
 #define MGT_MAILBOX_DISCARDS_OBSERVATIONS 1
+#define MGT_MAILBOX_RETAINS_RECEIPT 1
 typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MailboxConsumer.h"
 #include "MahjongManaged.h"
+#include "MahjongMatch.h"
+#include "MahjongMatchMutations.h"
+#include "MahjongInventory.h"
+#include "MahjongProgression.h"
 
-enum { INVALID_PACKET = -10, OBSERVATION_FAILED = -11 };
+enum { INVALID_PACKET = -10, OBSERVATION_FAILED = -11, MUTATION_REFUSED = -20, MUTATION_UNCONFIRMED = -21 };
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
-    return status == INVALID_PACKET || status == OBSERVATION_FAILED;
+    return status == INVALID_PACKET || status == OBSERVATION_FAILED || status == MUTATION_REFUSED;
 }
 static int mgtMailboxIsReady(void) {
     return atomic_load_explicit(&mahjong_unity_started, memory_order_acquire);
 }
-static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
-    if (request->length != 6 || memcmp(request->source, "status", 6) != 0) {
-        const char error[] = "invalid";
-        finishRequest(lease, request, MGT_MAILBOX_ERROR, INVALID_PACKET, error, sizeof(error)-1, started);
-        return;
-    }
+static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     MahjongObservation snapshot = {0};
-    bool ready = observeMahjong(&snapshot);
+    MahjongLiveProfile profile = {0};
+    bool ready = observeMahjong(&snapshot, &profile);
+    const char *owner = ready ? observeProfileBinding(snapshot, profile) : NULL;
+    char ownerText[36] = "null";
+    if (owner) snprintf(ownerText, sizeof(ownerText), "\"%s\"", owner);
     char manager[24] = "null", global[24] = "null", slot[24] = "null", currencies[256] = "null";
     if (snapshot.managerObservation == OWNER_PRESENT) snprintf(manager, sizeof(manager), "%d", snapshot.managerInstance);
     if (snapshot.globalObservation == OWNER_PRESENT) snprintf(global, sizeof(global), "%d", snapshot.globalInstance);
@@ -71,18 +75,87 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         snprintf(currencies, sizeof(currencies), "{\"cashTokenCount\":%d,\"pullTokenCount\":%d,\"fragmentCount\":%d,\"lowTokenCount\":%d,\"premiumTokenCount\":%d}",
                  snapshot.currencies[0], snapshot.currencies[1], snapshot.currencies[2],
                  snapshot.currencies[3], snapshot.currencies[4]);
-    char reply[512];
-    int length = snprintf(reply, sizeof(reply),
-        "{\"command\":\"status\",\"runtimeReady\":%s,\"managerObservation\":\"%s\",\"globalObservation\":\"%s\",\"saveObservation\":\"%s\",\"managerInstance\":%s,\"globalInstance\":%s,\"saveSlot\":%s,\"hasSaver\":%s,\"currencies\":%s}",
+    MahjongMatchObservation match = {0};
+    char matchText[768] = "null";
+    if (observeMatch(&match)) {
+        int n = formatMatch(&match, matchText, sizeof(matchText));
+        if (n <= 0 || (size_t)n >= sizeof(matchText)) memcpy(matchText, "null", 5);
+    }
+    MahjongInventoryObservation inventory = {0};
+    // Status commands run serially on the game thread. Keep bulky inventory
+    // row formatting off that thread's stack and off mutation receipts.
+    static char inventoryText[32768];
+    memcpy(inventoryText, "null", 5);
+    if (observeInventory(&inventory, inventoryRows)) {
+        int n = formatInventory(&inventory, inventoryText, sizeof(inventoryText));
+        if (n <= 0 || (size_t)n >= sizeof(inventoryText)) memcpy(inventoryText, "null", 5);
+    }
+    disposeInventory(&inventory);
+    return snprintf(reply, capacity,
+        "{\"command\":\"status\",\"runtimeReady\":%s,\"managerObservation\":\"%s\",\"globalObservation\":\"%s\",\"saveObservation\":\"%s\",\"managerInstance\":%s,\"globalInstance\":%s,\"saveSlot\":%s,\"hasSaver\":%s,\"currencies\":%s,\"profileOwner\":%s,\"currencyWritable\":%s,\"match\":%s,\"inventory\":%s}",
         ready ? "true" : "false", ownerObservationName(snapshot.managerObservation),
         ownerObservationName(snapshot.globalObservation), ownerObservationName(snapshot.saveObservation),
-        manager, global, slot, snapshot.saveObservation == OWNER_PRESENT ? "true" : "false", currencies);
-    if (length <= 0 || (size_t)length >= sizeof(reply)) {
-        const char error[] = "observation";
-        finishObservation(lease, request, MGT_MAILBOX_ERROR, OBSERVATION_FAILED, error, sizeof(error)-1, started);
-    } else {
-        finishObservation(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, (size_t)length, started);
+        manager, global, slot, snapshot.saveObservation == OWNER_PRESENT ? "true" : "false", currencies,
+        ownerText, owner ? "true" : "false", matchText, inventoryText);
+}
+static void finishMutation(MailboxLease *lease, const MGTMailboxRequest *request,
+                           uint64_t started, const char *command, const char *owner,
+                           const char *currency, int32_t requested, int32_t actual,
+                           bool hasActual, bool startedMutation, bool confirmed) {
+    if (!startedMutation) {
+        const char error[] = "owner_unavailable";
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, MUTATION_REFUSED, error, sizeof(error)-1, started);
+        return;
     }
+    char observed[4096], actualText[24] = "null", reply[4352], currencyText[64] = "";
+    int observedLength = formatStatus(observed, sizeof(observed), false);
+    if (observedLength <= 0 || (size_t)observedLength >= sizeof(observed)) {
+        memcpy(observed, "null", 5);
+        confirmed = false;
+    }
+    if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
+    if (currency) snprintf(currencyText, sizeof(currencyText), ",\"currency\":\"%s\"", currency);
+    int length = snprintf(reply, sizeof(reply),
+        "{\"command\":\"%s\",\"owner\":\"%s\"%s,\"requested\":%d,\"actual\":%s,\"status\":%s}",
+        command, owner, currencyText, requested, actualText, observed);
+    if (length <= 0 || (size_t)length >= sizeof(reply)) {
+        const char error[] = "mutation_readback";
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, MUTATION_UNCONFIRMED, error, sizeof(error)-1, started);
+    } else if (confirmed) {
+        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, (size_t)length, started);
+    } else {
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, MUTATION_UNCONFIRMED, reply, (size_t)length, started);
+    }
+}
+static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
+    if (request->length == 6 && memcmp(request->source, "status", 6) == 0) {
+        static char reply[65536];
+        int length = formatStatus(reply, sizeof(reply), true);
+        if (length <= 0 || (size_t)length >= sizeof(reply)) {
+            const char error[] = "observation";
+            finishObservation(lease, request, MGT_MAILBOX_ERROR, OBSERVATION_FAILED, error, sizeof(error)-1, started);
+        } else {
+            finishObservation(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, (size_t)length, started);
+        }
+        return;
+    }
+    CurrencyRequest currency;
+    int32_t actual = 0; bool hasActual = false;
+    if (parseCurrency(request, &currency)) {
+        CurrencyOutcome result = executeCurrency(currency, &actual, &hasActual);
+        finishMutation(lease, request, started, "currency", currency.owner, currency.id, currency.requested,
+                       actual, hasActual, result != CURRENCY_NOT_STARTED, result == CURRENCY_CONFIRMED);
+        return;
+    }
+    MatchDrawRequest draw;
+    if (parseMatchDrawsLeft(request, &draw)) {
+        MatchOutcome result = executeMatchDrawsLeft(draw, &actual, &hasActual);
+        finishMutation(lease, request, started, "match_draws_left", draw.owner, NULL, draw.requested,
+                       actual, hasActual, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
+        return;
+    }
+    const char error[] = "invalid";
+    finishRequest(lease, request, MGT_MAILBOX_ERROR, INVALID_PACKET, error, sizeof(error)-1, started);
 }
 static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64_t lo,
                                           uint32_t owner, char *output, size_t size) {
@@ -107,6 +180,10 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             failure(output, size, INSTALL_FAILURE, "Cannot watch the authenticated mailbox producer lifetime"), owner);
     int installed = mgtMailboxFinishRendezvousInstall(&candidate, wake, 0, owner);
     if (installed == 0) {
+        // UI owner intents belong to this authenticated lease, not a
+        // disconnected producer's retained draft.
+        clearProfileBinding();
+        clearDrawBinding();
         if (!mgtLeaseActivate(&mahjong_watch, watch, owner_identity))
             (void)mgt_mailbox_close(slot, hi, lo);
     } else mgtLeaseDiscard(watch, true);
@@ -160,6 +237,9 @@ static int mahjongUnityStart(const char *path, char *diagnostic, size_t size) {
     if (verifyGame(diagnostic, size)) return INSTALL_FAILURE;
     if (!resolveGameAssembly() || !bindManaged())
         return failure(diagnostic, size, INSTALL_NOT_READY, "Demonic Mahjong IL2CPP runtime not ready");
+    (void)bindMatch(gameImage, coreImage);
+    (void)bindInventory(gameImage, coreImage);
+    (void)bindProgression(gameImage, coreImage);
     atomic_store_explicit(&mahjong_unity_started, true, memory_order_release);
     int rc = mgtRdvStart(path, diagnostic, size);
     if (rc) atomic_store_explicit(&mahjong_unity_started, false, memory_order_release);
@@ -173,6 +253,8 @@ static void mahjongUpdate(void) {
     uint64_t epoch = atomic_load_explicit(&mahjong_watch.activeEpoch, memory_order_acquire);
     if (slot && lost) {
         (void)mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
+        clearProfileBinding();
+        clearDrawBinding();
         if (epoch) mgtLeaseRetire(&mahjong_watch);
     }
     mgtCommandMailboxPump();

@@ -29,10 +29,8 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, "{}", 2, started);
     }
 }
-static void fresh(void) {
+static void replaceSlot(void) {
     free(active_lease.slot);
-    memset(&observation_receipt, 0, sizeof(observation_receipt));
-    process_tainted = 0;
     active_lease.slot = calloc(1, sizeof(MGTMailboxSlot));
     assert(active_lease.slot);
     active_lease.hi = 9;
@@ -40,6 +38,16 @@ static void fresh(void) {
     // Same-process producer for the fixture; explicit close simulates release.
     assert(mgt_mailbox_init(active_lease.slot, active_lease.hi, active_lease.lo,
                             getpid(), getpid()) == MGT_MAILBOX_OK);
+}
+static void fresh(void) {
+    memset(&observation_receipt, 0, sizeof(observation_receipt));
+    process_tainted = 0;
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    receipt_pending = 0;
+    memset(&retained_receipt, 0, sizeof(retained_receipt));
+    memset(&completed_receipt, 0, sizeof(completed_receipt));
+#endif
+    replaceSlot();
 }
 static void submit(const char *command, uint64_t sequence) {
     assert(mgt_mailbox_submit(active_lease.slot, active_lease.hi, active_lease.lo,
@@ -65,6 +73,9 @@ static void ack(uint64_t sequence) {
 }
 static void retirable(void) {
     assert(canRetireLease(NULL, 0) == 0 && !process_tainted);
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    assert(!receipt_pending); // pure reads must not create mutation recovery records
+#endif
 }
 static void restartRequired(void) {
     assert(canRetireLease(NULL, 0) == INSTALL_RESTART_REQUIRED && process_tainted);
@@ -75,6 +86,12 @@ int main(void) {
     assert(canRetireLease(NULL, 0) == INSTALL_FAILURE && !process_tainted); // competing live lease
     closeLease();
     retirable(); // missing ACK after terminal pure observation
+    // Match production's replacement lease: preserve the resident's globals,
+    // including the prior witness, without making a fresh mock process.
+    replaceSlot();
+    complete("status", 1);
+    ack(1);
+    assert(!process_tainted);
 
     fresh();
     complete("status", 1);
@@ -94,7 +111,23 @@ int main(void) {
     complete("edit", 2);
     assert(mutations == 1);
     closeLease();
+#if defined(MGT_MAILBOX_RETAINS_RECEIPT)
+    // The new module opts into both mechanisms: a real terminal mutation
+    // remains evidence and blocks its replacement lease until exact recovery.
+    assert(canRetireLease(NULL, 0) == 0 && !process_tainted && receipt_pending);
+    assert(retained_receipt.sequence == 2 && retained_receipt.outcome == MGT_MAILBOX_SUCCESS);
+    MGTMailboxRdvRetainedKey key = {active_lease.hi, active_lease.lo, 2};
+    replaceSlot();
+    submit("status", 1);
+    mgtCommandMailboxPump();
+    assert(mgt_mailbox_state(active_lease.slot) == MGT_MAILBOX_POSTED);
+    assert(mgtMailboxResolveRetained(getpid(), active_lease.hi, active_lease.lo,
+           MGT_RDV_RETAINED_ACCEPT, &key, -1, NULL, NULL, 0) == 0 && !receipt_pending);
+    mgtCommandMailboxPump();
+    ack(1);
+#else
     restartRequired(); // a previous observation never excuses a later mutation
+#endif
 
     fresh();
     complete("status", 1);
@@ -102,6 +135,15 @@ int main(void) {
     complete("edit", 2);
     poisonLease();
     restartRequired();
+
+    fresh();
+    complete("status", 1);
+    ack(1);
+    complete("edit", 2);
+    active_lease.slot->sequence = 1;
+    atomic_store_explicit(&active_lease.slot->highest_sequence, 1, memory_order_release);
+    closeLease();
+    restartRequired(); // producer cannot reuse the old discarded-observation key
 
     fresh();
     submit("status", 1);

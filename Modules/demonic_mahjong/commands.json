@@ -137,5 +137,19 @@
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,
     "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_profile_currency",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_draws_remaining",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
   }
 ]

@@ -18,13 +18,15 @@ def run():
     state = backend / "State"
     runtime = ROOT / "Sources/Core/Runtime"
     sources = [
-        *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable")),
+        *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable", "WorkbenchState")),
         ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerSave.swift",
         *(state / f"{name}.swift" for name in ("BackendFiles", "AtomicFilePublication", "BackendTargetProbe",
                                                "RuntimeRecovery", "SteamBundleInstall", "WorkerLifecycle")),
         *sorted((backend / "Save").glob("*.swift")),
         MODULE / "worker/Save/DemonicMahjongSaveCodec.swift",
+        MODULE / "worker/Live/DemonicMahjongProgression.swift",
+        MODULE / "tests/fixtures/ProgressionWireFixture.swift",
         MODULE / "tests/fixtures/SaveProfileFixture.swift",
     ]
     flags = []
@@ -33,6 +35,13 @@ def run():
         flags = ["-I", ROOT / "Native/LinuxWorker"]
     with tempfile.TemporaryDirectory(prefix="mgt-demonic-save-") as temp:
         base = Path(temp)
+        native = base / "profile-binding"
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-Wno-unused-function", "-I", MODULE / "native", "-I", ROOT / "Native/CommandMailbox",
+                        MODULE / "tests/fixtures/ProfileBinding.c", "-o", native], check=True)
+        native_result = subprocess.run([native], check=True, capture_output=True, text=True, timeout=10)
+        assert "mahjong_profile_binding_ok" in native_result.stdout
+        print(native_result.stdout, end="")
         binary = base / "save-fixture"
         build_offline_fixture("demonic_mahjong_save", modules=[], private=True, flags=flags,
                               output=binary, harness_sources=sources)

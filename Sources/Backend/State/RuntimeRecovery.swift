@@ -511,6 +511,18 @@ final class RuntimeRecoveryJournal {
         try earlierMailboxEvidence(for: lifetime, requestID: nil)?.requestID
     }
 
+    /// A Worker can die after its native ACK but before retiring the durable
+    /// confirmed row. A new healthy lease has no retained receipt in that
+    /// case. Only this exact same-lifetime keyed confirmation is recoverable;
+    /// acknowledged terminal-unconfirmed history is not a route blocker.
+    func confirmedRecoveryRequestID(for lifetime: ProcessLifetime) throws -> String? {
+        guard codec.supportsOwnedMailbox, let document = try read(), lifetime.same(document.lifetime) else { return nil }
+        let confirmed = document.requests.filter { $0.outcome == .confirmed }
+        guard confirmed.count == 1, let id = confirmed.first?.requestID,
+              Self.ownedMailboxRow(in: document, lifetime, requestID: id) != nil else { return nil }
+        return id
+    }
+
     /// Call only when the native peer actually reports a retained receipt.
     /// The last completed unconfirmed action may have been persisted just
     /// before a worker died without acknowledging it.

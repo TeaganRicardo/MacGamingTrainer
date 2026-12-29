@@ -146,12 +146,15 @@
               "icon": "starBase",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "set_profile_currency",
+                  "params": {
+                    "currency": "merit"
+                  },
                   "valueParam": "value"
                 },
                 "count": {
                   "minimum": 0,
-                  "maximum": 99999999,
+                  "maximum": 2147483647,
                   "whole": true
                 }
               }
@@ -163,12 +166,15 @@
               "icon": "crystal",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "set_profile_currency",
+                  "params": {
+                    "currency": "essence"
+                  },
                   "valueParam": "value"
                 },
                 "count": {
                   "minimum": 0,
-                  "maximum": 99999999,
+                  "maximum": 2147483647,
                   "whole": true
                 }
               }
@@ -328,12 +334,12 @@
               "icon": "layers",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "set_draws_remaining",
                   "valueParam": "value"
                 },
                 "count": {
                   "minimum": 0,
-                  "maximum": 99,
+                  "maximum": 2147483647,
                   "whole": true
                 }
               }

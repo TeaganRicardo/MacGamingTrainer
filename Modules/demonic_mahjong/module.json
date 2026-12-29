@@ -27,7 +27,7 @@
   },
   "steamAppId": "3444020",
   "hostCapabilities": {
-    "recoversLostOutcomes": false,
+    "recoversLostOutcomes": true,
     "quitResetSettingsPaths": [],
     "presentationKeyPrefix": "demonicMahjong.",
     "workbench": "workbench.json"

@@ -1,0 +1,380 @@
+#define _DEFAULT_SOURCE 1
+#include <assert.h>
+#include <stddef.h>
+#include <stdio.h>
+#include "MailboxProtocol.h"
+#include "MahjongInventory.h"
+#include "MahjongMatchMutations.h"
+
+struct Il2CppClass { int id; };
+struct Il2CppObject {
+    Class *klass;
+    int32_t unityID;
+    Object *refs[5];
+    int32_t ints[4];
+    uint8_t flag;
+    Object *decimals[2];
+};
+struct FieldInfo { size_t offset, size; };
+struct MethodInfo { int id; };
+
+static Class unityClass = {1}, intClass = {2}, boolClass = {3}, decimalClass = {4};
+static Method isAlive = {1}, instanceID = {2}, addDraws = {3};
+static int mutations;
+static bool raiseAfterDraw, replaceAfterDraw;
+static Field staticRoot;
+static Object *currentRoot;
+static Field playerField = {offsetof(Object, refs[0]), sizeof(Object *)};
+static Field statsField = {offsetof(Object, refs[1]), sizeof(Object *)};
+static Field boardField = {offsetof(Object, refs[2]), sizeof(Object *)};
+static Field flagField = {offsetof(Object, flag), sizeof(uint8_t)};
+static Field int0 = {offsetof(Object, ints[0]), sizeof(int32_t)};
+static Field int1 = {offsetof(Object, ints[1]), sizeof(int32_t)};
+static Field int2 = {offsetof(Object, ints[2]), sizeof(int32_t)};
+static Field int3 = {offsetof(Object, ints[3]), sizeof(int32_t)};
+static Field soulField = {offsetof(Object, refs[1]), sizeof(Object *)};
+static Field handField = {offsetof(Object, refs[2]), sizeof(Object *)};
+static Field swapField = {offsetof(Object, refs[3]), sizeof(Object *)};
+static Field huField = {offsetof(Object, refs[4]), sizeof(Object *)};
+static Field decimal0 = {offsetof(Object, decimals[0]), sizeof(Object *)};
+static Field decimal1 = {offsetof(Object, decimals[1]), sizeof(Object *)};
+
+static Field *changeRootOnRead, *replaceReferenceOnRead;
+static Object **referenceToReplace, *replacementReference;
+static Object boxedBool = {.klass = &boolClass}, boxedInt = {.klass = &intClass};
+static Object *weakTargets[64];
+static uintptr_t nextWeak = 1;
+static uintptr_t weakRef(Object *object, bool resurrection) {
+    assert(object && !resurrection && nextWeak < sizeof(weakTargets)/sizeof(*weakTargets));
+    uintptr_t ref = nextWeak++;
+    weakTargets[ref] = object;
+    return ref;
+}
+static Object *weakTarget(uintptr_t ref) { return weakTargets[ref]; }
+static void freeWeak(uintptr_t ref) { assert(ref < nextWeak); weakTargets[ref] = NULL; }
+static bool initialized(Class *c) { return c != NULL; }
+static Class *objectClass(Object *object) { return object->klass; }
+static bool assignable(Class *expected, Class *observed) { return expected == observed; }
+static void *threadCurrent(void) { return &staticRoot; }
+static void readStatic(Field *f, void *out) { assert(f == &staticRoot); *(Object **)out = currentRoot; }
+static void readField(Object *owner, Field *field, void *out) {
+    assert(owner && field);
+    memcpy(out, (char *)owner + field->offset, field->size);
+    if (field == changeRootOnRead) currentRoot = NULL;
+    if (field == replaceReferenceOnRead) *referenceToReplace = replacementReference;
+}
+static Object *boxedField(Field *field, Object *owner) {
+    Object *value;
+    readField(owner, field, &value);
+    return value;
+}
+static Object *invoke(const Method *method, void *owner, void **args, Exception **exception) {
+    *exception = NULL;
+    if (method->id == 1) {
+        Object *candidate = args[0];
+        boxedBool.flag = candidate->unityID != 0;
+        return &boxedBool;
+    }
+    if (method->id == 3) {
+        assert(owner && args && !*(uint8_t *)args[1]);
+        ++mutations;
+        ((Object *)owner)->ints[0] += *(int32_t *)args[0];
+        if (raiseAfterDraw) *exception = (Exception *)owner;
+        if (replaceAfterDraw) currentRoot = NULL;
+        return NULL;
+    }
+    assert(method->id == 2 && owner);
+    boxedInt.ints[0] = ((Object *)owner)->unityID;
+    return &boxedInt;
+}
+static void *unbox(Object *box) {
+    if (box->klass == &boolClass) return &box->flag;
+    assert(box->klass == &intClass);
+    return box->ints;
+}
+
+static void mockBindings(void) {
+    managed.thread_current = threadCurrent;
+    managed.object_get_class = objectClass;
+    managed.class_is_assignable_from = assignable;
+    managed.class_is_inited = initialized;
+    managed.field_static_get_value = readStatic;
+    managed.field_get_value = readField;
+    managed.field_get_value_object = boxedField;
+    managed.runtime_invoke = invoke;
+    managed.object_unbox = unbox;
+    managed.gchandle_new_weakref = weakRef;
+    managed.gchandle_get_target = weakTarget;
+    managed.gchandle_free = freeWeak;
+    api.unityObject = &unityClass;
+    api.boolean = &boolClass;
+    api.integer = &intClass;
+    api.identity = &instanceID;
+    api.isAlive = &isAlive;
+    matchAPI.ready = true;
+    matchAPI.scene = matchAPI.player = matchAPI.stats = matchAPI.scoreboard =
+        matchAPI.hp = matchAPI.soul = matchAPI.hand = matchAPI.swap = matchAPI.draws = matchAPI.hu = &unityClass;
+    matchAPI.decimal = &decimalClass;
+    matchAPI.instance = &staticRoot;
+    matchAPI.scenePlayer = &playerField;
+    matchAPI.sceneStats = &statsField;
+    matchAPI.sceneBoard = &boardField;
+    matchAPI.roundEnded = &flagField;
+    matchAPI.battleSeed = &int3;
+    matchAPI.addDraws = &addDraws;
+    matchAPI.playerHP = &playerField;
+    matchAPI.playerSoul = &soulField;
+    matchAPI.playerHand = &handField;
+    matchAPI.playerSwap = &swapField;
+    matchAPI.playerHu = &huField;
+    matchAPI.hpValue = matchAPI.soulValue = &int0;
+    matchAPI.hpMax = matchAPI.soulMax = &int1;
+    matchAPI.turnCount = &int0;
+    matchAPI.statsPlayer = matchAPI.boardPlayer = &decimal0;
+    matchAPI.statsOpponent = matchAPI.boardOpponent = &decimal1;
+    matchAPI.initSwaps = &int0;
+    matchAPI.drawOwner = matchAPI.swapDrawOwner = &playerField;
+    matchAPI.drawsLeft = &int0;
+    matchAPI.drawsTotal = &int1;
+    matchAPI.fetchNumber = &int0;
+    matchAPI.huCursor = &int0;
+    matchAPI.decimalFlags = &int0;
+    matchAPI.decimalHigh = &int1;
+    matchAPI.decimalLow = &int2;
+    matchAPI.decimalMiddle = &int3;
+}
+
+static void testExactDecimals(void) {
+    char text[40];
+    assert(matchDecimalText(0, UINT32_MAX, UINT32_MAX, UINT32_MAX, text));
+    assert(!strcmp(text, "79228162514264337593543950335"));
+    assert(matchDecimalText(UINT32_C(0x801c0000), 0, 1, 0, text));
+    assert(!strcmp(text, "-0.0000000000000000000000000001"));
+    assert(matchDecimalText(UINT32_C(0x00020000), 0, 12345, 0, text));
+    assert(!strcmp(text, "123.45"));
+    assert(!matchDecimalText(UINT32_C(0x001d0000), 0, 1, 0, text));
+    assert(!matchDecimalText(1, 0, 1, 0, text));
+}
+
+typedef struct {
+    Object base;
+    Object *items[3];
+} MockInventoryArray;
+
+static uint32_t mockInventoryArrayLength(Object *array) { return (uint32_t)array->ints[0]; }
+static uint32_t mockInventoryArrayBytes(Object *array) { return mockInventoryArrayLength(array) * sizeof(Object *); }
+static uint32_t mockInventoryArrayHeader(void) { return offsetof(MockInventoryArray, items); }
+
+static void testInventoryItems(void) {
+    Class listClass = {5}, arrayClass = {6};
+    managed.array_length = mockInventoryArrayLength;
+    managed.array_get_byte_length = mockInventoryArrayBytes;
+    managed.array_object_header_size = mockInventoryArrayHeader;
+    InventoryList listBinding = {.type = &listClass, .reference = &soulField, .size = &int0,
+        .version = &int1, .items = &handField, .array = &arrayClass, .element = &unityClass};
+    InventoryDisplay displayBinding = {.type = &unityClass, .id = &int0, .level = &int1};
+    Object first = {.klass = &unityClass, .unityID = 35, .ints = {111, 2}};
+    Object second = {.klass = &unityClass, .unityID = 36, .ints = {111, 3}};
+    MockInventoryArray array = {.base = {.klass = &arrayClass, .ints = {3}}, .items = {&first, &second, NULL}};
+    MockInventoryArray replacement = {.base = {.klass = &arrayClass, .ints = {3}}, .items = {&second, &first, NULL}};
+    Object list = {.klass = &listClass, .refs = {NULL, NULL, &array.base}, .ints = {2, 7}};
+    Object container = {.klass = &unityClass, .unityID = 37, .refs = {NULL, &list}};
+    changeRootOnRead = NULL;
+
+    InventoryItems items = readInventoryItems(&list, listBinding, displayBinding, &container, &unityClass, (MatchInt){true,2});
+    assert(items.present && items.version == 7 && items.count == 2);
+    assert(items.items[0].instance == 35 && items.items[1].instance == 36);
+    assert(items.items[0].id == 111 && items.items[1].id == 111 && items.items[1].level.value == 3);
+    char json[256], small[20];
+    assert(formatInventoryItems(items,json,sizeof(json)) > 0 && strstr(json,"\"instance\":35") && strstr(json,"\"instance\":36"));
+    assert(formatInventoryItems(items,small,sizeof(small)) == 4 && !strcmp(small,"null"));
+    disposeInventoryItems(&items);
+    assert(!items.present && !items.items);
+
+    // The same catalog ID may appear on distinct physical objects, but the
+    // same physical Unity instance appearing twice is not a complete list.
+    array.items[1] = &first;
+    items = readInventoryItems(&list, listBinding, displayBinding, &container, &unityClass, (MatchInt){true,2});
+    assert(!items.present);
+    array.items[1] = &second;
+    items = readInventoryItems(&list, listBinding, displayBinding, &container, &unityClass, (MatchInt){true,4});
+    assert(!items.present); // logical count exceeds array length
+    replaceReferenceOnRead = &int0;
+    referenceToReplace = &list.refs[2];
+    replacementReference = &replacement.base;
+    items = readInventoryItems(&list, listBinding, displayBinding, &container, &unityClass, (MatchInt){true,2});
+    assert(!items.present); // changed backing array during read
+    replaceReferenceOnRead = NULL;
+
+    list.ints[0] = 0;
+    items = readInventoryItems(&list, listBinding, displayBinding, &container, &unityClass, (MatchInt){true,0});
+    assert(items.present && !items.count);
+    assert(formatInventoryItems(items,json,sizeof(json)) > 0 && strstr(json,"\"items\":[]"));
+    disposeInventoryItems(&items);
+    puts("demonic_mahjong_owned_inventory_items_ok");
+}
+
+static void testInventory(void) {
+    // Different classes distinguish the ordinary list from Unity's scene objects.
+    Class listClass = {5};
+    inventoryAPI.ready = true;
+    inventoryAPI.spirit = inventoryAPI.relic = inventoryAPI.offering = &unityClass;
+    inventoryAPI.playerSpirit = &playerField;
+    inventoryAPI.sceneRelic = &statsField;
+    inventoryAPI.sceneOffering = &boardField;
+    inventoryAPI.playerOffering = &soulField;
+    inventoryAPI.relicSpirit = inventoryAPI.offeringPlayer = &playerField;
+    inventoryAPI.spiritSlotCount = &int1;
+    inventoryAPI.spiritDisplays = inventoryAPI.relicDisplays = inventoryAPI.offeringDisplays =
+        (InventoryList){ .reference = &soulField, .size = &int0, .type = &listClass };
+
+    Object spiritList = {.klass = &listClass, .ints = {2}};
+    Object relicList = {.klass = &listClass, .ints = {3}};
+    Object offeringList = {.klass = &listClass, .ints = {1}};
+    Object changedList = {.klass = &listClass, .ints = {7}};
+    Object spirit = {.klass = &unityClass, .unityID = 21, .refs = {NULL, &spiritList}, .ints = {0, 4}};
+    Object relic = {.klass = &unityClass, .unityID = 22, .refs = {&spirit, &relicList}};
+    Object offering = {.klass = &unityClass, .unityID = 23, .refs = {NULL, &offeringList}};
+    Object player = {.klass = &unityClass, .unityID = 24, .refs = {&spirit, &offering}};
+    offering.refs[0] = &player;
+    Object scene = {.klass = &unityClass, .unityID = 25, .refs = {&player, &relic, &offering}};
+
+    changeRootOnRead = NULL;
+    currentRoot = NULL;
+    MahjongInventoryObservation r;
+    assert(observeInventory(&r, true) && r.owner == OWNER_ABSENT && !r.spiritSlots.present);
+    currentRoot = &scene;
+    assert(observeInventory(&r, true) && r.owner == OWNER_PRESENT && r.sceneInstance == 25);
+    assert(r.playerInstance.value == 24 && r.spiritContainerInstance.value == 21 && r.relicContainerInstance.value == 22 && r.offeringContainerInstance.value == 23);
+    assert(r.spiritSlots.present && r.spiritSlots.value == 4 && r.spiritCount.present && r.spiritCount.value == 2);
+    assert(r.relicCount.present && r.relicCount.value == 3 && r.offeringCount.present && r.offeringCount.value == 1);
+    char json[512];
+    assert(formatInventory(&r, json, sizeof(json)) > 0 && strstr(json, "\"spiritSlots\":4"));
+
+    relic.refs[0] = &offering; // An old or other-player relic container cannot confer ownership.
+    assert(observeInventory(&r, true) && !r.relicContainerInstance.present && !r.relicCount.present && r.spiritSlots.present && r.offeringCount.present);
+    relic.refs[0] = &spirit;
+    offering.refs[0] = &relic;
+    assert(observeInventory(&r, true) && !r.offeringContainerInstance.present && !r.offeringCount.present && r.relicCount.present);
+    offering.refs[0] = &player;
+
+    spirit.unityID = 0;
+    assert(observeInventory(&r, true) && !r.spiritSlots.present && !r.spiritCount.present && !r.relicCount.present && r.offeringCount.present);
+    spirit.unityID = 21;
+    spiritList.ints[0] = -1;
+    assert(observeInventory(&r, true) && r.spiritSlots.present && !r.spiritCount.present && r.offeringCount.present);
+    spiritList.ints[0] = 2;
+
+    scene.flag = 1;
+    assert(observeInventory(&r, true) && r.owner == OWNER_PRESENT && !r.spiritSlots.present && !r.offeringCount.present);
+    scene.flag = 0;
+    replaceReferenceOnRead = &int0;
+    referenceToReplace = &spirit.refs[1];
+    replacementReference = &changedList;
+    assert(observeInventory(&r, true) && r.spiritSlots.present && !r.spiritCount.present && r.relicCount.present && r.offeringCount.present);
+    replaceReferenceOnRead = NULL;
+    assert(observeInventory(&r, true) && r.spiritCount.present && r.spiritCount.value == 7);
+
+    changeRootOnRead = &int1;
+    assert(observeInventory(&r, true) && r.owner == OWNER_UNKNOWN && !r.spiritSlots.present && !r.relicCount.present && !r.offeringCount.present);
+    assert(formatInventory(&r, json, sizeof(json)) > 0 && strstr(json, "\"ownerObservation\":\"unknown\"") && strstr(json, "\"spiritSlots\":null"));
+    changeRootOnRead = NULL;
+    puts("demonic_mahjong_inventory_observation_ok");
+}
+
+int main(void) {
+    mockBindings();
+    testExactDecimals();
+    MahjongMatchObservation r;
+    assert(observeMatch(&r) && r.owner == OWNER_ABSENT && !r.playerScore.present);
+    Object score = {.klass = &decimalClass, .ints = {0, 0, 1, 0x200000}}; // 2^53 + 1
+    Object statScore = {.klass = &decimalClass, .ints = {0x10000, 0, 123, 0}};
+    Object hp = {.klass = &unityClass, .unityID = 1, .ints = {4, 6}};
+    Object soul = {.klass = &unityClass, .unityID = 2, .ints = {9, 10}};
+    Object hand = {.klass = &unityClass, .unityID = 3, .ints = {2}};
+    Object draws = {.klass = &unityClass, .unityID = 4, .ints = {7, 20}};
+    Object otherDraws = {.klass = &unityClass, .unityID = 5, .ints = {1, 3}};
+    Object swap = {.klass = &unityClass, .unityID = 6, .refs = {&draws}, .ints = {3}};
+    Object hu = {.klass = &unityClass, .unityID = 7, .ints = {1}};
+    Object player = {.klass = &unityClass, .unityID = 8, .refs = {&hp, &soul, &hand, &swap, &hu}};
+    Object stats = {.klass = &unityClass, .unityID = 9, .refs = {&draws}, .ints = {2}, .decimals = {&statScore, &statScore}};
+    Object board = {.klass = &unityClass, .unityID = 10, .decimals = {&score, &statScore}};
+    Object scene = {.klass = &unityClass, .unityID = 11, .refs = {&player, &stats, &board}, .ints = {0,0,0,123}};
+    currentRoot = &scene;
+    assert(observeMatch(&r) && r.owner == OWNER_PRESENT && r.sceneInstance == 11);
+    assert(r.roundEndedKnown && !r.roundEnded && r.playerInstance.value == 8 && r.statisticsInstance.value == 9);
+    assert(r.health.value == 4 && r.maxHealth.value == 6 && r.soul.value == 9 && r.maxSoul.value == 10);
+    assert(r.openingSwapsLeft.value == 2 && r.drawsLeft.value == 7 && r.drawsTotal.value == 20);
+    assert(r.fetchNumber.value == 3 && r.huSlotCursor.value == 1);
+    assert(!strcmp(r.playerScore.value, "9007199254740993"));
+    assert(!strcmp(r.statisticsPlayerScore.value, "12.3"));
+    assert(strlen(r.drawOwner) == 32);
+    char original[33];
+    strcpy(original, r.drawOwner);
+    assert(observeMatch(&r) && !strcmp(r.drawOwner, original));
+    // The seed can change while persistent scene components are reused.
+    scene.ints[3]++;
+    assert(observeMatch(&r) && strlen(r.drawOwner) == 32 && strcmp(r.drawOwner, original));
+    strcpy(original, r.drawOwner);
+    // Same simulated address with an expired native weak ref is a new owner.
+    weakTargets[drawBinding.refs[4]] = NULL;
+    assert(observeMatch(&r) && strlen(r.drawOwner) == 32 && strcmp(r.drawOwner, original));
+    scene.flag = 1;
+    assert(observeMatch(&r) && r.roundEnded && !r.drawOwner[0]);
+    scene.flag = 0;
+    assert(observeMatch(&r) && strlen(r.drawOwner) == 32 && strcmp(r.drawOwner, original));
+    char json[768];
+    assert(formatMatch(&r, json, sizeof(json)) > 0);
+    assert(strstr(json, "\"playerScore\":\"9007199254740993\""));
+    assert(strstr(json, "\"statisticsPlayerScore\":\"12.3\""));
+    char wire[64];
+    MatchDrawRequest request;
+    snprintf(wire, sizeof(wire), "match_draws_left:%s:8", r.drawOwner);
+    MGTMailboxRequest packet = {1, (const unsigned char *)wire, strlen(wire)};
+    assert(parseMatchDrawsLeft(&packet, &request));
+    int32_t actual = -1;
+    bool hasActual = false;
+    assert(executeMatchDrawsLeft(request, &actual, &hasActual) == MATCH_CONFIRMED);
+    assert(mutations == 1 && hasActual && actual == 8 && draws.ints[0] == 8 && draws.ints[1] == 20);
+    assert(executeMatchDrawsLeft(request, &actual, &hasActual) == MATCH_CONFIRMED && mutations == 1);
+    request.requested = 9;
+    raiseAfterDraw = true;
+    assert(executeMatchDrawsLeft(request, &actual, &hasActual) == MATCH_UNCONFIRMED);
+    assert(mutations == 2 && hasActual && actual == 9);
+    raiseAfterDraw = false;
+    request.requested = 7;
+    assert(executeMatchDrawsLeft(request, &actual, &hasActual) == MATCH_CONFIRMED && actual == 7);
+    assert(mutations == 3);
+    swap.refs[0] = &otherDraws;
+    assert(executeMatchDrawsLeft(request, &actual, &hasActual) == MATCH_NOT_STARTED && mutations == 3 && !hasActual);
+    swap.refs[0] = &draws;
+    scene.ints[3]++;
+    assert(executeMatchDrawsLeft(request, &actual, &hasActual) == MATCH_NOT_STARTED && mutations == 3);
+    assert(observeMatch(&r) && strlen(r.drawOwner) == 32 && strcmp(r.drawOwner, request.owner));
+    snprintf(wire, sizeof(wire), "match_draws_left:%s:2147483648", r.drawOwner);
+    packet.length = strlen(wire);
+    assert(!parseMatchDrawsLeft(&packet, &request));
+    snprintf(wire, sizeof(wire), "match_draws_left:%s:8", r.drawOwner);
+    packet.length = strlen(wire);
+    assert(parseMatchDrawsLeft(&packet, &request));
+    replaceAfterDraw = true;
+    assert(executeMatchDrawsLeft(request, &actual, &hasActual) == MATCH_UNCONFIRMED && !hasActual);
+    replaceAfterDraw = false;
+    currentRoot = &scene;
+    assert(observeMatch(&r) && r.drawsLeft.value == 8);
+    swap.refs[0] = &otherDraws;
+    assert(observeMatch(&r) && r.owner == OWNER_PRESENT && !r.drawsLeft.present && !r.drawsTotal.present && !r.drawOwner[0]);
+    assert(r.health.present && r.fetchNumber.present && r.playerScore.present);
+    swap.refs[0] = &draws;
+    hp.unityID = 0; // Unity's destroyed-object state, not merely a retained reference.
+    assert(observeMatch(&r) && !r.health.present && r.soul.present);
+    hp.unityID = 1;
+    changeRootOnRead = &int0;
+    assert(observeMatch(&r) && r.owner == OWNER_UNKNOWN && !r.health.present && !r.playerScore.present);
+    assert(formatMatch(&r, json, sizeof(json)) > 0);
+    assert(strstr(json, "\"ownerObservation\":\"unknown\"") && strstr(json, "\"playerScore\":null"));
+    puts("demonic_mahjong_match_observation_ok");
+    testInventory();
+    testInventoryItems();
+    return 0;
+}
