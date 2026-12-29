@@ -10746,20 +10746,33 @@ if __MacGamingTrainerV1 == nil then
     end
     return nil
   end
+  local function isBoonOption(option)
+    return type(option) == "table" and type(option.ItemName) == "string"
+      and (option.Type == nil or option.Type == "Trait")
+  end
   local function specialOptionKind(option)
-    if type(option) ~= "table" then return nil end
+    if not isBoonOption(option) then return nil end
     if option.Rarity == "Legendary" or option.Rarity == "Duo" then return option.Rarity end
     return traitSpecialRarity(option.ItemName)
   end
-  local function applyMinimumBoonRarity(lootData)
-    if type(lootData) ~= "table" or type(lootData.UpgradeOptions) ~= "table" then return end
-    local targetRank = runtimeConfig.rarityRank[M.boonRarityTarget] or 1
+  local function applyMinimumBoonRarity(lootData, args)
+    local target = runtimeConfig.rarityRank[M.boonRarityTarget] or 1
     for _, option in ipairs(lootData.UpgradeOptions) do
-      if type(option) == "table" then
-        local special = specialOptionKind(option)
-        if not special then
-          local currentRank = runtimeConfig.rarityRank[option.Rarity or "Common"] or 1
-          if currentRank < targetRank then option.Rarity = M.boonRarityTarget end
+      if isBoonOption(option) and not specialOptionKind(option) then
+        local current = runtimeConfig.rarityRank[option.Rarity or "Common"]
+        local data = type(TraitData) == "table" and TraitData[option.ItemName] or nil
+        local levels = type(data) == "table" and data.RarityLevels or nil
+        -- Native offers can have gaps in their levels. Raise only to the
+        -- highest allowed level at or below the requested minimum.
+        if current and current < target and type(levels) == "table" and not data.ForceCommon then
+          local promoted
+          for rarity, rank in pairs(runtimeConfig.rarityRank) do
+            if rank > current and rank <= target and levels[rarity]
+                and (type(args.BlockRarities) ~= "table" or args.BlockRarities[rarity] == nil) then
+              promoted, current = rarity, rank
+            end
+          end
+          if promoted then option.Rarity = promoted end
         end
       end
     end
@@ -10774,10 +10787,7 @@ if __MacGamingTrainerV1 == nil then
   local function forceSpecialBoonOption(lootData, args, wanted)
     if wanted == "Legendary" and not M.boonForceLegendary then return false end
     if wanted == "Duo" and not M.boonForceDuo then return false end
-    if type(lootData) ~= "table" or type(lootData.UpgradeOptions) ~= "table" then return false end
-    if not lootData.GodLoot and not lootData.TreatAsGodLootByShops then return false end
-    if lootData.ForceCommon or (type(args) == "table" and args.ForceCommon) then return false end
-    if type(args) == "table" and type(args.BlockRarities) == "table" and args.BlockRarities[wanted] then return false end
+    if type(args.BlockRarities) == "table" and args.BlockRarities[wanted] ~= nil then return false end
     if hasSpecialBoonOption(lootData, wanted) then return true end
 
     -- Ask the game's own eligibility pipeline for the current pool so trait
@@ -10788,10 +10798,14 @@ if __MacGamingTrainerV1 == nil then
     for _, option in ipairs(lootData.UpgradeOptions) do
       if type(option) == "table" and type(option.ItemName) == "string" then selected[option.ItemName] = true end
     end
+    if type(args.ExclusionNames) == "table" then
+      for _, name in pairs(args.ExclusionNames) do
+        if type(name) == "string" then selected[name] = true end
+      end
+    end
     local candidate = nil
     for _, option in ipairs(eligible) do
-      if type(option) == "table" and type(option.ItemName) == "string"
-          and not selected[option.ItemName] and traitSpecialRarity(option.ItemName) == wanted then
+      if isBoonOption(option) and not selected[option.ItemName] and traitSpecialRarity(option.ItemName) == wanted then
         candidate = { ItemName = option.ItemName, Type = option.Type or "Trait", Rarity = wanted }
         break
       end
@@ -10802,7 +10816,8 @@ if __MacGamingTrainerV1 == nil then
     -- option; only append when the game produced fewer choices on its own.
     local replacement = nil
     for index = #lootData.UpgradeOptions, 1, -1 do
-      if specialOptionKind(lootData.UpgradeOptions[index]) == nil then replacement = index; break end
+      local option = lootData.UpgradeOptions[index]
+      if isBoonOption(option) and not specialOptionKind(option) then replacement = index; break end
     end
     if replacement ~= nil then
       lootData.UpgradeOptions[replacement] = candidate
@@ -10818,8 +10833,11 @@ if __MacGamingTrainerV1 == nil then
     if not owns("SetTraitsOnLoot") then
       installHook("SetTraitsOnLoot", function(original, lootData, args, ...)
         local packed = table.pack(original(lootData, args, ...))
-        if M.boonRarityEnabled and type(lootData) == "table" then
-          applyMinimumBoonRarity(lootData)
+        args = type(args) == "table" and args or {}
+        if M.boonRarityEnabled and type(lootData) == "table" and type(lootData.UpgradeOptions) == "table"
+            and (lootData.GodLoot or lootData.TreatAsGodLootByShops)
+            and not (lootData.ForceCommon or args.ForceCommon or lootData.StackOnly or lootData.TransformingTraits) then
+          applyMinimumBoonRarity(lootData, args)
           forceSpecialBoonOption(lootData, args, "Legendary")
           forceSpecialBoonOption(lootData, args, "Duo")
         end
