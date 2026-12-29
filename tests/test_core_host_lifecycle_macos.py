@@ -69,7 +69,7 @@ for raw in sys.stdin:
     print(json.dumps(reply), flush=True)
 '''
 
-HARNESS = (ROOT / "tests/fixtures/swift/CoreHostLifecycleHarness.swift").read_text(encoding="utf-8")
+HARNESS = (ROOT / "tests/core_journeys/CoreHostLifecycleHarness.swift").read_text(encoding="utf-8")
 
 with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
     temp = Path(td)
@@ -96,8 +96,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
         core=True, harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-            ROOT / "tests/fixtures/swift/HostPageJourney.swift",
-            ROOT / "tests/fixtures/swift/ChangeableGameSetJourney.swift",
+            ROOT / "tests/core_journeys/HostPageJourney.swift",
+            ROOT / "tests/core_journeys/ChangeableGameSetJourney.swift",
             harness_swift,
         ],
         output=executable,

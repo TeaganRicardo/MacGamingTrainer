@@ -290,6 +290,7 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
     typealias BackendFiles = TrainerBackendCore.BackendFiles
     typealias BackendStorageError = TrainerBackendCore.BackendStorageError
     typealias TrainerJSON = TrainerBackendCore.TrainerJSON
+    typealias LosslessJSONScalars = TrainerBackendCore.LosslessJSONScalars
     typealias BackendDiagnostic = TrainerBackendCore.BackendDiagnostic
 
     """
