@@ -1,5 +1,7 @@
 """CI scoping keeps shared coverage, and App builds follow build inputs, not test ownership."""
 
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -1508,55 +1510,37 @@ def check_repository() -> None:
     assert discovered(REPO, "macos", "--scope", "all", "--native-numeric-coverage") == coverage
 
 
-# Keep the existing scenarios running and make both failures diagnosable if
-# the new group and an existing group fail in the same invocation.
-shared_inputs_failed = False
-try:
-    with tempfile.TemporaryDirectory(prefix="mgt-ci-shared-inputs-") as temporary:
-        check_shared_inputs(Path(temporary))
-except Exception:
-    shared_inputs_failed = True
-    traceback.print_exc()
-else:
-    print("ci_scope_shared_inputs_ok")
+def isolated(check: Callable[[Path], None]) -> None:
+    with tempfile.TemporaryDirectory(prefix=f"mgt-ci-{check.__name__}-") as temporary:
+        check(Path(temporary))
 
 
-with tempfile.TemporaryDirectory(prefix="mgt-native-preview-route-") as temporary:
-    check_native_speed_preview_routing(Path(temporary))
+# Each scenario owns its checkout and subprocesses. Limit concurrency to
+# two directories, keeping the mutations within each history sequential.
+with ThreadPoolExecutor(max_workers=2) as pool:
+    shared = pool.submit(isolated, check_shared_inputs)
+    scenarios = [pool.submit(isolated, check) for check in (
+        check_scenarios, check_independent_pack_routes, check_core_independence,
+        check_test_cache, check_native_speed_preview_routing, check_linux_event_policy,
+        check_linux_only_test_scoping, check_declared_module_scopes, check_runners,
+        check_macos_offline_slot, check_discovery,
+    )]
+    # Keep both failures visible if a shared input and another group fail.
+    shared_inputs_failed = False
+    try:
+        shared.result()
+    except Exception:
+        shared_inputs_failed = True
+        traceback.print_exc()
+    else:
+        print("ci_scope_shared_inputs_ok")
+    for scenario in scenarios:
+        scenario.result()
 
 check_required_gates()
-with tempfile.TemporaryDirectory(prefix="mgt-ci-linux-events-") as temporary:
-    check_linux_event_policy(Path(temporary))
-
-with tempfile.TemporaryDirectory(prefix="mgt-ci-check-runners-") as temporary:
-    check_runners(Path(temporary))
-
-with tempfile.TemporaryDirectory(prefix="mgt-ci-cache-") as temporary:
-    check_test_cache(Path(temporary))
-
-with tempfile.TemporaryDirectory(prefix="mgt-ci-offline-slot-") as temporary:
-    check_macos_offline_slot(Path(temporary))
-
-with tempfile.TemporaryDirectory(prefix="mgt-ci-portable-") as temporary:
-    check_linux_only_test_scoping(Path(temporary))
-
-with tempfile.TemporaryDirectory(prefix="mgt-ci-scope-") as temporary:
-    check_scenarios(Path(temporary))
-
-with tempfile.TemporaryDirectory(prefix="mgt-ci-declared-module-") as temporary:
-    check_declared_module_scopes(Path(temporary))
-
-with tempfile.TemporaryDirectory(prefix="mgt-ci-independent-packs-") as temporary:
-    check_independent_pack_routes(Path(temporary))
-
-with tempfile.TemporaryDirectory() as temporary:
-    check_core_independence(Path(temporary))
 with tempfile.TemporaryDirectory() as temporary:
     check_product_inputs(Path(temporary), planned, fixture_repository)
-
-with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
-    check_discovery(Path(temporary))
 check_repository()
-print("ci_scope_ok")
 if shared_inputs_failed:
     raise SystemExit("CI shared input scenarios failed")
+print("ci_scope_ok")
