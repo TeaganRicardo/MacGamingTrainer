@@ -85,6 +85,7 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
                         "one rotating physical save was guessed before user selection")
         let member = "steam/" + first
         editor.selectedSourceID = member
+        editor.openSelection() // Offscreen fixture drives the same action as the native picker onChange.
         journey.wait("chosen current physical member opens", timeout: 20) {
             editor.source?.relativePath == first && editor.workspaceID != nil && !editor.busy && !editor.queryLoading
         }
