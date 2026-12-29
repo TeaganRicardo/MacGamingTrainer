@@ -35,7 +35,7 @@ class PackRootResolutionTests(unittest.TestCase):
         for name, extra in (("DeclaredPackJourney", [fixtures / "NativeAccessibility.swift"]),
                             ("PackLifecycleJourney", [])):
             build_probe(name, core=True, output=cls.products / name,
-                        harness_sources=[fixtures / f"{name}.swift", *extra, defaults])
+                        harness_sources=[ROOT / "tests/core_journeys" / f"{name}.swift", *extra, defaults])
         print(f"Pack root harness build {time.monotonic() - started:.2f}s", flush=True)
 
     def test_packs_install_update_wait_and_roll_back_in_a_running_core(self) -> None:
