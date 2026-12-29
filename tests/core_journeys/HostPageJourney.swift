@@ -455,6 +455,33 @@ private func verifyRetainedSearch() {
 }
 
 @MainActor
+private func verifyHostTemplateResolution() {
+    let names = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let count = "host.save.fileCount"
+    check(names.localized(count, arguments: ["7"]) == "7 files", "initial argument")
+    check(names.localized(count, arguments: ["{0}"]) == "{0} files", "argument interpreted as a new template")
+    check(names.localized(count, language: .zhCN, arguments: ["2"]) == "2 个文件", "explicit language")
+    check(names.localized(count, arguments: ["3"]) == "3 files", "explicit language changed current table")
+    check(names.localized("host.saveEditor.appendKey") == "Key", "missing known Host label")
+    // Swift strings compare these K spellings equally. Bundle keys are literal.
+    let unknown = "host.saveEditor.append\u{212A}ey"
+    check(names.localized(unknown).utf8.elementsEqual(unknown.utf8), "unknown Host key reused an equivalent spelling")
+    check(names.localized("host.unknown.{0}", arguments: ["first"]) == "host.unknown.first"
+          && names.localized("host.unknown.{0}", arguments: ["next"]) == "host.unknown.next",
+          "fallback retained an earlier argument")
+
+    let key = "fixture.status"
+    let message = TrainerTextToken(key: count, arguments: ["5"]).about(.init(key: key, arguments: ["current"]))
+    check(names.registerModulePresentation(prefix: "fixture.") { _, args, _ in args[0] }, "first module registration")
+    check(names.string(message) == "current: 5 files", "mixed module and Host token")
+    names.unregisterModulePresentation(prefix: "fixture.")
+    check(names.string(message) == "fixture.status: 5 files", "retired module still owns the token")
+    check(names.registerModulePresentation(prefix: "fixture.") { _, _, _ in "new" }, "replacement module registration")
+    names.language = .zhCN
+    check(names.string(message) == "new：5 个文件", "module replacement or language change retained old copy")
+}
+
+@MainActor
 func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
@@ -464,6 +491,7 @@ func verifyRetainedHostPages() {
     verifyPackPickerRefresh()
     verifyRetainedSearch()
     verifyRetainedSectionAfterReflow()
+    verifyHostTemplateResolution()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
