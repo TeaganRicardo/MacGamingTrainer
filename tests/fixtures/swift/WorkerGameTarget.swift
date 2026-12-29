@@ -210,8 +210,16 @@ private func checkAcknowledgedHistory(_ directory: URL) throws {
           "wrong original Host ID cannot use historical result")
     do { _ = try replacement.beginOnline(lifetime, method: "set", requestID: first.requestID, receiptKey: first); fatalError("replayed original") }
     catch RecoveryFailure.unknown {}
-    // The next unique reservation retires the previous history, not the
-    // original outcome's game effect or other terminal-unconfirmed evidence.
+    // A startup/internal observation can run before Host recovery. It
+    // cannot erase exact prior proof, nor authorize it while in flight.
+    let internalRead = try replacement.beginOnline(lifetime, method: "startup-read", requestID: "read")
+    check(try replacement.ownedMailboxRow(lifetime, requestID: first.requestID) == nil,
+          "another unresolved reservation cannot use historical proof")
+    try internalRead.withdrawNotStarted()
+    check(try replacement.matchesAcknowledged(lifetime, key: first, outcome: .settled, receipt: row.receipt),
+          "unkeyed startup observation preserves the latest recoverable Host receipt")
+    // The next unique recoverable reservation retires previous history, not
+    // the original game effect or other terminal-unconfirmed evidence.
     let second = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 1, requestID: "known-refusal")!
     let refused = try replacement.beginOnline(lifetime, method: "set", requestID: second.requestID, receiptKey: second)
     check(try replacement.ownedMailboxRow(lifetime, requestID: first.requestID) == nil,

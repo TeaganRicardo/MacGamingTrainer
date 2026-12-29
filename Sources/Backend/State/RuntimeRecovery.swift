@@ -323,10 +323,10 @@ final class RuntimeRecoveryJournal {
                 $0.requestID?.utf8.elementsEqual(requestID.utf8) == true
             }) == true { throw RecoveryFailure.unknown }
             var document = previous ?? RecoveryDocument(lifetime: lifetime, requests: [])
-            // A later native reservation proves the prior Host operation no
-            // longer owns this route. Keep at most the last settled receipt;
-            // do not prune it until the exact new reservation is written.
-            document.requests.removeAll { $0.outcome.historical }
+            // A distinct recoverable Host operation may retire old history.
+            // Internal bootstrap/read reservations can precede recovery in
+            // a replacement Worker; never discard the proof for those.
+            if ownedMailbox != nil { document.requests.removeAll { $0.outcome.historical } }
             let id = codec.exclusive ? method : UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             let entry = RecoveryDocument.Entry(id: id, method: method, requestID: requestID,
                                                outcome: .unknown, ownedMailbox: ownedMailbox)

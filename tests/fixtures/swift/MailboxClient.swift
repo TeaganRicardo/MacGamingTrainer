@@ -242,7 +242,7 @@ private func recovered(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journa
 private func recoveredAcknowledged(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journal path: URL) throws {
     let owner = ProcessLifetime(pid: pid, identity: "birth-A")
     let journal = RuntimeRecoveryJournal(path: path, codec: JournalFormat.availableReceipts(version: 2,
-        previous: .availableReceipts(version: 1, previous: .receipts(version: 0)), retainAcknowledged: true))
+        previous: .ownedMailboxReceipts(version: 1), retainAcknowledged: true))
     let refused = mode.contains("refused")
     if mode.hasSuffix("loss") {
         let box = try CommandMailbox(peer)
