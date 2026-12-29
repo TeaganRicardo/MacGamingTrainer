@@ -30,6 +30,7 @@ enum BuildNative {
         guard let clang = values["--clang"], let sdk = values["--sdk"], let minimum = values["--minimum-macos"], !architectures.isEmpty else { throw BuildToolError("Missing native compiler settings") }
         var libraries = manifest["nativeLibraries"] as? [[String: Any]] ?? []
         let requirements = manifest["buildRequirements"] as? [String: Any] ?? [:]
+        var generatedHeader: URL?
         var includes = ["-I" + BuildIO.root.appendingPathComponent(MGTProductInputPaths.mailboxHeaders).path]
         if timeWarp {
             if requirements["processTimeWarp"] as? Bool != true { return }
@@ -49,6 +50,7 @@ enum BuildNative {
             let generated = staging.appendingPathComponent(module.lastPathComponent + "-native-include")
             try FileManager.default.createDirectory(at: generated, withIntermediateDirectories: true)
             try ("#define MGT_PROCESS_TIME_WARP_UUID_BYTES " + uuid.map { String(format: "0x%02x", $0) }.joined(separator: ", ") + "\n").write(to: generated.appendingPathComponent("ProcessTimeWarpIdentity.h"), atomically: true, encoding: .ascii)
+            generatedHeader = generated.appendingPathComponent("ProcessTimeWarpIdentity.h").resolvingSymlinksInPath()
             includes.append("-I" + generated.path)
         }
         let destinationRoot = values["--output-dir"].map { URL(fileURLWithPath: $0) } ?? module.appendingPathComponent("native")
@@ -67,30 +69,46 @@ enum BuildNative {
         // legal module-relative declarations do not require that directory.
         let conventional = !timeWarp && declared.allSatisfy { $0.hasPrefix("native/") }
         let directory = conventional ? module.appendingPathComponent("native") : module
-        // Compile the same files we hash. Otherwise a quoted include can pick
-        // up an untracked sibling even when it is absent from the digest.
-        let snapshot = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-native-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: snapshot) }
-        let copied = conventional ? snapshot.appendingPathComponent("native") : snapshot
-        let identity = try sourceIdentity(directory, copyTo: copied, declared: declared.map { module.appendingPathComponent($0) },
-                                          list: staging.appendingPathComponent(module.lastPathComponent + "-native-sources"))
-        for library in libraries {
-            guard let source = library["source"] as? String, let name = library["filename"] as? String else { throw BuildToolError("Invalid native library declaration") }
-            let sources = ([source] + (library["extraSources"] as? [String] ?? [])).map { snapshot.appendingPathComponent($0) }
-            let license = library["license"] as? [String: String]
-            for file in sources + (license?["source"].map { [module.appendingPathComponent($0)] } ?? []) {
-                guard file.resolvingSymlinksInPath().path == file.standardizedFileURL.path,
-                      (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw BuildToolError("Missing native source/license: \(file.path)") }
+        func slices(_ library: [String: Any]) -> [String] {
+            let requested = library["architectures"] as? [String] ?? []
+            return requested.isEmpty ? architectures : requested
+        }
+        func compilerArguments(_ library: [String: Any], _ arch: String) throws -> [String] {
+            let source = try MGTBuildManifest.relative(library["source"], "native source")
+            let paths = ([source] + (library["extraSources"] as? [String] ?? [])).map { module.appendingPathComponent($0).path }
+            let local = try (library["includeDirectories"] as? [String] ?? []).map {
+                "-I" + module.appendingPathComponent(try MGTBuildManifest.relative($0, "native include directory")).path
             }
-            let localIncludes = try (library["includeDirectories"] as? [String] ?? []).map {
-                "-I" + snapshot.appendingPathComponent(try MGTBuildManifest.relative($0, "native include directory")).path
-            } + includes + ["-fmacro-prefix-map=" + snapshot.path + "=" + module.path]
+            return ["-isysroot", sdk, "-arch", arch, "-mmacosx-version-min=" + minimum, "-std=c11",
+                    "-Wall", "-Wextra", "-Os", "-fvisibility=hidden"] + local + includes + paths
+        }
+        let identity = try sourceIdentity(directory, module: module, generated: generatedHeader,
+                                          declared: declared.map { module.appendingPathComponent($0) },
+                                          list: staging.appendingPathComponent(module.lastPathComponent + "-native-sources")) { report in
+            // Ask Clang for the user headers with the actual compilation flags.
+            // This handles nested, conditional and sibling includes, even when
+            // a dependency is outside native/ or has a nonstandard suffix.
+            for library in libraries {
+                for arch in slices(library) {
+                    try BuildIO.run([clang, "-MM", "-MF", "/dev/null", "-Xclang", "-header-include-file", "-Xclang", report.path]
+                        + compilerArguments(library, arch))
+                }
+            }
+        }
+        for library in libraries {
+            guard let name = library["filename"] as? String else { throw BuildToolError("Invalid native library declaration") }
+            let license = library["license"] as? [String: String]
+            if let path = license?["source"] {
+                let file = module.appendingPathComponent(path)
+                guard file.resolvingSymlinksInPath().path == file.standardizedFileURL.path,
+                      (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw BuildToolError("Missing native license: \(file.path)") }
+            }
             let frameworks = (library["frameworks"] as? [String] ?? []).flatMap { ["-framework", $0] }
             var outputs: [URL] = []
-            let declaredArchitectures = library["architectures"] as? [String] ?? []
-            for arch in declaredArchitectures.isEmpty ? architectures : declaredArchitectures {
+            for arch in slices(library) {
                 let output = staging.appendingPathComponent(module.lastPathComponent + "-" + name + "." + arch)
-                try BuildIO.run([clang, "-dynamiclib", "-install_name", "@rpath/" + identity + "/" + name, "-isysroot", sdk, "-arch", arch, "-mmacosx-version-min=" + minimum, "-std=c11", "-Wall", "-Wextra", "-Os", "-fvisibility=hidden"] + localIncludes + sources.map(\.path) + frameworks + ["-o", output.path])
+                try BuildIO.run([clang, "-dynamiclib", "-install_name", "@rpath/" + identity + "/" + name]
+                    + compilerArguments(library, arch) + frameworks + ["-o", output.path])
                 outputs.append(output)
             }
             let destination = destinationRoot.appendingPathComponent(name)
@@ -105,7 +123,8 @@ enum BuildNative {
             }
         }
     }
-    private static func sourceIdentity(_ directory: URL, copyTo snapshot: URL, declared: [URL], list: URL) throws -> String {
+    private static func sourceIdentity(_ directory: URL, module: URL, generated: URL?, declared: [URL], list: URL,
+                                       discover: (URL) throws -> Void) throws -> String {
         guard directory.resolvingSymlinksInPath().path == directory.path else {
             throw BuildToolError("Native source directory must not be a symlink: \(directory.path)")
         }
@@ -118,18 +137,48 @@ enum BuildNative {
               !FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) {
             root.deleteLastPathComponent()
         }
-        let inputs = try BuildIO.sourceFiles(root: root.path == "/" ? directory : root, directory: directory)
+        if root.path == "/" { root = module }
+        let inputs = try BuildIO.sourceFiles(root: root, directory: directory)
             .filter { $0.pathExtension == "c" || $0.pathExtension == "h" }
         let paths = Set(inputs.map(\.path))
         for source in declared where !paths.contains(source.standardizedFileURL.path) {
             throw BuildToolError("Missing or untracked native source: \(source.path)")
         }
-        let sources = try inputs.map { source in
+
+        let report = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-includes-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: report) }
+        try Data().write(to: report)
+        try discover(report)
+        // Keep the existing digest for standard layouts. Shared include roots
+        // belong to the toolchain, and are not part of the module inventory.
+        let headers = try String(contentsOf: report, encoding: .utf8)
+        let shared = BuildIO.root.appendingPathComponent(MGTProductInputPaths.mailboxHeaders).path + "/"
+        let other = Set(headers.split(separator: "\n").map { URL(fileURLWithPath: String($0)).standardizedFileURL.path })
+            .filter { $0.hasPrefix(root.path + "/") && !$0.hasPrefix(shared) && $0 != generated?.path && !paths.contains($0) }
+        if !other.isEmpty, FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) {
+            let requested = other.map { String($0.dropFirst(root.path.count + 1)) }
+            let indexed = try BuildIO.run(["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--"] + requested, capture: true)
+            let tracked = Set(indexed.split(separator: "\0").map(String.init))
+            if let missing = requested.first(where: { !tracked.contains($0) }) {
+                throw BuildToolError("Missing or untracked native header: \(missing)")
+            }
+        }
+        var sources = try inputs.map { source in
             let relative = source.path.dropFirst(directory.path.count + 1)
-            let copy = snapshot.appendingPathComponent(String(relative))
-            try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(contentsOf: source).write(to: copy)
-            return "\(try BuildDevelopmentWorkers.hash(copy))  \(relative)\n"
+            return "\(try BuildDevelopmentWorkers.hash(source))  \(relative)\n"
+        }
+        for path in other.sorted() {
+            let file = URL(fileURLWithPath: path)
+            guard file.resolvingSymlinksInPath().path == file.path,
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
+                throw BuildToolError("Native input must be a regular non-symlink file: \(path)")
+            }
+            // Keep source exports and checkouts byte-identical even if the
+            // checkout root or the surrounding directory name differs.
+            let common = zip(directory.pathComponents, file.pathComponents).prefix(while: ==).count
+            let up = String(repeating: "../", count: directory.pathComponents.count - common)
+            let down = file.pathComponents.dropFirst(common).joined(separator: "/")
+            sources.append("\(try BuildDevelopmentWorkers.hash(file))  \(up)\(down)\n")
         }
         try Data(sources.joined().utf8).write(to: list)
         return try BuildDevelopmentWorkers.hash(list)

@@ -208,6 +208,24 @@ def test_native_library_source_inventory():
         build(rejection="sample.h")
         build(fixture=True, rejection="sample.h")
         subprocess.run(["git", "add", "module/native/sample.h"], cwd=root, check=True)
+        # The product graph supports transitive includes, sibling paths,
+        # spaces and include files without a .h suffix.
+        (module / "shared").mkdir()
+        forwarded = module / "shared/result value.inc"
+        forwarded.write_text("#define RESULT 5\n")
+        header.write_text('#include "../shared/result value.inc"\n')
+        build(rejection="result value.inc")
+        subprocess.run(["git", "add", "module/shared"], cwd=root, check=True)
+        custom = build()
+        assert custom == build(fixture=True)
+        forwarded.write_text("#define RESULT 5\n// changed metadata\n")
+        assert build() != custom, "Transitive inputs must participate in the identity"
+        # An include from a sibling module also participates in the CI graph.
+        sibling = root / "other.h"
+        sibling.write_text("#define RESULT 5\n")
+        subprocess.run(["git", "add", "other.h"], cwd=root, check=True)
+        header.write_text('#include "../../other.h"\n')
+        assert build() == build(fixture=True)
         header.write_text("#define RESULT 5\n// new metadata\n")
         assert build() != original, "A tracked header-only change must invalidate the native identity"
         header.rename(root / "real.h")
@@ -218,6 +236,8 @@ def test_native_library_source_inventory():
         (native / "scratch.h").unlink()
         native.rename(module / "c")
         subprocess.run(["git", "add", "-A", "module"], cwd=root, check=True)
+        header = module / "c" / "sample.h"
+        header.write_text('#include "../shared/result value.inc"\n')
         tracked = build("c/sample.c")
         module = module.rename(root.parent / "exported module")
         env["MGT_BUILD_ROOT"] = str(module)
