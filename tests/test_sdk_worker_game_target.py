@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from portable_worker_fixture import LINUX_FLAGS, launch_worker_fixture
+from portable_worker_fixture import WORKER_PROBE_COMPILER, launch_worker_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,7 +15,7 @@ if __name__ == "__main__":
         runtime, backend = ROOT / "Sources/Core/Runtime", ROOT / "Sources/Backend"
         binary = root / "WorkerGameTarget"
         subprocess.run([
-            "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
+            *WORKER_PROBE_COMPILER,
             runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
             backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", backend / "WorkerSteamLaunch.swift",
             backend / "Direct/Arm64BootstrapHeader.swift",
