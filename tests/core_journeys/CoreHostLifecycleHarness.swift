@@ -164,6 +164,7 @@ final class FakeRunningApp: NSRunningApplication, @unchecked Sendable {
     private let _bundle: String?
     private let _url: URL?
     private let _name: String?
+    private(set) var executableQueries = 0
 
     init(pid: pid_t, bundle: String?, url: URL?, name: String?) {
         self._pid = pid
@@ -175,7 +176,7 @@ final class FakeRunningApp: NSRunningApplication, @unchecked Sendable {
 
     override var processIdentifier: pid_t { _pid }
     override var bundleIdentifier: String? { _bundle }
-    override var executableURL: URL? { _url }
+    override var executableURL: URL? { executableQueries += 1; return _url }
     override var localizedName: String? { _name }
 }
 
@@ -708,6 +709,14 @@ struct Runner {
             }
             check(!monitor.isRunning && monitor.launchGeneration == 0 && monitor.activationGeneration == 0,
                   "conflicting bundle identity fell back to a matching executable name")
+            check(imposter.executableQueries == 0, "read a conflicting application's executable before rejecting its identity")
+            let elsewhere = FakeRunningApp(pid: 41013, bundle: LifecycleModuleSpec.bundleID,
+                url: LifecycleModuleSpec.fakeAppURL.deletingLastPathComponent().appendingPathComponent("different"),
+                name: LifecycleModuleSpec.processName)
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didLaunchApplicationNotification,
+                object: NSWorkspace.shared, userInfo: [NSWorkspace.applicationUserInfoKey: elsewhere])
+            check(!monitor.isRunning && monitor.launchGeneration == 0,
+                  "matching bundle identity bypassed the declared executable suffix")
             let bundleless = FakeRunningApp(pid: 41012, bundle: nil,
                 url: LifecycleModuleSpec.fakeAppURL, name: LifecycleModuleSpec.processName)
             NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didLaunchApplicationNotification,

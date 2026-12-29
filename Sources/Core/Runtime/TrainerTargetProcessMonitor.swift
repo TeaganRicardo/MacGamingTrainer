@@ -239,18 +239,18 @@ final class TrainerTargetProcessMonitor: ObservableObject {
     }
 
     private func matches(_ app: NSRunningApplication) -> Bool {
-        if !executablePathSuffix.isEmpty {
-            guard let path = app.executableURL?.standardizedFileURL.path,
-                  matchesExecutablePath(path) else { return false }
+        // Reject unrelated workspace entries before resolving symlinks or
+        // reading bundle files. A matching identity still needs its suffix.
+        if !bundleIdentifier.isEmpty,
+           let actual = app.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines), !actual.isEmpty {
+            guard actual == bundleIdentifier else { return false }
+        } else {
+            guard bundleIdentifier.isEmpty || !executablePathSuffix.isEmpty,
+                  !processName.isEmpty,
+                  app.executableURL?.lastPathComponent == processName || app.localizedName == processName else { return false }
         }
-        if !bundleIdentifier.isEmpty {
-            if let actual = app.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines), !actual.isEmpty {
-                return actual == bundleIdentifier
-            }
-            guard !executablePathSuffix.isEmpty else { return false }
-        }
-        guard !processName.isEmpty else { return false }
-        if app.executableURL?.lastPathComponent == processName { return true }
-        return app.localizedName == processName
+        guard !executablePathSuffix.isEmpty else { return true }
+        guard let path = app.executableURL?.standardizedFileURL.path else { return false }
+        return matchesExecutablePath(path)
     }
 }
