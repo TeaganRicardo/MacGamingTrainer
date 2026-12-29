@@ -27,6 +27,14 @@ func saveMove(_ fd: Int32, _ from: String, _ to: String, exchange: Bool = false)
 }
 
 extension SaveDirectory {
+    #if canImport(Darwin)
+    // A new inode may inherit ordinary user flags, but never a lock, an
+    // entitlement requirement, or the source filesystem's storage state.
+    static func stagedFlags(_ flags: UInt32) -> UInt32 {
+        flags & UInt32(UF_NODUMP | UF_OPAQUE | UF_TRACKED | UF_HIDDEN)
+    }
+    #endif
+
     // For an edit the bytes are new, but Finder tags, permissions and ordinary
     // flags belong to the displaced file. Restore also preserves timestamps.
     @discardableResult
@@ -56,8 +64,8 @@ extension SaveDirectory {
         let flags = copyfile_flags_t(COPYFILE_XATTR | (bytes == nil ? COPYFILE_DATA : 0))
         guard fcopyfile(inputFD, dest, nil, flags) == 0,
               fchmod(dest, meta.st_mode & 0o7777) == 0 else { throw savePOSIXError() }
-        let locking = UInt32(UF_IMMUTABLE | SF_IMMUTABLE | UF_APPEND | SF_APPEND)
-        if meta.st_flags & ~locking != 0, fchflags(dest, meta.st_flags & ~locking) != 0 {
+        let ordinary = Self.stagedFlags(meta.st_flags)
+        if ordinary != 0, fchflags(dest, ordinary) != 0 {
             throw savePOSIXError()
         }
         if bytes == nil, futimens(dest, [meta.st_atimespec, meta.st_mtimespec]) != 0 { throw savePOSIXError() }
