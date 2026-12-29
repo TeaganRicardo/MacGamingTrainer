@@ -14,6 +14,7 @@
 "host.modules.refused.damaged" = "{0} is not a complete game module. Nothing was changed.";
 "host.modules.refused.incompatible" = "{0} needs a different version of this App. Nothing was changed.";
 "host.modules.refused.notSaved" = "{0} could not be copied or recorded. Check the free disk space. Nothing was changed.";
+"host.modules.refused.unreadableRecord" = "The App could not read the saved version record for {0}. Existing copies were kept.";
 "host.modules.refused.notStarted" = "Version {0} did not start.";
 "host.modules.refused.otherCopy" = "Another copy of this module is in use.";
 "host.modules.remove" = "Remove";
