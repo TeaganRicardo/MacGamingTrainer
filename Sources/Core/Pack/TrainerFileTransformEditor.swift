@@ -87,7 +87,9 @@ struct TrainerFileTransformEditor: View {
         let categories = categoryOrder.filter { groups[$0] != nil }
             + groups.keys.filter { !categoryOrder.contains($0) }.sorted()
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: theme.pageSpacing) {
+            // Native number fields own their unfinished edit until commit.
+            // Scrolling a category offscreen must not dismantle its fields.
+            VStack(alignment: .leading, spacing: theme.pageSpacing) {
                 ForEach(categories, id: \.self) { category in
                     if let rules = groups[category] {
                         TrainerSection(
