@@ -1,5 +1,9 @@
 {
-  "representative": ["deadcells", "hades2", "lies_of_p"],
+  "representative": [
+    "pack-deadcells-v1.0.0",
+    "pack-hades2-v1.0.0",
+    "pack-lies_of_p-v1.1.0"
+  ],
   "releases": [
     {
       "id": "dave_the_diver",

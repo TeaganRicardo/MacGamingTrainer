@@ -12,6 +12,18 @@ gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" | jq -e \
    (.event == "push" or .event == "workflow_dispatch") and
    .status == "completed" and .conclusion == "success"' >/dev/null
 
+# A Core release must have passed the whole supported old-Pack compatibility
+# corpus, not only a representative UI check or a version-only App build.
+# Bind that evidence to the very same accepted run and source revision.
+if [[ "$RELEASE_TARGET" == core || "$RELEASE_TARGET" == all ]]; then
+  compatibility="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/jobs?filter=latest&per_page=100" \
+    --paginate --jq '.jobs[] | select(.name == "compatibility (all)") | [.head_sha, .status, .conclusion] | @tsv')"
+  [[ "$compatibility" == "$GITHUB_SHA"$'\t'completed$'\t'success ]] || {
+    echo "Core release requires a successful compatibility (all) job on the exact candidate run. Verify main with Build 2 macOS (core-release)." >&2
+    exit 2
+  }
+fi
+
 if [[ "$RELEASE_TARGET" != core ]]; then
   bash Tools/ci_prerequisites/lua52.sh
   # GITHUB_ENV applies only to subsequent workflow steps; this verifier

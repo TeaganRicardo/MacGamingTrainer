@@ -19,12 +19,12 @@ tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
 
 ## 2. Get the candidate
 
-After the version change and release fixes are on `main`, freeze that commit. Run [Build 2 macOS](../../.github/workflows/build2-macos.yml) by hand on main for the first all-products release. A successful manual run builds and uploads everything for that commit; an ordinary successful main push is usable for a later independently selected product if it uploaded that product. A PR's temporary merge-commit artifact is not a release candidate. Artifacts are kept for 14 days.
+After the version change and release fixes are on `main`, freeze that commit. Run [Build 2 macOS](../../.github/workflows/build2-macos.yml) by hand on main with `verification=full` for the first all-products release. For an independent Core release, `verification=core-release` builds and uploads the Core only, runs its native checks and mounts all pinned supported released Packs without rebuilding them. An ordinary successful main push can be used for an independent Pack release if it uploaded that Pack. For a Core (or all-products) release, the same successful candidate run must also contain a successful `compatibility (all)` job at that exact main revision. A metadata-only push or representative compatibility result is not enough for publication. A PR's temporary merge-commit artifact is not a release candidate. Artifacts are kept for 14 days.
 
 | Artifact | Contains |
 | --- | --- |
 | `MacGamingTrainer-<commit>` | `MacGamingTrainer.zip`; its SHA-256 is in the App job summary |
-| `MGT-pack-candidates-<commit>` | One ZIP per game, each with a `.sha256` file |
+| `MGT-pack-candidates-<commit>` (single batch), or `MGT-pack-candidates-<commit>-<game IDs joined by +>` (multiple batches) | One ZIP per selected game in that batch, each with a `.sha256` file |
 
 Record the full commit, successful Build 2 run ID and SHA-256 of each inner ZIP from the verified job output/sidecar. The digest of the GitHub Actions wrapper is not the inner ZIP digest. Test these files: another local build with the same version is a different file. Keep the recorded values independently of the downloaded files.
 
@@ -36,6 +36,13 @@ On a Mac, this builds and verifies one product and leaves its ZIP and checksum i
 bash Tools/prepare_release_artifact.sh core /tmp/mgt-candidates
 bash Tools/prepare_release_artifact.sh pack Modules/GAME_ID /tmp/mgt-candidates
 ```
+
+Build 2 builds the Core candidate from a clean checkout with no game or fixture
+sources, retaining its exact Git revision. The archive refusal test reuses that
+same ZIP. When changing source enumeration or the standalone build recipe,
+use the explicit macOS test `python3 tests/test_delivered_archive_macos.py --standalone-export`
+to additionally exercise a no-Git export. It is not a release candidate and
+does not run on every CI invocation.
 
 ## 3. Test the candidate
 

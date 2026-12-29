@@ -25,6 +25,7 @@ class ReleasePin:
     asset: str
     sha256: str
     bytes: int
+    build: str | None = None
 
     def validate(self) -> None:
         if not re.fullmatch(r"[a-z][a-z0-9_]*", self.id):
@@ -33,9 +34,17 @@ class ReleasePin:
             raise ValueError(f"{self.id}: invalid release version")
         if not re.fullmatch(r"[0-9a-f]{40}", self.revision) or not re.fullmatch(r"[0-9a-f]{64}", self.sha256):
             raise ValueError(f"{self.id}: invalid immutable release identity")
-        if self.tag != f"pack-{self.id}-v{self.version}":
-            raise ValueError(f"{self.id}: release tag differs from pinned version")
-        if self.asset != f"MacGamingTrainer-{self.id}-{self.version}-{self.revision[:8]}.zip":
+        if self.id == "core":
+            if self.build is None or not re.fullmatch(r"[1-9][0-9]*", self.build):
+                raise ValueError("Invalid released Core build")
+            if self.tag not in (f"v{self.version}", f"v{self.version}+b{self.build}"):
+                raise ValueError("Core release tag differs from pinned version/build")
+            expected_asset = f"MacGamingTrainer-Core-{self.version}-b{self.build}-{self.revision[:8]}.zip"
+        else:
+            if self.build is not None or self.tag != f"pack-{self.id}-v{self.version}":
+                raise ValueError(f"{self.id}: release tag differs from pinned version")
+            expected_asset = f"MacGamingTrainer-{self.id}-{self.version}-{self.revision[:8]}.zip"
+        if self.asset != expected_asset:
             raise ValueError(f"{self.id}: archive name differs from pinned source")
         if type(self.bytes) is not int or self.bytes <= 0:
             raise ValueError(f"{self.id}: invalid archive size")
@@ -48,24 +57,42 @@ def selected_releases(mode: str, pins: Path = PINS) -> tuple[ReleasePin, ...]:
     releases = [ReleasePin(**entry) for entry in raw["releases"]]
     for pin in releases:
         pin.validate()
-    by_id = {pin.id: pin for pin in releases}
+    by_tag = {pin.tag: pin for pin in releases}
     representative = raw["representative"]
-    if (len(by_id) != len(releases) or not 2 <= len(representative) <= MAX_COINSTALLED_PACKS
-            or len(set(representative)) != len(representative)
-            or not set(representative) <= by_id.keys()):
+    if (len(by_tag) != len(releases) or any(pin.id == "core" for pin in releases)
+            or not 2 <= len(representative) <= MAX_COINSTALLED_PACKS
+            or not set(representative) <= by_tag.keys()
+            or len({by_tag[tag].id for tag in representative}) != len(representative)):
         raise ValueError("Compatibility pins require unique releases and distinct pinned representative identities")
-    return tuple(by_id[game] for game in representative) if mode == "representative" else tuple(releases)
+    return tuple(by_tag[tag] for tag in representative) if mode == "representative" else tuple(releases)
 
 
 def coinstall_cohorts(pins: tuple[ReleasePin, ...]) -> list[tuple[ReleasePin, ...]]:
-    if len(pins) < 2 or len({pin.id for pin in pins}) != len(pins):
-        raise ValueError("Compatibility needs at least two distinct released Pack identities")
-    first = pins[:MAX_COINSTALLED_PACKS]
-    # A fixed released peer overlaps every later cohort, including a
-    # singleton tail, rather than proving a set of mutually disjoint islands.
-    return [first, *((pins[0], *pins[start:start + MAX_COINSTALLED_PACKS - 1])
-                    for start in range(MAX_COINSTALLED_PACKS, len(pins), MAX_COINSTALLED_PACKS - 1))]
-
+    if len({pin.id for pin in pins}) < 2 or len({pin.tag for pin in pins}) != len(pins):
+        raise ValueError("Compatibility needs distinct released Pack identities and unique version pins")
+    # A version is the pinned artifact identity, but two versions of the same
+    # game cannot be installed simultaneously. Retain two fixed real peers and
+    # always overlap one of them if a cohort needs a different version.
+    first = pins[0]
+    second = next(pin for pin in pins if pin.id != first.id)
+    remaining = list(pins)
+    cohorts = []
+    while remaining:
+        seed = remaining.pop(0)
+        anchor = first if seed.id != first.id else second
+        if anchor in remaining:
+            remaining.remove(anchor)
+        cohort = [seed, anchor]
+        seen = {seed.id, anchor.id}
+        for pin in tuple(remaining):
+            if len(cohort) == MAX_COINSTALLED_PACKS:
+                break
+            if pin.id not in seen:
+                cohort.append(pin)
+                remaining.remove(pin)
+                seen.add(pin.id)
+        cohorts.append(tuple(cohort))
+    return cohorts
 
 def verify_download(pin: ReleasePin, directory: Path) -> Path:
     archive = directory / pin.asset
@@ -118,9 +145,9 @@ def download_releases(pins: tuple[ReleasePin, ...], root: Path) -> dict[str, Pat
     # Overlap release network I/O only. Native compilation and mounted
     # AppKit journeys remain in their single isolated execution process.
     with ThreadPoolExecutor(max_workers=4) as workers:
-        pending = {pin.id: workers.submit(_download_release_assets, pin, root / (pin.id + "-release"))
+        pending = {pin.tag: workers.submit(_download_release_assets, pin, root / (pin.tag + "-release"))
                    for pin in pins}
-        return {game: result.result() for game, result in pending.items()}
+        return {tag: result.result() for tag, result in pending.items()}
 
 
 def verify_released_signatures(pack: Path) -> None:

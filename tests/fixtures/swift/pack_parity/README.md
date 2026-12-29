@@ -31,13 +31,16 @@ The initial pins are the five independent 0.7.0-era Pack releases produced at
 form the representative set: resident overlay, Lua/shared speed and staged
 save, quit reset, and a Worker without retained-outcome recovery/stopped-only
 restore. A representative run does not grow with the number of new modules.
-Broad runs mount every pinned identity, in cohorts of up to ten, with a
-shared real released Pack between cohorts. Current-source declarations and
+Broad runs mount every pinned release tag, in cohorts of up to ten distinct
+game IDs, with shared real released peers between cohorts. Separate supported
+versions of the same game remain separate immutable pins and cannot be
+co-installed with each other. Current-source declarations and
 new/unpublished/changed Pack producers must still pass their own checks.
 
-Add a new pinned Pack only after its actual independent publication is
-verified, and preserve supported older contract evidence when updating the
-pins. Do not point them to a mutable latest asset or unverified build.
+Add a new pinned Pack tag only after its actual independent publication is
+verified. Retain older tags whose protocol/schema remains supported, and keep
+representative tags fixed unless their capability coverage changes. Do not
+point them to a mutable latest asset or unverified build.
 The native harness is compiled from current Core source once for the selected
 corpus; the separate Core App producer/verification job retains signed App
 artifact proof. Compatibility does not claim real-game behavior.
@@ -51,6 +54,19 @@ python3 tests/stage5_pack_parity.py --receipts "$receipt_log" \
 
 Before a page opens, the receipt, source version and revision, ZIP size, checksum file, pack identity and sealed file hashes must agree.
 
+Each fresh producer cohort also opens in the actual already-published Core App
+from the [Core release pin](../../core_compatibility/release.json), not just a
+current-source fixture. Its independently recorded ZIP checksum, source tag,
+embedded App identity and native signature must agree. The signed executable
+runs in a fresh isolated HOME and admits each unmodified current candidate.
+The published Core must write the matching active copy record with
+`onTrial=false` (only after a compatible Worker greeting), have its own
+matching live Worker process, and receive a successful declared startup
+refresh. The fixture then retires only its own process and children.
+A change requiring a new Core capability must first have a compatible
+published Core and refreshed Core pin; an unreleased Host cannot silently
+serve as the already-installed user's Core.
+
 Each game owns `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` with an `@MainActor enum <Owner>PackParity: MountedPackParityOwner`. The script finds the games by their manifests and writes the list of owners itself, so shared code names no game. Other Swift files in the same folder are compiled with it.
 
 ## What belongs where
@@ -59,7 +75,7 @@ Each game owns `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` with an 
 - A game's folder tests what only that game declares or its Worker decides: its inventory of controls, names in both languages, value ranges, narrow layouts, the controls that share a line of its compound editors (`checkEditorLayouts`) and its own save edits, checked against bytes that the test decodes itself.
 - Worker, runtime and save-format tests stay with the game and need no page.
 
-The packs run here without a game. Connecting to a real game, Rosetta, downloaded packs and notarization are not covered.
+The packs run here without a game. Connecting to a real game, Rosetta gameplay, Finder quarantine/Gatekeeper acceptance and notarization are not covered.
 
 ### Last released built-in data upgrade
 

@@ -6,12 +6,20 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      verification:
+        description: Verification scope (Core release builds no unchanged Packs)
+        type: choice
+        options: [full, core-release]
+        default: full
+        required: true
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
 
 env:
   MGT_PACKAGING_SDK: "27.2"
-  MGT_CI_FULL: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
+  MGT_CI_FULL: ${{ ((github.event_name == 'workflow_dispatch' && inputs.verification != 'core-release') || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
+  MGT_CI_CORE_RELEASE: ${{ (github.event_name == 'workflow_dispatch' && inputs.verification == 'core-release') && '1' || '0' }}
 
 permissions:
   contents: read
@@ -159,7 +167,7 @@ jobs:
           key: *app_asset_key
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: github.event_name == 'push' || env.MGT_CI_FULL == '1'
+        if: github.event_name == 'push' || env.MGT_CI_FULL == '1' || env.MGT_CI_CORE_RELEASE == '1'
         with:
           name: MacGamingTrainer-${{ github.sha }}
           path: ${{ runner.temp }}/MacGamingTrainer.zip
@@ -183,6 +191,7 @@ jobs:
       LANGUAGE: en
       MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
       PACKS_JSON: ${{ toJSON(matrix.batch.packs) }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - *checkout
       - uses: ./.github/actions/macos-python
@@ -228,6 +237,7 @@ jobs:
           retention-days: 14
 
   compatibility:
+    name: compatibility (${{ needs.scope.outputs.compatibility }})
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.compatibility != 'none'
     runs-on: mgt-bitrise-mac
@@ -322,20 +332,24 @@ jobs:
           graph_location="$(printf '%s\n%s\n%s\n%s\n' "$(pwd -P)" "${DEVELOPER_DIR:-}" "$sdk" "${ImageVersion:-}" | shasum -a 256 | cut -c1-20)"
           echo "graph-location=$graph_location" >> "$GITHUB_OUTPUT"
           "$cache_tool" cache macos "$LANE_SCOPES" >> "$GITHUB_OUTPUT"
+          if jq -e 'index("core") != null' <<< "$LANE_SCOPES" >/dev/null; then
+            core_scope="$("$cache_tool" cache macos '["core"]')"
+            echo "core-scope=${core_scope#scopes=}" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Restore compiled Swift test modules and workers
         id: swift-restore
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
+          key: mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
           restore-keys: |
-            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-
-            mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-
+            mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ steps.swift-cache.outputs.core }}-
+            mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-
             mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-
 
       # The staged SwiftPM graph is workspace-bound, unlike the Worker cache.
-      # Reuse only the exact recipe on the Core-bearing shard; SwiftPM still
+      # Reuse the exact Core recipe independent of its lane's other owners; SwiftPM still
       # evaluates and builds each requested fixture before its normal test runs.
       # Cache bare 20-hex executable graphs, not the separate xctest-* graphs.
       - name: Restore Core-shard SwiftPM fixture graphs
@@ -344,7 +358,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: &fixture_graph_path ${{ github.workspace }}/.build/offline-fixtures/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
-          key: &fixture_graph_key mgt-mac-swiftpm-fixture-graphs-v2-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}-${{ steps.swift-cache.outputs.graph-location }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}-${{ hashFiles('app.json', 'tests/**/*.py') }}
+          key: &fixture_graph_key mgt-mac-swiftpm-fixture-graphs-v3-${{ runner.arch }}-${{ steps.swift-cache.outputs.toolchain }}-${{ steps.swift-cache.outputs.graph-location }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.core-scope }}-${{ hashFiles('app.json', 'tests/**/*.py') }}
 
       - name: Restore Lua 5.2
         if: toJSON(matrix.job.scopes) != '["core"]'
@@ -384,7 +398,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/swift-test-cache
-          key: mgt-swift-tests-v6-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ matrix.job.name }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
+          key: mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
 
       - name: Save Core-shard SwiftPM fixture graphs
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(matrix.job.scopes, 'core') && steps.fixture-graph-restore.outputs.cache-hit != 'true'
