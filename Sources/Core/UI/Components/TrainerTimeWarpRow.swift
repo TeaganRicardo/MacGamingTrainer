@@ -85,9 +85,9 @@ package struct TrainerTimeWarpRow: View {
     }
 
     private func finish(_ edit: TrainerTextField.Completion, generation: UInt64) -> String {
-        guard generation == owner() else { return text() }
+        guard generation == owner(), issue() == nil else { return text() }
         if let commit { return commit(edit) }
-        guard edit.changed, issue() == nil else { return text() }
+        guard edit.changed else { return text() }
         do {
             let value = try field.parse(edit.text)
             if value != slider.wrappedValue { slider.wrappedValue = value }
@@ -125,7 +125,12 @@ package struct TrainerTimeWarpRow: View {
                     onEditingChanged: { active in
                         guard generation == owner() else { return }
                         editing = active
-                        if !active { preview = nil }
+                        if !active {
+                            // Escape and unchanged blur restore the initial draft.
+                            // A newer reading may have arrived while it owned focus.
+                            preview = nil
+                            input = text()
+                        }
                     },
                     onCommit: { finish($0, generation: generation) }
                 )
@@ -154,7 +159,6 @@ package struct TrainerTimeWarpRow: View {
         }
         .trainerGroupedRows()
         .id(generation)
-        .id(current.isEmpty)
         .environment(\.trainerDraftGeneration, generation)
         .environment(\.trainerUnavailableFieldHelp, reason)
         .onChange(of: generation) { _, _ in
@@ -164,7 +168,7 @@ package struct TrainerTimeWarpRow: View {
         }
         .onChange(of: current, initial: true) { _, value in
             if value.isEmpty {
-                editing = false
+                if !preserveDraft { editing = false }
                 preview = nil
             }
             if !editing && preview == nil { input = value }

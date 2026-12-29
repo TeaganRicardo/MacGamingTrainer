@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import SwiftUI
+import Synchronization
 import TrainerCore
 
 private func fail(_ message: String) -> Never {
@@ -249,6 +250,61 @@ private func concurrentInstallAndRemove(_ packs: URL) throws {
     guard !overlapped else { fail("An update read the destination owner during the removal transaction") }
     let installed = try store.items().map { try $0.result.get().manifest.packVersion }
     guard installed == ["2.0.0"] else { fail("Removing the old item did not leave the concurrent update") }
+}
+
+private func launchListing(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-listing-" + UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    func entry(_ name: String) -> URL { directory.appendingPathComponent(name) }
+    for (name, version) in [("d", "v1"), ("b", "other"), ("a", "v1"), ("e", "v2"), (".hidden", "v1")] {
+        try files.copyItem(at: packs.appendingPathComponent(version), to: entry(name))
+    }
+    try files.createDirectory(at: entry("c"), withIntermediateDirectories: false)
+    try Data("{}".utf8).write(to: entry("c/pack.json"))
+    try Data().write(to: entry("f.zip"))
+    try Data().write(to: entry("notes.txt"))
+    try files.createSymbolicLink(at: entry("link"), withDestinationURL: entry("a"))
+
+    func check() throws -> [TrainerPackStore.Item] {
+        let serial = try TrainerPackStore(directory: directory).items()
+        let reads = Mutex((active: 0, peak: 0, counts: [String: Int]()))
+        let store = TrainerPackStore(directory: directory) { url in
+            let name = url.deletingLastPathComponent().lastPathComponent
+            reads.withLock {
+                $0.active += 1
+                $0.peak = max($0.peak, $0.active)
+                $0.counts[name, default: 0] += 1
+            }
+            defer { reads.withLock { $0.active -= 1 } }
+            if name == "a" { Thread.sleep(forTimeInterval: 0.02) }
+            return try Data(contentsOf: url)
+        }
+        let listed = try store.items(atLaunch: true)
+        guard listed.map(\.name) == ["a", "b", "c", "d", "e", "f.zip"],
+              listed.count == serial.count,
+              reads.withLock({ $0.peak <= 3 && $0.counts == ["a": 1, "b": 1, "c": 1, "d": 1, "e": 1] })
+        else { fail("Unexpected launch listing or manifest reads") }
+        for (item, original) in zip(listed, serial) {
+            guard item.name == original.name, item.trace == original.trace else { fail("Launch reordered an item") }
+            switch (item.result, original.result) {
+            case let (.success(found), .success(expected)) where found.isSameContent(as: expected): break
+            case let (.failure(found), .failure(expected)) where found == expected: break
+            default: fail("Launch changed validation for \(item.name)")
+            }
+        }
+        return listed
+    }
+    let before = try check()
+    try files.removeItem(at: entry("a"))
+    try files.copyItem(at: packs.appendingPathComponent("v2"), to: entry("a"))
+    try Data("in-game code 2".utf8).write(to: entry("d/resident.txt"))
+    let after = try check()
+    guard try before[0].result.get().manifest.packVersion == "1.0.0",
+          try after[0].result.get().manifest.packVersion == "2.0.0",
+          case .success = before[3].result, case .failure = after[3].result
+    else { fail("Launch reused stale verification after external changes") }
 }
 
 /// A record that cannot be interpreted might own any of the unleased copies.
@@ -513,6 +569,7 @@ private func holdCopy(_ directory: URL) throws {
 /// during the next install, as a target probe can do while opening a page.
 @MainActor
 private func coldStart(_ packs: URL) throws {
+    try launchListing(packs)
     try concurrentInstallAndRemove(packs)
     try opaqueActiveRecord(packs)
     try protectedActiveCopy(packs)
@@ -1043,6 +1100,31 @@ private func changes(_ app: Journey, game: String) throws {
         fail("a new edit replayed or hid the earlier uncertain effect")
     }
 
+    // A Worker can finish the write but fail to confirm its effect. Its own
+    // receipt retires this observation before the shortcut sees the result.
+    let beforeSpeed = available.backendStatus.outcomeRevision
+    var sounds: [TrainerHotkeyFeedback] = [], steps: [Bool] = []
+    available.model.performShortcut("increaseGameSpeed", play: { sounds.append($0) }, receipt: { steps.append($0) })
+    app.wait("the unconfirmed speed receipt and read-only reconciliation") {
+        !steps.isEmpty && !available.backendStatus.busy && app.value("speed")?.number == 1.1
+    }
+    guard steps == [false], sounds == [.unconfirmed], count("fixture_speed_unknown") == 1,
+          available.backendStatus.outcomeRevision == beforeSpeed &+ 1, !available.backendStatus.requiresTargetRestart,
+          available.model.services.feedback.notice?.text.key != "host.hotkeys.speedTarget" else {
+        fail("unconfirmed speed write lost its feedback, claimed success, or repeated: \(sounds), \(steps)")
+    }
+
+    // A refusal about a different operation is still a rejection of this tap.
+    let beforeRefusal = available.backendStatus.outcomeRevision
+    available.model.performShortcut("addGold", play: { sounds.append($0) })
+    app.wait("the shortcut refused due to an earlier action") {
+        available.backendStatus.outcomeRevision != beforeRefusal && !available.backendStatus.busy
+    }
+    guard sounds == [.unconfirmed, .rejected], count("fixture_shortcut_refused") == 1,
+          app.value("gold") == .integer(18) else {
+        fail("an earlier outcome was attributed to a new shortcut: \(sounds)")
+    }
+
     // An unrelated one-shot unknown must not discard the known durable
     // settings just because its first fresh observation loses the Worker.
     let beforeOneShot = available.session.lifecycleID
@@ -1124,12 +1206,23 @@ private func changes(_ app: Journey, game: String) throws {
     // App replacement is local teardown, not a claim of game reset.
     let quits = count("fixture_local_quit")
     let declaredRefusal = app.settings.deletingLastPathComponent().appendingPathComponent("fixture-declarative-refusal")
-    try Data().write(to: declaredRefusal)
+    let incompatible = "host.status.incompatible"
+    try Data(incompatible.utf8).write(to: declaredRefusal)
     guard app.restart() == "6.0.0." else { fail("relaunch lost the active pack") }
     app.wait("fresh app, same lifetime") { app.context() != nil && !app.context()!.backendStatus.busy }
     guard count("fixture_local_quit") == quits + 1, count("fixture_disconnect") == nativeDisconnect,
           count("set_gold") == writes + 4 else { fail("App replacement reran a live mutation or skipped local quit") }
     let reopenedContext = app.context()!
+    app.wait("detached Connect refusal") {
+        reopenedContext.model.state?.sessionIssues?["connect"]?.key == incompatible && !reopenedContext.backendStatus.busy
+    }
+    guard !reopenedContext.model.localDisconnectAvailable, !reopenedContext.model.hostActionsEnabled,
+          case .unavailable(let title, let reason)? = reopenedContext.model.primaryConnectionAction,
+          title.key == "host.connectGame", reason.key == incompatible else {
+        fail("a detached Connect refusal offered to release an unconfirmed live session")
+    }
+    try Data("host.status.restartRequired".utf8).write(to: declaredRefusal, options: .atomic)
+    reopenedContext.model.refresh()
     // A fresh Host has not seen a failed command. The successfully projected
     // route refusal itself must expose the real sidebar local-release action.
     app.wait("local detach from a declaratively refused route") {

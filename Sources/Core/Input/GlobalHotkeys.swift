@@ -15,16 +15,20 @@ extension HotkeyChord {
     }
 
     private static func label(for event: NSEvent) -> String? {
-        let fixed: [UInt16: String] = [
-            36:"↩", 48:"⇥", 49:"Space", 51:"⌫", 117:"⌦",
-            123:"←", 124:"→", 125:"↓", 126:"↑",
-            122:"F1", 120:"F2", 99:"F3", 118:"F4", 96:"F5", 97:"F6",
-            98:"F7", 100:"F8", 101:"F9", 109:"F10", 103:"F11", 111:"F12",
-        ]
-        if let label = fixed[event.keyCode] { return label }
-        guard let raw = event.charactersIgnoringModifiers, !raw.isEmpty else { return nil }
-        let visible = raw.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return visible.isEmpty ? nil : String(visible.prefix(8))
+        if let label = specialLabels[UInt32(event.keyCode)] { return label }
+        func printable(_ raw: String?) -> String? {
+            guard let raw else { return nil }
+            let visible = raw.uppercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !visible.isEmpty, visible.unicodeScalars.allSatisfy({
+                $0.properties.generalCategory != .control && !(0xF700...0xF7FF).contains($0.value)
+            }) else { return nil }
+            return String(visible.prefix(8))
+        }
+        if let text = printable(event.charactersIgnoringModifiers) { return text }
+        // Dead keys and keypad events can have an empty text payload. Ask
+        // the active layout for the physical key without a modifier layer.
+        guard event.keyCode < 128 else { return nil }
+        return printable(event.characters(byApplyingModifiers: []))
     }
 }
 

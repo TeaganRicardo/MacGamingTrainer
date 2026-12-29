@@ -302,7 +302,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// An unavailable native route may project disconnected readings while
     /// the player still needs to end the local session/automatic following.
     var localDisconnectAvailable: Bool {
-        (readsWithoutLiveTarget || reportedConnectRefusal != nil
+        (readsWithoutLiveTarget
             || hadWorker && (!status.backendAvailable || !status.protocolCompatible))
             && workbench.session.localDisconnect != nil && services.targetObservation.isRunning && !isHeld
     }
@@ -960,6 +960,11 @@ final class TrainerPackModel: TrainerHostModel {
                 let retiringLockIDs = Set(metrics.compactMap { $0.lock?.id })
                 for id in Set(previous.controls.keys).union(next.controls.keys) {
                     let old = previous.controls[id], new = next.controls[id]
+                    if old?.issue == nil, new?.issue != nil, id == workbench.speed?.id {
+                        // A refusal can arrive and clear between repeat ticks.
+                        // End this press without replacing the text editor.
+                        hotkeys.invalidateHeldPresses()
+                    }
                     if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
                         || !WorkbenchState.Control.sameBinding(old?.selectionOwner, new?.selectionOwner)
@@ -1335,8 +1340,11 @@ final class TrainerPackModel: TrainerHostModel {
         return row.repeatable
     }
 
-    /// Not whether it can be sent now: an edit in flight keeps a held shortcut alive.
-    var admitsSpeed: Bool { workbench.speed.map { issue($0.action) == nil } ?? false }
+    /// An edit in flight can pause a hold. A control refusal retires it.
+    var admitsSpeed: Bool {
+        guard let row = workbench.speed, let control = state?.controls[row.id], control.issue == nil else { return false }
+        return issue(row.action) == nil
+    }
 
     /// Why a control cannot be used. A control the Worker does not report stays
     /// unavailable: Core never assumes a value for it.

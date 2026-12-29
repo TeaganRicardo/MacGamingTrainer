@@ -435,6 +435,52 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
     wait("the genuine lock and feature actions") { values.vitalLocked && !values.multiplierLocked && values.featureEnabled }
 }
 
+@MainActor
+private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
+    let plan = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(#"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+         "sections":[{"id":"values","title":"host.section.values","icon":"chart","groups":[{"kind":"metrics","metrics":[
+          {"id":"power","title":"referencePack.power","help":"referencePack.power.help","icon":"hit","style":"percent",
+           "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
+                   "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}}},
+          {"id":"relative","title":"referencePack.speed","icon":"speedometer","style":"stat",
+           "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
+                   "action":{"command":"set_value","params":{"field":"speed"},"valueParam":"value"}},
+           "relative":{"measurement":"host.readback.settingReported","resetTitle":"host.reset","clearTitle":"host.clear",
+                       "clear":{"id":"clear","action":{"command":"set_value","params":{"field":"speed","value":1}}}}}
+         ]}]}]}
+        """#.utf8))
+    let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services, defaults: InMemoryDefaults())
+    let host = NSHostingView(rootView: TrainerPackView(model: model).trainerTheme(.standard).environmentObject(localization))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 900, height: 200),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    for blocked in [true, false] {
+        var control: [String: Any] = ["value": 1]
+        if blocked { control["issue"] = ["key": "host.workbench.precision"] }
+        var relative = control
+        relative["readback"] = ["kind": "configured", "value": 1.5]
+        let controls = ["power": control, "relative": relative]
+        model.applyBackendPayload([WorkbenchState.payloadKey: ["connected": false, "controls": controls]])
+        let reason = localization.string("host.workbench.precision")
+        let expected = blocked ? [reason, reason] : [
+            localization.string("referencePack.power.help"),
+            localization.string("host.readback.settingReported", arguments: ["150%"])
+        ]
+        wait("percent and relative metric help, blocked=\(blocked)") {
+            let nodes = nativeAccessibilityControls(host).filter { $0.role == "AXStaticText" }
+            let titles = ["referencePack.power", "referencePack.speed"].map { localization.string($0) }
+            return nodes.filter { $0.text == "%" }.compactMap(\.help) == expected
+                && zip(titles, expected).allSatisfy { title, help in
+                    nodes.contains { $0.text == title && $0.help == help }
+                }
+        }
+    }
+}
+
 /// Select the actual secondary SwiftUI context menu on a mounted, declared
 /// metric header. The native menu must exist and its action must reach the real
 /// reference Worker; a missing primary reset alone is not a passing result.
@@ -478,6 +524,41 @@ private func selectSecondaryMetricReset(in host: NSView, title: String, resetLab
     window.sendEvent(event(.rightMouseDown))
     window.sendEvent(event(.rightMouseUp))
     wait("enabled action in the native secondary metric reset menu") { selected }
+}
+
+@MainActor
+private func verifyMultiplierLabelHelp(_ model: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
+    let row = try JSONDecoder().decode(GamePackWorkbench.Row.self, from: Data(#"""
+        {"kind":"toggle","id":"enabled","title":"referencePack.enabled","help":"referencePack.enabled.help",
+         "icon":"shield","action":{"command":"set_enabled","valueParam":"value"},
+         "multiplier":{"id":"power","percent":{"minimum":25,"maximum":300,"factor":true},"preset":1,
+         "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}}}
+        """#.utf8))
+    let definition = TrainerCheatDefinition(id: "toggle", kind: .toggle, label: .key("referencePack.power"),
+        help: .key("referencePack.power.help"), icon: .bolt, action: .init(command: "set_enabled"))
+    let value = TrainerCheatDefinition(id: "value", kind: .value, label: .key("referencePack.power"),
+        icon: .bolt, action: .init(command: "set_value"))
+    let field = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: value.id, percent: 25...300,
+        binding: .init(valueID: value.id, toggleID: definition.id))
+    let state = TrainerFeatureControlState(isOn: false, isInteractive: false, canEditValue: true,
+        opacity: 1, indicatorColor: .blue, helpText: "toggle status", isWarning: false)
+    let host = NSHostingView(rootView: VStack {
+        TrainerPackRow(model: model, row: row)
+        TrainerCheatMultiplierRow(definition: definition, valueDefinition: value, field: field, preset: 1,
+            state: state, text: .constant("100"), onCommit: { $0.text }, action: {})
+    }.trainerTheme(.standard).environmentObject(localization))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 720, height: 220),
+        styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    wait("both multiplier labels expose their own help, independently of toggle status") {
+        let nodes = nativeAccessibilityControls(host)
+        return ["referencePack.power", "referencePack.enabled"].allSatisfy { key in
+            nodes.contains { $0.text == localization.string(key) && $0.help == localization.string(key + ".help") }
+        }
+    }
 }
 
 /// A Core with no game compiled in opens a genuine, separately built pack,
@@ -533,6 +614,7 @@ struct DeclaredPackJourney {
         wait("the Worker's first report and native declared page") {
             shows(gold: "100", gifts: "0") && !context.session.currentStatus.busy
         }
+        try verifyMultiplierLabelHelp(model, localization)
         guard context.session.isStarted, context.session.hasTargetOwnership,
               context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
             fail("The independent pack has no real Worker or offline workbench")
@@ -547,16 +629,37 @@ struct DeclaredPackJourney {
         let base = received!
         var payload = base.result!, report = payload[WorkbenchState.payloadKey] as! [String: Any]
         var fields = report["controls"] as! [String: [String: Any]]
+        // A Worker refusal can leave the last speed visible. A press must
+        // stop polling even if the text field still belongs to this owner.
+        guard let entry = model.shortcuts.entries.first(where: { $0.action.rawValue == "increaseGameSpeed" }),
+              let hold = model.held(entry), let generation = hold.owner(), hold.ready() else {
+            fail("the initial speed reading did not admit a held shortcut")
+        }
+        var disabled = report, controls = fields
+        controls["speed"]?["issue"] = ["key": "host.status.restartRequired"]
+        disabled["controls"] = controls
+        model.applyBackendPayload([WorkbenchState.payloadKey: disabled])
+        guard !hold.ready(), hold.owner() == nil, model.controlGeneration("speed") == generation,
+              model.number("speed") != nil else {
+            fail("a refused speed control kept a hold alive or retired the field")
+        }
+        model.applyBackendPayload(payload)
+        guard hold.ready(), hold.owner() == generation else { fail("a fresh speed press stayed disabled after recovery") }
+
         fields["health"]?.removeValue(forKey: "value")
         report["controls"] = fields
         payload[WorkbenchState.payloadKey] = report
-        var unobserved = BackendReply(requestID: UUID().uuidString, command: base.command,
-            hostProtocolVersion: base.hostProtocolVersion, moduleProtocolVersion: base.moduleProtocolVersion,
-            gameID: base.gameID, operation: base.operation, announceSuccess: false, success: true,
-            projectedResult: payload, projectedState: nil, deferredBody: nil, failure: nil,
-            targetScope: base.targetScope, hello: nil, save: nil, managementPayload: nil)
-        unobserved.targetAccepted = base.targetAccepted
-        unobserved.admittedObservation = base.admittedObservation
+        func observation(_ payload: [String: Any]) -> BackendReply {
+            var reply = BackendReply(requestID: UUID().uuidString, command: base.command,
+                hostProtocolVersion: base.hostProtocolVersion, moduleProtocolVersion: base.moduleProtocolVersion,
+                gameID: base.gameID, operation: base.operation, announceSuccess: false, success: true,
+                projectedResult: payload, projectedState: nil, deferredBody: nil, failure: nil,
+                targetScope: base.targetScope, hello: nil, save: nil, managementPayload: nil)
+            reply.targetAccepted = base.targetAccepted
+            reply.admittedObservation = base.admittedObservation
+            return reply
+        }
+        let unobserved = observation(payload)
         let health = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
             if case .metrics(let cards, _, _) = group { return cards }; return []
         }.first { $0.id == "health" }!
@@ -597,6 +700,148 @@ struct DeclaredPackJourney {
               model.services.feedback.notice?.text.key != "host.hotkeys.speedTarget" else {
             fail("A saved speed intent was not kept separate from a confirmed held step")
         }
+
+        // A missing coefficient from the same speed control is not a new
+        // editing owner. Retain the actual native field and uncommitted input.
+        let sink = context.services.logSink
+        func valueWrites() throws -> Int {
+            sink.flush()
+            return try String(contentsOf: sink.currentLogURL(), encoding: .utf8).split(separator: "\n")
+                .filter { $0.contains(" HOST request set_value ·") }.count
+        }
+        let beforeDraft = try valueWrites()
+        var speedPayload: [String: Any]?
+        context.session.send(commandName: "status", connected: false, operation: "host.refreshStatus",
+                             announceSuccess: false, reply: { speedPayload = $0.result })
+        let fieldID = "trainer.speed.speed.field"
+        wait("editable declared speed") {
+            speedPayload != nil && context.session.hasNothingPending && field(fieldID, in: host)?.isEnabled == true
+        }
+        let original = speedPayload!, owner = model.controlGeneration("speed")
+        let speedField = field(fieldID, in: host)!
+        speedField.scrollToVisible(speedField.bounds)
+        guard window.makeFirstResponder(speedField), let editor = speedField.currentEditor() as? NSTextView else {
+            fail("Speed field did not begin native editing")
+        }
+        editor.selectAll(nil)
+        editor.insertText("0137", replacementRange: editor.selectedRange())
+        func observeSpeed(_ update: [String: Any]) {
+            model.applyBackendPayload(update)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        }
+        var missing = original, speedReport = original[WorkbenchState.payloadKey] as! [String: Any]
+        var speedFields = speedReport["controls"] as! [String: [String: Any]]
+        speedFields["speed"]?.removeValue(forKey: "value")
+        speedReport["controls"] = speedFields
+        missing[WorkbenchState.payloadKey] = speedReport
+        for update in [missing, original] {
+            observeSpeed(update)
+            guard model.controlGeneration("speed") == owner, speedField === field(fieldID, in: host),
+                  editor === speedField.currentEditor(), editor.string == "0137", context.session.hasNothingPending else {
+                fail("A transient missing coefficient lost the focused speed draft or submitted it")
+            }
+        }
+        var newer = missing, newerReport = speedReport, newerFields = speedFields
+        newerFields["speed"]?["value"] = 1.25
+        newerReport["controls"] = newerFields
+        newer[WorkbenchState.payloadKey] = newerReport
+        observeSpeed(newer)
+        guard editor === speedField.currentEditor(), editor.string == "0137" else {
+            fail("A newer same-owner speed replaced an active draft")
+        }
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("Escape returns to the latest speed") {
+            speedField.currentEditor() == nil && speedField.stringValue == "125"
+        }
+        guard window.makeFirstResponder(speedField) else { fail("Cannot refocus the speed field") }
+        observeSpeed(original)
+        guard window.makeFirstResponder(nil) else { fail("Cannot end an unchanged speed edit") }
+        wait("unchanged blur returns to the latest speed") { speedField.stringValue == "110" }
+        for cancel in [false, true] {
+            guard window.makeFirstResponder(speedField), let gapEditor = speedField.currentEditor() as? NSTextView else {
+                fail("Cannot start a suspended speed edit")
+            }
+            gapEditor.selectAll(nil)
+            gapEditor.insertText("0137", replacementRange: gapEditor.selectedRange())
+            observeSpeed(missing)
+            if cancel { gapEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+            else if !window.makeFirstResponder(nil) { fail("Could not end a suspended speed edit") }
+            wait("ending an edit during a reading gap shows the unavailable state") {
+                speedField.currentEditor() == nil && speedField.stringValue.isEmpty && !speedField.isEnabled
+            }
+            observeSpeed(original)
+        }
+        guard speedField.stringValue == "110", window.makeFirstResponder(speedField),
+              let nextEditor = speedField.currentEditor() as? NSTextView else {
+            fail("A suspended speed edit did not yield to the next coefficient")
+        }
+        nextEditor.selectAll(nil)
+        nextEditor.insertText("0151", replacementRange: nextEditor.selectedRange())
+        speedFields["speed"] = nil
+        speedReport["controls"] = speedFields
+        missing[WorkbenchState.payloadKey] = speedReport
+        observeSpeed(missing)
+        observeSpeed(original)
+        guard model.controlGeneration("speed") != owner, field(fieldID, in: host)?.stringValue == "110",
+              context.session.hasNothingPending, try valueWrites() == beforeDraft else {
+            fail("An unavailable or replacement speed owner received an old draft")
+        }
+
+        // Health can change several times during a native edit. Cancelling or
+        // leaving an untouched value should show the latest report immediately.
+        let amount = field("Health.current", in: host)!
+        func reportHealth(_ value: Int?, gifts: Int = 0) {
+            var update = original, report = original[WorkbenchState.payloadKey] as! [String: Any]
+            var controls = report["controls"] as! [String: [String: Any]]
+            controls["health"]?["value"] = value
+            controls["gifts"]?["value"] = gifts
+            report["controls"] = controls
+            update[WorkbenchState.payloadKey] = report
+            guard model.applyDecodedBackendReply(observation(update)) else { fail("Health observation was not admitted") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        }
+        func editHealth(_ value: String) -> NSTextView {
+            amount.scrollToVisible(amount.bounds)
+            guard window.makeFirstResponder(amount), let editor = amount.currentEditor() as? NSTextView else {
+                fail("Could not edit the declared health metric")
+            }
+            editor.selectAll(nil)
+            editor.insertText(value, replacementRange: editor.selectedRange())
+            return editor
+        }
+        let healthEditor = editHealth("77")
+        reportHealth(71)
+        reportHealth(72)
+        guard amount.currentEditor() === healthEditor, healthEditor.string == "77" else { fail("Health refresh stole the draft") }
+        healthEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("cancelled health shows the last report") { amount.currentEditor() == nil && amount.stringValue == "72" }
+        guard window.makeFirstResponder(amount) else { fail("Could not refocus health") }
+        reportHealth(73)
+        guard window.makeFirstResponder(nil) else { fail("Could not blur health") }
+        wait("unchanged health catches up to the last report") { amount.stringValue == "73" }
+        let oldOwner = model.controlGeneration("health")
+        _ = editHealth("88")
+        reportHealth(nil)
+        guard model.controlGeneration("health") != oldOwner, amount.currentEditor() == nil, amount.isEnabled else {
+            fail("A draft started on a reading crossed into pre-entry")
+        }
+        let earlyOwner = model.controlGeneration("health")
+        let early = editHealth("99")
+        reportHealth(nil, gifts: 1)
+        reportHealth(74)
+        guard model.controlGeneration("health") == earlyOwner, amount.currentEditor() === early, early.string == "99" else {
+            fail("An unrelated refresh or first reading ended a pre-entry health draft")
+        }
+        early.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("health catches up after a transient gap") { amount.currentEditor() == nil && amount.stringValue == "74" }
+        _ = editHealth("invalid")
+        reportHealth(76)
+        guard window.makeFirstResponder(nil) else { fail("Could not finish an invalid health draft") }
+        wait("rejected health retains its validation cue") { amount.stringValue == "invalid" && amount.toolTip != nil }
+        reportHealth(75)
+        guard amount.stringValue == "75", context.session.hasNothingPending, try valueWrites() == beforeDraft else {
+            fail("Cancelling, leaving or rejecting a draft submitted health")
+        }
         press("trainer.toggle.enabled")
         wait("the Worker's switch receipt") { model.state?.controls["enabled"]?.value == .bool(true) }
         press("trainer.action.addGold")
@@ -628,12 +873,6 @@ struct DeclaredPackJourney {
             model.number("power") == 2 && power.stringValue == "200" && power.currentEditor() == nil
                 && context.session.hasNothingPending
         }
-        let sink = context.services.logSink
-        func valueWrites() throws -> Int {
-            sink.flush()
-            return try String(contentsOf: sink.currentLogURL(), encoding: .utf8).split(separator: "\n")
-                .filter { $0.contains(" HOST request set_value ·") }.count
-        }
         let beforeReset = try valueWrites()
         let title = localization.string("referencePack.power")
         let resetLabel = localization.string("referencePack.resetPower", arguments: [title])
@@ -645,6 +884,7 @@ struct DeclaredPackJourney {
         guard try valueWrites() == beforeReset + 1 else { fail("Secondary reset did not send exactly one value command") }
 
         try verifyEditorLines(model, localization)
+        try verifyMetricHelp(model, localization)
         verifyUnselectedEditor(model, localization)
         verifyMetricCardGeometryAndLocks(localization)
         var approved: Bool?

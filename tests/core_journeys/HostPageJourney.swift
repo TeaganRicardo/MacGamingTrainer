@@ -5,6 +5,72 @@ private protocol PageProbeID { static var id: String { get } }
 private enum AlphaPageProbe: PageProbeID { static let id = "alpha_ui_fixture" }
 private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 
+@MainActor
+private func verifyMetricReflow() {
+    final class Values: ObservableObject {
+        @Published var pointSize: CGFloat = 14
+        @Published var width: CGFloat = 400
+        @Published var columns = 2
+        @Published var count = 3
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        var body: some View {
+            TrainerMetricGrid(columns: values.columns) {
+                ForEach(0..<values.count, id: \.self) { index in
+                    TrainerTextField(title: "Value", text: .constant("100"), accessibilityIdentifier: "cell.\(index)",
+                                     font: .systemFont(ofSize: index == 0 ? values.pointSize : 14))
+                }
+            }
+            .frame(width: values.width)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    let values = Values(), window = NSWindow(
+        contentRect: NSRect(x: -12000, y: -12000, width: 680, height: 300), styleMask: [.titled],
+        backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: Panel(values: values))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func field(_ index: Int, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.identifier?.rawValue == "cell.\(index)" { return field }
+        return view.subviews.lazy.compactMap { field(index, in: $0) }.first
+    }
+    waitWindow(host, message: "mounted three metric fields") { field(2, in: host) != nil }
+    let first = field(0, in: host)!, second = field(1, in: host)!, third = field(2, in: host)!
+    func rect(_ field: NSTextField) -> NSRect { field.convert(field.bounds, to: host) }
+    let initial = rect(first)
+    check(initial.width == 194 && rect(third).minY == initial.maxY + 12, "initial grid spacing")
+    guard window.makeFirstResponder(second), let editor = second.currentEditor() as? NSTextView else {
+        fail("could not begin grid edit")
+    }
+    editor.selectAll(nil)
+    editor.insertText("007", replacementRange: editor.selectedRange())
+    values.pointSize = 30
+    waitWindow(host, message: "a taller first field pushed the next row down at constant width") {
+        let grown = rect(first)
+        return grown.height > initial.height && grown.height == first.intrinsicContentSize.height
+            && rect(third).minY == grown.maxY + 12
+    }
+    values.width = 624
+    values.columns = 3
+    values.count = 4
+    waitWindow(host, message: "new column and partial final row used the updated width") {
+        guard let fourth = field(3, in: host) else { return false }
+        return rect(first).width == 200 && rect(third).minX == rect(first).minX + 424
+            && rect(fourth).minY == rect(first).maxY + 12
+    }
+    values.columns = 2
+    values.pointSize = 14
+    values.count = 3
+    waitWindow(host, message: "shrunken fields released the old row height") {
+        rect(first).height == initial.height && rect(first).width == 306 && rect(third).minY == initial.maxY + 12
+    }
+    check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
+}
+
 private enum ProbeModule<Page: PageProbeID>: TrainerGameModule {
     static var descriptor: GameModuleDescriptor {
         GameModuleDescriptor(id: Page.id, displayName: Page.id, targetProcessName: Page.id,
@@ -38,12 +104,46 @@ private struct PageProbeContent: View {
                 .help(id + ".swiftui-help")
                 .background(PageHelpLabelProbe(id: id).allowsHitTesting(false))
             TrainerTextField(title: id, text: $draft, accessibilityIdentifier: id, helpText: id + ".help")
-            TrainerNestedPopupButton(title: TrainerPopupLabel(primary: id), entries: [], menuTitle: id + ".popup",
-                                     toolTip: id + ".description", onSelect: { _ in })
+            TrainerNestedPopupButton(title: TrainerPopupLabel(primary: id), entries: [
+                .submenu(label: .init(primary: "Group"), enabled: true, entries: [
+                    .item(id: id, label: .init(primary: id), enabled: true, selected: true)
+                ])
+            ], menuTitle: id + ".popup", toolTip: id + ".description", onSelect: { _ in })
                 .frame(width: 200)
             Color.clear.frame(height: 3000)
         }
     }
+}
+
+@MainActor
+private func verifyPopupNaturalSize() {
+    func control(_ metadata: String) -> some View {
+        TrainerNestedPopupButton(title: .init(primary: "One", metadata: [metadata]),
+            entries: [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)],
+            menuTitle: "Values", onSelect: { _ in })
+            .fixedSize()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    func popup(in view: NSView) -> NSPopUpButton? {
+        if let button = view as? NSPopUpButton { return button }
+        return view.subviews.lazy.compactMap { popup(in: $0) }.first
+    }
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 600, height: 80),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: control(""))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "mounted natural-width popup") { popup(in: host) != nil }
+    guard let button = popup(in: host) else { fail("no native popup") }
+    let original = button.frame.size
+    host.rootView = control("a longer localized description")
+    waitWindow(host, message: "popup expanded with its closed title") {
+        button.frame.width > original.width && abs(button.frame.width - button.intrinsicContentSize.width) <= 1
+    }
+    host.rootView = control("")
+    waitWindow(host, message: "popup shrank with its closed title") { button.frame.size == original }
 }
 
 @MainActor
@@ -81,10 +181,166 @@ private func verifyNativeVisibilityOwnership() {
 }
 
 @MainActor
+private func verifyPopupRefresh() {
+    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true) -> some View {
+        TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]),
+            entries: [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)],
+            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, onSelect: { _ in })
+            .disabled(!enabled).frame(width: 200, height: 40)
+    }
+    func popup(in view: NSView) -> TrainerPopupDescriptionButton? {
+        if let button = view as? TrainerPopupDescriptionButton { return button }
+        return view.subviews.lazy.compactMap { popup(in: $0) }.first
+    }
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 220, height: 60),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: control("first"))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "mounted popup title") { popup(in: host)?.descriptionHover?.closedText == "first" }
+    guard let button = popup(in: host), let cell = button.cell as? NSPopUpButtonCell,
+          let menu = button.menu, let item = cell.menuItem else { fail("missing native popup title") }
+    host.rootView = control("second")
+    waitWindow(host, message: "popup updated just its help") { button.descriptionHover?.closedText == "second" }
+    check(button.menu === menu && cell.menuItem === item, "unrelated refresh replaced the native popup title")
+
+    host.rootView = control("third", title: "Changed", id: "updated")
+    waitWindow(host, message: "popup title and identifier refreshed") {
+        cell.menuItem?.attributedTitle?.string == "Changed · units" && button.identifier?.rawValue == "updated"
+            && button.accessibilityIdentifier() == "updated" && cell.accessibilityIdentifier() == "updated"
+    }
+    button.font = .systemFont(ofSize: 17)
+    host.rootView = control("fourth", title: "Changed", id: "updated")
+    waitWindow(host, message: "popup title adopted a different font") {
+        (cell.menuItem?.attributedTitle?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 17
+    }
+    host.rootView = control("last", title: "Changed", id: "updated", enabled: false)
+    waitWindow(host, message: "disabled popup state reached the button, title and menu") {
+        !button.isEnabled && !cell.isEnabled && cell.menuItem?.isEnabled == false && button.menu?.items.first?.isEnabled == false
+            && (cell.menuItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+                == .disabledControlTextColor
+    }
+}
+
+@MainActor
+private func verifyPackPickerRefresh() {
+    typealias Choice = WorkbenchState.Choice
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let choices = [Choice(id: "a", names: ["en": "Reward 10", "zh-CN": "奖励1"]),
+                   Choice(id: "b", names: ["en": "Reward 2", "zh-CN": "奖励2"])]
+    var picked: [String] = []
+    func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String? = "a",
+                sorted: Bool = true, onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
+        TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
+                          identifier: "rewards", generation: owner, onIdentity: onIdentity,
+                          onSelect: { picked.append(name + "." + $0) })
+            .environmentObject(strings)
+    }
+    func popup(in view: NSView) -> NSPopUpButton? {
+        if let popup = view as? NSPopUpButton { return popup }
+        return view.subviews.lazy.compactMap { popup(in: $0) }.first
+    }
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 340, height: 70),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: picker(choices, "first"))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "numeric sorting of localized picker options") {
+        popup(in: host)?.menu?.items.map(\.title) == ["Reward 2", "Reward 10"]
+    }
+    guard let button = popup(in: host), let menu = button.menu, let original = menu.items.first,
+          let coordinator = original.target as? TrainerNestedPopupButton.Coordinator else { fail("missing picker owner") }
+    host.rootView = picker(choices, "second")
+    waitWindow(host, message: "fresh picker callback") { button.menu?.title == "second" }
+    check(button.menu === menu, "unchanged picker lost its menu")
+    coordinator.selectItem(original)
+    host.rootView = picker(choices, "third", owner: 2)
+    waitWindow(host, message: "replacement picker owner") { button.menu !== menu }
+    coordinator.selectItem(original)
+    button.menu?.performActionForItem(at: 0)
+    check(picked == ["second.b", "third.b"], "reused picker invoked a retired callback")
+
+    host.rootView = picker(choices, "selected", owner: 2, selected: "b")
+    waitWindow(host, message: "selection moved without an option change") {
+        button.menu?.items.first?.state == .on && button.menu?.items.last?.state == .off
+    }
+    host.rootView = picker(choices, "unsorted", selected: "b", sorted: false)
+    waitWindow(host, message: "source order and new picker selection") {
+        button.menu?.items.map(\.title) == ["Reward 10", "Reward 2"] && button.menu?.items.last?.state == .on
+    }
+    host.rootView = picker(choices, "sorted", selected: "b")
+    waitWindow(host, message: "same options sorted again") { button.menu?.items.first?.title == "Reward 2" }
+    strings.language = .zhCN
+    waitWindow(host, message: "translated options reordered") {
+        button.menu?.items.map(\.title) == ["奖励1", "奖励2"] && button.menu?.items.last?.state == .on
+    }
+    var changed = choices
+    changed[0].enabled = false
+    changed[0].help = ["zh-CN": "暂不可用"]
+    host.rootView = picker(changed, "disabled", selected: "b")
+    waitWindow(host, message: "same identities with new availability and help") {
+        button.menu?.items.first?.isEnabled == false && button.menu?.items.first?.toolTip == "暂不可用"
+    }
+    let grouped = [
+        Choice(id: "before"),
+        Choice(id: "ten", names: ["zh-CN": "奖励10"], sectionNames: ["zh-CN": "组一"], menu: ["zh-CN": "类型"]),
+        Choice(id: "middle"),
+        Choice(id: "other", sectionNames: ["zh-CN": "组二"], menu: ["zh-CN": "类型"]),
+        Choice(id: "two", names: ["zh-CN": "奖励2"], sectionNames: ["zh-CN": "组一"], menu: ["zh-CN": "类型"]),
+        Choice(id: "after", menu: ["zh-CN": "其他"]),
+    ]
+    host.rootView = picker(grouped, "nested")
+    waitWindow(host, message: "first-seen sections, submenus and separate ungrouped runs") {
+        guard let items = button.menu?.items, items.map(\.title) == ["before", "类型", "middle", "其他"] else { return false }
+        return items[1].submenu?.items.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "other"]
+    }
+    var label = "奖励10"
+    check(strings.registerModulePresentation(prefix: "fixture.", resolver: { _, _, _ in label }), "picker resolver")
+    let dynamic = [Choice(id: "a", title: .init("fixture.a")), choices[1]]
+    host.rootView = picker(dynamic, "dynamic")
+    waitWindow(host, message: "module-provided option") { button.menu?.items.map(\.title) == ["奖励2", "奖励10"] }
+    label = "奖励1"
+    host.rootView = picker(dynamic, "fresh")
+    waitWindow(host, message: "picker reordered fresh module text") { button.menu?.items.map(\.title) == ["奖励1", "奖励2"] }
+    label = "奖励2"
+    host.rootView = picker(Array(dynamic.reversed()), "equal")
+    waitWindow(host, message: "equal names break ties by option ID") {
+        button.menu?.items.compactMap { $0.representedObject as? String } == ["a", "b"]
+            && button.menu?.items.map(\.title) == ["奖励2", "奖励2"]
+    }
+    var identities: [Choice.Identity] = []
+    for group in ["é", "e\u{301}", "é"] {
+        let duplicate = [Choice(id: "same", group: group), Choice(id: "same", group: "other")]
+        let name = "group.\(group.utf8.count)"
+        host.rootView = picker(duplicate, name, selected: nil, sorted: false, onIdentity: { identities.append($0) })
+        waitWindow(host, message: "current unselected grouped picker") { button.menu?.title == name }
+        let prior = identities.count
+        button.menu?.performActionForItem(at: 0)
+        check(identities.count == prior + 1 && identities.last?.group?.utf8.elementsEqual(group.utf8) == true
+              && identities.last?.id == "same" && picked == ["second.b", "third.b"],
+              "grouped selection missed the current identity or sent a menu-local ID")
+    }
+    for id in ["é", "e\u{301}"] {
+        let name = "plain.\(id.utf8.count)"
+        host.rootView = picker([Choice(id: id, names: ["zh-CN": "一"])], name, selected: nil)
+        waitWindow(host, message: "plain picker with a canonically equivalent ID") { button.menu?.title == name }
+        button.menu?.performActionForItem(at: 0)
+        check(picked.last?.utf8.elementsEqual((name + "." + id).utf8) == true, "plain picker sent an old ID encoding")
+    }
+}
+
+@MainActor
 func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     verifyNativeVisibilityOwnership()
+    verifyPopupRefresh()
+    verifyPopupNaturalSize()
+    verifyPackPickerRefresh()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
@@ -100,6 +356,8 @@ func verifyRetainedHostPages() {
     check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "s", "English duration unit changed")
     check(TrainerStatMetricUnit.count.suffix(using: localization).isEmpty, "Count must remain unitless")
     check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
+    verifyMetricReflow()
+    verifyLocalizedMetricLayout()
     localization.language = .zhCN
     let alpha = TrainerGameContext<ProbeModule<AlphaPageProbe>>(
         session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor))
@@ -163,9 +421,22 @@ func verifyRetainedHostPages() {
     // presentation path without moving the system pointer. Changing pages
     // must close it synchronously, even before the queued native viewport hide.
     guard let hover = secondPopup.descriptionHover, let frame = hover.visibleFrame,
-          let description = hover.show(.init(key: ObjectIdentifier(secondPopup),
-              text: b + ".description", frame: frame, anchor: frame, opened: false)),
-          description.isVisible else { fail("Could not present the popup's actual description panel") }
+          let menu = secondPopup.menu, let child = menu.items.first?.submenu else { fail("Missing nested menu") }
+    func showDescription() -> NSPanel {
+        guard let panel = hover.show(.init(key: ObjectIdentifier(secondPopup),
+            text: b + ".description", frame: frame, anchor: frame, opened: false)), panel.isVisible
+        else { fail("Could not present the popup's actual description panel") }
+        return panel
+    }
+    // Neither the selected item nor its submenu has description text.
+    let closed = showDescription()
+    menu.delegate?.menuWillOpen?(menu)
+    check(!closed.isVisible, "Opening a plain menu left the closed description above its items")
+    check(child.delegate === hover, "A plain submenu lost description tracking")
+    child.delegate?.menuWillOpen?(child)
+    child.delegate?.menuDidClose?(child)
+    menu.delegate?.menuDidClose?(menu)
+    let description = showDescription()
     application.selectedGameID = a
     check(!description.isVisible, "unselected page left its floating description panel visible")
     application.selectedGameID = b
@@ -251,4 +522,94 @@ func verifyRetainedHostPages() {
     check(field("fixture.rule0", in: rulesHost) === start && start.currentEditor() === draft && draft.string == "007",
           "scrolling recycled a transform rule's native field or committed its draft")
     print("retained_host_pages_ok")
+}
+
+@MainActor
+private func verifyLocalizedMetricLayout() {
+    final class Values: ObservableObject {
+        @Published var width = TrainerTheme.standard.contentMinWidth
+        @Published var columns = 4
+        @Published var title = "Bonus Critical Chance (percentage points)"
+        @Published var reading = "100"
+        @Published var locked = false
+        @Published var expanded = false
+        var commits = 0
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        @State private var focus: Int?
+        @State private var draft = "100"
+
+        var body: some View {
+            TrainerMetricGrid(columns: values.columns, fittingHeaders: true) {
+                ForEach(0..<6, id: \.self) { index in
+                    TrainerMultiplierMetricCard(
+                        title: index == 1 ? values.title : "Speed", icon: .gauge,
+                        text: index == 2 ? $draft : .constant(values.reading), focus: $focus, focusValue: index,
+                        meaning: .relativeScale, accessibilityIdentifier: "metric.\(index)", editable: true,
+                        placeholder: "100", fieldHelp: nil,
+                        accessory: .lock(locked: values.locked, enabled: true, action: {}),
+                        resetAction: .init(label: "Reset", enabled: true, action: {}),
+                        onCommit: { values.commits += 1; return $0.text }
+                    )
+                    .environment(\.trainerDraftGeneration, 1)
+                    .help("Metric")
+                }
+            }
+            .fontWidth(values.expanded ? .expanded : nil)
+            .frame(width: values.width)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    func field(_ index: Int, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.accessibilityIdentifier() == "metric.\(index)" { return field }
+        return view.subviews.lazy.compactMap { field(index, in: $0) }.first
+    }
+    let values = Values()
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    let host = NSHostingView(rootView: Panel(values: values).environmentObject(strings))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1200, height: 400),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func expectColumns(_ count: Int) {
+        waitWindow(host, message: "localized metric grid uses \(count) columns") {
+            let fields = (0..<6).compactMap { field($0, in: host) }
+            guard fields.count == 6, fields[0].stringValue == values.reading else { return false }
+            let frames = fields.map { $0.convert($0.bounds, to: host) }
+            return frames.filter { abs($0.midY - frames[0].midY) <= 1 }.count == count
+                && abs(frames[0].midX - frames[count].midX) <= 1
+        }
+    }
+    expectColumns(2)
+    guard let active = field(2, in: host), window.makeFirstResponder(active),
+          let editor = active.currentEditor() as? NSTextView else { fail("Cannot edit a reflowing metric") }
+    editor.selectAll(nil)
+    editor.insertText("0137", replacementRange: editor.selectedRange())
+    values.width = 900
+    expectColumns(3)
+    values.width = 1160
+    expectColumns(4)
+    values.width = TrainerTheme.standard.contentMinWidth
+    expectColumns(2)
+    values.locked = true
+    values.reading = "98765432123456789"
+    expectColumns(2)
+    values.title = "暴击率加成（百分点）"
+    expectColumns(4)
+    values.title = "Gold Reserves Level"
+    expectColumns(4)
+    values.expanded = true
+    expectColumns(3)
+    values.expanded = false
+    expectColumns(4)
+    values.title = "Fire"
+    values.columns = 5
+    expectColumns(5)
+    check(active === field(2, in: host) && active.currentEditor() === editor && editor.string == "0137"
+          && values.commits == 0, "metric reflow replaced the editor, lost the draft or submitted it")
+    editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    waitWindow(host, message: "Escape after reflow") { active.currentEditor() == nil && active.stringValue == "100" }
 }

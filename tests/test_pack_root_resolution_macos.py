@@ -225,13 +225,24 @@ class PackRootResolutionTests(unittest.TestCase):
             desired = 'settings: ["enabled": .bool(enabled), "values": .object(values.mapValues(BackendValue.init(number:)))]'
             observed[desired] = desired + """,
             connectionMode: fixtureObservedReadiness ? .attachable : nil,
-            sessionIssues: fixtureObservedReadiness && FileManager.default.fileExists(
-                atPath: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal").path)
-                ? ["connect": .init("host.status.restartRequired")] : nil"""
+            sessionIssues: fixtureObservedReadiness ? (try? String(
+                contentsOf: fixtureDirectory.appendingPathComponent("fixture-declarative-refusal"),
+                encoding: .utf8)).map { ["connect": .init($0)] } : nil"""
             observed['controls["health"]?.maximum'] = """
         if FileManager.default.fileExists(atPath: blocked.path) { controls["gold"]?.value = nil }
         controls["health"]?.maximum"""
             observed["case .setGold:"] = "case .setGold:\n            try requireLiveRoute()"
+            observed["case .addGold:"] = """case .addGold:
+            if fixtureObservedReadiness {
+                try trace("fixture_shortcut_refused")
+                throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown")
+                    .asCompletedUnconfirmed.aboutEarlierAction(requestID: "fixture-earlier-edit")
+            }"""
+            observed["values[field] = value"] = """values[field] = value
+            if fixtureObservedReadiness && field == "speed" {
+                try trace("fixture_speed_unknown")
+                throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown").asCompletedUnconfirmed
+            }"""
             observed["case .disableAll:"] = "case .disableAll:\n            try trace(request.command)\n            try requireLiveRoute()"
             observed["case .restoreSettings:"] = """
         case .restoreSettings:

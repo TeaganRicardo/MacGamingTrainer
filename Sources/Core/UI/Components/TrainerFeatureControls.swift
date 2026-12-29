@@ -197,6 +197,7 @@ struct TrainerFeatureMultiplierRow: View {
     let title: String
     let icon: TrainerSemanticIcon
     let state: TrainerFeatureControlState
+    let helpText: String
     @Binding var text: String
     let valueID: String
     let toggleID: String
@@ -207,12 +208,14 @@ struct TrainerFeatureMultiplierRow: View {
     let shortcutText: String?
     let action: () -> Void
 
-    init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, text: Binding<String>,
+    init(title: String, icon: TrainerSemanticIcon, state: TrainerFeatureControlState, helpText: String = "",
+         text: Binding<String>,
          valueID: String, toggleID: String, percentPreset: String,
          reset: (label: String, enabled: Bool, action: () -> Void)?, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onEditingChanged: @escaping (Bool) -> Void = { _ in }, shortcutText: String?, action: @escaping () -> Void) {
         self.title = title
         self.icon = icon
         self.state = state
+        self.helpText = helpText
         self._text = text
         self.valueID = valueID
         self.toggleID = toggleID
@@ -226,7 +229,7 @@ struct TrainerFeatureMultiplierRow: View {
 
     var body: some View {
         TrainerLabeledControlRow(title: title, icon: icon, tint: state.indicatorColor,
-                                emphasized: state.isOn, opacity: state.opacity) {
+                                emphasized: state.isOn, opacity: state.opacity, helpText: helpText) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 TrainerNumberField(text: $text, placeholder: percentPreset,
                     accessibilityIdentifier: valueID,
