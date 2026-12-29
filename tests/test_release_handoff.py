@@ -148,7 +148,19 @@ def log(*row):
     with open(os.environ["JOURNAL"], "a") as out: out.write(json.dumps(row) + "\n")
 sha = os.environ["GITHUB_SHA"]
 if cmd == "gh":
-    if args[0] == "api" and "/artifacts?" in args[1]:
+    if args[0] == "api" and "/jobs?" in args[1]:
+        assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['CANDIDATE_RUN']}/jobs?filter=latest&per_page=100"
+        assert "--paginate" in args and 'select(.name == "compatibility (all)")' in args[-1]
+        log("compatibility")
+        if mode in ("missing-compatibility", "representative-compatibility"):
+            pass  # Neither has an all-cohort job.
+        else:
+            row = "\t".join(("0" * 40 if mode == "wrong-compatibility-sha" else sha,
+                              "in_progress" if mode == "unfinished-compatibility" else "completed",
+                              "failure" if mode == "failed-compatibility" else "success"))
+            print(row)
+            if mode == "duplicate-compatibility": print(row)
+    elif args[0] == "api" and "/artifacts?" in args[1]:
         assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['CANDIDATE_RUN']}/artifacts?per_page=100"
         assert "--paginate" in args and "select(.expired == false)" in args[-1]
         prefix = "MGT-pack-candidates-" + sha
@@ -265,6 +277,16 @@ else: raise AssertionError(cmd)
         for mode in ("wrong-sha", "wrong-workflow", "wrong-repo", "wrong-event", "failed-run"):
             rows = run(mode)
             assert [row[0] for row in rows] == ["run"], rows
+        missing_compatibility = ("missing-compatibility", "representative-compatibility",
+                                 "wrong-compatibility-sha", "unfinished-compatibility",
+                                 "failed-compatibility", "duplicate-compatibility")
+        for mode in missing_compatibility:
+            for target in ("core", "all"):
+                rows = run(mode, target=target)
+                assert [row[0] for row in rows] == ["run", "compatibility"], rows
+        rows = run("missing-compatibility", target="pack", pack="alpha",
+                   expected={"alpha": digests["alpha"]}, succeeds=True)
+        assert not any(row[0] == "compatibility" for row in rows)
         run(expected={"core": digests["core"]})
         run("missing-beta")
         run(expected=digests | {"core": "0" * 64})

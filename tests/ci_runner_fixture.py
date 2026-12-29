@@ -59,7 +59,16 @@ def check_required_gates() -> None:
         assert "\n  schedule:" not in source, filename
         assert "github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id)" in source, filename
         assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in source, filename
-        assert "MGT_CI_FULL: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci'))" in source, filename
+        full_policy = next(line for line in source.splitlines() if "MGT_CI_FULL:" in line)
+        assert "'workflow_dispatch'" in full_policy and "'full-ci'" in full_policy, filename
+        if filename == "build2-macos.yml":
+            assert "options: [full, core-release]" in source and "default: full" in source
+            assert "inputs.verification != 'core-release'" in full_policy
+            assert "MGT_CI_CORE_RELEASE: ${{ (github.event_name == 'workflow_dispatch' && inputs.verification == 'core-release')" in source
+            assert "env.MGT_CI_CORE_RELEASE == '1'" in source.split("  app:\n", 1)[1].split("  packs:\n", 1)[0]
+            assert "name: compatibility (${{ needs.scope.outputs.compatibility }})" in source
+        else:
+            assert "inputs.verification" not in full_policy
 
     def run(workflow, name, environment):
         source = (ROOT / ".github/workflows" / workflow).read_text()

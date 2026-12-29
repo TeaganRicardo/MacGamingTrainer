@@ -25,6 +25,7 @@ from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
 from swiftpm_offline_fixture import build_offline_fixture
 
 from module_inventory import discover_module_manifests
+from released_core_compatibility import stage_released_core, verify_candidate_admission
 from released_pack_compatibility import (
     coinstall_cohorts, download_releases, selected_releases, verify_released_signatures,
 )
@@ -182,15 +183,16 @@ def verify_released_upgrade(home: Path, captures: dict[str, dict], originals: di
 
 
 def stage_verified_packs(base: Path, candidates: dict[str, tuple[Path, str]], verifier: Path, *,
-                         released: bool = False) -> tuple[Path, dict[str, str], dict[str, str]]:
+                         released_ids: dict[str, str] | None = None) -> tuple[Path, dict[str, str], dict[str, str]]:
     artifacts = base / "verified-packs"
     artifacts.mkdir()
     build_env = {**os.environ, "MGT_BUILD_ROOT": str(ROOT)}
     fingerprints = {}
     # Only inspect and extract accepted bytes. The release consumer must
     # never substitute the current source module for the old sealed Pack.
-    for game, (archive, version) in candidates.items():
-        extracted = base / (game + "-extracted")
+    for key, (archive, version) in candidates.items():
+        game = released_ids[key] if released_ids is not None else key
+        extracted = base / (key + "-extracted")
         extracted.mkdir()
         subprocess.run(["ditto", "-x", "-k", str(archive), str(extracted)], check=True)
         pack = extracted / f"{game}.pack"
@@ -199,10 +201,10 @@ def stage_verified_packs(base: Path, candidates: dict[str, tuple[Path, str]], ve
         receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
         if receipt["id"] != game or receipt["packVersion"] != version:
             raise AssertionError(f"{game}: extracted pack identity differs from its candidate")
-        if released:
+        if released_ids is not None:
             verify_released_signatures(pack)
-        fingerprints[game] = hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest()
-        pack.rename(artifacts / pack.name)
+        fingerprints[key] = hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest()
+        pack.rename(artifacts / (key + ".pack"))
 
     return artifacts, fingerprints, build_env
 
@@ -264,6 +266,12 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
     with tempfile.TemporaryDirectory(prefix="mgt-stage5-pack-parity-") as temporary:
         base = Path(temporary)
         artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier)
+        # A current-source Host alone cannot prove an independently shipped
+        # Pack works with the Core already installed by users.
+        released_core = stage_released_core(base)
+        verify_candidate_admission(released_core, base / "released-core-admission",
+                                   {game: artifacts / (game + ".pack") for game in inputs},
+                                   fingerprints)
         executable = compile_mounted_harness(base, inputs)
         scopes = (*inputs, "all") if len(inputs) > 1 else tuple(inputs)
         released_captures = released_upgrade_inputs(inputs)
@@ -335,10 +343,11 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="mgt-released-pack-compatibility-") as temporary:
         base = Path(temporary)
         downloads = download_releases(pins, base)
-        candidates = {pin.id: (downloads[pin.id], pin.version) for pin in pins}
+        candidates = {pin.tag: (downloads[pin.tag], pin.version) for pin in pins}
+        released_ids = {pin.tag: pin.id for pin in pins}
         for pin in pins:
             print(f"Verified published Pack {pin.id} {pin.version} {pin.revision} {pin.sha256}", flush=True)
-        artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier, released=True)
+        artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier, released_ids=released_ids)
         # No current Module owner assertions or game-specific preparation are
         # compiled. The actual old Worker/manifest drive the generic journey.
         executable = compile_mounted_harness(base, {})
@@ -346,29 +355,31 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
         # Broad compatibility also checks the historical data upgrade on
         # published Workers, using the existing byte-exact captures, not
         # current game owner assertions or a newly compiled game Worker.
-        released_captures = released_upgrade_inputs(candidates) if mode == "all" else {}
+        released_captures = released_upgrade_inputs(dict.fromkeys(released_ids.values())) if mode == "all" else {}
+        upgraded = set()
         for index, cohort in enumerate(cohorts):
-            games = [pin.id for pin in cohort]
-            scenarios = [("compatibility", games)]
+            scenarios = [("compatibility", cohort)]
             if released_captures:
-                upgrade_games = [game for game in games if game in released_captures]
-                if index:
-                    # The overlapping anchor already had its data checked.
-                    upgrade_games = [game for game in upgrade_games if game != pins[0].id]
-                if upgrade_games:
-                    scenarios.append(("compatibility-upgrade", upgrade_games))
-            for scope, games in scenarios:
+                # Historical migration is a Core/data behavior. Exercise
+                # each game's recorded historical capture once, not again
+                # for every overlapping peer or supported release version.
+                upgrade_pins = tuple(pin for pin in cohort if pin.id in released_captures and pin.id not in upgraded)
+                if upgrade_pins:
+                    scenarios.append(("compatibility-upgrade", upgrade_pins))
+            for scope, use_pins in scenarios:
+                games = [pin.id for pin in use_pins]
                 upgrade = scope == "compatibility-upgrade"
                 scenario = base / f"{scope}-{index}"
                 home, installed, env = isolated_install(scenario)
                 captures = {game: released_captures[game] for game in games} if upgrade else {}
                 originals = prepare_released_upgrade(home, captures) if upgrade else {}
-                for game in games:
+                for pin in use_pins:
+                    game = pin.id
                     pack = installed / f"{game}.pack"
-                    shutil.copytree(artifacts / pack.name, pack)
+                    shutil.copytree(artifacts / (pin.tag + ".pack"), pack)
                     receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
-                    if (receipt["id"] != game or
-                            hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprints[game]):
+                    if (receipt["id"] != game or receipt["packVersion"] != pin.version or
+                            hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprints[pin.tag]):
                         raise AssertionError(f"{game}: copied compatibility Pack identity differs from release")
                 phase = scenario / "phase"
                 env["MGT_FIXTURE_PHASE_FILE"] = str(phase)
@@ -388,6 +399,7 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
                     raise AssertionError(f"Expected released Pack {scope} receipts {games}, got {actual}")
                 if upgrade:
                     verify_released_upgrade(home, captures, originals)
+                    upgraded.update(games)
         print("stage5_released_pack_compatibility_ok")
 
 

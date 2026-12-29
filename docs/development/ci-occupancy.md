@@ -92,3 +92,26 @@ scheduled on macOS.
 This is one local comparison (~29.6s, 20.5% reduction for these two entries),
 not a hosted runner occupancy result. The candidate hosted routes still
 need actual cold/warm comparisons before making an overall savings claim.
+
+### Independent verification and actual merged trees
+
+Core-full runs exercise the Core contracts and actual Core product once.
+Presentation-only changes add a fixed representative corpus of published Packs;
+the consumer interface, installer, lifecycle and migration surfaces require the
+whole pinned supported corpus (bounded co-install cohorts). They do not build
+unchanged Pack producers. A changed Pack still builds its exact signed
+candidate, runs its owner journey, and proves admission by the pinned shipped
+Core. Core release can use the existing Build 2 workflow's `core-release`
+dispatch to produce an exact Core artifact and the broad compatibility receipt
+without compiling every unchanged Pack. Explicit full/manual repository
+verification remains available.
+
+Routine main pushes retain independent scoped verification. A PR head or its
+successful required checks alone are not proof of its eventual merged tree:
+the earlier #2203 sample found five of thirteen prospective and merged trees
+differed. Even an identical tree does not prove the new source revision has
+an accepted exact release artifact. There is no cross-SHA result-reuse ledger
+in this change. Only a future direct, exact-tree/scope/environment proof could
+justify removing repeated tests; forced and otherwise unverified merges must
+still execute the scoped main checks. Do not count hypothetical same-tree
+reuse or avoided scheduled work as an observed runner-time saving.
