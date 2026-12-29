@@ -4,10 +4,12 @@ import SwiftUI
 /// rows cannot recycle native editors or their view-local drafts.
 package struct TrainerMetricGrid: Layout {
     private let columns: Int
+    private let fittingHeaders: Bool
     private let spacing: CGFloat = 12
 
-    package init(columns: Int = 4) {
+    package init(columns: Int = 4, fittingHeaders: Bool = false) {
         self.columns = columns
+        self.fittingHeaders = fittingHeaders
     }
 
     package struct Cache {
@@ -29,8 +31,17 @@ package struct TrainerMetricGrid: Layout {
         let size: CGSize
     }
 
+    private func columnCount(width: CGFloat?, subviews: Subviews) -> Int {
+        guard fittingHeaders, columns > 1, let width else { return columns }
+        let minimum = subviews.reduce(CGFloat.zero) { max($0, $1[TrainerMetricHeaderWidth.self]) }
+        var count = columns
+        while count > 1, CGFloat(count) * minimum + CGFloat(count - 1) * spacing > width { count -= 1 }
+        return count
+    }
+
     private func metrics(width proposedWidth: CGFloat?, subviews: Subviews, cache: inout Cache) -> Metrics {
         let constrainedWidth = proposedWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
+        let columns = columnCount(width: constrainedWidth, subviews: subviews)
         // Height proposals never affect row heights. Placement can also
         // reuse an ideal measurement when given exactly its resolved width.
         if let measured = cache.measured, measured.columns == columns, measured.count == subviews.count,
@@ -58,6 +69,7 @@ package struct TrainerMetricGrid: Layout {
 
     package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         let measured = metrics(width: bounds.width, subviews: subviews, cache: &cache)
+        let columns = measured.columns
         var y = bounds.minY
         for index in subviews.indices {
             let row = index / columns

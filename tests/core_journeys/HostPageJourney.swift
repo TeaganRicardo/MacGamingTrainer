@@ -357,6 +357,7 @@ func verifyRetainedHostPages() {
     check(TrainerStatMetricUnit.count.suffix(using: localization).isEmpty, "Count must remain unitless")
     check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
     verifyMetricReflow()
+    verifyLocalizedMetricLayout()
     localization.language = .zhCN
     let alpha = TrainerGameContext<ProbeModule<AlphaPageProbe>>(
         session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor))
@@ -521,4 +522,94 @@ func verifyRetainedHostPages() {
     check(field("fixture.rule0", in: rulesHost) === start && start.currentEditor() === draft && draft.string == "007",
           "scrolling recycled a transform rule's native field or committed its draft")
     print("retained_host_pages_ok")
+}
+
+@MainActor
+private func verifyLocalizedMetricLayout() {
+    final class Values: ObservableObject {
+        @Published var width = TrainerTheme.standard.contentMinWidth
+        @Published var columns = 4
+        @Published var title = "Bonus Critical Chance (percentage points)"
+        @Published var reading = "100"
+        @Published var locked = false
+        @Published var expanded = false
+        var commits = 0
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        @State private var focus: Int?
+        @State private var draft = "100"
+
+        var body: some View {
+            TrainerMetricGrid(columns: values.columns, fittingHeaders: true) {
+                ForEach(0..<6, id: \.self) { index in
+                    TrainerMultiplierMetricCard(
+                        title: index == 1 ? values.title : "Speed", icon: .gauge,
+                        text: index == 2 ? $draft : .constant(values.reading), focus: $focus, focusValue: index,
+                        meaning: .relativeScale, accessibilityIdentifier: "metric.\(index)", editable: true,
+                        placeholder: "100", fieldHelp: nil,
+                        accessory: .lock(locked: values.locked, enabled: true, action: {}),
+                        resetAction: .init(label: "Reset", enabled: true, action: {}),
+                        onCommit: { values.commits += 1; return $0.text }
+                    )
+                    .environment(\.trainerDraftGeneration, 1)
+                    .help("Metric")
+                }
+            }
+            .fontWidth(values.expanded ? .expanded : nil)
+            .frame(width: values.width)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    func field(_ index: Int, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.accessibilityIdentifier() == "metric.\(index)" { return field }
+        return view.subviews.lazy.compactMap { field(index, in: $0) }.first
+    }
+    let values = Values()
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    let host = NSHostingView(rootView: Panel(values: values).environmentObject(strings))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1200, height: 400),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func expectColumns(_ count: Int) {
+        waitWindow(host, message: "localized metric grid uses \(count) columns") {
+            let fields = (0..<6).compactMap { field($0, in: host) }
+            guard fields.count == 6, fields[0].stringValue == values.reading else { return false }
+            let frames = fields.map { $0.convert($0.bounds, to: host) }
+            return frames.filter { abs($0.midY - frames[0].midY) <= 1 }.count == count
+                && abs(frames[0].midX - frames[count].midX) <= 1
+        }
+    }
+    expectColumns(2)
+    guard let active = field(2, in: host), window.makeFirstResponder(active),
+          let editor = active.currentEditor() as? NSTextView else { fail("Cannot edit a reflowing metric") }
+    editor.selectAll(nil)
+    editor.insertText("0137", replacementRange: editor.selectedRange())
+    values.width = 900
+    expectColumns(3)
+    values.width = 1160
+    expectColumns(4)
+    values.width = TrainerTheme.standard.contentMinWidth
+    expectColumns(2)
+    values.locked = true
+    values.reading = "98765432123456789"
+    expectColumns(2)
+    values.title = "暴击率加成（百分点）"
+    expectColumns(4)
+    values.title = "Gold Reserves Level"
+    expectColumns(4)
+    values.expanded = true
+    expectColumns(3)
+    values.expanded = false
+    expectColumns(4)
+    values.title = "Fire"
+    values.columns = 5
+    expectColumns(5)
+    check(active === field(2, in: host) && active.currentEditor() === editor && editor.string == "0137"
+          && values.commits == 0, "metric reflow replaced the editor, lost the draft or submitted it")
+    editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    waitWindow(host, message: "Escape after reflow") { active.currentEditor() == nil && active.stringValue == "100" }
 }

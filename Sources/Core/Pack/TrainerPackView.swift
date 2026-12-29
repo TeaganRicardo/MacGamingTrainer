@@ -95,7 +95,7 @@ private struct TrainerPackMetrics: View {
     var body: some View {
         let observed = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, text($0)) } + metrics.compactMap(\.maximumEdit).map { ($0.id, maximumText($0.id)) })
         let generations = observed.keys.reduce(into: [String: UInt64]()) { $0[$1] = model.controlGeneration($1) }
-        TrainerMetricGrid(columns: columns) { ForEach(metrics, content: card) }
+        TrainerMetricGrid(columns: columns, fittingHeaders: true) { ForEach(metrics, content: card) }
             .trainerObservedDrafts($drafts, observed: observed, releasingLostFocus: $focused, canEditEmpty: { id in
                 if let metric = metrics.first(where: { $0.id == id }) { return model.metricEditIssue(metric) == nil }
                 guard let maximum = metrics.lazy.compactMap(\.maximumEdit).first(where: { $0.id == id }) else { return false }
