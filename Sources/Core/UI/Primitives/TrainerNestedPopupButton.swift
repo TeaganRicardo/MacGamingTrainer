@@ -94,6 +94,9 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         var lastSelectionIdentity: AnyHashable?
         var currentItems = Set<ObjectIdentifier>()
         var selectedToolTip: String?
+        var lastTitle: TrainerPopupLabel?
+        var lastTitleFont: NSFont?
+        weak var titleItem: NSMenuItem?
         let descriptionHover = TrainerPopupDescriptionHover()
 
         init(_ parent: TrainerNestedPopupButton) {
@@ -132,12 +135,13 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
     package func updateNSView(_ button: NSPopUpButton, context: Context) {
         context.coordinator.parent = self
         context.coordinator.descriptionHover.pageVisibility = context.environment.trainerGamePageVisibility
-        button.isEnabled = enabled
+        if button.isEnabled != enabled { button.isEnabled = enabled }
         let identifier = accessibilityIdentifier ?? menuTitle
-        button.identifier = NSUserInterfaceItemIdentifier(identifier)
-        button.setAccessibilityIdentifier(identifier)
+        if button.identifier?.rawValue != identifier { button.identifier = NSUserInterfaceItemIdentifier(identifier) }
+        if button.accessibilityIdentifier() != identifier { button.setAccessibilityIdentifier(identifier) }
 
-        if context.coordinator.lastEntries != entries || context.coordinator.lastMenuEnabled != enabled
+        let enabledChanged = context.coordinator.lastMenuEnabled != enabled
+        if context.coordinator.lastEntries != entries || enabledChanged
             || context.coordinator.lastSelectionIdentity != selectionIdentity {
             context.coordinator.currentItems.removeAll()
             context.coordinator.descriptionHover.reset()
@@ -158,7 +162,15 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         let closedToolTip = explicitToolTip ?? context.coordinator.selectedToolTip
         context.coordinator.descriptionHover.closedText = closedToolTip
 
+        guard let cell = button.cell as? NSPopUpButtonCell else { return }
+        if cell.isEnabled != enabled { cell.isEnabled = enabled }
+        if cell.accessibilityIdentifier() != identifier { cell.setAccessibilityIdentifier(identifier) }
         let titleFont = button.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+        let coordinator = context.coordinator
+        // AppKit may replace the cell's title item as the menu changes.
+        // Otherwise preserve it when only the callback or help changed.
+        if !enabledChanged, coordinator.lastTitle == title, coordinator.lastTitleFont == titleFont,
+           let item = coordinator.titleItem, item === cell.menuItem, item.isEnabled == enabled { return }
         let titleItem = NSMenuItem(title: title.plainText, action: nil, keyEquivalent: "")
         titleItem.isEnabled = enabled
         titleItem.attributedTitle = title.attributed(
@@ -166,11 +178,10 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             primaryColor: enabled ? .labelColor : .disabledControlTextColor,
             mutedColor: enabled ? .secondaryLabelColor : .tertiaryLabelColor
         )
-        if let cell = button.cell as? NSPopUpButtonCell {
-            cell.isEnabled = enabled
-            cell.menuItem = titleItem
-            cell.setAccessibilityIdentifier(identifier)
-        }
+        cell.menuItem = titleItem
+        coordinator.titleItem = titleItem
+        coordinator.lastTitle = title
+        coordinator.lastTitleFont = titleFont
     }
 
     package static func dismantleNSView(_ button: NSPopUpButton, coordinator: Coordinator) {

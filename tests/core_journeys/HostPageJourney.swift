@@ -81,10 +81,55 @@ private func verifyNativeVisibilityOwnership() {
 }
 
 @MainActor
+private func verifyPopupRefresh() {
+    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true) -> some View {
+        TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]),
+            entries: [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)],
+            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, onSelect: { _ in })
+            .disabled(!enabled).frame(width: 200, height: 40)
+    }
+    func popup(in view: NSView) -> TrainerPopupDescriptionButton? {
+        if let button = view as? TrainerPopupDescriptionButton { return button }
+        return view.subviews.lazy.compactMap { popup(in: $0) }.first
+    }
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 220, height: 60),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: control("first"))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "mounted popup title") { popup(in: host)?.descriptionHover?.closedText == "first" }
+    guard let button = popup(in: host), let cell = button.cell as? NSPopUpButtonCell,
+          let menu = button.menu, let item = cell.menuItem else { fail("missing native popup title") }
+    host.rootView = control("second")
+    waitWindow(host, message: "popup updated just its help") { button.descriptionHover?.closedText == "second" }
+    check(button.menu === menu && cell.menuItem === item, "unrelated refresh replaced the native popup title")
+
+    host.rootView = control("third", title: "Changed", id: "updated")
+    waitWindow(host, message: "popup title and identifier refreshed") {
+        cell.menuItem?.attributedTitle?.string == "Changed · units" && button.identifier?.rawValue == "updated"
+            && button.accessibilityIdentifier() == "updated" && cell.accessibilityIdentifier() == "updated"
+    }
+    button.font = .systemFont(ofSize: 17)
+    host.rootView = control("fourth", title: "Changed", id: "updated")
+    waitWindow(host, message: "popup title adopted a different font") {
+        (cell.menuItem?.attributedTitle?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.pointSize == 17
+    }
+    host.rootView = control("last", title: "Changed", id: "updated", enabled: false)
+    waitWindow(host, message: "disabled popup state reached the button, title and menu") {
+        !button.isEnabled && !cell.isEnabled && cell.menuItem?.isEnabled == false && button.menu?.items.first?.isEnabled == false
+            && (cell.menuItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+                == .disabledControlTextColor
+    }
+}
+
+@MainActor
 func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     verifyNativeVisibilityOwnership()
+    verifyPopupRefresh()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
