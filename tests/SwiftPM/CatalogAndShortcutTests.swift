@@ -43,6 +43,30 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertFalse(editor.layout.confirmSettingsChange)
     }
 
+    func testWorkbenchSearchFindsLocalizedActionButtonsWithinTheirRows() throws {
+        let data = Data("""
+        {
+          "workbenchVersion":1,"session":{"refresh":{"command":"refresh"}},
+          "sections":[{"id":"tools","title":"tools","icon":"controls","groups":[{"kind":"rows","rows":[
+            {"kind":"action","id":"first","title":"garden","button":"grow","icon":"sprout",
+             "action":{"command":"first"},"searchTerms":["plants"]},
+            {"kind":"action","id":"second","title":"field","button":"grow","icon":"sprout",
+             "action":{"command":"second"}}
+          ]}]}]
+        }
+        """.utf8)
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: data)
+        let labels = ["grow": ["Mature Now", "立即催熟"], "plants": ["Plants", "植物"]]
+        func matches(_ query: String) -> [String] {
+            TrainerPackSearchEntry.matches(query, workbench: workbench) { labels[$0] ?? [$0] }.map(\.id)
+        }
+        XCTAssertEqual(matches("Mature Now"), ["first", "second"])
+        XCTAssertEqual(matches("立即催熟"), ["first", "second"])
+        XCTAssertEqual(matches("植物 mature"), ["first"])
+        XCTAssertEqual(matches("field 催熟"), ["second"])
+        XCTAssertTrue(matches("garden field").isEmpty)
+    }
+
     func testWorkbenchSearchPresentation() {
         let orderedTerms = [["Éther", "材料"], ["Aether", "materials"], ["éTHER", "材料"]]
         func genericMatches(_ query: String) -> [Int] {

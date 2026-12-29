@@ -50,8 +50,16 @@ struct TrainerPackSearchEntry {
             .init(section:section,id:id,title:title,icon:icon,keys:[title,section.title] + (help.map{[$0]} ?? []) + terms,source:source)
         }
         func row(_ section: GamePackWorkbench.Section, _ row: GamePackWorkbench.Row) -> Self {
-            let speedAliases = row.kind == .speed ? ["host.hotkeys.decreaseGameSpeed","host.hotkeys.increaseGameSpeed"] : []
-            return entry(section,row.id,row.title,row.help,row.searchTerms + speedAliases,row.icon,.row(row))
+            var terms = row.searchTerms
+            switch row.kind {
+            case .speed:
+                terms += ["host.hotkeys.decreaseGameSpeed", "host.hotkeys.increaseGameSpeed"]
+            case .action(let button, _) where button != row.title:
+                terms.append(button)
+            default:
+                break
+            }
+            return entry(section, row.id, row.title, row.help, terms, row.icon, .row(row))
         }
         var entries: [Self] = []
         for section in workbench.sections {
