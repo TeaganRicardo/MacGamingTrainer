@@ -913,7 +913,12 @@ def check_native_speed_preview_routing(root: Path) -> None:
         head = commit()
         preview = plan(base)
         assert preview["run"] is required and set(preview) == {"run", "reason"}, (path, preview)
+        lanes = plan(base, mode="--verify-plan")["macos_jobs"]
+        assert sum(job["preview"] for job in lanes) == int(required), (path, lanes)
+        if path in ("Modules/alpha/data/catalog.json", "Modules/alpha/commands.json"):
+            assert len(lanes) == 1 and lanes[0]["packs"] == ["alpha"] and lanes[0]["preview"], (path, lanes)
         if path.startswith("tests/native_speed_preview/"):
+            assert len(lanes) == 1 and lanes[0]["preview"] and not lanes[0]["packs"] and not lanes[0]["app"], lanes
             regular = plan(base, mode="--macos-plan")
             portable = plan(base, mode="--plan")
             assert portable["scopes"] == (["core"] if path.endswith(".py") else []), portable
@@ -932,6 +937,8 @@ def check_native_speed_preview_routing(root: Path) -> None:
     regular = plan(base, mode="--macos-plan")
     assert regular["scopes"] == ["beta"] and regular["packs"] == ["beta"] and not regular["app"], regular
     assert plan(base, mode="--plan")["scopes"] == ["beta"]
+    lanes = plan(base, mode="--verify-plan")["macos_jobs"]
+    assert len(lanes) == 1 and lanes[0]["preview"] and lanes[0]["scopes"] == lanes[0]["packs"] == ["beta"], lanes
 
     assert plan(head, full=True)["run"]
     assert not plan(head)["run"]
