@@ -479,6 +479,144 @@ private func drainMainQueue() {
 }
 
 @MainActor
+private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
+    // Partial-load warnings remain discoverable even when there is no row to hover.
+    let warning = localization.localized("host.hotkeys.layoutUnavailable")
+    var calls: [String] = []
+    var exportReply: ((String?, Bool) -> Void)?
+    func sheet(_ entries: [TrainerProfileEntry] = []) -> some View {
+        TrainerProfileManagerView(
+            labels: TrainerProfileManagerLabels(localization: localization, explanation: "Instructions"),
+            entries: entries, busy: false, enabled: true, warning: warning,
+            actions: TrainerProfileManagerActions(
+                refresh: {}, save: { name, done in calls.append("save " + name); done(true) },
+                load: { calls.append("load " + $0) }, delete: { calls.append("delete " + $0) },
+                manageNewer: { action, id, _, done in
+                    calls.append(action.rawValue + " " + id)
+                    if action == .export { exportReply = done } else { done(nil, false) }
+                },
+                dismiss: {}
+            )
+        ).environmentObject(localization).trainerTheme(.standard)
+    }
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: sheet())
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "partial profile-load warning") { hasAXText(warning, in: host) }
+    guard localization.language == .en else { return }
+
+    func button(_ key: String, in root: Any? = nil) -> NativeAccessibilityControl {
+        guard let control = namedNativeControl(root ?? host, role: "AXButton", name: localization.localized(key)),
+              control.enabled else { fail("Missing enabled profile control: \(key)") }
+        return control
+    }
+    func show(_ entry: TrainerProfileEntry, additional: [TrainerProfileEntry] = []) {
+        host.rootView = sheet([entry] + additional)
+        waitWindow(host, message: "profile row \(entry.title)") {
+            nativeAccessibilityControls(host).contains {
+                $0.role == "AXPopUpButton" && $0.valueText?.hasPrefix(entry.title) == true
+            }
+        }
+        drainMainQueue()
+    }
+    func question(_ entry: TrainerProfileEntry) -> NSWindow {
+        _ = button("host.delete").press()
+        waitUntil(message: "profile confirmation for \(entry.name)") {
+            window.attachedSheet.map { hasAXText(entry.name, in: $0) } ?? false
+        }
+        return window.attachedSheet!
+    }
+    func editName(_ name: String) {
+        func field(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { field(in: $0) }.first
+        }
+        guard let field = field(in: host) else { fail("Missing profile name field") }
+        field.delegate?.controlTextDidBeginEditing?(.init(name: NSControl.textDidBeginEditingNotification, object: field))
+        field.stringValue = name
+        field.delegate?.controlTextDidChange?(.init(name: NSControl.textDidChangeNotification, object: field))
+        field.delegate?.controlTextDidEndEditing?(.init(name: NSControl.textDidEndEditingNotification, object: field))
+        drainMainQueue()
+    }
+
+    show(.init(id: "slot", name: "Original", updatedAt: "1"))
+    let oldDelete = button("host.delete"), oldLoad = button("host.profile.load")
+    show(.init(id: "slot", name: "Replacement", updatedAt: "2"))
+    _ = oldDelete.press()
+    _ = oldLoad.press()
+    drainMainQueue()
+    check(calls.isEmpty, "A retained profile control targeted a different record")
+    _ = button("host.profile.load").press()
+    waitUntil(message: "current profile load") { calls == ["load Replacement"] }
+
+    let first = TrainerProfileEntry(id: "slot", name: "Future", updatedAt: "3", newerPayloadVersion: "8")
+    let second = TrainerProfileEntry(id: "slot", name: "Future", updatedAt: "4", newerPayloadVersion: "8")
+    show(first)
+    let oldExport = button("host.profile.exportOriginal")
+    _ = oldExport.press()
+    waitUntil(message: "current profile export request") { exportReply != nil }
+    check(calls.popLast() == "export slot", "Export did not use the selected newer profile")
+    let obsolete = button("host.delete", in: question(first))
+    show(second)
+    waitUntil(message: "retiring obsolete profile confirmation") { window.attachedSheet == nil }
+    _ = oldExport.press()
+    _ = obsolete.press()
+    exportReply?(nil, true) // A current reply without bytes would display an error.
+    exportReply = nil
+    drainMainQueue()
+    check(calls == ["load Replacement"] && !hasAXText(localization.localized("host.profile.exportFailed"), in: host),
+          "An obsolete profile action survived a same-ID update")
+
+    let stale = button("host.delete")
+    window.contentView = nil
+    drainMainQueue()
+    window.contentView = host
+    waitWindow(host, message: "reopened profile sheet") {
+        namedNativeControl(host, role: "AXButton", name: localization.localized("host.delete"))?.enabled == true
+    }
+    drainMainQueue()
+    _ = stale.press()
+    drainMainQueue()
+    check(window.attachedSheet == nil, "A previous presentation opened a delete dialog")
+    _ = button("host.cancel", in: question(second)).press()
+    waitUntil(message: "cancel newer profile deletion") { window.attachedSheet == nil }
+    _ = button("host.delete", in: question(second)).press()
+    waitUntil(message: "confirm current newer profile deletion once") {
+        window.attachedSheet == nil && calls == ["load Replacement", "delete slot"]
+    }
+
+    editName("First")
+    let oldCopy = button("host.profile.saveCopy"), oldSave = button("host.profile.save")
+    editName("Second")
+    _ = oldCopy.press()
+    _ = oldSave.press()
+    drainMainQueue()
+    check(calls.count == 2, "A retained button saved to a changed destination")
+
+    // Legacy profiles without explicit IDs can differ only by their UTF-8 spelling.
+    let newerDelete = button("host.delete")
+    let composed = "Caf\u{e9}", decomposed = "Cafe\u{301}"
+    show(.init(id: composed, name: composed, updatedAt: "5"),
+         additional: [.init(id: decomposed, name: decomposed, updatedAt: "6")])
+    _ = newerDelete.press()
+    drainMainQueue()
+    check(calls.count == 2, "A newer-profile button deleted an ordinary profile without confirmation")
+    editName(decomposed)
+    _ = button("host.profile.save").press()
+    waitWindow(host, message: "exact saved profile selection") {
+        hasAXText(decomposed + " · 6", in: host)
+    }
+    _ = button("host.profile.load").press()
+    waitUntil(message: "load exact saved profile") { calls.count == 4 }
+    check(calls[2].utf8.elementsEqual(("save " + decomposed).utf8)
+          && calls[3].utf8.elementsEqual(("load " + decomposed).utf8), "Saved and loaded profile names diverged")
+}
+
+@MainActor
 private func verifyTextFieldLifecycle() {
     recordPhase("text-field.start")
     drainMainQueue()
@@ -1898,35 +2036,7 @@ struct Runner {
                 readOnlyWindow.close()
                 pump(0.05)
 
-                // A partially compatible load must stay discoverable while the
-                // profile list is empty, when there is no row to hover.
-                let profileWarning = localization.localized("host.hotkeys.layoutUnavailable")
-                let profileWindow = NSWindow(
-                    contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
-                    styleMask: [.titled], backing: .buffered, defer: false
-                )
-                profileWindow.isReleasedWhenClosed = false
-                let profileHost = NSHostingView(rootView:
-                    TrainerProfileManagerView(
-                        labels: TrainerProfileManagerLabels(
-                            title: "Profiles", explanation: "Instructions", name: "Name",
-                            picker: "Profile", save: "Save", load: "Load", empty: "Empty"
-                        ),
-                        entries: [], busy: false, enabled: true, warning: profileWarning,
-                        actions: TrainerProfileManagerActions(
-                            refresh: {}, save: { _, _ in }, load: { _ in }, delete: { _ in }, dismiss: {}
-                        )
-                    )
-                    .environmentObject(localization)
-                    .trainerTheme(.standard)
-                )
-                profileWindow.contentView = profileHost
-                profileWindow.orderBack(nil)
-                waitWindow(profileHost, message: "partial profile-load warning in \(language)") {
-                    hasAXText(profileWarning, in: profileHost)
-                }
-                profileWindow.contentView = nil
-                profileWindow.close()
+                verifyProfileManager(localization)
                 pump(0.05)
             }
         }

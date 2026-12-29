@@ -23,7 +23,9 @@ package struct TrainerPacksView: View {
                 if let notice = library.notice {
                     TrainerInlineNotice(color: theme.warning) { Text(localization.string(notice)) }
                 }
-                ForEach(library.rows) { row in
+                // Retire the native Remove button when the item changes in
+                // this presentation, even when its visible labels do not.
+                ForEach(library.rows, id: \.removal) { row in
                     HStack(spacing: theme.rowContentSpacing) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.version.map { row.name + " · " + $0 } ?? row.name).font(.headline)
@@ -35,7 +37,7 @@ package struct TrainerPacksView: View {
                         Spacer(minLength: 0)
                         TrainerSecondaryActionButton(title: localization.localized("host.modules.remove"),
                                                      enabled: !row.status.isRemoving, role: .destructive) {
-                            guard active, !row.status.isRemoving, library.rows.contains(row) else { return }
+                            guard active, !row.status.isRemoving else { return }
                             library.remove(row)
                         }
                         .accessibilityIdentifier("host.modules.remove.\(row.id)")

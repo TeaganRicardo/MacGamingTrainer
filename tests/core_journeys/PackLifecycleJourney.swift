@@ -757,6 +757,48 @@ private func coldStart(_ packs: URL) throws {
             return controls.contains { $0.text == archive } && controls.contains { $0.text == damaged }
                 && controls.contains { $0.identifier == removeID && $0.enabled }
         }
+        // Keep this presentation mounted as the player replaces a directory
+        // with a byte-identical copy. The displayed row must look unchanged,
+        // but neither a retained button nor a stale model call owns the copy.
+        @MainActor func verifyChangedRemoval(_ url: URL, rowID: String, change: () throws -> Void) rethrows {
+            let buttonID = "host.modules.remove." + rowID
+            guard let row = app.row(rowID), let notice = app.library.notice,
+                  let old = namedNativeControl(sheet, role: "AXButton", name: buttonID)
+            else { fail("Missing original removal subject: \(rowID)") }
+            try change()
+            app.wait("the replacement's own Remove button for \(rowID)") {
+                sheet.layoutSubtreeIfNeeded()
+                guard let current = app.row(rowID), current.status == row.status, current.version == row.version,
+                      let button = namedNativeControl(sheet, role: "AXButton", name: buttonID) else { return false }
+                return button.enabled && button.object !== old.object
+            }
+            _ = old.press()
+            app.library.remove(row)
+            guard app.library.notice == notice, FileManager.default.fileExists(atPath: url.path) else {
+                fail("An obsolete Remove action accepted a replacement: \(rowID)")
+            }
+        }
+        do {
+            for (url, id) in [(saved, "saved.zip"), (item, Journey.game)] {
+                try verifyChangedRemoval(url, rowID: id) {
+                    guard let listed = try store.items().first(where: { $0.name == url.lastPathComponent }) else {
+                        fail("Missing listed fixture: \(id)")
+                    }
+                    let copy = store.directory.appendingPathComponent(".replacement-" + UUID().uuidString)
+                    try FileManager.default.copyItem(at: url, to: copy)
+                    _ = try FileManager.default.replaceItemAt(url, withItemAt: copy)
+                    guard (try? store.remove(listed)) == nil else { fail("Removed a replacement before the scan") }
+                }
+            }
+            // The old button for an installed game must not gain authority
+            // over another copy that appeared while the sheet was open.
+            let duplicate = store.directory.appendingPathComponent("another-copy.mgtpack")
+            try verifyChangedRemoval(item, rowID: Journey.game) {
+                try FileManager.default.copyItem(at: item, to: duplicate)
+            }
+            try FileManager.default.removeItem(at: duplicate)
+            app.wait("retiring the duplicate") { app.row(duplicate.lastPathComponent) == nil }
+        } catch { fail("Could not replace the mounted Modules fixtures: \(error)") }
         guard namedNativeControl(sheet, role: "AXButton", name: removeID)?.press() == true else {
             fail("Could not remove the refused fixture folder")
         }
