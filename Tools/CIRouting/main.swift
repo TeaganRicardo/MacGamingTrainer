@@ -138,34 +138,40 @@ final class Router {
     /// Released compatibility is a separate consumer check, not a fresh
     /// producer build. The compatibility corpus owns its own immutable pins.
     func compatibilityOnlyInput(_ path: String) -> Bool {
-        path.hasPrefix("tests/fixtures/pack_compatibility/") || path == "tests/released_pack_compatibility.py"
+        path.hasPrefix("tests/fixtures/pack_compatibility/")
+    }
+
+    func reverseCompatibilityInput(_ path: String) -> Bool {
+        path.hasPrefix("tests/fixtures/core_compatibility/") ||
+            path == "tests/released_core_compatibility.py" ||
+            path == "tests/released_pack_compatibility.py"
     }
 
     func compatibilityMode(_ paths: [String], app: Bool) -> String {
         if paths.contains(where: { compatibilityOnlyInput($0) ||
-            $0 == "tests/stage5_pack_parity.py" || $0.hasPrefix("tests/fixtures/swift/pack_parity/") }) {
+            $0 == "tests/released_pack_compatibility.py" || $0 == "tests/stage5_pack_parity.py" || $0.hasPrefix("tests/fixtures/swift/pack_parity/") }) {
             return "all"
         }
         // Bundle version, icon and visual asset packaging do not change the
         // consumer contract. The product/archive gate proves these inputs.
-        let metadataOnly = paths.filter(buildInput).allSatisfy {
-            $0 == "Info.plist" || $0 == "AppIcon.icns" || $0.hasPrefix("Resources/Assets.xcassets/")
+        let coreInputs = paths.filter(buildInput).filter { owner($0) == nil }
+        func metadata(_ path: String) -> Bool {
+            path == "Info.plist" || path == "AppIcon.icns" || path.hasPrefix("Resources/Assets.xcassets/")
         }
-        guard app && !metadataOnly else { return "none" }
-        // Protocol, admission, target/worker lifetime, installer and data
-        // migration are compatibility surfaces. Rendering/input/layout changes
-        // use the fixed representative released capability cohort instead.
-        let contract = paths.contains {
-            $0.hasPrefix("Sources/Core/Runtime/") ||
-            $0.hasPrefix("Sources/Core/Save/") ||
-            $0.hasPrefix("Tools/BuildSupport/") ||
-            ["Sources/Core/Pack/TrainerPackStore.swift", "Sources/Core/Pack/TrainerPackLibrary.swift",
-             "Sources/Core/Pack/TrainerPackSession.swift", "Sources/Core/Host/TrainerGameContext.swift",
-             "Sources/Core/Host/TrainerConnectionPolicy.swift", "Sources/Core/Host/TrainerTargetOwnership.swift",
-             "Sources/ProductMigrations.swift", "app.json", "Package.swift", "build.sh",
-             "Tools/build_app_products.sh"].contains($0)
+        guard app && !coreInputs.allSatisfy(metadata) else { return "none" }
+        // Only presentation-owned inputs get the fixed representative
+        // cohort. Newly introduced Core contract/lifecycle/model adapters
+        // default to broad released compatibility, not fresh Pack builds.
+        func presentation(_ path: String) -> Bool {
+            metadata(path) || path.hasPrefix("Sources/Core/UI/") ||
+                path.hasPrefix("Sources/Core/Cheats/") ||
+                path.hasPrefix("Resources/Localization/") ||
+                ["Sources/Core/Pack/TrainerPackRows.swift", "Sources/Core/Pack/TrainerPackView.swift",
+                 "Sources/Core/Pack/TrainerPacksView.swift", "Sources/Core/Pack/TrainerPackSearchEntry.swift",
+                 "Sources/Core/Input/TrainerPercentField.swift", "Sources/Core/Input/TrainerPercentFieldFeedback.swift",
+                 "Sources/Core/Input/TrainerShortcutCapture.swift"].contains(path)
         }
-        return contract ? "all" : "representative"
+        return coreInputs.allSatisfy(presentation) ? "representative" : "all"
     }
 
     /// A bounded group is just a matrix row, not a second scheduler. Whole
@@ -287,6 +293,9 @@ final class Router {
         func full(_ reason: String) -> ArtifactPlan {
             .init(app: true, packs: allPacks, producerPacks: independent, compatibility: "all", reason: reason)
         }
+        if env["MGT_CI_CORE_RELEASE"] == "1" {
+            return .init(app: true, packs: [], producerPacks: [], compatibility: "all", reason: "Core release")
+        }
         if env["MGT_CI_FULL"] == "1" { return full("full run") }
         do {
             let changed = try paths ?? changedPaths(base)
@@ -334,6 +343,11 @@ final class Router {
                     throw RoutingFailure("\(path): game-specific reference belongs under Modules/\(module)/")
                 }
             }
+        }
+        if env["MGT_CI_CORE_RELEASE"] == "1" {
+            let artifacts = try artifactPlan(base: base, paths: nil)
+            return try result(scopes: ["core"], app: artifacts.app, packs: artifacts.packs,
+                              compatibility: artifacts.compatibility, reason: "Core release; Core release")
         }
         let full = env["MGT_CI_FULL"] == "1"
         var scopes = allScopes, reason = "full run", paths: [String] = [], artifactPaths: [String]?
@@ -402,7 +416,7 @@ final class Router {
         for path in paths {
             if nonBuildDocumentation(path) { continue }
             if let owner = owner(path) { touched.insert(owner) }
-            else if Self.coreTest(path) || coreAppInput(path) || compatibilityOnlyInput(path) { touched.insert("core") }
+            else if Self.coreTest(path) || coreAppInput(path) || compatibilityOnlyInput(path) || reverseCompatibilityInput(path) { touched.insert("core") }
         }
         if let reason = facts.sharedUncertainty { return (allScopes, "full suite because \(reason)") }
         touched.formUnion(facts.sharedScopes ?? [])

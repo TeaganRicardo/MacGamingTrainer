@@ -46,10 +46,10 @@ FULL_RUN = "full run; full run"
 
 
 def route(root: Path, base: str, mode: str, *, full: bool = False, event: str = "push",
-          discovery: Path = WEIGHTS) -> subprocess.CompletedProcess:
+          discovery: Path = WEIGHTS, core_release: bool = False) -> subprocess.CompletedProcess:
     return subprocess.run(
         [ROUTER, "--base", base, mode, root, discovery], capture_output=True, text=True, timeout=25,
-        env={**os.environ, "MGT_CI_FULL": str(int(full)), "GITHUB_EVENT_NAME": event},
+        env={**os.environ, "MGT_CI_FULL": str(int(full)), "MGT_CI_CORE_RELEASE": str(int(core_release)), "GITHUB_EVENT_NAME": event},
     )
 
 
@@ -758,7 +758,7 @@ with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as l
         mark("offline-completed")
         if os.environ["SLOT_FAILURE"] == "offline":
             raise SystemExit(7)
-    elif name == "test_core_percent_fields.py":
+    elif name == "test_swift_build_cache_macos.py":
         wait_for("native-first-done")
         if os.environ["SLOT_FAILURE"] != "native":
             print("macos_fixture_watchdog_done journey=probe.test profile=local budget=1s "
@@ -1221,6 +1221,17 @@ def check_core_independence(root: Path) -> None:
         assert sorted(all_jobs) == sorted(full["scopes"]) and len(all_jobs) == len(full["scopes"])
         assert all(len(lane["scopes"]) <= 5 for lane in full["macos_jobs"])
         base = end
+    release = planned(root, base, "--macos-plan", core_release=True, event="workflow_dispatch")
+    assert release["app"] and release["packs"] == release["pack_batches"] == []
+    assert release["scopes"] == ["core"] and release["compatibility"] == "all"
+    for contract in ("Sources/Core/Pack/TrainerPackModel.swift", "Sources/Core/Pack/TrainerPackGame.swift",
+                     "Sources/Core/Pack/TrainerPackManagement.swift", "Sources/Core/Pack/TrainerPackShortcutActions.swift",
+                     "Sources/Core/Pack/TrainerPackInputs.swift", "Sources/Core/Host/TrainerHost.swift"):
+        write(contract, "let version = 1")
+        end = commit()
+        p = planned(root, base, "--macos-plan")
+        assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "all", p
+        base = end
     write(interface, "let version = 1")
     end = commit()
     p = planned(root, base, "--macos-plan")
@@ -1233,9 +1244,17 @@ def check_core_independence(root: Path) -> None:
     fixture_end = commit()
     p = planned(root, shared_end, "--macos-plan")
     assert not p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "all", p
+    write("tests/fixtures/core_compatibility/release.json", "{}")
+    reverse_end = commit()
+    p = planned(root, fixture_end, "--macos-plan")
+    assert not p["app"] and p["packs"] == existing and p["scopes"] == ["core"] and p["compatibility"] == "none", p
+    write("tests/released_pack_compatibility.py", "pass")
+    shared_helper_end = commit()
+    p = planned(root, reverse_end, "--macos-plan")
+    assert not p["app"] and p["packs"] == existing and p["scopes"] == ["core"] and p["compatibility"] == "all", p
     write("tests/test_delivered_archive_macos.py", MAC)
     end = commit()
-    p = planned(root, fixture_end, "--macos-plan")
+    p = planned(root, shared_helper_end, "--macos-plan")
     assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "none", p
     write("Info.plist", "version only")
     info_end = commit()
@@ -1388,7 +1407,7 @@ def check_lane_bipartition(root: Path) -> None:
     """Whole-scope bipartition is deterministic on ties, beats greedy, and covers every ordered subset once."""
     import itertools
     git, write, commit = fixture_repository(root)
-    modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
+    modules = ["alpha", "beta", "delta", "epsilon", "gamma"]
     scopes = ("core", *modules)
     write("app.json", json.dumps({"modules": []}))
     write("tests/test_core.py", MAC)
@@ -1424,9 +1443,10 @@ def check_lane_bipartition(root: Path) -> None:
         {"name": f"{s3}+{s4}", "scopes": [s3, s4]},
     ], tie_lanes
 
-    # Every non-empty ordered subset of the current scopes using checked-in observed weights.
-    checked_in = json.loads((REPO / "Tools/test_platform_weights.json").read_text())
-    repo_weights = {s: checked_in[s] for s in scopes}
+    # Every non-empty ordered subset of a fixed six-scope representative
+    # corpus. Exhaustively exploring the repository's actual N would make a
+    # shared Core test grow as 2**N.
+    repo_weights = dict(zip(scopes, (418, 131, 91, 107, 202, 27)))
     for size in range(1, len(scopes) + 1):
         for subset in itertools.combinations(scopes, size):
             sub_weights = {s: repo_weights[s] for s in subset}
@@ -1444,7 +1464,7 @@ def check_lane_bipartition(root: Path) -> None:
                     assert lane["scopes"] == [s for s in subset if s in lane["scopes"]], (subset, lane)
                 assert lanes[0]["scopes"][0] == subset[0], (subset, lanes)
 
-    # Full placement matches the exact bipartition of checked-in observed weights.
+    # Full placement matches the exact bipartition of the fixed representative weights.
     full_lanes = run_with_weights(repo_weights)
     assert len(full_lanes) == 2 and sum(len(l["scopes"]) for l in full_lanes) == len(scopes), full_lanes
     assert len(full_lanes[0]["scopes"]) > 1 and full_lanes[0]["scopes"][0] == "core", full_lanes
@@ -1468,7 +1488,11 @@ def check_repository() -> None:
         "packs": packs,
     }, plan
     assert preview["run"] is (REPO / "tests/native_speed_preview/fixture_scenarios.json").exists()
-    assert len(lanes) == 2 and sorted(scope for lane in lanes for scope in lane["scopes"]) == sorted(scopes), lanes
+    assigned = [scope for lane in lanes for scope in lane["scopes"]]
+    actual_weights = weights(REPO, *scopes)
+    assert len(assigned) == len(set(assigned)) and sorted(assigned) == sorted(actual_weights), lanes
+    if len(actual_weights) > 10:
+        assert all(len(lane["scopes"]) <= 5 for lane in lanes), lanes
     assert all(lane == {"name": "+".join(lane["scopes"]), "scopes": lane["scopes"]} for lane in lanes), lanes
 
     paths = subprocess.check_output(
