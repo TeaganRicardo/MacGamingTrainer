@@ -251,6 +251,70 @@ private func concurrentInstallAndRemove(_ packs: URL) throws {
     guard installed == ["2.0.0"] else { fail("Removing the old item did not leave the concurrent update") }
 }
 
+/// A record that cannot be interpreted might own any of the unleased copies.
+private func opaqueActiveRecord(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-record-" + UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    let store = TrainerPackStore(directory: directory)
+    try store.install(from: packs.appendingPathComponent("v1"))
+    let first = try store.items().first!.result.get()
+    let original = try { () -> URL in
+        let copy = try store.prepare(first)
+        try store.recordActive(copy)
+        return copy.directory
+    }()
+    try store.install(from: packs.appendingPathComponent("v2"))
+    let replacement = try store.items().first!.result.get()
+    let prepared = try store.prepare(replacement)
+    let record = original.deletingLastPathComponent().appendingPathComponent("active.json")
+    let valid = try Data(contentsOf: record)
+    func refuse(_ reason: TrainerPackStore.Problem.Kind = .unreadableRecord) {
+        guard store.recoverLastActive(id: Journey.game) == nil else { fail("An opaque record was opened") }
+        do {
+            _ = try store.prepare(replacement)
+            fail("An opaque record admitted a replacement")
+        } catch {
+            guard TrainerPackStore.Problem(error).kind == reason else { fail("Wrong record refusal: \(error)") }
+        }
+        // This copy was prepared before the record changed. Publication must check again.
+        if (try? store.recordTrial(prepared, previous: nil)) != nil { fail("An opaque record was overwritten") }
+        store.discardCopies(id: Journey.game)
+        guard files.fileExists(atPath: original.path) else { fail("An opaque record lost its unleased copy") }
+    }
+    let fields = #""version":"\#(original.lastPathComponent)","item":"\#(first.item)","onTrial":false"#
+    let badVersions = ["0", "-1", "1.0", "1e0", "1.5", "true", #""2""#]
+    let malformed = ["{", #"{"schemaVersion":1}"#, #"{\#(fields)}"#,
+                     #"{"schemaVersion":1,"schemaVersion":2,\#(fields)}"#,
+                     #"{"schemaVersion":1,"previous":"../bad",\#(fields)}"#,
+                     #"{"schemaVersion":1,"version":"","item":"bad","onTrial":false}"#]
+    for text in malformed + badVersions.map({ #"{"schemaVersion":\#($0),\#(fields)}"# }) {
+        let bytes = Data(text.utf8)
+        try bytes.write(to: record)
+        refuse()
+        guard try Data(contentsOf: record) == bytes else { fail("An opaque record changed") }
+    }
+    for version in ["2", "18446744073709551616"] {
+        let future = Data(#"{"schemaVersion":\#(version)}"#.utf8)
+        try future.write(to: record)
+        refuse(.incompatible)
+        guard try Data(contentsOf: record) == future else { fail("A newer record changed") }
+    }
+    try valid.write(to: record)
+    if geteuid() != 0 {
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: record.path)
+        refuse()
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: record.path)
+    }
+    guard try Data(contentsOf: record) == valid, store.lastActive(id: Journey.game)?.version.directory == original else {
+        fail("The original version did not reopen after read access returned")
+    }
+    try files.removeItem(at: record)
+    try files.createSymbolicLink(atPath: record.path, withDestinationPath: "missing")
+    refuse()
+    guard try files.destinationOfSymbolicLink(atPath: record.path) == "missing" else { fail("A dangling record was replaced") }
+}
+
 /// A second Core may publish a Worker update while the first owns its
 /// immutable copy. The first can still start its exact Worker after collection.
 @MainActor
@@ -450,6 +514,7 @@ private func holdCopy(_ directory: URL) throws {
 @MainActor
 private func coldStart(_ packs: URL) throws {
     try concurrentInstallAndRemove(packs)
+    try opaqueActiveRecord(packs)
     try protectedActiveCopy(packs)
     let store = TrainerPackStore()
     for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }

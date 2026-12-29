@@ -607,6 +607,7 @@ private extension TrainerPackStore.Problem {
         case .damaged: "damaged"
         case .archive: "archive"
         case .notSaved: "notSaved"
+        case .unreadableRecord: "unreadableRecord"
         }
         return TrainerTextToken(key: "host.modules.refused." + reason, arguments: [item])
     }
