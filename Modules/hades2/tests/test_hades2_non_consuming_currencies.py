@@ -411,7 +411,11 @@ local healed, potionPresented, potionReloaded, clearEffects, beamEnded = 0,0,0,0
 ClearEffect=function() clearEffects=clearEffects+1 end
 GetHeroTrait=function(name) if name=="SpellPotionTrait" then return spell end end
 UpdateTraitNumber=function() end
-SpellReloadStarted=function() potionReloaded=potionReloaded+1 end
+local potionWeapon = {Name="WeaponSpellPotion"}
+SpellReloadStarted=function(owner, weapon)
+  assert(owner == hero and weapon == potionWeapon, "potion reload lost its Hero or weapon")
+  potionReloaded=potionReloaded+1
+end
 GetTotalHeroTraitValue=function(name) if name=="MoneyMultiplier" then return 1 end return 0 end
 HasHeroTraitValue=function() return false end
 PotionExCast=function() end; PotionRetaliate=function() end
@@ -428,15 +432,16 @@ end
 spell.Name="SpellPotionTrait"; spell.PreEquipWeapons[1]="WeaponSpellPotion"; spell.RemainingUses=1
 CurrentRun.SpellCharge=50; SessionMapState.SpellHealWindow=0
 assert(status().activeFeatures.hexAlwaysReady, "potion owner must become active")
-SpellPotion(hero,{Name="WeaponSpellPotion"},{Amount=15})
+SpellPotion(hero,potionWeapon,{Amount=15})
 SpellFire(hero,{Name="WeaponSpellPotion"})
 eq(spell.RemainingUses,1,"last potion charge not consumed")
 eq(CurrentRun.SpellCharge,50,"potion casting charge not consumed")
 eq(healed,15,"native heal invoked once"); eq(potionPresented,1,"native potion presentation")
 eq(potionReloaded,1,"native potion remains usable"); eq(clearEffects,1,"native effect cleanup preserved")
 spell.RemainingUses=0
-SpellPotion(hero,{Name="WeaponSpellPotion"},{Amount=15})
+SpellPotion(hero,potionWeapon,{Amount=15})
 eq(healed,15,"zero uses must not bypass eligibility")
+eq(potionReloaded,1,"empty potion started another reload")
 eq(spell.RemainingUses,0,"native empty potion remains empty")
 spell.Name="SpellMoonBeamTrait"; spell.PreEquipWeapons[1]="WeaponSpellMoonBeam"; spell.RemainingUses=nil
 CurrentRun.SpellCharge=50

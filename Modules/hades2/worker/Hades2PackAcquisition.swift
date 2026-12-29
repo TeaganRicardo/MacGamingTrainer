@@ -84,10 +84,12 @@ enum Hades2PackAcquisition {
         }
         return (rarities, levels)
     }
-    private static func evidence(_ row: BackendFields, generation: String, source: String? = nil) -> BackendValue {
-        .object(["generation": .string(generation), "source": source.map(BackendValue.string) ?? .null,
+    private static func evidence(_ row: BackendFields, generation: String, revision: BackendValue?, source: String? = nil) -> BackendValue {
+        var fields: BackendFields = ["generation": .string(generation), "source": source.map(BackendValue.string) ?? .null,
             "id": row["id"]!, "trait": text(row["trait"]).map(BackendValue.string) ?? row["id"]!, "mode":row["acquisitionMode"] ?? .string(""),
-            "rarities":row["rarities"] ?? .array([]), "supportsLevel": .bool(row["supportsLevel"] == .bool(true))])
+            "rarities":row["rarities"] ?? .array([]), "supportsLevel": .bool(row["supportsLevel"] == .bool(true))]
+        fields["catalogRevision"] = revision
+        return .object(fields)
     }
 
     static func project(_ state: BackendFields, ready: Bool) -> [String:Control] {
@@ -114,7 +116,7 @@ enum Hades2PackAcquisition {
             let force = ["keepsake","weaponAspect","arcana"].contains(text(row["acquisitionMode"]) ?? "")
             forceActions[id] = .init(button: .init(row["acquisitionMode"] == .string("arcana") ? "hades2.spawn.forceGrant" : "hades2.spawn.forceEquip"), hidden: !force)
             if let generation, canExact {
-                let value = evidence(row,generation:generation,source:parent)
+                let value = evidence(row,generation:generation,revision:state["catalogRevision"],source:parent)
                 exactEvidence[id] = value
                 if force { forceEvidence[id] = value }
             }
@@ -126,11 +128,11 @@ enum Hades2PackAcquisition {
         var chaosEvidence:BackendFields = [:], curseEvidence:BackendFields = [:]
         if let generation, capabilities["acquireChaosPair"] == .bool(true) {
             for row in curses where (text(row["trait"]) ?? text(row["id"])) != nil {
-                if let id = text(row["id"]) { curseEvidence[id] = evidence(row,generation:generation) }
+                if let id = text(row["id"]) { curseEvidence[id] = evidence(row,generation:generation,revision:state["catalogRevision"]) }
             }
             if !curseEvidence.isEmpty {
                 for row in blessings where (text(row["trait"]) ?? text(row["id"])) != nil {
-                    if let id = text(row["id"]) { chaosEvidence[id] = evidence(row,generation:generation) }
+                    if let id = text(row["id"]) { chaosEvidence[id] = evidence(row,generation:generation,revision:state["catalogRevision"]) }
                 }
             }
         }

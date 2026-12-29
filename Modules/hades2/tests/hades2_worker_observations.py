@@ -51,6 +51,16 @@ def fixtures():
         ("catalog request cannot use the old generation", catalog, "A", False),
     ):
         yield case(name, {"catalog": value, "requested": requested}, state=("B", 2), accepted=accepted)
+    yield case("resident advertises a catalog revision", observation("B", 3, catalogRevision=4),
+               state=("B", 3), events=("catalogRevision",), payload={"catalogRevision": 4}, reset=False)
+    for revision, accepted in [(None, False), (True, False), (4.0, False), (3, False), (4, True), (5, False)]:
+        value = dict(catalog, catalogRevision=revision) if revision is not None else catalog
+        yield case(f"catalog revision {revision} matches current state", {"catalog": value, "requested": "B"},
+                   state=("B", 3), accepted=accepted)
+    for revision in [None, True, 3, 4.0]:
+        fields = {} if revision is None else {"catalogRevision": revision}
+        yield case(f"invalid resident catalog revision {revision}", observation("B", 4, **fields),
+                   state=("B", 3), error="Invalid resident catalog revision")
     detached = {"connected": False}
     yield case("detached observation clears the baseline", {"wire": detached},
                events=("connected",), payload=detached, reset=False)

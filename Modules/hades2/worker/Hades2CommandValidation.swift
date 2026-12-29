@@ -9,7 +9,7 @@ enum Hades2CommandValidation {
     static let maxTraitLevel = 999_999
     static let vitals: Set<String> = ["health", "mana", "armor"]
     static let elements: Set<String> = ["Fire", "Water", "Earth", "Air", "Aether"]
-    static let boonRarityTargets: Set<String> = ["Common", "Rare", "Epic", "Heroic"]
+    private static let traitRarityTargets: Set<String> = ["Common", "Rare", "Epic", "Heroic", "Legendary"]
     static let gatheringFamilies: Set<String> = ["flora", "mining", "digging", "shades", "fishing"]
 
     struct StatRule {
@@ -280,8 +280,11 @@ enum Hades2CommandValidation {
             }
         }
         if command == "set_trait_rarity" {
-            guard let rarity = params["rarity"] as? String, boonRarityTargets.contains(rarity) else {
-                throw WorkerFailure("invalid_request", "hades2.error.invalidRarityTarget", diagnostic: "Invalid minimum rarity.")
+            // The resident offers Legendary only for Hammers with that native level.
+            // Its live instance check still decides the exact allowed transitions.
+            guard let rarity = params["rarity"] as? String, traitRarityTargets.contains(rarity),
+                  rarity != "Legendary" || params["family"] as? String == "hammer" else {
+                throw WorkerFailure("invalid_request", "hades2.error.invalidRarityTarget", diagnostic: "Invalid trait rarity.")
             }
         }
         if command == "set_trait_remaining_uses" {

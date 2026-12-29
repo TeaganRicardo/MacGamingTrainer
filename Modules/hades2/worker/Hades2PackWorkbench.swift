@@ -364,7 +364,7 @@ enum Hades2PackWorkbench {
         return issues
     }
 
-    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
+    private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "catalogRevision", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
         "workbenchCatalogBrowsableOnly", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "workbenchMetricScope", "metricOwnerScope",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "availableMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",

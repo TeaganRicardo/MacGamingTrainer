@@ -131,9 +131,21 @@ def fixture(root):
     (root / "requests.json").write_text(json.dumps(requests))
 
 
+def isolated_home(root, name):
+    # The existing readings suite leaves recovery/profile cases in its home.
+    isolated = root / name
+    isolated.mkdir()
+    for file in ("worker", "host"):
+        shutil.copy2(root / file, isolated / file)
+    for file in ("module.json", "ui_terminology.json", *(path.name for path in localization_files(MODULE))):
+        shutil.copy2(root / file, isolated / file)
+    return isolated
+
+
 def check_declared_read_ownership(root):
-    """The shipping Worker response path reads a catalog once per resident
-    generation, never on passive status, and recovers a missing UI directory."""
+    """Fetch one catalog per changed resident revision, never on passive status."""
+    root = isolated_home(root, "catalog")
+    fixture_text(root)
     frames, requests = [], []
 
     def request(command):
@@ -141,23 +153,26 @@ def check_declared_read_ownership(root):
 
     def observation(generation, revision, count, profile):
         return dict(scene="run", status="ready", version="1", health=20, maxHealth=50,
-                    capabilities={"setResource": True, "acquireExactReward": True},
+                    capabilities={"setResource": True, "acquireExactReward": True, "spawnReward": True},
                     resources=[dict(id="Leaf", count=count, locked=False)], elements=[], currentRunTraits=[],
                     metricOwnerScope={"profile": {"token": f"{generation}:metric:profile:{profile}"}},
                     __trainerObservation=dict(generation=generation, revision=revision, retained=[]))
 
-    def status(before, generation, revision, count, command="status", outcome=None, profile=1):
+    def status(before, generation, revision, count, command="status", outcome=None, profile=1, catalog_revision=1):
         request(command)
         state = observation(generation, revision, count, profile)
+        state["catalogRevision"] = catalog_revision
         if outcome:
             state["lastAction"] = dict(requestId="modal-observed", command="open_sell_traits", outcome=outcome)
         frames.extend([[f"status:{before}", json.dumps(state)], ["ack", ""]])
 
-    def catalog(generation, identifier):
+    def catalog(generation, identifier, revision=1):
         reward = dict(id=identifier, trait="Leaf", kind="trait", group="exact", acquisitionMode="ordinaryNative",
                       sourceGroup={"id": "source", "title": "神祇", "englishTitle": "Source"},
                       rarities=["Common"], supportsLevel=True)
-        frames.extend([[f"catalog:{generation}", json.dumps(dict(catalogGeneration=generation, rewards=[reward],
+        pickup = dict(id="MoneyDrop", kind="consumable", group="pickup", name="Money")
+        frames.extend([[f"catalog:{generation}", json.dumps(dict(catalogGeneration=generation,
+                        catalogRevision=revision, rewards=[reward, pickup],
                         boons=[], occurrenceTargets=[], nativeRarityOrder=["Common"]))], ["ack", ""]])
 
     request("hello")
@@ -168,20 +183,39 @@ def check_declared_read_ownership(root):
     status(3, "A", 4, 50, profile=2)
     request("runtime_reset"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
     status(0, "B", 1, 4); catalog("B", "exact-B")
+    status(1, "B", 2, 4, catalog_revision=2); catalog("B", "stale-B", 1)
+    request("observe_status"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
+    status(2, "B", 3, 4, catalog_revision=2); catalog("B", "exact-B2", 2)
+    status(3, "B", 4, 5, catalog_revision=2)
+    status(4, "B", 5, 5, "resource_status", catalog_revision=3); catalog("B", "exact-B3", 3)
+    select = dict(packGroup="pickup", selection="MoneyDrop",
+                  selectionEvidence={"MoneyDrop": dict(command="spawn_reward", params={"reward": "MoneyDrop"},
+                                                       generation="B", prior=3)})
+    request("spawn_reward")
+    requests[-1]["params"] = select
+    ticket = requests[-1]["id"]
+    action = dict(observation("B", 6, 5, 1), catalogRevision=4, requestId=ticket, applied=True,
+                  actionOutcome="completed", lastAction=dict(command="spawn_reward", requestId=ticket, outcome="completed"))
+    frames.extend([["mutate:spawn_reward:B:5", json.dumps(action)], ["ack", ""]])
+    catalog("B", "exact-B4", 4)
+    request("spawn_reward")
+    requests[-1]["params"] = select  # Same target, stale revision. No second mutation.
     transcript = dict(pid=4242, identity="birth-A", declaredWorkbench=True,
                       resultLimit=LUA_TRANSPORT_RESULT_LIMIT_BYTES, seconds=LUA_EXPRESSION_TIMEOUT_SECONDS, frames=frames)
     (root / "transcript.json").write_text(json.dumps(transcript, ensure_ascii=False))
     (root / "requests.json").write_text(json.dumps(requests))
     replies = run(root, "swift", journey="hades2.declared_read_ownership")
-    assert all(reply["ok"] for reply in replies), replies
-    workbenches = [reply["result"]["workbench"] for reply in replies[1:]]
+    assert replies[-1]["error"]["code"] == "stale_action", replies[-1]
+    assert all(reply["ok"] for reply in replies[:-1]), replies
+    workbenches = [reply["result"]["workbench"] for reply in replies[1:-1]]
     reports = [report["controls"] for report in workbenches]
     assert workbenches[0]["notice"]["text"]["key"] == "hades2.receipt.accepted"
     assert "notice" not in workbenches[1]  # No stale modal notice from passive observation.
     assert workbenches[2]["notice"]["text"]["key"] == "hades2.receipt.failed"
     assert workbenches[2]["notice"]["tone"] == "warning"
     assert "notice" not in workbenches[3]
-    first, passive, second, refreshed, other_profile, reset, replacement = [row["materials"]["resource"] for row in reports]
+    original, updated = reports[:7], reports[7:]
+    first, passive, second, refreshed, other_profile, reset, replacement = [row["materials"]["resource"] for row in original]
     assert first["items"]["Leaf"]["value"] == 0 and first["catalog"]["items"]
     version = first["catalogVersion"]
     assert passive["catalogVersion"] == second["catalogVersion"] == refreshed["catalogVersion"] == version
@@ -193,32 +227,34 @@ def check_declared_read_ownership(root):
     assert other_profile["items"]["Leaf"]["binding"] == {
         "expectedGeneration": "A", "expectedResourceVersion": other_profile["catalogVersion"],
         "expectedMetricOwner": "A:metric:profile:2"}
-    assert not reset["items"] and "binding" not in reports[-2]["acquireExactBoon"]
+    assert not reset["items"] and "binding" not in original[-2]["acquireExactBoon"]
     # The real catalog localizer derives the source group; the synthetic
     # raw sourceGroup is not authoritative. The same exact group and row
     # must remain browseable after reset, without any action authority.
     source = reports[0]["exactSource"]["choices"][0]["id"]
-    assert [choice["id"] for choice in reports[-2]["exactSource"]["choices"]] == [source]
-    assert [choice["id"] for choice in reports[-2]["exactReward"]["variants"][source]["choices"]] == ["exact-A"]
-    assert not reports[-2]["acquireExactBoon"]["allowedSubjects"]
+    assert [choice["id"] for choice in original[-2]["exactSource"]["choices"]] == [source]
+    assert [choice["id"] for choice in original[-2]["exactReward"]["variants"][source]["choices"]] == ["exact-A"]
+    assert not original[-2]["acquireExactBoon"]["allowedSubjects"]
     assert replacement["catalogVersion"] != version and replacement["items"]["Leaf"]["value"] == 4
     assert reports[0]["acquireExactBoon"]["allowedSubjects"] == ["exact-A"]
-    assert reports[-1]["acquireExactBoon"]["allowedSubjects"] == ["exact-B"]
+    assert original[-1]["acquireExactBoon"]["allowedSubjects"] == ["exact-B"]
+    # A raced catalog read and passive observation retain browse-only rows.
+    for report in updated[:2]:
+        assert not report["acquireExactBoon"]["allowedSubjects"]
+        assert "binding" not in report["acquireExactBoon"]
+        choices = report["exactReward"]["variants"][source]["choices"]
+        assert [row["id"] for row in choices] == ["exact-B"]
+    assert [report["acquireExactBoon"]["allowedSubjects"] for report in updated[2:]] == [
+        ["exact-B2"], ["exact-B2"], ["exact-B3"], ["exact-B4"]]
+    binding = updated[-1]["acquireExactBoon"]["binding"]["selectionEvidence"]["exact-B4"]
+    assert binding["catalogRevision"] == 4
     print("hades2_declared_native_catalog_and_passive_receipts_ok")
 
 
 def check_metric_existing_process(root):
     # Exercise actual Worker scan and publication against a synthetic compatible
     # ARM64 bundle, never a retail process. The recorded probe owns the PIDs.
-    # The existing readings suite leaves recovery/profile cases in its home.
-    # This first-acquisition fixture starts with a positively clean new home.
-    isolated = root / "metric-first-process"
-    isolated.mkdir()
-    for file in ("worker", "host"):
-        shutil.copy2(root / file, isolated / file)
-    for file in ("module.json", "ui_terminology.json", *(path.name for path in localization_files(MODULE))):
-        shutil.copy2(root / file, isolated / file)
-    root = isolated
+    root = isolated_home(root, "metric-first-process")
     config = root / "module.json"
     original = config.read_bytes()
     manifest = json.loads(original)

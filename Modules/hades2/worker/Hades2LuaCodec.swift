@@ -34,7 +34,8 @@ enum Hades2LuaCodec {
         command: String,
         params: Object,
         generation: String,
-        acknowledgedRevision: Int?
+        acknowledgedRevision: Int?,
+        resultLimit: Int
     ) throws -> String {
         var runtimeParams = params
         runtimeParams["includeCatalogs"] = false
@@ -51,14 +52,15 @@ enum Hades2LuaCodec {
           if not tray.Closing then thread(TraitTrayScreenClose,tray) end
           return m.encodeObservation({__trainerTraitTrayHandoff="closing"})
         end
-        return m.encodeObservation(m.observe(\(literal(command)),\(encodedParams),\(literal(generation)),\(rev)))
+        return m.encodeObservation(m.observe(\(literal(command)),\(encodedParams),\(literal(generation)),\(rev)),\(resultLimit))
         """
     }
 
     static func batchSource(
         calls: [(command: String, params: Object)],
         generation: String,
-        acknowledgedRevision: Int?
+        acknowledgedRevision: Int?,
+        resultLimit: Int
     ) throws -> String {
         var encodedCalls: [String] = []
         encodedCalls.reserveCapacity(calls.count)
@@ -79,7 +81,7 @@ enum Hades2LuaCodec {
           if not tray.Closing then thread(TraitTrayScreenClose,tray) end
           return m.encodeObservation({__trainerTraitTrayHandoff="closing"})
         end
-        return m.encodeObservation(m.observeBatch({\(encodedCalls.joined(separator: ","))},false,\(literal(generation)),\(rev)))
+        return m.encodeObservation(m.observeBatch({\(encodedCalls.joined(separator: ","))},false,\(literal(generation)),\(rev)),\(resultLimit))
         """
     }
 }

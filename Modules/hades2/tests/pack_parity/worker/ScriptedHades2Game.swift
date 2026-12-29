@@ -103,6 +103,7 @@ private final class ScriptedSource: Hades2ConnectingSource {
     }
     func reconcile(calls: [(command: String, params: [String: Any])], generation: String,
                    acknowledgedRevision: Int?, timeout: TimeInterval?) throws -> Data { try scene.observe() }
+    func acknowledgePage() throws { preconditionFailure("the scripted scene fits one page") }
     func acknowledge(_ receipt: [String: Any]?) throws {}
     func close(allowSpeedReset: Bool) throws {}
 }

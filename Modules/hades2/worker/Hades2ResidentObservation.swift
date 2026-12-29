@@ -7,11 +7,13 @@ struct Hades2ResidentObservation {
     private static let domains = ["resources", "elements", "currentRunTraits"]
     private struct Baseline {
         var revision: Int?
+        let catalogRevision: Int?
         let collections: Object
     }
     private var baseline = OwnerBoundObservation<Data, Baseline>()
     var generation: String? { baseline.scope.map { String(decoding: $0, as: UTF8.self) } }
     var revision: Int? { baseline.value?.revision }
+    var catalogRevision: Int? { baseline.value?.catalogRevision }
 
     // The native slot holds 256 KiB. Budget at most 32 such payloads in
     // aggregate (8 MiB); do not reserve a caller-declared unbounded length.
@@ -63,6 +65,12 @@ struct Hades2ResidentObservation {
         if let previous = prior?.revision, next <= previous {
             throw Failure("Resident observation revision did not advance")
         }
+        let catalogRevision = Self.integer(payload["catalogRevision"])
+        if payload["catalogRevision"] != nil || prior?.catalogRevision != nil {
+            guard let catalogRevision, catalogRevision >= (prior?.catalogRevision ?? 1) else {
+                throw Failure("Invalid resident catalog revision")
+            }
+        }
         if changed { revalidateText() }
         var localized = try localize(payload)
         for key in keys { localized[key] = prior?.collections[key] }
@@ -70,7 +78,7 @@ struct Hades2ResidentObservation {
         let reset = changed && baseline.scope != nil
         let collections = localized.filter { Self.domains.contains($0.key) }
         baseline.bind(scope)
-        baseline.publish(Baseline(revision: next, collections: collections), for: scope)
+        baseline.publish(Baseline(revision: next, catalogRevision: catalogRevision, collections: collections), for: scope)
         return (localized, reset)
     }
 
@@ -80,7 +88,10 @@ struct Hades2ResidentObservation {
     }
 
     func acceptsCatalog(_ payload: Object, requested: String) -> Bool {
-        matches(requested) && (payload["catalogGeneration"] as? String)?.utf8.elementsEqual(requested.utf8) == true
+        if let catalogRevision {
+            guard Self.integer(payload["catalogRevision"]) == catalogRevision else { return false }
+        } else if payload["catalogRevision"] != nil { return false }
+        return matches(requested) && (payload["catalogGeneration"] as? String)?.utf8.elementsEqual(requested.utf8) == true
             && ["boons", "rewards", "nativeRarityOrder", "occurrenceTargets"].allSatisfy { payload[$0] is [Any] }
     }
 
