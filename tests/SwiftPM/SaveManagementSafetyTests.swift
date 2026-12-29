@@ -175,6 +175,52 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try service.live(f.key).data(), f.value(1))
     }
 
+    func testCancellationChecksAllVersionsBeforeRemovingAnyMarker() throws {
+        let f = try Fixture(home, "cancel-preflight", hot: true)
+        let backup = try f.service.backup()
+        _ = try f.service.restore(backup.id, preserve: true)
+        let service = try stopped(f)
+        let queued = try Data(contentsOf: service.staged)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-interrupted.json")
+        let future = Data("{\"schemaVersion\":2,\"backup\":\"\(backup.id)\"}".utf8)
+        for (marker, intent) in [(queued, future), (future, queued)] {
+            try marker.write(to: service.staged)
+            try intent.write(to: claim)
+            expect("newer_format", "host.save.error.stagedNewer") { _ = try service.manage(.cancelStaged) }
+            XCTAssertEqual(try Data(contentsOf: service.staged), marker)
+            XCTAssertEqual(try Data(contentsOf: claim), intent)
+        }
+    }
+
+    #if canImport(Darwin)
+    func testInterruptedCancellationCannotReplaySupersededQueue() throws {
+        for freezeQueue in [true, false] {
+            let f = try Fixture(home, "interrupted-clear-\(freezeQueue)", hot: true)
+            let backup = try f.service.backup()
+            _ = try f.service.restore(backup.id, preserve: true)
+            let service = try stopped(f)
+            let queued = try Data(contentsOf: service.staged)
+            let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-interrupted.json")
+            try queued.write(to: claim)
+            try f.value(7).write(to: service.live(f.key).url)
+            let frozen = freezeQueue ? service.staged : claim
+            let flags = try XCTUnwrap(saveStat(frozen)).st_flags
+            do {
+                XCTAssertEqual(chflags(frozen.path, flags | UInt32(UF_IMMUTABLE)), 0)
+                defer { XCTAssertEqual(chflags(frozen.path, flags), 0) }
+                XCTAssertThrowsError(try service.manage(.cancelStaged))
+            }
+            let restarted = try stopped(f)
+            XCTAssertEqual(try? Data(contentsOf: claim), queued)
+            XCTAssertEqual(try? Data(contentsOf: restarted.staged), freezeQueue ? queued : nil)
+            XCTAssertEqual(try restarted.applyStaged(expected: nil)["indeterminate"] as? Bool, true)
+            XCTAssertEqual(try restarted.live(f.key).data(), f.value(7))
+            _ = try restarted.manage(.cancelStaged)
+            XCTAssertNil(try pending(restarted))
+        }
+    }
+    #endif
+
     func testAnotherWorkerCannotClearALiveClaimOrStartASecondRestore() throws {
         let f = try Fixture(home, "active-claim", hot: true)
         let backup = try f.service.backup()

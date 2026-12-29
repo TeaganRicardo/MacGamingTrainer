@@ -39,11 +39,24 @@ extension CoreSaveService {
 
     // Stage and claim share one short critical section. Snapshot verification
     // and live-file I/O never run while holding this lock.
-    private func withStagedLock<T>(_ body: () throws -> T) throws -> T {
+    private func withStagedLock<T>(_ body: (SaveDirectory) throws -> T) throws -> T {
         let directory = try SaveDirectory(root: saveRoot)
         guard flock(directory.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
         defer { _ = flock(directory.fd, LOCK_UN) }
-        return try body()
+        return try body(directory)
+    }
+
+    // A claim prevents replay of the queue it supersedes. Keep it until
+    // removal of that queue is durable, including a retry after fsync failed.
+    private func clearMarkers(in directory: SaveDirectory, removeStaged: Bool, applying: [URL]) throws {
+        func remove(_ url: URL) throws {
+            guard unlinkat(directory.fd, url.lastPathComponent, 0) == 0 else { throw savePOSIXError() }
+        }
+        if removeStaged { try remove(staged) }
+        guard fsync(directory.fd) == 0 else { throw savePOSIXError() }
+        guard !applying.isEmpty else { return }
+        try applying.forEach(remove)
+        guard fsync(directory.fd) == 0 else { throw savePOSIXError() }
     }
 
     // The module directory is distinct from the queue's short-lived lock on
@@ -146,7 +159,7 @@ extension CoreSaveService {
             } catch is BackendStorageError {
                 // Nothing can use this marker: it is damaged or its backup is gone.
                 // Another worker may have queued a usable one since it was read.
-                let current = try withStagedLock {
+                let current = try withStagedLock { _ in
                     guard seen?.matches(try saveStat(url)) == true else { return false }
                     try BackendFiles.quarantine(url)
                     return true
@@ -198,7 +211,7 @@ extension CoreSaveService {
         }
         _ = try snapshot(id)
         var intent: SaveObject = ["snapshotId": id, "preserveCurrent": true, "stagedAt": saveTime()]
-        try withStagedLock {
+        try withStagedLock { _ in
             try requireReplaceableQueue()
             try writeMarker(intent, at: staged)
         }
@@ -217,7 +230,7 @@ extension CoreSaveService {
         // claim must describe the write attempted, not the one it supersedes.
         let claim = saveRoot.appendingPathComponent(".staged-restore-applying-" + saveNonce() + ".json")
         var intent: SaveObject = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": saveTime()]
-        let replaced: FileHandle? = try withStagedLock {
+        let replaced: FileHandle? = try withStagedLock { _ in
             try requireReplaceableQueue()
             guard try saveStat(staged) != nil else { return nil }
             let prior = try SaveDirectory(root: saveRoot).openFile(staged.lastPathComponent)
@@ -226,13 +239,9 @@ extension CoreSaveService {
         }
         func settle(committed: Bool) throws {
             guard let replaced else { return }
-            try withStagedLock {
-                if committed, try stagedMarkerIsCurrent(replaced) {
-                    try FileManager.default.removeItem(at: staged)
-                    BackendFiles.syncDirectory(saveRoot)
-                }
-                try FileManager.default.removeItem(at: claim)
-                BackendFiles.syncDirectory(saveRoot)
+            try withStagedLock { directory in
+                let removeStaged = try committed && stagedMarkerIsCurrent(replaced)
+                try clearMarkers(in: directory, removeStaged: removeStaged, applying: [claim])
             }
         }
         let result: SaveObject
@@ -282,7 +291,7 @@ extension CoreSaveService {
         let owner = try ownRestore()
         defer { _ = flock(owner.fd, LOCK_UN) }
         let claim = saveRoot.appendingPathComponent(".staged-restore-applying-" + saveNonce() + ".json")
-        let refusal: SaveObject? = try withStagedLock {
+        let refusal: SaveObject? = try withStagedLock { _ in
             guard try claims().isEmpty else { return ["applied": false, "indeterminate": true] }
             guard try stagedMarkerIsCurrent(marker) else { return ["applied": false] }
             let current = try BackendFiles.json(SaveDirectory(root: saveRoot).read(staged.lastPathComponent))
@@ -302,7 +311,7 @@ extension CoreSaveService {
         } catch let failure as SaveFailure where failure.code == "rollback_failed" {
             throw failure
         } catch {
-            try withStagedLock {
+            try withStagedLock { _ in
                 try FileManager.default.moveItem(at: claim, to: staged)
                 BackendFiles.syncDirectory(saveRoot)
             }
@@ -361,16 +370,16 @@ extension CoreSaveService {
         case let .restore(id, preserve):
             answer.operation = try restore(id, preserve: preserve)
         case .cancelStaged:
-            let cancelled = try ensureStorage() && withStagedLock {
+            let cancelled = try ensureStorage() && withStagedLock { directory in
                 let owner = try ownRestore()
                 defer { _ = flock(owner.fd, LOCK_UN) }
-                var markers = try claims()
-                if try saveStat(staged) != nil { markers.append(staged) }
-                try markers.forEach(refuseNewerMarker)
-                for url in markers {
-                    guard unlink(url.path) == 0 else { throw savePOSIXError() }
-                }
-                return !markers.isEmpty
+                let applying = try claims()
+                let queued = try saveStat(staged) != nil
+                guard queued || !applying.isEmpty else { return false }
+                try applying.forEach(refuseNewerMarker)
+                if queued { try refuseNewerMarker(staged) }
+                try clearMarkers(in: directory, removeStaged: queued, applying: applying)
+                return true
             }
             answer.operation = ["cancelled": cancelled]
         case let .applyStaged(id):
