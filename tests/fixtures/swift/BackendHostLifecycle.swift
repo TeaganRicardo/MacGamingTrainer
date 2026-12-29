@@ -37,17 +37,29 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
      "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
        {"kind":"toggle","id":"enabled","title":"stub.enabled","icon":"shield","shortcut":true,
+        "multiplier":{"id":"multiplier","percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
+                      "preset":2,"action":{"command":"fixture_edit","valueParam":"value"}},
         "action":{"command":"fixture_edit","valueParam":"value"}},
        {"kind":"action","id":"claim","title":"stub.claim","icon":"gift","button":"stub.claim",
         "action":{"command":"fixture_edit"}},
        {"kind":"select","id":"subject","title":"stub.subject","icon":"gift",
         "action":{"command":"fixture_edit","valueParam":"value"}},
        {"kind":"percent","id":"rate","title":"stub.rate","icon":"gift",
-        "percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
+        "percent":{"minimum":25,"maximum":300,"factor":true,"reset":null},
         "action":{"command":"fixture_edit","valueParam":"value"}}
      ]},{"kind":"rows","rows":[
        {"kind":"speed","id":"speed","title":"stub.speed","icon":"speedometer",
         "action":{"command":"fixture_edit","valueParam":"value"}}
+     ]},{"kind":"metrics","metrics":[
+       {"id":"current","style":"vital","title":"stub.current","icon":"heart",
+        "edit":{"count":{"minimum":1,"maximum":1000},"action":{"command":"fixture_edit","valueParam":"value"}},
+        "maximumEdit":{"id":"maximum","title":"stub.maximum","count":{"minimum":1,"maximum":1000},
+                       "action":{"command":"fixture_edit","valueParam":"value"}}},
+       {"id":"relative","style":"percent","title":"stub.relative","icon":"chart",
+        "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
+                "action":{"command":"fixture_edit","valueParam":"value"}},
+        "relative":{"measurement":"stub.setting","resetTitle":"stub.reset","clearTitle":"stub.clear",
+                    "clear":{"id":"clear","action":{"command":"fixture_edit"}}}}
      ]}]}]}
     """#
     let commands = try TrainerCommandAdmissionTable(packCommands: ["status", "fixture_edit"].map { name in
@@ -62,6 +74,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
             "subject": ["value": "A", "choices": [["id": "A"], ["id": "B"]]],
+            "current": ["value": 12, "maximum": 21], "maximum": ["value": 21], "multiplier": ["value": 1],
+            "relative": ["value": 1], "clear": [:],
         ]
         if blocked { controls["enabled"]?["issue"] = ["key": "stub.disabled"] }
         if let owner { for id in controls.keys { controls[id]?["binding"] = ["item": owner] } }
@@ -81,37 +95,55 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
 
     // A read already under way can replace the item before a queued edit
     // starts. Count only what actually reached the fixture Worker.
-    func behindRead(_ row: GamePackWorkbench.Row, owner: String?, then replacement: String?) {
-        report(owner: owner)
-        let generation = model.controlGeneration(row.id)
-        let before = edits().count
-        session.send("read", operation: "fixture.read", interaction: .observation,
-                     reply: { _ in report(owner: replacement) })
-        var completions: [Bool] = []
-        switch row.kind {
-        case .toggle:
-            for _ in 0..<2 { model.toggle(row, generation: generation, completion: { completions.append($0) }) }
-        case .action: model.perform(row, intent: model.actionIntent(row), generation: generation)
-        case .select: model.select("B", in: row, generation: generation)
-        case .percent, .speed: model.set(row, to: 1.1, generation: generation)
-        }
-        guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("queued edit did not settle") }
-        let delivered = edits().dropFirst(before)
-        guard delivered.allSatisfy({ $0["item"] as? String == owner }) else { fail("edit changed its item") }
-        if row.kind == .toggle {
+    var completions: [Bool] = []
+    func behindRead(_ id: String, edit: (UInt64) -> Void) {
+        let owners: [(String?, String?)] = [("first", "second"), ("second", "second"), (nil, nil)]
+        for (owner, replacement) in owners {
+            report(owner: owner)
+            let before = edits().count
+            completions = []
+            session.send("read", operation: "fixture.read", interaction: .observation,
+                         reply: { _ in report(owner: replacement) })
+            edit(model.controlGeneration(id))
+            guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("queued edit did not settle") }
+            let delivered = edits().dropFirst(before)
             let accepted = owner == replacement
-            guard completions == [accepted, accepted], delivered.count == (accepted ? 2 : 0),
-                  delivered.compactMap({ $0["value"] as? Bool }) == (accepted ? [true, false] : []) else {
-                fail("queued toggles lost their owner or order: \(delivered)")
+            guard delivered.allSatisfy({ $0["item"] as? String == owner }),
+                  delivered.count == (accepted ? (id == "enabled" ? 2 : 1) : 0) else {
+                fail("queued \(id) edit lost its owner: \(delivered)")
             }
-        } else if delivered.count != (owner == replacement ? 1 : 0) {
-            fail("queued \(row.id) edit lost its owner: \(delivered)")
+            if id == "enabled" {
+                guard completions == [accepted, accepted],
+                      delivered.compactMap({ $0["value"] as? Bool }) == (accepted ? [true, false] : []) else {
+                    fail("queued toggles lost their delivery order: \(delivered)")
+                }
+            }
         }
     }
     for row in model.workbench.rows {
-        behindRead(row, owner: "first", then: "second")
-        behindRead(row, owner: "second", then: "second")
-        behindRead(row, owner: nil, then: nil)
+        behindRead(row.id) { generation in
+            switch row.kind {
+            case .toggle:
+                for _ in 0..<2 { model.toggle(row, generation: generation, completion: { completions.append($0) }) }
+            case .action: model.perform(row, intent: model.actionIntent(row), generation: generation)
+            case .select: model.select("B", in: row, generation: generation)
+            case .percent, .speed: model.set(row, to: 1.1, generation: generation)
+            }
+        }
+        if case .percent = row.kind { behindRead(row.id) { model.resetNative(row, generation: $0) } }
+        if let factor = row.multiplier {
+            behindRead(factor.id) { model.setMultiplier(factor, to: 1.3, title: row.title, generation: $0) }
+        }
+    }
+    guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
+    for metric in metrics {
+        behindRead(metric.id) { model.set(metric, to: metric.style == .vital ? 14 : 1.1, generation: $0) }
+        if let maximum = metric.maximumEdit {
+            behindRead(maximum.id) { model.set(maximum, to: 42, title: metric.title, generation: $0) }
+        }
+        if let relative = metric.relative {
+            behindRead(relative.clear.id) { model.clear(relative, title: metric.title, generation: $0) }
+        }
     }
 }
 
