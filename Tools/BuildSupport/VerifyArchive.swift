@@ -407,7 +407,12 @@ enum BuildVerify {
         if let old { try check(old[.type] as? FileAttributeType == .typeRegular, "ZIP destination must be a regular file") }
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".mgt-archive-" + UUID().uuidString)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]); defer { try? fm.removeItem(at: staging) }
-        let candidate = staging.appendingPathComponent(destination.lastPathComponent), extraction = staging.appendingPathComponent("extracted")
+        // Keep the ZIP beside its destination for atomic replacement. File
+        // providers can add Finder metadata to an extracted bundle in that
+        // folder, so check the delivered bytes in a private temporary home.
+        let candidate = staging.appendingPathComponent(destination.lastPathComponent)
+        let extraction = try temp("mgt-verify-extraction-")
+        defer { try? fm.removeItem(at: extraction) }
         _ = try runTool(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", directory.path, candidate.path])
         _ = try runTool(["ditto", "-x", "-k", candidate.path, extraction.path])
         let delivered = extraction.appendingPathComponent(directory.lastPathComponent)

@@ -128,7 +128,7 @@ Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
         run_offline_xctest(
             "native_packaging_contracts", test_sources=[*support, *cases],
             methods=["testWorkerHelloNumericIdentity", "testToolCompletionAndTimeout",
-                     "testArchiveAcceptance", "testPackPublicationRollback", "testAssetCacheAndMetadata",
+                     "testArchiveExtractionIsolation", "testArchiveAcceptance", "testPackPublicationRollback", "testAssetCacheAndMetadata",
                      "testMetadataJSONSemantics", "testExportedSwiftSourceDiscovery",
                      "testExportFiltersAndMetadata", "testIndexUsesWorkingTreeAndOmitsUntracked",
                      "testSourceAndDestinationLinksRejected", "testRuntimeLocalizationResourcesAndMarker",

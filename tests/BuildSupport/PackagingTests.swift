@@ -60,6 +60,42 @@ extension FixtureContracts {
         XCTAssertEqual(errno, ESRCH)
     }
 
+    func testArchiveExtractionIsolation() throws {
+        let root = try BuildVerify.temp("mgt-archive-ownership-")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("Test.app")
+        let output = root.appendingPathComponent("shared")
+        let archive = output.appendingPathComponent("Test.zip")
+        for folder in [source, output] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        let contents = Data("bundle".utf8), previous = Data("previous".utf8)
+        try contents.write(to: source.appendingPathComponent("marker"))
+        try previous.write(to: archive)
+        var extraction: URL?
+        func verify(_ app: URL) throws {
+            extraction = app.deletingLastPathComponent()
+            let directory = output.resolvingSymlinksInPath().path + "/"
+            XCTAssertFalse(app.resolvingSymlinksInPath().path.hasPrefix(directory))
+            XCTAssertEqual(try Data(contentsOf: app.appendingPathComponent("marker")), contents)
+            XCTAssertEqual(try Data(contentsOf: archive), previous)
+        }
+        enum Rejection: Error { case fixture }
+        XCTAssertThrowsError(try BuildVerify.archiveDirectory(source, to: archive) { app in
+            try verify(app)
+            throw Rejection.fixture
+        }) { XCTAssertTrue($0 is Rejection) }
+        XCTAssertEqual(try Data(contentsOf: archive), previous)
+        let first = try XCTUnwrap(extraction)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        try BuildVerify.archiveDirectory(source, to: archive, verify: verify)
+        let second = try XCTUnwrap(extraction)
+        XCTAssertNotEqual(first, second)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
+        XCTAssertNotEqual(try Data(contentsOf: archive), previous)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), ["Test.zip"])
+    }
+
     func testArchiveAcceptance() throws { try BuildVerifyChecks.run() }
     func testPackPublicationRollback() throws {
         let checkoutPath = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_REPOSITORY_ROOT"])
