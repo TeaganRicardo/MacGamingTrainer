@@ -458,7 +458,10 @@ final class RuntimeRecoveryJournal {
         _ request: RecoveryRequest, outcome: RecoveryOutcome? = nil, receipt: [String: Any]? = nil,
         expectedOutcome: RecoveryOutcome? = nil, expectedReceipt: Data? = nil
     ) throws -> Bool {
-        try locked {
+        // Historical proof is produced only by the owned ACK/no-start
+        // retirement transition, never by an arbitrary journal update.
+        guard outcome?.historical != true else { throw RecoveryFailure.lifetime }
+        return try locked {
             guard let (original, index) = try ownedRow(request, expecting: expectedOutcome, receiptProof: expectedReceipt) else { return false }
             var document = original
             if let outcome {

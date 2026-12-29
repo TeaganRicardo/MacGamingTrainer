@@ -232,7 +232,9 @@ private func checkAcknowledgedHistory(_ directory: URL) throws {
           "refusal cannot be promoted to successful gameplay")
     try replacement.requireClear(lifetime)
     let third = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 2, requestID: "genuine-unknown")!
-    _ = try replacement.beginOnline(lifetime, method: "set", requestID: third.requestID, receiptKey: third)
+    let genuine = try replacement.begin(lifetime, method: "set", receiptKey: third)
+    do { _ = try replacement.finish(genuine, outcome: .settled, receipt: ["actual": 1]); fatalError("unacknowledged historical proof invented") }
+    catch RecoveryFailure.lifetime {}
     check(try !replacement.matchesAcknowledged(lifetime, key: third, outcome: .settled, receipt: [:]),
           "a reservation alone is never historical success")
     do { try replacement.requireClear(lifetime); fatalError("unknown route was cleared") } catch RecoveryFailure.unknown {}

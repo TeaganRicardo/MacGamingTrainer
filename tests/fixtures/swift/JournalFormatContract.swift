@@ -28,7 +28,7 @@ func checkJournalFormat(_ format: JournalFormat, version: Int, previous declared
     }
     let previous: JournalFormat
     if let declaredPrevious { previous = declaredPrevious }
-    else if case .availableReceipts(_, let migrated) = format { previous = migrated }
+    else if case .availableReceipts(_, let migrated, _) = format { previous = migrated }
     else { previous = format.exclusive ? .singleRequest(version: version - 1) : .receipts(version: version - 1) }
 
     // The previous version loads, but its unknown request proves nothing.
