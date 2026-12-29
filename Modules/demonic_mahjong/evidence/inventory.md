@@ -8,7 +8,8 @@ Approved on 2026-12-29. Reviewed the exact planned page at b41b42f. No item ID, 
 | setSpiritLevel/Growth/Charge | Observe the selected Figurine's actual supported field and its effect; skip unrelated figurines when a field is absent. Qi Lin and the Song Tribute interact through Growth. Printed catalog bonus is not an instance reading. |
 | spiritSlots/spiritStorageSlots/offeringSlots | Separate equipped capacity from storage; no accidental removal of occupied items or fabricated bound. |
 | keepOfferings | Starting with a real Song Tribute and an eligible Growth Figurine, the normal use effect fires once, the item isn't consumed. Switching OFF restores normal use. A sale (including Auto-Play) should transfer the Tribute normally. Relic destruction is not Tribute consumption. |
-| refreshShop / chooseShopStock | Current transaction and shop generation only; reroll once and charge exactly as normal unless a separate no-consumption setting applies. Do not change the pawnshop's persistent entries or altar offers by accident. Differentiate forcing another roll from suppressing its cost. |
+| refreshShop | Reroll the current shop exactly once. Preserve its ordinary cost unless separately waived; do not affect another shop, pawnshop or altar. |
+| chooseShopStock | The next eligible offer uses the selected catalog entry when the game normally generates stock. The selection itself triggers no additional refresh, charge, purchase or reward. |
 | infiniteGold / freeMetaPurchases / Add Tokens | Distinguish run spend, separately earned coins, and profile currency consumption. Validate real token categories and meanings of Merit/Essence before implementing any bulk grant. A purchase still awards once; it is not a bulk unlock. |
 | Optional reroll and conditional features | Identify whether the normal shop or altar owns a native reroll. Keep unproven actions recorded; do not represent examples as available. |
 
