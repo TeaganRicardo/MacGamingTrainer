@@ -649,13 +649,17 @@ struct DeclaredPackJourney {
         fields["health"]?.removeValue(forKey: "value")
         report["controls"] = fields
         payload[WorkbenchState.payloadKey] = report
-        var unobserved = BackendReply(requestID: UUID().uuidString, command: base.command,
-            hostProtocolVersion: base.hostProtocolVersion, moduleProtocolVersion: base.moduleProtocolVersion,
-            gameID: base.gameID, operation: base.operation, announceSuccess: false, success: true,
-            projectedResult: payload, projectedState: nil, deferredBody: nil, failure: nil,
-            targetScope: base.targetScope, hello: nil, save: nil, managementPayload: nil)
-        unobserved.targetAccepted = base.targetAccepted
-        unobserved.admittedObservation = base.admittedObservation
+        func observation(_ payload: [String: Any]) -> BackendReply {
+            var reply = BackendReply(requestID: UUID().uuidString, command: base.command,
+                hostProtocolVersion: base.hostProtocolVersion, moduleProtocolVersion: base.moduleProtocolVersion,
+                gameID: base.gameID, operation: base.operation, announceSuccess: false, success: true,
+                projectedResult: payload, projectedState: nil, deferredBody: nil, failure: nil,
+                targetScope: base.targetScope, hello: nil, save: nil, managementPayload: nil)
+            reply.targetAccepted = base.targetAccepted
+            reply.admittedObservation = base.admittedObservation
+            return reply
+        }
+        let unobserved = observation(payload)
         let health = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
             if case .metrics(let cards, _, _) = group { return cards }; return []
         }.first { $0.id == "health" }!
@@ -781,6 +785,62 @@ struct DeclaredPackJourney {
         guard model.controlGeneration("speed") != owner, field(fieldID, in: host)?.stringValue == "110",
               context.session.hasNothingPending, try valueWrites() == beforeDraft else {
             fail("An unavailable or replacement speed owner received an old draft")
+        }
+
+        // Health can change several times during a native edit. Cancelling or
+        // leaving an untouched value should show the latest report immediately.
+        let amount = field("Health.current", in: host)!
+        func reportHealth(_ value: Int?, gifts: Int = 0) {
+            var update = original, report = original[WorkbenchState.payloadKey] as! [String: Any]
+            var controls = report["controls"] as! [String: [String: Any]]
+            controls["health"]?["value"] = value
+            controls["gifts"]?["value"] = gifts
+            report["controls"] = controls
+            update[WorkbenchState.payloadKey] = report
+            guard model.applyDecodedBackendReply(observation(update)) else { fail("Health observation was not admitted") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        }
+        func editHealth(_ value: String) -> NSTextView {
+            amount.scrollToVisible(amount.bounds)
+            guard window.makeFirstResponder(amount), let editor = amount.currentEditor() as? NSTextView else {
+                fail("Could not edit the declared health metric")
+            }
+            editor.selectAll(nil)
+            editor.insertText(value, replacementRange: editor.selectedRange())
+            return editor
+        }
+        let healthEditor = editHealth("77")
+        reportHealth(71)
+        reportHealth(72)
+        guard amount.currentEditor() === healthEditor, healthEditor.string == "77" else { fail("Health refresh stole the draft") }
+        healthEditor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("cancelled health shows the last report") { amount.currentEditor() == nil && amount.stringValue == "72" }
+        guard window.makeFirstResponder(amount) else { fail("Could not refocus health") }
+        reportHealth(73)
+        guard window.makeFirstResponder(nil) else { fail("Could not blur health") }
+        wait("unchanged health catches up to the last report") { amount.stringValue == "73" }
+        let oldOwner = model.controlGeneration("health")
+        _ = editHealth("88")
+        reportHealth(nil)
+        guard model.controlGeneration("health") != oldOwner, amount.currentEditor() == nil, amount.isEnabled else {
+            fail("A draft started on a reading crossed into pre-entry")
+        }
+        let earlyOwner = model.controlGeneration("health")
+        let early = editHealth("99")
+        reportHealth(nil, gifts: 1)
+        reportHealth(74)
+        guard model.controlGeneration("health") == earlyOwner, amount.currentEditor() === early, early.string == "99" else {
+            fail("An unrelated refresh or first reading ended a pre-entry health draft")
+        }
+        early.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("health catches up after a transient gap") { amount.currentEditor() == nil && amount.stringValue == "74" }
+        _ = editHealth("invalid")
+        reportHealth(76)
+        guard window.makeFirstResponder(nil) else { fail("Could not finish an invalid health draft") }
+        wait("rejected health retains its validation cue") { amount.stringValue == "invalid" && amount.toolTip != nil }
+        reportHealth(75)
+        guard amount.stringValue == "75", context.session.hasNothingPending, try valueWrites() == beforeDraft else {
+            fail("Cancelling, leaving or rejecting a draft submitted health")
         }
         press("trainer.toggle.enabled")
         wait("the Worker's switch receipt") { model.state?.controls["enabled"]?.value == .bool(true) }
