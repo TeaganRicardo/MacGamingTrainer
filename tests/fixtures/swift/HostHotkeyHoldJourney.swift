@@ -4,6 +4,27 @@ import Foundation
 
 @MainActor
 enum HostHotkeyHoldJourney {
+    private static func offlinePack() -> TrainerPackModel {
+        let root = FileManager.default.temporaryDirectory
+        let process = BackendProcess(executableURL: root.appendingPathComponent("missing-worker"))
+        let services = TrainerModuleServices(
+            descriptor: StubModule.descriptor,
+            session: TrainerBackendSession(client: BackendClient(process: process)),
+            logSink: TrainerLogSink(gameID: "stub", homeDirectory: root),
+            targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+        )
+        let declaration = #"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+         "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
+           {"kind":"toggle","id":"enabled","title":"stub.enabled","icon":"shield","shortcut":true,
+            "action":{"command":"set_enabled","valueParam":"value"}}
+         ]}]}]}
+        """#
+        return TrainerPackModel(workbench: try! JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+                                commands: try! TrainerCommandAdmissionTable(packCommands: []),
+                                services: services, defaults: InMemoryDefaults())
+    }
+
     private final class Peer {
         var observed = 100
         var generation: UInt64 = 1
@@ -33,16 +54,19 @@ enum HostHotkeyHoldJourney {
             (.milliseconds(20), .milliseconds(15))
         }
         precondition(adapter.installStatus == noErr, "test could not install app-target Carbon handler")
+        let model = offlinePack()
+        let shortcut = model.shortcutBinding(model.shortcuts.entries[0])
         let peer = Peer()
-        func binding(_ step: Int) -> TrainerHeldHotkey {
-            TrainerHeldHotkey(owner: { peer.enabled ? peer.generation : nil },
-                              ready: { peer.pending == nil && !peer.occupied },
-                              step: { peer.receive(step, receipt: $0) })
+        func binding(_ step: Int) -> HotkeyBinding {
+            let hold = TrainerHeldHotkey(owner: { peer.enabled ? peer.generation : nil },
+                                         ready: { peer.pending == nil && !peer.occupied },
+                                         step: { peer.receive(step, receipt: $0) })
+            return HotkeyBinding(actionID: "speed", chord: shortcut.chord, hold: hold, owner: shortcut.owner)
         }
         var ordinaryPresses = 0
-        adapter.add(1, action: { fatalError("speed used one-shot delivery") }, hold: binding(10))
-        adapter.add(2, action: { fatalError("speed used one-shot delivery") }, hold: binding(-10))
-        adapter.add(3, action: { ordinaryPresses += 1 }, hold: nil)
+        adapter.add(1, binding(10)) { fatalError("speed used one-shot delivery") }
+        adapter.add(2, binding(-10)) { fatalError("speed used one-shot delivery") }
+        adapter.add(3, shortcut) { ordinaryPresses += 1 }
         defer { for id in [UInt32(1), 2, 3] { adapter.remove(id) } }
 
         // Send Carbon hotkey-shaped edges directly to this synthetic target.
@@ -69,6 +93,48 @@ enum HostHotkeyHoldJourney {
         }
 
         let down = UInt32(kEventHotKeyPressed), up = UInt32(kEventHotKeyReleased)
+        // A profile load without a shortcut table, a target transition or
+        // a new item can replace the control without changing its chord.
+        func report(_ item: String, enabled: Bool) {
+            model.applyBackendPayload(["workbench": ["connected": false, "controls": [
+                "enabled": ["value": enabled, "binding": ["item": item]]
+            ]]])
+            precondition(model.state != nil)
+        }
+        report("first", enabled: false)
+        var taps = [Int]()
+        var episode = 0
+        adapter.add(4, shortcut) { taps.append(episode) }
+        func queueTap(before change: () -> Void) {
+            episode += 1
+            precondition(edge(down, 4) == noErr)
+            change()
+            var drained = false
+            DispatchQueue.main.async { drained = true }
+            waitFor("one-shot tap did not cross main-queue barrier") { drained }
+        }
+        queueTap { report("second", enabled: false) }
+        queueTap {
+            model.applyManagementReply(BackendReply(requestID: "load", command: "load_profile",
+                hostProtocolVersion: 6, moduleProtocolVersion: 1, gameID: "stub", operation: .init(key: "load"),
+                announceSuccess: false, success: true, projectedResult: [:], projectedState: nil, deferredBody: nil,
+                failure: nil, targetScope: .independent, hello: nil, save: nil, managementPayload: nil))
+        }
+        queueTap { model.services.session.invalidateTargetObservation() }
+        queueTap { report("second", enabled: true) }
+        queueTap {}
+        precondition(taps == [4, 5], "tap transferred to a new owner or lost on an ordinary refresh: \(taps)")
+        adapter.remove(4)
+
+        // Session observation can change even when the speed control and
+        // its registration survive, including before first dispatch.
+        precondition(edge(down, 1) == noErr && edge(up, 1) == noErr)
+        model.services.session.invalidateTargetObservation()
+        var heldTapDrained = false
+        DispatchQueue.main.async { heldTapDrained = true }
+        waitFor("speed tap did not cross main-queue barrier") { heldTapDrained }
+        precondition(peer.writes.isEmpty, "old queued speed tap crossed a target change")
+
         precondition(edge(down, 1, signature: signature + 1) == OSStatus(eventNotHandledErr))
         precondition(edge(down, 99) == OSStatus(eventNotHandledErr))
         precondition(edge(down, 3) == noErr && edge(up, 3) == OSStatus(eventNotHandledErr))
@@ -89,10 +155,10 @@ enum HostHotkeyHoldJourney {
 
         // Reusing an ID must not forward an earlier edge to a replacement.
         var replacementPresses = 0
-        adapter.add(3, action: { ordinaryPresses += 1 }, hold: nil)
+        adapter.add(3, shortcut) { ordinaryPresses += 1 }
         precondition(edge(down, 3) == noErr)
         adapter.remove(3)
-        adapter.add(3, action: { replacementPresses += 1 }, hold: nil)
+        adapter.add(3, shortcut) { replacementPresses += 1 }
         var ordinaryReplacementDrained = false
         DispatchQueue.main.async { ordinaryReplacementDrained = true }
         waitFor("ordinary replacement did not cross main-queue barrier") { ordinaryReplacementDrained }
@@ -173,6 +239,13 @@ enum HostHotkeyHoldJourney {
         peer.acknowledge()
         pump()
         precondition(edge(down, 1) == OSStatus(eventNotHandledErr) && peer.writes.count == 8)
+        precondition(edge(down, 2) == noErr)
+        waitFor("target-change episode did not start") { peer.writes.count == 9 }
+        model.services.session.invalidateTargetObservation()
+        peer.acknowledge()
+        pump()
+        precondition(peer.writes.count == 9, "held speed repeated across a target change")
+        precondition(edge(up, 2) == noErr)
         print("host_registered_speed_hold_receipts_ok")
     }
 }

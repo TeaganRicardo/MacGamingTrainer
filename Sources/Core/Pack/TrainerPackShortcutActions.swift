@@ -12,9 +12,16 @@ extension TrainerPackModel {
     }
 
     func installShortcuts() {
-        hotkeys.register(shortcuts.entries.map {
-            HotkeyBinding(actionID: $0.action.rawValue, chord: shortcuts.store.chord($0.action), hold: held($0))
-        })
+        hotkeys.register(shortcuts.entries.map(shortcutBinding))
+    }
+
+    func shortcutBinding(_ entry: TrainerPackShortcuts.Entry) -> HotkeyBinding {
+        let id = entry.action.rawValue
+        return HotkeyBinding(actionID: id, chord: shortcuts.store.chord(entry.action), hold: held(entry)) { [weak self] in
+            guard let self else { return nil }
+            return .init(observation: self.services.session.currentTargetObservationID,
+                         generation: self.controlGeneration(id))
+        }
     }
 
     func setShortcut(_ id: String, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
