@@ -43,6 +43,35 @@ final class BackendProcessTests: XCTestCase {
             XCTAssertEqual(BackendDiagnostic.detail(for: error), "Duplicate JSON key 'private-key/path'.")
         }
     }
+
+    #if os(macOS)
+    func testPipeDisarmsOnlyAfterDeliveringTailAndReadingEOF() throws {
+        let delivered = expectation(description: "Tail delivered")
+        let closed = expectation(description: "Reader disarmed at EOF")
+        let pipe = Pipe()
+        let reader = pipe.fileHandleForReading
+        let tail = Data("last bytes".utf8)
+        reader.readabilityHandler = { handle in
+            if let data = handle.readBackendPipeIfReady() {
+                XCTAssertEqual(data, tail)
+                XCTAssertNotNil(handle.readabilityHandler)
+                delivered.fulfill()
+            } else {
+                XCTAssertNil(handle.readabilityHandler)
+                handle.readabilityHandler = nil
+                closed.fulfill()
+            }
+        }
+        defer { reader.readabilityHandler = nil }
+        // A stale notification after a synchronous flush must not retire an open pipe.
+        XCTAssertNil(reader.readBackendPipeIfReady())
+        XCTAssertNotNil(reader.readabilityHandler)
+        try pipe.fileHandleForWriting.write(contentsOf: tail)
+        try pipe.fileHandleForWriting.close()
+        wait(for: [delivered, closed], timeout: 4, enforceOrder: true)
+    }
+    #endif
+
     func testPipeLifetime() throws {
         try runChecks("test_pipe_lifetime")
     }
