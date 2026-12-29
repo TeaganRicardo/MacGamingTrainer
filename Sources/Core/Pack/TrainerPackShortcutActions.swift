@@ -24,10 +24,14 @@ extension TrainerPackModel {
             // A refresh can change a pick or reverse a button without
             // replacing its binding. Match the same intent as a click.
             let intent = self.shortcutIntent(entry)
+            let admitted = self.shortcutIssue(entry) == nil
             return { [weak self] in
                 guard let self, !self.shortcutSettingsPresented else { return false }
+                // Preserve refusal feedback, but recovery cannot authorize
+                // a key pressed while this control was unavailable.
                 return self.services.session.currentTargetObservationID == observation
                     && self.controlGeneration(id) == generation && self.shortcutIntent(entry) == intent
+                    && (admitted || self.shortcutIssue(entry) != nil)
             }
         }
     }
@@ -35,6 +39,14 @@ extension TrainerPackModel {
     private func shortcutIntent(_ entry: TrainerPackShortcuts.Entry) -> ActionIntent? {
         guard case .row(let row) = entry.target, case .action = row.kind else { return nil }
         return actionIntent(row)
+    }
+
+    private func shortcutIssue(_ entry: TrainerPackShortcuts.Entry) -> TrainerTextToken? {
+        switch entry.target {
+        case .row(let row), .speed(let row, _): unavailableReason(row)
+        case .paired(let action): pairedIssue(action)
+        case .disableAll: disableAllIssue
+        }
     }
 
     func setShortcut(_ id: String, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {
@@ -59,12 +71,7 @@ extension TrainerPackModel {
             receipt?(false)
             return
         }
-        let reason = switch entry.target {
-        case .row(let row), .speed(let row, _): unavailableReason(row)
-        case .paired(let action): pairedIssue(action)
-        case .disableAll: disableAllIssue
-        }
-        guard services.admitShortcut(id, unavailable: reason, play: play) else { receipt?(false); return }
+        guard services.admitShortcut(id, unavailable: shortcutIssue(entry), play: play) else { receipt?(false); return }
         let owner = services.targetObservation
         let expectedToggle: Bool?
         if case .row(let row) = entry.target, row.kind == .toggle { expectedToggle = !togglePresentation(row).enabled }

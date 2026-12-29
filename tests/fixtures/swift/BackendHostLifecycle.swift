@@ -25,6 +25,47 @@ private func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Boo
 private let requestTimeout: TimeInterval = 6.0
 private let waitBudget: TimeInterval = 4.0
 
+/// Use the live fixture session so the refusal comes from the Pack control,
+/// while transport and shortcut registration stay unchanged.
+@MainActor
+private func checkShortcutReadiness(_ session: TrainerBackendSession, descriptor: GameModuleDescriptor, root: URL) throws {
+    let services = TrainerModuleServices(descriptor: descriptor, session: session,
+        logSink: TrainerLogSink(gameID: descriptor.id, homeDirectory: root),
+        targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
+       {"kind":"toggle","id":"enabled","title":"stub.enabled","icon":"shield","shortcut":true,
+        "action":{"command":"set_enabled","valueParam":"value"}}
+     ]}]}]}
+    """#
+    let commands = try TrainerCommandAdmissionTable(packCommands: ["status", "set_enabled"].map { name in
+        TrainerCommandRule(name: name, timeoutSeconds: requestTimeout, requiresTrustedTarget: false,
+                           requiresTargetOwnership: false, supportsOfflineIntent: false, pureObservation: name == "status")
+    })
+    // Storage is disabled for this ephemeral model, including preference reads.
+    let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+        commands: commands, services: services, defaults: .standard, shortcutStorageAllowed: false)
+    let key = model.shortcutBinding(model.shortcuts.entries[0])
+    let row = model.workbench.rows[0]
+    func report(blocked: Bool) {
+        var control: [String: Any] = ["value": false]
+        if blocked { control["issue"] = ["key": "stub.disabled"] }
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": ["enabled": control]]])
+    }
+    report(blocked: true)
+    let queued = key.captureOwner()
+    guard model.unavailableReason(row)?.key == "stub.disabled", queued() else { fail("disabled key lost refusal feedback") }
+    var feedback: [TrainerHotkeyFeedback] = []
+    model.performShortcut(key.actionID, play: { feedback.append($0) })
+    guard feedback == [.rejected], session.hasNothingPending else { fail("refused key did not stop before dispatch") }
+    report(blocked: false)
+    let fresh = key.captureOwner()
+    guard model.unavailableReason(row) == nil, !queued(), fresh() else {
+        fail("key pressed during a refusal ran when the control recovered, or a fresh press stayed disabled")
+    }
+}
+
 @MainActor
 private func checkReplyCallbacks(args: [String]) throws {
     if args.count != 4 { fail("expected python + worker + receipt vectors") }
@@ -91,6 +132,7 @@ private func checkReplyCallbacks(args: [String]) throws {
     }
     if snapshots != 1 { fail("request-specific reply did not receive Core payload") }
     if !applied.isEmpty { fail("Core payload leaked into game applyPayload") }
+    try checkShortcutReadiness(session, descriptor: descriptor, root: URL(fileURLWithPath: args[2]).deletingLastPathComponent())
 
     var failureReply: BackendReply? = nil
     var failureDone: Bool? = nil
