@@ -355,6 +355,11 @@ extension CoreSaveService {
             if let version = queue.pending?["newerSchemaVersion"] as? String {
                 throw SaveFailure.newer("host.save.error.stagedNewer", version)
             }
+            // Any unreadable marker can hide both the queued backup and its
+            // rollback. The visible IDs are only a lower bound until resolved.
+            guard queue.pending?["indeterminate"] as? Bool != true else {
+                throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
+            }
             guard !queue.ids.contains(item) else { throw SaveFailure.request("Pending restore.") }
             answer.operation = try deleteSnapshot(item)
         case let .deleteLeftover(name):

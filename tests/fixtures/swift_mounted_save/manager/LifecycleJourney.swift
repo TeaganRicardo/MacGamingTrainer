@@ -271,6 +271,17 @@ enum LifecycleJourney {
         model.configureRetention(maxCount: 0, maxBytes: 1) { invalidFinished = !$0 }
         if !invalidFinished || model.busy { fail("invalid retention input dispatched backend work") }
 
+        model.delete(ids: ["a", "b", "restore-source"])
+        if model.busy || dispatchedDeletes != 0 { fail("a partial restore inventory allowed batch deletion") }
+        model.cancelStaged()
+        if !waitUntil(2.0, { !model.busy && model.pendingRestore == nil }) {
+            fail("explicit recovery did not clear the indeterminate restore")
+        }
+        // The next inventory has an ordinary queue with one protected ID.
+        model.refresh()
+        if !waitUntil(2.0, { !model.busy && model.pendingRestore?.snapshotID == "restore-source" }) {
+            fail("ordinary queued source did not refresh")
+        }
         var trackingDeleteChain = false
         var prematureIdle = false
         var trackingQueuedRequest = false

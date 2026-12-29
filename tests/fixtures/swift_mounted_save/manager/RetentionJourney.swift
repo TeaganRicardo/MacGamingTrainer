@@ -287,12 +287,23 @@ enum RetentionJourney {
               "unavailable restore intent was required to display recovery state")
         check(hasText(host, localization.localized("host.save.pendingIndeterminate")),
               "indeterminate pending restore text missing")
+        let unresolvedID = model.snapshots[0].id
+        check(!model.canDelete(unresolvedID), "missing restore ID exposed backup deletion")
+        openBackupMenu { menu in
+            let delete = menu.items.first { $0.title == localization.localized("host.delete") }
+            check(delete?.isEnabled == false, "unresolved restore left the actual Delete action enabled")
+        }
+        model.delete(ids: [unresolvedID])
+        pump()
+        check(!model.busy && requests("core.save.delete", log: log).isEmpty,
+              "unresolved restore dispatched a backup deletion")
         press(host, title: localization.localized("host.clearStatus"))
         wait("actual Clear status did not clear the unresolved claim") {
             !model.busy && model.pendingRestore == nil
         }
         check(requests("core.save.cancel_staged", log: log).count == 1,
               "recovery button did not send the explicit cancellation once")
+        check(model.canDelete(unresolvedID), "resolved restore still blocked backup deletion")
 
         // History section, localized snapshot presentation, and header/footer button order.
         check(hasText(host, localization.localized("host.save.history")), "Backup History section title missing")
@@ -317,10 +328,7 @@ enum RetentionJourney {
               "Done button was not positioned in footer below header")
 
         // Overflow menu items + inline rename with optimistic pendingRenameNames.
-        do {
-            guard let popup = popups(host).first, let menu = popup.menu else {
-                check(false, "missing backup overflow menu"); return
-            }
+        openBackupMenu { menu in
             for itemTitle in [
                 localization.localized("host.rename"),
                 localization.localized("host.showInFinder"),

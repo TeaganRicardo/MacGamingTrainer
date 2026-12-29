@@ -49,6 +49,11 @@ enum BatchDeleteJourney {
         if !waitUntil(2.0, { !model.busy && model.notice == "host.save.notice.deletedMany" && model.noticeArguments == ["2"] }) {
             fail("batch delete did not finish coherently: busy=\(model.busy) notice=\(model.notice)")
         }
+        model.delete(ids: ["c", "d"])
+        if !waitUntil(2.0, { !model.busy && model.notice == "host.save.notice.deletedOne"
+                            && model.pendingRestore?.indeterminate == true }) {
+            fail("batch deletion continued after its first receipt reported an interrupted restore")
+        }
         session.stop()
         _ = waitUntil(1.0) { !session.isStarted }
         print("core_save_batch_delete_ok")

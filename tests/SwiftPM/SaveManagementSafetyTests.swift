@@ -461,6 +461,41 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try f.rows().count, 1)
     }
 
+    func testPartialRestoreInventoryCannotAuthorizeSnapshotDeletion() throws {
+        try XCTSkipIf(geteuid() == 0, "root ignores file permissions")
+        let f = try Fixture(home, "partial-restore-inventory", hot: true)
+        let queued = try f.service.backup()
+        let applying = try f.service.backup()
+        let previous = try f.service.backup()
+        _ = try f.service.restore(queued.id, preserve: true)
+        let service = try stopped(f)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-interrupted.json")
+        var intent = try BackendFiles.json(Data(contentsOf: service.staged))
+        intent["snapshotId"] = applying.id
+        intent["previousSnapshotId"] = previous.id
+        try JSONSerialization.data(withJSONObject: intent).write(to: claim)
+        for (unreadable, hidden) in [(service.staged, [queued.id]), (claim, [applying.id, previous.id])] {
+            let mode = try XCTUnwrap(saveStat(unreadable)).st_mode & 0o777
+            XCTAssertEqual(chmod(unreadable.path, 0), 0)
+            defer { _ = chmod(unreadable.path, mode) }
+            let state = try service.stagedState()
+            XCTAssertEqual(state.pending?["indeterminate"] as? Bool, true)
+            for id in hidden {
+                XCTAssertFalse(state.ids.contains(id))
+                expect("staged_indeterminate", "host.save.error.stagedIndeterminate") {
+                    _ = try service.manage(.delete(id: id))
+                }
+            }
+            expect("staged_unreadable", "host.save.error.stagedUnreadable") {
+                _ = try service.manage(.cancelStaged)
+            }
+            XCTAssertEqual(try f.rows().count, 3)
+        }
+        _ = try service.manage(.cancelStaged)
+        _ = try service.manage(.delete(id: queued.id))
+        XCTAssertEqual(try f.rows().count, 2)
+    }
+
     func testUnreadableBackupKeepsTheQueuedRestore() throws {
         try XCTSkipIf(geteuid() == 0, "root ignores file permissions")
         let f = try Fixture(home, "unreadable", hot: true)

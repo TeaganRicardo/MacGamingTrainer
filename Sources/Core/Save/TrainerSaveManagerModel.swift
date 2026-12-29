@@ -101,7 +101,7 @@ final class TrainerSaveManagerModel: ObservableObject {
 
     func canDelete(_ id: String) -> Bool {
         !id.isEmpty && pendingRestore?.unreadable != true && pendingRestore?.newerSchemaVersion == nil
-            && !pendingRestoreSnapshotIDs.contains(id)
+            && pendingRestore?.indeterminate != true && !pendingRestoreSnapshotIDs.contains(id)
     }
 
     func delete(ids: Set<String>) {
@@ -210,7 +210,8 @@ final class TrainerSaveManagerModel: ObservableObject {
             successNotice: nil,
             onComplete: { [weak self] success in
                 guard let self, success else { return }
-                self.deleteNext(Array(ids.dropFirst()), deleted: deleted + 1)
+                // Each receipt can report a newly interrupted restore.
+                self.deleteNext(ids.dropFirst().filter(self.canDelete), deleted: deleted + 1)
             }
         )
     }
