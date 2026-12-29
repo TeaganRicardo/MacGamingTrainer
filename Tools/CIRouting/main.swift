@@ -198,7 +198,12 @@ final class Router {
                 return [version, build]
             }
             guard let old = versions(&before), let new = versions(&after), old != new else { return false }
-            return NSDictionary(dictionary: before).isEqual(NSDictionary(dictionary: after))
+            // Property-list equality must preserve types; NSNumber compares
+            // true and integer 1 as equal. A non-version field changing type
+            // is not a version-only change.
+            let oldFields = try PropertyListSerialization.data(fromPropertyList: before, format: .xml, options: 0)
+            let newFields = try PropertyListSerialization.data(fromPropertyList: after, format: .xml, options: 0)
+            return oldFields == newFields
         } catch { return false }
     }
 

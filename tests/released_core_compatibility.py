@@ -1,6 +1,7 @@
-"""A fresh candidate Pack must also be admitted by the shipped Core App."""
+"""Prove each fresh candidate's actual admission or capability refusal by the shipped Core App."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -10,22 +11,36 @@ import shutil
 import signal
 import subprocess
 import time
+import tempfile
 
 from released_pack_compatibility import ReleasePin, download_releases
 
 PIN = Path(__file__).parent / "fixtures/core_compatibility/release.json"
 
 
-def core_release_pin() -> ReleasePin:
-    pin = ReleasePin(**json.loads(PIN.read_bytes()))
+@dataclass(frozen=True)
+class ReleasedCore:
+    pin: ReleasePin
+    capabilities: frozenset[str]
+
+
+def core_release_profile() -> ReleasedCore:
+    raw = json.loads(PIN.read_bytes())
+    # The exact defaultCoreCapabilities from the pinned published source,
+    # not the candidate Core which may implement additional contracts.
+    capabilities = raw.pop("defaultCoreCapabilities")
+    pin = ReleasePin(**raw)
     pin.validate()
-    if pin.id != "core":
-        raise ValueError("Released consumer pin must identify Core")
-    return pin
+    if (pin.id != "core" or not isinstance(capabilities, list) or not capabilities
+            or not all(isinstance(capability, str) and capability for capability in capabilities)
+            or len(set(capabilities)) != len(capabilities)):
+        raise ValueError("Released Core pin requires its exact source capability vocabulary")
+    return ReleasedCore(pin, frozenset(capabilities))
 
 
-def stage_released_core(base: Path) -> Path:
-    pin = core_release_pin()
+def stage_released_core(base: Path) -> tuple[Path, ReleasedCore]:
+    profile = core_release_profile()
+    pin = profile.pin
     archive = download_releases((pin,), base)[pin.tag]
     extracted = base / "released-core"
     extracted.mkdir()
@@ -45,7 +60,7 @@ def stage_released_core(base: Path) -> Path:
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise AssertionError("Published Core App has no executable")
     print(f"Verified published Core {pin.version} b{pin.build} {pin.revision} {pin.sha256}", flush=True)
-    return executable
+    return executable, profile
 
 
 def expected_refreshes(pack: Path, manifest: dict) -> set[str]:
@@ -128,9 +143,78 @@ def retire_released_core(process: subprocess.Popen, paths: dict[str, Path]) -> N
     raise RuntimeError("Released Core fixture left a Worker running")
 
 
-def verify_candidate_admission(executable: Path, scenario: Path, packs: dict[str, Path],
-                               fingerprints: dict[str, str]) -> None:
-    """Mount the exact current producers with the actual shipped Core binary."""
+@dataclass(frozen=True)
+class CandidateAdmission:
+    missing_capabilities: tuple[str, ...]
+
+    @property
+    def outcome(self) -> str:
+        return "requires-new-core" if self.missing_capabilities else "admitted"
+
+
+def missing_required_capabilities(manifest: dict, core: ReleasedCore) -> tuple[str, ...]:
+    # In the actual released validator the first undeclared capability in
+    # manifest order determines the exact observable refusal. Retain the
+    # entire required-but-missing list for publication decisions.
+    return tuple(capability for capability in manifest["requiredCoreCapabilities"]
+                 if capability not in core.capabilities)
+
+
+def classify_candidate_admission(item: str, missing: tuple[str, ...], log: str, *,
+                                 has_active_record: bool, live_worker_count: int,
+                                 admitted_and_refreshed: bool) -> CandidateAdmission | None:
+    marker = f"Game pack {item} refused: "
+    refusals = {line.split(marker, 1)[1].strip() for line in log.splitlines(keepends=True)
+                if marker in line and line.endswith("\n")}
+    expected = f"Core does not support required pack capability: {missing[0]}" if missing else None
+    # An unexpected malformed archive/protocol/schema/etc. rejection is not a
+    # declared newer-Core requirement, even if that candidate also needs a
+    # newer capability. Only the precise known refusal can settle the trial.
+    unexpected = refusals - ({expected} if expected else set())
+    if unexpected:
+        raise AssertionError(f"{item}: unexpected released Core refusal: {sorted(unexpected)}")
+    if missing:
+        if has_active_record or live_worker_count or admitted_and_refreshed:
+            raise AssertionError(f"{item}: released Core unexpectedly activated a missing-capability candidate")
+        return CandidateAdmission(missing) if expected in refusals else None
+    return CandidateAdmission(()) if admitted_and_refreshed else None
+
+
+def publish_admission_receipt(candidate_dir: Path, revision: str, core: ReleasedCore,
+                              candidates: dict[str, tuple[Path, str]], digests: dict[str, str],
+                              outcomes: dict[str, CandidateAdmission]) -> None:
+    if set(outcomes) != set(candidates) or set(digests) != set(candidates):
+        raise AssertionError("Reverse Core receipt missing a selected candidate outcome")
+    if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+        raise AssertionError("Reverse Core receipt requires the exact full source revision")
+    rows = {}
+    for game, (archive, _) in candidates.items():
+        sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        sidecar = archive.with_name(archive.name + ".sha256")
+        if sha != digests[game] or sidecar.read_text() != f"{sha}  {archive.name}\n":
+            raise AssertionError(f"{game}: candidate bytes/checksum changed during reverse and owner verification")
+        result = outcomes[game]
+        rows[game] = {"archive": archive.name, "sha256": sha, "outcome": result.outcome,
+                      "missingCapabilities": list(result.missing_capabilities)}
+    record = {"schemaVersion": 1, "sourceRevision": revision,
+              "core": {"tag": core.pin.tag, "revision": core.pin.revision, "sha256": core.pin.sha256},
+              "candidates": rows}
+    # Publish only after every current-owner journey. A partial/failed run
+    # cannot produce a reusable verdict for a release archive.
+    with tempfile.NamedTemporaryFile(mode="w", prefix=".reverse-core-admission-", dir=candidate_dir,
+                                     delete=False, encoding="utf-8") as temporary:
+        staging = Path(temporary.name)
+        json.dump(record, temporary, indent=2, sort_keys=True)
+        temporary.write("\n")
+    try:
+        os.replace(staging, candidate_dir / "reverse-core-admission.json")
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def verify_candidate_admission(executable: Path, core: ReleasedCore, scenario: Path, packs: dict[str, Path],
+                               fingerprints: dict[str, str]) -> dict[str, CandidateAdmission]:
+    """Exercise actual shipped Core admission and exact declared capability refusal."""
     scenario.mkdir()
     scenario = scenario.resolve()
     home = scenario / "home"
@@ -138,7 +222,7 @@ def verify_candidate_admission(executable: Path, scenario: Path, packs: dict[str
     data = home / "Library/Application Support/MacGamingTrainer"
     modules = data / "Modules"
     modules.mkdir(parents=True)
-    records, copies, workers, refreshes = {}, {}, {}, {}
+    records, copies, workers, refreshes, missing = {}, {}, {}, {}, {}
     for game, pack in packs.items():
         destination = modules / pack.name
         shutil.copytree(pack, destination)
@@ -151,6 +235,7 @@ def verify_candidate_admission(executable: Path, scenario: Path, packs: dict[str
         copies[game] = parent / name
         workers[game] = copies[game] / manifest["worker"]["path"]
         refreshes[game] = expected_refreshes(destination, manifest)
+        missing[game] = missing_required_capabilities(manifest, core)
 
     env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(scenario)}
     for key in ("MGT_MODULE_RESOURCES_ROOT", "MGT_WORKER_LOCALIZATION_FILES", "MGT_SWIFTPM_MODULES",
@@ -165,27 +250,37 @@ def verify_candidate_admission(executable: Path, scenario: Path, packs: dict[str
             while True:
                 if process.poll() is not None:
                     raise RuntimeError(f"Released Core exited before candidate admission: {process.returncode}")
-                admitted = set()
+                outcomes = {}
+                activity = output.read_text(encoding="utf-8", errors="replace")
                 live = running_workers(workers, process.pid)
                 for game, path in records.items():
-                    if not path.is_file():
-                        continue
-                    record = json.loads(path.read_bytes())
-                    if record["version"] != copies[game].name or record["item"] != packs[game].name:
-                        raise AssertionError(f"{game}: released Core selected the wrong candidate identity")
-                    if record["onTrial"] is not False or len(live[game]) != 1:
-                        continue
-                    if hashlib.sha256((copies[game] / "pack.json").read_bytes()).hexdigest() != fingerprints[game]:
-                        raise AssertionError(f"{game}: released Core activated different Pack bytes")
-                    if completed_refresh(data / game, refreshes[game]):
-                        admitted.add(game)
-                if admitted == set(packs):
+                    has_record = path.is_file()
+                    accepted = False
+                    if has_record and not missing[game]:
+                        record = json.loads(path.read_bytes())
+                        if record["version"] != copies[game].name or record["item"] != packs[game].name:
+                            raise AssertionError(f"{game}: released Core selected the wrong candidate identity")
+                        if record["onTrial"] is False and len(live[game]) == 1:
+                            if hashlib.sha256((copies[game] / "pack.json").read_bytes()).hexdigest() != fingerprints[game]:
+                                raise AssertionError(f"{game}: released Core activated different Pack bytes")
+                            accepted = completed_refresh(data / game, refreshes[game])
+                    result = classify_candidate_admission(packs[game].name, missing[game], activity,
+                                                         has_active_record=has_record,
+                                                         live_worker_count=len(live[game]),
+                                                         admitted_and_refreshed=accepted)
+                    if result is not None:
+                        outcomes[game] = result
+                if set(outcomes) == set(packs):
                     break
                 if time.monotonic() >= deadline:
-                    raise RuntimeError(f"Released Core failed candidate admission/refresh: {sorted(set(packs) - admitted)}")
+                    raise RuntimeError(f"Released Core failed candidate admission/refusal: {sorted(set(packs) - set(outcomes))}")
                 time.sleep(0.2)
-            for game in packs:
-                print(f"stage5_released_core_accepts_candidate {game}", flush=True)
+            for game, result in outcomes.items():
+                if result.outcome == "admitted":
+                    print(f"stage5_released_core_accepts_candidate {game}", flush=True)
+                else:
+                    print(f"stage5_released_core_requires_new_core {game} {','.join(result.missing_capabilities)}", flush=True)
+            return outcomes
         except Exception:
             log.flush()
             print(output.read_text(encoding="utf-8", errors="replace")[-4000:], flush=True)

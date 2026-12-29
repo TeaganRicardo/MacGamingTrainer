@@ -43,6 +43,20 @@ if [[ "$RELEASE_TARGET" == core || "$RELEASE_TARGET" == all ]]; then
   fi
 fi
 
+if [[ "$RELEASE_TARGET" == pack || "$RELEASE_TARGET" == all ]]; then
+  # Only Core releases are repository Latest. A Pack's accepted candidate
+  # must have been admitted by the currently shipped Core, not an older pin.
+  core_pin=tests/fixtures/core_compatibility/release.json
+  pinned_core="$(jq -er '.tag' "$core_pin")"
+  if ! latest_core="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -er '
+      select(.draft == false and .prerelease == false) | .tag_name | strings |
+      select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+(?:\\+b[1-9][0-9]*)?$"))
+    ')" || [[ "$latest_core" != "$pinned_core" ]]; then
+    printf 'Pack publication requires its Core pin (%s) to match the currently shipped stable Core release. Refresh the pin and rerun candidate verification.\n' "$pinned_core" >&2
+    exit 2
+  fi
+fi
+
 if [[ "$RELEASE_TARGET" != core ]]; then
   bash Tools/ci_prerequisites/lua52.sh
   # GITHUB_ENV applies only to subsequent workflow steps; this verifier
@@ -154,6 +168,20 @@ for product in "${products[@]}"; do
         --name "$artifact" --dir "$downloaded"
     fi
     name="$(basename "$archive")"
+    # A development run may correctly observe that the shipped Core refuses
+    # a candidate requiring a new capability. Only actual admission on that
+    # exact Core and exact candidate release bytes authorizes publication.
+    if ! jq -se --slurpfile pin "$core_pin" --arg revision "$GITHUB_SHA" \
+      --arg product "$product" --arg archive "$name" --arg digest "$digest" '
+        length == 1 and ($pin | length == 1) and (.[0] |
+          .schemaVersion == 1 and .sourceRevision == $revision and
+          .core == ($pin[0] | {tag, revision, sha256}) and
+          .candidates[$product] == {archive: $archive, sha256: $digest,
+                                    outcome: "admitted", missingCapabilities: []})
+      ' "$downloaded/reverse-core-admission.json" >/dev/null; then
+      echo "$product: no exact admitted released-Core receipt for this accepted candidate. Publish compatible Core first if needed, refresh its pin and reverify the Pack." >&2
+      exit 2
+    fi
     cp "$downloaded/$name" "$archive"
     cp "$downloaded/$name.sha256" "$archive.sha256"
   fi

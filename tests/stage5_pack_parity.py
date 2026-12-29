@@ -25,7 +25,7 @@ from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
 from swiftpm_offline_fixture import build_offline_fixture
 
 from module_inventory import discover_module_manifests
-from released_core_compatibility import stage_released_core, verify_candidate_admission
+from released_core_compatibility import publish_admission_receipt, stage_released_core, verify_candidate_admission
 from released_pack_compatibility import (
     coinstall_cohorts, download_releases, selected_releases, verify_released_signatures,
 )
@@ -261,17 +261,21 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
         raise AssertionError(f"Invalid selected production packs: {selected}")
     inputs = {game: source for game, source in all_inputs.items() if game in selected}
     revision = subprocess.check_output(["git", "rev-parse", "--short=8", "HEAD"], cwd=ROOT, text=True).strip()
+    candidate_dir = candidate_dir.resolve(strict=True)
+    (candidate_dir / "reverse-core-admission.json").unlink(missing_ok=True)
     candidates = verified_candidates(receipts, candidate_dir, inputs, revision)
+    full_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    digests = {game: hashlib.sha256(archive.read_bytes()).hexdigest() for game, (archive, _) in candidates.items()}
     verifier = verifier.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="mgt-stage5-pack-parity-") as temporary:
         base = Path(temporary)
         artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier)
         # A current-source Host alone cannot prove an independently shipped
         # Pack works with the Core already installed by users.
-        released_core = stage_released_core(base)
-        verify_candidate_admission(released_core, base / "released-core-admission",
-                                   {game: artifacts / (game + ".pack") for game in inputs},
-                                   fingerprints)
+        released_core, core_profile = stage_released_core(base)
+        reverse_outcomes = verify_candidate_admission(released_core, core_profile, base / "released-core-admission",
+                                                      {game: artifacts / (game + ".pack") for game in inputs},
+                                                      fingerprints)
         executable = compile_mounted_harness(base, inputs)
         scopes = (*inputs, "all") if len(inputs) > 1 else tuple(inputs)
         released_captures = released_upgrade_inputs(inputs)
@@ -331,6 +335,7 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                 if preparation.is_file():
                     owner_hook(preparation, "verify", home=home, module=module, pack=installed / f"{game}.pack",
                                cwd=scenario, env=env)
+        publish_admission_receipt(candidate_dir, full_revision, core_profile, candidates, digests, reverse_outcomes)
         print("stage5_four_pack_parity_ok" if inputs.keys() == all_inputs.keys() else "stage5_selected_pack_parity_ok")
 
 

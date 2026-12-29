@@ -1192,7 +1192,8 @@ def check_core_independence(root: Path) -> None:
     ui = "Sources/Core/UI/TrainerShell.swift"
     interface = "Sources/Core/Runtime/TrainerBackendSession.swift"
     shared = "Sources/Core/Runtime/BackendWire.swift"
-    info = {"CFBundleIdentifier": "com.example.trainer", "CFBundleShortVersionString": "0.7.0", "CFBundleVersion": "13"}
+    info = {"CFBundleIdentifier": "com.example.trainer", "CFBundleShortVersionString": "0.7.0",
+            "CFBundleVersion": "13", "LSUIElement": True}
     write("Info.plist", plistlib.dumps(info).decode())
     write(ui, "let version = 0")
     write(interface, "let version = 0")
@@ -1295,9 +1296,15 @@ def check_core_independence(root: Path) -> None:
     info_end = commit()
     p = planned(root, version_end, "--macos-plan")
     assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"], p
+    info["CFBundleVersion"] = "15"
+    info["LSUIElement"] = 1
+    write("Info.plist", plistlib.dumps(info).decode())
+    typed_info_end = commit()
+    p = planned(root, info_end, "--macos-plan")
+    assert p["app"] and p["scopes"] == ["core"], p
     write("Modules/game_000/worker/Worker.swift", "let value = 1")
     end = commit()
-    p = planned(root, info_end, "--macos-plan")
+    p = planned(root, typed_info_end, "--macos-plan")
     assert not p["app"] and p["packs"] == ["game_000"] and p["scopes"] == ["game_000"] and p["compatibility"] == "none", p
     write("README.md", "docs only")
     docs_end = commit()

@@ -9,7 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from released_core_compatibility import core_release_pin, completed_refresh, expected_refreshes, running_workers
+from released_core_compatibility import (
+    CandidateAdmission, classify_candidate_admission, completed_refresh, core_release_profile,
+    expected_refreshes, missing_required_capabilities, publish_admission_receipt, running_workers,
+)
 from stage5_pack_parity import verified_candidates
 from released_pack_compatibility import (
     MAX_COINSTALLED_PACKS, ReleasePin, coinstall_cohorts, download_releases, selected_releases, verify_download,
@@ -112,9 +115,14 @@ class ReleasedCompatibilityTests(unittest.TestCase):
                              {pin.id: (archive, pin.version)})
 
     def test_released_core_pin_and_real_startup_receipt(self) -> None:
-        pin = core_release_pin()
+        profile = core_release_profile()
+        pin = profile.pin
         self.assertEqual(pin.id, "core")
         self.assertIsNotNone(pin.build)
+        self.assertTrue(profile.capabilities)
+        if pin.revision == "08a3592265e31c77092fa8a05056f74409f2fc6e":
+            self.assertEqual(profile.capabilities,
+                             {"file_channel_v1", "lifecycle_events_v1", "outcome_recovery_v1", "workbench_v1"})
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest = {"capabilities": {"workbench": "workbench.json"}}
@@ -132,6 +140,74 @@ class ReleasedCompatibilityTests(unittest.TestCase):
             with log.open("a") as stream:
                 stream.write('2026-12-29T00:00:02Z BACKEND RequestOutcome {"command":"offline","outcome":"success"}\n')
             self.assertTrue(completed_refresh(root, commands))
+
+    def test_exact_declared_requires_new_core_refusal(self) -> None:
+        # Preserve the historical 0.7.0 vocabulary as the negative control
+        # even when the latest released Core pin gains these capabilities.
+        core = replace(core_release_profile(), capabilities=frozenset(
+            ("file_channel_v1", "lifecycle_events_v1", "outcome_recovery_v1", "workbench_v1")))
+        required = {"requiredCoreCapabilities": ["file_channel_v1", "owner_retained_choice_v1",
+                                                "editor_subject_settings_v1", "workbench_v1"]}
+        missing = missing_required_capabilities(required, core)
+        self.assertEqual(missing, ("owner_retained_choice_v1", "editor_subject_settings_v1"))
+
+        def classify(missing_caps, log, record=False, count=0, accepted=False):
+            return classify_candidate_admission("fixture.pack", missing_caps, log,
+                                                has_active_record=record, live_worker_count=count,
+                                                admitted_and_refreshed=accepted)
+
+        prefix = "2026-12-29 00:00:00.000 MGT[1:2] Game pack fixture.pack refused: "
+        refusal = prefix + "Core does not support required pack capability: owner_retained_choice_v1\n"
+        self.assertEqual(classify(missing, refusal), CandidateAdmission(missing))
+        self.assertEqual(classify((), "", record=True, count=1, accepted=True), CandidateAdmission(()))
+        # No refusal or partial log: still unproven, never a release verdict.
+        self.assertIsNone(classify(missing, ""))
+        self.assertIsNone(classify(missing, refusal.removesuffix("\n")))
+        self.assertIsNone(classify((), "", record=True, count=1))
+        # An unrelated GamePack's expected log cannot satisfy this candidate.
+        self.assertIsNone(classify(missing, refusal.replace("fixture.pack", "other.pack")))
+        for wrong in (prefix + "Malformed pack manifest JSON: fixture\n",
+                      prefix + "Pack hostProtocolRange is incompatible\n",
+                      prefix + "Core does not support required pack capability: editor_subject_settings_v1\n",
+                      refusal + prefix + "Declared pack file missing\n"):
+            with self.assertRaisesRegex(AssertionError, "unexpected released Core refusal"):
+                classify(missing, wrong)
+        with self.assertRaisesRegex(AssertionError, "unexpected released Core refusal"):
+            classify((), refusal)
+        for record, count in ((True, 0), (False, 1)):
+            with self.assertRaisesRegex(AssertionError, "unexpectedly activated"):
+                classify(missing, refusal, record, count)
+
+    def test_reverse_receipt_binds_every_exact_candidate_and_source(self) -> None:
+        core = core_release_profile()
+        first, second = self.pin("first"), self.pin("second")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = {pin.id: (self.write_download(pin, root), pin.version) for pin in (first, second)}
+            digests = {pin.id: pin.sha256 for pin in (first, second)}
+            outcomes = {"first": CandidateAdmission(()), "second": CandidateAdmission(("owner_retained_choice_v1",))}
+            receipt = root / "reverse-core-admission.json"
+            with self.assertRaisesRegex(AssertionError, "missing a selected"):
+                publish_admission_receipt(root, "b" * 40, core, paths, digests, {"first": outcomes["first"]})
+            self.assertFalse(receipt.exists())
+            original = paths["second"][0].read_bytes()
+            archive = paths["second"][0]
+            archive.write_bytes(b"x" * len(original))
+            with self.assertRaisesRegex(AssertionError, "candidate bytes/checksum changed"):
+                publish_admission_receipt(root, "b" * 40, core, paths, digests, outcomes)
+            self.assertFalse(receipt.exists())
+            archive.write_bytes(original)
+            publish_admission_receipt(root, "b" * 40, core, paths, digests, outcomes)
+            self.assertEqual(json.loads(receipt.read_bytes()), {
+                "schemaVersion": 1, "sourceRevision": "b" * 40,
+                "core": {"tag": core.pin.tag, "revision": core.pin.revision, "sha256": core.pin.sha256},
+                "candidates": {
+                    "first": {"archive": first.asset, "sha256": first.sha256, "outcome": "admitted",
+                              "missingCapabilities": []},
+                    "second": {"archive": second.asset, "sha256": second.sha256, "outcome": "requires-new-core",
+                               "missingCapabilities": ["owner_retained_choice_v1"]},
+                },
+            })
 
     def test_worker_liveness_resolves_fixture_path_alias_not_basename(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

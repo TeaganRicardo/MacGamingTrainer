@@ -61,16 +61,26 @@ from the [Core release pin](../../core_compatibility/release.json), not just a
 current-source fixture. Its independently recorded ZIP checksum, source tag,
 embedded App identity and native signature must agree. The signed executable
 runs in a fresh isolated HOME and admits each unmodified current candidate.
-The published Core must write the matching active copy record with
-`onTrial=false` (only after a compatible Worker greeting), have its own
-matching live Worker process, and receive a successful declared startup
-refresh. The fixture then retires only its own process and children.
-A change requiring a new Core capability must first have a compatible
-published Core and refreshed Core pin; an unreleased Host cannot silently
-serve as the already-installed user's Core. The current supported shipped
-Core is 0.7.0. If the product deliberately supports multiple Core protocol
-generations later, pin and exercise their supported compatibility boundary
-versions rather than every historical build.
+For a candidate requiring only published capabilities, the shipped Core must
+write the matching active copy record with `onTrial=false` (only after a
+compatible Worker greeting), have its own matching live Worker process, and
+receive a successful declared startup refresh. For a candidate explicitly
+requiring a newer Core capability, the shipped binary must refuse the exact
+first missing required capability from the independently pinned released
+Core's source vocabulary, with no trial/active record or live Worker.
+Unexpected errors, timeouts or other rejection causes fail. An intentionally
+new capability can proceed through current-tree owner tests but must not be
+published as a compatible Pack before the compatible Core is shipped.
+
+After every current producer owner journey, the existing driver writes
+`reverse-core-admission.json` in the candidate directory. It records exact
+current source revision, pinned Core tag/revision/digest, each original inner
+ZIP name/digest and either `admitted` or `requires-new-core` with the exact
+missing capabilities. No accepted publication ZIP or sidecar is changed.
+Publication consumes only the appropriate exact current-Core admission
+receipt; refresh the verified Core pin (including its source capability
+vocabulary) only after a newer Core is actually released. The fixture retires
+only its own process and children.
 
 Each game owns `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` with an `@MainActor enum <Owner>PackParity: MountedPackParityOwner`. The script finds the games by their manifests and writes the list of owners itself, so shared code names no game. Other Swift files in the same folder are compiled with it.
 
