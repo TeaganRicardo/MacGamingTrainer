@@ -35,7 +35,11 @@ if args.count == 4 && args[2] == "--game" {
             wrong["result"] = [:] as [String: Any]
             try emit(wrong)
             wrong["id"] = id
-            wrong["gameID"] = "PRIVATE-game-id"
+            if module.id == gameIDs[0] {
+                wrong["gameID"] = "PRIVATE-game-id"
+            } else {
+                wrong["moduleProtocolVersion"] = identity.moduleProtocolVersion + 1
+            }
             try emit(wrong)
             continue
         }
@@ -130,8 +134,9 @@ for (index, game) in gameIDs.enumerated() {
         session.flushDiagnostics()
     }
     // This real first business request runs only after the private hello.
-    // Every identity and protocol opens two sessions and rejects the wrong
-    // peer. The queue, late reply and timeout state machine is shared.
+    // The first identity rejects a wrong game ID; the second rejects a
+    // wrong module protocol. Both open two sessions. The queue, late reply,
+    // and timeout state machine is shared.
     try run(index == 0 ? ["initial", "refuse", "status", "uncertain", "retired", "missing"] : ["initial", "retired"])
     try run(["mismatch"])
     let exported = sink.exportSnapshot().logs

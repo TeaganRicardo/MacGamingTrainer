@@ -1,4 +1,5 @@
-"""Keep distinct staged SwiftPM test graphs from aliasing."""
+# mgt-test: both
+"""Exercise the actual platform XCTest runner, graph identity, and cache lease."""
 
 from contextlib import redirect_stdout
 import fcntl

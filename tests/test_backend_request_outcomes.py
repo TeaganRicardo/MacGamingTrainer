@@ -10,23 +10,25 @@ from build_support_fixture import compile_build_tool
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swiftpm_offline_fixture import build_offline_fixture
 from swift_fixture_layout import main_actor_entrypoint
-from module_inventory import discover_module_manifests
 
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS = (ROOT / "tests/fixtures/swift/BackendRequestOutcomes.swift").read_text(encoding="utf-8")
 
-# Keep the isolation proof over every production module identity and protocol,
-# without relying on generated bundled SwiftUI descriptors or attaching games.
-routes = discover_module_manifests(ROOT)
-assert routes
+# Request identity and protocol matching are owned by Core; two distinct
+# sealed synthetic peers prove isolation without repeating the same state
+# machine for every installed or newly authored Pack. Real Pack declarations
+# and compatibility are checked separately from these protocol fault cases.
+routes = {
+    "outcome_fixture_a": {"displayName": "Outcome Fixture A", "packVersion": "1.0.0", "protocolVersion": 1},
+    "outcome_fixture_b": {"displayName": "Outcome Fixture B", "packVersion": "1.1.0", "protocolVersion": 17},
+}
 
 
 def prepare_sources(root: Path) -> Path:
     sources = root / "sources"
     commands = ["initial", "refuse", "status", "uncertain", "retired", "missing", "unsent", "mismatch"]
-    for game, path in routes.items():
-        raw = json.loads(path.read_text())
+    for game, raw in routes.items():
         source = sources / game
         source.mkdir(parents=True)
         # A sealed test-only manifest gives the existing synthetic peer the
