@@ -67,6 +67,8 @@ func verifyLoadedWorkshop(_ model: TrainerPackModel, localization: TrainerLocali
         // Supply the destination normally returned by NSOpenPanel, without opening a system dialog.
         state.export(source, home, state.preview!.edits)
         eventually("localized export receipt") { shows("exportedRules", ["1"]) && state.receipt?.ruleCount == 1 }
+        let output = home.appendingPathComponent("export").resolvingSymlinksInPath().standardizedFileURL
+        precondition(state.receipt?.currentFolder?.path == output.path, "unexpected Workshop export directory")
         precondition(button("reset")?.press() == true)
         eventually("reset cleared the change and invalidated the old preview") {
             field.stringValue == "100" && button("export")?.enabled == false && !shows("previewExample", ["100", "80", "1"])
