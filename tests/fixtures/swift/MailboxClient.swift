@@ -254,12 +254,20 @@ private func recoveredAcknowledged(_ mode: String, peer: MailboxEndpoint, pid: p
         } else {
             let actual = try execute(box, "mutation")
             try require(actual.text == "1")
-            try tx.recordConfirmation(["actual": 1]); try tx.acknowledgeConfirmed { try box.acknowledge(actual.ticket) }
+            try tx.recordConfirmation(["actual": 1])
+            try tx.acknowledgeConfirmed { try box.acknowledge(actual.ticket) }
+            if mode.contains("before_retire") { _exit(0) }
             try tx.retireConfirmedAfterAck()
         }
         _exit(0) // No JSONL reply has been delivered.
     }
+    let original = try journal.ownedMailboxRow(owner, requestID: "lost")
+    let expected: RecoveryOutcome = refused ? .settledRefusal : mode.contains("before_retire") ? .confirmed : .settled
+    try require(original?.outcome == expected)
+    try require(refused ? original?.receipt == nil : original?.receipt?["actual"] as? Int == 1)
     let acquire: (ContinuousClock.Instant) throws -> (any RetainedReceiptLease)? = { _ in try peer.recoveryLease() }
+    let wrongBirth = ProcessLifetime(pid: pid, identity: "birth-B")
+    try require(try !journal.recoverOutcome(wrongBirth, requestID: "lost", acquire: acquire) { _, _ in nil })
     try require(try !journal.recoverOutcome(owner, requestID: "other", acquire: acquire) { _, _ in nil })
     try require(try peer.ping()?.receiptPending == false && peer.ping()?.tainted == false)
     if refused {
@@ -372,6 +380,57 @@ private func checkRecoveryRules(in directory: URL) throws {
         (#line, try run { $0.receipt = receipt(other) }, (.unproven, "read reject close", .unknown)),
     ]
     for (line, actual, expected) in cases { try require(actual == expected, line: line) }
+
+    let format = JournalFormat.availableReceipts(version: 2, previous: .ownedMailboxReceipts(version: 1),
+                                                  retainAcknowledged: true)
+    let owned = OwnedMailboxReceiptKey(key, requestID: "lost", lifetime: owner)!
+    func settled(_ name: String) throws -> RuntimeRecoveryJournal {
+        let journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent(name), codec: format)
+        let tx = try journal.beginOnline(owner, method: "set", receiptKey: owned)
+        try tx.recordConfirmation(["actual": 7])
+        try tx.acknowledgeConfirmed {}
+        try tx.retireConfirmedAfterAck()
+        return journal
+    }
+    let historical = try settled("settled.json")
+    let pending = ScriptedLease(receipt(key))
+    var proofs = 0
+    try require(try !historical.recoverOutcome(owner, requestID: "lost", acquire: { _ in pending }) { _, _ in
+        proofs += 1
+        return ["actual": 7]
+    })
+    try require(proofs == 0 && pending.calls == ["close"])
+    // A different valid dispatch can never fill in for the one observed
+    // before acquiring the lease, even if key, method and result coincide.
+    let otherDispatch = try settled("other-dispatch.json")
+    let changed = ScriptedLease(receipt(key))
+    changed.receiptPending = false
+    try require(try !historical.recoverOutcome(owner, requestID: "lost", acquire: { _ in
+        try Data(contentsOf: otherDispatch.path).write(to: historical.path, options: .atomic)
+        return changed
+    }) { _, _ in nil })
+    try require(changed.calls == ["close"])
+
+    let uncertain = RuntimeRecoveryJournal(path: directory.appendingPathComponent("uncertain.json"), codec: format)
+    let tx = try uncertain.beginOnline(owner, method: "set", receiptKey: owned)
+    try tx.recordUnconfirmed(["requestId": "lost"])
+    let unresolved = ScriptedLease(receipt(key))
+    do {
+        _ = try uncertain.recoverOutcome(owner, requestID: "lost", acquire: { _ in unresolved }) { _, _ in
+            proofs += 1
+            return ["actual": 7]
+        }
+        throw Failure.check(#line)
+    } catch is RecoveredUnconfirmedOutcome {}
+    try require(proofs == 0 && unresolved.calls == ["read", "accept", "close"])
+    try require(try uncertain.unconfirmed(in: owner).count == 1)
+    let competing = ScriptedLease(receipt(key))
+    competing.receiptPending = false
+    try require(try !uncertain.recoverOutcome(owner, requestID: "lost", acquire: { _ in
+        _ = try uncertain.begin(owner, method: "another", requestID: "another")
+        return competing
+    }) { _, _ in nil })
+    try require(try competing.calls == ["close"] && uncertain.unresolvedRequestID(for: owner) == "another")
 }
 
 private func descriptorCount() throws -> Int {

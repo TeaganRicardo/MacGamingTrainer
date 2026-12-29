@@ -88,6 +88,7 @@ final class Hades2ResourceRecovery {
     private let journal: RuntimeRecoveryJournal
     private let lifetime: ProcessLifetime
     private var mutation: OnlineMailboxTransaction?
+    private var handoff: OnlineMailboxTransaction.Handoff?
 
     init(journal: RuntimeRecoveryJournal, lifetime: ProcessLifetime) {
         self.journal = journal
@@ -133,8 +134,14 @@ final class Hades2ResourceRecovery {
     /// Keep the reservation across transport and the caller's business decoder.
     func send(method: String, requestID: String?, receiptKey: OwnedMailboxReceiptKey? = nil,
               tainted: () -> Bool, execute: () throws -> Data) throws -> Data {
-        let transaction = try Self.begin(journal, lifetime: lifetime, method: method,
+        let transaction: OnlineMailboxTransaction
+        if let handoff {
+            self.handoff = nil
+            transaction = try handoff.resume(method: method, requestID: requestID, key: receiptKey)
+        } else {
+            transaction = try Self.begin(journal, lifetime: lifetime, method: method,
                                          requestID: requestID, receiptKey: receiptKey)
+        }
         do {
             let data = try execute()
             mutation = transaction
@@ -161,7 +168,11 @@ final class Hades2ResourceRecovery {
 
     func acknowledge(_ receipt: [String: Any]?, release: () throws -> Void) throws {
         guard let mutation else { return try release() }
-        if let receipt {
+        if let continuing = receipt?["continueHandoff"] as? Bool,
+           receipt?["actionOutcome"] as? String == "not_executed" {
+            let next = try mutation.acknowledgeHandoff(release)
+            if continuing { handoff = next }
+        } else if let receipt {
             try mutation.recordConfirmation(receipt)
             try mutation.acknowledgeConfirmed(release)
             try mutation.retireConfirmedAfterAck()

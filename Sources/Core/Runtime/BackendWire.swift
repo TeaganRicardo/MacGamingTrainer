@@ -405,6 +405,21 @@ enum BackendOutcomeRecovery {
     /// so that a Host timeout never kills a worker in the middle of a proof.
     static let workerDeadline: TimeInterval = hostTimeout - 5
 
+    enum Resolution { case settled, unconfirmed, notStarted }
+
+    /// Only a single, explicitly typed disposition for this exact request
+    /// can release the fence. Foundation also bridges numeric 0/1 to Bool.
+    static func resolution(_ result: [String: Any]?, for requestID: String) -> Resolution? {
+        guard let result, let id = result["requestId"] as? String, id.utf8.elementsEqual(requestID.utf8),
+              let fields = try? result.mapValues(BackendValue.init) else { return nil }
+        switch (fields["settled"], fields["releasedUnconfirmed"] ?? .bool(false), fields["releasedNotStarted"] ?? .bool(false)) {
+        case (.bool(true), .bool(false), .bool(false)): return .settled
+        case (.bool(false), .bool(true), .bool(false)): return .unconfirmed
+        case (.bool(false), .bool(false), .bool(true)): return .notStarted
+        default: return nil
+        }
+    }
+
     struct Reply: Codable {
         let requestId: String
         let settled: Bool

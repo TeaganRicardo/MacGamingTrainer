@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as tmp:
             continue
         marker = json.loads(journal.read_bytes())
         records = marker.pop("requests")
-        assert marker == {"pid": 42, "identity": "fixture-owner", "schemaVersion": 4}
+        assert marker == {"pid": 42, "identity": "fixture-owner", "schemaVersion": 5}
         assert len(records) == 1 and records[0].pop("id")
         evidence = None
         if confirmed or unconfirmed:

@@ -572,6 +572,7 @@ def check_recovered_outcome(dylib, host, worker, arch):
         ("recover_terminal_loss", "recover_terminal_release"),
         ("recover_terminal_marked_loss", "recover_terminal_release"),
         ("recover_terminal_acked_loss", "recover_terminal_release"),
+        ("recover_acknowledged_before_retire_loss", "recover_acknowledged_before_retire_settle"),
         ("recover_acknowledged_loss", "recover_acknowledged_settle"),
         ("recover_acknowledged_refused_loss", "recover_acknowledged_refused_settle"),
         ("recovery_rules",),

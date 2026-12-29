@@ -214,7 +214,7 @@ protocol RecoveryCodec {
     var supportsOwnedMailbox: Bool { get }
     var retainsAcknowledgedReceipts: Bool { get }
     func decode(_ document: [String: Any]) throws -> RecoveryDocument
-    func encode(_ document: RecoveryDocument) -> [String: Any]
+    func encode(_ document: RecoveryDocument) throws -> [String: Any]
 }
 
 extension RecoveryCodec {
@@ -294,6 +294,7 @@ final class RuntimeRecoveryJournal {
         receiptKey: OwnedMailboxReceiptKey? = nil, allowConfirmed: Bool = false
     ) throws -> RecoveryRequest {
         if let receiptKey, codec.supportsOwnedMailbox {
+            guard requestID?.utf8.elementsEqual(receiptKey.requestID.utf8) != false else { throw RecoveryFailure.lifetime }
             return try beginOwnedMailbox(lifetime, method: method, key: receiptKey)
         }
         return try begin(lifetime, method: method, requestID: requestID, allowConfirmed: allowConfirmed,
@@ -312,14 +313,24 @@ final class RuntimeRecoveryJournal {
         return try begin(lifetime, method: method, requestID: key.requestID, allowConfirmed: false, ownedMailbox: key)
     }
 
-    private func begin(
+    fileprivate func begin(
         _ lifetime: ProcessLifetime, method: String, requestID: String?, allowConfirmed: Bool,
-        ownedMailbox: OwnedMailboxReceiptKey?
+        ownedMailbox: OwnedMailboxReceiptKey?, continuing handoff: RecoveryRequest? = nil
     ) throws -> RecoveryRequest {
         try locked {
             let previous = codec.exclusive ? nil : try read()
             try check(previous, lifetime, allowConfirmed)
-            if let requestID, previous?.requests.contains(where: {
+            if let handoff {
+                // Only the still-running caller that ACKed this exact
+                // intermediate refusal can continue the same Host request.
+                guard let previous, let requestID,
+                      let index = Self.ownedMailboxRow(in: previous, lifetime, requestID: requestID),
+                      previous.requests[index].outcome == .settledRefusal,
+                      previous.requests[index].id == handoff.identifier,
+                      previous.requests[index].ownedMailbox == handoff.entry.ownedMailbox,
+                      previous.requests[index].method.utf8.elementsEqual(method.utf8)
+                else { throw RecoveryFailure.unknown }
+            } else if let requestID, previous?.requests.contains(where: {
                 $0.requestID?.utf8.elementsEqual(requestID.utf8) == true
             }) == true { throw RecoveryFailure.unknown }
             var document = previous ?? RecoveryDocument(lifetime: lifetime, requests: [])
@@ -337,9 +348,8 @@ final class RuntimeRecoveryJournal {
         }
     }
 
-    /// The only row a lost worker's retained receipt can settle: this lifetime's
-    /// one unknown row, keyed before its submission, without a recorded receipt,
-    /// whose request ID has exactly these bytes. Anything else proves nothing.
+    /// The one keyed row bound before dispatch to these exact request ID
+    /// bytes on this lifetime. Another unresolved dispatch takes precedence.
     func ownedMailboxRow(_ lifetime: ProcessLifetime, requestID: String) throws -> RecoveryDocument.Entry? {
         guard codec.supportsOwnedMailbox, let document = try read() else { return nil }
         return Self.ownedMailboxRow(in: document, lifetime, requestID: requestID).map { document.requests[$0] }
@@ -358,7 +368,7 @@ final class RuntimeRecoveryJournal {
               unknown.isEmpty || unknown.first == index else { return nil }
         let row = document.requests[index]
         guard row.outcome != .unknown || row.receipt == nil,
-              (row.outcome != .confirmed && row.outcome != .settled) || row.receipt != nil,
+              (row.outcome != .confirmed && row.outcome != .settled) || row.receipt?.isEmpty == false,
               row.outcome != .settledRefusal || row.receipt == nil,
               let key = row.ownedMailbox,
               row.requestID?.utf8.elementsEqual(requestID.utf8) == true,
@@ -378,6 +388,12 @@ final class RuntimeRecoveryJournal {
                   let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
                   document.requests[index].ownedMailbox == key,
                   !document.requests[index].outcome.historical else { return nil }
+            let recorded = document.requests[index]
+            guard !receipt.isEmpty else { return nil }
+            if recorded.outcome != .unknown {
+                guard recorded.outcome == .confirmed,
+                      try Self.receiptProof(recorded.receipt) == Self.receiptProof(receipt) else { return nil }
+            }
             document.requests[index].outcome = .confirmed
             document.requests[index].receipt = receipt
             let request = RecoveryRequest(lifetime: document.lifetime, entry: document.requests[index])
@@ -423,7 +439,8 @@ final class RuntimeRecoveryJournal {
         }
         let document = try codec.decode(BackendFiles.json(data))
         guard document.lifetime == request.lifetime,
-              let index = document.requests.firstIndex(where: { $0.id == request.identifier }) else { return nil }
+              let index = document.requests.firstIndex(where: { $0.id == request.identifier }),
+              !document.requests[index].outcome.historical else { return nil }
         if let outcome {
             let row = document.requests[index], original = request.entry
             guard row.outcome == outcome else { return nil }
@@ -486,7 +503,8 @@ final class RuntimeRecoveryJournal {
         }
         return try locked {
             guard let (original, index) = try ownedRow(request, expecting: expected, receiptProof: expectedReceipt),
-                  (expected == .confirmed) == (original.requests[index].receipt != nil) else { return false }
+                  (expected == .confirmed ? original.requests[index].receipt?.isEmpty == false :
+                      original.requests[index].receipt == nil) else { return false }
             var document = original
             document.requests[index].outcome = expected == .confirmed ? .settled : .settledRefusal
             let id = document.requests[index].id
@@ -496,15 +514,19 @@ final class RuntimeRecoveryJournal {
         }
     }
 
-    /// Check the exact already-ACKed historical row again after acquiring a
-    /// verified same-lifetime replacement lease. It authorizes no native send.
-    func matchesAcknowledged(_ lifetime: ProcessLifetime, key: OwnedMailboxReceiptKey,
-                             outcome: RecoveryOutcome, receipt: [String: Any]?) throws -> Bool {
-        guard codec.retainsAcknowledgedReceipts, outcome.historical else { return false }
+    /// A replacement can spend time acquiring the same-lifetime lease. A
+    /// concurrent change to the original dispatch invalidates its snapshot,
+    /// even if a later dispatch happens to use the same method and key.
+    func matchesTerminal(_ lifetime: ProcessLifetime, expected: RecoveryDocument.Entry) throws -> Bool {
+        guard let key = expected.ownedMailbox,
+              expected.outcome == .unconfirmed || (codec.retainsAcknowledgedReceipts && expected.outcome.historical)
+        else { return false }
         return try locked {
-            guard let document = try read(), let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
-                  document.requests[index].ownedMailbox == key, document.requests[index].outcome == outcome else { return false }
-            return try Self.receiptProof(document.requests[index].receipt) == Self.receiptProof(receipt)
+            guard let current = try ownedMailboxRow(lifetime, requestID: key.requestID),
+                  current.id.utf8.elementsEqual(expected.id.utf8),
+                  current.method.utf8.elementsEqual(expected.method.utf8),
+                  current.ownedMailbox == key, current.outcome == expected.outcome else { return false }
+            return try Self.receiptProof(current.receipt) == Self.receiptProof(expected.receipt)
         }
     }
 
@@ -534,8 +556,17 @@ final class RuntimeRecoveryJournal {
             if let index = document.requests.firstIndex(where: {
                 $0.requestID?.utf8.elementsEqual(requestID.utf8) == true
             }) {
-                guard document.requests[index].method == method,
-                      document.requests[index].outcome == .unconfirmed else { throw RecoveryFailure.unknown }
+                let prior = document.requests[index]
+                guard prior.method.utf8.elementsEqual(method.utf8) else { throw RecoveryFailure.unknown }
+                if prior.outcome == .unconfirmed { return }
+                // A game may accept an asynchronous request, ACK its ticket,
+                // and only later identify an uncertain effect. Retire the
+                // historical proof without assigning it another live ticket.
+                guard prior.outcome == .settled else { throw RecoveryFailure.unknown }
+                document.requests[index].outcome = .unconfirmed
+                document.requests[index].ownedMailbox = nil
+                document.requests[index].receipt = receipt
+                try write(document)
                 return
             }
             document.requests.append(.init(id: UUID().uuidString, method: method, requestID: requestID,
@@ -571,7 +602,7 @@ final class RuntimeRecoveryJournal {
         let pending = document.requests.filter { $0.outcome == .unknown }
         if !pending.isEmpty { return pending.count == 1 ? pending[0].requestID : nil }
         // A newer unkeyed completion cannot use an older record's key.
-        guard let latest = document.requests.last(where: { !$0.outcome.historical }), latest.ownedMailbox != nil else { return nil }
+        guard let latest = document.requests.last, !latest.outcome.historical, latest.ownedMailbox != nil else { return nil }
         return latest.requestID
     }
 
@@ -590,7 +621,6 @@ final class RuntimeRecoveryJournal {
         }
         let target = RuntimeLifecycle.ObservedTarget(observing, relativeTo: document.lifetime)
         let rows = document.requests
-        if !rows.isEmpty && rows.allSatisfy({ $0.outcome.historical }) { return nil }
         if target == .verifiedReplacement { return (document.lifetime, target, nil, rows.isEmpty) }
         let unknown = rows.indices.first { $0 != active && rows[$0].outcome == .unknown }
         let confirmed = rows.indices.last(where: { $0 != active && rows[$0].outcome == .confirmed })
@@ -650,8 +680,37 @@ final class OnlineMailboxTransaction {
         try retire(from: .reserved, expecting: .unknown)
     }
 
+    /// A terminal intermediate packet can explicitly attest that the
+    /// requested action has not run yet. Preserve that refusal across
+    /// producer loss until this caller actually reserves the next ticket.
+    func acknowledgeHandoff(_ acknowledge: () throws -> Void) throws -> Handoff? {
+        try release(from: .reserved, to: .acknowledged, expecting: .unknown, acknowledge)
+        try retire(from: .acknowledged, expecting: .unknown)
+        guard journal.codec.retainsAcknowledgedReceipts, request.entry.ownedMailbox != nil else { return nil }
+        return Handoff(journal: journal, request: request)
+    }
+
+    /// Never serialized. A replacement Worker can report the refusal but
+    /// cannot use it to send another packet on behalf of the lost caller.
+    struct Handoff {
+        fileprivate let journal: RuntimeRecoveryJournal
+        fileprivate let request: RecoveryRequest
+
+        func resume(method: String, requestID: String?, key: OwnedMailboxReceiptKey?) throws -> OnlineMailboxTransaction {
+            guard let old = request.entry.ownedMailbox, let key,
+                  key.generationHigh == old.generationHigh, key.generationLow == old.generationLow, key.sequence > old.sequence,
+                  key.requestID.utf8.elementsEqual(old.requestID.utf8),
+                  requestID?.utf8.elementsEqual(key.requestID.utf8) == true,
+                  method.utf8.elementsEqual(request.entry.method.utf8) else { throw RecoveryFailure.lifetime }
+            let next = try journal.begin(request.lifetime, method: method, requestID: requestID, allowConfirmed: false,
+                                         ownedMailbox: key, continuing: request)
+            return OnlineMailboxTransaction(journal: journal, request: next, permitsTicketlessReply: false)
+        }
+    }
+
     /// Record a proved business receipt before releasing its transport.
     func recordConfirmation(_ receipt: [String: Any]) throws {
+        guard request.entry.ownedMailbox == nil || !receipt.isEmpty else { throw RecoveryFailure.unknown }
         try transition(from: .reserved, to: .confirmed, expecting: .unknown,
                        outcome: .confirmed, receipt: receipt)
     }

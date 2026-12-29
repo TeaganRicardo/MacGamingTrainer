@@ -79,4 +79,71 @@ func checkJournalFormat(_ format: JournalFormat, version: Int, previous declared
 
     try check(journal.settleOwnedMailbox(owner, key: key(), receipt: ["requestId": requestID]) { releases += 1 })
     check(releases == 1)
+    let settled = try stored(url)
+    let record = (settled["requests"] as! [[String: Any]])[0]
+    check(record["outcome"] as? String == "settled" && record["proofDigest"] is String)
+    try journal.requireClear(owner)
+    // Old Workers must refuse the new schema rather than silently dropping
+    // proof they cannot reproduce, including during a process replacement.
+    let old = RuntimeRecoveryJournal(path: url, codec: previous)
+    let before = try Data(contentsOf: url)
+    fails { try old.prepare(replacement) }
+    try check(Data(contentsOf: url) == before)
+
+    // Alter one component of a historical result at a time. The replacement
+    // must fail closed even for substitutions that remain structurally valid.
+    func corrupt(_ body: (inout [String: Any], inout [String: Any]) -> Void) throws {
+        var document = settled, row = record
+        body(&document, &row)
+        document["requests"] = [row]
+        let bad = try JSONSerialization.data(withJSONObject: document, options: [.sortedKeys])
+        try bad.write(to: url)
+        fails { _ = try journal.read() }
+        fails { try journal.prepare(replacement) }
+        fails { _ = try journal.begin(owner, method: "next", receiptKey: key(sequence: 4, "next")) }
+        try check(Data(contentsOf: url) == bad)
+    }
+    try corrupt { document, _ in document["identity"] = replacement.identity }
+    try corrupt { document, _ in document["pid"] = replacement.pid }
+    try corrupt { _, row in row["requestId"] = "cafe\u{301}" }
+    try corrupt { _, row in row["id"] = "another-dispatch" }
+    try corrupt { _, row in row["method"] = "another-method" }
+    try corrupt { _, row in row["ownedMailbox"] = nil }
+    for name in ["generationHigh", "generationLow", "sequence", "proofContext"] {
+        var stored = key().storedGeneration
+        stored[name] = name == "proofContext" ? "YQ==" : "9"
+        try corrupt { _, row in row["ownedMailbox"] = stored }
+    }
+    try corrupt { _, row in row["outcome"] = "confirmed" }
+    try corrupt { _, row in row["receipt"] = NSNull() }
+    try corrupt { _, row in row["receipt"] = [String: Any]() }
+    try corrupt { _, row in row["receipt"] = ["requestId": "other"] }
+    try corrupt { _, row in row["proofDigest"] = nil }
+    try corrupt { _, row in row["proofDigest"] = "wrong" }
+
+    // Migrating a keyed dispatch must preserve the previous version's
+    // proof, including its effect context. Merely inspecting it never writes.
+    for confirmed in [false, true] {
+        let path = file()
+        let prior = RuntimeRecoveryJournal(path: path, codec: previous)
+        let bound = OwnedMailboxReceiptKey(generationHigh: 8, generationLow: 9, sequence: .max,
+                                           requestID: requestID, proofContext: Data("context".utf8))!
+        let transaction = try prior.beginOnline(owner, method: "set", receiptKey: bound)
+        let proof = ["actual": 3]
+        if confirmed { try transaction.recordConfirmation(proof) }
+        let original = try Data(contentsOf: path)
+        let upgraded = RuntimeRecoveryJournal(path: path, codec: format)
+        let pending = try upgraded.ownedMailboxRow(owner, requestID: requestID)
+        check(pending?.ownedMailbox == bound && pending?.outcome == (confirmed ? .confirmed : .unknown))
+        if confirmed {
+            try check(!upgraded.settleOwnedMailbox(owner, key: bound, receipt: ["actual": 4]) { check(false) })
+        }
+        try check(Data(contentsOf: path) == original)
+        try check(upgraded.settleOwnedMailbox(owner, key: bound, receipt: proof) { releases += 1 })
+        try check(stored(path)["schemaVersion"] as? Int == version)
+        let retained = try upgraded.ownedMailboxRow(owner, requestID: requestID)
+        check(retained?.outcome == .settled && retained?.ownedMailbox == bound && retained?.receipt?["actual"] as? Int == 3)
+        try upgraded.requireClear(owner)
+    }
+    check(releases == 3)
 }

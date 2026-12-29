@@ -37,6 +37,7 @@ struct RecoveryJournalProbe {
 
     static func main() throws {
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        try checkJournalFormat(Hades2RecoveryJournal.format, version: 4, in: root)
         var index = 0
         func makeJournal(_ contents: [String: Any]? = nil) throws -> (URL, RuntimeRecoveryJournal) {
             index += 1
@@ -81,7 +82,7 @@ struct RecoveryJournalProbe {
             _ = try previous.begin(owner, method: "status", allowConfirmed: true)
             let migrated = try stored(url)
             let rows = migrated["requests"] as! [[String: Any]]
-            check(migrated["schemaVersion"] as? Int == 3 && rows.count == 2)
+            check(migrated["schemaVersion"] as? Int == 4 && rows.count == 2)
             check(rows[0]["id"] as? String == "kept" && rows[0]["outcome"] as? String == "confirmed"
                   && rows[0]["ownedMailbox"] == nil)
             check(rows[1]["method"] as? String == "status" && rows[1]["ownedMailbox"] == nil)
@@ -113,11 +114,11 @@ struct RecoveryJournalProbe {
 
         // 2. A newer version is refused, and nothing overwrites it, not even a replacement lifetime.
         do {
-            let (url, newer) = try makeJournal(document(4, [row("future", "unknown", key: storedKey)]))
+            let (url, newer) = try makeJournal(document(5, [row("future", "unknown", key: storedKey)]))
             let before = try Data(contentsOf: url)
             func refused(_ body: () throws -> Void) {
                 do { try body(); check(false) } catch BackendStorageError.unsupportedVersion(let version) {
-                    check(version == 4)
+                    check(version == 5)
                 } catch { check(false) }
             }
             refused { _ = try newer.read() }
@@ -138,7 +139,7 @@ struct RecoveryJournalProbe {
                 .ownedMailboxRow(owner, requestID: "e\u{301}")
             check(keyed?.ownedMailbox == composed && keyed?.method == "spawn_reward" && keyed?.outcome == .unknown)
             let written = try stored(url)
-            check(written["schemaVersion"] as? Int == 3)
+            check(written["schemaVersion"] as? Int == 4)
             check((written["requests"] as! [[String: Any]])[0]["ownedMailbox"] as? [String: String] == storedKey)
             // Visually equal text, another lifetime or an unbound identity proves nothing.
             try check(sender.ownedMailboxRow(owner, requestID: "\u{e9}") == nil)
@@ -197,7 +198,7 @@ struct RecoveryJournalProbe {
             try check(Data(contentsOf: url) == before)
             var resumedReleases = 0
             try check(subject.settleOwnedMailbox(owner, key: key, receipt: receipt) { resumedReleases += 1 })
-            check(resumedReleases == 1 && !FileManager.default.fileExists(atPath: url.path))
+            check(resumedReleases == 1 && FileManager.default.fileExists(atPath: url.path))
             try subject.requireClear(owner)
             try check(!subject.settleOwnedMailbox(owner, key: key, receipt: receipt) { resumedReleases += 1 })
             check(resumedReleases == 1)
@@ -212,14 +213,16 @@ struct RecoveryJournalProbe {
             try check(subject.settleOwnedMailbox(owner, key: key, receipt: receipt, release: release))
             check(releases == 1)
             let rows = try stored(url)["requests"] as! [[String: Any]]
-            check(rows.count == 1 && rows[0]["id"] as? String == "kept")
-            try check(subject.ownedMailboxRow(owner, requestID: "request-1") == nil)
+            check(rows.count == 2 && rows[0]["id"] as? String == "kept" && rows[1]["outcome"] as? String == "settled")
+            try check(subject.ownedMailboxRow(owner, requestID: "request-1")?.outcome == .settled)
             try check(!subject.settleOwnedMailbox(owner, key: key, receipt: receipt, release: release) && releases == 1)
         }
         do {
             let (url, subject) = try makeJournal(document(2, [row("keyed", "unknown", key: storedKey)]))
             try check(subject.settleOwnedMailbox(owner, key: key, receipt: receipt, release: release) && releases == 2)
-            check(!FileManager.default.fileExists(atPath: url.path))
+            let reopened = RuntimeRecoveryJournal(path: url, codec: Hades2RecoveryJournal.format)
+            let row = try subject.ownedMailboxRow(owner, requestID: key.requestID)!
+            try check(row.outcome == .settled && reopened.matchesTerminal(owner, expected: row))
             try subject.requireClear(owner)
         }
         print("hades2_recovery_journal_ok")

@@ -210,7 +210,14 @@ for raw in sys.stdin:
         requested = req['params']['requestId']
         echoed = 'another-request' if mode == 'other-request' else requested
         result = {'requestId': echoed, 'settled': mode not in {'refuse', 'not-started'}}
-        if mode == 'not-started': result['releasedNotStarted'] = True
+        if mode == 'not-started':
+            result['releasedNotStarted'] = True
+        elif mode == 'contradictory':
+            result['releasedUnconfirmed'] = True
+        elif mode == 'integer':
+            result['settled'] = 1
+        elif mode == 'incomplete':
+            result = {'requestId': echoed, 'releasedNotStarted': True}
         reply(req, ok=True, result=result, targetScope={'kind': 'independent'})
         continue
     reply(req, ok=True, result={'command': command})
@@ -416,9 +423,11 @@ class BackendHostLifecycle(unittest.TestCase):
             rows = [json.loads(line) for line in (scratch / "commands.jsonl").read_text(encoding="utf-8").splitlines()]
             lost = [row for row in rows if row["command"] == "mutate-then-exit"]
             self.assertEqual([row["params"]["case"] for row in lost],
-                             ["proven", "known-no-start", "other", "refused", "waiting", "replaced", "crashed"], rows)
+                             ["proven", "known-no-start", "contradictory", "integer", "incomplete",
+                              "other", "refused", "waiting", "replaced", "crashed"], rows)
             # Each lost request is asked about by its own ID, and never sent again.
-            expected = {"proven": 1, "known-no-start": 1, "other": 1, "refused": 1, "waiting": 2, "replaced": 1, "crashed": 1}
+            expected = {"proven": 1, "known-no-start": 1, "contradictory": 1, "integer": 1, "incomplete": 1,
+                        "other": 1, "refused": 1, "waiting": 2, "replaced": 1, "crashed": 1}
             for index, row in enumerate(rows):
                 if row["command"] != "mutate-then-exit":
                     continue

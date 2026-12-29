@@ -74,7 +74,7 @@ if !connect.ok || !ready.ok {
     exit(3)
 }
 
-// The game SIGKILLs the worker while it runs this command, then finishes it.
+// The stand-in loses the Worker during execution or the wrapper drops its completed reply.
 try Data(scene.utf8).write(to: gameDirectory.appendingPathComponent("scene.txt"))
 let lost = issue(COMMAND, [:], timeout: 6, trusted: true, wait: 10)
 let recovered = spin(60, until: {

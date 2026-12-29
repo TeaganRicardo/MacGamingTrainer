@@ -198,14 +198,25 @@ private func checkAcknowledgedHistory(_ directory: URL) throws {
           "settled history is not a current route reservation or uncertainty")
     check(try replacement.lifecycle(bound: lifetime, verifiedReady: true, inFlight: nil).phase == .ready,
           "unrelated new native work remains available")
-    check(try replacement.matchesAcknowledged(lifetime, key: first, outcome: .settled, receipt: row.receipt),
+    check(try replacement.matchesTerminal(lifetime, expected: row),
           "replacement recognizes exact historical proof")
-    check(try !replacement.matchesAcknowledged(.init(pid: 20, identity: "another"), key: first, outcome: .settled, receipt: row.receipt),
+    check(try !replacement.matchesTerminal(.init(pid: 20, identity: "another"), expected: row),
           "reused PID cannot borrow historical proof")
     let wrong = OwnedMailboxReceiptKey(generationHigh: 1, generationLow: 2, sequence: 4, requestID: first.requestID)!
-    check(try !replacement.matchesAcknowledged(lifetime, key: wrong, outcome: .settled, receipt: row.receipt) &&
-          !replacement.matchesAcknowledged(lifetime, key: first, outcome: .settled, receipt: ["actual": 20]),
+    var wrongSequence = row, wrongValue = row
+    wrongSequence.ownedMailbox = wrong
+    wrongValue.receipt = ["actual": 20]
+    check(try !replacement.matchesTerminal(lifetime, expected: wrongSequence) &&
+          !replacement.matchesTerminal(lifetime, expected: wrongValue),
           "wrong sequence or altered proof cannot settle")
+    do {
+        _ = try replacement.lifecycle(bound: .init(pid: 20, identity: "another"), verifiedReady: true, inFlight: nil)
+        fatalError("different bound lifetime accepted")
+    } catch RecoveryFailure.lifetime {}
+    do {
+        _ = try replacement.beginOnline(lifetime, method: "other", requestID: "new", receiptKey: first)
+        fatalError("one request borrowed another request's key")
+    } catch RecoveryFailure.lifetime {}
     check(try replacement.ownedMailboxRow(lifetime, requestID: "other") == nil,
           "wrong original Host ID cannot use historical result")
     do { _ = try replacement.beginOnline(lifetime, method: "set", requestID: first.requestID, receiptKey: first); fatalError("replayed original") }
@@ -216,7 +227,7 @@ private func checkAcknowledgedHistory(_ directory: URL) throws {
     check(try replacement.ownedMailboxRow(lifetime, requestID: first.requestID) == nil,
           "another unresolved reservation cannot use historical proof")
     try internalRead.withdrawNotStarted()
-    check(try replacement.matchesAcknowledged(lifetime, key: first, outcome: .settled, receipt: row.receipt),
+    check(try replacement.matchesTerminal(lifetime, expected: row),
           "unkeyed startup observation preserves the latest recoverable Host receipt")
     // The next unique recoverable reservation retires previous history, not
     // the original game effect or other terminal-unconfirmed evidence.
@@ -225,19 +236,60 @@ private func checkAcknowledgedHistory(_ directory: URL) throws {
     check(try replacement.ownedMailboxRow(lifetime, requestID: first.requestID) == nil,
           "bounded history pruned by new reservation")
     try refused.withdrawNotStarted()
-    check(try replacement.matchesAcknowledged(lifetime, key: second, outcome: .settledRefusal, receipt: nil),
+    let refusal = try replacement.ownedMailboxRow(lifetime, requestID: second.requestID)!
+    check(try refusal.outcome == .settledRefusal && refusal.receipt == nil &&
+          replacement.matchesTerminal(lifetime, expected: refusal),
           "known no-start retains its own disposition without a success proof")
-    check(try !replacement.matchesAcknowledged(lifetime, key: second, outcome: .settled, receipt: [:]) &&
-          !replacement.settleOwnedMailbox(lifetime, key: second, receipt: ["actual": 19], release: {}),
+    check(try !replacement.settleOwnedMailbox(lifetime, key: second, receipt: ["actual": 19], release: {}),
           "refusal cannot be promoted to successful gameplay")
     try replacement.requireClear(lifetime)
     let third = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 2, requestID: "genuine-unknown")!
     let genuine = try replacement.begin(lifetime, method: "set", receiptKey: third)
     do { _ = try replacement.finish(genuine, outcome: .settled, receipt: ["actual": 1]); fatalError("unacknowledged historical proof invented") }
     catch RecoveryFailure.lifetime {}
-    check(try !replacement.matchesAcknowledged(lifetime, key: third, outcome: .settled, receipt: [:]),
+    let pending = try replacement.ownedMailboxRow(lifetime, requestID: third.requestID)!
+    check(try !replacement.matchesTerminal(lifetime, expected: pending),
           "a reservation alone is never historical success")
     do { try replacement.requireClear(lifetime); fatalError("unknown route was cleared") } catch RecoveryFailure.unknown {}
+
+    let asynchronous = RuntimeRecoveryJournal(path: directory.appendingPathComponent("asynchronous.json"), codec: format)
+    let interim = try asynchronous.beginOnline(lifetime, method: "set", receiptKey: first)
+    do {
+        try interim.recordConfirmation([:])
+        fatalError("empty keyed confirmation")
+    } catch RecoveryFailure.unknown {}
+    let resume = try interim.acknowledgeHandoff {}!
+    check(try asynchronous.ownedMailboxRow(lifetime, requestID: first.requestID)?.outcome == .settledRefusal,
+          "Worker loss during an intermediate handoff proves no action started")
+    do {
+        _ = try asynchronous.beginOnline(lifetime, method: "set", receiptKey: wrong)
+        fatalError("historical handoff authorized another Worker")
+    } catch RecoveryFailure.unknown {}
+    do {
+        _ = try resume.resume(method: "set", requestID: first.requestID, key: first)
+        fatalError("an old ticket was reused")
+    } catch RecoveryFailure.lifetime {}
+    let final = try resume.resume(method: "set", requestID: first.requestID, key: wrong)
+    try final.recordConfirmation(["accepted": true])
+    try final.acknowledgeConfirmed {}
+    try final.retireConfirmedAfterAck()
+    let accepted = try asynchronous.ownedMailboxRow(lifetime, requestID: first.requestID)!
+    do {
+        _ = try resume.resume(method: "set", requestID: first.requestID, key: wrong)
+        fatalError("resumed twice")
+    } catch RecoveryFailure.unknown {}
+    do {
+        try asynchronous.recordUnconfirmed(lifetime, method: "other", requestID: first.requestID)
+        fatalError("an unrelated method could invalidate history")
+    } catch RecoveryFailure.unknown {}
+    check(try asynchronous.matchesTerminal(lifetime, expected: accepted), "intermediate ticket was replaced by the final one")
+    try asynchronous.recordUnconfirmed(lifetime, method: "set", requestID: first.requestID, receipt: ["actual": "uncertain"])
+    let warning = try asynchronous.unconfirmed(in: lifetime)
+    check(try !asynchronous.matchesTerminal(lifetime, expected: accepted) &&
+          warning.count == 1 && warning.first?.receipt?["actual"] as? String == "uncertain" &&
+          asynchronous.ownedMailboxRow(lifetime, requestID: first.requestID) == nil,
+          "a later terminal uncertainty supersedes the prior acceptance without reviving a ticket")
+    try asynchronous.requireClear(lifetime)
 
     let migration = directory.appendingPathComponent("acknowledged-legacy.json")
     let legacy = RuntimeRecoveryJournal(path: migration, codec: old)
