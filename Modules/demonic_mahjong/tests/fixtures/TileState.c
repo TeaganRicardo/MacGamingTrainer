@@ -1,0 +1,57 @@
+#define _DEFAULT_SOURCE 1
+#include <assert.h>
+#include <stddef.h>
+#include <stdio.h>
+#include "MahjongTiles.h"
+
+static bool parse(const char *wire,TileRequest *req) {
+    MGTMailboxRequest packet={1,(const unsigned char *)wire,strlen(wire)};
+    return parseTile(&packet,req);
+}
+int main(void) {
+    for(int32_t i=1;i<=3;++i)for(int32_t n=1;n<=9;++n)assert(tileFaceCode(i,n,0,0)==(i-1)*9+n);
+    for(int32_t i=1;i<=4;++i)assert(tileFaceCode(0,0,i,0)==27+i);
+    for(int32_t i=1;i<=3;++i)assert(tileFaceCode(0,0,0,i)==31+i);
+    assert(!tileFaceCode(4,1,0,0)&&!tileFaceCode(1,5,1,0)&&!tileFaceCode(0,0,5,0));
+    const char *owner="0123456789abcdef0123456789abcdef";
+    char wire[128];TileRequest req;
+    snprintf(wire,sizeof(wire),"remove_deck_tile:%s:7:1:0:12:0",owner);
+    assert(parse(wire,&req)&&req.operation==TILE_REMOVE_DECK&&req.index==1&&req.face==12);
+    // Same catalog payload can occur twice in the wall, but version/index is
+    // an exact occurrence, not an instruction to remove all matching faces.
+    Object *a=(Object *)(uintptr_t)1,*b=(Object *)(uintptr_t)2,*c=(Object *)(uintptr_t)3;
+    TileRow beforeRows[]={{a,a,0,1},{b,b,0,12},{b,b,0,12},{c,c,0,34}};
+    TileRow afterRows[]={{a,a,0,1},{b,b,0,12},{c,c,0,34}};
+    TileZone before={.present=true,.version=7,.rows=beforeRows,.count=4};
+    TileZone after={.present=true,.version=8,.rows=afterRows,.count=3};
+    assert(tileMutationProved(req,&before,&after));
+    after.rows[1].face=9;assert(!tileMutationProved(req,&before,&after));after.rows[1].face=12;
+    after.version=7;assert(!tileMutationProved(req,&before,&after));after.version=8;
+    snprintf(wire,sizeof(wire),"add_deck_tile:%s:8:-1:0:0:34",owner);
+    assert(parse(wire,&req)&&req.operation==TILE_ADD_DECK&&req.target==34);
+    before=after;before.catalog[34]=c;
+    TileRow added[]={{a,a,0,1},{b,b,0,12},{c,c,0,34},{c,c,0,34}};
+    TileZone next={.present=true,.version=9,.rows=added,.count=4};
+    assert(tileMutationProved(req,&before,&next));
+    next.rows[0].payload=c;assert(!tileMutationProved(req,&before,&next));
+    snprintf(wire,sizeof(wire),"replace_deck_tile:%s:8:1:0:12:34",owner);
+    assert(parse(wire,&req)&&req.operation==TILE_REPLACE_DECK);
+    TileRow replaced[]={{a,a,0,1},{c,c,0,34},{c,c,0,34}};
+    next=(TileZone){.present=true,.version=9,.rows=replaced,.count=3};
+    assert(tileMutationProved(req,&before,&next));
+    next.rows[0].physical=c;assert(!tileMutationProved(req,&before,&next));
+    snprintf(wire,sizeof(wire),"replace_hand_tile:%s:9:0:123:1:34",owner);
+    assert(parse(wire,&req)&&req.operation==TILE_REPLACE_HAND);
+    TileRow hands[]={{a,a,123,1},{b,b,456,12}};
+    TileRow edited[]={{a,c,123,34},{b,b,456,12}};
+    before=(TileZone){.present=true,.version=9,.rows=hands,.count=2};
+    after=(TileZone){.present=true,.version=9,.rows=edited,.count=2};
+    assert(tileMutationProved(req,&before,&after));
+    edited[0].physical=c;assert(!tileMutationProved(req,&before,&after));
+    int32_t actual=-1;bool has=true;
+    // Stale capability is refused before any managed API is invoked.
+    assert(executeTile(req,&actual,&has)==TILE_NOT_STARTED&&!has);
+    assert(!parse("remove_deck_tile:0123456789abcdef0123456789abcdef:7:-1:0:12:0",&req));
+    assert(!parse("add_deck_tile:0123456789abcdef0123456789abcdef:7:-1:0:0:35",&req));
+    puts("demonic_mahjong_tile_state_ok");
+}

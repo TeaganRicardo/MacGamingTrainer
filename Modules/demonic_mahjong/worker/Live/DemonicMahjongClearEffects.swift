@@ -30,8 +30,15 @@ enum DemonicMahjongClearEffects {
                       let status = reply.status, status.consistent, status.runtimeReady,
                       status.healthGuardEnabled == false, status.soulGuardEnabled == false,
                       status.healthGuard != true, status.soulGuard != true,
+                      status.keepOfferingEnabled == false, status.keepOffering != true,
+                      status.freeMetaEnabled == false, status.freeMeta != true,
+                      status.oneHealthEnabled == false, status.oneHealth != true,
                       status.finalScorePoints == 100, status.finalScoreActive != true,
                       status.opponentScoreGuardEnabled == false, status.opponentScoreGuard != true,
+                      status.baseScoreTarget == nil, status.fanCountTarget == nil,
+                      status.baseScoreActive != true, status.fanCountActive != true,
+                      status.ordinaryScorePoints == 100, status.independentScorePoints == 100,
+                      status.ordinaryScoreActive != true, status.independentScoreActive != true,
                       status.speed == 1 || (status.speed == nil && status.speedAvailable == false) else { return nil }
                 return .init(status: status, proof: [
                     "command": "clear_effects", "owner": "process", "requested": 1, "actual": 1

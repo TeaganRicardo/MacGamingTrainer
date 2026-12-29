@@ -1,0 +1,378 @@
+{
+  "capacity": {
+    "offeringSlots": 8,
+    "spiritSlots": 8,
+    "spiritStorageSlots": 4
+  },
+  "offeringLevels": {
+    "1": [
+      "Offering/Individual/1_00d433c943a00554fb9c061bff62a072/Name",
+      "Offering/Individual/1_346d424783341004e9ce2571d76015a6/Name"
+    ],
+    "10": [
+      "Offering/Individual/10_b94314cfbc3a32340a236471fc2ffecc/Name",
+      "Offering/Individual/10_ff41ce1a24a42d245a8c31e5e8cd603d/Name"
+    ],
+    "10001": [
+      "Offering/Individual/10001_17221e42500690b449d669463ce36041/Name",
+      "Offering/Individual/10001_12a967ddd36513549bb741bb03fa9b0b/Name"
+    ],
+    "10002": [
+      "Offering/Individual/10002_affe3227b35338c4ba129575cfba296c/Name",
+      "Offering/Individual/10002_b378f817f1315574fb6674d43f0514af/Name"
+    ],
+    "10003": [
+      "Offering/Individual/10003_c06bb3cf8241e804985b558442a01e2b/Name",
+      "Offering/Individual/10003_a9d73a948d5cc104293e8262547db0a6/Name"
+    ],
+    "10004": [
+      "Offering/Individual/10004_ba2cd48892058c646a559b1a09e54838/Name",
+      "Offering/Individual/10004_6be48d7bcaa865c488284a5bb3d431d6/Name"
+    ],
+    "10005": [
+      "Offering/Individual/10005_73e90d6abd46f1c4c85525749a19dc1b/Name",
+      "Offering/Individual/10005_d6fb9da3a551969469674083e0982f89/Name"
+    ],
+    "10006": [
+      "Offering/Individual/10006_03c6b8e2bcba9094dbec6d8490a26b2a/Name",
+      "Offering/Individual/10006_b311569740db344459c9798d7fa21da3/Name"
+    ],
+    "10007": [
+      "Offering/Individual/10007_ee2535385661ab94e9d58db382eb0b58/Name",
+      "Offering/Individual/10007_2bf56db067681e2439c44aa5a9f99f2f/Name"
+    ],
+    "10008": [
+      "Offering/Individual/10008_1509908d641bbe14db255fbe7b96e57e/Name",
+      "Offering/Individual/10008_f020701ae298d9e47b40921f06a0bc56/Name"
+    ],
+    "10009": [
+      "Offering/Individual/10009_671fe1a61c5c6144eba9f92c8e75e354/Name",
+      "Offering/Individual/10009_b7d0b132c74fa4b41a27cd8c19d6557b/Name"
+    ],
+    "10010": [
+      "Offering/Individual/10010_e3c747df139b03d4ebac57e555e315e5/Name",
+      "Offering/Individual/10010_cf4360f8cdc30a943acb5f3f30c8b999/Name"
+    ],
+    "10011": [
+      "Offering/Individual/10011_2114e5c153412084c8eca96ef52993b3/Name",
+      "Offering/Individual/10011_5d4a6163925041a45831e7f2cd011d02/Name"
+    ],
+    "10012": [
+      "Offering/Individual/10012_9adc55964d965ca44b8fee6f97f16f68/Name",
+      "Offering/Individual/10012_0a6f096ac582cbd4886c11629f4fbab0/Name"
+    ],
+    "13": [
+      "Offering/Individual/13_fe5dc4542019e1d4c99c9b4c9d748486/Name",
+      "Offering/Individual/13_b9ab34222977b2b48a878462ecd87289/Name"
+    ],
+    "15": [
+      "Offering/Individual/15_a5386eb21d47f8947957e320df1c52ee/Name",
+      "Offering/Individual/15_1f1b6dffe4515af4886573e8265d2c8e/Name"
+    ],
+    "16": [
+      "Offering/Individual/16_19ec9ae3ac6790c42931973d72ccc477/Name",
+      "Offering/Individual/16_a743e99f85012384c83402e0e840fcd6/Name"
+    ],
+    "18": [
+      "Offering/Individual/18_df2308e7750dfc246acae34e6692372a/Name",
+      "Offering/Individual/18_af55272311b135b47a76ce01b025a1db/Name"
+    ],
+    "19": [
+      "Offering/Individual/19_3c9d95a5607a4814bb7b69742fe90764/Name",
+      "Offering/Individual/19_1edabc4157d2f2940a604b6dff03dfb2/Name"
+    ],
+    "2": [
+      "Offering/Individual/2_4b894aa32fa17f948b889cb5f8471936/Name",
+      "Offering/Individual/2_9f086a653354ac4498a01affa42f39a9/Name"
+    ],
+    "20": [
+      "Offering/Individual/20_fc00ffbf95306fa4ea23a5a2b60f5c18/Name",
+      "Offering/Individual/20_bb041ad2c1df9da468e523a88d2320cd/Name"
+    ],
+    "20001": [
+      "Offering/Individual/20001_70d9512f41939464e9ac7c5b4187bad5/Name",
+      "Offering/Individual/20001_7b9b3852a43d4194787921816eee766f/Name",
+      "Offering/Individual/20001_41dc22d04314c684eb2604587e9a342c/Name"
+    ],
+    "20002": [
+      "Offering/Individual/20002_690cc168cb7bf874fbce112586063388/Name",
+      "Offering/Individual/20002_0a9b9291b307fcb48983f37179e6d2c7/Name",
+      "Offering/Individual/20002_90a81c8daff182640831dbf71336899e/Name"
+    ],
+    "20003": [
+      "Offering/Individual/20003_b25e6fb63c5f26943b9e9f98eb889acd/Name",
+      "Offering/Individual/20003_8a75c24556f7ff543ab6dccf4f5cf05e/Name",
+      "Offering/Individual/20003_61ec16696a04b754abcd35a301686237/Name"
+    ],
+    "20004": [
+      "Offering/Individual/20004_d79ea395432258b4abe2ccedffd1ac5c/Name",
+      "Offering/Individual/20004_621058e15fc775744949c119b18dce45/Name",
+      "Offering/Individual/20004_a9cba34ffaba3cb44bd8eb40c0e47c1a/Name"
+    ],
+    "20005": [
+      "Offering/Individual/20005_90d0300672065e04dbed06a8d7ab0bef/Name",
+      "Offering/Individual/20005_a6974acc4d207e448a679b3d830c8a90/Name",
+      "Offering/Individual/20005_99efb0a78296d0744b55b4e43487c3ca/Name"
+    ],
+    "20006": [
+      "Offering/Individual/20006_28aecdbd10186824595c32ed7b8ec164/Name",
+      "Offering/Individual/20006_6c3d787238cf7b94a83b17c083bcaad1/Name",
+      "Offering/Individual/20006_5967b102d29c53f459d49ec7fd593b98/Name"
+    ],
+    "20007": [
+      "Offering/Individual/20007_54df1706cf06a4d4ea4b6d231635f9cf/Name",
+      "Offering/Individual/20007_c39e2d654f6393c4a93f2d821f8e5f03/Name",
+      "Offering/Individual/20007_86d97c9ccc51d9645b3986b1d0d2c4ce/Name"
+    ],
+    "20008": [
+      "Offering/Individual/20008_e97537aec6129464887e1e275f37243b/Name",
+      "Offering/Individual/20008_b1b1a86caf39d3742aca7456c707e7e5/Name",
+      "Offering/Individual/20008_1f6844669b8a6ce43984097d306dd990/Name"
+    ],
+    "20009": [
+      "Offering/Individual/20009_08f53d82e37bba141a5bfc2fcbf6c540/Name",
+      "Offering/Individual/20009_b47634a5d08ed4641a767e1bd895abc6/Name",
+      "Offering/Individual/20009_bc265bb76aad14944a43079c32b305a7/Name"
+    ],
+    "20010": [
+      "Offering/Individual/20010_0e9d465963ebd4f408923e177d653d10/Name",
+      "Offering/Individual/20010_3b4fb5b813392e9449c2e821812a38bc/Name",
+      "Offering/Individual/20010_3d381ca277f1ecf4fa39612d71fdb92c/Name"
+    ],
+    "20011": [
+      "Offering/Individual/20011_6fa34af6b076d334d8d615d9619fe9ed/Name",
+      "Offering/Individual/20011_856188c18fdd9c9439acb9626c00011e/Name",
+      "Offering/Individual/20011_6e1ddb42d78643040a0b1f86b3251831/Name"
+    ],
+    "20012": [
+      "Offering/Individual/20012_70509b9896cad894d8456a8877b43c21/Name",
+      "Offering/Individual/20012_2deaa3223c5ffdc4b99a0577a7ce5c3b/Name",
+      "Offering/Individual/20012_ecafef26a8f70c141b127ffa19d58b5d/Name"
+    ],
+    "20013": [
+      "Offering/Individual/20013_ae76f7dd8b893d640a6b7edd20373486/Name",
+      "Offering/Individual/20013_0e46a7b70b5070945a8d09bfadb48003/Name",
+      "Offering/Individual/20013_e3e63b61bbd951e44bf20c7cafaffb56/Name"
+    ],
+    "20014": [
+      "Offering/Individual/20014_88a57b42059ea324a9f18e322bf5f8f3/Name",
+      "Offering/Individual/20014_d1d4e8033f40c98448452f40c9807ed8/Name",
+      "Offering/Individual/20014_cc22a3cfaf185294281f93134851a515/Name"
+    ],
+    "20015": [
+      "Offering/Individual/20015_630a2b87015bb2a42ab57b4a5e0c17fe/Name",
+      "Offering/Individual/20015_251fdf1343f598d42878c6ea5e84e063/Name",
+      "Offering/Individual/20015_873fff7375b4d2842a19efd528cb6470/Name"
+    ],
+    "20016": [
+      "Offering/Individual/20016_9c46da9ece6f54442a2662c43086eef1/Name",
+      "Offering/Individual/20016_e4582cb4f5fae1141afff6746d340a85/Name",
+      "Offering/Individual/20016_fe619d20678850f41be2f11d58fbdbef/Name"
+    ],
+    "20017": [
+      "Offering/Individual/20017_0d1c4213ee802184fbc5a966568c3af4/Name",
+      "Offering/Individual/20017_2e775daf717681f468fb4d0d525309bb/Name",
+      "Offering/Individual/20017_daaf59e22b3860b4c9847cabefff022b/Name"
+    ],
+    "20018": [
+      "Offering/Individual/20018_b0a318aa30e17ed43ad107c8d70ef5f5/Name",
+      "Offering/Individual/20018_7bcada0939b13304eab8a7c99278d58c/Name",
+      "Offering/Individual/20018_47381b8c910c0034cbc5ac2d1561fb6e/Name"
+    ],
+    "20019": [
+      "Offering/Individual/20019_efe234916428efa468caa55b1971c2f6/Name",
+      "Offering/Individual/20019_a937097cb1f5fd54e9ef1d4226228cdd/Name",
+      "Offering/Individual/20019_aed9ad2f4e999964683380af1f347392/Name"
+    ],
+    "20020": [
+      "Offering/Individual/20020_840c771e14810c449b200332ea453490/Name",
+      "Offering/Individual/20020_324ba1f830b1e88499fc72b0994c55d7/Name",
+      "Offering/Individual/20020_7eeeccfbd7e87b846afd4c87904ad9c7/Name"
+    ],
+    "20021": [
+      "Offering/Individual/20021_8cfbef24bdb5dda4d8fa6ffb9f62f992/Name1",
+      "Offering/Individual/20021_8b9d7a9795790c745ba242ef4c483f1a/Name1",
+      "Offering/Individual/20021_797d9442fe15f084f833ee2ff278e7f9/Name1"
+    ],
+    "20022": [
+      "Offering/Individual/20022_001da74376d318e439e98b8cf2a18c91/Name",
+      "Offering/Individual/20022_b6b34ce92d4694a44882614196fa17a7/Name",
+      "Offering/Individual/20022_a28c10312675f2e46b9463789c97e510/Name"
+    ],
+    "20023": [
+      "Offering/Individual/20023_184c8a2bf82f45c40ae1f8c03e1cf510/Name",
+      "Offering/Individual/20023_7cd3766a61900b041823c8d7d7271a45/Name",
+      "Offering/Individual/20023_cef7eb4a66136c44abc1bcc5a498f6e9/Name"
+    ],
+    "20024": [
+      "Offering/Individual/20024_b37b95d3ccd215840ba0401abe84ee9c/Name",
+      "Offering/Individual/20024_c46682ec4f0e4674c85238ccd5486d6d/Name",
+      "Offering/Individual/20024_0cc6df0ebc4b3e24a95ef48f4dadf973/Name"
+    ],
+    "20025": [
+      "Offering/Individual/20025_cdf90f950ec49c24681919f944f9f3e9/Name",
+      "Offering/Individual/20025_24f0176a33a79a542af19f5de50869ab/Name",
+      "Offering/Individual/20025_0564d12767b37ca468477377d8fc6ad4/Name"
+    ],
+    "20026": [
+      "Offering/Individual/20026_fa49edfda57cd4e4395a4cdd748ba983/Name",
+      "Offering/Individual/20026_1d72774587c57fe4fb5c8c08b8ac78cc/Name",
+      "Offering/Individual/20026_51d4999234dba3842a2363cec38b2101/Name"
+    ],
+    "20027": [
+      "Offering/Individual/20027_e6f946fa5dbf3c0499e44ff6cbb98868/Name",
+      "Offering/Individual/20027_dbf86f4a34e6e48429d0c4a93fbb8fb5/Name",
+      "Offering/Individual/20027_70b336d40f95b914ab26fbee3bc1145f/Name"
+    ],
+    "20028": [
+      "LingYong/Individual/20028_ea486e14324412b4da9c873b8df5ebe7/Name",
+      "LingYong/Individual/20028_a8afcb61147a5264b8dc7c596b545f0d/Name",
+      "LingYong/Individual/20028_a429baf5dd34fae4eaefbf445cafbd0b/Name"
+    ],
+    "20033": [
+      "Offering/Individual/20033_0a37db3f3e4f0884a946f7df257beec5/Name",
+      "Offering/Individual/20033_d17463127412247458b97da649c9e33b/Name",
+      "Offering/Individual/20033_0163544f06c180c46ba729da75e3de00/Name"
+    ],
+    "20034": [
+      "Offering/Individual/20034_125658c12c94ef147b55457c59abeda5/Name",
+      "Offering/Individual/20034_9770bd462d610664692ab62a0cdb71b2/Name",
+      "Offering/Individual/20034_ef5e814200e556841a0303ef2b3f1060/Name"
+    ],
+    "20035": [
+      "Offering/Individual/20035_f0d8c5ee6f1c0c94696e1d37e413c1d2/Name",
+      "Offering/Individual/20035_31c6848e19b7c694cae234da9ee8c75b/Name",
+      "Offering/Individual/20035_38d601ecdc85b344589d535ecb24d545/Name"
+    ],
+    "20036": [
+      "Offering/Individual/20036_321c86cf9f2822b499b5fd34b629192f/Name",
+      "Offering/Individual/20036_234273b3a424c594a856f68e1f67c045/Name",
+      "Offering/Individual/20036_0b46a726dd3b3d24e996c5c3bc439601/Name"
+    ],
+    "20037": [
+      "Offering/Individual/20037_4d63d128202ae3148a00bf5f1d08f8ae/Name",
+      "Offering/Individual/20037_076b2fb084dfdc74b9b27f01c6b93b92/Name",
+      "Offering/Individual/20037_7953c186ad8660747b9d6865016fc0e7/Name"
+    ],
+    "20038": [
+      "Offering/Individual/20038_ebc7eb09ddbf6b1409cc454d10853059/Name",
+      "Offering/Individual/20038_eea896e29a362b84483032d617befc8b/Name",
+      "Offering/Individual/20038_d5c3c0d1bb6b8754981fbf28eb849e3c/Name"
+    ],
+    "20039": [
+      "LingYong/Individual/20039_df25ebc1791e1c445b79c608ee045aca/Name",
+      "LingYong/Individual/20039_719cf598c5387bc41bf2b2047f1f91ff/Name",
+      "LingYong/Individual/20039_7aafdf3583e2c8344af4b07e3f2d8147/Name"
+    ],
+    "20040": [
+      "LingYong/Individual/20040_87e142fbd88c5c6428c1dc8bf7398b6e/Name",
+      "LingYong/Individual/20040_0f7a65a372c04e048b5fa9a7b93d76b8/Name",
+      "LingYong/Individual/20040_8be3200b4abebe645afa28e38df58dc5/Name"
+    ],
+    "20041": [
+      "LingYong/Individual/20041_71fbd3d5740c65f42bcb7e4032ff2ddf/Name",
+      "LingYong/Individual/20041_7da0318e7ae793440992414085801d44/Name",
+      "LingYong/Individual/20041_0c4a844e740dda04ab8993106e3f5d0a/Name"
+    ],
+    "20042": [
+      "LingYong/Individual/20042_b65ad59679a91174eb44e863e11c4681/Name",
+      "LingYong/Individual/20042_551685a8823866947a89c3ce7f4008e7/Name",
+      "LingYong/Individual/20042_7e3d4a10048157646b85ef2fcceb27c0/Name"
+    ],
+    "20043": [
+      "LingYong/Individual/20043_3d8c1a1bc84ce304cb1a118381462429/Name",
+      "LingYong/Individual/20043_2945f65234d6e91428c55ca8dc0aa570/Name",
+      "LingYong/Individual/20043_25036e7a588279940a5d41a63c4d1ce7/Name"
+    ],
+    "20044": [
+      "LingYong/Individual/20044_bd09d409df6957e49901df2fe17c61ab/Name",
+      "LingYong/Individual/20044_2aaec0db22009454486fb85aef7850f8/Name",
+      "LingYong/Individual/20044_e730997b0c327f44ab08ee4f229cdcfc/Name"
+    ],
+    "21": [
+      "Offering/Individual/21_be74817cbe75b3248aff0d8acc7643f5/Name",
+      "Offering/Individual/21_f9069be3ef01dd94e983acbba45e4082/Name"
+    ],
+    "22": [
+      "Offering/Individual/22_aa36ca14cfb26ba48b2894681b0c7522/Name",
+      "Offering/Individual/22_68f86a1867fffe14c9a802c7ca37beaa/Name"
+    ],
+    "23": [
+      "Offering/Individual/23_ed61e3a0e1b598040860f0d29da710ac/Name",
+      "Offering/Individual/23_8c3f44b41c404c749a58b88c80b7e9f8/Name"
+    ],
+    "25": [
+      "Offering/Individual/25_889704161f5ca7d43952087c6ceafc8c/Name",
+      "Offering/Individual/25_7a9e436b7896ff54f8060d5d3d45806f/Name"
+    ],
+    "26": [
+      "Offering/Individual/26_becf79e29b4037d4f8f1ca95bab37bbc/Name",
+      "Offering/Individual/26_1d3ee37a6554eeb41b8726aa99f8e3a2/Name"
+    ],
+    "27": [
+      "Offering/Individual/27_f965fa3439ef8b5489a2ee10f0936f62/Name",
+      "Offering/Individual/27_eba2e1ffa65a1be4196b77b35a3d00ab/Name"
+    ],
+    "28": [
+      "Offering/Individual/28_e73a9a4617ce5a24892a2a104d8a4239/Name",
+      "Offering/Individual/28_91f6a70e6f1873c47aacca9c5c2f4687/Name"
+    ],
+    "29": [
+      "Offering/Individual/29_fa61ab6d1d0d8b743b50d2f634a4890a/Name",
+      "Offering/Individual/29_1787edbc231ca594cb01594168ee74be/Name"
+    ],
+    "3": [
+      "Offering/Individual/3_e5d0a756badaa844c98c4310eba8fa8e/Name",
+      "Offering/Individual/3_5d5b396153fcb094c942e02ea234eaa9/Name"
+    ],
+    "30": [
+      "Offering/Individual/30_9027724f7eb2c2e41b5287594a215287/Name",
+      "Offering/Individual/30_d91872fea4a51934286d9c59ee7a945c/Name"
+    ],
+    "31": [
+      "Offering/Individual/31_45c492040bb63c84b9e375e867a3d245/Name",
+      "Offering/Individual/31_2b95e775b15b0ce4993b601595c6c8ca/Name"
+    ],
+    "32": [
+      "Offering/Individual/32_d2755a550aeed584ea4e8fd51a18c1ee/Name",
+      "Offering/Individual/32_69829492c985d0e48a08c72db82a56ea/Name"
+    ],
+    "35": [
+      "Offering/Individual/35_3aa4307037e07054c92bbf3460aa946e/Name",
+      "Offering/Individual/35_ceed66c51d2085048a3a7ad241aa43b1/Name"
+    ],
+    "36": [
+      "Offering/Individual/36_c302b7adf722e3541a069c6c485a92db/Name",
+      "Offering/Individual/36_90210e5dda53e27489fdcb02d2fac586/Name"
+    ],
+    "37": [
+      "Offering/Individual/37_c01ffb58314bc0a4fb37e5586b2ac3ad/Name",
+      "Offering/Individual/37_37feb0eb9a49d4f4a935de97702257f7/Name"
+    ],
+    "39": [
+      "Offering/Individual/39_d188d1f9ac27e2e4bbf15b9842130f48/Name",
+      "Offering/Individual/39_f54b2ae05669d9e4598c5696f394d1f5/Name"
+    ],
+    "4": [
+      "Offering/Individual/4_642c3eb7649b46a488e0cc77fb23c244/Name",
+      "Offering/Individual/4_e02ee2f4cf2d4dd45adcd5f9682ca814/Name"
+    ],
+    "40": [
+      "Offering/Individual/40_dbe5be82774ed3144a4434695e51f608/Name",
+      "Offering/Individual/40_807ff7da96b52164aa1777f8ff00fe4a/Name"
+    ],
+    "8": [
+      "Offering/Individual/8_452421dd8a668a343a3daa1239c10776/Name",
+      "Offering/Individual/8_3b9ec501fcd8a2749a43aff9d7062494/Name"
+    ],
+    "9": [
+      "Offering/Individual/9_aca472a0c1e38cf4d9654791a7bd2651/Name",
+      "Offering/Individual/9_7a43247dbea09c14794cd156a8afc3ef/Name"
+    ]
+  },
+  "sourceHashes": {
+    "globalgamemanagers.assets": "25c2c2467dd652c476584805e0e53a89c0b0df645a7263f37cdab8ffb36468d5",
+    "sharedassets0.assets": "c339ffe294d7d177deb42e7d538f978cc1332bccbb1bbc38d592185852a547e3",
+    "sharedassets3.assets": "107b456211ca1ec1e5e16d56d899a0efc28884f2a6b6e1ef261049064cc20c2b"
+  }
+}

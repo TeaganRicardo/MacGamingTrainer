@@ -8,6 +8,7 @@
 #include "MahjongPatternUnlock.h"
 #include "MahjongRoleLevels.h"
 #include "MahjongRoleUnlock.h"
+#include "MahjongCollectionDiscovery.h"
 
 static Object *targets[64];
 static uintptr_t nextHandle = 1;
@@ -34,6 +35,14 @@ static bool parseRole(const char *text, RoleLevelRequest *request) {
 static bool parseUnlock(const char *text, PatternRequest *request) {
     MGTMailboxRequest packet={1,(const unsigned char *)text,strlen(text)};
     return parseRoleUnlock(&packet,request);
+}
+static bool parseDiscoveryText(const char *text,DiscoveryRequest *request){
+    MGTMailboxRequest packet={1,(const unsigned char*)text,strlen(text)};
+    return parseDiscovery(&packet,request);
+}
+static bool parseEligibilityText(const char *text,EligibilityRequest *request){
+    MGTMailboxRequest packet={1,(const unsigned char*)text,strlen(text)};
+    return parseEligibility(&packet,request);
 }
 int main(void) {
     managed.gchandle_new_weakref = weakRef;
@@ -128,6 +137,28 @@ int main(void) {
     snprintf(text,sizeof(text),"role_unlock:%s:0:33,1,1",profileBinding.token);assert(!parseUnlock(text,&unlock));
     snprintf(text,sizeof(text),"role_unlock:%s:0:33,1,4",original);assert(parseUnlock(text,&unlock));
     assert(executeRoleUnlock(unlock,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
+    DiscoveryRequest discovery;
+    snprintf(text,sizeof(text),"discover:%s:3:18:1,18,35",profileBinding.token);
+    assert(parseDiscoveryText(text,&discovery)&&discovery.domain==DISC_TILE&&discovery.requested==18&&discovery.catalog[DISC_TILE].count==3);
+    snprintf(text,sizeof(text),"discover:%s:4:0:1,2;4;5,6;7,8",profileBinding.token);
+    assert(parseDiscoveryText(text,&discovery)&&discovery.domain==DISC_ALL&&discovery.catalog[DISC_RELIC].ids[0]==4);
+    snprintf(text,sizeof(text),"discover:%s:4:0:1,2;4;5,6",profileBinding.token);assert(!parseDiscoveryText(text,&discovery));
+    snprintf(text,sizeof(text),"discover:%s:4:1:1,2;4;5,6;7,8",profileBinding.token);assert(!parseDiscoveryText(text,&discovery));
+    snprintf(text,sizeof(text),"discover:%s:0:3:1,2",profileBinding.token);assert(!parseDiscoveryText(text,&discovery));
+    snprintf(text,sizeof(text),"discover:%s:0:1:1,1",profileBinding.token);assert(!parseDiscoveryText(text,&discovery));
+    snprintf(text,sizeof(text),"discover:%s:4:0:1,2;4;5,6;7,8",original);assert(parseDiscoveryText(text,&discovery));
+    assert(executeDiscovery(discovery,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
+    EligibilityRequest availability;
+    snprintf(text,sizeof(text),"eligibility:%s:1:18:1,18,35",profileBinding.token);
+    assert(parseEligibilityText(text,&availability)&&availability.domain==AVAIL_RELIC&&availability.requested==18);
+    assert(!strcmp(eligibilityNames[availability.domain],"relic"));
+    snprintf(text,sizeof(text),"eligibility:%s:2:0:1,2;4",profileBinding.token);
+    assert(parseEligibilityText(text,&availability)&&availability.domain==AVAIL_ALL&&availability.catalog[AVAIL_RELIC].ids[0]==4);
+    snprintf(text,sizeof(text),"eligibility:%s:2:0:1,2",profileBinding.token);assert(!parseEligibilityText(text,&availability));
+    snprintf(text,sizeof(text),"eligibility:%s:3:0:1,2;4",profileBinding.token);assert(!parseEligibilityText(text,&availability));
+    snprintf(text,sizeof(text),"eligibility:%s:1:2:1,18,35",profileBinding.token);assert(!parseEligibilityText(text,&availability));
+    snprintf(text,sizeof(text),"eligibility:%s:2:0:1,2;4",original);assert(parseEligibilityText(text,&availability));
+    assert(executeEligibility(availability,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
     clearProfileBinding();
     assert(!profileBinding.token[0]);
     puts("mahjong_profile_binding_ok");

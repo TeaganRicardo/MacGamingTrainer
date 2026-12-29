@@ -24,9 +24,11 @@ struct DemonicMahjongNativeStatus: Decodable {
     let match: DemonicMahjongMatch.Status?
     let mapVitals: DemonicMahjongMatch.MapVitals?
     let inventory: DemonicMahjongInventory.Status?
+    let tiles: DemonicMahjongTiles.Status?
     let economy: DemonicMahjongEconomy.Status?
     let patterns: DemonicMahjongPatterns.Status?
     let characterCatalog: DemonicMahjongRoleUnlock.Status?
+    let collections: DemonicMahjongCollectionDiscovery.Status?
     let roles: [DemonicMahjongRoles.Row]?
     let speed: Double?
     let speedAvailable: Bool?
@@ -37,7 +39,16 @@ struct DemonicMahjongNativeStatus: Decodable {
     let finalScoreAvailable: Bool?
     let finalScorePoints: Int?
     let finalScoreActive: Bool?
+    let baseScoreAvailable, baseScoreActive, fanCountAvailable, fanCountActive: Bool?
+    let ordinaryScoreAvailable, ordinaryScoreActive, independentScoreAvailable, independentScoreActive: Bool?
+    let baseScoreTarget, fanCountTarget, ordinaryScorePoints, independentScorePoints: Int?
     let opponentScoreGuardAvailable, opponentScoreGuardEnabled, opponentScoreGuard: Bool?
+    let keepOfferingOwner: String?
+    let keepOfferingAvailable, keepOfferingEnabled, keepOffering: Bool?
+    let freeMetaOwner: String?
+    let freeMetaAvailable, freeMetaEnabled, freeMeta: Bool?
+    let oneHealthOwner: String?
+    let oneHealthAvailable, oneHealthEnabled, oneHealth: Bool?
 
     var consistent: Bool {
         command == "status" &&
@@ -373,6 +384,9 @@ final class DemonicMahjongSession {
             if row.method == "set_profile_currency" {
                 return DemonicMahjongProgression.CurrencyRequest.recoveryExpectation(context)
             }
+            if let tile = DemonicMahjongTiles.Request.recoveryExpectation(method: row.method, context: context) {
+                return tile
+            }
             if row.method == "remove_spirit" {
                 return DemonicMahjongInventory.RemoveSpiritRequest.recoveryExpectation(context)
             }
@@ -381,6 +395,11 @@ final class DemonicMahjongSession {
             }
             if row.method == "unlock_pattern" || row.method == "unlock_all_patterns" {
                 guard let action = DemonicMahjongPatterns.Request.recoveryExpectation(context),
+                      action.method == row.method else { return nil }
+                return action
+            }
+            if row.method.hasPrefix("discover_") {
+                guard let action = DemonicMahjongCollectionDiscovery.Request.recoveryExpectation(context),
                       action.method == row.method else { return nil }
                 return action
             }
@@ -400,7 +419,13 @@ final class DemonicMahjongSession {
             if row.method == "set_game_speed" {
                 return DemonicMahjongSpeed.Request.recoveryExpectation(context)
             }
-            if row.method == "set_score_effect" {
+            if row.method == "set_one_health" {
+                return try? DemonicMahjongChallenge.recover(method: row.method, proofContext: context)
+            }
+            if row.method == "keep_offerings" || row.method == "free_meta" {
+                return try? DemonicMahjongScopedToggle.Request.recoveryExpectation(method: row.method, context: context)
+            }
+            if row.method == "set_score_effect" || row.method == "set_score_lock" {
                 return try? DemonicMahjongScoreEffects.recover(method: row.method, proofContext: context)
             }
             if row.method == "set_match_guard" {
@@ -530,7 +555,13 @@ final class DemonicMahjongSession {
         if speedMayBeOwned || runtime.observed?.healthGuardEnabled == true ||
             runtime.observed?.soulGuardEnabled == true ||
             runtime.observed?.opponentScoreGuardEnabled == true ||
-            runtime.observed?.finalScorePoints.map({ $0 != 100 }) == true {
+            runtime.observed?.keepOfferingEnabled == true ||
+            runtime.observed?.freeMetaEnabled == true ||
+            runtime.observed?.oneHealthEnabled == true ||
+            runtime.observed?.finalScorePoints.map({ $0 != 100 }) == true ||
+            runtime.observed?.ordinaryScorePoints.map({ $0 != 100 }) == true ||
+            runtime.observed?.independentScorePoints.map({ $0 != 100 }) == true ||
+            runtime.observed?.baseScoreTarget != nil || runtime.observed?.fanCountTarget != nil {
             do { _ = try clearEffects(requestID: requestID, until: deadline, resetDesired: resetDesired) }
             catch { close(); throw error }
         }

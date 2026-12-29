@@ -1,0 +1,75 @@
+import Foundation
+
+enum TileWireFixture {
+    private struct Failure: Error { let message: String }
+    private static func check(_ condition: Bool, _ description: String) throws {
+        guard condition else { throw Failure(message: description) }
+    }
+    static func run() throws {
+        let owner = "0123456789abcdef0123456789abcdef"
+        let deckOwner = "fedcba9876543210fedcba9876543210"
+        func bytes(_ object: [String: Any]) throws -> Data { try JSONSerialization.data(withJSONObject: object) }
+        func zone(_ owner: String, version: Int, rows: [[String: Int]]) -> [String: Any] {
+            ["owner": owner, "version": version, "writable": true, "replaceAvailable": true, "faces": [1, 12, 34], "rows": rows]
+        }
+        func status(hand: [String: Any], deck: [String: Any]) -> [String: Any] {
+            ["command": "status", "runtimeReady": true, "managerObservation": "present", "managerInstance": -1,
+             "globalObservation": "present", "globalInstance": -2, "saveObservation": "present", "saveSlot": 0,
+             "hasSaver": true, "currencyWritable": false, "tiles": ["hand": hand, "deck": deck]]
+        }
+        let h = zone(owner, version: 4, rows: [["instance": 17, "face": 1], ["instance": 23, "face": 1]])
+        let d = zone(deckOwner, version: 7, rows: [["instance": 0, "face": 12], ["instance": 0, "face": 12]])
+        let native = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(status(hand: h, deck: d)))
+        let request = try DemonicMahjongTiles.Request(command: "replace_hand_tile",
+            fields: ["tileOwner": .string(owner), "tile": .string("\(owner):4:1:23:1"), "kind": .string("34")])
+        let mutation = try request.mutation()
+        try check(mutation.admits(native) && String(decoding: mutation.packet, as: UTF8.self) ==
+                  "replace_hand_tile:\(owner):4:1:23:1:34", "exact physical instance among same-face hand entries")
+        let edited = zone(owner, version: 4, rows: [["instance": 17, "face": 1], ["instance": 23, "face": 34]])
+        let receipt: [String: Any] = ["command": "replace_hand_tile", "owner": owner, "selection": "4:1:23:1:34",
+            "requested": 34, "actual": 34, "status": status(hand: edited, deck: d)]
+        guard let reply = mutation.decode(try bytes(receipt)) else { throw Failure(message: "exact hand readback") }
+        let replacement = request.replacement(reply.status.tiles)
+        try check(replacement?.previous == "\(owner):4:1:23:1" && replacement?.successor == "\(owner):4:1:23:34",
+                  "same physical hand object only has exact successor")
+        let wrong = zone(owner, version: 4, rows: [["instance": 17, "face": 34], ["instance": 23, "face": 1]])
+        try check(mutation.decode(try bytes(receipt.merging(["status": status(hand: wrong, deck: d)]) { _,new in new })) == nil,
+                  "wrong equal-face object is not accepted")
+        try check(DemonicMahjongTiles.Request.recoveryExpectation(method: mutation.method, context: mutation.proofContext)?
+            .decode(try bytes(receipt)) != nil, "retained exact hand proof")
+        let remove = try DemonicMahjongTiles.Request(command: "remove_deck_tile",
+            fields: ["tileOwner": .string(deckOwner), "tile": .string("\(deckOwner):7:1:0:12")]).mutation()
+        try check(remove.admits(native), "exact ordered occurrence in a duplicated wall")
+        let deckEdit = try DemonicMahjongTiles.Request(command: "replace_deck_tile",
+            fields: ["tileOwner": .string(deckOwner), "tile": .string("\(deckOwner):7:0:0:12"), "kind": .string("34")])
+        let deckReplace = try deckEdit.mutation()
+        try check(deckReplace.admits(native), "exact deck index replacement")
+        let afterReplace = zone(deckOwner, version: 8, rows: [["instance": 0, "face": 34], ["instance": 0, "face": 12]])
+        let deckReplaceReceipt: [String: Any] = ["command": "replace_deck_tile", "owner": deckOwner,
+            "selection": "7:0:0:12:34", "requested": 34, "actual": 34, "status": status(hand: h, deck: afterReplace)]
+        guard let deckReply = deckReplace.decode(try bytes(deckReplaceReceipt)) else {
+            throw Failure(message: "same deck index and owner readback")
+        }
+        try check(deckEdit.replacement(deckReply.status.tiles)?.successor == "\(deckOwner):8:0:0:34",
+                  "exact edited deck ordinal is retained")
+        let wrongDeck = zone(deckOwner, version: 8, rows: [["instance": 0, "face": 12], ["instance": 0, "face": 34]])
+        try check(deckReplace.decode(try bytes(deckReplaceReceipt.merging(["status": status(hand: h, deck: wrongDeck)]) { _,new in new })) == nil,
+                  "same face at wrong ordinal is not accepted")
+        let added = try DemonicMahjongTiles.Request(command: "add_deck_tile",
+            fields: ["tileOwner": .string(deckOwner), "tileVersion": .integer(7), "kind": .string("34")]).mutation()
+        try check(added.admits(native), "actual current wall catalog permits exact add")
+        let stale = zone(deckOwner, version: 8, rows: [["instance": 0, "face": 12], ["instance": 0, "face": 12]])
+        let changed = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(status(hand: h, deck: stale)))
+        try check(!remove.admits(changed) && !added.admits(changed), "wall generation retires old commands")
+        var page = WorkbenchState(connected: true, controls: [:])
+        DemonicMahjongTiles.project(&page, status: native.tiles, writable: true)
+        try check(page.controls["handTileInstance"]?.choices?.count == 2 &&
+                  page.controls["deckTileInstance"]?.choices?.count == 2 &&
+                  page.controls["replaceHandTile"]?.allowedSubjects?.count == 2 &&
+                  page.controls["removeDeckTile"]?.allowedSubjects?.count == 2 &&
+                  page.controls["replaceDeckTile"]?.allowedSubjects?.count == 2 &&
+                  page.controls["addDeckTile"]?.binding?["tileVersion"] == .integer(7),
+                  "actual physical choices and scoped bindings")
+        print("demonic_mahjong_tile_wire_ok")
+    }
+}

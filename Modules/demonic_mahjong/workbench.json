@@ -256,13 +256,26 @@
               "icon": "chart",
               "edit": {
                 "action": {
-                  "command": "planned",
-                  "valueParam": "value"
+                  "command": "set_score_effect",
+                  "valueParam": "value",
+                  "params": {
+                    "effect": "base"
+                  }
                 },
                 "count": {
                   "minimum": 0,
                   "maximum": 1000000000000000,
                   "whole": true
+                }
+              },
+              "lock": {
+                "id": "baseScoreLock",
+                "action": {
+                  "command": "set_score_lock",
+                  "params": {
+                    "effect": "base"
+                  },
+                  "valueParam": "locked"
                 }
               }
             },
@@ -273,13 +286,26 @@
               "icon": "pattern",
               "edit": {
                 "action": {
-                  "command": "planned",
-                  "valueParam": "value"
+                  "command": "set_score_effect",
+                  "valueParam": "value",
+                  "params": {
+                    "effect": "fan"
+                  }
                 },
                 "count": {
                   "minimum": 0,
-                  "maximum": 99999999,
+                  "maximum": 1000000000000000,
                   "whole": true
+                }
+              },
+              "lock": {
+                "id": "fanCountLock",
+                "action": {
+                  "command": "set_score_lock",
+                  "params": {
+                    "effect": "fan"
+                  },
+                  "valueParam": "locked"
                 }
               }
             },
@@ -291,8 +317,11 @@
               "style": "percent",
               "edit": {
                 "action": {
-                  "command": "planned",
-                  "valueParam": "value"
+                  "command": "set_score_effect",
+                  "valueParam": "value",
+                  "params": {
+                    "effect": "ordinary"
+                  }
                 },
                 "percent": {
                   "minimum": 0,
@@ -312,8 +341,11 @@
               "style": "percent",
               "edit": {
                 "action": {
-                  "command": "planned",
-                  "valueParam": "value"
+                  "command": "set_score_effect",
+                  "valueParam": "value",
+                  "params": {
+                    "effect": "independent"
+                  }
                 },
                 "percent": {
                   "minimum": 0,
@@ -542,7 +574,7 @@
               "help": "demonicMahjong.control.keepOfferings.help",
               "icon": "gift",
               "action": {
-                "command": "planned",
+                "command": "keep_offerings",
                 "valueParam": "enabled"
               },
               "shortcut": true
@@ -554,7 +586,7 @@
               "help": "demonicMahjong.control.freeMetaPurchases.help",
               "icon": "coin",
               "action": {
-                "command": "planned",
+                "command": "free_meta",
                 "valueParam": "enabled"
               },
               "shortcut": false
@@ -609,7 +641,7 @@
               "help": "demonicMahjong.control.oneHealthChallenge.help",
               "icon": "cappedHeart",
               "action": {
-                "command": "planned",
+                "command": "set_one_health",
                 "valueParam": "enabled"
               },
               "shortcut": false
@@ -1041,7 +1073,8 @@
                 "kind": "choice",
                 "id": "handTileInstance",
                 "title": "demonicMahjong.input.handTileInstance",
-                "param": "tile"
+                "param": "tile",
+                "retainChoice": true
               },
               {
                 "kind": "choice",
@@ -1071,7 +1104,7 @@
                 "button": "demonicMahjong.button.replaceHandTile",
                 "help": "demonicMahjong.control.replaceHandTile.help",
                 "action": {
-                  "command": "planned"
+                  "command": "replace_hand_tile"
                 },
                 "inputIDs": [
                   "handTileInstance",
@@ -1183,7 +1216,8 @@
                 "kind": "choice",
                 "id": "deckTileInstance",
                 "title": "demonicMahjong.input.deckTileInstance",
-                "param": "tile"
+                "param": "tile",
+                "retainChoice": true
               },
               {
                 "kind": "choice",
@@ -1213,7 +1247,7 @@
                 "button": "demonicMahjong.button.replaceDeckTile",
                 "help": "demonicMahjong.control.replaceDeckTile.help",
                 "action": {
-                  "command": "planned"
+                  "command": "replace_deck_tile"
                 },
                 "inputIDs": [
                   "deckTileInstance",
@@ -1261,7 +1295,7 @@
                 "button": "demonicMahjong.button.removeDeckTile",
                 "help": "demonicMahjong.control.removeDeckTile.help",
                 "action": {
-                  "command": "planned"
+                  "command": "remove_deck_tile"
                 },
                 "inputIDs": [
                   "deckTileInstance"
@@ -1301,7 +1335,7 @@
               "icon": "plus",
               "button": "demonicMahjong.button.addDeckTile",
               "action": {
-                "command": "planned"
+                "command": "add_deck_tile"
               },
               "inputs": [
                 {
@@ -1541,14 +1575,15 @@
               "icon": "book",
               "button": "demonicMahjong.button.unlockSpiritCollection",
               "action": {
-                "command": "planned"
+                "command": "discover_spirit_collection"
               },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "unlockSpiritCollectionChoice",
                   "title": "demonicMahjong.input.unlockSpiritCollectionChoice",
-                  "param": "id"
+                  "param": "id",
+                  "retainChoice": true
                 }
               ]
             },
@@ -1560,14 +1595,15 @@
               "icon": "book",
               "button": "demonicMahjong.button.unlockRelicCollection",
               "action": {
-                "command": "planned"
+                "command": "discover_relic_collection"
               },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "unlockRelicCollectionChoice",
                   "title": "demonicMahjong.input.unlockRelicCollectionChoice",
-                  "param": "id"
+                  "param": "id",
+                  "retainChoice": true
                 }
               ]
             },
@@ -1579,14 +1615,15 @@
               "icon": "book",
               "button": "demonicMahjong.button.unlockOfferingCollection",
               "action": {
-                "command": "planned"
+                "command": "discover_offering_collection"
               },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "unlockOfferingCollectionChoice",
                   "title": "demonicMahjong.input.unlockOfferingCollectionChoice",
-                  "param": "id"
+                  "param": "id",
+                  "retainChoice": true
                 }
               ]
             },
@@ -1598,14 +1635,15 @@
               "icon": "book",
               "button": "demonicMahjong.button.unlockTileCollection",
               "action": {
-                "command": "planned"
+                "command": "discover_tile_collection"
               },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "unlockTileCollectionChoice",
                   "title": "demonicMahjong.input.unlockTileCollectionChoice",
-                  "param": "id"
+                  "param": "id",
+                  "retainChoice": true
                 }
               ]
             },
@@ -1683,7 +1721,7 @@
               "icon": "unlock",
               "button": "demonicMahjong.button.unlockAllCollections",
               "action": {
-                "command": "planned"
+                "command": "discover_all_collections"
               }
             },
             {

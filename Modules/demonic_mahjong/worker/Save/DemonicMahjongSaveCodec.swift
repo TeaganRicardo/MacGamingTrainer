@@ -11,9 +11,19 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
     private static let format = 9
     private static let currencyBounds = 0...Int(Int32.max)
     private let owner: SaveKey?
+    private let inventoryCatalog: DemonicMahjongSavedInventory.Catalog?
+    private let itemNames: DemonicMahjongInventory.NameTerms
 
-    init() { owner = nil }
-    private init(owner: SaveKey) { self.owner = owner }
+    init(catalog: DemonicMahjongSavedInventory.Catalog? = nil, itemNames: DemonicMahjongInventory.NameTerms = [:]) {
+        owner = nil
+        inventoryCatalog = catalog
+        self.itemNames = itemNames
+    }
+    private init(owner: SaveKey, catalog: DemonicMahjongSavedInventory.Catalog?, itemNames: DemonicMahjongInventory.NameTerms) {
+        self.owner = owner
+        inventoryCatalog = catalog
+        self.itemNames = itemNames
+    }
 
     static func isSlot(_ key: SaveKey) -> Bool {
         let parts = key.relativePath.split(separator: "/", omittingEmptySubsequences: false)
@@ -28,7 +38,7 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
 
     func selected(for source: SaveKey, snapshotID: String?) throws -> Self {
         guard Self.isSlot(source) else { throw SaveFailure.value("Select a physical Steam slot file.") }
-        return Self(owner: source)
+        return Self(owner: source, catalog: inventoryCatalog, itemNames: itemNames)
     }
 
     func acceptsTarget(_ key: SaveKey) -> Bool {
@@ -101,6 +111,7 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
         let currencySlots: [String: Int]
         let roles: [Role]
         let talents: [Talent]
+        let inventory: [DemonicMahjongSavedInventory.Entry]
     }
 
     func decode(_ bytes: Data) throws -> Document {
@@ -158,7 +169,8 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
             }
             return result
         }
-        return Document(storage: storage, currencySlots: slots, roles: ownedRoles(), talents: savedTalents())
+        return Document(storage: storage, currencySlots: slots, roles: ownedRoles(), talents: savedTalents(),
+                        inventory: DemonicMahjongSavedInventory.entries(root: root, storage: storage, catalog: inventoryCatalog))
     }
 
     func encode(_ document: Document) throws -> Data { document.storage.encoded() }
@@ -170,6 +182,8 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
         let role: Role?
         let field: RoleField?
         let talent: Talent?
+        var inventory: DemonicMahjongSavedInventory.Entry? = nil
+        var offset: Int { inventory?.offset ?? 0 }
     }
 
     private func entries(_ document: Document) -> [Entry] {
@@ -184,6 +198,9 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
         } + document.talents.map {
             Entry(id: $0.owner + ":level", slot: $0.levelSlot, bounds: 0...$0.prices.count,
                   role: nil, field: nil, talent: $0)
+        } + document.inventory.map {
+            Entry(id: $0.id, slot: $0.slot, bounds: $0.bounds,
+                  role: nil, field: nil, talent: nil, inventory: $0)
         }
     }
 
@@ -191,14 +208,17 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
         var domains = ["progression"]
         if !document.roles.isEmpty { domains.append("characters") }
         if !document.talents.isEmpty { domains.append("talents") }
+        if !document.inventory.isEmpty { domains.append("runInventory") }
         return domains.map { ["id": $0, "title": label($0, language)] }
     }
 
     func rows(_ document: Document, language: String) -> [SaveObject] {
         entries(document).map { entry in
-            let value = BackendFiles.integer(document.storage[entry.slot])!
-            let domain = entry.talent != nil ? "talents" : entry.role == nil ? "progression" : "characters"
+            let raw = BackendFiles.integer(document.storage[entry.slot])!
+            let value = raw + entry.offset
+            let domain = entry.inventory != nil ? "runInventory" : entry.talent != nil ? "talents" : entry.role == nil ? "progression" : "characters"
             func name(_ language: String) -> String {
+                if let inventory = entry.inventory { return BackendFiles.localizedText(inventory.titleKey(), language) }
                 if entry.talent != nil { return label("talentLevel", language) }
                 if let field = entry.field { return label(field.rawValue, language) }
                 return BackendFiles.localizedText("demonicMahjong.control." + entry.id, language)
@@ -207,13 +227,14 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
             let ownerName = entry.role.map { role in
                 BackendFiles.localizedTextIfPresent("demonicMahjong.saveEditor.role." + String(role.id), language)
                     ?? label("characterID", language, [String(role.id)])
-            } ?? entry.talent.map { label("talent." + String($0.id), language) } ?? title
-            let warning = entry.talent != nil ? "talentWarning" : entry.field == .level ? "levelWarning"
+            } ?? entry.talent.map { label("talent." + String($0.id), language) }
+                ?? entry.inventory.map { $0.ownerName(raw: raw, language: language, names: itemNames) } ?? title
+            let warning = entry.inventory != nil ? "inventoryWarning" : entry.talent != nil ? "talentWarning" : entry.field == .level ? "levelWarning"
                 : (entry.role == nil ? "currencyWarning" : "skillWarning")
             return [
                 "id": entry.id, "name": name(language), "englishName": name("en"), "domain": domain,
                 "group": title, "groupId": domain, "owner": ownerName,
-                "ownerId": entry.role?.owner ?? entry.talent?.owner ?? "profileCurrency", "valueType": "integer", "value": value,
+                "ownerId": entry.role?.owner ?? entry.talent?.owner ?? entry.inventory?.owner ?? "profileCurrency", "valueType": "integer", "value": value,
                 "displayValue": String(value), "editable": true, "operations": ["set"], "choices": [SaveObject](),
                 "constraints": ["min": entry.bounds.lowerBound, "max": entry.bounds.upperBound, "integer": true],
                 "warning": label(warning, language), "hasChildren": false,
@@ -253,7 +274,7 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
             // level and cumulative tokenCost together, not the unlock-VFX flag.
             replace(&draft, talent.costSlot, NSNumber(value: talent.cost(at: amount)))
         }
-        replace(&draft, entry.slot, NSNumber(value: amount))
+        replace(&draft, entry.slot, NSNumber(value: amount - entry.offset))
     }
 
     var batchPlanner: SaveBatchPlanner<Document>? {
@@ -296,7 +317,8 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
                         effects.append(.init(id: talent.owner + ":tokenCost", name: label("talentCost", language), before: before, after: after))
                     }
                 }
-                return .init(edit: input.edit, after: draft.storage[entry.slot]!.stringValue, effects: effects)
+                let after = BackendFiles.integer(draft.storage[entry.slot])! + entry.offset
+                return .init(edit: input.edit, after: String(after), effects: effects)
             }
             return (draft, results)
         }

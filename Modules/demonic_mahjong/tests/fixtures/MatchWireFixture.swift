@@ -170,7 +170,11 @@ enum MatchWireFixture {
 
         let initialScoreEffects: [String: Any] = ["scoreEffectOwner":owner, "finalScoreAvailable":true,
             "finalScorePoints":100, "finalScoreActive":false, "opponentScoreGuardAvailable":true,
-            "opponentScoreGuardEnabled":false, "opponentScoreGuard":false]
+            "opponentScoreGuardEnabled":false, "opponentScoreGuard":false,
+            "baseScoreAvailable":true,"baseScoreTarget":NSNull(),"baseScoreActive":false,
+            "fanCountAvailable":true,"fanCountTarget":NSNull(),"fanCountActive":false,
+            "ordinaryScoreAvailable":true,"ordinaryScorePoints":100,"ordinaryScoreActive":false,
+            "independentScoreAvailable":true,"independentScorePoints":100,"independentScoreActive":false]
         let effectStatus = native(match).merging(initialScoreEffects) { _, new in new }
         let finalFactor = try DemonicMahjongScoreEffects.Request(["effect":.string("final"),
             "scoreEffectOwner":.string(owner),"value":.real(1.75)]).mutation()
@@ -191,16 +195,65 @@ enum MatchWireFixture {
         try check(suppress.decode(try data(suppressReceipt)) != nil,"opponent guard exact active confirmation")
         let recoveredEffect = try DemonicMahjongScoreEffects.recover(method:suppress.method,proofContext:suppress.proofContext)
         try check(recoveredEffect?.decode(try data(suppressReceipt)) != nil,"historical score effect identity")
+        let baselineEffects = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:data(effectStatus))
+        var scorePage=WorkbenchState(connected:true,controls:[:])
+        DemonicMahjongScoreEffects.project(&scorePage,status:baselineEffects,writable:true)
+        try check(scorePage.controls["baseScore"]?.value == .null &&
+            scorePage.controls["baseScore"]?.preEntry?.phase == .eligibleOwner &&
+            scorePage.controls["baseScore"]?.binding == ["scoreEffectOwner":.string(owner)] &&
+            scorePage.controls["fanCount"]?.value == .null,"unset actual configurable components use exact pre-entry")
+        let baseEffect = try DemonicMahjongScoreEffects.Request(["effect":.string("base"),
+            "scoreEffectOwner":.string(owner),"value":.integer(0)]).mutation()
+        let baseApplied = effectStatus.merging(["baseScoreTarget":0,"baseScoreActive":true]) { _,new in new }
+        let baseReceipt:[String:Any] = ["command":"score_effect","owner":owner,"effect":"base","requested":0,"actual":0,"status":baseApplied]
+        try check(baseEffect.decode(try data(baseReceipt)) != nil,"zero base override differs from unset native setting")
+        let fanEffect = try DemonicMahjongScoreEffects.Request(["effect":.string("fan"),
+            "scoreEffectOwner":.string(owner),"value":.integer(1_000_000_000_000_000)]).mutation()
+        let fanApplied = effectStatus.merging(["fanCountTarget":1_000_000_000_000_000,"fanCountActive":true]){_,new in new}
+        let fanReceipt:[String:Any] = ["command":"score_effect","owner":owner,"effect":"fan",
+            "requested":1_000_000_000_000_000,"actual":1_000_000_000_000_000,"status":fanApplied]
+        try check(fanEffect.decode(try data(fanReceipt)) != nil,"96-bit native score accepts exact wide UI count")
+        let unlock = try DemonicMahjongScoreEffects.LockRequest(["effect":.string("base"),
+            "scoreEffectOwner":.string(owner),"locked":.bool(false)]).mutation()
+        let unlockedReceipt:[String:Any] = ["command":"score_lock","owner":owner,"effect":"base","requested":0,"actual":0,
+            "status":effectStatus]
+        try check(unlock.decode(try data(unlockedReceipt)) != nil,"explicit purple unlock clears only native base override")
+        try check(unlock.decode(try data(unlockedReceipt.merging(["status":baseApplied]){_,new in new})) == nil,
+            "an actual locked zero cannot masquerade as unset")
+        let baseActiveStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:data(baseApplied))
+        DemonicMahjongScoreEffects.project(&scorePage,status:baseActiveStatus,writable:true)
+        try check(scorePage.controls["baseScore"]?.value == .integer(0) &&
+            scorePage.controls["baseScoreLock"]?.active == true && scorePage.controls["baseScoreLock"]?.value == .bool(true),
+            "zero override actually locks the numeric metric")
+        let challengeBaseline = native(match).merging(["oneHealthAvailable":true,"oneHealthEnabled":false,
+            "oneHealth":false,"oneHealthOwner":healthOwner]){_,new in new}
+        let challenge = try DemonicMahjongChallenge.Request(["challengeOwner":.string(healthOwner),"enabled":.bool(true)]).mutation()
+        let oneCap = match.merging(["health":1,"maxHealth":1]){_,new in new}
+        let challengeApplied = challengeBaseline.merging(["match":oneCap,"oneHealthEnabled":true,"oneHealth":true]){_,new in new}
+        let challengeReceipt:[String:Any] = ["command":"one_health","owner":healthOwner,"requested":1,"actual":1,"status":challengeApplied]
+        try check(challenge.decode(try data(challengeReceipt)) != nil,"one-health requires actual current physical cap1")
+        try check(challenge.decode(try data(challengeReceipt.merging(["status":challengeApplied.merging(["match":match]){_,new in new}]){_,new in new})) == nil,
+            "configured flag cannot confirm unchanged health maximum")
+        let activeChallenge=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:data(challengeApplied))
+        let maxEdit=try DemonicMahjongMatch.VitalRequest(["vital":.string("maxHealth"),"vitalOwner":.string(healthOwner),"value":.integer(6)]).mutation()
+        try check(!maxEdit.admits(activeChallenge),"ordinary cap edits cannot bypass active challenge")
+        let releaseChallenge=try DemonicMahjongChallenge.Request(["challengeOwner":.string(neutral),"enabled":.bool(false)]).mutation()
+        let releasedChallenge:[String:Any] = ["command":"one_health","owner":neutral,"requested":0,"actual":0,"status":challengeBaseline]
+        try check(releaseChallenge.decode(try data(releasedChallenge)) != nil,"release authority verifies disabled state and actual native receipt")
+        let recoveredChallenge = try DemonicMahjongChallenge.recover(method:challenge.method,proofContext:challenge.proofContext)
+        try check(recoveredChallenge?.decode(try data(challengeReceipt)) != nil,"retained challenge owner and historical cap proof")
         try EconomyWireFixture.run()
+        try TileWireFixture.run()
+        try KeepOfferingsWireFixture.run()
 
         let clear = try DemonicMahjongClearEffects.mutation(resetSpeedPreference: true)
-        let clearStatus = disabled.merging(["speed":1,"speedAvailable":true,"finalScorePoints":100,"finalScoreActive":NSNull(), "finalScoreAvailable":false, "opponentScoreGuardEnabled":false,"opponentScoreGuard":NSNull(),"opponentScoreGuardAvailable":false]) { _,new in new }
+        let clearStatus = disabled.merging(["speed":1,"speedAvailable":true,"finalScorePoints":100,"finalScoreActive":NSNull(), "finalScoreAvailable":false, "opponentScoreGuardEnabled":false,"opponentScoreGuard":NSNull(),"opponentScoreGuardAvailable":false,"baseScoreTarget":NSNull(),"fanCountTarget":NSNull(),"ordinaryScorePoints":100,"independentScorePoints":100,"keepOfferingEnabled":false,"keepOffering":NSNull(),"freeMetaEnabled":false,"freeMeta":NSNull(),"oneHealthEnabled":false,"oneHealth":NSNull()]) { _,new in new }
         let clearReceipt: [String: Any] = ["command":"clear_effects","owner":"process","requested":1,"actual":1,"status":clearStatus]
         try check(clear.decode(try data(clearReceipt)) != nil, "clear effects confirms both guards retired and stock speed")
         let unavailableSpeed = clearStatus.merging(["speed":NSNull(),"speedAvailable":false]) { _,new in new }
         try check(clear.decode(try data(clearReceipt.merging(["status":unavailableSpeed]){_,new in new})) != nil,
             "no usable speed owner does not block confirmed local clear")
-        for bad: [String:Any] in [["speed":2],["healthGuard":true],["soulGuardEnabled":true],["finalScorePoints":175],["opponentScoreGuardEnabled":true]] {
+        for bad: [String:Any] in [["speed":2],["healthGuard":true],["soulGuardEnabled":true],["keepOfferingEnabled":true],["freeMetaEnabled":true],["oneHealthEnabled":true],["finalScorePoints":175],["opponentScoreGuardEnabled":true],["baseScoreTarget":0],["fanCountTarget":7],["ordinaryScorePoints":125],["independentScorePoints":200]] {
             let nested = clearStatus.merging(bad){_,new in new}
             try check(clear.decode(try data(clearReceipt.merging(["status":nested]){_,new in new})) == nil,
                 "clear cannot succeed on stale speed or active guard")

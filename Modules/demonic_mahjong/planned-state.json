@@ -1298,6 +1298,18 @@
       "issue": {
         "key": "demonicMahjong.issue.planned"
       }
+    },
+    "baseScoreLock": {
+      "value": false,
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "fanCountLock": {
+      "value": false,
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
     }
   }
 }

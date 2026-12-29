@@ -216,7 +216,8 @@ enum DemonicMahjongMatch {
         }
 
         private func admits(_ status: DemonicMahjongNativeStatus) -> Bool {
-            guard status.runtimeReady, let reading = vital.reading(match: status.match, map: status.mapVitals),
+            guard status.runtimeReady, vital != .maxHealth || status.oneHealthEnabled != true,
+                  let reading = vital.reading(match: status.match, map: status.mapVitals),
                   reading.owner == owner, vital.isMaximum || value <= reading.maximum else { return false }
             return true
         }

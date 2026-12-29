@@ -5,6 +5,7 @@
 #include "MailboxProtocol.h"
 #include "MahjongInventory.h"
 #include "MahjongInventoryMutations.h"
+#include "MahjongOfferingGuardOwner.h"
 #include "MahjongMatchMutations.h"
 
 struct Il2CppClass { int id; };
@@ -377,6 +378,38 @@ static void testInventory(void) {
     puts("demonic_mahjong_inventory_observation_ok");
 }
 
+static void testOfferingGuard(void) {
+    Class listClass={51},arrayClass={52};
+    managed.array_length=mockInventoryArrayLength;
+    managed.array_get_byte_length=mockInventoryArrayBytes;
+    managed.array_object_header_size=mockInventoryArrayHeader;
+    inventoryAPI.offeringDisplays=(InventoryList){.type=&listClass,.reference=&soulField,.size=&int0,
+        .version=&int1,.items=&handField,.array=&arrayClass,.element=&unityClass};
+    inventoryAPI.offeringItem.type=&unityClass;
+    Object a={.klass=&unityClass,.unityID=51},b={.klass=&unityClass,.unityID=52};
+    MockInventoryArray array={.base={.klass=&arrayClass,.ints={3}},.items={&a,&b,NULL}};
+    Object list={.klass=&listClass,.ints={2,7},.refs={NULL,NULL,&array.base}};
+    Object offering={.klass=&unityClass,.unityID=53,.refs={NULL,&list}};
+    Object player={.klass=&unityClass,.unityID=54,.refs={NULL,&offering}};
+    offering.refs[0]=&player;
+    Object scene={.klass=&unityClass,.unityID=55,.refs={&player,NULL,&offering},.ints={0,0,0,321}};
+    currentRoot=&scene;
+    currentSaveRoot=&manager;savedSlot.ints[0]=0;
+    MatchOwner owner,guardSave;
+    assert(readOfferingGuardOwner(&owner,true));
+    assert(guardCurrentSave(&guardSave)&&bindMatchOwner(&offeringGuardSave,guardSave)&&offeringGuardSameSave());
+    assert(offeringGuardContains(owner,&a)&&offeringGuardContains(owner,&b));
+    Object foreign=a;assert(!offeringGuardContains(owner,&foreign));
+    array.items[1]=&a;assert(!offeringGuardContains(owner,&a));
+    array.items[1]=&b;
+    b.unityID=0;assert(!offeringGuardContains(owner,&b));b.unityID=52;
+    savedSlot.ints[0]=1;
+    assert(!offeringGuardContains(owner,&a)&&!offeringGuardSameSave()&&!offeringGuardSave.token[0]);
+    savedSlot.ints[0]=0;
+    clearOfferingGuard();clearOfferingGuardBinding();currentRoot=NULL;
+    puts("demonic_mahjong_offering_guard_owner_ok");
+}
+
 static const uint16_t mockTerm[] = {
     'L','i','n','g','Y','o','n','g','/','I','n','d','i','v','i','d','u','a','l','/','1','0','0','_','t','e','s','t','/','N','a','m','e'
 };
@@ -615,6 +648,7 @@ int main(void) {
     puts("demonic_mahjong_match_observation_ok");
     testInventory();
     testInventoryItems();
+    testOfferingGuard();
     testRemoveSpirit();
     testInventoryNameTerm();
     return 0;

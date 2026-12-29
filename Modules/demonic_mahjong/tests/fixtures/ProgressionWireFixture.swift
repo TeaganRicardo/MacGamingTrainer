@@ -103,6 +103,32 @@ enum ProgressionWireFixture {
         unlockPage.connected=false
         DemonicMahjongRoleUnlock.project(&unlockPage,owner:owner,status:locked,writable:true)
         try check(unlockPage.controls["unlockCharacter"]?.binding == nil,"stale owner not exposed")
+        let collectionBinding: BackendFields=["profileOwner":.string(owner),"collectionCatalog":.string("1,2;4;5,6;7,8")]
+        let discoverAll=try DemonicMahjongCollectionDiscovery.Request(method:"discover_all_collections",params:collectionBinding)
+        let discoverTile=try DemonicMahjongCollectionDiscovery.Request(method:"discover_tile_collection",
+            params:["profileOwner":.string(owner),"collectionCatalog":.string("7,8"),"id":.string("8")])
+        typealias Catalog=DemonicMahjongCollectionDiscovery.Catalog
+        typealias Collections=DemonicMahjongCollectionDiscovery.Status
+        let spiritual=Catalog(catalog:[1,2],discovered:[1,2],terms:["1":"LingYong/Individual/1_real/Name"])
+        let relics=Catalog(catalog:[4],discovered:[4],terms:[:])
+        let offerings=Catalog(catalog:[5,6],discovered:[5,6],terms:[:])
+        let incomplete=Catalog(catalog:[7,8],discovered:[7],terms:["7":"BaoLing/Individual/7/Name"])
+        let completeTiles=Catalog(catalog:[7,8],discovered:[7,8],terms:[:])
+        let incompleteCollections=Collections(spirit:spiritual,relic:relics,offering:offerings,tile:incomplete)
+        let completeCollections=Collections(spirit:spiritual,relic:relics,offering:offerings,tile:completeTiles)
+        try check(discoverAll.packet=="discover:\(owner):4:0:1,2;4;5,6;7,8" && discoverTile.packet=="discover:\(owner):3:8:7,8","distinct exact category and whole catalog packets")
+        try check(!discoverAll.confirms(command:"discover",echoedOwner:owner,echoedDomain:"all",requested:0,actual:0,statusOwner:owner,status:incompleteCollections),"partial discovery cannot claim full success")
+        try check(discoverAll.confirms(command:"discover",echoedOwner:owner,echoedDomain:"all",requested:0,actual:0,statusOwner:owner,status:completeCollections),"all four real discovery catalog memberships read back")
+        try check(discoverTile.confirms(command:"discover",echoedOwner:owner,echoedDomain:"tile",requested:8,actual:8,statusOwner:owner,status:completeCollections),"selected tile discovered")
+        try check(!discoverTile.confirms(command:"discover",echoedOwner:owner,echoedDomain:"offering",requested:8,actual:8,statusOwner:owner,status:completeCollections),"wrong collection cannot share a receipt")
+        try check(!discoverAll.admits(owner:owner,status:.init(spirit:spiritual,relic:relics,offering:nil,tile:completeTiles)),"missing category disables batch only")
+        var collectionPage=WorkbenchState(connected:true,controls:[:])
+        DemonicMahjongCollectionDiscovery.project(&collectionPage,owner:owner,status:incompleteCollections,writable:true,
+            names:["LingYong/Individual/1_real/Name":["en":"Actual Figurine","zh-CN":"真实灵俑"]])
+        try check(collectionPage.controls["unlockSpiritCollectionChoice"]?.choices?.first?.names?["en"]=="Actual Figurine","exact native resource term label")
+        try check(collectionPage.controls["unlockAllCollections"]?.binding==collectionBinding,"batch authority exact four catalogs")
+        DemonicMahjongCollectionDiscovery.project(&collectionPage,owner:owner,status:.init(spirit:spiritual,relic:nil,offering:offerings,tile:incomplete),writable:true)
+        try check(collectionPage.controls["unlockAllCollections"]?.binding==nil && collectionPage.controls["unlockSpiritCollection"]?.binding != nil,"partial catalog keeps unrelated categories usable")
         var page = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongProgression.project(&page, owner: owner, balances: balances, writable: true)
         try check(page.controls["merit"]?.value == .integer(500) && page.controls["essence"]?.value == .integer(9), "two native Int32 readings")

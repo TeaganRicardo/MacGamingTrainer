@@ -1,0 +1,373 @@
+#ifndef MGT_MAHJONG_TILES_H
+#define MGT_MAHJONG_TILES_H
+#include "MahjongMatch.h"
+#include "MahjongTileFaces.h"
+#include "MailboxProtocol.h"
+#include <errno.h>
+
+enum { TILE_HAND, TILE_DECK, TILE_ZONE_COUNT, TILE_FACE_COUNT=34, TILE_MAX_ROWS=512 };
+typedef struct {
+    Class *type;
+    Field *reference,*size,*version;
+    const Method *item,*count,*setItem;
+} TileList;
+typedef struct {
+    Object *physical,*payload;
+    int32_t instance,face;
+} TileRow;
+typedef struct {
+    bool present,writable,replaceAvailable;
+    int32_t version,count;
+    MatchOwner owner;
+    TileRow *rows;
+    Object *catalog[TILE_FACE_COUNT+1];
+} TileZone;
+typedef struct { TileZone rows[TILE_ZONE_COUNT]; } MahjongTileObservation;
+static struct {
+    Class *deck,*display,*payload,*catalog,*face;
+    Field *sceneDeck,*playerDeck,*handDeck,*handPlayer,*deckCatalog,*handCatalog,*swapDeck,*swapPlayer,*swapFetching;
+    Field *faceField,*suit,*number,*wind,*dragon,*displayPayload,*displayPlayer,*playable,*pendingHu,*pendingSplit;
+    const Method *catalogCount,*catalogItem,*replaceHand,*removeDeck,*addDeck;
+    TileList list[TILE_ZONE_COUNT];
+    MatchBinding binding[TILE_ZONE_COUNT];
+} tileAPI;
+
+static Field *tileEnumField(Class *owner,const char *name) {
+    Field *f=managed.class_get_field_from_name(owner,name);
+    Class *type=f?managed.class_from_type(managed.field_get_type(f)):NULL;
+    return type&&managed.class_is_enum(type)&&exactType(managed.class_enum_basetype(type),api.integer)&&
+        typedField(owner,name,type,false)==f?f:NULL;
+}
+static TileList bindTileList(Class *container,const char *name,Class *element) {
+    TileList list={0};
+    Field *ref=managed.class_get_field_from_name(container,name);
+    Class *type=ref?managed.class_from_type(managed.field_get_type(ref)):NULL;
+    const char *simple=type?managed.class_get_name(type):NULL,*space=type?managed.class_get_namespace(type):NULL;
+    if(!type||managed.class_is_valuetype(type)||typedField(container,name,type,false)!=ref||
+        !simple||strcmp(simple,"List`1")||!space||strcmp(space,"System.Collections.Generic"))return list;
+    list.reference=ref;list.type=type;
+    list.size=typedField(type,"_size",api.integer,false);
+    list.version=typedField(type,"_version",api.integer,false);
+    list.item=signature(container,"get_Item",false,element,1,(Class *[]){api.integer});
+    list.count=getter(container,"get_Count",false,api.integer);
+    Class *empty=managed.class_from_name(coreImage,"System","Void");
+    list.setItem=signature(type,"set_Item",false,empty,2,(Class *[]){api.integer,element});
+    return list;
+}
+static void bindTiles(const Image *game,const Image *core) {
+    if(!matchAPI.ready)return;
+    tileAPI.deck=managed.class_from_name(game,"MaJiang.PlayMaJiang","AllPaiMianContainer");
+    tileAPI.display=managed.class_from_name(game,"MaJiang.DataConstruct.MaJiang","PaiMianDisplay");
+    tileAPI.payload=managed.class_from_name(game,"MaJiang.DataConstruct.MaJiang","PaiMianPayload");
+    tileAPI.catalog=managed.class_from_name(game,"MaJiang.DataConstruct.MaJiang","PaiMianPayloadList");
+    tileAPI.face=managed.class_from_name(game,"MaJiang.DataConstruct.MaJiang","PaiMian");
+    Class *empty=managed.class_from_name(core,"System","Void");
+    if(!tileAPI.deck||!tileAPI.display||!tileAPI.payload||!tileAPI.catalog||!tileAPI.face||!empty||
+        !managed.class_is_valuetype(tileAPI.face)||
+        !managed.class_is_assignable_from(api.unityObject,tileAPI.deck)||
+        !managed.class_is_assignable_from(api.unityObject,tileAPI.display))return;
+    tileAPI.sceneDeck=typedField(matchAPI.scene,"allPaiMianContainer",tileAPI.deck,false);
+    tileAPI.playerDeck=typedField(matchAPI.player,"_allPaiMian",tileAPI.deck,false);
+    tileAPI.handDeck=typedField(matchAPI.hand,"_allPaiMian",tileAPI.deck,false);
+    tileAPI.handPlayer=typedField(matchAPI.hand,"_playerManager",matchAPI.player,false);
+    tileAPI.swapDeck=typedField(matchAPI.swap,"_allPaiMian",tileAPI.deck,false);
+    tileAPI.swapPlayer=typedField(matchAPI.swap,"_playerManager",matchAPI.player,false);
+    tileAPI.swapFetching=typedField(matchAPI.swap,"_swapFetchProcessing",api.boolean,false);
+    tileAPI.deckCatalog=typedField(tileAPI.deck,"_paiMianPayloadList",tileAPI.catalog,false);
+    tileAPI.handCatalog=typedField(matchAPI.hand,"_paiMianPayloadList",tileAPI.catalog,false);
+    tileAPI.faceField=typedField(tileAPI.payload,"paiMian",tileAPI.face,false);
+    tileAPI.suit=tileEnumField(tileAPI.face,"huaSe");
+    tileAPI.number=typedField(tileAPI.face,"number",api.integer,false);
+    tileAPI.wind=tileEnumField(tileAPI.face,"feng");
+    tileAPI.dragon=tileEnumField(tileAPI.face,"jian");
+    tileAPI.displayPayload=typedField(tileAPI.display,"<PaiMianPayload>k__BackingField",tileAPI.payload,false);
+    tileAPI.displayPlayer=typedField(tileAPI.display,"<IsPlayerPai>k__BackingField",api.boolean,false);
+    tileAPI.playable=typedField(matchAPI.hand,"_playable",api.boolean,false);
+    tileAPI.pendingHu=typedField(matchAPI.hand,"_pendingCheckHuWork",api.boolean,false);
+    tileAPI.pendingSplit=typedField(matchAPI.hand,"_pendingSplitWork",api.boolean,false);
+    tileAPI.catalogCount=getter(tileAPI.catalog,"get_Count",false,api.integer);
+    tileAPI.catalogItem=signature(tileAPI.catalog,"get_Item",false,tileAPI.payload,1,(Class *[]){api.integer});
+    tileAPI.list[TILE_HAND]=bindTileList(matchAPI.hand,"_paiMianDisplays",tileAPI.display);
+    tileAPI.list[TILE_DECK]=bindTileList(tileAPI.deck,"_sharedPaiMianPayloads",tileAPI.payload);
+    tileAPI.replaceHand=signature(matchAPI.hand,"ChangeBindPayload",false,empty,2,(Class *[]){tileAPI.display,tileAPI.face});
+    tileAPI.removeDeck=signature(tileAPI.deck,"RemoveAndGet",false,tileAPI.payload,1,(Class *[]){api.integer});
+    tileAPI.addDeck=signature(tileAPI.deck,"InsertBackEnd",false,empty,1,(Class *[]){tileAPI.payload});
+}
+static void clearTileBinding(void) {
+    for(size_t i=0;i<TILE_ZONE_COUNT;++i)clearMatchBinding(&tileAPI.binding[i]);
+}
+static int32_t payloadFace(Object *payload) {
+    if(!isObject(payload,tileAPI.payload)||!tileAPI.faceField||!tileAPI.suit||!tileAPI.number||!tileAPI.wind||!tileAPI.dragon)return 0;
+    Object *box=managed.field_get_value_object(tileAPI.faceField,payload);
+    if(!isObject(box,tileAPI.face))return 0;
+    int32_t suit,number,wind,dragon;
+    managed.field_get_value(box,tileAPI.suit,&suit);
+    managed.field_get_value(box,tileAPI.number,&number);
+    managed.field_get_value(box,tileAPI.wind,&wind);
+    managed.field_get_value(box,tileAPI.dragon,&dragon);
+    return tileFaceCode(suit,number,wind,dragon);
+}
+static bool tileFlag(Object *owner,Field *field,bool expected) {
+    if(!owner||!field)return false;
+    uint8_t flag;
+    managed.field_get_value(owner,field,&flag);
+    return (flag!=0)==expected;
+}
+static bool tileHandReady(Object *hand) {
+    return tileFlag(hand,tileAPI.playable,true)&&tileFlag(hand,tileAPI.pendingHu,false)&&tileFlag(hand,tileAPI.pendingSplit,false);
+}
+static bool tileDeckReady(Object *player,Object *deck,Object *hand) {
+    Object *swap=matchChild(player,matchAPI.playerSwap,matchAPI.swap,NULL);
+    return tileHandReady(hand)&&swap&&matchCurrentField(swap,tileAPI.swapDeck,tileAPI.deck,deck)&&
+        matchCurrentField(swap,tileAPI.swapPlayer,matchAPI.player,player)&&tileFlag(swap,tileAPI.swapFetching,false);
+}
+static bool readTileCatalog(Object *catalog,Object *out[TILE_FACE_COUNT+1]) {
+    int32_t count;
+    if(!readInt(tileAPI.catalogCount,catalog,&count)||count<1||count>128)return false;
+    bool duplicated[TILE_FACE_COUNT+1]={0};
+    for(int32_t i=0;i<count;++i) {
+        Object *payload;
+        if(!callChecked(tileAPI.catalogItem,catalog,(void *[]){&i},&payload))return false;
+        int32_t face=payloadFace(payload);
+        if(!face||duplicated[face])continue;
+        if(out[face]&&out[face]!=payload) {
+            // Omit only a genuinely ambiguous catalog face. All other exact
+            // faces, and ordered removal, remain independently available.
+            duplicated[face]=true;out[face]=NULL;
+        } else out[face]=payload;
+    }
+    return true;
+}
+static bool tileReadRoot(Object **scene,Object **player,Object **hand,Object **deck,Object **catalog,int32_t *seed) {
+    int32_t id=0;
+    Object *other;
+    if(!tileAPI.deck||!tileAPI.display||!tileAPI.catalog||
+        !staticObject(matchAPI.scene,matchAPI.instance,matchAPI.scene,scene)||
+        unityIdentity(*scene,matchAPI.scene,&id)!=OWNER_PRESENT||!tileFlag(*scene,matchAPI.roundEnded,false))return false;
+    MatchInt battle=matchReadInt(*scene,matchAPI.battleSeed);
+    if(!battle.present)return false;
+    *seed=battle.value;
+    *player=matchChild(*scene,matchAPI.scenePlayer,matchAPI.player,NULL);
+    *deck=matchChild(*scene,tileAPI.sceneDeck,tileAPI.deck,NULL);
+    *hand=matchChild(*player,matchAPI.playerHand,matchAPI.hand,NULL);
+    return *player&&*deck&&*hand&&
+        matchCurrentField(*player,tileAPI.playerDeck,tileAPI.deck,*deck)&&
+        matchCurrentField(*hand,tileAPI.handDeck,tileAPI.deck,*deck)&&
+        matchCurrentField(*hand,tileAPI.handPlayer,matchAPI.player,*player)&&
+        objectField(*deck,tileAPI.deckCatalog,tileAPI.catalog,catalog)&&*catalog&&
+        objectField(*hand,tileAPI.handCatalog,tileAPI.catalog,&other)&&other==*catalog;
+}
+static void disposeTileZone(TileZone *zone) {
+    free(zone->rows);*zone=(TileZone){0};
+}
+static bool readTileZone(unsigned kind,TileZone *zone) {
+    *zone=(TileZone){0};
+    Object *scene,*player,*hand,*deck,*catalog,*manager,*saver,*gameSaver,*list;
+    int32_t seed,slot;
+    if(kind>=TILE_ZONE_COUNT||!currentNativeSave(&manager,&saver,&gameSaver,&slot)||
+        !tileReadRoot(&scene,&player,&hand,&deck,&catalog,&seed))return false;
+    Object *container=kind==TILE_HAND?hand:deck;
+    TileList binding=tileAPI.list[kind];
+    if(!binding.reference||!binding.size||!binding.version||!binding.item||!binding.count||
+        !objectField(container,binding.reference,binding.type,&list)||!list||
+        !readTileCatalog(catalog,zone->catalog))return false;
+    MatchInt count=matchReadInt(list,binding.size),version=matchReadInt(list,binding.version);
+    int32_t nativeCount;
+    if(!count.present||count.value<0||count.value>TILE_MAX_ROWS||!version.present||
+        !readInt(binding.count,container,&nativeCount)||nativeCount!=count.value)return false;
+    if(count.value&&!(zone->rows=calloc((size_t)count.value,sizeof(TileRow))))return false;
+    zone->count=count.value;zone->version=version.value;
+    for(int32_t i=0;i<count.value;++i) {
+        TileRow *r=&zone->rows[i];
+        if(!callChecked(binding.item,container,(void *[]){&i},&r->physical)||!r->physical)goto invalid;
+        if(kind==TILE_HAND) {
+            if(unityIdentity(r->physical,tileAPI.display,&r->instance)!=OWNER_PRESENT||
+                !tileFlag(r->physical,tileAPI.displayPlayer,true)||
+                !objectField(r->physical,tileAPI.displayPayload,tileAPI.payload,&r->payload)||!r->payload)goto invalid;
+            for(int32_t j=0;j<i;++j)if(zone->rows[j].instance==r->instance)goto invalid;
+        } else r->payload=r->physical;
+        if(!isObject(r->payload,tileAPI.payload))goto invalid;
+        // Nonstandard faces remain opaque physical rows in the sequence.
+        // They are not exposed as conventional selectable face numbers.
+        r->face=payloadFace(r->payload);
+    }
+    Object *sceneNow,*playerNow,*handNow,*deckNow,*catalogNow;
+    int32_t seedNow;
+    if(!tileReadRoot(&sceneNow,&playerNow,&handNow,&deckNow,&catalogNow,&seedNow)||sceneNow!=scene||playerNow!=player||
+        handNow!=hand||deckNow!=deck||catalogNow!=catalog||seedNow!=seed||
+        !sameSave(manager,saver,gameSaver,slot)||!matchCurrentField(container,binding.reference,binding.type,list)||
+        matchReadInt(list,binding.size).value!=count.value||matchReadInt(list,binding.version).value!=version.value)goto invalid;
+    zone->owner=(MatchOwner){{scene,player,container,list,catalog,manager,saver,gameSaver},8,
+        ((uint64_t)(uint32_t)seed<<32)|(uint32_t)slot};
+    zone->writable=kind==TILE_HAND?tileAPI.replaceHand&&tileHandReady(hand):
+        tileAPI.removeDeck&&tileAPI.addDeck&&tileDeckReady(player,deck,hand);
+    zone->replaceAvailable=zone->writable&&(kind==TILE_HAND||binding.setItem!=NULL);
+    zone->present=true;return true;
+invalid:
+    disposeTileZone(zone);return false;
+}
+static void observeTiles(MahjongTileObservation *out) {
+    *out=(MahjongTileObservation){0};
+    for(unsigned i=0;i<TILE_ZONE_COUNT;++i) {
+        TileZone *z=&out->rows[i];
+        if(!readTileZone(i,z)||!bindMatchOwner(&tileAPI.binding[i],z->owner))clearMatchBinding(&tileAPI.binding[i]);
+    }
+}
+static int formatTileZone(unsigned kind,TileZone *z,char *text,size_t capacity) {
+    if(!z->present)return snprintf(text,capacity,"null");
+    const char *owner=tileAPI.binding[kind].token;
+    char token[36]="null";if(owner[0])snprintf(token,sizeof(token),"\"%s\"",owner);
+    bool available=z->writable;
+    int n=snprintf(text,capacity,"{\"owner\":%s,\"version\":%d,\"writable\":%s,\"replaceAvailable\":%s,\"faces\":[",
+        token,z->version,available?"true":"false",z->replaceAvailable?"true":"false");
+    if(n<=0||(size_t)n>=capacity)return -1;
+    size_t used=(size_t)n;bool first=true;
+    for(int i=1;i<=TILE_FACE_COUNT;++i)if(z->catalog[i]) {
+        n=snprintf(text+used,capacity-used,"%s%d",first?"":",",i);
+        if(n<0||(size_t)n>=capacity-used)return -1;
+        used+=(size_t)n;first=false;
+    }
+    n=snprintf(text+used,capacity-used,"],\"rows\":[");
+    if(n<0||(size_t)n>=capacity-used)return -1;
+    used+=(size_t)n;
+    for(int32_t i=0;i<z->count;++i) {
+        n=snprintf(text+used,capacity-used,"%s{\"instance\":%d,\"face\":%d}",i?",":"",
+            z->rows[i].instance,z->rows[i].face);
+        if(n<0||(size_t)n>=capacity-used)return -1;
+        used+=(size_t)n;
+    }
+    n=snprintf(text+used,capacity-used,"]}");
+    return n<0||(size_t)n>=capacity-used?-1:(int)used+n;
+}
+static int formatTiles(MahjongTileObservation *out,char *text,size_t capacity) {
+    int n=snprintf(text,capacity,"{\"hand\":");if(n<=0||(size_t)n>=capacity)return -1;
+    size_t used=(size_t)n;
+    n=formatTileZone(TILE_HAND,&out->rows[TILE_HAND],text+used,capacity-used);if(n<0||(size_t)n>=capacity-used)return -1;
+    used+=(size_t)n;
+    n=snprintf(text+used,capacity-used,",\"deck\":");if(n<0||(size_t)n>=capacity-used)return -1;
+    used+=(size_t)n;
+    n=formatTileZone(TILE_DECK,&out->rows[TILE_DECK],text+used,capacity-used);if(n<0||(size_t)n>=capacity-used)return -1;
+    used+=(size_t)n;
+    n=snprintf(text+used,capacity-used,"}");return n<0||(size_t)n>=capacity-used?-1:(int)used+n;
+}
+static void disposeTiles(MahjongTileObservation *out) {
+    for(size_t i=0;i<TILE_ZONE_COUNT;++i)disposeTileZone(&out->rows[i]);
+}
+
+typedef enum { TILE_REPLACE_HAND, TILE_REMOVE_DECK, TILE_ADD_DECK, TILE_REPLACE_DECK } TileOperation;
+typedef enum { TILE_NOT_STARTED, TILE_CONFIRMED, TILE_UNCONFIRMED } TileOutcome;
+typedef struct {
+    TileOperation operation;
+    const char *command;
+    char owner[33],selection[120];
+    int32_t version,index,instance,face,target;
+} TileRequest;
+
+static bool parseTile(const MGTMailboxRequest *request,TileRequest *r) {
+    static const char *const commands[]={"replace_hand_tile","remove_deck_tile","add_deck_tile","replace_deck_tile"};
+    char text[128];if(request->length>=sizeof(text))return false;
+    memcpy(text,request->source,request->length);text[request->length]=0;
+    if(strlen(text)!=request->length)return false;
+    char *owner=strchr(text,':');if(!owner||strlen(owner)<34)return false;
+    *owner++=0;
+    int kind=0;while(kind<4&&strcmp(text,commands[kind]))++kind;
+    if(kind==4||owner[32]!=':')return false;
+    for(size_t i=0;i<32;++i)if(!((owner[i]>='0'&&owner[i]<='9')||(owner[i]>='a'&&owner[i]<='f')))return false;
+    memcpy(r->owner,owner,32);r->owner[32]=0;
+    r->operation=(TileOperation)kind;r->command=commands[kind];
+    char *rest=owner+33;if(strlen(rest)>=sizeof(r->selection))return false;
+    strcpy(r->selection,rest);
+    int32_t *parts[]={&r->version,&r->index,&r->instance,&r->face,&r->target};
+    for(size_t i=0;i<5;++i) {
+        char *end;errno=0;
+        if(!*rest||(*rest!='-'&&(*rest<'0'||*rest>'9')))return false;
+        long long v=strtoll(rest,&end,10);
+        if(errno||v<INT32_MIN||v>INT32_MAX||(i==4?*end!=0:*end!=':'))return false;
+        *parts[i]=(int32_t)v;rest=end+1;
+    }
+    return (kind==TILE_ADD_DECK?r->index==-1&&r->instance==0&&r->face==0:
+        r->index>=0&&r->index<TILE_MAX_ROWS&&r->face>=1&&r->face<=TILE_FACE_COUNT&&
+            (kind==TILE_REPLACE_HAND?r->instance!=0:r->instance==0))&&
+        (kind==TILE_REMOVE_DECK?r->target==0:r->target>=1&&r->target<=TILE_FACE_COUNT);
+}
+static bool sameTileRow(TileRow a,TileRow b) {
+    return a.physical==b.physical&&a.payload==b.payload&&a.face==b.face&&a.instance==b.instance;
+}
+static bool tileMutationProved(TileRequest req,const TileZone *before,const TileZone *after) {
+    if(req.operation==TILE_REPLACE_HAND) {
+        if(after->count!=before->count)return false;
+        for(int32_t i=0;i<before->count;++i) {
+            if(i==req.index) {
+                if(after->rows[i].physical!=before->rows[i].physical||after->rows[i].instance!=req.instance||after->rows[i].face!=req.target)return false;
+            } else if(!sameTileRow(before->rows[i],after->rows[i]))return false;
+        }
+        return true;
+    }
+    if(after->version==before->version)return false;
+    if(req.operation==TILE_REMOVE_DECK) {
+        if(after->count!=before->count-1)return false;
+        for(int32_t i=0;i<before->count;++i)if(i!=req.index&&!sameTileRow(before->rows[i],after->rows[i<req.index?i:i-1]))return false;
+        return true;
+    }
+    if(req.operation==TILE_REPLACE_DECK) {
+        if(after->count!=before->count)return false;
+        for(int32_t i=0;i<before->count;++i) {
+            if(i==req.index) {
+                if(after->rows[i].payload!=before->catalog[req.target]||after->rows[i].face!=req.target)return false;
+            } else if(!sameTileRow(before->rows[i],after->rows[i]))return false;
+        }
+        return true;
+    }
+    if(after->count!=before->count+1||after->rows[before->count].payload!=before->catalog[req.target]||
+        after->rows[before->count].face!=req.target)return false;
+    for(int32_t i=0;i<before->count;++i)if(!sameTileRow(before->rows[i],after->rows[i]))return false;
+    return true;
+}
+static TileOutcome executeTile(TileRequest request,int32_t *actual,bool *hasActual) {
+    *hasActual=false;
+    unsigned kind=request.operation==TILE_REPLACE_HAND?TILE_HAND:TILE_DECK;
+    MatchBinding *binding=&tileAPI.binding[kind];
+    if(strcmp(binding->token,request.owner))return TILE_NOT_STARTED;
+    TileZone before={0},after={0};
+    if(!readTileZone(kind,&before)||!sameMatchBinding(binding,before.owner)||!before.writable||before.version!=request.version)goto refused;
+    if(request.operation!=TILE_ADD_DECK) {
+        if(request.index<0||request.index>=before.count||before.rows[request.index].instance!=request.instance||
+            before.rows[request.index].face!=request.face)goto refused;
+    } else if(before.count>=TILE_MAX_ROWS)goto refused;
+    Object *selected=request.operation==TILE_ADD_DECK?NULL:before.rows[request.index].physical,
+        *container=before.owner.refs[2],*target=request.target?before.catalog[request.target]:NULL,*returned;
+    bool called=false;
+    if(request.operation==TILE_REPLACE_HAND) {
+        if(!tileAPI.replaceHand||!target||!tileHandReady(container))goto refused;
+        Object *box=managed.field_get_value_object(tileAPI.faceField,target);
+        void *face=isObject(box,tileAPI.face)?managed.object_unbox(box):NULL;
+        if(!face)goto refused;
+        if(request.face==request.target) {
+            *actual=request.target;*hasActual=true;disposeTileZone(&before);return TILE_CONFIRMED;
+        }
+        called=callChecked(tileAPI.replaceHand,container,(void *[]){selected,face},&returned);
+    } else if(request.operation==TILE_REMOVE_DECK) {
+        if(!tileAPI.removeDeck)goto refused;
+        called=callChecked(tileAPI.removeDeck,container,(void *[]){&request.index},&returned)&&returned==selected;
+    } else if(request.operation==TILE_REPLACE_DECK) {
+        const Method *setter=tileAPI.list[TILE_DECK].setItem;
+        if(!before.replaceAvailable||!setter||!target)goto refused;
+        if(selected==target) {
+            *actual=request.target;*hasActual=true;disposeTileZone(&before);return TILE_CONFIRMED;
+        }
+        // The wall's ChangedEvent carries count/fullCount only. Count-neutral
+        // replacement preserves both and updates the actual List generation.
+        called=callChecked(setter,before.owner.refs[3],(void *[]){&request.index,target},&returned);
+    } else {
+        if(!tileAPI.addDeck||!target)goto refused;
+        called=callChecked(tileAPI.addDeck,container,(void *[]){target},&returned);
+    }
+    if(readTileZone(kind,&after)&&sameMatchBinding(binding,after.owner)&&tileMutationProved(request,&before,&after)) {
+        *actual=request.operation==TILE_REMOVE_DECK?request.face:request.target;*hasActual=true;
+    }
+    disposeTileZone(&before);disposeTileZone(&after);
+    return called&&*hasActual?TILE_CONFIRMED:TILE_UNCONFIRMED;
+refused:
+    disposeTileZone(&before);return TILE_NOT_STARTED;
+}
+#endif

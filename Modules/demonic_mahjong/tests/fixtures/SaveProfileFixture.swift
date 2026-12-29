@@ -48,7 +48,13 @@ private func refuses(_ label: String, _ action: () throws -> Void) throws {
             try original.write(to: url)
         }
 
-        let codec = DemonicMahjongSaveCodec()
+        let evidence = WorkerConfiguration.manifestURL.deletingLastPathComponent()
+            .appendingPathComponent("evidence/0.2.75-26865333")
+        let catalog = try JSONDecoder().decode(DemonicMahjongSavedInventory.Catalog.self,
+            from: Data(contentsOf: evidence.appendingPathComponent("saved_inventory_catalog.json")))
+        let names = try JSONDecoder().decode(DemonicMahjongInventory.NameTerms.self,
+            from: Data(contentsOf: evidence.appendingPathComponent("item_name_terms.json")))
+        let codec = DemonicMahjongSaveCodec(catalog: catalog, itemNames: names)
         try check(codec.encode(codec.decode(original)) == original, "unchanged document preserves bytes")
         for text in [#"{ "Version":9, "AccountGameData": {"currency":{"lowTokenCount":1,"lowTokenCount":2,"premiumTokenCount":3}}}"#,
                      #"{"Version":10,"AccountGameData":{"currency":{"lowTokenCount":1,"premiumTokenCount":3}}}"#,
@@ -181,6 +187,44 @@ private func refuses(_ label: String, _ action: () throws -> Void) throws {
         _ = try stage(talentLower, "talent:200:level", 1)
         _ = try apply(talentLower, first)
         try verify(first, Data(talentText.utf8))
+
+        let runInventory = #""MapHasUncompletedGame":true,"LingYongSlotNum":5,"XiaoChouRepositorySlot":2,"OfferingSlot":3,"XiaoChouSlotNeedRemove":null,"OfferingSlotNeedRemove":null,"AllXcp":[1,2,10001],"AllXcpRepository":[3,10002],"AllOffering":[{"OfferingID":21,"Level":0},{"OfferingID":21,"Level":1},{"OfferingID":38,"Level":0}],"Coin":102"#
+        let runText = originalText.replacingOccurrences(of: #""Coin":102"#, with: runInventory)
+        let runBytes = Data(runText.utf8)
+        try runBytes.write(to: root.appendingPathComponent(first.relativePath))
+        let run = try open()
+        _ = try target(run, first)
+        let inventoryPage = try call("query", with(run, ["domain": "runInventory", "language": "zh-CN"]))
+        let inventoryRows = inventoryPage["rows"] as! [SaveObject]
+        let byID = Dictionary(uniqueKeysWithValues: inventoryRows.map { ($0["id"] as! String, $0) })
+        try check(byID.count == 5 && byID["offering:0:21:level"]?["value"] as? Int == 1 &&
+                  byID["offering:1:21:level"]?["value"] as? Int == 2 &&
+                  byID["offering:2:38:level"] == nil, "physical tribute rows use exact one-based presentation")
+        let spiritBounds = byID["runCapacity:spiritSlots"]?["constraints"] as? SaveObject
+        try check(spiritBounds?["min"] as? Int == 2 && spiritBounds?["max"] as? Int == 8,
+                  "actual config cap and exact normal-figurine occupancy predicate")
+        try refuses("capacity below actual normal inventory") { _ = try stage(run, "runCapacity:spiritSlots", 1) }
+        try refuses("capacity above actual asset cap") { _ = try stage(run, "runCapacity:spiritSlots", 9) }
+        try refuses("invalid tribute array index") { _ = try stage(run, "offering:0:21:level", 3) }
+        try refuses("other physical tribute") { _ = try stage(run, "offering:0:22:level", 2) }
+        _ = try stage(run, "runCapacity:spiritSlots", 8)
+        _ = try stage(run, "offering:0:21:level", 2)
+        let runReceipt = try apply(run, first)
+        try check(runReceipt["verified"] as? Bool == true && runReceipt["runtimeReloaded"] as? Bool == false,
+                  "exact stopped run disk receipt")
+        let runChanged = runText.replacingOccurrences(of: #""LingYongSlotNum":5"#, with: #""LingYongSlotNum":8"#)
+            .replacingOccurrences(of: #"{"OfferingID":21,"Level":0}"#, with: #"{"OfferingID":21,"Level":1}"#)
+        try verify(first, Data(runChanged.utf8))
+        try verify(second, original)
+        try verify(anotherAccount, original)
+        let pending = try codec.decode(Data(runText.replacingOccurrences(of: #""XiaoChouSlotNeedRemove":null"#,
+            with: #""XiaoChouSlotNeedRemove":1"#).utf8))
+        try check(!codec.rows(pending, language: "en").contains { $0["id"] as? String == "runCapacity:spiritSlots" },
+                  "pending native removal is separate from capacity edit")
+        let inactive = try codec.decode(Data(runText.replacingOccurrences(of: #""MapHasUncompletedGame":true"#,
+            with: #""MapHasUncompletedGame":false"#).utf8))
+        try check(!codec.rows(inactive, language: "en").contains { $0["domain"] as? String == "runInventory" },
+                  "inactive run has no saved inventory authority")
 
         let stale = try open()
         _ = try target(stale, first)

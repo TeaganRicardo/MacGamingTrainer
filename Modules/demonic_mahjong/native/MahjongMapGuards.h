@@ -6,6 +6,7 @@
 #include "MailboxPinnedEntry.h"
 
 #include "MahjongMapResources.h"
+#include "MahjongChallengeState.h"
 
 static bool mapGuardInstalled[2], guardBypass[GUARD_COUNT];
 __attribute__((used)) static uintptr_t mahjong_map_guard_set_resume,mahjong_map_guard_modify_resume;
@@ -25,8 +26,19 @@ __attribute__((used,naked,noinline)) static void mapGuardModifyOriginal(Object *
 static bool mapGuardFullyInstalled(void){return mapGuardInstalled[0]&&mapGuardInstalled[1];}
 static bool mapGuardArgument(Object *subject,Object **argument,bool delta) {
     if(!pthread_main_np()||!mapGuardFullyInstalled()||!subject||!*argument||
-        (!guards[GUARD_HEALTH].save.token[0]&&!guards[GUARD_SOUL].save.token[0]))return true;
+        (!guards[GUARD_HEALTH].save.token[0]&&!guards[GUARD_SOUL].save.token[0]&&!oneHealth.save.token[0]))return true;
     Class *type=managed.object_get_class(subject);
+    if(type==mapGuardAPI.cap[GUARD_HEALTH]&&!oneHealth.bypass&&challengeSameSave()&&
+        managed.object_get_class(*argument)==api.integer){
+        MapGuardValue cap;
+        if(readMapGuardValue(GUARD_HEALTH,&cap)&&cap.owner.refs[3]==subject&&challengeSameSave()){
+            int32_t held=delta?1-cap.cap:1;
+            if(delta&&held==0)return false;
+            Object *replacement=managed.value_box(api.integer,&held);
+            if(replacement)*argument=replacement;
+        }
+        return true;
+    }
     GuardKind kind;
     if(type==mapGuardAPI.value[GUARD_HEALTH])kind=GUARD_HEALTH;
     else if(type==mapGuardAPI.value[GUARD_SOUL])kind=GUARD_SOUL;
