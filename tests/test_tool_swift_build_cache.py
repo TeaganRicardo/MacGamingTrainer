@@ -270,27 +270,69 @@ class FixtureWorkerBuildTests(unittest.TestCase):
         declaration["buildRequirements"]["minimumMacOS"] = "25.8"
         self.declaration.write_text(json.dumps(declaration))
         compiler = self.root / "argv-swiftc"
-        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\n')
+        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\nprintf "%s" "$SDKROOT" > "$ARGV_LOG.sdk"\n')
         compiler.chmod(0o755)
         tool = subprocess.check_output(["bash", ROOT / "Tools/BuildSupport/run.sh", "--tool-path"], text=True).strip()
         log, sdk = self.root / "argv", str(self.root / "Standalone.sdk")
 
-        def flags(*options):
+        def flags(*options, sdk_root=sdk):
             subprocess.run([tool, "build-swift-worker", self.project, GAME, self.worker / "output",
                             "--compiler", compiler, "--typecheck", *options], check=True,
-                           env=dict(os.environ, ARGV_LOG=str(log), SDKROOT=sdk))
+                           env=dict(os.environ, ARGV_LOG=str(log), SDKROOT=sdk_root))
             return log.read_text().splitlines()
 
         default = flags()
         if sys.platform == "darwin":
             self.assertEqual(default[default.index("-target") + 1], f"{platform.machine()}-apple-macosx25.8")
             self.assertEqual(default[default.index("-sdk") + 1], sdk)
+            for inherited in ("", "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"):
+                with self.subTest(inherited=inherited):
+                    selected = flags(sdk_root=inherited)
+                    resolved = selected[selected.index("-sdk") + 1]
+                    self.assertNotEqual(resolved, inherited)
+                    self.assertEqual(log.with_suffix(".sdk").read_text(), resolved)
         else:
             self.assertNotIn("-target", default)
             self.assertNotIn("-sdk", default)
         explicit = flags("--target", "arm64-apple-macosx24.1")
         self.assertEqual(explicit.count("-target"), 1)
         self.assertEqual(explicit[explicit.index("-target") + 1], "arm64-apple-macosx24.1")
+
+    def test_concurrent_app_builds_publish_one_complete_worker_slice(self):
+        tool = compile_build_tool(self.root / "tool")
+        batch = self.root / "batch"
+        selection = self.root / "selection.json"
+        selection.write_text(json.dumps({"swiftWorkerIDs": [GAME], "frontend": {
+            "architectures": [platform.machine()], "minimumMacOS": "26.0",
+        }}))
+        # Both builders must miss the cache before either compiler can publish.
+        compiler = self.root / "compile"
+        compiler.write_text(f"#!{sys.executable}\n" + """
+import os, sys, time
+from pathlib import Path
+parent = Path(__file__).parent
+(parent / f"{os.getpid()}.ready").touch()
+deadline = time.monotonic() + 10
+while len(list(parent.glob("*.ready"))) < 2:
+    if time.monotonic() > deadline:
+        sys.exit("second compiler never started")
+    time.sleep(0.01)
+Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"complete")
+""")
+        compiler.chmod(0o755)
+
+        def assemble(destination):
+            result = subprocess.run([tool, "build-swift-workers", selection, destination, compiler],
+                                    env=dict(os.environ, MGT_BUILD_ROOT=str(self.project), MGT_APP_WORKER_BATCH=str(batch)),
+                                    timeout=20, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((destination / "Helpers" / PRODUCT).read_bytes(), b"complete")
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(assemble, (self.root / "one", self.root / "two")))
+        self.assertEqual(list(batch.iterdir()), [batch / f"{PRODUCT}.{platform.machine()}"])
+        compiler.unlink()
+        assemble(self.root / "from-cache")
 
     def test_warm_reuse_and_inputs_change_the_worker(self):
         # The native cache must not change identity when the directory is

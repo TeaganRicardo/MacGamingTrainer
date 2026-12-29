@@ -76,19 +76,17 @@ enum DirectWorkers {
                       sourceOverrides: [String: URL] = [:]) throws {
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         let inputs = try inputs(root: root, moduleDirectory: moduleDirectory)
-        // Unlike build.sh, a standalone pack may not inherit SDKROOT. The
-        // Swift driver's clang linker must use the same SDK as its -sdk flag.
-        var compilerEnvironment: [String: String]? = nil
-        if let sdk, !sdk.isEmpty {
-            var environment = ProcessInfo.processInfo.environment
-            environment["SDKROOT"] = sdk
-            compilerEnvironment = environment
-        }
         try compileWorker(
             root: root, inputs: inputs, output: output, compiler: compiler,
-            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides,
-            environment: compilerEnvironment
+            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides
         )
+    }
+
+    // The Swift driver's linker must see the same SDK as the compiler.
+    static func compilerEnvironment(sdk: String?) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        if let sdk, !sdk.isEmpty { environment["SDKROOT"] = sdk }
+        return environment
     }
 
     private static func compileWorker(
@@ -100,8 +98,7 @@ enum DirectWorkers {
         sdk: String?,
         typecheck: Bool,
         optimize: Bool,
-        sourceOverrides: [String: URL],
-        environment: [String: String]? = nil
+        sourceOverrides: [String: URL]
     ) throws {
         try withTemporaryDirectory { directory in
             var sources = inputs.sources
@@ -125,7 +122,8 @@ enum DirectWorkers {
                 flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
                 flags += ["-o", output.path]
             }
-            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path], env: environment)
+            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path],
+                            env: compilerEnvironment(sdk: sdk))
         }
     }
 
@@ -168,7 +166,11 @@ enum DirectWorkers {
                               target: "\(arch)-apple-macosx\(minimum)", typecheck: typecheck)
                     if let batch, let cached {
                         try FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
-                        try FileManager.default.copyItem(at: slice, to: cached)
+                        // A second App may be reading or publishing this same slice.
+                        let staged = batch.appendingPathComponent(".slice-\(UUID())")
+                        defer { try? FileManager.default.removeItem(at: staged) }
+                        try FileManager.default.copyItem(at: slice, to: staged)
+                        try BuildIO.publishWorkerFile(staged, cached)
                     }
                     slices.append(slice)
                 }

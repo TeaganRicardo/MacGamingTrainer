@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 struct BuildToolError: Error, CustomStringConvertible {
     let description: String
@@ -15,6 +20,12 @@ enum BuildIO {
     }
 
     static let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_BUILD_ROOT"] ?? FileManager.default.currentDirectoryPath).standardizedFileURL.resolvingSymlinksInPath()
+    static func publishWorkerFile(_ from: URL, _ to: URL) throws {
+        if rename(from.path, to.path) != 0 {
+            throw BuildToolError("Cannot publish \(to.path): \(String(cString: strerror(errno)))")
+        }
+    }
+
     static func fail(_ message: String) throws -> Never { throw BuildToolError(message) }
     static func json(_ path: String) throws -> [String: Any] {
         try MGTBuildManifest.json(URL(fileURLWithPath: path))

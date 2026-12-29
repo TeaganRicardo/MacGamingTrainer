@@ -194,12 +194,6 @@ enum BuildDevelopmentWorkers {
         if fm.fileExists(atPath: path.path) { try fm.removeItem(at: path) }
     }
 
-    private static func publish(_ from: URL, _ to: URL) throws {
-        if rename(from.path, to.path) != 0 {
-            throw BuildToolError("Cannot publish \(to.path): \(String(cString: strerror(errno)))")
-        }
-    }
-
     struct Fixture {
         let scratch: URL
         let mode: String
@@ -315,8 +309,8 @@ enum BuildDevelopmentWorkers {
         try JSONEncoder().encode(Record(config: config, inputs: inputs, binary: binary)).write(to: stagedRecord)
         if snapshotRuntime { try fm.moveItem(at: stagedRuntime, to: destination) }
         do {
-            try publish(stagedRecord, record)
-            if linked { try publish(candidate, output) }
+            try BuildIO.publishWorkerFile(stagedRecord, record)
+            if linked { try BuildIO.publishWorkerFile(candidate, output) }
         } catch {
             try remove(record)
             if snapshotRuntime { try remove(destination) }
@@ -327,7 +321,7 @@ enum BuildDevelopmentWorkers {
             let replica = requested.deletingLastPathComponent().appendingPathComponent(".fixture-worker-\(UUID())")
             defer { try? fm.removeItem(at: replica) }
             try fm.copyItem(at: output, to: replica)
-            try publish(replica, requested)
+            try BuildIO.publishWorkerFile(replica, requested)
         }
         print(String(decoding: try json([
             "worker": output.path, "cache": cache.path, "action": cold ? "cold" : !compiled.isEmpty ? "incremental" : linked ? "relink" : "no-op",
