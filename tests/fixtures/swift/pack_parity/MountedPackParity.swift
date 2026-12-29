@@ -590,24 +590,90 @@ extension MountedPackParity {
         return found
     }
 
-    /// Mount the real page in both languages at all supported content widths.
-    func checkEditorLayouts(_ model: TrainerPackModel, state: String, lines: EditorLines) {
-        let editors = model.workbench.editors, padding = TrainerTheme.standard.panelPadding
-        require(Set(lines.keys) == Set(editors.map(\.id)), "\(state) names other editors than the pack declares")
+    private func layoutWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 4000),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
+        return window
+    }
+
+    // Constrain the actual content independently of desktop size and scrollbar preferences.
+    private func mount(_ model: TrainerPackModel, width: CGFloat, in window: NSWindow) -> NSView {
+        let page = TrainerPackView(model: model)
+        let host = NSHostingView(rootView: page.frame(width: width).environmentObject(localization).trainerTheme(.standard))
+        host.sizingOptions = []
+        window.contentView = host
+        return host
+    }
+
+    /// Some older dashboards fit four cards across even with their longest English header.
+    /// Only pinned consumers that promise this layout opt in. Other groups can wrap.
+    func checkReleasedMetricRows(_ model: TrainerPackModel, sectionID: String) {
+        let groups = model.workbench.sections.filter { $0.id == sectionID }.flatMap(\.groups)
+        let grids = groups.compactMap { group -> [GamePackWorkbench.Metric]? in
+            if case .metrics(let metrics, collapsed: true, columns: 4) = group { return metrics }
+            return nil
+        }
+        guard grids.count == 1, let metrics = grids.first, metrics.count >= 8 else {
+            fail("expected a single expandable four-column grid with two rows in \(sectionID)")
+        }
+        let width: CGFloat = 760
+        let language = localization.language
+        let expanded = model.expandedSections
+        let window = layoutWindow()
+        defer {
+            window.contentView = nil
+            window.close()
+            model.expandedSections = expanded
+            changeLanguage(language)
+        }
+        changeLanguage(.en)
+        model.expandedSections.insert(sectionID)
+        let host = mount(model, width: width, in: window)
+        let identifiers = metrics.prefix(8).map { metric in
+            switch metric.style {
+            case .vital: return localization.string(metric.title) + ".current"
+            case .count: return localization.string(metric.title)
+            case .percent, .stat, .clock: return "trainer.metric." + metric.id
+            }
+        }
+        require(Set(identifiers).count == 8, "\(sectionID) has ambiguous metric fields: \(identifiers)")
+        var frames: [NSRect] = []
+        wait("expanded \(sectionID) metrics at en-760", details: { "\(identifiers): \(frames)" }) {
+            host.layoutSubtreeIfNeeded()
+            let before = frames
+            frames = identifiers.compactMap { key in
+                guard let field = self.field(key, in: host) else { return nil }
+                return field.convert(field.bounds, to: host)
+            }
+            return frames.count == 8 && before == frames && !frames.contains(where: \.isEmpty)
+        }
+        let left = host.bounds.midX - width / 2
+        for start in [0, 4] {
+            let row = frames[start..<(start + 4)]
+            let first = frames[start], last = frames[start + 3]
+            require(first.minX >= left - 1 && last.maxX <= left + width + 1
+                    && row.allSatisfy { abs($0.midY - first.midY) <= 1 }
+                    && zip(row, row.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 1 },
+                    "\(sectionID) expected four columns at en-760, got \(row)")
+        }
+        require(abs(frames[0].midY - frames[4].midY) >= frames[0].height,
+                "\(sectionID) expected separate rows at en-760, got \(frames)")
+    }
+
+    /// Mount the real page in both languages at all supported content widths.
+    func checkEditorLayouts(_ model: TrainerPackModel, state: String, lines: EditorLines) {
+        let editors = model.workbench.editors, padding = TrainerTheme.standard.panelPadding
+        require(Set(lines.keys) == Set(editors.map(\.id)), "\(state) names other editors than the pack declares")
+        let window = layoutWindow()
         defer {
             window.contentView = nil
             window.close()
             changeLanguage(.en)
         }
         func check(width: CGFloat) {
-            let page = TrainerPackView(model: model)
-            let host = NSHostingView(rootView: page.frame(width: width).environmentObject(localization).trainerTheme(.standard))
-            host.sizingOptions = []
-            window.contentView = host
+            let host = mount(model, width: width, in: window)
             defer { window.contentView = nil }
             var latest: [[Drawn]] = []
             wait("\(state) editors in \(localization.language.rawValue) at \(Int(width)) points") {
@@ -681,11 +747,18 @@ struct FourPackParityJourney {
             return
         }
         if scope == "compatibility" {
-            let ids = Array(CommandLine.arguments.dropFirst(3))
+            let ids = Array(CommandLine.arguments.dropFirst(4))
             guard ids.count >= 2, Set(ids).count == ids.count else { throw CocoaError(.fileReadUnknown) }
+            let sections = try JSONDecoder().decode([String: String].self, from: Data(CommandLine.arguments[3].utf8))
+            guard Set(sections.keys).isSubset(of: ids) else { throw CocoaError(.fileReadUnknown) }
             let journey = MountedPackParity(home: home, defaults: InMemoryDefaults())
             journey.start(expected: Set(ids))
             journey.checkCoInstalled(ids: ids)
+            for id in ids {
+                guard let section = sections[id] else { continue }
+                journey.checkReleasedMetricRows(journey.select(id).model, sectionID: section)
+                print("stage5_released_four_columns_en_760 \(id)")
+            }
             journey.finish(expected: Set(ids))
             for id in ids { print("stage5_released_pack_compatible \(id)") }
             print("stage5_released_pack_compatibility_scope_ok")

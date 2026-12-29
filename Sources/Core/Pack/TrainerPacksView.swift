@@ -4,12 +4,20 @@ import SwiftUI
 package struct TrainerPacksView: View {
     @ObservedObject private var library: TrainerPackLibrary
     private let dismiss: () -> Void
+    private let presentationID: UUID
+    private var active: Bool { library.isPresented && library.sheetLifetime.accepts(presentationID) }
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 
     package init(library: TrainerPackLibrary, dismiss: @escaping () -> Void) {
         _library = ObservedObject(wrappedValue: library)
         self.dismiss = dismiss
+        self.presentationID = library.sheetLifetime.id
+    }
+
+    private func done() {
+        guard active else { return }
+        dismiss()
     }
 
     package var body: some View {
@@ -20,7 +28,9 @@ package struct TrainerPacksView: View {
                 if let notice = library.notice {
                     TrainerInlineNotice(color: theme.warning) { Text(localization.string(notice)) }
                 }
-                ForEach(library.rows) { row in
+                // Retire the native Remove button when the item changes in
+                // this presentation, even when its visible labels do not.
+                ForEach(library.rows, id: \.removal) { row in
                     HStack(spacing: theme.rowContentSpacing) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.version.map { row.name + " · " + $0 } ?? row.name).font(.headline)
@@ -31,8 +41,11 @@ package struct TrainerPacksView: View {
                         .help(row.detail ?? "")
                         Spacer(minLength: 0)
                         TrainerSecondaryActionButton(title: localization.localized("host.modules.remove"),
-                                                     enabled: !row.status.isRemoving, role: .destructive) { library.remove(row) }
-                            .accessibilityIdentifier("host.modules.remove.\(row.id)")
+                                                     enabled: !row.status.isRemoving, role: .destructive) {
+                            guard active, !row.status.isRemoving else { return }
+                            library.remove(row)
+                        }
+                        .accessibilityIdentifier("host.modules.remove.\(row.id)")
                     }
                     .padding(theme.listCardPadding)
                     .trainerSurface(.panel, cornerRadius: theme.cardCornerRadius)
@@ -41,12 +54,20 @@ package struct TrainerPacksView: View {
             }
         } footer: {
             HStack(spacing: TrainerTheme.inlineGroupSpacing) {
-                TrainerSecondaryActionButton(title: localization.localized("host.modules.showFolder"), action: library.showFolder)
+                TrainerSecondaryActionButton(title: localization.localized("host.modules.showFolder")) {
+                    guard active else { return }
+                    library.showFolder()
+                }
                 Spacer(minLength: 0)
-                TrainerPrimaryActionButton(title: localization.localized("host.done"), action: dismiss)
+                TrainerPrimaryActionButton(title: localization.localized("host.done"), action: done)
             }
         }
-        .dropDestination(for: URL.self) { urls, _ in library.install(urls); return !urls.isEmpty }
+        .trainerSheetDoneGestures(perform: done)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard active, !urls.isEmpty else { return false }
+            library.install(urls)
+            return true
+        }
     }
 
     private func statusText(_ row: TrainerPackLibrary.Row) -> String {

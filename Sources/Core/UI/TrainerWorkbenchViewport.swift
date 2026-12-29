@@ -4,54 +4,10 @@ private struct TrainerSectionNavigationKey: EnvironmentKey {
     static let defaultValue: (String) -> Void = { _ in }
 }
 
-private struct TrainerSelectedSectionKey: EnvironmentKey {
-    static let defaultValue: String? = nil
-}
-
 extension EnvironmentValues {
     package var trainerNavigateToSection: (String) -> Void {
         get { self[TrainerSectionNavigationKey.self] }
         set { self[TrainerSectionNavigationKey.self] = newValue }
-    }
-
-    package var trainerSelectedSection: String? {
-        get { self[TrainerSelectedSectionKey.self] }
-        set { self[TrainerSelectedSectionKey.self] = newValue }
-    }
-}
-
-struct TrainerShell<Sidebar: View, Content: View, Feedback: View>: View {
-    @Environment(\.trainerTheme) private var theme
-
-    @StateObject private var navigation = TrainerSectionNavigation()
-    private let sidebar: Sidebar
-    private let content: Content
-    private let feedback: Feedback
-
-    init(@ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content,
-         @ViewBuilder feedback: () -> Feedback) {
-        self.sidebar = sidebar()
-        self.content = content()
-        self.feedback = feedback()
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-            Rectangle()
-                .fill(theme.separator)
-                .frame(width: 1)
-                .ignoresSafeArea(edges: .top)
-            TrainerWorkbenchViewport(navigation: navigation) {
-                content
-            } feedback: {
-                feedback
-            }
-        }
-        .environment(\.trainerNavigateToSection, navigation.navigate)
-        .environment(\.trainerSelectedSection, navigation.selection)
-        .trainerSurface(.canvas)
-        .trainerDismissTextEditingOnClickAway()
     }
 }
 
@@ -101,12 +57,5 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
         .onDisappear { sectionScroll.cancel() }
         .environment(\.trainerSectionScroll, sectionScroll)
         .environment(\.trainerNavigateToSection, navigation.navigate)
-        .environment(\.trainerSelectedSection, navigation.selection)
-    }
-}
-
-extension TrainerShell where Feedback == EmptyView {
-    init(@ViewBuilder sidebar: () -> Sidebar, @ViewBuilder content: () -> Content) {
-        self.init(sidebar: sidebar, content: content, feedback: { EmptyView() })
     }
 }

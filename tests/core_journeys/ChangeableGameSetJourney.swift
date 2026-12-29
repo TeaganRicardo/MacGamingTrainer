@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+private extension TrainerModuleVersion {
+    init<Module: FixtureWorkbench>(_ version: String, makeContext: @escaping @MainActor () -> TrainerGameContext<Module>) {
+        self.init(id: Module.descriptor.id, version: version, presentationKeyPrefix: Module.presentationKeyPrefix) {
+            AnyTrainerGameContext(makeContext(), version: version)
+        }
+    }
+}
+
 private protocol GameSpec {
     static var id: String { get }
     static var prefix: String { get }
@@ -40,7 +48,7 @@ private final class SetModel: TrainerHostModel {
     }
 }
 
-private enum SetModule<Spec: GameSpec>: TrainerGameModule {
+private enum SetModule<Spec: GameSpec>: FixtureWorkbench {
     static var descriptor: GameModuleDescriptor {
         GameModuleDescriptor(id: Spec.id, displayName: Spec.id, targetProcessName: Spec.id,
             targetBundleIdentifier: "test." + Spec.id, expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 1, supportsSaveManagement: false)

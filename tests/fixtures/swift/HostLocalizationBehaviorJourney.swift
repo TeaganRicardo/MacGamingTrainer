@@ -173,7 +173,7 @@ struct LocalizationBehaviorTest {
 
         // Building contexts via TrainerApplicationCoordinator registers every
         // module's presentation immediately without waiting for TrainerHostView.onAppear.
-        struct AlphaModule: TrainerGameModule {
+        struct AlphaModule: FixtureWorkbench {
             final class Model: TrainerHostModel {
                 var connected: Bool { false }
                 var connectionStatus: TrainerConnectionStatus { .module(.init(key: "alpha.ready")) }
@@ -196,7 +196,7 @@ struct LocalizationBehaviorTest {
                 return key
             }
         }
-        struct BetaModule: TrainerGameModule {
+        struct BetaModule: FixtureWorkbench {
             final class Model: TrainerHostModel {
                 var connected: Bool { false }
                 var connectionStatus: TrainerConnectionStatus { .module(.init(key: "beta.ready")) }

@@ -3,7 +3,8 @@
 The producer runs each selected owner's current-source journey and applicable
 released-data upgrade. The separate compatibility consumer mounts exactly
 the old signed releases with today's Core, using only the shared isolation
-journey; it never compiles a game Worker or its owner test code.
+journey and the layout checks declared by the pins. It never compiles a
+game Worker or its owner test code.
 """
 from __future__ import annotations
 
@@ -370,6 +371,9 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
         # current game owner assertions or a newly compiled game Worker.
         released_captures = released_upgrade_inputs(dict.fromkeys(released_ids.values())) if mode == "all" else {}
         upgraded = set()
+        # A peer can occur in multiple cohorts. Check each pinned layout
+        # once, in the normal installation of that exact release.
+        pending_layouts = {pin.tag: pin.fourColumnSectionEn760 for pin in pins if pin.fourColumnSectionEn760}
         for index, cohort in enumerate(cohorts):
             scenarios = [("compatibility", cohort)]
             if released_captures:
@@ -398,7 +402,9 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
                 env["MGT_FIXTURE_PHASE_FILE"] = str(phase)
                 completion = "stage5_released_pack_upgrade_scope_ok" if upgrade else "stage5_released_pack_compatibility_scope_ok"
                 journey = "native.stage5_released_pack_upgrade" if upgrade else "native.stage5_released_pack_compatibility"
-                run = launch_fixture([str(executable), str(home), scope, *games],
+                layouts = {pin.id: pending_layouts[pin.tag] for pin in use_pins if pin.tag in pending_layouts}
+                options = [] if upgrade else [json.dumps(layouts)]
+                run = launch_fixture([str(executable), str(home), scope, *options, *games],
                                      journey=journey, provisional=True, budgets={journey: 300.0},
                                      native_completion=completion, phase_file=phase, environ=env, cwd=scenario,
                                      env=env, text=True, capture_output=True)
@@ -413,6 +419,15 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
                 if upgrade:
                     verify_released_upgrade(home, captures, originals)
                     upgraded.update(games)
+                else:
+                    marker = "stage5_released_four_columns_en_760 "
+                    checked = [line.removeprefix(marker) for line in lines if line.startswith(marker)]
+                    if checked != list(layouts):
+                        raise AssertionError(f"Expected released layouts {layouts}, got {checked}")
+                    for pin in use_pins:
+                        pending_layouts.pop(pin.tag, None)
+        if pending_layouts:
+            raise AssertionError(f"Unverified released layouts: {pending_layouts}")
         print("stage5_released_pack_compatibility_ok")
 
 

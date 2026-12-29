@@ -94,6 +94,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
     executable = temp / "core-host-lifecycle"
     build_probe("core_host_lifecycle_macos",
         core=True, harness_sources=[
+            ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
             ROOT / "tests/core_journeys/HostPageJourney.swift",

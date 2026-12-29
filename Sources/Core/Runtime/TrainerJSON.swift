@@ -379,18 +379,25 @@ package enum TrainerJSON {
         guard !data.contains(0), String(data: data, encoding: .utf8) != nil else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        let (index, ranges) = try indexEncodedNumbers(data, uniqueKeys: true)
-        guard case .object(let fields) = index.nodes[0] else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        if let version = fields["schemaVersion"] {
-            guard case .number(let ordinal) = index.nodes[version],
-                  data.dropFirst(ranges[ordinal].lowerBound).prefix(ranges[ordinal].count) == Data([49]) else {
-                throw ModuleStringTableError.unsupportedVersion
+        // Only the literal version 1 is valid. Keep other numbers distinct
+        // from strings without building a full number index for a text table.
+        let checked = try rewriteNumbers(data, rejectTrailingCommas: true, uniqueKeys: true,
+                                         mode: .strictIndex) { token, _ in token == "1" ? 1 : 0 }
+        struct Table: Decodable {
+            enum Key: String, CodingKey { case schemaVersion, entries }
+            let entries: [String: String]
+
+            init(from decoder: Decoder) throws {
+                guard let fields = try? decoder.container(keyedBy: Key.self) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                if fields.contains(.schemaVersion), (try? fields.decode(Int.self, forKey: .schemaVersion)) != 1 {
+                    throw ModuleStringTableError.unsupportedVersion
+                }
+                entries = try fields.decode([String: String].self, forKey: .entries)
             }
         }
-        struct Table: Decodable { let entries: [String: String] }
-        return try JSONDecoder().decode(Table.self, from: data).entries
+        return try JSONDecoder().decode(Table.self, from: checked).entries
     }
 
     package enum ModuleStringTableError: Error {

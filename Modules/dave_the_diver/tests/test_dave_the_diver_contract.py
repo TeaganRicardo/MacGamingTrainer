@@ -213,6 +213,13 @@ def check_declared_pack(root, worker, declaration):
                for id, action in toggles.items() if "Multiplier" not in id), toggles
     actions = {row["id"]: row["action"]["command"] for row in rows if row["id"] in ("waterCrops", "ripenCrops", "breedFish")}
     assert actions == {"waterCrops": "water_crops", "ripenCrops": "ripen_crops", "breedFish": "breed_fish"}, actions
+    # The Worker constructs these receipt keys from the action name. A
+    # literal-key scan cannot tell whether the localized count survived.
+    for language in ("en", "zh-CN"):
+        entries = json.loads((pack / f"{MODULE.name}.{language}.json").read_bytes())["entries"]
+        for name in actions:
+            key = f"daveTheDiver.feature.{name}.result"
+            assert "{0}" in entries.get(key, ""), (language, key)
 
     # RuntimePackJSON uses the validated schema marker even under a different
     # filename. Moving the exact manifest must not silently select legacy.

@@ -101,9 +101,9 @@ package struct TrainerTimeWarpRow: View {
     package var body: some View {
         let generation = owner()
         let current = text()
-        let title = definition.label.resolve(using: localization)
+        let title = localization.string(definition.label.rawKey)
         let reason = issue().map { localization.string($0) }
-        let hint = definition.help?.resolve(using: localization)
+        let hint = definition.help.map { localization.string($0.rawKey) }
         let help = reason ?? [hint, readback.label(localization)].compactMap { $0 }.joined(separator: " · ")
         TrainerLabeledControlRow(
             title: title, icon: definition.icon,

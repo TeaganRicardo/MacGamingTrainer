@@ -258,9 +258,9 @@ def generated_output_path(path: Path, manifest: dict, spec: CommandContractSpec)
 # the semantics of arbitrary Swift.
 _NUMERIC_CORE_REFERENCES = frozenset({
     "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",
-    "TrainerPercentageSettingRow", "TrainerVitalMetricCard", "TrainerAmountMetricCard",
+    "TrainerPercentageSettingRow", "TrainerVitalMetricCard",
     "TrainerCounterMetricCard", "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
-    "TrainerCheatMultiplierCard", "TrainerCheatMultiplierRow",
+    "TrainerFeatureMultiplierRow",
 })
 _NUMERIC_REFERENCE_NODE = re.compile(
     r'^\s*\((?:[a-z_]+=)?(?:unresolved_(?:decl_ref|dot|member)_expr|type_(?:un)?qualified_ident)'

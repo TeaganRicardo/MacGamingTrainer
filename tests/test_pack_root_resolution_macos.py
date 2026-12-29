@@ -13,7 +13,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 from build_support_fixture import compile_build_tool
@@ -27,21 +26,19 @@ class PackRootResolutionTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         scratch = tempfile.TemporaryDirectory(prefix="mgt-pack-harnesses-")
         cls.addClassCleanup(scratch.cleanup)
-        cls.products = Path(scratch.name)
+        products = Path(scratch.name)
+        cls.build_tool = compile_build_tool(products / "mgt-build-tool")
         fixtures = ROOT / "tests/fixtures/swift"
-        defaults = fixtures / "InMemoryDefaults.swift"
-        started = time.monotonic()
-
-        for name, extra in (("DeclaredPackJourney", [fixtures / "NativeAccessibility.swift"]),
-                            ("PackLifecycleJourney", [])):
-            build_probe(name, core=True, output=cls.products / name,
-                        harness_sources=[ROOT / "tests/core_journeys" / f"{name}.swift", *extra, defaults])
-        print(f"Pack root harness build {time.monotonic() - started:.2f}s", flush=True)
+        journeys = ROOT / "tests/core_journeys"
+        # Link Core once. Every launch still owns its process, home and pack root.
+        cls.probe = build_probe("PackRootJourney", core=True, output=products / "PackRootJourney", harness_sources=[
+            journeys / "DeclaredPackJourney.swift", journeys / "PackLifecycleJourney.swift",
+            fixtures / "NativeAccessibility.swift", fixtures / "InMemoryDefaults.swift",
+        ])
 
     def test_packs_install_update_wait_and_roll_back_in_a_running_core(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-pack-lifecycle-") as td:
             tmp = Path(td).resolve()
-            tool = compile_build_tool(tmp / "mgt-build-tool")
             packs = tmp / "packs"
             # Found by path, like a Steam game without a bundle. Its name must fit the kernel's 15 characters.
             game = tmp / "game/mgt-refgame"
@@ -85,7 +82,7 @@ class PackRootResolutionTests(unittest.TestCase):
                 return module
 
             def run(*args: object) -> None:
-                done = subprocess.run([str(tool), *map(str, args)], cwd=ROOT, capture_output=True, text=True)
+                done = subprocess.run([str(self.build_tool), *map(str, args)], cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(done.returncode, 0, done.stderr)
 
             def variant(name: str, module: Path) -> None:
@@ -273,9 +270,13 @@ class PackRootResolutionTests(unittest.TestCase):
                 "other": source("other", "1.0.0", {"reference_pack": "other_pack", "referencePack.": "otherPack.",
                                                         game.name: "mgt-othergame"}),
             }
+
+            def build(name: str) -> None:
+                run("build-pack", "--module-dir", builds[name], "--output", packs / name,
+                    "--compiler", ROOT / "tests/fixtures/fixture-swiftc")
+
             with ThreadPoolExecutor(3) as pool:
-                list(pool.map(lambda item: run("build-pack", "--module-dir", item[1], "--output", packs / item[0],
-                                               "--compiler", ROOT / "tests/fixtures/fixture-swiftc"), builds.items()))
+                list(pool.map(build, ("v1", "v2", "other")))
             # The same compiled v2 Worker, with an explicit local session
             # contract. No additional native or Worker compilation.
             shutil.copytree(packs / "v2", packs / "availability")
@@ -306,12 +307,9 @@ class PackRootResolutionTests(unittest.TestCase):
             # Development uses the ordinary verified pack replacement.
             # The freshly built same-version Worker has different bytes;
             # reuse the existing broken peer for the failed same-version offer.
-            self.assertNotEqual((packs / "v1/worker/reference_pack-worker").read_bytes(),
-                                (packs / "dev-same/worker/reference_pack-worker").read_bytes())
             shutil.copytree(packs / "broken", packs / "dev-broken")
             variant("dev-broken", source("dev-broken", "1.0.0", {'"Add Gold"': '"Add More Gold"'}))
-            for name in ("dev-same", "dev-broken"):
-                run("verify-pack", packs / name)
+            run("verify-pack", packs / "dev-broken")
             # Real Worker lifecycle with a new shortcut layout, using the
             # existing broken and working binaries. No new Worker builds.
             for name, base, version in (("broken_shortcuts", "broken", "3.0.0"), ("good_shortcuts", "v2", "5.0.0")):
@@ -347,7 +345,9 @@ class PackRootResolutionTests(unittest.TestCase):
                 variant(name, module)
 
             harness = tmp / "PackLifecycleJourney"
-            shutil.copy2(self.products / harness.name, harness)
+            shutil.copy2(self.probe, harness)
+            shutil.copytree(ROOT / "Resources/Localization", tmp, dirs_exist_ok=True)
+
             def journey(name: str) -> tuple[str, subprocess.CompletedProcess[str]]:
                 home = tmp / name
                 home.mkdir()
@@ -370,11 +370,16 @@ class PackRootResolutionTests(unittest.TestCase):
                                 except ProcessLookupError:
                                     pass
 
-            # Cold discovery verifies two installed identities; the remaining
-            # journeys exercise real update holds, recovery and rollback.
-            startup = journey("startup")
+            # Cold discovery uses only the original Workers. Build the
+            # independent same-version replacement while the target is still
+            # absent, then finish both before "changes" can launch the game.
             with ThreadPoolExecutor(2) as pool:
-                for name, done in (startup, *pool.map(journey, ("changes", "recovery"))):
+                startup = pool.submit(journey, "startup")
+                build("dev-same")
+                self.assertNotEqual((packs / "v1/worker/reference_pack-worker").read_bytes(),
+                                    (packs / "dev-same/worker/reference_pack-worker").read_bytes())
+                run("verify-pack", packs / "dev-same")
+                for name, done in (startup.result(), *pool.map(journey, ("changes", "recovery"))):
                     with self.subTest(journey=name):
                         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                         self.assertIn(f"pack_{name}_journey_ok", done.stdout)
@@ -382,7 +387,7 @@ class PackRootResolutionTests(unittest.TestCase):
     def test_core_opens_shows_and_drives_a_declared_pack(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-declared-pack-") as td:
             tmp = Path(td)
-            build_tool = compile_build_tool(tmp / "mgt-build-tool")
+            build_tool = self.build_tool
             home = tmp / "home"
             modules = home / "Library/Application Support/MacGamingTrainer/Modules"
             pack = modules / "reference"
@@ -490,14 +495,15 @@ class PackRootResolutionTests(unittest.TestCase):
             with (modules / "damaged/workbench.json").open("a") as declaration:
                 declaration.write("\n")
             harness = tmp / "DeclaredPackJourney"
-            shutil.copy2(self.products / harness.name, harness)
+            shutil.copy2(self.probe, harness)
+            shutil.copytree(ROOT / "Resources/Localization", tmp, dirs_exist_ok=True)
             save = home / "ReferencePack/Saves/Slot1.sav"
             save.parent.mkdir(parents=True)
             save.write_text("name=Hero\ngold=100\n", encoding="utf-8")
             env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home)}
             env.pop("MGT_MODULE_RESOURCES_ROOT", None)
             journey, completion = native_numeric_contract(__file__)
-            run = launch_fixture([str(harness)], journey=journey, budgets=JOURNEY_BUDGETS,
+            run = launch_fixture([str(harness), "declared"], journey=journey, budgets=JOURNEY_BUDGETS,
                                  native_completion=completion, cwd=tmp, env=env,
                                  text=True, capture_output=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

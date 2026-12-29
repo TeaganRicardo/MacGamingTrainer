@@ -18,6 +18,41 @@ import SwiftUI
         precondition(content.approveClose(.application) { _ in preconditionFailure() })
         let cleanRevision = content.closeRevision()
 
+        // The picker must not redirect stale IDs to visually identical files.
+        let source = "main/café.json", target = "main/cassé.json"
+        model.beginRepair()
+        model.selectRepairSource(source.decomposedStringWithCanonicalMapping)
+        model.selectRepairTarget(target)
+        precondition(!model.canPreviewRepair, "Changed source authorized a preview")
+        model.selectRepairSource(source)
+        precondition(model.canPreviewRepair)
+        model.selectRepairTarget(target.decomposedStringWithCanonicalMapping)
+        precondition(!model.canPreviewRepair, "Changed target authorized a preview")
+        model.beginRepair()
+
+        // Core and its Worker share one recovery slot across the live editor
+        // and all backup windows. The fixture deliberately reuses the token.
+        let backup = TrainerSaveEditorModel(session: session, snapshotID: "source-backup", repairState: model.repairState)
+        backup.refreshInventory()
+        wait("backup inventory") { !backup.busy && !backup.recoverySources.isEmpty }
+        func preview(_ editor: TrainerSaveEditorModel) -> TrainerSaveRecoveryPlan {
+            editor.beginRepair()
+            editor.selectRepairSource("main/Slot1.json")
+            editor.selectRepairTarget("main/Damaged.json")
+            editor.previewRepair()
+            wait("recovery preview") { !editor.busy && editor.repairPlan != nil }
+            return editor.repairPlan!
+        }
+        let livePlan = preview(model)
+        let backupPlan = preview(backup)
+        precondition(livePlan.confirmationID == backupPlan.confirmationID && backupPlan.snapshotID == "source-backup")
+        model.confirmRepair()
+        precondition(!model.busy && model.repairPlan == nil && model.canPreviewRepair,
+                     "A superseded live preview could confirm another window's backup")
+        precondition(backup.repairPlan?.reviewID == backupPlan.reviewID)
+        backup.beginRepair()
+        model.beginRepair()
+
         let wrongOpen = peer.deletingLastPathComponent().appendingPathComponent("wrong-open")
         try Data().write(to: wrongOpen)
         model.selectedSourceID = "main/Slot2.json"
@@ -143,7 +178,14 @@ import SwiftUI
         localization.language = .en
         let recoveryState = TrainerSaveRecoveryState()
         let model = TrainerSaveEditorModel(session: session, repairState: recoveryState)
+        let manager = TrainerSaveManagerModel(session: session)
+        model.saveManager = manager
+        recoveryState.saveManager = manager
         let windows = TrainerToolWindowStore()
+        let originalManager = manager.windowContent()
+        let managerWindow = windows.open(id: "manager", title: "Manager", localization: localization, theme: .standard) {
+            originalManager
+        }
         let window = windows.open(id: "offline", title: "Editor", localization: localization, theme: .standard) {
             model.windowContent()
         }
@@ -157,6 +199,11 @@ import SwiftUI
             } while Date() < deadline
             fatalError("\(message); failures: \(model.failures)")
         }
+        wait("Manager did not observe initial backups") {
+            !manager.busy && managerWindow.isVisible && manager.snapshots.map(\.id) == ["auto-old", "manual"]
+        }
+        let oldBackup = manager.snapshots[0]
+        precondition(manager.canRestore(oldBackup) && manager.canDelete(oldBackup.id))
         func field(_ view: NSView) -> NSTextField? {
             if let input = view as? NSTextField, input.identifier?.rawValue == "Amount" { return input }
             return view.subviews.lazy.compactMap(field).first
@@ -187,24 +234,157 @@ import SwiftUI
             }
         }
 
+        let recoveryTitle = localization.localized("host.saveEditor.recovery.title")
+        func openRecovery() -> NSView {
+            precondition(namedNativeControl(root, role: "AXButton", name: recoveryTitle)?.press() == true)
+            wait("Recovery sheet missing") { window.attachedSheet?.contentView != nil }
+            guard let sheet = window.attachedSheet?.contentView else { fatalError("Recovery sheet missing") }
+            return sheet
+        }
+
         wait("Initial amount missing") { field(root)?.stringValue == "12" }
+        func editorControl(_ view: NSView, _ key: String) -> NativeAccessibilityControl? {
+            namedNativeControl(view, role: "AXButton", name: localization.localized(key))
+        }
+        let note = editorControl(root, "host.saveEditor.detail")!
+        let editPayload = editorControl(root, "host.saveEditor.editJson")!
+        precondition(note.press())
+        func detailControl(_ key: String) -> NativeAccessibilityControl? {
+            window.attachedSheet?.contentView.flatMap { editorControl($0, key) }
+        }
+        wait("Evidence did not open") { model.editingRow?.id == "evidence" && detailControl("host.done")?.enabled == true }
+        let retiredDone = detailControl("host.done")!
+        precondition(retiredDone.press())
+        wait("Evidence did not close") { model.editingRow == nil && window.attachedSheet == nil }
+        precondition(editPayload.press())
+        wait("Payload did not open") { model.editingRow?.id == "payload" && detailControl("host.cancel")?.enabled == true }
+        func payloadField(_ view: NSView) -> NSTextView? {
+            if let text = view as? NSTextView, text.identifier?.rawValue == "Payload" { return text }
+            return view.subviews.lazy.compactMap(payloadField).first
+        }
+        let opened = model.detailID
+        let textView = payloadField(window.attachedSheet!.contentView!)!
+        precondition(textView.window!.makeFirstResponder(textView))
+        textView.selectAll(nil)
+        textView.insertText("unfinished", replacementRange: textView.selectedRange())
+        wait("Payload has no draft") { model.hasUnsavedDrafts }
+        _ = retiredDone.press()
+        precondition(model.detailID == opened && model.editingRow?.id == "payload",
+                     "Retired Evidence Done closed the new editor")
+        _ = note.press()
+        wait("Evidence request pending") { !model.busy }
+        precondition(model.detailID == opened && model.editingRow?.id == "payload"
+                     && textView.string == "unfinished" && model.hasUnsavedDrafts,
+                     "A covered detail button replaced the new editor")
+        precondition(detailControl("host.cancel")?.press() == true)
+        wait("Payload did not close") { model.editingRow == nil && window.attachedSheet == nil }
+        edit(41)
+        wait("First draft unavailable") { button()?.enabled == true }
+        let priorApply = button()!
+        let priorDiscard = editorControl(root, "host.saveEditor.discardPrompt.discard")!
+        let priorRemove = namedNativeControl(root, role: "AXButton", name: "saveEditor.remove.amount")!
         edit(46)
         wait("Apply unavailable") { button()?.enabled == true }
+        _ = priorApply.press()
+        _ = priorDiscard.press()
+        _ = priorRemove.press()
+        precondition(!model.busy && model.canApply && model.review.actions.first?.value == .int(46))
         let draft = model.review
         precondition(!model.canChooseRepair)
+        let readLabel = localization.localized("host.saveEditor.read")
+        func readChoice(_ name: String) -> NSButton? {
+            func find(_ view: NSView) -> NSButton? {
+                if let button = view as? NSButton, button.title == name { return button }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return window.attachedSheet?.contentView.flatMap(find)
+        }
+        func askToRead() -> NSButton {
+            precondition(namedNativeControl(root, role: "AXButton", name: readLabel)?.press() == true)
+            wait("Missing draft-discard question") { model.confirmingRead && readChoice(readLabel)?.isEnabled == true }
+            return readChoice(readLabel)!
+        }
+        func finishRead(_ answer: NSButton) {
+            precondition(answer.isEnabled)
+            answer.performClick(nil)
+            wait("Read decision did not retire") {
+                !model.busy && !model.queryLoading && !model.confirmingRead && window.attachedSheet == nil
+            }
+            precondition(model.source?.id == "main/Slot1.json" && model.selectedSourceID == "main/Slot1.json"
+                         && model.review == draft, "Read Source lost the reviewed file or draft")
+        }
+        // Drive the same binding as the native file picker while AppKit
+        // still holds a question about the first file.
+        let originalRead = askToRead()
+        model.selectedSourceID = "main/Slot2.json"
+        finishRead(originalRead)
+        precondition(model.canApply)
+
+        // The file alone is insufficient if a newer draft arrived.
+        let changedDraft = askToRead()
+        let row = model.rows.first!
+        model.updateTextDraft("47", row: row, workspace: model.workspaceID)
+        finishRead(changedDraft)
+        precondition(model.textDraft(row) == "47")
+        model.updateTextDraft(nil, row: row, workspace: model.workspaceID)
+
+        _ = askToRead()
+        finishRead(readChoice(localization.localized("host.cancel"))!)
+        precondition(model.canApply)
+        // Presenting and retiring the recovery sheet must leave the editor
+        // and its pending changes mounted, even when recovery is unavailable.
+        let draftField = field(root)!
+        let blocked = openRecovery()
+        wait("pending edits did not disable recovery") {
+            namedNativeControl(blocked, role: "AXButton",
+                               name: localization.localized("host.saveEditor.recovery.preview"))?.enabled == false
+        }
+        FixtureSheetGesture.escape.send(toSheetOf: window)
+        wait("pending draft review dismissed") { window.attachedSheet == nil }
+        precondition(field(root) === draftField && draftField.stringValue == "46" && model.review == draft)
+        precondition(model.baselineGeneration == "original" && model.canApply && button()?.enabled == true)
         model.beginRepair()
         model.selectRepairSource("main/Slot1.json")
         model.selectRepairTarget("main/Damaged.json")
         model.previewRepair(); model.confirmRepair()
         precondition(model.repairSourceID.isEmpty && model.repairTargetID.isEmpty && !model.canPreviewRepair)
+
+        // An old review stays visible while it is translated. Neither a
+        // stale reply nor an incomplete action list can authorize Apply.
+        let englishApply = button()!
+        let holdReview = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("hold-review")
+        try Data().write(to: holdReview)
+        localization.language = .zhCN
+        wait("English Apply stayed live during translation") {
+            !model.canApply && button()?.enabled == false
+        }
+        _ = englishApply.press()
+        model.apply(baseline: "original")
+        try FileManager.default.removeItem(at: holdReview)
+        for reason in ["wrong baseline", "missing edit", "duplicate edit", "missing effect"] {
+            wait("Trusted a translated review with \(reason)") {
+                !model.queryLoading && model.failures["review"]?.key == "host.saveEditor.invalidResponse"
+            }
+            precondition(!model.canApply && button()?.enabled == false && model.review == draft)
+            precondition(editorControl(root, "host.saveEditor.refreshRows")?.press() == true)
+        }
+        wait("The complete translated review did not restore Apply") {
+            !model.queryLoading && model.failures["review"] == nil && model.canApply && button()?.enabled == true
+                && model.review.actions.first?.name == "数量"
+                && namedNativeControl(root, role: "AXStaticText", name: "数量") != nil
+        }
+        _ = englishApply.press()
+        precondition(!model.busy && model.canApply)
         // No actor yield: the reply can arrive only after Apply invalidates the query.
         model.search = "old"
         model.query()
         model.search = ""
-        model.apply(baseline: "original")
+        precondition(button()?.press() == true)
         wait("Target refusal not shown") {
             !model.busy && shows("host.saveEditor.targetChanged") && button()?.enabled == false
         }
+        localization.language = .en
+        wait("English review not restored") { !model.queryLoading && model.review == draft && button()?.enabled == false }
         precondition(model.selectedTargetID.isEmpty && model.source?.id == "main/Slot1.json")
         precondition(model.review == draft && model.receipt == nil && model.canSelectTarget)
         precondition(model.rows.first?.name == "Amount" && field(root)?.stringValue == "46")
@@ -224,6 +404,12 @@ import SwiftUI
         model.apply(baseline: "original")  // Must not dispatch even if called outside the button.
         retarget("main/Slot1.json")
         precondition(model.review.actions.first?.value == .int(58))
+        // Leave a review open for the backup that retention will retire.
+        precondition(editorControl(managerWindow.contentView!, "host.restore")?.press() == true)
+        wait("Restore confirmation missing") { managerWindow.attachedSheet?.contentView != nil }
+        let restoreSheet = managerWindow.attachedSheet!.contentView!
+        let staleRestore = editorControl(restoreSheet, "host.restore")!
+        precondition(staleRestore.enabled)
         precondition(button()?.press() == true)
         wait("Verified Apply did not reload the draft as the new baseline") {
             !model.busy && !model.queryLoading && model.receipt?.verified == true
@@ -232,28 +418,161 @@ import SwiftUI
                 && !model.canApply && button()?.enabled != true && shows("host.saveEditor.applied")
         }
         precondition(model.receipt?.target.id == "main/Slot1.json" && model.failures.isEmpty)
+        wait("Manager did not observe the checkpoint and automatic retention after Apply") {
+            !manager.busy && managerWindow.isVisible && manager.snapshots.map(\.id) == ["auto-edit", "manual"]
+        }
+        precondition(!manager.canRestore(oldBackup) && !manager.canDelete(oldBackup.id) && manager.canDelete("manual"))
+        _ = staleRestore.press()
+        precondition(!manager.busy && managerWindow.attachedSheet != nil)
+        precondition(editorControl(restoreSheet, "host.cancel")?.press() == true)
+        wait("Restore confirmation did not close") { managerWindow.attachedSheet == nil }
+        managerWindow.performClose(nil)
+        wait("Manager did not close") { !managerWindow.isVisible }
+        manager.refreshAfterEditorWrite(lifecycle: session.lifecycleID)
+        precondition(!manager.busy, "Closed Manager requested another inventory")
+        let reopenedManager = windows.open(id: "manager", title: "Manager", localization: localization, theme: .standard) {
+            manager.windowContent()
+        }
+        wait("Manager did not reopen") { !manager.busy && reopenedManager.isVisible }
+        originalManager.onClose()
+        manager.refreshAfterEditorWrite(lifecycle: UUID())
+        precondition(!manager.busy && manager.canDelete("manual"), "Retired window or unrelated session affected Manager")
         precondition(model.recoveryTargets.map(\.id) == ["main/Damaged.json"] && model.canChooseRepair)
         // The actual Core sheet owns the workflow, including a verified receipt.
-        let recoveryTitle = localization.localized("host.saveEditor.recovery.title")
-        precondition(namedNativeControl(root, role: "AXButton", name: recoveryTitle)?.press() == true)
-        wait("Recovery sheet missing") { window.attachedSheet?.contentView != nil }
-        guard let sheet = window.attachedSheet?.contentView else { fatalError("Recovery sheet missing") }
-        model.selectRepairSource("main/Slot1.json")
-        precondition(!model.canPreviewRepair)
-        model.selectRepairTarget("main/Damaged.json")
-        model.confirmRepair() // Never send a write without a preview receipt.
+        let verifiedField = field(root)!
+        var sheet = openRecovery()
+        func recoveryControl(_ suffix: String, role: String = "AXButton") -> NativeAccessibilityControl? {
+            sheet.layoutSubtreeIfNeeded()
+            return namedNativeControl(sheet, role: role, name: localization.localized("host.saveEditor.recovery." + suffix))
+        }
+        func pick(_ role: String, _ id: String) {
+            // Exercise the actual SwiftUI Picker and its enabled native menu
+            // item in AppKit's nested tracking loop, without moving the mouse.
+            var selected = false
+            let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                                                                   object: nil, queue: .main) { notification in
+                MainActor.assumeIsolated {
+                    guard let menu = notification.object as? NSMenu else { return }
+                    RunLoop.main.perform(inModes: [.eventTracking]) {
+                        MainActor.assumeIsolated {
+                            defer { menu.cancelTrackingWithoutAnimation() }
+                            guard let index = menu.items.firstIndex(where: { $0.title == id && $0.isEnabled }) else { return }
+                            menu.performActionForItem(at: index)
+                            selected = true
+                        }
+                    }
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            // SwiftUI's popup node can decline accessibility activation.
+            // Click once in this fixture's own sheet and observe the selection.
+            guard let question = sheet.window, question == window.attachedSheet else {
+                fatalError("missing attached Recovery sheet for \(role)")
+            }
+            var center = NSPoint.zero
+            wait("visible enabled native \(role) picker") {
+                guard question.isVisible, let picker = recoveryControl(role, role: "AXPopUpButton"),
+                      picker.enabled, !picker.frame.isEmpty else { return false }
+                let rect = question.convertFromScreen(picker.frame)
+                center = NSPoint(x: rect.midX, y: rect.midY)
+                return sheet.bounds.contains(sheet.convert(center, from: nil))
+            }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: question.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                ) else { fatalError("could not create native \(role) picker event") }
+                question.sendEvent(event)
+            }
+            wait("native recovery \(role) selection") {
+                selected && recoveryControl(role, role: "AXPopUpButton")?.valueText == id
+            }
+        }
+        func selectFiles() {
+            wait("recovery initially requires both choices") {
+                recoveryControl("source", role: "AXPopUpButton")?.enabled == true &&
+                recoveryControl("target", role: "AXPopUpButton")?.enabled == true &&
+                recoveryControl("preview")?.enabled == false && recoveryControl("confirm") == nil
+            }
+            pick("source", "main/Slot1.json")
+            precondition(model.repairSourceID == "main/Slot1.json" && !model.canPreviewRepair)
+            precondition(recoveryControl("preview")?.enabled == false)
+            pick("target", "main/Damaged.json")
+            wait("preview enabled") { model.canPreviewRepair && recoveryControl("preview")?.enabled == true }
+        }
+        selectFiles()
+        model.confirmRepair() // No write without a preview receipt, even outside the buttons.
         precondition(model.canPreviewRepair)
-        model.previewRepair()
-        wait("Recovery preview") { !model.busy && model.repairPlan != nil }
-        model.confirmRepair()
+        func preview() {
+            precondition(recoveryControl("preview")?.press() == true)
+            precondition(model.busy)
+            FixtureSheetGesture.returnKey.send(toSheetOf: window)
+            wait("only the reviewed selection can be confirmed") {
+                !model.busy && model.repairPlan != nil && recoveryControl("confirm")?.enabled == true
+                    && recoveryControl("changeSelection")?.enabled == true && recoveryControl("preview") == nil
+            }
+        }
+        preview()
+        let firstConfirm = recoveryControl("confirm")!
+        let firstChange = recoveryControl("changeSelection")!
+        precondition(firstChange.press())
+        wait("changing the selection discards the previous confirmation") {
+            model.repairPlan == nil && recoveryControl("confirm") == nil && recoveryControl("preview")?.enabled == true
+                && recoveryControl("source", role: "AXPopUpButton")?.valueText == "main/Slot1.json"
+                && recoveryControl("target", role: "AXPopUpButton")?.valueText == "main/Damaged.json"
+        }
+        preview()
+        // The peer deliberately reuses the first opaque value. AppKit may
+        // retain both old actions even though the visible preview is new.
+        let revisedPreview = model.repairPlan!.confirmationID
+        _ = firstConfirm.press()
+        _ = firstChange.press()
+        precondition(!model.busy && model.repairPlan?.confirmationID == revisedPreview)
+
+        let cancelledConfirm = recoveryControl("confirm")!
+        let cancel = namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.cancel"))!
+        // Return is Cancel even when a write is available.
+        FixtureSheetGesture.returnKey.send(toSheetOf: window)
+        _ = cancelledConfirm.press()
+        wait("cancelled preview retired") { window.attachedSheet == nil && model.repairPlan == nil && !model.busy }
+        sheet = openRecovery()
+        selectFiles()
+        preview()
+        precondition(window.sheets.count == 1)
+        let reopenedPreview = model.repairPlan!.confirmationID
+        _ = cancel.press()
+        _ = cancelledConfirm.press()
+        precondition(!model.busy && model.repairPlan?.confirmationID == reopenedPreview)
+        let gate = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("hold-manager-read")
+        try Data().write(to: gate)
+        precondition(recoveryControl("confirm")?.press() == true)
         wait("Verified recovery receipt") { !model.busy && model.repairReceipt?.previousSnapshotID == "pre-recovery" }
         precondition(model.repairReceipt?.plan.sourceSHA256 == String(repeating: "a", count: 64))
+        // A newer failed read must not silently reinstall the older reply.
+        wait("Recovery did not queue its inventory read") { manager.busy }
+        manager.refresh(preservingFeedback: true)
+        try FileManager.default.removeItem(at: gate)
+        wait("Failed inventory did not surface separately from successful Recovery") {
+            !manager.busy && manager.observationWarning == "host.save.warning.refreshFailed"
+        }
+        precondition(!manager.canDelete("manual") && manager.snapshots.map(\.id) == ["auto-edit", "manual"])
+        precondition(model.repairReceipt?.previousSnapshotID == "pre-recovery" && manager.unconfirmedWrites.isEmpty)
+        manager.refresh()
         wait("Recovery Done control") {
             sheet.layoutSubtreeIfNeeded()
             return namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.done"))?.enabled == true
         }
         precondition(namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.done"))?.press() == true)
         wait("Receipt dismissed") { window.attachedSheet == nil && !model.busy }
+        precondition(field(root) === verifiedField && verifiedField.stringValue == "58")
+        precondition(model.baselineGeneration == "verified" && model.receipt?.verified == true)
+        wait("Manager did not observe the backup created by Recovery") {
+            !manager.busy && manager.snapshots.map(\.id) == ["pre-recovery", "auto-edit", "manual"]
+        }
+        precondition(manager.observationWarning.isEmpty && manager.canDelete("manual"))
+        reopenedManager.performClose(nil)
+        wait("Reopened Manager did not close") { !reopenedManager.isVisible }
         model.beginRepair()
         model.selectRepairSource("main/Slot1.json"); model.selectRepairTarget("main/Damaged.json")
         model.previewRepair()
@@ -280,13 +599,21 @@ import SwiftUI
                 && !reopened.busy && !reopened.queryLoading && reopened.repairUnconfirmed && !reopened.canPreviewRepair && !reopened.canApply
                 && namedNativeControl(otherRoot, role: "AXButton", name: recoveryTitle)?.enabled == true
         }
-        precondition(namedNativeControl(otherRoot, role: "AXButton", name: recoveryTitle)?.press() == true)
         let acknowledge = localization.localized("host.saveEditor.recovery.acknowledgeReview")
-        wait("Reopened explicit recovery acknowledgement") {
-            guard let sheet = other.attachedSheet?.contentView else { return false }
-            sheet.layoutSubtreeIfNeeded()
-            return namedNativeControl(sheet, role: "AXButton", name: acknowledge)?.enabled == true
+        func openAcknowledgement() {
+            precondition(namedNativeControl(otherRoot, role: "AXButton", name: recoveryTitle)?.press() == true)
+            wait("Reopened explicit recovery acknowledgement") {
+                guard let sheet = other.attachedSheet?.contentView else { return false }
+                sheet.layoutSubtreeIfNeeded()
+                return namedNativeControl(sheet, role: "AXButton", name: acknowledge)?.enabled == true
+            }
         }
+        openAcknowledgement()
+        FixtureSheetGesture.parentClick.send(toSheetOf: other)
+        wait("Dismissal must not acknowledge an unconfirmed write") {
+            other.attachedSheet == nil && reopened.repairUnconfirmed && !reopened.canApply
+        }
+        openAcknowledgement()
         let review = other.attachedSheet!.contentView!
         precondition(namedNativeControl(review, role: "AXButton", name: acknowledge)?.press() == true)
         wait("Recovery acknowledged") { !reopened.busy && !reopened.repairUnconfirmed }
@@ -297,6 +624,17 @@ import SwiftUI
         }
         precondition(namedNativeControl(review, role: "AXButton", name: localization.localized("host.cancel"))?.press() == true)
         wait("Review sheet closes") { other.attachedSheet == nil }
+        // A numeric one on the wire must not turn an unknown outcome into success.
+        reopened.beginRepair()
+        reopened.selectRepairSource("main/Slot1.json")
+        reopened.selectRepairTarget("main/Damaged.json")
+        reopened.previewRepair()
+        wait("Preview after explicit acknowledgement") { !reopened.busy && reopened.repairPlan != nil }
+        reopened.confirmRepair()
+        wait("Numeric success flag must block replay") { !reopened.busy && reopened.repairUnconfirmed }
+        reopened.confirmRepair()
+        reopened.previewRepair()
+        precondition(reopened.repairReceipt == nil && !reopened.canPreviewRepair && !reopened.canApply)
         other.performClose(nil)
         wait("Reopened workspace released") { reopened.workspaceID == nil && !session.currentStatus.busy }
         session.stop()

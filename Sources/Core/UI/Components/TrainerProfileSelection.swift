@@ -40,6 +40,16 @@ package struct TrainerProfileEntry: Identifiable, Equatable, Decodable {
                   newerSchemaVersion: wire.newerSchemaVersion, newerPayloadVersion: wire.newerPayloadVersion)
     }
 
+    // Old inventories may use the name itself as the ID. Neither a picker tag
+    // nor a pending action may fold two different UTF-8 spellings together.
+    var pickerID: Data { Data(id.utf8) }
+
+    package static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id.utf8.elementsEqual(rhs.id.utf8) && lhs.name.utf8.elementsEqual(rhs.name.utf8)
+            && lhs.updatedAt == rhs.updatedAt && lhs.newerSchemaVersion == rhs.newerSchemaVersion
+            && lhs.newerPayloadVersion == rhs.newerPayloadVersion
+    }
+
     package var title: String { updatedAt.isEmpty ? name : "\(name) · \(updatedAt)" }
     var isNewer: Bool { newerSchemaVersion != nil || newerPayloadVersion != nil }
 }
@@ -62,16 +72,21 @@ struct TrainerProfileSelection {
         let name: String
     }
 
-    var draftName = ""
-    var selectedID = ""
+    private(set) var draftID = UUID()
+    var draftName = "" {
+        didSet {
+            if !draftName.utf8.elementsEqual(oldValue.utf8) { draftID = UUID() }
+        }
+    }
+    var selectedID = Data()
     private(set) var pendingSave: SaveRequest?
     private(set) var savedNameToSelect: String?
 
     var trimmedName: String { BackendProfileName.trimmed(draftName) }
     var saving: Bool { pendingSave != nil }
 
-    mutating func beginSave() -> SaveRequest? {
-        guard !saving, !trimmedName.isEmpty else { return nil }
+    mutating func beginSave(for draft: UUID) -> SaveRequest? {
+        guard draft == draftID, !saving, !trimmedName.isEmpty else { return nil }
         let request = SaveRequest(name: trimmedName)
         pendingSave = request
         savedNameToSelect = nil
@@ -90,7 +105,7 @@ struct TrainerProfileSelection {
     }
 
     func selectedEntry(in entries: [TrainerProfileEntry]) -> TrainerProfileEntry? {
-        entries.first { $0.id == selectedID }
+        entries.first { $0.id.utf8.elementsEqual(selectedID) }
     }
 
     mutating func reconcile(_ entries: [TrainerProfileEntry]) {
@@ -98,9 +113,9 @@ struct TrainerProfileSelection {
         // backend stores their UTF-8 spellings as distinct existing profiles.
         if let savedNameToSelect,
            let saved = entries.first(where: { $0.name.utf8.elementsEqual(savedNameToSelect.utf8) }) {
-            selectedID = saved.id
+            selectedID = saved.pickerID
             self.savedNameToSelect = nil
         }
-        if selectedEntry(in: entries) == nil { selectedID = entries.first?.id ?? "" }
+        if selectedEntry(in: entries) == nil { selectedID = entries.first?.pickerID ?? Data() }
     }
 }
