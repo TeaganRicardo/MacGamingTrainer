@@ -324,6 +324,32 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: legacy))
         XCTAssertEqual(open(defaults, version: 1).chord(.infiniteItems), layout[.infiniteItems])
 
+        // A complete profile replaces the local layout, including a dormant
+        // alias that the preceding layout could not use. A patch still merges.
+        let historical = layout[.infiniteItems]!
+        let profiles: [([String: Any], Bool)] = [
+            (["_layoutVersion": 1], true),
+            (["_layoutVersion": 1, "autoHarpoon": other.payload], true),
+            (["infiniteBattery": historical.payload, "autoHarpoon": other.payload], true),
+            (["autoHarpoon": other.payload], false),
+        ]
+        for (profile, complete) in profiles {
+            let local = ShortcutMemoryDefaults()
+            local.set(1, forKey: prefix + "layoutVersion")
+            local.set(used.payload, forKey: legacy)
+            local.set(used.payload, forKey: prefix + "autoHarpoon")
+            var active = open(local, version: 1)
+            XCTAssertEqual(stored(legacy, in: local), used)
+            XCTAssertEqual(active.applyProfile(profile, legacyDefaultTables: [["infiniteBattery": historical]],
+                completeLegacyLayouts: [["infiniteBattery", "autoHarpoon"]], legacyActionAliases: aliases), .applied)
+            XCTAssertEqual(active.chord(.infiniteItems), historical)
+            XCTAssertEqual(active.chord(.autoHarpoon), profile["autoHarpoon"] == nil ? layout[.autoHarpoon]! : other)
+            XCTAssertEqual(stored(legacy, in: local), complete ? nil : used)
+            let reopened = open(local, version: 1)
+            XCTAssertEqual(reopened.chord(.autoHarpoon), active.chord(.autoHarpoon))
+            XCTAssertEqual(reopened.chord(.infiniteItems), complete ? historical : used)
+        }
+
         // Profiles follow the same order, with and without a layout version.
         for values in [["_layoutVersion": 1], [:]] as [[String: Any]] {
             var profile = values
