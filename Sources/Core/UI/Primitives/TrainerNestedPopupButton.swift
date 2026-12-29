@@ -146,7 +146,9 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             context.coordinator.currentItems.removeAll()
             context.coordinator.descriptionHover.reset()
             let menu = NSMenu(title: menuTitle)
-            if hasDescriptions(in: entries) { menu.delegate = context.coordinator.descriptionHover }
+            // Even a menu with no item descriptions owns the transition
+            // away from the closed button's floating help panel.
+            menu.delegate = context.coordinator.descriptionHover
             menu.autoenablesItems = false
             populateMenu(menu, with: entries, coordinator: context.coordinator, controlEnabled: enabled)
             button.menu = menu
@@ -193,16 +195,6 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         let height = nsView.intrinsicContentSize.height
         let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? nsView.intrinsicContentSize.width
         return CGSize(width: width, height: height)
-    }
-
-    private func hasDescriptions(in entries: [TrainerPopupMenuEntry]) -> Bool {
-        entries.contains {
-            switch $0 {
-            case let .item(_, _, _, _, text): return text?.isEmpty == false
-            case let .submenu(_, _, children): return hasDescriptions(in: children)
-            case .sectionHeader: return false
-            }
-        }
     }
 
     private func selectedToolTip(in entries: [TrainerPopupMenuEntry]) -> String? {
@@ -260,7 +252,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
                     mutedColor: effectiveEnabled ? .secondaryLabelColor : .tertiaryLabelColor
                 )
                 let child = NSMenu(title: label.plainText)
-                if menu.delegate != nil { child.delegate = coordinator.descriptionHover }
+                child.delegate = coordinator.descriptionHover
                 child.autoenablesItems = false
                 populateMenu(child, with: subEntries, coordinator: coordinator, controlEnabled: effectiveEnabled)
                 item.submenu = child

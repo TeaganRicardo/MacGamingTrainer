@@ -38,8 +38,11 @@ private struct PageProbeContent: View {
                 .help(id + ".swiftui-help")
                 .background(PageHelpLabelProbe(id: id).allowsHitTesting(false))
             TrainerTextField(title: id, text: $draft, accessibilityIdentifier: id, helpText: id + ".help")
-            TrainerNestedPopupButton(title: TrainerPopupLabel(primary: id), entries: [], menuTitle: id + ".popup",
-                                     toolTip: id + ".description", onSelect: { _ in })
+            TrainerNestedPopupButton(title: TrainerPopupLabel(primary: id), entries: [
+                .submenu(label: .init(primary: "Group"), enabled: true, entries: [
+                    .item(id: id, label: .init(primary: id), enabled: true, selected: true)
+                ])
+            ], menuTitle: id + ".popup", toolTip: id + ".description", onSelect: { _ in })
                 .frame(width: 200)
             Color.clear.frame(height: 3000)
         }
@@ -208,9 +211,22 @@ func verifyRetainedHostPages() {
     // presentation path without moving the system pointer. Changing pages
     // must close it synchronously, even before the queued native viewport hide.
     guard let hover = secondPopup.descriptionHover, let frame = hover.visibleFrame,
-          let description = hover.show(.init(key: ObjectIdentifier(secondPopup),
-              text: b + ".description", frame: frame, anchor: frame, opened: false)),
-          description.isVisible else { fail("Could not present the popup's actual description panel") }
+          let menu = secondPopup.menu, let child = menu.items.first?.submenu else { fail("Missing nested menu") }
+    func showDescription() -> NSPanel {
+        guard let panel = hover.show(.init(key: ObjectIdentifier(secondPopup),
+            text: b + ".description", frame: frame, anchor: frame, opened: false)), panel.isVisible
+        else { fail("Could not present the popup's actual description panel") }
+        return panel
+    }
+    // Neither the selected item nor its submenu has description text.
+    let closed = showDescription()
+    menu.delegate?.menuWillOpen?(menu)
+    check(!closed.isVisible, "Opening a plain menu left the closed description above its items")
+    check(child.delegate === hover, "A plain submenu lost description tracking")
+    child.delegate?.menuWillOpen?(child)
+    child.delegate?.menuDidClose?(child)
+    menu.delegate?.menuDidClose?(menu)
+    let description = showDescription()
     application.selectedGameID = a
     check(!description.isVisible, "unselected page left its floating description panel visible")
     application.selectedGameID = b
