@@ -7,6 +7,7 @@ verifier="$(bash Tools/BuildSupport/run.sh --tool-path)"
 echo "MGT_VERIFICATION_TOOL=$verifier" >> "$GITHUB_ENV"
 
 remove_checkout() {
+  [ -n "$checkout" ] || return 0
   if [ -f "$checkout/.git" ]; then
     git worktree remove --force "$checkout"
   elif [ -d "$checkout" ]; then
@@ -19,10 +20,12 @@ build_app() {
   # An independent index proves the real Core builds without any Modules.
   # The test checkout keeps its complete source and can never supply an
   # untracked input to the signed release candidate.
-  # Reserve the path before arming cleanup. Cancellation can arrive after
-  # Git registers the checkout but before worktree add returns.
-  mkdir "$checkout"
+  # A synced RUNNER_TEMP can add Finder metadata to the signed App even
+  # after verification. Only the ZIP and logs belong there. Keep the App
+  # in the same private temporary storage as build.sh's signing stage.
+  checkout=
   trap remove_checkout EXIT
+  checkout="$(mktemp -d "${TMPDIR:-/tmp}/mgt-core-only.XXXXXX")"
   git worktree add --quiet --no-checkout --detach "$checkout" HEAD
   git -C "$checkout" sparse-checkout set --no-cone '/Sources/' '/Tools/' '/Native/' '/Resources/' '/app.json' '/Info.plist' '/build.sh' '/AppIcon.icns' '/.gitignore' '/tests/test_delivered_archive_macos.py' '/tests/build_support_fixture.py'
   git -C "$checkout" checkout --quiet --detach HEAD
@@ -32,6 +35,7 @@ build_app() {
   test ! -e ContractFixtures
   test -z "$(git status --porcelain)"
   export MGT_BUILD_TOOL="$verifier" MGT_BUILD_ROOT="$PWD"
+  unset MGT_BUILD_OUTPUT_DIR
   ./build.sh --core-only | tee "$RUNNER_TEMP/app-build.log"
   grep -F "MGT_BUILD_TIMING mode=release selection=:core phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
   "$verifier" verify-module-build core-only --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" \
@@ -75,7 +79,6 @@ if [ "$app" = true ]; then
   # The process we wait for must also run the checkout's EXIT trap.
   (
     trap 'exit 143' TERM
-    checkout="$RUNNER_TEMP/core-only"
     build_app
   ) &
   producer=$!
