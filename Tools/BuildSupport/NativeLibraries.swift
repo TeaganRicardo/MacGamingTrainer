@@ -59,23 +59,32 @@ enum BuildNative {
         // change to any of a game's libraries changes all of them.
         let declared = try libraries.flatMap { library -> [String] in
             let main = try MGTBuildManifest.relative(library["source"], "native source")
-            return [main] + (library["extraSources"] as? [String] ?? [])
+            return try [main] + (library["extraSources"] as? [String] ?? []).map {
+                try MGTBuildManifest.relative($0, "extra native source")
+            }
         }
         // Preserve existing install names for the native/ layout. Other
         // legal module-relative declarations do not require that directory.
         let conventional = !timeWarp && declared.allSatisfy { $0.hasPrefix("native/") }
         let directory = conventional ? module.appendingPathComponent("native") : module
-        let identity = try sourceIdentity(directory, declared: declared.map { module.appendingPathComponent($0) },
+        // Compile the same files we hash. Otherwise a quoted include can pick
+        // up an untracked sibling even when it is absent from the digest.
+        let snapshot = FileManager.default.temporaryDirectory.appendingPathComponent("mgt-native-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: snapshot) }
+        let copied = conventional ? snapshot.appendingPathComponent("native") : snapshot
+        let identity = try sourceIdentity(directory, copyTo: copied, declared: declared.map { module.appendingPathComponent($0) },
                                           list: staging.appendingPathComponent(module.lastPathComponent + "-native-sources"))
         for library in libraries {
             guard let source = library["source"] as? String, let name = library["filename"] as? String else { throw BuildToolError("Invalid native library declaration") }
-            let sources = ([source] + (library["extraSources"] as? [String] ?? [])).map { module.appendingPathComponent($0) }
+            let sources = ([source] + (library["extraSources"] as? [String] ?? [])).map { snapshot.appendingPathComponent($0) }
             let license = library["license"] as? [String: String]
             for file in sources + (license?["source"].map { [module.appendingPathComponent($0)] } ?? []) {
                 guard file.resolvingSymlinksInPath().path == file.standardizedFileURL.path,
                       (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw BuildToolError("Missing native source/license: \(file.path)") }
             }
-            let localIncludes = (library["includeDirectories"] as? [String] ?? []).map { "-I" + module.appendingPathComponent($0).path } + includes
+            let localIncludes = try (library["includeDirectories"] as? [String] ?? []).map {
+                "-I" + snapshot.appendingPathComponent(try MGTBuildManifest.relative($0, "native include directory")).path
+            } + includes + ["-fmacro-prefix-map=" + snapshot.path + "=" + module.path]
             let frameworks = (library["frameworks"] as? [String] ?? []).flatMap { ["-framework", $0] }
             var outputs: [URL] = []
             let declaredArchitectures = library["architectures"] as? [String] ?? []
@@ -96,13 +105,20 @@ enum BuildNative {
             }
         }
     }
-    private static func sourceIdentity(_ directory: URL, declared: [URL], list: URL) throws -> String {
+    private static func sourceIdentity(_ directory: URL, copyTo snapshot: URL, declared: [URL], list: URL) throws -> String {
         guard directory.resolvingSymlinksInPath().path == directory.path else {
             throw BuildToolError("Native source directory must not be a symlink: \(directory.path)")
         }
         // Use indexed working files in a checkout and the regular-file
         // inventory in source exports. Do not silently omit a declared input.
-        let inputs = try BuildIO.sourceFiles(root: BuildIO.root, directory: directory, allowExternalDirectory: true)
+        // A fixture may use a separate checkout. Its own index determines
+        // membership, while the tool checkout still provides shared headers.
+        var root = directory
+        while root.path != "/", root.path != BuildIO.root.path,
+              !FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path) {
+            root.deleteLastPathComponent()
+        }
+        let inputs = try BuildIO.sourceFiles(root: root.path == "/" ? directory : root, directory: directory)
             .filter { $0.pathExtension == "c" || $0.pathExtension == "h" }
         let paths = Set(inputs.map(\.path))
         for source in declared where !paths.contains(source.standardizedFileURL.path) {
@@ -110,7 +126,10 @@ enum BuildNative {
         }
         let sources = try inputs.map { source in
             let relative = source.path.dropFirst(directory.path.count + 1)
-            return "\(try BuildDevelopmentWorkers.hash(source))  \(relative)\n"
+            let copy = snapshot.appendingPathComponent(String(relative))
+            try FileManager.default.createDirectory(at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(contentsOf: source).write(to: copy)
+            return "\(try BuildDevelopmentWorkers.hash(copy))  \(relative)\n"
         }
         try Data(sources.joined().utf8).write(to: list)
         return try BuildDevelopmentWorkers.hash(list)

@@ -149,7 +149,8 @@ def test_native_library_source_inventory():
     clang = subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     with tempfile.TemporaryDirectory(prefix="mgt-native-inputs-") as temporary:
-        root = Path(temporary).resolve()
+        root = Path(temporary).resolve() / "another checkout"
+        root.mkdir()
         tool = compile_build_tool(root / "build-tool")
         module = root / "module"
         native = module / "native"
@@ -170,7 +171,14 @@ def test_native_library_source_inventory():
             (output / library).unlink(missing_ok=True)
             record = {"nativeLibraries": [{"source": src, "filename": library}]}
             if fixture:
-                build_libraries(record, module, stage, output_dir=output, **settings)
+                try:
+                    build_libraries(record, module, stage, output_dir=output, **settings)
+                except subprocess.CalledProcessError as error:
+                    if not rejection or error.returncode != 2:
+                        raise
+                    assert not (output / library).exists()
+                    return
+                assert not rejection, "Fixture accepted an input rejected by the product"
             else:
                 manifest.write_text(json.dumps(record))
                 result = subprocess.run(
@@ -189,9 +197,17 @@ def test_native_library_source_inventory():
         assert build(fixture=True) == original, "Fixture and product disagree for the same inputs"
         (native / "scratch.h").write_text("/* not part of the build */\n")
         assert build() == original, "An untracked header changed the library identity"
+        assert build(fixture=True) == original, "Fixture counted a file outside the module index"
         (native / "untracked.c").write_text("int sample(void) { return 2; }\n")
         build("native/untracked.c", rejection="untracked native source")
+        build("native/untracked.c", fixture=True, rejection="untracked native source")
         (native / "untracked.c").unlink()
+        # Excluding an untracked file from the digest alone is insufficient.
+        # A quoted include can still pick it up beside the tracked source.
+        subprocess.run(["git", "rm", "-q", "--cached", "--force", "module/native/sample.h"], cwd=root, check=True)
+        build(rejection="sample.h")
+        build(fixture=True, rejection="sample.h")
+        subprocess.run(["git", "add", "module/native/sample.h"], cwd=root, check=True)
         header.write_text("#define RESULT 5\n// new metadata\n")
         assert build() != original, "A tracked header-only change must invalidate the native identity"
         header.rename(root / "real.h")
@@ -199,11 +215,14 @@ def test_native_library_source_inventory():
         build(rejection="non-symlink")
         header.unlink()
         (root / "real.h").rename(header)
-        env["MGT_BUILD_ROOT"] = str(module)
         (native / "scratch.h").unlink()
         native.rename(module / "c")
+        subprocess.run(["git", "add", "-A", "module"], cwd=root, check=True)
+        tracked = build("c/sample.c")
+        module = module.rename(root.parent / "exported module")
+        env["MGT_BUILD_ROOT"] = str(module)
         exported = build("c/sample.c")
-        assert build("c/sample.c", fixture=True) == exported
+        assert tracked == exported == build("c/sample.c", fixture=True)
 
 
 def test_unchanged_game_libraries_keep_their_identity():
