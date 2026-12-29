@@ -1,4 +1,6 @@
+import Dispatch
 import Foundation
+import Synchronization
 #if canImport(Darwin)
 import Darwin
 #else
@@ -158,11 +160,29 @@ package struct TrainerPackStore: Sendable {
 
     /// Read every item. An item can be incomplete while Finder still copies it.
     /// A folder that does not exist has no items. One that cannot be listed may have some.
-    func items() throws -> [Item] {
+    func items(atLaunch: Bool = false) throws -> [Item] {
         let names: [String]
         do { names = try files.contentsOfDirectory(atPath: directory.path) }
         catch CocoaError.fileReadNoSuchFile { names = [] }
-        return try names.sorted().compactMap { try item($0) }
+        let sorted = names.filter { !$0.hasPrefix(".") }.sorted()
+        guard atLaunch, sorted.count > 1 else { return try sorted.compactMap { try item($0) } }
+
+        // Only startup holds up the first window. Share that verification across
+        // at most three workers, keeping folder refreshes and mutations serial.
+        let remaining = Mutex(sorted.indices)
+        let entries = Mutex([Int: Result<Item?, Error>]())
+        DispatchQueue.concurrentPerform(iterations: min(3, sorted.count)) { _ in
+            while let index = remaining.withLock({ $0.popFirst() }) {
+                let entry = Result { try item(sorted[index]) }
+                if case .success(nil) = entry { continue }
+                entries.withLock { $0[index] = entry }
+            }
+        }
+        // Publish items and throw the first listing error in the same name
+        // order as a serial read, regardless of which verification finished first.
+        return try entries.withLock { results in
+            try sorted.indices.compactMap { try results[$0]?.get() }
+        }
     }
 
     private func item(_ name: String) throws -> Item? {

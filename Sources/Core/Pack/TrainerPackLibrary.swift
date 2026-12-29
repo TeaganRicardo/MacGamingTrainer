@@ -95,7 +95,7 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     package func start() {
-        take(Result { try store.items() })
+        take(Result { try store.items(atLaunch: true) })
         application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, self.pendingReconcile || !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
             self.reconcile()
