@@ -145,6 +145,81 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try f.rows().count, 1)
     }
 
+    func testInterruptedClaimBlocksRestoreBeforeReplacingTheQueue() throws {
+        let f = try Fixture(home, "interrupted-claim", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        _ = try f.service.restore(backup.id, preserve: true)
+        let service = try stopped(f)
+        let queued = try Data(contentsOf: service.staged)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-interrupted.json")
+        for interrupted in [queued, Data("{".utf8)] {
+            // The worker died after claiming the restore, before publishing a rollback folder.
+            try interrupted.write(to: claim)
+            XCTAssertTrue(try service.recoveryFolders().isEmpty)
+            XCTAssertEqual(try pending(service)?["indeterminate"] as? Bool, true)
+            for worker in [service, f.service] {
+                expect("staged_indeterminate", "host.save.error.stagedIndeterminate") {
+                    _ = try worker.manage(.restore(id: backup.id, preserveCurrent: true))
+                }
+            }
+            XCTAssertEqual(try? Data(contentsOf: service.staged), queued)
+            XCTAssertEqual(try Data(contentsOf: claim), interrupted)
+            XCTAssertEqual(try service.live(f.key).data(), f.value(7))
+            XCTAssertEqual(try f.rows().count, 1)
+        }
+        _ = try service.manage(.cancelStaged)
+        XCTAssertNil(try pending(service))
+        _ = try service.restore(backup.id, preserve: true)
+        XCTAssertEqual(try service.live(f.key).data(), f.value(1))
+    }
+
+    func testAnotherWorkerCannotClearALiveClaimOrStartASecondRestore() throws {
+        let f = try Fixture(home, "active-claim", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        _ = try f.service.restore(backup.id, preserve: true)
+        let peer = try stopped(f)
+        var checked = false
+        let owner = try stopped(f) {
+            if !checked, try self.pending(peer)?["indeterminate"] as? Bool == true {
+                checked = true
+                XCTAssertTrue(try peer.recoveryFolders().isEmpty)
+                self.expect("save_busy", "host.save.error.busy") { _ = try peer.manage(.cancelStaged) }
+                self.expect("save_busy", "host.save.error.busy") { _ = try peer.restore(backup.id, preserve: true) }
+                XCTAssertEqual(try peer.live(f.key).data(), f.value(7))
+            }
+            return false
+        }
+        XCTAssertEqual(try owner.applyStaged(expected: nil)["applied"] as? Bool, true)
+        XCTAssertTrue(checked)
+        XCTAssertNil(try pending(peer))
+        XCTAssertEqual(try peer.live(f.key).data(), f.value(1))
+        XCTAssertEqual(try f.rows().count, 2)
+    }
+
+    func testImmediateRestoreLeavesANewQueueForTheNextWorker() throws {
+        let f = try Fixture(home, "active-immediate", hot: true)
+        let first = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        let second = try f.service.backup()
+        let peer = try stopped(f)
+        var checks = 0
+        let owner = try stopped(f) {
+            checks += 1
+            if checks == 2 {
+                _ = try f.service.restore(second.id, preserve: true)
+                self.expect("save_busy", "host.save.error.busy") { _ = try peer.applyStaged(expected: nil) }
+            }
+            return false
+        }
+        _ = try owner.restore(first.id, preserve: true)
+        XCTAssertEqual(try peer.live(f.key).data(), f.value(1))
+        XCTAssertEqual(try pending(peer)?["snapshotId"] as? String, second.id)
+        XCTAssertEqual(try peer.applyStaged(expected: nil)["applied"] as? Bool, true)
+        XCTAssertEqual(try peer.live(f.key).data(), f.value(7))
+    }
+
     func testFailedImmediateRestoreKeepsTheQueuedOne() throws {
         let f = try Fixture(home, "failed-immediate", hot: true)
         let first = try f.service.backup()

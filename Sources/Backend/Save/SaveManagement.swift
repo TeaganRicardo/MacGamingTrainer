@@ -46,6 +46,18 @@ extension CoreSaveService {
         return try body()
     }
 
+    // The module directory is distinct from the queue's short-lived lock on
+    // saves/. Hold it through the live restore and claim acknowledgement so a
+    // second Worker cannot clear the claim or start a competing restore.
+    private func ownRestore() throws -> SaveDirectory {
+        let owner = try SaveDirectory(root: dataDirectory)
+        guard flock(owner.fd, LOCK_EX | LOCK_NB) == 0 else {
+            if errno == EWOULDBLOCK || errno == EAGAIN { throw SaveFailure.busy("Another restore is active.") }
+            throw savePOSIXError()
+        }
+        return owner
+    }
+
     private func claims() throws -> [URL] {
         guard try ensureStorage() else { return [] }
         return try FileManager.default.contentsOfDirectory(at: saveRoot, includingPropertiesForKeys: nil)
@@ -84,6 +96,17 @@ extension CoreSaveService {
         do {
             if let version = try readMarker(url).newer { throw SaveFailure.newer("host.save.error.stagedNewer", version) }
         } catch is BackendStorageError {}
+    }
+
+    // Check before touching the queued marker, even if no rollback folder was
+    // published. An interrupted v1 claim still needs explicit acknowledgement.
+    private func requireReplaceableQueue() throws {
+        let applying = try claims()
+        try applying.forEach(refuseNewerMarker)
+        guard applying.isEmpty else {
+            throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
+        }
+        try refuseNewerMarker(staged)
     }
 
     func stagedState() throws -> (pending: SaveObject?, ids: Set<String>, marker: FileHandle?) {
@@ -175,10 +198,7 @@ extension CoreSaveService {
         _ = try snapshot(id)
         var intent: SaveObject = ["snapshotId": id, "preserveCurrent": true, "stagedAt": saveTime()]
         try withStagedLock {
-            guard try claims().isEmpty else {
-                throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
-            }
-            try refuseNewerMarker(staged)
+            try requireReplaceableQueue()
             try writeMarker(intent, at: staged)
         }
         intent["staged"] = true
@@ -189,11 +209,10 @@ extension CoreSaveService {
         let source = try snapshot(id)
         let hot = try running()
         if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id) }
+        let owner = try ownRestore()
+        defer { _ = flock(owner.fd, LOCK_UN) }
         let replaced: Data? = try withStagedLock {
-            // A newer or unreadable applying claim is just as opaque as a queued marker.
-            // Do not start another restore while its save contract is unknown.
-            try claims().forEach(refuseNewerMarker)
-            try refuseNewerMarker(staged)
+            try requireReplaceableQueue()
             let queued = try saveStat(staged)?.saveKind == S_IFREG
                 ? SaveDirectory(root: saveRoot).read(staged.lastPathComponent) : nil
             if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
@@ -244,6 +263,8 @@ extension CoreSaveService {
             throw SaveFailure.busy("Game is still running.")
         }
         let source = try snapshot(id)
+        let owner = try ownRestore()
+        defer { _ = flock(owner.fd, LOCK_UN) }
         let claim = saveRoot.appendingPathComponent(".staged-restore-applying-" + saveNonce() + ".json")
         let refusal: SaveObject? = try withStagedLock {
             guard try claims().isEmpty else { return ["applied": false, "indeterminate": true] }
@@ -319,6 +340,8 @@ extension CoreSaveService {
             answer.operation = try restore(id, preserve: preserve)
         case .cancelStaged:
             let cancelled = try ensureStorage() && withStagedLock {
+                let owner = try ownRestore()
+                defer { _ = flock(owner.fd, LOCK_UN) }
                 var markers = try claims()
                 if try saveStat(staged) != nil { markers.append(staged) }
                 try markers.forEach(refuseNewerMarker)

@@ -179,6 +179,7 @@ struct TrainerSaveManagerView: View {
             TrainerSaveRestoreConfirmationView(
                 snapshot: snapshot,
                 preserveCurrent: $preserveCurrent,
+                restoreEnabled: !model.busy && restoreIssue(snapshot) == nil,
                 onCancel: { restoreCandidate = nil },
                 onRestore: {
                     model.restore(id: snapshot.id, preserveCurrent: preserveCurrent)
@@ -338,13 +339,14 @@ struct TrainerSaveManagerView: View {
 
                 Spacer(minLength: 12)
 
+                let issue = restoreIssue(snapshot)
                 Button(localization.localized("host.restore")) {
                     preserveCurrent = true
                     restoreCandidate = snapshot
                 }
                 .buttonStyle(.bordered)
-                .disabled(model.busy || !snapshot.valid)
-                .help(snapshot.valid ? "" : unavailableText(for: snapshot))
+                .disabled(model.busy || issue != nil)
+                .help(issue ?? "")
 
                 TrainerOverflowMenu(enabled: !model.busy) {
                     if let managedBackupEditor {
@@ -403,6 +405,12 @@ struct TrainerSaveManagerView: View {
     private func unavailableText(for snapshot: TrainerSaveSnapshot) -> String {
         guard let version = snapshot.newerSchemaVersion else { return localization.localized("host.save.invalidBackup") }
         return localization.localized("host.save.newerBackup", arguments: [version])
+    }
+
+    private func restoreIssue(_ snapshot: TrainerSaveSnapshot) -> String? {
+        if !snapshot.valid { return unavailableText(for: snapshot) }
+        guard let pending = model.pendingRestore, pending.blocksRestore else { return nil }
+        return pendingRestoreText(pending)
     }
 
     private func pendingRestoreText(_ pending: TrainerPendingRestore) -> String {
@@ -470,6 +478,7 @@ private struct TrainerSaveRestoreConfirmationView: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let snapshot: TrainerSaveSnapshot
     @Binding var preserveCurrent: Bool
+    let restoreEnabled: Bool
     let onCancel: () -> Void
     let onRestore: () -> Void
 
@@ -506,7 +515,8 @@ private struct TrainerSaveRestoreConfirmationView: View {
                 Spacer()
                 Button(localization.localized("host.cancel"), action: onCancel)
                     .keyboardShortcut(.defaultAction)
-                TrainerPrimaryActionButton(title: localization.localized("host.restore"), widthRole: .sheet, action: onRestore)
+                TrainerPrimaryActionButton(title: localization.localized("host.restore"), enabled: restoreEnabled,
+                                           widthRole: .sheet, action: onRestore)
                     .help(restoreHelp)
             }
         }
