@@ -1875,6 +1875,9 @@ class Workbench(unittest.TestCase):
         for name in ("query_selected_item", "query_humanity", "query_wheel",
                      "stage_humanity_increase", "stage_wheel_grant"):
             self.assertTrue(commands[name]["requiresTrustedTarget"] and commands[name]["requiresTargetOwnership"])
+        for name in ("prepare", "restore"):
+            self.assertTrue(commands[name]["requiresTargetOwnership"])
+            self.assertFalse(commands[name]["requiresTrustedTarget"] or commands[name]["supportsOfflineIntent"])
         self.assertTrue(commands["status"]["requiresTargetOwnership"])
         for name in ("passive_status", "diagnostics"):
             self.assertFalse(commands[name]["requiresTrustedTarget"] or commands[name]["requiresTargetOwnership"])
