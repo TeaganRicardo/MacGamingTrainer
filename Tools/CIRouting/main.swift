@@ -254,20 +254,21 @@ final class Router {
     }
 
     /// Co-locate a producer with its own tests, even for a single Pack.
-    /// Core's private checkout, released consumers and preview share one
-    /// runner. A test-only change never adds a producer to fill a batch.
+    /// Run the preview once on the first selected runner (Core when present).
+    /// A preview-only change needs its own runner but no product build.
     func nativeJobs(_ plan: [String: Any], preview: Bool) throws -> [[String: Any]] {
         guard let active = plan["macos_scopes"] as? [String], let app = plan["app"] as? Bool,
               let compatibility = plan["compatibility"] as? String,
               let packs = plan["packs"] as? [String] else { throw RoutingFailure("incomplete native plan") }
         var jobs: [[String: Any]] = []
         func add(_ name: String, _ tests: [String], products: [String] = [], core: Bool = false) {
+            let runPreview = preview && jobs.isEmpty
             jobs.append(["name": name, "scopes": tests, "packs": products,
-                         "app": core && app, "preview": core && preview,
+                         "app": core && app, "preview": runPreview,
                          "compatibility": core ? compatibility : "none"])
         }
         let common = active.filter { !modules.contains($0) }
-        if !common.isEmpty || app || preview || compatibility != "none" {
+        if !common.isEmpty || app || compatibility != "none" {
             add(compatibility == "none" ? "Core and shared contracts" : "compatibility (\(compatibility))",
                 common, core: true)
         }
@@ -277,6 +278,7 @@ final class Router {
         for tests in batches(active.filter { modules.contains($0) && !packs.contains($0) }) {
             add("tests (\(tests.joined(separator: "+")))", tests)
         }
+        if jobs.isEmpty && preview { add("Core and shared contracts", []) }
         return jobs
     }
 

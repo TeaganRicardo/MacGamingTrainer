@@ -435,7 +435,7 @@ jobs:
             --verifier "$MGT_VERIFICATION_TOOL" | tee "$RUNNER_TEMP/pack-parity.log"
           manifests=(Modules/*/module.json)
           if [ "$(jq -er 'length' <<< "$PACKS_JSON")" -eq "${#manifests[@]}" ]; then
-            completion=stage5_four_pack_parity_ok
+            completion=stage5_all_pack_parity_ok
           else
             completion=stage5_selected_pack_parity_ok
           fi

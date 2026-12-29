@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -224,7 +225,7 @@ def compile_mounted_harness(base: Path, inputs: dict[str, tuple[Path, Path]]) ->
                                    (fixtures / "pack_parity/FixturePackSession.swift").read_text())
         patched[session_source] = session_fixture
     build_probe(
-        "stage5_four_pack_mounted_parity" if inputs else "stage5_released_pack_compatibility",
+        "stage5_mounted_pack_parity" if inputs else "stage5_released_pack_compatibility",
         patched=patched,
         core=True,
         harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", fixtures / "pack_parity/ReleasedDataUpgrade.swift",
@@ -281,7 +282,8 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
         released_games = tuple(released_captures)
         if released_games:
             scopes = (*scopes, "upgrade")
-        for scope in scopes:
+
+        def verify_scope(scope: str) -> None:
             upgrade = scope == "upgrade"
             coinstalled = scope == "all"
             games = released_games if upgrade else tuple(inputs) if coinstalled else (scope,)
@@ -324,9 +326,9 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                 raise AssertionError(f"{scope}: expected mounted receipts {games}, got {actual}")
             if upgrade:
                 verify_released_upgrade(home, released_captures, originals)
-                continue
+                return
             if coinstalled:
-                continue
+                return
             # Every owner's independent Save/data byte oracles run once.
             for game in games:
                 module, source = inputs[game]
@@ -334,8 +336,15 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                 if preparation.is_file():
                     owner_hook(preparation, "verify", home=home, module=module, pack=installed / f"{game}.pack",
                                cwd=scenario, env=env)
+
+        # Each offscreen launch owns a separate process, application data,
+        # temporary directory and watchdog. Keep foreground UI checks serial.
+        # Consume every result before publishing any admission evidence.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for _ in pool.map(verify_scope, scopes):
+                pass
         publish_admission_receipt(candidate_dir, full_revision, core_profile, candidates, digests, reverse_outcomes)
-        print("stage5_four_pack_parity_ok" if inputs.keys() == all_inputs.keys() else "stage5_selected_pack_parity_ok")
+        print("stage5_all_pack_parity_ok" if inputs.keys() == all_inputs.keys() else "stage5_selected_pack_parity_ok")
 
 
 def run_released_pack_compatibility(mode: str, verifier: Path) -> None:

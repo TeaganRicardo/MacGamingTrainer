@@ -126,7 +126,15 @@ final class SourceIndex {
             let content = data[(end + 1)..<(end + size + 1)]
             offset = end + size + 2
             if content.contains(0) { continue }
-            let text = String(decoding: content, as: UTF8.self)
+            var text = String(decoding: content, as: UTF8.self)
+            if path == "Package.swift" {
+                // Core already owns the ReferenceTests XCTest suite. Its SwiftPM
+                // registration isn't another consumer of every test source.
+                // Preserve any other use, including one in this same manifest.
+                text = text.replacingOccurrences(
+                    of: #"(\.testTarget\(\s*name:\s*"ReferenceTests"\s*,\s*dependencies:\s*\[[^\[\]()]*\]\s*,\s*path:\s*)"tests/[A-Za-z0-9_-]+"(?=\s*[,)])"#,
+                    with: "$1\"\"", options: .regularExpression)
+            }
             let inspect = path.hasPrefix("tests/") || path.hasPrefix("Modules/")
             let python = inspect && path.hasSuffix(".py") && (text.contains("tests") || router.testEntrypoint(path))
                 ? PythonFacts(text) : nil
