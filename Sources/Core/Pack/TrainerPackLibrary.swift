@@ -104,13 +104,17 @@ package final class TrainerPackLibrary: ObservableObject {
         self.log = log
     }
 
-    /// Open the installed packs, then follow the folder.
     isolated deinit {
         for task in trialDeadlines.values { task.cancel() }
         trialDeadlines.removeAll()
     }
 
+    /// Watch before taking the first snapshot. Finder may finish copying
+    /// another Pack while Core verifies and opens the ones already listed.
     package func start() {
+        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        scanning = true
+        watcher = TrainerFolderWatcher(store.directory) { [weak self] in self?.scan() }
         take(Result { try store.items(atLaunch: true) })
         application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, self.pendingReconcile || !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
@@ -134,8 +138,6 @@ package final class TrainerPackLibrary: ObservableObject {
             self.refused = [:]
             self.reconcile()
         }.store(in: &changes)
-        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
-        watcher = TrainerFolderWatcher(store.directory) { [weak self] in self?.scan() }
     }
 
     // MARK: Player actions
@@ -206,9 +208,7 @@ package final class TrainerPackLibrary: ObservableObject {
         Task { [weak self] in
             let found = await Task.detached { () -> Result<[TrainerPackStore.Item], Error> in Result { try store.items() } }.value
             guard let self else { return }
-            self.scanning = false
             self.take(found)
-            if self.scanAgain { self.scanAgain = false; self.scan() }
         }
     }
 
@@ -224,6 +224,10 @@ package final class TrainerPackLibrary: ObservableObject {
             unlisted = true
             logOnce("Modules folder not listed: \(error)")
         }
+        // Opening a context can briefly run the main loop. Coalesce any
+        // events it delivered without applying a nested, newer scan first.
+        scanning = false
+        if scanAgain { scanAgain = false; scan() }
     }
 
     /// Whether an item is this game's. An unusable one no longer says whose it is, so its name has to do.

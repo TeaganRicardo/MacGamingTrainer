@@ -829,7 +829,15 @@ private func coldStart(_ packs: URL) throws {
     try protectedActiveCopy(packs)
     let store = TrainerPackStore()
     for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }
+    let incoming = store.directory.appendingPathComponent("arriving.mgtpack")
+    let arriving = Mutex(true)
     let app = Journey(packs: packs) { url in
+        // The first listing already captured its names. This completed
+        // Finder copy must appear without a second, unrelated folder event.
+        if url.deletingLastPathComponent().lastPathComponent == Journey.game + ".mgtpack",
+           arriving.withLock({ pending in defer { pending = false }; return pending }) {
+            try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"), to: incoming)
+        }
         if url.path.contains("/.active/\(Journey.game)/") {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
@@ -853,6 +861,9 @@ private func coldStart(_ packs: URL) throws {
         }
     }
     checkBoth(since: 0)
+    app.wait("the copy that arrived during the initial listing") { app.row(incoming.lastPathComponent) != nil }
+    try FileManager.default.removeItem(at: incoming)
+    app.wait("the startup copy leaving") { app.row(incoming.lastPathComponent) == nil }
     try equivalentRename(app)
     // Resume a first pack still on trial while opening the other recorded copy.
     let start = app.log.count
