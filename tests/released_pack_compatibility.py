@@ -26,8 +26,12 @@ class ReleasePin:
     sha256: str
     bytes: int
     build: str | None = None
+    fourColumnSectionEn760: str | None = None
 
     def validate(self) -> None:
+        section = self.fourColumnSectionEn760
+        if section is not None and (self.id == "core" or not isinstance(section, str) or not section.strip()):
+            raise ValueError(f"{self.id}: invalid pinned four-column section")
         if not re.fullmatch(r"[a-z][a-z0-9_]*", self.id):
             raise ValueError(f"Invalid compatibility Pack ID: {self.id}")
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", self.version):

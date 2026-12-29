@@ -40,6 +40,10 @@ class ReleasedCompatibilityTests(unittest.TestCase):
         self.assertGreaterEqual(len(representative), 2)
         self.assertLessEqual(len(representative), MAX_COINSTALLED_PACKS)
         self.assertTrue(set(representative) <= set(all_pins))
+        self.assertTrue(any(pin.fourColumnSectionEn760 for pin in representative))
+        for section in ("", " ", False, ["section"]):
+            with self.assertRaisesRegex(ValueError, "invalid pinned four-column section"):
+                replace(self.pin(), fourColumnSectionEn760=section).validate()
         with tempfile.TemporaryDirectory() as directory:
             pins_file = Path(directory) / "pins.json"
             for n in (10, 11, 50, 100):
