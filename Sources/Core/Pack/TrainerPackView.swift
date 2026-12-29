@@ -109,14 +109,20 @@ private struct TrainerPackMetrics: View {
         let reason = model.unavailableReason(metric).map { localization.string($0) }
         let editIssue = model.metricEditIssue(metric).map { localization.string($0) }
         let generation = model.controlGeneration(metric.id)
-        return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil)
+        let detail: String? = {
+            guard let relative = metric.relative, case .percent(let percent)? = metric.edit?.bounds else { return nil }
+            let value = model.state?.controls[metric.id]?.readback?.value
+            let measured = value.flatMap(percent.field.reading).map { $0.text + "%" } ?? "—"
+            return localization.string(relative.measurement, arguments: [measured])
+        }()
+        return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil, detail: detail)
             .environment(\.trainerDraftGeneration, generation)
             .environment(\.trainerUnavailableFieldHelp, editIssue ?? reason)
-            .help(reason ?? metric.help.map { localization.string($0) } ?? "")
+            .help(reason ?? detail ?? metric.help.map { localization.string($0) } ?? "")
     }
 
     @ViewBuilder
-    private func card(_ metric: GamePackWorkbench.Metric, generation: UInt64, editable: Bool) -> some View {
+    private func card(_ metric: GamePackWorkbench.Metric, generation: UInt64, editable: Bool, detail: String?) -> some View {
         let control = model.state?.controls[metric.id], observed = model.reading(metric) != nil
         let title = localization.string(metric.title), icon = TrainerSemanticIcon.declared(metric.icon)
         let tint = metric.tint.flatMap(TrainerMetricTint.init(rawValue:)).map(theme.metricTint) ?? theme.accent
@@ -168,7 +174,6 @@ private struct TrainerPackMetrics: View {
                     editable: editable, placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
                     fieldHelp: help, accessory: cardAccessory, resetAction: resetAction, onCommit: commit
                 )
-                .help(help ?? "")
             }
         case .stat, .clock:
             let unit: TrainerStatMetricUnit = {
@@ -184,11 +189,9 @@ private struct TrainerPackMetrics: View {
                 unit: unit, accessibilityIdentifier: "trainer.metric." + metric.id, supported: true, available: observed,
                 editable: editable, accessory: cardAccessory, onCommit: commit
             )
-            if let relative = metric.relative, case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset {
-                let measured = control?.readback?.value.flatMap(percent.field.reading).map { $0.text + "%" } ?? "—"
-                let detail = localization.string(relative.measurement, arguments: [measured])
+            if let relative = metric.relative, let detail, case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset {
                 let clearGeneration = model.controlGeneration(relative.clear.id)
-                stat.help(detail).contextMenu {
+                stat.contextMenu {
                     Text(detail)
                     Divider()
                     Button(localization.string(relative.resetTitle)) {

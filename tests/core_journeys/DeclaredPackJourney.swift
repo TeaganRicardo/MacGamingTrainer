@@ -435,6 +435,52 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
     wait("the genuine lock and feature actions") { values.vitalLocked && !values.multiplierLocked && values.featureEnabled }
 }
 
+@MainActor
+private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
+    let plan = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(#"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+         "sections":[{"id":"values","title":"host.section.values","icon":"chart","groups":[{"kind":"metrics","metrics":[
+          {"id":"power","title":"referencePack.power","help":"referencePack.power.help","icon":"hit","style":"percent",
+           "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
+                   "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}}},
+          {"id":"relative","title":"referencePack.speed","icon":"speedometer","style":"stat",
+           "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
+                   "action":{"command":"set_value","params":{"field":"speed"},"valueParam":"value"}},
+           "relative":{"measurement":"host.readback.settingReported","resetTitle":"host.reset","clearTitle":"host.clear",
+                       "clear":{"id":"clear","action":{"command":"set_value","params":{"field":"speed","value":1}}}}}
+         ]}]}]}
+        """#.utf8))
+    let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services, defaults: InMemoryDefaults())
+    let host = NSHostingView(rootView: TrainerPackView(model: model).trainerTheme(.standard).environmentObject(localization))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 900, height: 200),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    for blocked in [true, false] {
+        var control: [String: Any] = ["value": 1]
+        if blocked { control["issue"] = ["key": "host.workbench.precision"] }
+        var relative = control
+        relative["readback"] = ["kind": "configured", "value": 1.5]
+        let controls = ["power": control, "relative": relative]
+        model.applyBackendPayload([WorkbenchState.payloadKey: ["connected": false, "controls": controls]])
+        let reason = localization.string("host.workbench.precision")
+        let expected = blocked ? [reason, reason] : [
+            localization.string("referencePack.power.help"),
+            localization.string("host.readback.settingReported", arguments: ["150%"])
+        ]
+        wait("percent and relative metric help, blocked=\(blocked)") {
+            let nodes = nativeAccessibilityControls(host).filter { $0.role == "AXStaticText" }
+            let titles = ["referencePack.power", "referencePack.speed"].map { localization.string($0) }
+            return nodes.filter { $0.text == "%" }.compactMap(\.help) == expected
+                && zip(titles, expected).allSatisfy { title, help in
+                    nodes.contains { $0.text == title && $0.help == help }
+                }
+        }
+    }
+}
+
 /// Select the actual secondary SwiftUI context menu on a mounted, declared
 /// metric header. The native menu must exist and its action must reach the real
 /// reference Worker; a missing primary reset alone is not a passing result.
@@ -751,6 +797,7 @@ struct DeclaredPackJourney {
         guard try valueWrites() == beforeReset + 1 else { fail("Secondary reset did not send exactly one value command") }
 
         try verifyEditorLines(model, localization)
+        try verifyMetricHelp(model, localization)
         verifyUnselectedEditor(model, localization)
         verifyMetricCardGeometryAndLocks(localization)
         var approved: Bool?
