@@ -476,6 +476,57 @@ end
 clearRunTraits()
 CurrentRun.Hero.Weapons = { WeaponLob = true }
 GameState.LastWeaponUpgradeName.WeaponLob = "LobAmmoBoostAspect"
+do
+  local initial = status(false)
+  local revision = initial.catalogRevision
+  check(type(revision) == "number" and revision > 0, "slim status lacks catalog revision")
+  eq(initial.rewards, nil, "slim status included rewards")
+  eq(status(true).catalogRevision, revision, "full catalog disagrees with current revision")
+  check(contains(M.encodeCatalogSnapshot(M.traitInventoryGeneration, 262144),
+    '"catalogRevision":' .. tostring(revision)), "standalone catalog has a different revision")
+  CurrentRun.Hero.Health = CurrentRun.Hero.Health - 1
+  eq(status(false).catalogRevision, revision, "vital drift invalidated catalog")
+  CurrentRun.Hero.Health = CurrentRun.Hero.Health + 1
+  local function mustRefresh(reason)
+    local nextRevision = status(false).catalogRevision
+    check(nextRevision > revision, reason .. " did not invalidate catalog")
+    eq(status(false).catalogRevision, nextRevision, reason .. " invalidated stable catalog")
+    revision = nextRevision
+  end
+  CurrentRun.Hero.Weapons = { WeaponAxe = true }
+  mustRefresh("weapon change")
+  CurrentRun.Hero.Weapons = { WeaponLob = true }
+  mustRefresh("weapon restore")
+  GameState.LastWeaponUpgradeName.WeaponLob = "LobGunAspect"
+  mustRefresh("aspect")
+  GameState.LastWeaponUpgradeName.WeaponLob = "LobAmmoBoostAspect"
+  mustRefresh("aspect restore")
+  local talent = { Name = "PathNode", Invested = false }
+  CurrentRun.Hero.SlottedSpell = { Name = "Moon", TraitName = "MoonTrait", Talents = { { talent } } }
+  mustRefresh("Hex")
+  talent.Invested = true
+  mustRefresh("Hex node")
+  CurrentRun.Hero.SlottedSpell = nil
+  mustRefresh("Hex removal")
+  local history = GameState.RunHistory
+  GameState.RunHistory = { { TraitRarityCache = { EchoTest = "Rare" } } }
+  mustRefresh("Echo")
+  GameState.RunHistory[1].TraitRarityCache.EchoTest = "Epic"
+  mustRefresh("Echo eligibility")
+  GameState.RunHistory = history
+  mustRefresh("Echo removal")
+  CurrentRun.Hero.Traits[1] = { Name = "ManagedOnly", Id = 12000, CustomTitle = "ObservedA" }
+  mustRefresh("managed trait")
+  CurrentRun.Hero.Traits[1].CustomTitle = "ObservedB"
+  mustRefresh("managed display change")
+  CurrentRun.Hero.Traits[1] = nil
+  mustRefresh("managed trait removal")
+  local previous = CurrentRun
+  CurrentRun = deepCopy(CurrentRun)
+  mustRefresh("new run")
+  CurrentRun = previous
+  mustRefresh("run restore")
+end
 check(findReward("hammer:LobAmmoTrait") ~= nil, "eligible Lob Hammer missing")
 check(findReward("hammer:StaffDoubleAttackTrait") == nil, "wrong-weapon Hammer leaked into catalog")
 local ownerSmoke = {

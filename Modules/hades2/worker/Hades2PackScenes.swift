@@ -259,7 +259,7 @@ enum Hades2PackScenes {
                 var choice=Choice(id:id,names:names{lang in text(row[lang == "en" ? "englishName":"name"]) ?? text(row[lang == "en" ? "name":"englishName"]) ?? localized("hades2.spawn.rewardChoice",lang)},enabled:!ready || browseOnly || admitted,help:description(row));choice.button = .init(modal ? "hades2.spawn.open":"hades2.spawn.generate");choice.repeatable = admitted && !modal
                 choice.browsable = (modal ? text(row["sourceId"]).map(staticSources.contains) == true : isBrowsable(row)) ? true : nil
                 options.append(choice)
-                if admitted { targets[id] = native(modal ? "open_special_choice":"spawn_reward",params:modal ? ["source":row["sourceId"]!] : ["reward":.string(id)],generation:generation) }
+                if admitted { targets[id] = native(modal ? "open_special_choice":"spawn_reward",params:modal ? ["source":row["sourceId"]!] : ["reward":.string(id)],generation:generation,prior:state["catalogRevision"]) }
             };c[inputID] = .init(choices:options,selected:options.first(where:{$0.enabled != false}).map{.string($0.id)}); c[rowID]=action(targets,reason:options.isEmpty ? "hades2.spawn.noItems":"host.workbench.unavailable")
         }
         c["openSellTraits"] = .init(issue:ready && cap["sellTraits"] == .bool(true) ? nil : .init("hades2.error.sellNeedsTraitOwner"),binding:ready && cap["sellTraits"] == .bool(true) ? generation.map{["expectedGeneration":.string($0)]}:nil)

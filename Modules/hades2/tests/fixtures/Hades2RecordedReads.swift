@@ -323,6 +323,9 @@ extension Hades2Worker {
         if owned {
             source = try Self.ownedMailbox(root)
         } else if let recorded {
+            if recorded.projectsWorkbench {
+                recorded.resourceRecovery = Hades2ResourceRecovery(journal: presence.journal, lifetime: recorded.lifetime)
+            }
             source = recorded
         } else {
             self.init(reader: nil, presence: presence,

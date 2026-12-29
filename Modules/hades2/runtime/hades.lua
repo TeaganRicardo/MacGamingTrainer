@@ -3230,11 +3230,38 @@ if __MacGamingTrainerV1 == nil then
       return joined, joinedAllowed
     end
 
-    local function rewards()
+    local previousCatalog, catalogRevision = nil, 0
+    local function catalogContext()
+      local selene = seleneModel.catalogSignature()
+      local hammer = hammerModel.catalogSignature()
+      local echo = echoModel.catalogSignature()
+      -- A Lua generation outlives runs, loadouts and mounted-only rows. Keep
+      -- native identities local and transmit just a small monotonic revision.
+      local fields, append = M.observationRetention.fingerprint()
+      append(selene); append(hammer); append(echo)
+      append(CurrentRun); append(GameState)
+      append(type(GameState) == "table" and GameState.EquippedFamiliar or nil)
+      append(type(GameState) == "table" and GameState.LastAwardTrait or nil)
+      local owner = M.runtimeOwners.traitInventory()
+      append(owner and owner.hero)
+      for _, trait in ipairs(owner and owner.traits or {}) do
+        if type(trait) == "table" and type(trait.Name) == "string" and trait.Name ~= "" then
+          append(trait.Name); append(trait.Slot); append(trait.CustomTitle)
+          append(trait.LootDataName); append(trait.SourceId); append(trait.BiomeStateTrait)
+          append(trait.IsHammerTrait); append(trait.IsWeaponEnchantment); append(trait.RequiredWeapon)
+        end
+      end
+      if not M.observationRetention.sameFingerprint(previousCatalog, fields) then
+        previousCatalog = fields
+        catalogRevision = catalogRevision + 1
+      end
+      return { revision = catalogRevision, selene = selene, hammer = hammer, echo = echo }
+    end
+
+    local function rewards(context)
       local cached = M.catalogCache.rewards
-      local seleneSignature = seleneModel.catalogSignature()
-      local hammerSignature = hammerModel.catalogSignature()
-      local echoSignature = echoModel.catalogSignature()
+      context = context or catalogContext()
+      local seleneSignature, hammerSignature, echoSignature = context.selene, context.hammer, context.echo
       if type(cached) == "table"
           and cached.seleneSignature == seleneSignature
           and cached.hammerSignature == hammerSignature
@@ -3624,6 +3651,7 @@ if __MacGamingTrainerV1 == nil then
       acquisitionOptions = acquisitionOptions,
       rarityOrder = rarityOrder,
       rewards = rewards,
+      catalogContext = catalogContext,
     }
   end)()
   catalogs.specialSourceCodexIds = {
@@ -3666,7 +3694,7 @@ if __MacGamingTrainerV1 == nil then
       local slotted = currentSpell()
       if type(slotted) ~= "table" then return "none" end
       local parts = { tostring(slotted.Name or ""), tostring(slotted.TraitName or "") }
-      for depth, column in ipairs(slotted.Talents or {}) do
+      for depth, column in ipairs(type(slotted.Talents) == "table" and slotted.Talents or {}) do
         local keys = {}
         for slot in pairs(type(column) == "table" and column or {}) do keys[#keys + 1] = slot end
         table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
@@ -3992,8 +4020,7 @@ if __MacGamingTrainerV1 == nil then
       return nil
     end
 
-    local function currentAspect()
-      local weapon = currentWeapon()
+    local function currentAspect(weapon)
       local selected = type(GameState) == "table" and GameState.LastWeaponUpgradeName or nil
       return type(selected) == "table" and type(selected[weapon]) == "string" and selected[weapon] or ""
     end
@@ -4023,7 +4050,7 @@ if __MacGamingTrainerV1 == nil then
       return owner ~= nil and owner == current
     end
 
-    local function nativeEligible()
+    local function nativeEligible(sourceLookup)
       local names, lookup = setmetatable({}, arrayMeta), {}
       local value = source()
       if value == nil or currentWeapon() == nil or type(GetEligibleUpgrades) ~= "function" then
@@ -4031,8 +4058,10 @@ if __MacGamingTrainerV1 == nil then
       end
       local ok, options = pcall(GetEligibleUpgrades, {}, value, value)
       if not ok or type(options) ~= "table" then return names, lookup end
-      local sourceLookup = {}
-      for _, name in ipairs(sourceTraitNames()) do sourceLookup[name] = true end
+      if sourceLookup == nil then
+        sourceLookup = {}
+        for _, name in ipairs(sourceTraitNames()) do sourceLookup[name] = true end
+      end
       for _, option in pairs(options) do
         local name = type(option) == "table" and (option.ItemName or option.TraitName or option.Name) or option
         if type(name) == "string" and sourceLookup[name] and not lookup[name] then
@@ -4069,13 +4098,17 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function catalogSignature()
-      local parts = { tostring(currentWeapon() or ""), currentAspect() }
-      local eligible = nativeEligible()
+      local weapon = currentWeapon()
+      local parts = { tostring(weapon or ""), currentAspect(weapon) }
+      -- Scan the native pool once, rather than once per mounted trait.
+      local sourceLookup = {}
+      for _, name in ipairs(sourceTraitNames()) do sourceLookup[name] = true end
+      local eligible = nativeEligible(sourceLookup)
       for _, name in ipairs(eligible) do parts[#parts + 1] = "eligible:" .. name end
       local hero = type(CurrentRun) == "table" and CurrentRun.Hero or nil
       if type(hero) == "table" then
         for _, trait in ipairs(type(hero.Traits) == "table" and hero.Traits or {}) do
-          if isHammerTrait(trait) then
+          if type(trait) == "table" and (trait.IsHammerTrait or sourceLookup[trait.Name]) then
             parts[#parts + 1] = table.concat({
               "mounted", tostring(trait.Name or ""), tostring(trait.Id or ""),
               tostring(trait.Rarity or ""), tostring(ownerWeapon(trait.Name, trait) or ""),
@@ -9960,8 +9993,8 @@ if __MacGamingTrainerV1 == nil then
     return result
   end
 
-  function M.catalogProjection.snapshot()
-    local boons, rewards = M.catalogProjection.boons(), M.catalogProjection.rewards()
+  function M.catalogProjection.snapshot(context)
+    local boons, rewards = M.catalogProjection.boons(), M.catalogProjection.rewards(context)
     local rarityOrder = M.catalogProjection.rarityOrder()
     local occurrenceList = setmetatable({}, arrayMeta)
     if type(occurrenceTargets) == "table" and type(occurrenceTargetOrder) == "table" then
@@ -9999,7 +10032,8 @@ if __MacGamingTrainerV1 == nil then
     local retainResources = M.observationRetention.retain("resources", resourceFingerprint)
     local list
     if not retainResources then list = M.catalogProjection.resources() end
-    local catalog = includeCatalogs ~= false and M.catalogProjection.snapshot() or {}
+    local catalogContext = M.catalogProjection.catalogContext()
+    local catalog = includeCatalogs ~= false and M.catalogProjection.snapshot(catalogContext) or {}
     local support = statSupport()
     local statAvailable = statAvailableMap(support)
     local currentScene = sceneName()
@@ -10187,6 +10221,7 @@ if __MacGamingTrainerV1 == nil then
       facilityReason = facilityReason == nil and jsonNull or facilityReason,
       runCount = runCount, elements = elementList,
       statSupport = support, statAvailable = statAvailable, stats = statsState,
+      catalogRevision = catalogContext.revision,
       resources = list, boons = catalog.boons, rewards = catalog.rewards,
       nativeRarityOrder = catalog.nativeRarityOrder,
       occurrenceTargets = catalog.occurrenceTargets,
@@ -14614,8 +14649,10 @@ if __MacGamingTrainerV1 == nil then
       if generation ~= M.traitInventoryGeneration then
         return M.json({ catalogUnavailable = true })
       end
-      local snapshot = M.catalogProjection.snapshot()
+      local context = M.catalogProjection.catalogContext()
+      local snapshot = M.catalogProjection.snapshot(context)
       snapshot.catalogGeneration = generation
+      snapshot.catalogRevision = context.revision
       local payload = M.json(snapshot)
       if #payload <= limit then return payload end
       catalogPayload = payload
