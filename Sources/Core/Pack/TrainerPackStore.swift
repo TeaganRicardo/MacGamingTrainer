@@ -13,7 +13,7 @@ import Glibc
 package struct TrainerPackStore: Sendable {
     /// Why a folder item cannot be used, in the player's terms and for the log.
     package struct Problem: Error, Equatable, Sendable, CustomStringConvertible {
-        package enum Kind: Sendable { case incompatible, damaged, archive, notSaved }
+        package enum Kind: Sendable { case incompatible, damaged, archive, notSaved, unreadableRecord }
         package let kind: Kind
         package let description: String
 
@@ -21,8 +21,9 @@ package struct TrainerPackStore: Sendable {
             description = String(describing: error)
             switch error {
             case GamePackValidationError.unsupportedSchemaVersion, GamePackValidationError.unsupportedWorkbenchVersion,
-                 GamePackValidationError.incompatibleHostProtocol, GamePackValidationError.missingCoreCapability, is NewerRecord:
+                 GamePackValidationError.incompatibleHostProtocol, GamePackValidationError.missingCoreCapability, RecordError.newer:
                 kind = .incompatible
+            case RecordError.unreadable: kind = .unreadableRecord
             case is Archive: kind = .archive
             case is GamePackValidationError, is DecodingError: kind = .damaged
             default: kind = error is CocoaError || error is POSIXError ? .notSaved : .damaged
@@ -130,10 +131,10 @@ package struct TrainerPackStore: Sendable {
         let previous: Version?
     }
 
-    private struct RecordFormat: Decodable { let schemaVersion: Int }
-
-    /// A newer App wrote this game's record, so this one leaves it as it is.
-    struct NewerRecord: Error {}
+    private enum RecordError: Error {
+        case newer
+        case unreadable(Error)
+    }
 
     /// Released modules come as ZIPs. Finder unpacks them, so macOS still treats
     /// their files as downloaded.
@@ -142,6 +143,7 @@ package struct TrainerPackStore: Sendable {
     private struct Replaced: Error {}
 
     static let itemExtension = "mgtpack"
+    private static let fingerprintLength = 16
     let directory: URL
     private var active: URL { directory.appendingPathComponent(".active", isDirectory: true) }
     private var files: FileManager { .default }
@@ -193,7 +195,7 @@ package struct TrainerPackStore: Sendable {
         guard manifest.capabilities.workbench != nil else {
             throw GamePackValidationError.invalidField("Pack does not declare a workbench.")
         }
-        return Candidate(item: item, manifest: manifest, fingerprint: String(digest.prefix(16)), source: source)
+        return Candidate(item: item, manifest: manifest, fingerprint: String(digest.prefix(Self.fingerprintLength)), source: source)
     }
 
     /// Put a pack from anywhere into the folder, replacing the same game's item.
@@ -282,9 +284,9 @@ package struct TrainerPackStore: Sendable {
 
     /// Copy a candidate and verify the copy. The folder item is not read again.
     func prepare(_ candidate: Candidate) throws -> Version {
-        guard !hasNewerRecord(candidate.manifest.id) else { throw NewerRecord() }
-        let name = candidate.manifest.packVersion + "-" + candidate.fingerprint
         let id = candidate.manifest.id
+        _ = try readRecord(id)
+        let name = candidate.manifest.packVersion + "-" + candidate.fingerprint
         let lease = try versionLease(id, name)
         var version = Version(manifest: candidate.manifest, fingerprint: candidate.fingerprint, item: candidate.item,
                               directory: copy(id, name), lease: lease)
@@ -296,7 +298,7 @@ package struct TrainerPackStore: Sendable {
         try lease.lock(exclusive: true)
         // Upgrading a flock is not atomic. Recheck under the exclusive lock.
         if !intact() {
-            if let recorded = readRecord(id), recorded.version == name { version.repairedRecord = recorded }
+            if let recorded = try readRecord(id), recorded.version == name { version.repairedRecord = recorded }
             let parent = version.directory.deletingLastPathComponent()
             try files.createDirectory(at: parent, withIntermediateDirectories: true)
             let staging = parent.appendingPathComponent(".staging-" + name, isDirectory: true)
@@ -313,14 +315,34 @@ package struct TrainerPackStore: Sendable {
         return version
     }
 
-    private func readRecord(_ id: String) -> Record? {
-        guard let data = try? Data(contentsOf: record(id)),
-              let saved = try? JSONDecoder().decode(Record.self, from: data), saved.schemaVersion == 1 else { return nil }
-        return saved
+    /// Only an absent record leaves the copies unowned. If we cannot read the
+    /// owner's exact version and names, neither publication nor collection is safe.
+    private func readRecord(_ id: String) throws -> Record? {
+        let url = record(id)
+        do {
+            guard let node = try look(at: url) else { return nil }
+            guard node.kind == FileAttributeType.typeRegular.rawValue else { throw CocoaError(.fileReadCorruptFile) }
+            return try decodeRecord(Data(contentsOf: url))
+        } catch RecordError.newer { throw RecordError.newer }
+        catch { throw RecordError.unreadable(error) }
     }
 
-    private func validCopyName(_ name: String) -> Bool {
-        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/")
+    private func decodeRecord(_ data: Data) throws -> Record {
+        // JSONDecoder accepts 1.0 and 1e0 as Int. Inspect the original token,
+        // including versions too large for Int, before decoding the v1 fields.
+        let (index, ranges) = try TrainerJSON.indexEncodedNumbers(data, uniqueKeys: true)
+        guard case .object(let fields) = index.nodes[0], let version = fields["schemaVersion"],
+              case .number(let ordinal) = index.nodes[version] else { throw CocoaError(.fileReadCorruptFile) }
+        let token = String(decoding: data[ranges[ordinal]], as: UTF8.self)
+        guard MGTModuleManifestContract.matches(token, "[1-9][0-9]*") else { throw CocoaError(.fileReadCorruptFile) }
+        guard token == "1" else { throw RecordError.newer }
+        let saved = try JSONDecoder().decode(Record.self, from: data)
+        let pattern = MGTModuleManifestContract.packVersionPattern + "-[0-9a-f]{\(Self.fingerprintLength)}"
+        guard MGTModuleManifestContract.matches(saved.version, pattern),
+              saved.previous.map({ saved.onTrial && MGTModuleManifestContract.matches($0, pattern) }) ?? true,
+              !saved.item.isEmpty, !saved.item.hasPrefix("."), !saved.item.contains("/"), !saved.item.contains("\0")
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return saved
     }
 
     /// The version that was open last, if its copy is still intact.
@@ -329,11 +351,9 @@ package struct TrainerPackStore: Sendable {
         // can run outside it, without making another App wait on filesystem I/O.
         guard let pinned = try? withRecordLock(id, exclusive: false, {
             () -> (Record, VersionLease, VersionLease?)? in
-            guard let saved = readRecord(id), validCopyName(saved.version),
+            guard let saved = try readRecord(id),
                   let lease = try? versionLease(id, saved.version, blocking: true) else { return nil }
-            let previous = saved.previous.flatMap { name in
-                validCopyName(name) ? try? versionLease(id, name, blocking: true) : nil
-            }
+            let previous = saved.previous.flatMap { try? versionLease(id, $0, blocking: true) }
             return (saved, lease, previous)
         }) else { return nil }
         let (saved, lease, previousLease) = pinned
@@ -354,8 +374,7 @@ package struct TrainerPackStore: Sendable {
     func recoverLastActive(id: String) -> Active? {
         if let current = lastActive(id: id) { return current }
         return try? withRecordLock(id, exclusive: true) { () -> Active? in
-            guard let saved = readRecord(id), saved.onTrial, let name = saved.previous,
-                  validCopyName(saved.version), validCopyName(name),
+            guard let saved = try readRecord(id), saved.onTrial, let name = saved.previous,
                   let broken = try? versionLease(id, saved.version, exclusive: true),
                   try withExtendedLifetime(broken, { try copyIsInvalid(id, saved.version, item: saved.item) }),
                   let lease = try? versionLease(id, name),
@@ -395,22 +414,19 @@ package struct TrainerPackStore: Sendable {
         let id = version.manifest.id
         let next = Record(version: version.name, item: version.item, onTrial: onTrial, previous: previous?.name, generation: UUID())
         return try withRecordLock(id, exclusive: true) {
-            guard !hasNewerRecord(id) else { throw NewerRecord() }
-            let saved = readRecord(id)
+            let saved = try readRecord(id)
             if let saved, saved.sameState(as: next) { return saved } // another App already recorded this outcome
             if let expected {
                 guard saved == expected else { throw Replaced() }
             } else if let saved, saved != version.repairedRecord {
                 // A cold-start repair may replace a genuinely broken,
                 // unleased record, not a valid or merely inaccessible one.
-                guard validCopyName(saved.version),
-                      let old = try? versionLease(id, saved.version, exclusive: true),
+                guard let old = try? versionLease(id, saved.version, exclusive: true),
                       try withExtendedLifetime(old, { try copyIsInvalid(id, saved.version, item: saved.item) }) else {
                     throw Replaced()
                 }
                 if let previous = saved.previous, previous != version.name {
-                    guard validCopyName(previous),
-                          let rollback = try? versionLease(id, previous, exclusive: true),
+                    guard let rollback = try? versionLease(id, previous, exclusive: true),
                           try withExtendedLifetime(rollback, { try copyIsInvalid(id, previous, item: saved.item) }) else {
                         throw Replaced()
                     }
@@ -440,26 +456,19 @@ package struct TrainerPackStore: Sendable {
         }
     }
 
-    private func hasNewerRecord(_ id: String) -> Bool {
-        guard let data = try? Data(contentsOf: record(id)),
-              let format = try? JSONDecoder().decode(RecordFormat.self, from: data) else { return false }
-        return format.schemaVersion > 1
-    }
-
     /// Remove only copies no open context, rollback or current disk record needs.
     /// An explicit removal names the record the caller actually removed.
     func discardCopies(id: String, keeping kept: Version? = nil, removing expected: Record? = nil) {
         _ = try? withRecordLock(id, exclusive: true) {
-            guard !hasNewerRecord(id) else { return }
+            let saved = try readRecord(id)
             let parent = active.appendingPathComponent(id, isDirectory: true)
             guard let names = try? files.contentsOfDirectory(atPath: parent.path) else { return }
-            let saved = readRecord(id)
             var protected = Set([saved?.version, saved?.previous].compactMap { $0 })
             var removalLeases: [String: VersionLease] = [:]
             if kept == nil, let saved, saved == expected {
                 // Do not delete the only durable record for a version another
                 // App (or its rollback trial) still owns.
-                for name in protected where validCopyName(name) {
+                for name in protected {
                     removalLeases[name] = try? versionLease(id, name, exclusive: true)
                 }
                 if removalLeases.count == protected.count {
