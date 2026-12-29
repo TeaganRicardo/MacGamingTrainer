@@ -106,7 +106,7 @@ def check(binary, root):
             ("outcome_unknown", "host.backend.error.targetOutcomeUnknown"))
         document = json.loads(marker.read_bytes())
         records = document.pop("requests")
-        assert document == dict(pid=42, identity="owned-fixture", schemaVersion=4)
+        assert document == dict(pid=42, identity="owned-fixture", schemaVersion=5), (name, document)
         assert len(records) == 1 and records[0].pop("id")
         record = records[0]
         evidence = None
