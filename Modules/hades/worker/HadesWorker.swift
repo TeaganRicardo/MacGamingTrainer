@@ -426,7 +426,7 @@ final class HadesWorker: WorkerAdapter {
             if pending.requests.contains(where: { $0.outcome == .unknown }) {
                 throw HadesColdConnect.earlierUnknown.aboutEarlierAction(requestID: try? recovery.unresolvedRequestID(for: owner))
             }
-            guard owner.same(pending.lifetime), pending.requests.allSatisfy({ $0.outcome == .unconfirmed }) else {
+            guard owner.same(pending.lifetime), pending.requests.allSatisfy({ $0.outcome == .unconfirmed || $0.outcome.historical }) else {
                 throw WorkerFailure("restart_required", owner.same(pending.lifetime) ? "hades.error.commandResultConnectionLost"
                                                                                      : "host.backend.error.sessionRestartRequired")
             }

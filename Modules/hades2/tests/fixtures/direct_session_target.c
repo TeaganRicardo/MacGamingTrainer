@@ -333,11 +333,22 @@ EXPORT int mgt_fixture_lua_pcallk(lua_State *L, int nargs, int nresults, int err
      * echoes the command and its request ID, or deliberately does not. */
     char command[64], request_id[160];
     int own = strcmp(mode, "own-unknown-once") == 0;
-    if ((own || strncmp(mode, "kill-producer", 13) == 0)
+    int after_ack = strcmp(mode, "deliver-then-drop") == 0;
+    int handoff = strcmp(mode, "handoff-then-drop") == 0;
+    int unsupported = strcmp(mode, "handoff-unsupported") == 0;
+    if ((own || after_ack || handoff || unsupported || strncmp(mode, "kill-producer", 13) == 0)
         && copy_quoted(g_chunk_buf, "m.encodeObservation(m.observe(\"", command, sizeof(command))
         && copy_quoted(g_chunk_buf, "[\"requestId\"]=\"", request_id, sizeof(request_id))) {
         write_scene_mode("ready");
-        if (!own) kill_producer();
+        if (handoff || unsupported) {
+            /* The action has not started. Only closing permits a continuation. */
+            if (handoff) write_scene_mode("deliver-then-drop");
+            const char *body = handoff ? "{\"__trainerTraitTrayHandoff\":\"closing\"}"
+                                       : "{\"__trainerTraitTrayHandoff\":\"unsupported\"}";
+            if (nresults != 0) push_str_copy(body, strlen(body));
+            return 0;
+        }
+        if (!own && !after_ack) kill_producer();
         append_mutation(mode, command, request_id);
         int other = strcmp(mode, "kill-producer-other-id-once") == 0;
         int unknown = own || strcmp(mode, "kill-producer-unknown-once") == 0;

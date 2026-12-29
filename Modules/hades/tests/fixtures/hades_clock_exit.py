@@ -110,7 +110,7 @@ def check_clock_exit(host, launcher, worker, module):
             assert rows[2]["error"]["code"] == code, rows[2]
             before = marker.read_bytes()
             document = json.loads(before)
-            assert document["pid"] == owner.pid and document["schemaVersion"] == 4 and len(document["requests"]) == 1
+            assert document["pid"] == owner.pid and document["schemaVersion"] == 5 and len(document["requests"]) == 1
             record = document["requests"][0]
             assert record["method"] == "spawn_reward" and record["requestId"] == "once", record
             assert record["outcome"] == outcome

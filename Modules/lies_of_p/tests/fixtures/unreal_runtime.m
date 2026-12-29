@@ -1160,7 +1160,9 @@ static void mailbox_journey(MGTUnrealAPI *ue) {
     char report[LOP_REPORT_CAPACITY];
     assert(mgt_mailbox_read(slot, hi, lo, 1, &receipt, report, sizeof report) == MGT_MAILBOX_OK);
     assert(receipt.outcome == MGT_MAILBOX_SUCCESS && receipt.status == 0 && session.token);
+    assert(mgtMailboxRetirableObservation(&active_lease));
     assert(mgt_mailbox_ack(slot, hi, lo, 1) == MGT_MAILBOX_OK);
+    assert(!mgtMailboxRetirableObservation(&active_lease));
     assert(!lop_event_binding.token);
     assert(!lop_lifecycle_ready(player,false,false)); // pre-BeginPlay not a ready event
     assert(!lop_lifecycle_ready(world,true,false)); // not current local pawn
@@ -1894,6 +1896,7 @@ static void waiting_across_leases_journey(MGTUnrealAPI *ue) {
             desired=lop_defaults();desired.operation=LOP_DISABLE_ALL;
             assert(mgt_mailbox_submit(slot,hi,lo,25,&desired,sizeof desired)==MGT_MAILBOX_OK);gameFrame();
             assert(mgt_mailbox_read(slot,hi,lo,25,&receipt,report,sizeof report)==MGT_MAILBOX_OK && receipt.outcome==MGT_MAILBOX_SUCCESS);
+            assert(!mgtMailboxRetirableObservation(&active_lease));
             assert(strstr(report,"\"weightPending\":true")&&!atomic_load(&lop_stat_effects)&&!process_tainted&&writes==weight_before&&mgt_mailbox_ack(slot,hi,lo,25)==MGT_MAILBOX_OK);
         }
         if(pass<2) {
@@ -1958,6 +1961,10 @@ static MGTMailboxReceipt selected_turn(MGTMailboxSlot *slot,uint64_t hi,uint64_t
     MGTMailboxReceipt receipt;
     assert(mgt_mailbox_read(slot,hi,lo,seq,&receipt,report,LOP_REPORT_CAPACITY)==MGT_MAILBOX_OK);
     assert(atomic_load(&slot->claimed_count)==before+1);
+    bool observation=packet.operation==LOP_READ||packet.operation==LOP_SELECTED_QUERY||
+        packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_WHEEL_QUERY;
+    if(receipt.outcome==MGT_MAILBOX_SUCCESS)
+        assert(mgtMailboxRetirableObservation(&active_lease)==observation);
     if(receipt.outcome!=MGT_MAILBOX_UNKNOWN)
         assert(mgt_mailbox_ack(slot,hi,lo,seq)==MGT_MAILBOX_OK);
     return receipt;
@@ -2019,7 +2026,14 @@ static void selected_inventory_mailbox(MGTUnrealAPI *ue){
             lop_waiting_ready_event=true;lop_lifecycle_reset(false);assert(!lop_selected_cache.nonce);
             lop_pc_ready_entry(player);assert(session.token&&session.token!=token);
             REFUSAL(TURN(LOP_SELECTED_SET,session.token,6,nonce),LOP_CHANGED);
-            SUCCESS(TURN(LOP_SELECTED_QUERY,session.token,0,0));
+            // Lose the ACK of an actual successful query. The replacement
+            // lease must retire this nonce and remain available for a new one.
+            LOPPacket query=selected_packet(LOP_SELECTED_QUERY,session.token,0,0);
+            assert(mgt_mailbox_submit(slot,hi,lo,++seq,&query,sizeof query)==MGT_MAILBOX_OK);
+            gameFrame();
+            MGTMailboxReceipt seen;
+            assert(mgt_mailbox_read(slot,hi,lo,seq,&seen,report,sizeof report)==MGT_MAILBOX_OK);
+            assert(seen.outcome==MGT_MAILBOX_SUCCESS&&mgtMailboxRetirableObservation(&active_lease));
             prior_nonce=lop_query_nonce_counter;assert(lop_selected_cache.nonce==prior_nonce);
             assert(mgt_mailbox_close(slot,hi,lo)==MGT_MAILBOX_OK);gameFrame();
             assert(!lop_selected_cache.nonce&&lop_query_nonce_counter==prior_nonce&&!process_tainted);

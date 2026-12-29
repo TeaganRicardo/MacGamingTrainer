@@ -1,7 +1,7 @@
 import Foundation
 
 let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-try checkJournalFormat(DeadCellsRecoveryJournal.format, version: 4, in: directory)
+try checkJournalFormat(DeadCellsRecoveryJournal.format, version: 5, in: directory)
 
 let owner = ProcessLifetime(pid: 1234, identity: "birth-A")
 let oldKey = OwnedMailboxReceiptKey(generationHigh: 7, generationLow: 8, sequence: 33, requestID: "lost")!
@@ -50,12 +50,15 @@ precondition(row.ownedMailbox == key && row.outcome == .unknown)
 let wrong = OwnedMailboxReceiptKey(generationHigh: 7, generationLow: 8, sequence: 33, requestID: "lost",
                                   proofContext: Data("different loadout".utf8))!
 for wrongKey in [oldKey, wrong] {
-    let settled = try restarted.settleOwnedMailbox(owner, key: wrongKey, receipt: [:]) {
+    var stale = row
+    stale.ownedMailbox = wrongKey
+    let settled = try restarted.settleOwnedMailbox(owner, expected: stale, receipt: ["requestId": "lost"]) {
         fatalError("A different proof must not retire the native receipt")
     }
     precondition(!settled)
 }
-let settled = try restarted.settleOwnedMailbox(owner, key: key, receipt: ["requestId": "lost"]) {}
+let settled = try restarted.settleOwnedMailbox(owner, expected: row, receipt: ["requestId": "lost"]) {}
 precondition(settled)
-let cleared = try restarted.read()
-precondition(cleared == nil)
+let history = try restarted.read()!.requests
+precondition(history.count == 1 && history[0].outcome == .settled && history[0].ownedMailbox == key)
+try restarted.requireClear(owner)

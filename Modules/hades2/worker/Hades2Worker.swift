@@ -1264,7 +1264,10 @@ final class Hades2Worker: WorkerAdapter {
                     command: action.rawValue,
                     params: wire,
                     requestID: mutation.requestID,
-                    strictReceipt: action == .setResource,
+                    // A keyed mutation must prove this exact action before
+                    // its ACK can leave a recoverable business result.
+                    strictReceipt: action == .setResource ||
+                        (mutation.requestID != nil && !Hades2Profiles.capturedCommands.contains(action.rawValue)),
                     allowedOutcomes: action == .setResource ? ["completed", "failed"] : ["completed", "opened", "accepted", "failed", "outcome_unknown"]
                 )
             }

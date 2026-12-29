@@ -335,9 +335,9 @@ final class Hades2SnapshotReader {
     /// The receipt of a lost worker's `method` request, read under the native key
     /// journaled before its submission. Its action record is checked strictly:
     /// the same command, these exact request ID bytes in the result and its
-    /// action, a terminal outcome, and nothing reported unknown. Live value
-    /// commands check their receipt less strictly, and unlike a live reply this
-    /// consumes no observation and matches no observation generation.
+    /// action, a terminal outcome, and nothing reported unknown. Unlike a
+    /// live reply this consumes no observation and matches no observation
+    /// generation.
     /// Returns the receipt to journal, or nil when the bytes prove nothing.
     static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String) -> Object? {
         // The game writes the marker anywhere in the text it could not settle.
@@ -454,12 +454,13 @@ final class Hades2SnapshotReader {
             }
             // A closing tray acknowledges *no action*. Only that explicit marker allows
             // the original action to cross the next boundary.
-            try release(["actionOutcome": "not_executed"])
+            guard ["closing", "unsupported"].contains(handoff) else { throw try completeUnconfirmed() }
+            let inTime = ContinuousClock.now.advanced(by: .milliseconds(50)) < deadline
+            try release(["actionOutcome": "not_executed", "continueHandoff": handoff == "closing" && inTime])
             if handoff == "unsupported" {
                 throw WorkerFailure("incompatible", "hades2.error.traitTrayCloseUnsupported")
             }
-            guard handoff == "closing" else { throw WorkerFailure("lua_error", "hades2.error.traitTrayCloseTimeout") }
-            guard ContinuousClock.now.advanced(by: .milliseconds(50)) < deadline else {
+            guard inTime else {
                 throw WorkerFailure("waiting", "hades2.error.traitTrayCloseTimeout")
             }
             Thread.sleep(forTimeInterval: 0.05)

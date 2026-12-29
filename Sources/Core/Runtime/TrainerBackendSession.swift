@@ -942,10 +942,6 @@ package final class TrainerBackendSession {
              pureObservation: true, requiresTrustedTarget: false, requiresTargetOwnership: true,
              reply: { [weak self] reply in
                  guard let self else { return }
-                 let result = reply.result
-                 let exact = reply.success && (result?["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true
-                 let proven = exact && result?["settled"] as? Bool == true
-                 let releasedUnconfirmed = exact && result?["releasedUnconfirmed"] as? Bool == true
                  let sameFence = self.untrustedTargetLifetimeID == lockedTargetLifetimeID
                      && self.targetLifetimeID == lockedTargetLifetimeID
                      && self.unknownOutcomeRequestID?.utf8.elementsEqual(requestID.utf8) == true
@@ -953,15 +949,16 @@ package final class TrainerBackendSession {
                      self.configuration?.log("Outcome recovery for request \(requestID) ended after the target changed.")
                      return
                  }
-                 if proven || releasedUnconfirmed {
-                     if releasedUnconfirmed, let uncertain = self.uncertainFailure, self.completedUncertainty == nil {
+                 if reply.success, reply.isIndependentTargetReply,
+                    let resolution = BackendOutcomeRecovery.resolution(reply.result, for: requestID) {
+                     if resolution == .unconfirmed, let uncertain = self.uncertainFailure, self.completedUncertainty == nil {
                          self.completedUncertainty = uncertain
                      }
                      self.untrustedTargetLifetimeID = nil
                      self.unknownOutcomeRequestID = nil
                      self.uncertainFailure = nil
-                     if releasedUnconfirmed {
-                         self.completedUncertaintyIDs.insert(Data(requestID.utf8))
+                     if resolution == .unconfirmed { self.completedUncertaintyIDs.insert(Data(requestID.utf8)) }
+                     if resolution != .settled {
                          self.outcomeRevision &+= 1
                          self.invalidateTargetObservation()
                      }
@@ -970,10 +967,15 @@ package final class TrainerBackendSession {
                          $0.error = ""
                          $0.errorArguments = []
                      }
-                     self.configuration?.log(proven
-                         ? "Outcome recovery proved request \(requestID); the route is available."
-                         : "Outcome recovery released the completed request \(requestID); its effect remains unconfirmed.")
-                     if proven { self.configuration?.outcomeRecovered?() }
+                     switch resolution {
+                     case .settled:
+                         self.configuration?.log("Outcome recovery proved request \(requestID); the route is available.")
+                         self.configuration?.outcomeRecovered?()
+                     case .notStarted:
+                         self.configuration?.log("Outcome recovery proved request \(requestID) did not start; the route is available.")
+                     case .unconfirmed:
+                         self.configuration?.log("Outcome recovery released the completed request \(requestID); its effect remains unconfirmed.")
+                     }
                      return
                  }
                  self.configuration?.log("Outcome recovery did not prove request \(requestID); the target still requires a restart.")

@@ -251,7 +251,7 @@ enum ColdConnect {
     private static func wireRow(_ marker: Data, method: String) throws -> [String: Any] {
         let document = try BackendFiles.json(marker)
         precondition(document["pid"] as? Int == 42 && document["identity"] as? String == "fixture-owner")
-        precondition(document["schemaVersion"] as? Int == 4)
+        precondition(document["schemaVersion"] as? Int == 5)
         let requests = document["requests"] as! [[String: Any]]
         precondition(requests.count == 1)
         let row = requests[0]

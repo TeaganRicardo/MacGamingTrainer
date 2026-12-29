@@ -104,7 +104,7 @@ def run(binary):
                 unconfirmed = name in ("wrongHero", "malformed", "equivalent", "badReadback", "staleResources",
                                        "different", "rawValueDrift", "materialValueDrift")
                 assert row["ack"] is unconfirmed and row["state"] is None and len(row["sent"]) == 1
-                assert marker["schemaVersion"] == 4 and len(marker["requests"]) == 1
+                assert marker["schemaVersion"] == 5 and len(marker["requests"]) == 1
                 record = marker["requests"][0]
                 assert record["method"] == "configure_locks" and record["requestId"] is None and record["id"]
                 assert record["outcome"] == ("confirmed" if name == "lostAck" else "unconfirmed" if unconfirmed else "unknown")

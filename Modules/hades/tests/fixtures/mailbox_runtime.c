@@ -21,6 +21,7 @@ static int fixtureClockGettime(clockid_t clock, struct timespec *now) {
 #define clock_gettime fixtureClockGettime
 #define MGT_MAILBOX_RUNTIME_TEST 1
 #include "CommandMailbox.c"
+#include "../../../../tests/fixtures/owned_mailbox/producer_exit.h"
 #undef clock_gettime
 
 static lua_State *fixture_state;
@@ -217,8 +218,7 @@ static void testStackUnavailable(void) {
 
     lua.checkstack = noStack;
     submit("return 'must not execute'");
-    mgtCommandMailboxPump();
-    active_lease.slot->producer_pid = (uint32_t)exitedProducer();
+    completeBeforeProducerExit();
     assert(canRetireLease(output, sizeof(output)) == 0 && !process_tainted && !receipt_pending);
 }
 

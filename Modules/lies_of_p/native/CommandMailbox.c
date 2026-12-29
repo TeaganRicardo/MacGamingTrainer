@@ -52,6 +52,7 @@ static void lop_retire_events(void) {
     mgtLeaseRetire(&lop_watch);
 }
 
+#define MGT_MAILBOX_DISCARDS_OBSERVATIONS 1
 #define MGT_MAILBOX_IMAGE_NAME "Lies of P"
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_RDV_WORK_QUEUED(peer_pid) lop_rendezvous_queued(peer_pid)
@@ -657,6 +658,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     LOPScene scene;
     char reply[LOP_REPORT_CAPACITY];
     int status = LOP_INVALID;
+    bool observation = false;
     if (lop_decode(request->source, request->length, &packet)) {
         // Explicit Apply owns event policies; ordinary reads never activate them.
         const bool disable=packet.operation==LOP_DISABLE_ALL;
@@ -669,6 +671,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         const bool acquisition=packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_HUMANITY_INCREASE||
             packet.operation==LOP_WHEEL_QUERY||packet.operation==LOP_WHEEL_GRANT;
         const bool query=packet.operation==LOP_SELECTED_QUERY||packet.operation==LOP_HUMANITY_QUERY||packet.operation==LOP_WHEEL_QUERY;
+        // Only decoded reads and query captures lack a mutation ticket.
+        // Captures and nonces are lease-local and expire on replacement.
+        observation = query || packet.operation == LOP_READ;
         const bool one_shot=selected||acquisition;
         if(disable||query)lop_query_retire();
         uint64_t epoch=atomic_load(&active_epoch);
@@ -838,8 +843,10 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
             status=(query || packet.operation==LOP_READ)?LOP_NOT_READY:LOP_UNCONFIRMED;
         }
     }
+    observation = observation && !process_tainted && !lop_world_speed.unknown && !lop_weight_cleanup_pending();
     if (!status) {
-        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, strlen(reply), started);
+        (observation ? finishObservation : finishRequest)(
+            lease, request, MGT_MAILBOX_SUCCESS, 0, reply, strlen(reply), started);
     } else {
         const char *message = status == LOP_INVALID ? "Invalid command" :
                               status == LOP_CHANGED ? "Character changed" :
@@ -852,8 +859,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         if(status==LOP_UNCONFIRMED)lop_query_retire();
         const bool terminal=mgtMailboxStatusProvesUnevaluated(status) ||
             (status==LOP_UNCONFIRMED && !process_tainted);
-        finishRequest(lease, request, terminal ? MGT_MAILBOX_ERROR : MGT_MAILBOX_UNKNOWN,
-                      status, message, strlen(message), started);
+        (observation && mgtMailboxStatusProvesUnevaluated(status) ? finishObservation : finishRequest)(
+            lease, request, terminal ? MGT_MAILBOX_ERROR : MGT_MAILBOX_UNKNOWN,
+            status, message, strlen(message), started);
     }
 }
 

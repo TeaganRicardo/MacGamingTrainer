@@ -20,6 +20,7 @@ MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
+from direct_peer_session import lose_settled_reply, settled_mailbox_record, send_direct_request
 from fixture_worker_build import build_fixture_worker
 from build_support_fixture import compile_build_tool
 from build_swift_worker import build_worker
@@ -557,7 +558,9 @@ def check_unsent_requests(executable, worker, slow_worker, manifest, home, rende
             assert status["connected"] and not status["liveRestartRequired"] and "oxygen" not in status["active"] + status["desired"], status
             again = ask("set_feature", **oxygen)
             assert again["ok"] and "oxygen" in again["result"]["active"], again
-            assert ask("set_feature", feature="oxygen", enabled=False)["ok"] and not journal.exists()
+            disabled = ask("set_feature", feature="oxygen", enabled=False)
+            assert disabled["ok"], disabled
+            settled_mailbox_record(journal, game.pid, disabled["id"])
 
             # An earlier request whose result is known: Connect clears its record.
             for read_first in (False, True):
@@ -578,13 +581,14 @@ def check_unsent_requests(executable, worker, slow_worker, manifest, home, rende
                     assert ask("set_feature", feature="oxygen", enabled=False)["ok"]
 
         # Connect restores saved settings with a write. It is not sent when the first read used up the time.
+        before_slow = journal.read_bytes()
         (data / "fixture-exchange-mode.slow").touch()
         saved, slow = worker_exchange(slow_worker, manifest, home, [
             dict(command="set_feature", id="saved", params=oxygen),
             dict(command="connect", id="slow", deadline=host_deadline(7)),
         ])
         assert saved["ok"] and not slow["ok"] and slow["error"]["code"] == "not_ready", (saved, slow)
-        assert not journal.exists() and not (data / "fixture-exchange-mode.slow").exists()
+        assert journal.read_bytes() == before_slow and not (data / "fixture-exchange-mode.slow").exists()
         with connected_worker(worker, manifest, home) as (_, ask):
             restored = ask("status")["result"]
             assert "oxygen" in restored["active"] and not restored["liveRestartRequired"], restored
@@ -1028,12 +1032,31 @@ def check_cold_connect(worker, root):
                     assert "oxygen" not in observed["result"]["active"] + observed["result"]["desired"], observed
                     assert ask("disconnect")["ok"]
 
+                # Let the packet finish and discard the Worker without
+                # consuming the JSONL reply. The new Worker can prove only
+                # that Host request. A distinct new setting remains usable.
+                journal = data / "runtime-recovery.json"
+                with connected_worker(signed_worker, manifest, home) as (producer, _):
+                    send_direct_request(producer, dict(command="set_feature", id="lost-oxygen",
+                                                       params=dict(feature="oxygen", enabled=True)), flush=True)
+                    lose_settled_reply(producer, journal, proc1.pid, "lost-oxygen")
+                wrong, exact, observed, reset = run(
+                    dict(command="core.runtime.recover_outcome", id="wrong", params=dict(requestId="other")),
+                    dict(command="core.runtime.recover_outcome", id="exact", params=dict(requestId="lost-oxygen")),
+                    dict(command="connect", id="reconnect"),
+                    dict(command="set_feature", id="reset-oxygen", params=dict(feature="oxygen", enabled=False)),
+                )
+                assert wrong["ok"] and wrong["result"] == {"requestId": "other", "settled": False}, wrong
+                assert exact["ok"] and exact["result"] == {"requestId": "lost-oxygen", "settled": True}, exact
+                assert observed["ok"] and "oxygen" in observed["result"]["active"], observed
+                assert reset["ok"] and "oxygen" not in reset["result"]["active"], reset
+                settled_mailbox_record(journal, proc1.pid, "reset-oxygen")
+
                 check_live_pack(root, module, home, refusal_worker, declaration)
 
                 # The same target can immediately recover from faults proven
                 # before publication; the refused setting must not be replayed.
                 trigger = data / "fixture-exchange-mode"
-                journal = data / "runtime-recovery.json"
                 oxygen_on = dict(command="set_feature", id="on", params={"feature": "oxygen", "enabled": True})
                 oxygen_off = dict(command="set_feature", id="off", params={"feature": "oxygen", "enabled": False})
                 for mode, code in (("invalid", "not_ready"), ("notSent", "runtime_unavailable"),
@@ -1051,7 +1074,9 @@ def check_cold_connect(worker, root):
                     assert recovered["ok"] and "oxygen" not in recovered["result"]["active"], recovered
                     assert on["ok"] and "oxygen" in on["result"]["active"], on
                     assert off["ok"] and "oxygen" not in off["result"]["active"], off
-                    assert not trigger.exists() and not journal.exists()
+                    assert not trigger.exists()
+                    settled_mailbox_record(journal, proc1.pid, "off")
+                    before_read = journal.read_bytes()
 
                 # A prior retained receipt also blocks a read, without calling
                 # it a lost result of the new read. A local unacknowledged lease
@@ -1065,7 +1090,7 @@ def check_cold_connect(worker, root):
                     assert entered["ok"] and reentered["ok"], (entered, reentered)
                     assert not refused["ok"] and refused["error"]["code"] == code, refused
                     assert not refused["error"].get("earlierAction") and "earlierRequestID" not in refused["error"], refused
-                    assert not journal.exists() and not trigger.exists()
+                    assert journal.read_bytes() == before_read and not trigger.exists()
 
                 # Even a failure putting the previous desired value back must
                 # not erase earlier-action uncertainty or leave our unsent
@@ -1086,11 +1111,13 @@ def check_cold_connect(worker, root):
                     assert error["earlierRequestID"] == "fixture-prior-action", refused
                     assert "could not be restored" in error.get("diagnostic", ""), refused
                     prior = json.loads(journal.read_bytes())
-                    assert prior["pid"] == proc1.pid and prior["schemaVersion"] == 3
-                    assert prior["requests"] == [{
+                    assert prior["pid"] == proc1.pid and prior["schemaVersion"] == 4
+                    earlier, refusal = prior["requests"]
+                    assert earlier == {
                         "id": "fixture-retained-reservation", "method": "set_feature",
                         "requestId": "fixture-prior-action", "outcome": "unknown", "receipt": None,
-                    }], prior
+                    }, prior
+                    assert refusal["requestId"] == "rollback-refused" and refusal["outcome"] == "settledRefusal", prior
                     assert not trigger.exists()
                 finally:
                     settings_lock.chmod(mode)
@@ -1124,13 +1151,21 @@ def check_cold_connect(worker, root):
                 assert st2["ok"] and not st2["result"]["liveRestartRequired"] and st2["result"]["liveAvailable"], st2
                 assert conn2["ok"] and conn2["result"]["connected"] and conn2["result"]["pid"] == proc2.pid, conn2
 
-                # A worker lost during a pure read leaves a retained native
-                # receipt, but no mutation identity. Do not invent an action ID.
+                # The game completed a pure read before its Worker died. A new
+                # Worker must be able to reconnect to that same game and read
+                # fresh items, without creating mutation recovery evidence.
+                before_loss = journal.read_bytes() if journal.exists() else None
                 lose_reader(signed_worker, manifest, home, reader)
-                kept, again = run(dict(command="connect", id="c5"), dict(command="connect", id="c6"))
-                for refused in (kept, again):
-                    assert refused["error"]["code"] == "restart_required", refused
-                    assert not refused["error"].get("earlierAction") and "earlierRequestID" not in refused["error"], refused
+                kept, inventory, again = run(
+                    dict(command="connect", id="c5"),
+                    dict(command="observe_items", id="after-lost-read"),
+                    dict(command="connect", id="c6"),
+                )
+                for reply in (kept, again):
+                    assert reply["ok"] and reply["result"]["connected"] and reply["result"]["pid"] == proc2.pid, reply
+                    assert not reply["result"]["liveRestartRequired"], reply
+                assert inventory["ok"] and len(inventory["result"]["items"]["jungleItems"]) == 4094, inventory
+                assert (journal.read_bytes() if journal.exists() else None) == before_loss
             finally:
                 proc2.terminate()
                 proc2.wait(timeout=5)

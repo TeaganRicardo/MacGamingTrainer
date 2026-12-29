@@ -4,6 +4,9 @@ import Foundation
 /// WorkerRouter reports this separately from a settled operation.
 struct RecoveredUnconfirmedOutcome: Error {}
 
+/// The exact native receipt proved that the original action did not start.
+struct RecoveredNotStartedOutcome: Error {}
+
 
 /// One optional game-owned observer per Worker process. Its only output is a
 /// finite lifecycle signal; log contents and paths never enter the JSONL wire.

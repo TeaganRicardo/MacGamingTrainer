@@ -620,6 +620,49 @@ class DeadCellsDirectConsumerTests(unittest.TestCase):
         self.assertFalse(self.api.fixtureTainted())
         self.assertFalse(self.api.fixtureOverlayPatched())
 
+    def test_terminal_status_can_be_observed_again_after_lost_ack(self):
+        self.ready()
+        self.assertEqual(self.read(self.submit(run=0), acknowledge=False)[:2], (SUCCESS, 0))
+        self.assertEqual(self.connect(2), INSTALL_FAILURE)  # live producer
+        self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
+        self.assertEqual(self.connect(3), INSTALL_SUCCESS, self.diagnostic.value)
+        self.assertFalse(self.api.fixtureReceiptPending())
+        self.assertEqual(self.read(self.submit(run=0))[:2], (SUCCESS, 0))
+
+        self.read(self.submit(MONEY, 317), acknowledge=False)
+        self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
+        self.assertEqual(self.connect(4), INSTALL_SUCCESS, self.diagnostic.value)
+        self.assertTrue(self.api.fixtureReceiptPending())
+
+    def test_dead_status_producer_between_terminal_tick_and_poll(self):
+        self.ready()
+        self.submit(run=0, frame=False)
+        self.api.fixtureSwapOnly(1, 0)
+        self.assertTrue(self.api.fixtureInFlight())
+        self.api.fixtureTickBootUpdate()
+        self.assertEqual(self.api.MGTMailboxPoison(*self.lease), OK)
+        self.api.fixtureSwapOnly(1, 0)
+        self.assertFalse(self.api.fixtureTainted())
+        self.assertEqual(self.connect(2), INSTALL_SUCCESS, self.diagnostic.value)
+        self.assertFalse(self.api.fixtureReceiptPending())
+        self.assertEqual(self.read(self.submit(run=0))[:2], (SUCCESS, 0))
+
+    def test_poison_without_a_terminal_status_tick_stays_fenced(self):
+        self.ready()
+        self.submit(run=0, frame=False)
+        self.api.fixtureSwapOnly(1, 0)
+        self.assertEqual(self.api.MGTMailboxPoison(*self.lease), OK)
+        self.api.fixtureSwapOnly(1, 0)
+        self.assertTrue(self.api.fixtureTainted())
+        self.assertEqual(self.connect(2), INSTALL_RESTART_REQUIRED)
+
+    def test_noncanonical_status_is_not_discarded(self):
+        self.ready()
+        self.read(self.submit(run=12), acknowledge=False)
+        self.assertEqual(self.api.MGTMailboxClose(*self.lease), OK)
+        self.assertEqual(self.connect(2), INSTALL_SUCCESS, self.diagnostic.value)
+        self.assertTrue(self.api.fixtureReceiptPending())
+
     def test_retained_receipt_structural_completion_is_not_business_proof(self):
         good = b"1 2 3 4"
         terminal = self.api.fixtureReceiptIsTerminal
