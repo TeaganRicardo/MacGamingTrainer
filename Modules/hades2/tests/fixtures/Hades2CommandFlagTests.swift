@@ -28,6 +28,13 @@ extension FixtureContracts {
         XCTAssertTrue(Hades2Command.setDesired.requiresTargetOwnership && Hades2Command.loadProfile.requiresTargetOwnership)
         XCTAssertTrue(!Hades2Command.diagnostics.requiresTargetOwnership && !Hades2Command.spawnReward.requiresTargetOwnership)
 
+        // Maintenance is allowed only after the game stops. The Host
+        // must still own the target while a prior process remains fenced.
+        for command in [Hades2Command.prepare, .restore] {
+            XCTAssertFalse(command.requiresTrustedTarget(connected: false))
+            XCTAssertTrue(command.requiresTargetOwnership)
+            XCTAssertFalse(command.offlineIntent(connected: false))
+        }
         XCTAssertTrue(Hades2Command.prepare.timeout == 560 && Hades2Command.restore.timeout == 240)
         XCTAssertTrue(Hades2Command.diagnostics.timeout == 70 && Hades2Command.loadProfile.timeout == 55)
         XCTAssertTrue(Hades2Command.saveEditorInventory.timeout == 30 && Hades2Command.saveEditorOpen.timeout == 35)
