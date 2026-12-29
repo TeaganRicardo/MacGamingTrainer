@@ -79,6 +79,12 @@ def check_plan(root: Path, base: str, scopes: str, lanes: str, apps: str, reason
         "macos_jobs": [{"name": lane, "scopes": lane.split("+")} for lane in lanes.split()],
     }
     actual = plan.pop("reason")
+    compatibility = plan.pop("compatibility")
+    assert compatibility in ("none", "representative", "all"), plan
+    batches = plan.pop("pack_batches")
+    assert [item for row in batches for item in row["packs"]] == packs
+    assert all(row == {"name": "+".join(row["packs"]), "packs": row["packs"]}
+               and 0 < len(row["packs"]) <= 5 for row in batches)
     assert plan == expected, (base, expected, plan, actual)
     if reason.endswith("..."):
         assert actual.startswith(reason[:-3]), (base, reason, actual)
@@ -228,8 +234,7 @@ def check_scenarios(root: Path) -> None:
     write("Sources/Core/Shared.swift", "struct Core {}\n")
     write("Modules/alpha/tests/sample_helper.py", "changed = 2\n")
     shared_input = commit()
-    shared_source = "shared or unknown ownership in Sources/Core/Shared.swift"
-    expect(split_change, ALL, "beta", EVERY_APP, f"full suite for {shared_source}; {shared_source}")
+    expect(split_change, "core alpha", "", "app", "isolated scopes (core, alpha); Core App-only build inputs")
     write("docs/development/guide.md", "Documentation")
     write("tests/fixtures/shared.py", "value = 3\n")
     previous = commit()
@@ -700,7 +705,7 @@ def check_macos_offline_slot(root: Path) -> None:
     (tools / "test_platform.sh").write_text(
         'case " $* " in\n'
         '  *" --native-numeric-coverage "*)\n'
-        '    printf "tests/test_core_percent_fields.py\\tprobe.test\\tprobe_complete\\n" ;;\n'
+        '    printf "tests/test_swift_build_cache_macos.py\\tprobe.test\\tprobe_complete\\n" ;;\n'
         '  *) cat "$SLOT_PLAN" ;;\n'
         'esac\n'
     )
@@ -708,7 +713,7 @@ def check_macos_offline_slot(root: Path) -> None:
     plan = [
         foreground + "_first.py",
         "tests/test_backend_request_outcomes.py",
-        "tests/test_core_percent_fields.py",
+        "tests/test_swift_build_cache_macos.py",
         "tests/test_delivered_archive_macos.py",
         foreground + "_last.py",
     ]
@@ -1081,14 +1086,19 @@ def check_independent_pack_routes(root: Path) -> None:
     mixed_core_test = commit()
     check(shared_test, app=True, scopes=("core", "alpha"))
 
-    for path in ("Sources/Backend/WorkerRuntime.swift", "Native/CommandMailbox/Bridge.c",
-                 "Native/ProcessTimeWarp/Clock.c"):
+    for path in ("Sources/Backend/WorkerRuntime.swift",):
         write(path, "Shared pack runtime input")
         newer = commit()
         check(mixed_core_test, packs=all_packs, scopes=scopes)
         mixed_core_test = newer
-    # Shared product configuration and Core runtime stay broad, and
-    # unknown paths still fail open to full verification.
+    # An unreferenced native input does not build unrelated Packs. Native
+    # transitive consumer coverage is exercised by the production graph fixture.
+    for path in ("Native/CommandMailbox/Bridge.c", "Native/ProcessTimeWarp/Clock.c"):
+        write(path, "/* not a declared producer input */")
+        newer = commit()
+        check(mixed_core_test, scopes=("core",))
+        mixed_core_test = newer
+    # Shared product configuration remains broad and uncertain paths fail closed.
     write("app.json", json.dumps({"modules": [], "minimumMacOS": "27"}))
     cutover = commit()
     check(mixed_core_test, app=True, packs=all_packs, scopes=scopes)
@@ -1107,7 +1117,7 @@ def check_independent_pack_routes(root: Path) -> None:
     write("Sources/Core/Runtime/Contract.swift", "let value = 2")
     shared = commit()
     for event in ("push", "pull_request"):
-        check(mixed, app=True, packs=all_packs, scopes=scopes, event=event)
+        check(mixed, app=True, scopes=("core",), event=event)
     check(shared, app=True, packs=all_packs, scopes=scopes, full=True)
     write("Modules/beta/tests/test_worker.py", MAC + "assert True")
     cutover = commit()
@@ -1121,7 +1131,7 @@ def check_independent_pack_routes(root: Path) -> None:
     write("Sources/Core/Runtime/Contract.swift", "let value = 3")
     core_change = commit()
     for event in ("push", "pull_request"):
-        check(cutover, app=True, packs=all_packs, scopes=scopes, event=event)
+        check(cutover, app=True, scopes=("core",), event=event)
     check(core_change, app=True, packs=all_packs, scopes=scopes, full=True)
 
     # This one mounted journey needs the actual signed pack candidates.
@@ -1171,6 +1181,77 @@ def check_independent_pack_routes(root: Path) -> None:
     write(live, "from fixtures.live_fixture import peer")
     commit()
     check(cross, packs=("alpha", "gamma"), scopes=("alpha", "gamma"))
+
+
+def check_core_independence(root: Path) -> None:
+    """Full Core is fixed-cost in owner builds/journeys, even at 100 Packs."""
+    git, write, commit = fixture_repository(root)
+    write("app.json", json.dumps({"modules": []}))
+    write("tests/test_core.py", MAC)
+    ui = "Sources/Core/UI/TrainerShell.swift"
+    interface = "Sources/Core/Runtime/TrainerBackendSession.swift"
+    shared = "Sources/Core/Runtime/BackendWire.swift"
+    write(ui, "let version = 0")
+    write(interface, "let version = 0")
+    write(shared, "let version = 0")
+    base = commit()
+    existing = []
+    for count in (10, 50, 100):
+        for i in range(len(existing), count):
+            owner = f"game_{i:03d}"
+            existing.append(owner)
+            write(f"Modules/{owner}/module.json", json.dumps(pack_declaration(owner)))
+            write(f"Modules/{owner}/tests/test_worker.py", MAC)
+        base = commit()
+        write(ui, f"let version = {count}")
+        end = commit()
+        for mode in ("--plan", "--macos-plan"):
+            private = planned(root, base, mode)
+            assert private["app"] and private["scopes"] == ["core"], private
+            assert private["packs"] == private["pack_batches"] == [], private
+            assert private["compatibility"] == "representative", private
+            assert private["macos_jobs"] == [{"name": "core", "scopes": ["core"]}]
+        full = planned(root, end, "--macos-plan", full=True)
+        assert full["packs"] == existing and full["scopes"] == ["core", *existing]
+        assert full["compatibility"] == "all"
+        assert [p for batch in full["pack_batches"] for p in batch["packs"]] == existing
+        assert all(len(batch["packs"]) <= 5 for batch in full["pack_batches"])
+        all_jobs = [p for lane in full["macos_jobs"] for p in lane["scopes"]]
+        assert sorted(all_jobs) == sorted(full["scopes"]) and len(all_jobs) == len(full["scopes"])
+        assert all(len(lane["scopes"]) <= 5 for lane in full["macos_jobs"])
+        base = end
+    write(interface, "let version = 1")
+    end = commit()
+    p = planned(root, base, "--macos-plan")
+    assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "all", p
+    write(shared, "let version = 1")
+    shared_end = commit()
+    p = planned(root, end, "--macos-plan")
+    assert p["app"] and p["packs"] == existing and p["scopes"] == ["core", *existing] and p["compatibility"] == "all", p
+    write("tests/fixtures/pack_compatibility/releases.json", "{}")
+    fixture_end = commit()
+    p = planned(root, shared_end, "--macos-plan")
+    assert not p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "all", p
+    write("tests/test_delivered_archive_macos.py", MAC)
+    end = commit()
+    p = planned(root, fixture_end, "--macos-plan")
+    assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "none", p
+    write("Info.plist", "version only")
+    info_end = commit()
+    p = planned(root, end, "--macos-plan")
+    assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "none", p
+    write("Modules/game_000/worker/Worker.swift", "let value = 1")
+    end = commit()
+    p = planned(root, info_end, "--macos-plan")
+    assert not p["app"] and p["packs"] == ["game_000"] and p["scopes"] == ["game_000"] and p["compatibility"] == "none", p
+    write("README.md", "docs only")
+    docs_end = commit()
+    p = planned(root, end, "--macos-plan")
+    assert not p["run"] and p["packs"] == [] and p["compatibility"] == "none", p
+    write("Unknown.toml", "unclassified")
+    commit()
+    p = planned(root, docs_end, "--macos-plan")
+    assert p["app"] and p["packs"] == existing and p["compatibility"] == "all", p
 
 
 def check_linux_event_policy(root: Path) -> None:
@@ -1375,6 +1456,10 @@ def check_repository() -> None:
         ["bash", REPO / "Tools/ci_scope.sh", "--base", "HEAD", mode], text=True, env={**os.environ, "MGT_CI_FULL": "1"},
     )) for mode in ("--macos-plan", "--native-preview-plan"))
     lanes = plan.pop("macos_jobs")
+    assert plan.pop("compatibility") == "all"
+    batches = plan.pop("pack_batches")
+    assert [item for row in batches for item in row["packs"]] == modules
+    assert all(0 < len(row["packs"]) <= 5 for row in batches)
     assert not json.loads((REPO / "app.json").read_text())["modules"]
     packs = modules
     assert plan == {
@@ -1454,6 +1539,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-ci-declared-module-") as temporary:
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-independent-packs-") as temporary:
     check_independent_pack_routes(Path(temporary))
+
+with tempfile.TemporaryDirectory() as temporary:
+    check_core_independence(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-lane-bipartition-") as temporary:
     check_lane_bipartition(Path(temporary))

@@ -1,28 +1,24 @@
 name: Build 2 macOS
 
-# The App build and each macOS test lane run on separate hosted runners at the
-# same time. AppKit journeys stay serial in each lane; its named headless
-# fixtures may use one additional slot on the same runner.
+# Build only changed producers. Compatibility checks mount already-released
+# Packs against the candidate Core. AppKit journeys stay serial in each lane.
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
   pull_request:
     types: [opened, reopened, synchronize, ready_for_review]
 
 env:
   MGT_PACKAGING_SDK: "27.2"
-  MGT_CI_FULL: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
+  MGT_CI_FULL: ${{ (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '1' || '0' }}
 
 permissions:
   contents: read
 
 concurrency:
-  # A main push replaces only a waiting push. Its scope is its own before..head,
-  # not coverage for skipped SHAs; nightly and manual runs check every scope.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.run_attempt > 1 && format('rerun-{0}', github.run_id) || 'push') || github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
+  # Each main push owns its before..head scope; later pushes cannot replace it.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -34,6 +30,7 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
       app: ${{ steps.scope.outputs.app }}
       packs: ${{ steps.scope.outputs.packs }}
+      compatibility: ${{ steps.scope.outputs.compatibility }}
       macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -70,21 +67,23 @@ jobs:
           run="$(jq -r '.run' <<< "$plan")"
           app="$(jq -r '.app' <<< "$plan")"
           packs="$(jq -c '.packs' <<< "$plan")"
+          compatibility="$(jq -er '.compatibility | select(IN("none","representative","all"))' <<< "$plan")"
           macos_jobs="$(jq -c '.macos_jobs' <<< "$plan")"
           # This public repository's Bitrise pool is trusted, not a fork sandbox.
           # Never silently skip planned macOS work: the required build check fails
           # until an authorized maintainer reviews the change on a same-repo branch.
           if [[ "$MACOS_TRUSTED_HEAD" != true ]] && \
-             [[ "$app" == true || "$packs" != '[]' || "$macos_jobs" != '[]' ]]; then
+             [[ "$app" == true || "$packs" != '[]' || "$compatibility" != none || "$macos_jobs" != '[]' ]]; then
             echo "::error::This fork PR requires macOS checks on the trusted Bitrise pool. A maintainer must review and test it on a branch in this repository."
             exit 1
           fi
           reason="$(jq -r '.reason' <<< "$plan")"
-          echo "macOS CI plan: run=$run app=$app packs=$packs macos_jobs=$macos_jobs ($reason)." >> "$GITHUB_STEP_SUMMARY"
+          echo "macOS CI plan: run=$run app=$app packs=$packs compatibility=$compatibility macos_jobs=$macos_jobs ($reason)." >> "$GITHUB_STEP_SUMMARY"
           {
             echo "run=$run"
             echo "app=$app"
             echo "packs=$packs"
+            echo "compatibility=$compatibility"
             echo "macos_jobs=$macos_jobs"
           } >> "$GITHUB_OUTPUT"
 
@@ -204,6 +203,41 @@ jobs:
           name: MGT-pack-candidates-${{ github.sha }}
           path: ${{ runner.temp }}/pack-candidates/
           retention-days: 14
+
+  compatibility:
+    needs: scope
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.compatibility != 'none'
+    runs-on: mgt-bitrise-mac
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: *packaging_developer_dir
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+      LANGUAGE: en
+      MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
+      COMPATIBILITY: ${{ needs.scope.outputs.compatibility }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/macos-python
+      - name: Restore Lua 5.2
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/ci-prerequisites
+          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
+
+      - name: Install Lua 5.2
+        run: bash Tools/ci_prerequisites/lua52.sh
+
+      - name: Verify candidate Core with independently released Packs
+        shell: bash
+        run: |
+          started=$SECONDS
+          verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
+          trap 'rm -f "$verifier"; echo "Released Pack compatibility: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          bash Tools/BuildSupport/compile.sh "$verifier"
+          python3 tests/stage5_pack_parity.py --compatibility "$COMPATIBILITY" --verifier "$verifier" | tee "$RUNNER_TEMP/pack-compatibility.log"
+          grep -Fx stage5_released_pack_compatibility_ok "$RUNNER_TEMP/pack-compatibility.log" >> "$GITHUB_STEP_SUMMARY"
 
   tests:
     name: tests (${{ matrix.job.name }})
@@ -345,10 +379,10 @@ jobs:
           echo "Swift exact cache hit: ${SWIFT_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
           echo "Lua exact cache hit: ${LUA_HIT:-no exact hit}" >> "$GITHUB_STEP_SUMMARY"
 
-  # The required check. It passes only when every planned test and artifact build passes,
+  # The required check. It passes only when every planned test, artifact build and compatibility check passes,
   # or when the plan needs no macOS work.
   build:
-    needs: [scope, app, packs, tests]
+    needs: [scope, app, packs, compatibility, tests]
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -359,20 +393,26 @@ jobs:
           RUN: ${{ needs.scope.outputs.run }}
           APP_PLANNED: ${{ needs.scope.outputs.app }}
           PACKS_PLANNED: ${{ needs.scope.outputs.packs }}
+          COMPATIBILITY_PLANNED: ${{ needs.scope.outputs.compatibility }}
           MACOS_JOBS_PLANNED: ${{ needs.scope.outputs.macos_jobs }}
           APP: ${{ needs.app.result }}
           TESTS: ${{ needs.tests.result }}
           PACKS: ${{ needs.packs.result }}
+          COMPATIBILITY: ${{ needs.compatibility.result }}
         run: |
-          echo "scope=$SCOPE run=$RUN app=$APP packs=$PACKS tests=$TESTS"
+          echo "scope=$SCOPE run=$RUN app=$APP packs=$PACKS compatibility=$COMPATIBILITY tests=$TESTS"
           [ "$SCOPE" = success ] || exit 1
           if [ "$RUN" != true ]; then
             [ "$RUN" = false ] && [ "$APP_PLANNED" = false ] || exit 1
-            [ "$MACOS_JOBS_PLANNED" = '[]' ] && [ "$PACKS_PLANNED" = '[]' ] || exit 1
+            [ "$MACOS_JOBS_PLANNED" = '[]' ] && [ "$PACKS_PLANNED" = '[]' ] && [ "$COMPATIBILITY_PLANNED" = none ] || exit 1
           fi
           [ "$APP_PLANNED" = true ] || [ "$APP_PLANNED" = false ] || exit 1
           jq -e 'type == "array"' <<< "$MACOS_JOBS_PLANNED" >/dev/null
           jq -e 'type == "array"' <<< "$PACKS_PLANNED" >/dev/null
+          case "$COMPATIBILITY_PLANNED:$COMPATIBILITY" in
+            none:skipped|representative:success|all:success) ;;
+            *) exit 1 ;;
+          esac
           if [ "$PACKS_PLANNED" != '[]' ]; then [ "$PACKS" = success ]; else [ "$PACKS" = skipped ]; fi || exit 1
           if [ "$MACOS_JOBS_PLANNED" != '[]' ]; then [ "$TESTS" = success ]; else [ "$TESTS" = skipped ]; fi || exit 1
           if [ "$APP_PLANNED" = true ]; then [ "$APP" = success ]; else [ "$APP" = skipped ]; fi
