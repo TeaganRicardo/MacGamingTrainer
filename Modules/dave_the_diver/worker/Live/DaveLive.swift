@@ -179,7 +179,9 @@ final class DaveLive {
                     RuntimeTargetSession<DavePreferences, Snapshot>.OnlineReceipt.confirmed(
                         $0.receipt(method: method, requestID: requestID, sequence: sequence))
                 } ?? .unconfirmed(["ackSequence": sequence])
-                try self.session.settleOnline(transaction, for: owner, receipt: receipt, acknowledge: acknowledge)
+                try self.session.settleOnline(transaction, for: owner, receipt: receipt, beforeConfirmation: {
+                    if let snapshot { try self.saveConfirmedLocks(snapshot, for: packet) }
+                }, acknowledge: acknowledge)
             }) { try Snapshot($0, request: packet) }
         } catch let idle as DaveDirect.NotStarted {
             try session.withdrawOnline(transaction, for: owner)
@@ -380,6 +382,12 @@ final class DaveLive {
         if let observed = session.observed { try saveSettings(session.desired.forSave(observed.saveToken)) }
     }
 
+    private func saveConfirmedLocks(_ snapshot: Snapshot, for packet: Packet) throws {
+        if let settings = try snapshot.confirmedLocks(for: packet, in: session.desired) {
+            try saveSettings(settings)
+        }
+    }
+
     private func saveSettings(_ settings: DavePreferences) throws {
         guard settings != session.desired else { return }
         do {
@@ -516,23 +524,13 @@ final class DaveLive {
                 }
             }
         }
-        var stagedSettings = resetting ? nil : settings
-        if command == .setLock, let field = params["field"] as? String {
-            guard settingsAvailable else { throw WorkerFailure("settings_unavailable", "daveTheDiver.status.settings") }
-            guard let observed = session.observed else { throw Self.unavailable }
-            if packet.enabled {
-                if let current = observed.values[field], Self.validLockValue(field, current) {
-                    stagedSettings = try previous.withLock(field, value: current, owner: observed.saveToken)
-                }
-            } else {
-                stagedSettings = try previous.withLock(field, value: nil, owner: observed.saveToken)
-            }
-        } else if command == .setValue, let field = params["field"] as? String, let observed = session.observed {
-            stagedSettings = previous.updatingLockedValue(field, value: packet.value, owner: observed.saveToken)
+        // A lock belongs to an accepted game edit. Never expose an
+        // unconfirmed lock or its requested value to a replacement Worker.
+        if command == .setLock, !settingsAvailable {
+            throw WorkerFailure("settings_unavailable", "daveTheDiver.status.settings")
         }
-        if let stagedSettings { try saveSettings(stagedSettings) }
+        if !resetting, let settings { try saveSettings(settings) }
         let result: Snapshot
-        // Settings are already saved, and every command is one packet.
         let receiptKey = OwnedMailboxReceiptKey(direct.nextReceiptKey, requestID: requestID, lifetime: owner.lifetime)
         let transaction: OnlineMailboxTransaction
         do {
@@ -563,12 +561,8 @@ final class DaveLive {
             throw WorkerFailure("not_ready", command == .setItemCount ? "daveTheDiver.error.itemKept"
                                                                       : "daveTheDiver.status.waiting")
         }
-        var confirmed = session.desired.forSave(result.saveToken)
-        if command == .setLock, packet.enabled, let field = params["field"] as? String, let actual = result.values[field] {
-            confirmed = try confirmed.withLock(field, value: actual, owner: result.saveToken)
-        }
         if let resetFailure { throw resetFailure }
-        try saveSettings(confirmed)
+        try saveSettings(session.desired.forSave(result.saveToken))
         let latest = reply(pid: target.lifetime.pid)
         var payload = latest.payload
         switch command {
@@ -616,15 +610,18 @@ final class DaveLive {
     func recoverOutcome(requestID: String) throws -> Bool {
         #if canImport(Darwin)
         guard session.binding == nil, let target = try direct.running() else { return false }
+        var verified: (packet: Packet, snapshot: Snapshot)?
         return try journal.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try direct.recoveryLease(target)
         }, mayReleaseUnconfirmed: { row, receipt in
             // Exact native sequence and compatible packet echo, but not
             // sufficient to prove the requested effect.
             return receipt.status == 0 && Snapshot.carriesRetainedReceipt(receipt.bytes, method: row.method)
+        }, beforeConfirmation: {
+            if let verified { try self.saveConfirmedLocks(verified.snapshot, for: verified.packet) }
         }, prove: { row, receipt in
-            Snapshot.provenRetainedReceipt(receipt.bytes, method: row.method, requestID: requestID,
-                                           sequence: receipt.key.sequence)
+            verified = Snapshot.provenRetainedReply(receipt.bytes, method: row.method)
+            return verified?.snapshot.receipt(method: row.method, requestID: requestID, sequence: receipt.key.sequence)
         })
         #else
         return false
