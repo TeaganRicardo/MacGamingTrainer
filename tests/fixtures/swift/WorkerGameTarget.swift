@@ -1,6 +1,9 @@
 import Foundation
 #if canImport(MachO)
 import MachO
+#if arch(arm64)
+import CryptoKit
+#endif
 #endif
 
 enum WorkerConfiguration {
@@ -126,6 +129,61 @@ private func checkExecutableProof(_ directory: URL) throws {
     try Data().write(to: empty)
     check(ExecutableUUIDProof.read(empty, cpu: cpu) == nil, "empty is not an executable")
     check(ExecutableUUIDProof.read(directory, cpu: cpu) == nil, "directory is not an executable")
+}
+#endif
+
+#if canImport(MachO) && arch(arm64)
+/// A stopped fixture app is prepared through its real path, then rediscovered
+/// through a Steam-library alias. A copied prepared file in a different
+/// bundle must not inherit that backup.
+private func checkSignatureBundleAlias(_ directory: URL) throws {
+    let files = FileManager.default
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    let actual = directory.appendingPathComponent("Sample.app")
+    let executable = actual.appendingPathComponent("Contents/MacOS/sample")
+    try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try files.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[0]), to: executable)
+    let info: [String: Any] = ["CFBundlePackageType": "APPL", "CFBundleExecutable": "sample",
+                               "CFBundleIdentifier": "com.example.signature-fixture"]
+    try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        .write(to: actual.appendingPathComponent("Contents/Info.plist"))
+    func hash(_ file: URL) throws -> String {
+        SHA256.hash(data: try Data(contentsOf: file)).map { String(format: "%02x", $0) }.joined()
+    }
+    let original = try hash(executable)
+    guard let uuid = ExecutableUUIDProof.read(executable, cpu: CPU_TYPE_ARM64)?.uuid else {
+        fatalError("signature fixture UUID unavailable")
+    }
+    let alias = directory.appendingPathComponent("Alias.app")
+    let other = directory.appendingPathComponent("Other.app")
+    func preparation(_ bundle: URL) -> DebugSignaturePreparation {
+        DebugSignaturePreparation(install: SteamBundleInstall(bundle: bundle,
+            executable: bundle.appendingPathComponent("Contents/MacOS/sample"), manifest: directory),
+            directory: directory.appendingPathComponent("trainer"), bundleIdentifier: "com.example.signature-fixture",
+            executableName: "sample", supportedUUID: uuid.uuidString, supportedOriginalSHA256: original)
+    }
+    try preparation(actual).prepare(stopped: {})
+    let prepared = try hash(executable)
+    check(prepared != original, "fixture actually prepared")
+    try files.createSymbolicLink(at: alias, withDestinationURL: actual)
+    check(preparation(alias).inspect().state == .prepared, "same physical install discovered through an alias")
+
+    try files.copyItem(at: actual, to: other)
+    try files.removeItem(at: alias)
+    try files.createSymbolicLink(at: alias, withDestinationURL: other)
+    check(preparation(alias).inspect().state == .conflict, "retargeted alias cannot inherit another bundle's backup")
+    do {
+        try preparation(alias).restore(stopped: {})
+        fatalError("retargeted alias restored")
+    } catch let failure as WorkerFailure {
+        check(failure.presentation == "host.preparation.error.noOriginalBackup", "strict backup namespace")
+    }
+    check(try hash(other.appendingPathComponent("Contents/MacOS/sample")) == prepared, "other bundle unchanged")
+    try files.removeItem(at: alias)
+    try files.createSymbolicLink(at: alias, withDestinationURL: actual)
+    try preparation(alias).restore(stopped: {})
+    check(try hash(executable) == original && preparation(actual).inspect().state == .stock,
+          "alias restores exact original image")
 }
 #endif
 
@@ -332,6 +390,9 @@ enum WorkerGameTargetTest {
         let home = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
         #if canImport(MachO)
         try checkExecutableProof(home.appendingPathComponent("proof"))
+        #if arch(arm64)
+        try checkSignatureBundleAlias(home.appendingPathComponent("signature-alias"))
+        #endif
         #endif
         try checkInstalledFile(home)
         try checkOnlineSession(home)

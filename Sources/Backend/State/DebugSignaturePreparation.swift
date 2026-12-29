@@ -239,6 +239,22 @@ struct DebugSignaturePreparation {
         directory.appendingPathComponent("backups", isDirectory: true)
     }
 
+    private var canonicalBundlePath: String {
+        install.bundle.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Steam can rediscover one physical installation through a different
+    /// library alias. New records name the canonical bundle; a legacy alias
+    /// may have been retargeted, so a prepared file must still prove that
+    /// record's own installed identity before adopting the alias.
+    private func matchesBundle(_ path: String, record: Object, current: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let canonical = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        guard canonical == canonicalBundlePath else { return false }
+        return path == canonical || record["original_sha256"] as? String == current
+            || installationProof(record, current: current) != nil
+    }
+
     private func withSetupLock<T>(_ body: () throws -> T) throws -> T {
         try BackendFiles.withLock(at: directory.appendingPathComponent("setup.lock"), body)
     }
@@ -272,7 +288,7 @@ struct DebugSignaturePreparation {
                 records.opaque = true
                 continue
             }
-            guard path == install.bundle.path else { continue }
+            guard matchesBundle(path, record: record, current: current) else { continue }
             guard (try? BackendFiles.schemaVersion(record, missing: Self.recordVersion)) == Self.recordVersion else {
                 records.opaque = true
                 continue
@@ -309,7 +325,7 @@ struct DebugSignaturePreparation {
         let original = root.appendingPathComponent(executableName)
         try FileManager.default.copyItem(at: install.executable, to: original)
         var backup = Backup(root: root, record: [
-            "game": install.bundle.path,
+            "game": canonicalBundlePath,
             "original_sha256": current,
             "status": "backed_up",
         ])
