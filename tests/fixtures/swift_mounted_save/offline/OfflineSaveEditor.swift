@@ -682,6 +682,38 @@ import SwiftUI
         reopened.confirmRepair()
         reopened.previewRepair()
         precondition(reopened.repairReceipt == nil && !reopened.canPreviewRepair && !reopened.canApply)
+
+        // Clear Status in Manager acknowledges the same review as the
+        // Recovery sheet. Both open Editors must refresh their own lists.
+        openAcknowledgement()
+        let pending = other.attachedSheet!.contentView!
+        let backup = TrainerSaveEditorModel(session: session, snapshotID: "source-backup", repairState: recoveryState)
+        backup.refreshInventory()
+        wait("Second Editor still held for review") { !backup.busy && !backup.recoveryTargets.isEmpty && backup.repairUnconfirmed }
+        let status = windows.open(id: "manager-review", title: "Manager", localization: localization, theme: .standard) {
+            manager.windowContent()
+        }
+        let statusRoot = status.contentView!
+        let clear = localization.localized("host.clearStatus")
+        wait("Manager can acknowledge the shared review") {
+            statusRoot.layoutSubtreeIfNeeded()
+            return !manager.busy && manager.unconfirmedWrites.count == 1
+                && namedNativeControl(statusRoot, role: "AXButton", name: clear)?.enabled == true
+        }
+        try Data("refused".utf8).write(to: refused)
+        precondition(namedNativeControl(statusRoot, role: "AXButton", name: clear)?.press() == true)
+        wait("Manager acknowledgment invalidates both inventories") {
+            pending.layoutSubtreeIfNeeded()
+            return manager.unconfirmedWrites.isEmpty && !reopened.repairUnconfirmed
+                && backup.recoveryInventoryFailure?.key == "host.save.error.busy"
+                && reopened.recoveryInventoryFailure?.key == "host.save.error.busy"
+                && namedNativeControl(pending, role: "AXButton", name: refresh)?.enabled == true
+        }
+        precondition(!reopened.canChooseRepair && !backup.canChooseRepair)
+        backup.close()
+        status.performClose(nil)
+        FixtureSheetGesture.parentClick.send(toSheetOf: other)
+        wait("Review dismissed") { other.attachedSheet == nil }
         other.performClose(nil)
         wait("Reopened workspace released") { reopened.workspaceID == nil && !session.currentStatus.busy }
         session.stop()

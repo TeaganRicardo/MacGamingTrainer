@@ -126,6 +126,7 @@ package final class TrainerSaveRecoveryState: ObservableObject {
     @Published private var outstanding: Outstanding?
     weak var saveManager: TrainerSaveManagerModel?
     @Published package private(set) var revision = UUID()
+    let didAcknowledgeReview = PassthroughSubject<Void, Never>()
 
     package init() {}
 
@@ -165,6 +166,7 @@ package final class TrainerSaveRecoveryState: ObservableObject {
         guard unconfirmed != nil else { return }
         outstanding = nil
         saveManager?.acknowledgeUnconfirmedWrite(id: revision)
+        didAcknowledgeReview.send()
     }
 }
 
@@ -253,7 +255,6 @@ package extension TrainerRecoverableSaveDocument {
         guard !busy, !recoveryUnresolved, repairUnconfirmed else { return }
         beginRepair()
         repairState.acknowledgeReview()
-        refreshRecoveryInventory()
     }
 
     func previewRepair() {

@@ -271,7 +271,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     # replies and writes after closing it must not schedule extra listings.
     apply, listing = "save_editor_apply", "core.save.list"
     assert [r["command"] for r in commands if r["command"] in (apply, listing, confirm)] == [
-        listing, apply, apply, apply, listing, listing, confirm, listing, listing, listing, confirm, confirm,
+        listing, apply, apply, apply, listing, listing, confirm, listing, listing, listing, confirm, confirm, listing,
     ]
+    # Only the open Editors re-read on Manager acknowledgment, once each.
+    manager = max(i for i, r in enumerate(commands) if r["command"] == listing)
+    refreshes = [r["params"].get("snapshotId", "live") for r in commands[manager:] if r["command"] == "save_editor_inventory"]
+    assert sorted(refreshes) == ["live", "source-backup"], refreshes
     assert not any(r["command"] == "core.save.restore" for r in commands)
     print("core_save_editor_offline_macos_ok")

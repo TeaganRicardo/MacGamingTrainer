@@ -190,6 +190,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     /// A Worker without the recovery commands can still name damaged saves.
     private let offersRecovery: Bool
     private var repairObserver: AnyCancellable?
+    private var repairReviewObserver: AnyCancellable?
     package var hasPendingRecoveryEdits: Bool {
         confirmingRead || confirmingClose || hasUnsavedDrafts || applying || editingRow != nil
             || !activeEdits.isEmpty || !failedDrafts.isEmpty
@@ -416,6 +417,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package func refreshInventory(openDefault: Bool = false) {
+        // Either Save Manager or another Editor can clear the shared review.
+        // Every open inventory then needs to re-read its own set of files.
+        if repairReviewObserver == nil {
+            repairReviewObserver = repairState.didAcknowledgeReview.sink { [weak self] in
+                self?.refreshInventory()
+            }
+        }
         // A new listing retires the old recovery choices and one-use preview,
         // including when it fails or returns the same paths. Keep the open
         // document, its edits and any verified receipt.
@@ -1198,6 +1206,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         failedDrafts = []
         receipt = nil
         dismissDetail()
+        repairReviewObserver = nil
         recoveryInventoryLifecycle = nil
         recovery = TrainerSaveRecoveryDraft()
         client.retireAndClose()
