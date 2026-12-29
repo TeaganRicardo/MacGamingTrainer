@@ -244,7 +244,10 @@ final class DefaultBehaviorStubModel: TrainerHostModel {
 enum LifecycleModuleSpec {
     static let bundleID = "test.host.lifecycle.fixture"
     static let processName = "mgt_host_tgt"
-    static let suffix = "HostFixture/mgt_host_tgt"
+    // The launcher places this probe and HostFixture in one unique temp
+    // folder. Scope native discovery to that run, even in parallel checkouts.
+    private static let run = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().lastPathComponent
+    static let suffix = "\(run)/HostFixture/\(processName)"
     static let fakeAppURL = URL(fileURLWithPath: "/synthetic/\(suffix)")
 }
 
@@ -596,6 +599,23 @@ struct Runner {
             waitUntil(message: "worker stops with a restartable configuration") {
                 !session.isStarted && !session.currentStatus.busy && session.canRestart
             }
+        }
+
+        // A simultaneous suite has the same executable and subdirectory.
+        // Its synthetic game must never be mistaken for this run's target.
+        recordPhase("0.parallel-target-isolation")
+        do {
+            let sibling = targetURL.deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("parallel/HostFixture/\(LifecycleModuleSpec.processName)")
+            try FileManager.default.createDirectory(at: sibling.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: targetURL, to: sibling)
+            let other = try spawnTargetProcess(at: sibling)
+            defer { terminateTarget(other) }
+            let monitor = TrainerTargetProcessMonitor(
+                processName: LifecycleModuleSpec.processName, bundleIdentifier: LifecycleModuleSpec.bundleID,
+                executablePathSuffix: LifecycleModuleSpec.suffix
+            )
+            check(!monitor.isRunning, "parallel fixture was discovered as this run's target")
         }
 
         // Keep a live launcher before exec so launch readiness proves the

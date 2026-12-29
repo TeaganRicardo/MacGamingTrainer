@@ -690,6 +690,16 @@ def check_shared_inputs(root: Path) -> None:
     write("docs/guide.md", "tests/core_helper.py and alpha_helper are documented here.\n")
     base = commit()
 
+    # The manifest declares Core's private XCTest target. An explicit reader
+    # elsewhere still expands coverage, even inside Package.swift itself.
+    swift_test = ("tests/SwiftPM/QueueTests.swift", "struct QueueTests {}")
+    package = '.testTarget(name: "ReferenceTests", dependencies: ["TrainerCore"], path: "tests/SwiftPM", resources: [])'
+    isolated(swift_test, "core", setup=("Package.swift", package))
+    isolated(swift_test, "core beta", setup=("Modules/beta/tests/test_beta.py", MAC + HEADER + 'src = ROOT / "tests/SwiftPM"'))
+    for manifest in (package + '\nlet extra = "tests/SwiftPM/QueueTests.swift"',
+                     '.executableTarget(name: "Other", path: "tests/SwiftPM")'):
+        expect(swift_test, ALL, "", f"full suite because Package.swift refers to {swift_test[0]}; {TESTS_ONLY}",
+               setup=("Package.swift", manifest))
     # A helper only Core uses runs only Core; markdown that names it is not a user.
     isolated(("tests/core_helper.py", "value = 2\n"), "core")
     # A helper a module test imports runs that module with Core, also through another helper.
@@ -913,7 +923,12 @@ def check_native_speed_preview_routing(root: Path) -> None:
         head = commit()
         preview = plan(base)
         assert preview["run"] is required and set(preview) == {"run", "reason"}, (path, preview)
+        lanes = plan(base, mode="--verify-plan")["macos_jobs"]
+        assert sum(job["preview"] for job in lanes) == int(required), (path, lanes)
+        if path in ("Modules/alpha/data/catalog.json", "Modules/alpha/commands.json"):
+            assert len(lanes) == 1 and lanes[0]["packs"] == ["alpha"] and lanes[0]["preview"], (path, lanes)
         if path.startswith("tests/native_speed_preview/"):
+            assert len(lanes) == 1 and lanes[0]["preview"] and not lanes[0]["packs"] and not lanes[0]["app"], lanes
             regular = plan(base, mode="--macos-plan")
             portable = plan(base, mode="--plan")
             assert portable["scopes"] == (["core"] if path.endswith(".py") else []), portable
@@ -932,6 +947,8 @@ def check_native_speed_preview_routing(root: Path) -> None:
     regular = plan(base, mode="--macos-plan")
     assert regular["scopes"] == ["beta"] and regular["packs"] == ["beta"] and not regular["app"], regular
     assert plan(base, mode="--plan")["scopes"] == ["beta"]
+    lanes = plan(base, mode="--verify-plan")["macos_jobs"]
+    assert len(lanes) == 1 and lanes[0]["preview"] and lanes[0]["scopes"] == lanes[0]["packs"] == ["beta"], lanes
 
     assert plan(head, full=True)["run"]
     assert not plan(head)["run"]
