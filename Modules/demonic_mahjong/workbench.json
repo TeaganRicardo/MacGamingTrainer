@@ -773,7 +773,7 @@
             "icon": "ghost",
             "button": "demonicMahjong.button.acquireSpirit",
             "action": {
-              "command": "planned"
+              "command": "map_spirit_acquire"
             },
             "inputs": [
               {
@@ -808,23 +808,13 @@
               },
               {
                 "kind": "number",
-                "id": "spiritLevelInput",
-                "title": "demonicMahjong.input.spiritLevelInput",
-                "param": "value",
-                "count": {
-                  "minimum": 0,
-                  "maximum": 99999999
-                },
-                "dependsOn": "spiritInstance"
-              },
-              {
-                "kind": "number",
                 "id": "spiritGrowthInput",
                 "title": "demonicMahjong.input.spiritGrowthInput",
                 "param": "value",
                 "count": {
                   "minimum": 0,
-                  "maximum": 99999999
+                  "maximum": 3.4028234663852886e38,
+                  "whole": false
                 },
                 "dependsOn": "spiritInstance"
               },
@@ -835,7 +825,7 @@
                 "param": "value",
                 "count": {
                   "minimum": 0,
-                  "maximum": 99999999
+                  "maximum": 2147483647
                 },
                 "dependsOn": "spiritInstance"
               }
@@ -846,7 +836,7 @@
                 "button": "demonicMahjong.button.replaceSpirit",
                 "help": "demonicMahjong.control.replaceSpirit.help",
                 "action": {
-                  "command": "planned"
+                  "command": "map_spirit_replace"
                 },
                 "inputIDs": [
                   "spiritInstance",
@@ -871,27 +861,11 @@
                 "destructive": true
               },
               {
-                "id": "setSpiritLevel",
-                "button": "demonicMahjong.button.setSpiritLevel",
-                "help": "demonicMahjong.control.setSpiritLevel.help",
-                "action": {
-                  "command": "planned"
-                },
-                "inputIDs": [
-                  "spiritInstance",
-                  "spiritLevelInput"
-                ],
-                "subject": "spiritInstance",
-                "changes": [
-                  "spiritLevelInput"
-                ]
-              },
-              {
                 "id": "setSpiritGrowth",
                 "button": "demonicMahjong.button.setSpiritGrowth",
                 "help": "demonicMahjong.control.setSpiritGrowth.help",
                 "action": {
-                  "command": "planned"
+                  "command": "spirit_growth"
                 },
                 "inputIDs": [
                   "spiritInstance",
@@ -907,7 +881,7 @@
                 "button": "demonicMahjong.button.setSpiritCharge",
                 "help": "demonicMahjong.control.setSpiritCharge.help",
                 "action": {
-                  "command": "planned"
+                  "command": "spirit_charge"
                 },
                 "inputIDs": [
                   "spiritInstance",
@@ -930,8 +904,6 @@
                   "removeSpirit"
                 ],
                 [
-                  "spiritLevelInput",
-                  "setSpiritLevel",
                   "spiritGrowthInput",
                   "setSpiritGrowth",
                   "spiritChargeInput",
@@ -1050,7 +1022,10 @@
             "icon": "gift",
             "button": "demonicMahjong.button.acquireOffering",
             "action": {
-              "command": "planned"
+              "command": "map_offering",
+              "params": {
+                "operation": "add"
+              }
             },
             "inputs": [
               {
@@ -1073,7 +1048,8 @@
                 "kind": "choice",
                 "id": "offeringInstance",
                 "title": "demonicMahjong.input.offeringInstance",
-                "param": "instance"
+                "param": "instance",
+                "retainChoice": true
               },
               {
                 "kind": "choice",
@@ -1089,7 +1065,10 @@
                 "button": "demonicMahjong.button.replaceOffering",
                 "help": "demonicMahjong.control.replaceOffering.help",
                 "action": {
-                  "command": "planned"
+                  "command": "map_offering",
+                  "params": {
+                    "operation": "replace"
+                  }
                 },
                 "inputIDs": [
                   "offeringInstance",
@@ -1105,7 +1084,10 @@
                 "button": "demonicMahjong.button.removeOffering",
                 "help": "demonicMahjong.control.removeOffering.help",
                 "action": {
-                  "command": "planned"
+                  "command": "map_offering",
+                  "params": {
+                    "operation": "remove"
+                  }
                 },
                 "inputIDs": [
                   "offeringInstance"
@@ -1495,7 +1477,7 @@
                 "button": "demonicMahjong.button.setActiveSkillLevel",
                 "help": "demonicMahjong.control.setActiveSkillLevel.help",
                 "action": {
-                  "command": "planned"
+                  "command": "set_active_skill_level"
                 },
                 "inputIDs": [
                   "characterLevelSubject",
@@ -1511,7 +1493,7 @@
                 "button": "demonicMahjong.button.setPassiveSkillLevel",
                 "help": "demonicMahjong.control.setPassiveSkillLevel.help",
                 "action": {
-                  "command": "planned"
+                  "command": "set_passive_skill_level"
                 },
                 "inputIDs": [
                   "characterLevelSubject",

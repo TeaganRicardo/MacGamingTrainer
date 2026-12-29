@@ -44,9 +44,15 @@ int main(void) {
     assert(parse(wire,&req)&&req.operation==TILE_REPLACE_HAND);
     TileRow hands[]={{.physical=a,.payload=a,.instance=123,.face=1},{.physical=b,.payload=b,.instance=456,.face=12}};
     TileRow edited[]={{.physical=a,.payload=c,.instance=123,.face=34},{.physical=b,.payload=b,.instance=456,.face=12}};
-    before=(TileZone){.present=true,.version=9,.rows=hands,.count=2};
-    after=(TileZone){.present=true,.version=9,.rows=edited,.count=2};
+    before=(TileZone){.present=true,.attachmentsObserved=true,.version=9,.rows=hands,.count=2};before.catalog[34]=c;
+    after=(TileZone){.present=true,.attachmentsObserved=true,.version=9,.rows=edited,.count=2};
     assert(tileMutationProved(req,&before,&after));
+    after.attachmentsObserved=false;assert(!tileMutationProved(req,&before,&after));after.attachmentsObserved=true;
+    edited[0].payload=b;assert(!tileMutationProved(req,&before,&after));edited[0].payload=c;
+    edited[0].spirit=c;edited[0].spiritID=10014;assert(!tileMutationProved(req,&before,&after));
+    edited[0].spirit=NULL;edited[0].spiritID=0;
+    edited[0].variant=b;edited[0].variantID=1;assert(!tileMutationProved(req,&before,&after));
+    edited[0].variant=NULL;edited[0].variantID=0;
     edited[0].physical=c;assert(!tileMutationProved(req,&before,&after));
     int32_t actual=-1;bool has=true;
     // Stale capability is refused before any managed API is invoked.
@@ -64,9 +70,9 @@ int main(void) {
     assert(!tileMutationProved(req,&before,&after));
     snprintf(wire,sizeof(wire),"add_hand_tile:%s:4:-1:0:0:34",owner);
     assert(parse(wire,&req)&&req.operation==TILE_ADD_HAND);
-    before=(TileZone){.present=true,.version=4,.rows=hands,.count=2};before.catalog[34]=c;
+    before=(TileZone){.present=true,.attachmentsObserved=true,.version=4,.rows=hands,.count=2};before.catalog[34]=c;
     TileRow larger[]={hands[1],{.physical=c,.payload=c,.instance=789,.face=34},hands[0]};
-    after=(TileZone){.present=true,.version=5,.rows=larger,.count=3};
+    after=(TileZone){.present=true,.attachmentsObserved=true,.version=5,.rows=larger,.count=3};
     assert(tileMutationProved(req,&before,&after));
     larger[1].instance=123;assert(!tileMutationProved(req,&before,&after));larger[1].instance=789;
     snprintf(wire,sizeof(wire),"remove_hand_tile:%s:5:0:456:12:0",owner);

@@ -111,6 +111,7 @@ enum DemonicMahjongMapOfferings {
             state.controls["acquireOfferingChoice"] = .init(issue:unavailable,choices:[])
             state.controls["acquireOffering"] = .init(issue:unavailable)
             state.controls["replaceOffering"] = .init(issue:unavailable)
+            state.controls["offeringReplacement"] = .init(issue:unavailable)
             state.controls["removeOffering"] = .init(issue:unavailable)
             return
         }

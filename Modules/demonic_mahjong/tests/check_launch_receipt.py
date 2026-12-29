@@ -48,6 +48,33 @@ def check(worker: Path, manifest: Path):
     assert results["rejected"]["error"]["code"] == "invalid_request", results["rejected"]
     before = results["before"]["result"]["workbench"]
     assert before["connected"] is False
+    workbench = json.loads((manifest.parent / "workbench.json").read_text())
+    assert all(rule["name"] != "planned" for rule in json.loads((MODULE / "commands.json").read_text()))
+    expected_controls = {item["id"] for item in workbench["management"]["maintenance"]}
+    def row_controls(row):
+        expected_controls.add(row["id"])
+        expected_controls.update(item["id"] for item in row.get("inputs", []))
+        for option in row.get("options", []):
+            row_controls(option)
+    for section in workbench["sections"]:
+        for group in section["groups"]:
+            if group["kind"] == "metrics":
+                for metric in group["metrics"]:
+                    expected_controls.add(metric["id"])
+                    expected_controls.update(metric[key]["id"] for key in ("maximumEdit", "lock") if key in metric)
+            elif group["kind"] == "rows":
+                for row in group["rows"]:
+                    row_controls(row)
+            elif group["kind"] == "acquisition":
+                row_controls(group["row"])
+            elif group["kind"] == "editor":
+                editor = group["editor"]
+                expected_controls.update(item["id"] for item in editor["inputs"] + editor["actions"])
+    assert set(before["controls"]) == expected_controls, (expected_controls - set(before["controls"]), set(before["controls"]) - expected_controls)
+    for control_id, reading in before["controls"].items():
+        assert reading.get("issue", {}).get("key") != "demonicMahjong.issue.planned", control_id
+        assert reading.get("binding") is None and reading.get("active") is not True, control_id
+        assert not reading.get("choices") or control_id == "gameSpeed", control_id
     if sys.platform == "linux":
         assert results["unidentified"]["error"]["code"] == "target_unidentified", results["unidentified"]
         assert results["absent"]["error"]["code"] == "not_ready", results["absent"]

@@ -1,6 +1,7 @@
 #ifndef MGT_MAHJONG_CHALLENGE_STATE_H
 #define MGT_MAHJONG_CHALLENGE_STATE_H
 #include "MahjongGuardOwners.h"
+#include <stdatomic.h>
 
 // A challenge owns the previously witnessed cap of one active native run.
 // Saver and slot can survive New Game; the native map seed/activity fields
@@ -8,16 +9,30 @@
 static struct {
     MatchBinding save;
     int32_t previous;
+    uint64_t epoch;
     bool bypass;
 } oneHealth;
 static Field *challengeRunActive,*challengeRunSeed;
 static MatchBinding challengeBinding;
+static _Atomic uint64_t challengeRunEpoch;
+static uint64_t challengeBindingEpoch;
+static uint64_t challengeEpoch(void){return atomic_load_explicit(&challengeRunEpoch,memory_order_acquire);}
+static void noteChallengeNewRun(void){atomic_fetch_add_explicit(&challengeRunEpoch,1,memory_order_acq_rel);}
+static bool bindChallengeCapability(MatchOwner owner){
+    uint64_t epoch=challengeEpoch();
+    if(challengeBindingEpoch!=epoch)clearMatchBinding(&challengeBinding);
+    challengeBindingEpoch=epoch;
+    return bindMatchOwner(&challengeBinding,owner);
+}
+static bool sameChallengeCapability(MatchOwner owner){
+    return challengeBindingEpoch==challengeEpoch()&&sameMatchBinding(&challengeBinding,owner);
+}
 static void bindChallengeRun(void){
     challengeRunActive=typedField(api.saver,"_mapHasUncompletedGame",api.boolean,false);
     challengeRunSeed=typedField(api.saver,"_mapCurGameRandomSeed",api.integer,false);
 }
 static void retireChallenge(void) {
-    clearMatchBinding(&oneHealth.save);clearMatchBinding(&challengeBinding);oneHealth.previous=0;oneHealth.bypass=false;
+    clearMatchBinding(&oneHealth.save);clearMatchBinding(&challengeBinding);oneHealth.previous=0;oneHealth.epoch=0;oneHealth.bypass=false;
 }
 static void clearChallengeBinding(void){clearMatchBinding(&challengeBinding);}
 typedef enum { CHALLENGE_NO_HOLD, CHALLENGE_SAME_SAVE, CHALLENGE_REPLACED_SAVE, CHALLENGE_UNKNOWN_SAVE } ChallengeSaveState;
@@ -35,6 +50,7 @@ static bool challengeCurrentRun(MatchOwner *owner,bool *active){
 }
 static ChallengeSaveState challengeReleaseSaveState(void) {
     if(!oneHealth.save.token[0])return CHALLENGE_NO_HOLD;
+    if(oneHealth.epoch!=challengeEpoch())return CHALLENGE_REPLACED_SAVE;
     MatchOwner current;bool active;
     if(!challengeCurrentRun(&current,&active))return CHALLENGE_UNKNOWN_SAVE;
     return active&&sameMatchBinding(&oneHealth.save,current)?CHALLENGE_SAME_SAVE:CHALLENGE_REPLACED_SAVE;

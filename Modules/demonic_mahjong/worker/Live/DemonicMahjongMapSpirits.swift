@@ -144,6 +144,7 @@ enum DemonicMahjongMapSpirits {
             state.controls["acquireSpiritChoice"] = .init(issue:unavailable,choices:[])
             state.controls["acquireSpirit"] = .init(issue:unavailable)
             state.controls["replaceSpirit"] = .init(issue:unavailable)
+            state.controls["spiritReplacement"] = .init(issue: unavailable)
             return
         }
         let terms=names.keys.filter { $0.hasPrefix("LingYong/Individual/") }.sorted()

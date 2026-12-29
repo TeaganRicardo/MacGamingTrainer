@@ -19,7 +19,7 @@ typedef struct {
 } TileRow;
 typedef struct { Object *payload; int32_t id,type; } TileAttachment;
 typedef struct {
-    bool present,writable,replaceAvailable,attachmentsAvailable,addHandAvailable,removeHandAvailable;
+    bool present,writable,replaceAvailable,attachmentsObserved,attachmentsAvailable,addHandAvailable,removeHandAvailable;
     int32_t version,count;
     MatchOwner owner;
     TileRow *rows;
@@ -286,8 +286,9 @@ static bool readTileZone(unsigned kind,TileZone *zone) {
         !tileReadRoot(&scene,&player,&hand,&deck,&catalog,&seed))return false;
     Object *container=kind==TILE_HAND?hand:deck;
     Object *attachmentBinding=NULL,*attachmentCatalog=NULL;
-    bool attachments=kind==TILE_HAND&&tileAttachmentRoot(player,hand,&attachmentBinding,&attachmentCatalog);
-    bool attachmentChoices=attachments&&readTileAttachmentCatalog(attachmentCatalog,zone);
+    bool attachmentRoot=kind==TILE_HAND&&tileAttachmentRoot(player,hand,&attachmentBinding,&attachmentCatalog);
+    bool attachmentRows=kind==TILE_HAND&&tileAPI.displayVariant&&tileAPI.displaySpirit;
+    bool attachmentChoices=attachmentRoot&&readTileAttachmentCatalog(attachmentCatalog,zone);
     TileList binding=tileAPI.list[kind];
     if(!binding.reference||!binding.size||!binding.version||!binding.item||!binding.count||
         !objectField(container,binding.reference,binding.type,&list)||!list||
@@ -306,7 +307,7 @@ static bool readTileZone(unsigned kind,TileZone *zone) {
                 !tileFlag(r->physical,tileAPI.displayPlayer,true)||
                 !objectField(r->physical,tileAPI.displayPayload,tileAPI.payload,&r->payload)||!r->payload)goto invalid;
             for(int32_t j=0;j<i;++j)if(zone->rows[j].instance==r->instance)goto invalid;
-            if(attachments&&!readTileAttachmentRow(r))attachments=false;
+            if(attachmentRows&&!readTileAttachmentRow(r))attachmentRows=false;
         } else r->payload=r->physical;
         if(!isObject(r->payload,tileAPI.payload))goto invalid;
         // Nonstandard faces remain opaque physical rows in the sequence.
@@ -321,23 +322,24 @@ static bool readTileZone(unsigned kind,TileZone *zone) {
         matchReadInt(list,binding.size).value!=count.value||matchReadInt(list,binding.version).value!=version.value)goto invalid;
     zone->owner=(MatchOwner){{scene,player,container,list,catalog,manager,saver,gameSaver},8,
         ((uint64_t)(uint32_t)seed<<32)|(uint32_t)slot};
-    if(attachments) {
+    if(attachmentRoot) {
         Object *bindingNow=NULL,*catalogNowAttachment=NULL;
         if(!tileAttachmentRoot(player,hand,&bindingNow,&catalogNowAttachment)||
            bindingNow!=attachmentBinding||catalogNowAttachment!=attachmentCatalog)goto invalid;
         zone->owner.refs[8]=attachmentBinding;zone->owner.refs[9]=attachmentCatalog;zone->owner.count=10;
-    } else {
-        zone->attachmentCount=0;
+    }
+    if(!attachmentRows) {
         for(int32_t i=0;i<zone->count;++i) {
             zone->rows[i].variant=zone->rows[i].spirit=NULL;
             zone->rows[i].variantID=zone->rows[i].spiritID=0;
         }
     }
-    zone->writable=kind==TILE_HAND?tileAPI.refreshHand&&tileHandReady(hand):
+    zone->attachmentsObserved=attachmentRows;
+    zone->writable=kind==TILE_HAND?attachmentRows&&tileAPI.refreshHand&&tileHandReady(hand):
         tileAPI.removeDeck&&tileAPI.addDeck&&tileDeckReady(player,deck,hand);
     zone->replaceAvailable=zone->writable&&(kind==TILE_HAND?tileAPI.replaceHand!=NULL:binding.setItem!=NULL);
     if(!attachmentChoices)zone->attachmentCount=0;
-    zone->attachmentsAvailable=attachments&&attachmentChoices&&zone->writable&&
+    zone->attachmentsAvailable=attachmentRoot&&attachmentChoices&&zone->writable&&
         tileAPI.bindAttachment&&tileAPI.refreshVariant&&tileAPI.refreshSpirit;
     if(kind==TILE_HAND&&zone->writable&&tileAPI.refreshHand&&nativeLegalHandCount(zone->count)) {
         zone->addHandAvailable=tileAPI.createHand&&tileAPI.addHand&&tileAPI.handListConstructor&&tileAPI.handListAdd&&
@@ -455,6 +457,7 @@ static bool sameTileRow(TileRow a,TileRow b) {
         a.variant==b.variant&&a.spirit==b.spirit&&a.variantID==b.variantID&&a.spiritID==b.spiritID;
 }
 static bool tileMutationProved(TileRequest req,const TileZone *before,const TileZone *after) {
+    if(handTileOperation(req.operation)&&(!before->attachmentsObserved||!after->attachmentsObserved))return false;
     if(req.operation==TILE_ADD_HAND||req.operation==TILE_REMOVE_HAND) {
         bool add=req.operation==TILE_ADD_HAND;
         if(after->version==before->version||after->count!=before->count+(add?1:-1))return false;

@@ -7,9 +7,9 @@ enum DemonicMahjongEventChoice {
         let index: Int32
         let term: String
         var key: String { "\(index):\(term)" }
-        var valid: Bool { (0..<128).contains(index) && names(term) != nil }
+        var valid: Bool { (0..<128).contains(index) && DemonicMahjongEventChoice.names(term) != nil }
         var labels: [String: String] {
-            (names(term) ?? [:]).mapValues { "\(index + 1) · \($0)" }
+            (DemonicMahjongEventChoice.names(term) ?? [:]).mapValues { "\(index + 1) · \($0)" }
         }
     }
     private static let prefix = "MapEventNode/Name_"
@@ -39,7 +39,7 @@ enum DemonicMahjongEventChoice {
         var consistent: Bool {
             ["idle","armed","applied","expired","unconfirmed"].contains(state) &&
                 (state == "idle" ? target == -1 && term == nil :
-                    (0..<128).contains(target) && term.flatMap(names) != nil) &&
+                    (0..<128).contains(target) && term.flatMap(DemonicMahjongEventChoice.names) != nil) &&
                 choices.count <= 128 && choices.allSatisfy(\.valid) &&
                 Set(choices.map(\.index)).count == choices.count &&
                 (owner.map(DemonicMahjongProgression.validToken) ?? !available) &&
@@ -61,8 +61,8 @@ enum DemonicMahjongEventChoice {
             if key == "-1" { target = -1; term = nil }
             else {
                 let parts = key.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-                guard parts.count == 2, let index = Int32(parts[0]), String(index) == parts[0],
-                      (0..<128).contains(index), names(String(parts[1])) != nil else {
+                guard parts.count == 2, let index = Int32(parts[0]), String(index) == String(parts[0]),
+                      (0..<128).contains(index), DemonicMahjongEventChoice.names(String(parts[1])) != nil else {
                     throw WorkerFailure.invalid("Invalid current event selection.")
                 }
                 target = index; term = String(parts[1])
@@ -70,7 +70,7 @@ enum DemonicMahjongEventChoice {
         }
         private var valid: Bool {
             DemonicMahjongProgression.validToken(owner) &&
-                (target == -1 ? term == nil : (0..<128).contains(target) && term.flatMap(names) != nil)
+                (target == -1 ? term == nil : (0..<128).contains(target) && term.flatMap(DemonicMahjongEventChoice.names) != nil)
         }
         private func admits(_ native: DemonicMahjongNativeStatus) -> Bool {
             guard native.runtimeReady, let event = native.eventChoice, event.consistent else { return false }

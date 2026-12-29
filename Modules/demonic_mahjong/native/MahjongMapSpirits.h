@@ -39,7 +39,8 @@ static int32_t spiritTermIndex(Object *payload) {
     if(!term[0])return -1;
     size_t lo=0,hi=sizeof(spiritTerms)/sizeof(*spiritTerms);
     while(lo<hi) {size_t mid=lo+(hi-lo)/2;int cmp=strcmp(term,spiritTerms[mid]);
-        if(!cmp)return (int32_t)mid;if(cmp<0)hi=mid;else lo=mid+1;}
+        if(!cmp)return (int32_t)mid;
+        if(cmp<0)hi=mid;else lo=mid+1;}
     return -1;
 }
 typedef struct {Object *payload;int32_t id,term;} MapSpiritChoice;
@@ -141,14 +142,16 @@ static int formatMapSpirits(char *text,size_t capacity,bool replaceAvailable) {
     MapSpiritObservation r;
     if(!readMapSpirits(&r,true)||!bindMatchOwner(&mapSpiritBinding,r.owner)){disposeMapSpirits(&r);clearMapSpiritBinding();return snprintf(text,capacity,"null");}
     mapSpiritVersion=r.version;int n=snprintf(text,capacity,"{\"owner\":\"%s\",\"version\":%d,\"owned\":[",mapSpiritBinding.token,r.version);
-    if(n<0||(size_t)n>=capacity)goto overflow;size_t used=(size_t)n;
+    if(n<0||(size_t)n>=capacity)goto overflow;
+    size_t used=(size_t)n;
     for(int32_t i=0;i<r.count;++i){n=snprintf(text+used,capacity-used,"%s%d",i?",":"",r.owned[i]);if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;}
     n=snprintf(text+used,capacity-used,"],\"eligible\":%s",r.catalogKnown?"[":"null");if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;
     if(r.catalogKnown){for(int32_t i=0;i<r.catalogCount;++i){n=snprintf(text+used,capacity-used,"%s[%d,%d]",i?",":"",r.catalog[i].id,r.catalog[i].term);if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;}if(used+1>=capacity)goto overflow;text[used++]=']';}
     n=snprintf(text+used,capacity-used,",\"ownedTerms\":[");if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;
     for(int32_t i=0;i<r.count;++i){n=snprintf(text+used,capacity-used,"%s%d",i?",":"",r.ownedTerms?r.ownedTerms[i]:-1);if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;}
     n=snprintf(text+used,capacity-used,"],\"canAdd\":%s,\"canReplace\":%s}",r.canAdd?"true":"false",replaceAvailable?"true":"false");
-    if(n<0||(size_t)n>=capacity-used)goto overflow;disposeMapSpirits(&r);return (int)used+n;
+    if(n<0||(size_t)n>=capacity-used)goto overflow;
+    disposeMapSpirits(&r);return (int)used+n;
 overflow: disposeMapSpirits(&r);clearMapSpiritBinding();return snprintf(text,capacity,"null");
 }
 #endif

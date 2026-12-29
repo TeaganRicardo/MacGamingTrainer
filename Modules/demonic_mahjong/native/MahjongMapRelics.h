@@ -134,7 +134,8 @@ static bool mapRelicCatalog(MahjongMapOwner map,MapRelicObservation *out) {
         for(int32_t j=0;eligible&&j<out->catalogCount;++j)if(out->catalog[j]==id)eligible=false;
         if(eligible)out->catalog[out->catalogCount++]=id;
     }
-    return sameMapOwner(map)&&mapRelicListStill(locks,mapRelicAPI.locked,lockArray,nLocks,lockVersion)&&
+    managed.field_get_value(map.global,mapRelicAPI.dirty,&dirty);
+    return !dirty&&sameMapOwner(map)&&mapRelicListStill(locks,mapRelicAPI.locked,lockArray,nLocks,lockVersion)&&
         matchCurrentField(map.global,mapRelicAPI.regularCatalog,mapRelicAPI.catalogArray,regular);
 }
 // Map persistent inventory is never the authority while a physical match is alive.

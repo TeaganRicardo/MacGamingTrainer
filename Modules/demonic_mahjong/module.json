@@ -38,10 +38,6 @@
       "destination": "workbench.json"
     },
     {
-      "source": "planned-state.json",
-      "destination": "planned-state.json"
-    },
-    {
       "source": "demonic_mahjong.en.json",
       "destination": "demonic_mahjong.en.json"
     },

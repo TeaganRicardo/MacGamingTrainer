@@ -89,6 +89,13 @@ static bool visitOfferingStock(Object *display,void *context) {
         if(id<=0||level!=(int32_t)i||(i&&id!=displayID))return true;
         displayID=id;
     }
+    if(!displayID)return true;
+    uint8_t dirty;managed.field_get_value(r->global,stockItemsAPI.dirty,&dirty);
+    Object *canonical;
+    // The Saver stores only ID+level. Never choose an alternate payload
+    // that the native ID lookup would resolve to a different display.
+    if(dirty)return false;
+    if(!callChecked(mapOfferingAPI.getDisplay,r->global,(void *[]){&displayID},&canonical)||canonical!=display)return true;
     for(uint32_t i=0;i<count;++i) {
         Object *payload;memcpy(&payload,(unsigned char*)array+header+i*sizeof(Object*),sizeof(payload));
         bool duplicate=false;
@@ -130,7 +137,7 @@ static Object *offeringRemoveTuple(Object *display,int32_t index) {
     if(!box)return NULL;
     unsigned char *fields=managed.object_unbox(box);if(!fields)return NULL;
     size_t base=managed.field_get_offset(mapOfferingAPI.tupleDisplay);
-    if(managed.field_get_offset(mapOfferingAPI.tupleIndex)!=base+sizeof(Object*))return NULL;
+    if(base!=(size_t)(fields-(unsigned char*)box)||managed.field_get_offset(mapOfferingAPI.tupleIndex)!=base+sizeof(Object*))return NULL;
     uint32_t alignment;
     if(managed.class_value_size(mapOfferingAPI.tuple,&alignment)!=16||alignment!=8)return NULL;
     Object *array=managed.array_new(mapOfferingAPI.tuple,1);uint32_t header=managed.array_object_header_size();
@@ -197,6 +204,19 @@ static MatchOutcome executeMapOffering(MapOfferingRequest req) {
         int32_t instance;
         ready=!dirty&&callChecked(mapOfferingAPI.getDisplay,before.global,(void *[]){&req.oldId},&display)&&
             unityIdentity(display,mapOfferingAPI.display,&instance)==OWNER_PRESENT;
+        if(ready) {
+            Object *payloads,*payload=NULL;
+            ready=objectField(display,mapOfferingAPI.payloads,mapOfferingAPI.payloadArray,&payloads)&&payloads&&
+                (uint32_t)req.oldLevel<managed.array_length(payloads)&&
+                managed.array_get_byte_length(payloads)==(uint64_t)managed.array_length(payloads)*sizeof(Object*);
+            if(ready)memcpy(&payload,(unsigned char*)payloads+managed.array_object_header_size()+(size_t)req.oldLevel*sizeof(Object*),sizeof(payload));
+            int32_t id=0,level=-1;
+            if(ready&&isObject(payload,mapOfferingAPI.payload)){
+                managed.field_get_value(payload,mapOfferingAPI.payloadID,&id);
+                managed.field_get_value(payload,mapOfferingAPI.payloadLevel,&level);
+            }
+            ready=ready&&id==req.oldId&&level==req.oldLevel;
+        }
         if(ready)tuple=offeringRemoveTuple(display,req.index);
         ready=ready&&tuple;
     }

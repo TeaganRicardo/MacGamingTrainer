@@ -112,6 +112,55 @@ enum TileWireFixture {
         var drawPage = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongNextDraw.project(&drawPage, status: drawNative.nextDraw, writable: true)
         try check(drawPage.controls["nextDrawChoice"]?.choices?.count == 3, "actual wall faces and clear only")
+        let readyStatus = drawStatus(0, "idle").merging(["nextDraw": [
+            "owner": deckOwner, "version": 7, "available": true, "target": 0,
+            "state": "idle", "faces": [12,34], "legalAvailable": true]]) { _,new in new }
+        let legalNative = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(readyStatus))
+        let readyDraw = try DemonicMahjongNextDraw.Request(command: "next_player_draw",
+            fields: ["nextDrawOwner": .string(deckOwner), "nextDrawVersion": .integer(7), "face": .string("35")]).mutation()
+        try check(!readyDraw.admits(drawNative) && readyDraw.admits(legalNative), "real native legal-ready capability only")
+        DemonicMahjongNextDraw.project(&drawPage, status: legalNative.nextDraw, writable: true)
+        try check(drawPage.controls["nextDrawChoice"]?.choices?.contains { $0.id == "35" } == true,
+                  "native legal draw choice exposed")
+        func noWall(_ target: Int, _ state: String) -> [String: Any] {
+            status(hand: h, deck: d).merging(["nextDraw": ["owner": NSNull(), "version": 0,
+                "available": false, "target": target, "state": state, "faces": []]]) { _,new in new }
+        }
+        let blockedWall = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(noWall(34, "armed")))
+        let neutral = String(repeating: "0", count: 32)
+        let clearDraw = try DemonicMahjongNextDraw.Request(command: "next_player_draw",
+            fields: ["nextDrawOwner": .string(neutral), "nextDrawVersion": .integer(0), "face": .string("0")]).mutation()
+        try check(clearDraw.admits(blockedWall), "clear draw even when wall unavailable")
+        let clearReceipt: [String: Any] = ["command":"next_player_draw","owner":neutral,
+            "requested":0,"actual":0,"status":noWall(0,"idle")]
+        try check(clearDraw.decode(try bytes(clearReceipt)) != nil, "clear proof requires nested idle")
+        func eventStatus(_ target: Int, _ term: String?, _ state: String, _ available: Bool) -> [String: Any] {
+            status(hand: h, deck: d).merging(["eventChoice": [
+                "owner": deckOwner, "version": 4, "available": available,
+                "target": target, "term": term.map { $0 as Any } ?? NSNull(), "state": state,
+                "choices": available ? [["index": 2, "term": "MapEventNode/Name_23"],
+                                        ["index": 3, "term": "MapEventNode/Name_24"]] : []]]) { _,new in new }
+        }
+        let eventNative = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,
+            from: bytes(eventStatus(-1, nil, "idle", true)))
+        let event = try DemonicMahjongEventChoice.Request(command: "next_event", fields: [
+            "eventOwner": .string(deckOwner), "eventVersion": .integer(4), "event": .string("2:MapEventNode/Name_23")]).mutation()
+        try check(event.admits(eventNative), "exact same-name event row")
+        let wrongEvent = try DemonicMahjongEventChoice.Request(command: "next_event", fields: [
+            "eventOwner": .string(deckOwner), "eventVersion": .integer(4), "event": .string("2:MapEventNode/Name_24")]).mutation()
+        try check(!wrongEvent.admits(eventNative), "same label is not exact native event identity")
+        let eventReceipt: [String: Any] = ["command":"next_event","owner":deckOwner,"requested":2,"actual":2,
+            "status":eventStatus(2,"MapEventNode/Name_23","armed",false)]
+        try check(event.decode(try bytes(eventReceipt)) != nil, "proof-only native event receipt")
+        try check(event.decode(try bytes(eventReceipt.merging([
+            "status":eventStatus(2,"MapEventNode/Name_24","armed",false)]){_,new in new})) == nil,
+            "same-named wrong term is not retained proof")
+        try check(event.decode(try bytes(eventReceipt.merging([
+            "status":eventStatus(2,"MapEventNode/Name_23","applied",false)]){_,new in new})) == nil,
+            "queue receipt is not effect")
+        var eventPage = WorkbenchState(connected:true,controls:[:])
+        DemonicMahjongEventChoice.project(&eventPage,status:eventNative.eventChoice,writable:true)
+        try check(eventPage.controls["nextEventChoice"]?.choices?.count == 3,"two same-name choices remain distinct")
         var page = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongTiles.project(&page, status: native.tiles, writable: true)
         try check(page.controls["handTileInstance"]?.choices?.count == 2 &&

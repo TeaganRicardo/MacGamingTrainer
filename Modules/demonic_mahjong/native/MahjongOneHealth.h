@@ -61,10 +61,42 @@ static bool installChallengeMatch(void) {
     }
     return challengeMatchAvailable();
 }
+// Native New Game may reuse the same Saver, slot and even chosen seed.
+// This exact static reset event runs before any new-run writes; the neutral
+// hook only advances local ownership generation, never invokes a gameplay edit.
+__attribute__((used)) static uintptr_t mahjong_challenge_reset_resume;
+static bool challengeResetInstalled;
+static const uintptr_t challengeResetEntry=0x3d39ef0;
+static const uint8_t challengeResetOriginalBytes[16]={0xf6,0x57,0xbd,0xa9,0xf4,0x4f,0x01,0xa9,0xfd,0x7b,0x02,0xa9,0xfd,0x83,0x00,0x91};
+__attribute__((used,naked,noinline)) static void challengeResetOriginal(const Method *method){
+    __asm__ volatile(".long 0xa9bd57f6\n.long 0xa9014ff4\n.long 0xa9027bfd\n.long 0x910083fd\n"
+        "adrp x16,_mahjong_challenge_reset_resume@PAGE\nldr x16,[x16,_mahjong_challenge_reset_resume@PAGEOFF]\nbr x16\n");
+}
+__attribute__((used,noinline)) static void challengeResetHook(const Method *method){
+    noteChallengeNewRun();challengeResetOriginal(method);
+}
+static bool challengeResetAvailable(void){
+    if(!guardImage||!challengeResetInstalled)return false;
+    uint8_t observed[16],expected[16];
+    mgtArm64AbsoluteJump(expected,(uintptr_t)challengeResetHook);
+    return readSelf(guardImage+challengeResetEntry,observed,16)&&!memcmp(observed,expected,16);
+}
+static void bindChallengeReset(const Image *game,const Image *core){
+    if(challengeResetInstalled||!guardImage||!challengeRunSeed||!challengeRunActive)return;
+    Class *map=managed.class_from_name(game,"MaJiang.GameMap","GameMapMgr");
+    Class *empty=managed.class_from_name(core,"System","Void");
+    if(!getter(map,"ClearSaverOnNewGame1",true,empty))return;
+    uint8_t observed[16];
+    if(!readSelf(guardImage+challengeResetEntry,observed,16)||memcmp(observed,challengeResetOriginalBytes,16))return;
+    uint64_t now=mgt_mailbox_monotonic_ns();
+    if(now&&!mgtInstallPinnedArm64Entry(guardImage+challengeResetEntry,challengeResetOriginalBytes,
+        (uintptr_t)challengeResetHook,&mahjong_challenge_reset_resume,now+UINT64_C(1000000000)))
+        challengeResetInstalled=true;
+}
 typedef struct {MatchBinding *binding;int32_t cap;bool match;MatchOwner capability;} ChallengeOwner;
 static bool currentChallengeOwner(ChallengeOwner *out,bool bind) {
     MatchOwner run;bool active;
-    if(!challengeCurrentRun(&run,&active)||!active)return false;
+    if(!challengeResetAvailable()||!challengeCurrentRun(&run,&active)||!active)return false;
     VitalObservation match;
     if(readVitals(&match)&&match.healthOwner.count&&match.maxHealth.present&&
         match.savedMaxHealth.present&&match.maxHealth.value==match.savedMaxHealth.value&&challengeMatchAvailable()){
@@ -150,9 +182,9 @@ static MatchOutcome executeChallenge(ChallengeRequest request,int32_t *actual,bo
         bool restored=clearChallenge();*actual=0;*hasActual=true;
         return restored?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
     }
-    ChallengeOwner owner;MatchOwner save;bool active;
+    ChallengeOwner owner;MatchOwner save;bool active;uint64_t epoch=challengeEpoch();
     if(!challengeCurrentRun(&save,&active)||!active||!currentChallengeOwner(&owner,false)||strcmp(challengeBinding.token,request.owner)||
-        !sameMatchBinding(&challengeBinding,owner.capability)||owner.cap<1)
+        !sameChallengeCapability(owner.capability)||owner.cap<1)
         return MATCH_NOT_STARTED;
     if(challengeSameSave()){
         if(owner.cap!=1)return MATCH_NOT_STARTED;
@@ -164,10 +196,10 @@ static MatchOutcome executeChallenge(ChallengeRequest request,int32_t *actual,bo
     bool mapReady=mapGuardAvailable(guardImage)&&installMapGuards(guardImage);
     if(process_tainted||(owner.match?!matchReady:!mapReady))return MATCH_NOT_STARTED;
     MatchOwner now;
-    if(!challengeCurrentRun(&now,&active)||!active||now.seed!=save.seed||now.refs[0]!=save.refs[0]||now.refs[1]!=save.refs[1]||now.refs[2]!=save.refs[2]||
-        !currentChallengeOwner(&owner,false)||strcmp(challengeBinding.token,request.owner)||!sameMatchBinding(&challengeBinding,owner.capability)||!bindMatchOwner(&oneHealth.save,save))
+    if(epoch!=challengeEpoch()||!challengeCurrentRun(&now,&active)||!active||now.seed!=save.seed||now.refs[0]!=save.refs[0]||now.refs[1]!=save.refs[1]||now.refs[2]!=save.refs[2]||
+        !currentChallengeOwner(&owner,false)||strcmp(challengeBinding.token,request.owner)||!sameChallengeCapability(owner.capability)||!bindMatchOwner(&oneHealth.save,save))
         return MATCH_NOT_STARTED;
-    oneHealth.previous=owner.cap;
+    oneHealth.previous=owner.cap;oneHealth.epoch=epoch;
     int32_t cap;bool hasCap;
     MatchOutcome result=changeChallengeCap(owner,1,&cap,&hasCap);
     if(result==MATCH_NOT_STARTED){retireChallenge();return result;}
@@ -178,7 +210,7 @@ static MatchOutcome executeChallenge(ChallengeRequest request,int32_t *actual,bo
 }
 static void formatChallenge(char text[256]) {
     bool same=challengeSameSave();
-    ChallengeOwner owner;bool available=currentChallengeOwner(&owner,false)&&bindMatchOwner(&challengeBinding,owner.capability);
+    ChallengeOwner owner;bool available=currentChallengeOwner(&owner,false)&&bindChallengeCapability(owner.capability);
     if(!available)clearChallengeBinding();
     bool enabled=oneHealth.save.token[0]!=0;
     const char *active=available&&(!enabled||same)?(enabled&&owner.cap==1&&

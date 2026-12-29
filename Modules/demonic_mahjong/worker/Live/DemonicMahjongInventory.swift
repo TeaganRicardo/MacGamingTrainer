@@ -117,7 +117,7 @@ enum DemonicMahjongInventory {
         for (id, value) in [("spiritSlots", current?.spiritSlots),
                             ("offeringSlots", current?.offeringSlots),
                             ("spiritStorageSlots", current?.spiritStorageSlots)] {
-            state.controls[id] = .init(value: value.map { .integer(Int64($0)) }, issue: .init("demonicMahjong.issue.planned"))
+            state.controls[id] = .init(value: value.map { .integer(Int64($0)) }, issue: .init("demonicMahjong.issue.matchUnavailable"))
         }
         // Only exact real payload names can authorize a management choice.
         // The same native catalog ID at two physical slots remains two choices.
@@ -155,14 +155,6 @@ enum DemonicMahjongInventory {
             state.controls[input] = .init(issue: observed.isEmpty ? unavailable : nil, choices: observed,
                 selected: observed.first.map { .string($0.id) })
         }
-        // Remove the planned preview variants for the other operations yet to
-        // be implemented; they cannot own a real live physical choice.
-        for id in ["spiritReplacement", "spiritLevelInput", "spiritGrowthInput", "spiritChargeInput",
-                   "relicReplacement", "offeringReplacement"] {
-            state.controls[id] = .init(issue: .init("demonicMahjong.issue.planned"))
-        }
-        for id in ["acquireSpiritChoice", "acquireRelicChoice", "acquireOfferingChoice"] {
-            state.controls[id] = .init(issue: .init("demonicMahjong.issue.planned"), choices: [])
-        }
+
     }
 }

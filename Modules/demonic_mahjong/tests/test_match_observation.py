@@ -28,7 +28,7 @@ with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
         "-I", str(ROOT / "Native" / "CommandMailbox"),
         "-I", str(MODULE / "tests" / "fixtures"), str(native_syntax),
     ], check=True)
-    for name in ("MatchObservation", "VitalsState", "SpeedState", "GuardSemantics", "EconomyState", "TileState", "ScoreMath", "ShopStockPolicy"):
+    for name in ("MatchObservation", "VitalsState", "SpeedState", "GuardSemantics", "EconomyState", "MapOfferingState", "TileState", "ScoreMath", "ShopStockPolicy"):
         binary = base / name
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",

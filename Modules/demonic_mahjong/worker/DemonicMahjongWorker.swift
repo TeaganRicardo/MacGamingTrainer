@@ -3,7 +3,6 @@ import Foundation
 typealias SelectedWorkerAdapter = DemonicMahjongWorker
 
 final class DemonicMahjongWorker: WorkerAdapter {
-    private let page: WorkbenchState
     private let target: DemonicMahjongTarget
     private let session: DemonicMahjongSession
     private let saves: WorkerSave<DemonicMahjongSaveCodec>
@@ -25,9 +24,6 @@ final class DemonicMahjongWorker: WorkerAdapter {
         saves = try WorkerSave(dataDirectory: dataDirectory,
             codec: DemonicMahjongSaveCodec(catalog: inventoryCatalog, itemNames: itemNames),
             provider: DemonicMahjongSaveProvider())
-        let resource = root
-            .appendingPathComponent("planned-state.json")
-        page = try JSONDecoder().decode(WorkbenchState.self, from: Data(contentsOf: resource))
     }
 
     static func helper(_ mode: String) -> Int32 {
@@ -41,7 +37,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
                        tileReplacement: WorkbenchState.Control.SelectionReplacement? = nil,
                        notice: WorkbenchState.ReceiptNotice? = nil) -> TypedWorkerReply<WorkbenchReport> {
         let (state, native, scope) = observation
-        var observed = page
+        var observed = WorkbenchState(connected: false, controls: [:])
         observed.notice = notice
         observed.connected = native?.runtimeReady == true
         observed.status = .init("demonicMahjong.status." + (observed.connected ? "connected" : state.rawValue))
@@ -304,7 +300,6 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongSpeed.Request(request.params)
             return reply(try session.setSpeed(edit, requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
-        case .planned: throw WorkerFailure("not_implemented", "demonicMahjong.issue.planned")
         default: throw WorkerFailure.invalid("Unknown command")
         }
     }

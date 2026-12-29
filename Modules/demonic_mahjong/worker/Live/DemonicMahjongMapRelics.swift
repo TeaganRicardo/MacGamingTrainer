@@ -118,6 +118,7 @@ enum DemonicMahjongMapRelics {
             state.controls["acquireRelicChoice"] = .init(issue: unavailable, choices: [])
             state.controls["acquireRelic"] = .init(issue: unavailable)
             state.controls["replaceRelic"] = .init(issue: unavailable)
+            state.controls["relicReplacement"] = .init(issue: unavailable)
             state.controls["removeRelic"] = .init(issue: unavailable)
             return
         }

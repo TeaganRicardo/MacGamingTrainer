@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include "MahjongGoldMultiplierOwner.h"
 #include "MahjongMapRelics.h"
+#include "MahjongStockItems.h"
 
 struct Il2CppClass { int id; };
 struct Il2CppType { Class *type; };
@@ -26,11 +27,11 @@ static Type kindType={&enumKind};
 #define REF(i) {offsetof(Object,refs[i]),sizeof(Object *),NULL}
 #define INT(i) {offsetof(Object,ints[i]),sizeof(int32_t),NULL}
 #define NUM(i) {offsetof(Object,nums[i]),sizeof(float),NULL}
-static Field managerRoot,globalRoot,r0=REF(0),r1=REF(1),r2=REF(2),i0=INT(0),i1=INT(1),i2=INT(2),i4=INT(4),n0=NUM(0),
+static Field managerRoot,globalRoot,sceneRoot,r0=REF(0),r1=REF(1),r2=REF(2),i0=INT(0),i1=INT(1),i2=INT(2),i4=INT(4),n0=NUM(0),
     dataType={offsetof(Object,ints[3]),sizeof(int32_t),&kindType},
     active={offsetof(Object,active),sizeof(uint8_t),NULL};
 static Method alive={1},identity={2},lookup={3},construct={4},set={5},count={6},removeR={7},replaceR={8},addR={9},lockR={10};
-static Object *manager,*global,*save;
+static Object *manager,*global,*save,*scene;
 static Object weakTargets[1]; // only its address is used for thread existence
 static Object *targets[256]; static uintptr_t nextWeak=1;
 static Object boolBox={.klass=&boolean},intBox={.klass=&integer},intValue={.klass=&integer},floatBox={.klass=&single},
@@ -53,7 +54,7 @@ static Field *getFieldNamed(Class *owner,const char *name){
 static const Type *fieldType(Field *f){return f->type;}
 static uint32_t flags(Field *f){(void)f;return 0;}
 static void fieldGet(Object *o,Field *f,void *out){assert(o&&f);memcpy(out,(char*)o+f->offset,f->size);}
-static void staticGet(Field *f,void *out){assert(f==&managerRoot||f==&globalRoot);*(Object**)out=f==&managerRoot?manager:global;}
+static void staticGet(Field *f,void *out){assert(f==&managerRoot||f==&globalRoot||f==&sceneRoot);*(Object**)out=f==&managerRoot?manager:f==&globalRoot?global:scene;}
 static void *unbox(Object *box){return box->klass==&single?(void*)box->nums:(void*)box->ints;}
 static uintptr_t weak(Object *o,bool resurrect){assert(o&&!resurrect&&nextWeak<256);targets[nextWeak]=o;return nextWeak++;}
 static Object *weakTarget(uintptr_t r){return targets[r];}
@@ -122,7 +123,7 @@ static void bindings(void){
     managed.array_new=arrayNew;managed.array_element_size=arrayElementSize;
     api.unityObject=api.manager=api.global=&unity;api.integer=&integer;api.boolean=&boolean;
     api.isAlive=&alive;api.identity=&identity;api.saver=api.gameSaver=&ordinary;
-    api.managerInstance=&managerRoot;api.globalInstance=&globalRoot;
+    api.managerInstance=&managerRoot;api.globalInstance=&globalRoot;matchAPI.scene=&unity;matchAPI.instance=&sceneRoot;
     api.managerSaver=&r0;api.managerGameSaver=&r1;api.gameSaverSlot=&i0;
     mapAPI.ready=true;mapAPI.kind=&enumKind;mapAPI.dictionary=&dictionary;mapAPI.valueInterface=&valueInterface;
     mapAPI.values=&r0;mapAPI.findValue=&lookup;mapAPI.single=&single;mapAPI.string=&string;
@@ -199,9 +200,16 @@ int main(void){
     mapRelicAPI.owned=(MapRelicList){.type=&relicListClass,.array=&relicArrayClass,.element=&relicItemClass,.items=&r0,.size=&i0,.version=&i1};
     mapRelicAPI.locked=(MapRelicList){.type=&lockListClass,.array=&lockArrayClass,.element=&integer,.items=&r0,.size=&i0,.version=&i1};
     inventoryAPI.relicItem.type=&unity;inventoryAPI.relicItem.id=&i0;
+    stockItemsAPI.item=&relicItemClass;stockItemsAPI.dirty=&active;
+    stockItemsAPI.getEnumerator=&count;stockItemsAPI.moveNext=&count;
+    stockItemsAPI.current=&count;stockItemsAPI.dispose=&count;
+    MahjongMapOwner dirtyOwner;assert(readMapOwner(&dirtyOwner));
+    map.active=1;assert(!visitStockPool(dirtyOwner,NULL,NULL,NULL));map.active=0;
     char relicText[2048];assert(formatMapRelics(relicText,sizeof(relicText))>0&&strstr(relicText,"\"eligible\":[11]"));
     MapRelicRequest rr={.version=17,.index=0,.oldId=10,.newId=12,.count=2};
     strcpy(rr.owner,mapRelicBinding.token);
+    Object lingeringMatch={.klass=&unity,.id=41};scene=&lingeringMatch;
+    assert(executeMapRelic(rr)==MATCH_NOT_STARTED&&relicWrites==0);scene=NULL;
     assert(executeMapRelic(rr)==MATCH_NOT_STARTED&&relicWrites==0); // locked recipient
     rr.newId=0;
     saved.ints[2]++;assert(executeMapRelic(rr)==MATCH_NOT_STARTED&&relicWrites==0);saved.ints[2]--;

@@ -71,6 +71,7 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongInventoryMutations.h"
 #include "MahjongSpiritProgress.h"
 #include "MahjongMapRelics.h"
+#include "MahjongMapOfferings.h"
 #include "MahjongMapSpirits.h"
 #include "MahjongMapSpiritReplace.h"
 #include "MahjongDeferredClaim.h"
@@ -221,7 +222,14 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     // pending/actual state if the independent catalog cannot fit in full.
     reply[length-1] = ',';
     // Map-only inventory uses the remaining bounded status envelope.
-    int prefix = snprintf(reply+length, capacity-(size_t)length, "\"mapSpirits\":");
+    int prefix=snprintf(reply+length,capacity-(size_t)length,"\"mapOfferings\":");
+    if(prefix<=0||capacity-(size_t)length<=2048||(size_t)prefix>=capacity-(size_t)length-2048)return -1;
+    length+=prefix;
+    size_t offeringCapacity=capacity-(size_t)length-2048;
+    int mapOfferingLength=formatMapOfferings(reply+length,offeringCapacity);
+    if(mapOfferingLength<=0||(size_t)mapOfferingLength>=offeringCapacity)return -1;
+    length+=mapOfferingLength;reply[length++]=',';
+    prefix = snprintf(reply+length, capacity-(size_t)length, "\"mapSpirits\":");
     if(prefix<=0||capacity-(size_t)length<=1024||(size_t)prefix>=capacity-(size_t)length-1024)return -1;
     length+=prefix;
     size_t spiritCapacity=capacity-(size_t)length-1024;
@@ -675,6 +683,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                        mapRelic.newId, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
         return;
     }
+    MapOfferingRequest mapOffering;
+    if(parseMapOffering(request,&mapOffering)){
+        MatchOutcome result=executeMapOffering(mapOffering);
+        char actualText[24]="null";
+        if(result==MATCH_CONFIRMED)snprintf(actualText,sizeof(actualText),"%d",mapOffering.newId);
+        finishMutation(lease,request,started,"map_offering",mapOffering.owner,"selection",
+            mapOffering.selection,mapOffering.newId,actualText,result!=MATCH_NOT_STARTED,result==MATCH_CONFIRMED);
+        return;
+    }
     MapSpiritReplaceRequest spiritReplace;
     if (parseMapSpiritReplace(request, &spiritReplace)) {
         startSpiritReplacement(lease, request, started, spiritReplace);
@@ -762,6 +779,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         clearVitalsBinding();
         clearInventoryBinding();
         clearMapRelicBinding();
+        clearMapOfferingBinding();
         clearMapSpiritBinding();
         clearAltarLease();
         clearCorpseBinding();
@@ -850,6 +868,7 @@ static int mahjongUnityStart(const char *path, char *diagnostic, size_t size) {
     (void)bindMapGuards(gameImage, coreImage);
     bindEconomy(gameImage, coreImage);
     bindChallengeRun();
+    bindChallengeReset(gameImage,coreImage);
     bindShop(gameImage, coreImage);
     bindAltar(gameImage, coreImage);
     bindShopStock(gameImage, coreImage, guardImage);
@@ -858,6 +877,7 @@ static int mahjongUnityStart(const char *path, char *diagnostic, size_t size) {
     bindEventChoice(gameImage,coreImage);
     bindMapRelics(gameImage, coreImage);
     bindStockItems(gameImage, coreImage);
+    bindMapOfferings(gameImage,coreImage);
     bindMapSpirits(gameImage, coreImage);
     bindMapSpiritReplace(coreImage);
     (void)bindProgression(gameImage, coreImage);
@@ -890,6 +910,7 @@ static void mahjongUpdate(void) {
         clearVitalsBinding();
         clearInventoryBinding();
         clearMapRelicBinding();
+        clearMapOfferingBinding();
         clearMapSpiritBinding();
         clearAltarLease();
         clearCorpseBinding();

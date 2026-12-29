@@ -174,6 +174,15 @@ int main(void){
     assert(!challengeStandaloneSaveAllowed(OWNER_PRESENT,false,OWNER_ABSENT));
     assert(!challengeStandaloneSaveAllowed(OWNER_ABSENT,false,OWNER_UNKNOWN));
     assert(!challengeStandaloneSaveAllowed(OWNER_ABSENT,false,OWNER_PRESENT));
+    // Reusing the same seed and physical Saver after the exact native New
+    // Game event still invalidates the prior hold and displayed capability.
+    assert(bindChallengeCapability(held)&&sameChallengeCapability(held));
+    char previousCapability[33];memcpy(previousCapability,challengeBinding.token,33);
+    oneHealth.epoch=challengeEpoch();
+    noteChallengeNewRun();
+    assert(challengeReleaseSaveState()==CHALLENGE_REPLACED_SAVE&&!sameChallengeCapability(held));
+    assert(!challengeSameSave()&&!oneHealth.save.token[0]);
+    assert(bindChallengeCapability(held)&&strcmp(previousCapability,challengeBinding.token));
     retireChallenge();assert(challengeReleaseSaveState()==CHALLENGE_NO_HOLD);
     sceneRoot=&scene;replaceOnMax=false;
     corpseAPI.ready=true;corpseAPI.display=corpseAPI.buff=corpseAPI.interface=&unity;
