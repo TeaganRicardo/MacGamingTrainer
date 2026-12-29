@@ -13,7 +13,7 @@ enum DemonicMahjongTiles {
         let owner: String?
         let version: Int32
         let writable: Bool
-        let replaceAvailable, attachmentsAvailable: Bool?
+        let replaceAvailable, attachmentsAvailable, addHandAvailable, removeHandAvailable: Bool?
         let variants, spirits: [Int32]?
         let faces: [Int32]
         let rows: [Row]
@@ -46,7 +46,11 @@ enum DemonicMahjongTiles {
         case replaceDeck = "replace_deck_tile"
         case handSpirit = "set_hand_tile_spirit"
         case handVariant = "set_hand_tile_variant"
-        var hand: Bool { self == .replaceHand || attachment }
+        case addHand = "add_hand_tile"
+        case removeHand = "remove_hand_tile"
+        var hand: Bool { self == .replaceHand || attachment || self == .addHand || self == .removeHand }
+        var adds: Bool { self == .addHand || self == .addDeck }
+        var removes: Bool { self == .removeHand || self == .removeDeck }
         var replaces: Bool { self == .replaceHand || self == .replaceDeck }
         var attachment: Bool { self == .handSpirit || self == .handVariant }
         var attachmentKey: String { self == .handSpirit ? "spirit" : "variant" }
@@ -63,7 +67,7 @@ enum DemonicMahjongTiles {
             }
             self.operation = operation
             self.owner = owner
-            if operation == .addDeck {
+            if operation.adds {
                 guard Set(fields.keys) == ["tileOwner", "tileVersion", "kind"],
                       let raw = fields["tileVersion"]?.number, let version = Int32(exactly: raw),
                       case .string(let kind) = fields["kind"], let target = Int32(kind), String(target) == kind else {
@@ -102,13 +106,13 @@ enum DemonicMahjongTiles {
 
         private var valid: Bool {
             DemonicMahjongProgression.validToken(owner) &&
-                (operation == .addDeck ? index == -1 && instance == 0 && face == 0 :
+                (operation.adds ? index == -1 && instance == 0 && face == 0 :
                     (0..<512).contains(index) && (1...34).contains(face) && (operation.hand ? instance != 0 : instance == 0)) &&
-                (operation == .removeDeck ? target == 0 : operation.attachment ? target >= 0 : (1...34).contains(target))
+                (operation.removes ? target == 0 : operation.attachment ? target >= 0 : (1...34).contains(target))
         }
         var selection: String { "\(version):\(index):\(instance):\(face):\(target)" }
         var selectedTile: String { "\(owner):\(version):\(index):\(instance):\(face)" }
-        private var expected: Int32 { operation == .removeDeck ? face : target }
+        private var expected: Int32 { operation.removes ? face : target }
         private func zone(_ status: DemonicMahjongNativeStatus) -> Zone? {
             guard status.runtimeReady, let zone = operation.hand ? status.tiles?.hand : status.tiles?.deck,
                   zone.consistent(hand: operation.hand), zone.owner == owner else { return nil }
@@ -116,13 +120,15 @@ enum DemonicMahjongTiles {
         }
         private func admits(_ status: DemonicMahjongNativeStatus) -> Bool {
             guard let zone = zone(status), zone.writable, zone.version == version else { return false }
-            if operation == .addDeck { return zone.rows.count < 512 && zone.faces.contains(target) }
+            if operation.adds { return zone.rows.count < 512 && zone.faces.contains(target) &&
+                (operation == .addDeck || zone.addHandAvailable == true) }
             guard zone.rows.indices.contains(Int(index)), zone.rows[Int(index)].selected(instance: instance, face: face) else { return false }
             if operation.attachment {
                 let catalog = operation == .handSpirit ? zone.spirits : zone.variants
                 return zone.attachmentsAvailable == true && (target == 0 || catalog?.contains(target) == true)
             }
-            return operation == .removeDeck || (zone.replaceAvailable == true && zone.faces.contains(target))
+            return operation == .removeDeck || (operation == .removeHand && zone.removeHandAvailable == true) ||
+                (operation.replaces && zone.replaceAvailable == true && zone.faces.contains(target))
         }
         private struct Receipt: Decodable {
             let command, owner, selection: String
@@ -148,6 +154,12 @@ enum DemonicMahjongTiles {
             case .handSpirit, .handVariant:
                 guard zone.rows.indices.contains(Int(index)), zone.rows[Int(index)].selected(instance: instance, face: face),
                     (operation == .handSpirit ? zone.rows[Int(index)].spirit : zone.rows[Int(index)].variant) == target else { return nil }
+            case .addHand:
+                // Native proves a new unique physical display of this exact
+                // face while retaining all prior physical rows, even if sorted.
+                guard zone.version != version, zone.rows.contains(where: { $0.face == target }) else { return nil }
+            case .removeHand:
+                guard zone.version != version, !zone.rows.contains(where: { $0.instance == instance }) else { return nil }
             case .addDeck:
                 guard zone.version != version, zone.rows.last?.selected(instance: 0, face: target) == true else { return nil }
             }
@@ -224,7 +236,7 @@ enum DemonicMahjongTiles {
         10037: ["en": "Distraction", "zh-CN": "杂念"],
         10038: ["en": "Vice", "zh-CN": "恶念"],
     ]
-    private static func name(_ face: Int32) -> [String: String] {
+    static func name(_ face: Int32) -> [String: String] {
         if face <= 27 {
             let index = Int((face - 1) / 9), number = (face - 1) % 9 + 1
             return ["en": "\(number) \(["Characters", "Dots", "Bamboo"][index])",
@@ -250,7 +262,7 @@ enum DemonicMahjongTiles {
             state.controls[inputID] = .init(issue: choices.isEmpty ? unavailable : nil,
                 choices: choices, selected: choices.first.map { .string($0.id) }, selectionOwner: ownerBinding,
                 selectionReplacement: choices.contains { $0.id == replacement?.successor } ? replacement : nil)
-            let allowed = admitted ? choices.map(\.id) : []
+            let allowed = admitted && (!hand || zone?.replaceAvailable == true) ? choices.map(\.id) : []
             state.controls[actionID] = .init(issue: allowed.isEmpty ? unavailable : nil,
                                               binding: allowed.isEmpty ? nil : ownerBinding, allowedSubjects: allowed)
             if !hand {
@@ -297,7 +309,18 @@ enum DemonicMahjongTiles {
                     state.controls[id] = .init(issue: unavailable)
                 }
             }
-            if !hand {
+            if hand {
+                let removeAllowed = admitted && zone?.removeHandAvailable == true ? choices.map(\.id) : []
+                state.controls["removeHandTile"] = .init(issue: removeAllowed.isEmpty ? unavailable : nil,
+                    binding: removeAllowed.isEmpty ? nil : ownerBinding, allowedSubjects: removeAllowed)
+                let addChoices = zone?.faces.map { WorkbenchState.Choice(id: String($0), names: name($0)) } ?? []
+                let addReady = admitted && zone?.addHandAvailable == true && !addChoices.isEmpty
+                var addBinding = ownerBinding
+                if let zone { addBinding?["tileVersion"] = .integer(Int64(zone.version)) }
+                state.controls["addHandTileChoice"] = .init(issue: addChoices.isEmpty ? unavailable : nil, choices: addChoices,
+                    selected: addChoices.first.map { .string($0.id) })
+                state.controls["addHandTile"] = .init(issue: addReady ? nil : unavailable, binding: addReady ? addBinding : nil)
+            } else {
                 let addChoices = zone?.faces.map { WorkbenchState.Choice(id: String($0), names: name($0)) } ?? []
                 let addReady = admitted && zone.map { $0.rows.count < 512 } == true && !addChoices.isEmpty
                 var addBinding = ownerBinding

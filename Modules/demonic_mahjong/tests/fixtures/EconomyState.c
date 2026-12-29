@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include "MahjongGoldMultiplierOwner.h"
+#include "MahjongMapRelics.h"
 
 struct Il2CppClass { int id; };
 struct Il2CppType { Class *type; };
@@ -12,20 +13,31 @@ struct MethodInfo { int id; };
 
 static Class unity={1}, ordinary={2}, integer={3}, boolean={4}, single={5}, string={6},
     dictionary={7}, valueInterface={8}, enumKind={9}, coinWrapper={10}, slotWrapper={11};
+static Class relicListClass={12},relicItemClass={13},relicArrayClass={14},displayArrayClass={15},
+    lockListClass={16},lockArrayClass={17},relicId={18},relicIdArray={19};
+typedef struct {Object base; union {Object *refs[8]; int32_t ints[16];} rows;} RelicArray;
+static uint32_t arrayLength(Object *o){return (uint32_t)o->ints[0];}
+static int32_t arrayElementSize(const Class *c){return c==&relicIdArray||c==&lockArrayClass?sizeof(int32_t):sizeof(Object*);}
+static uint32_t arrayBytes(Object *o){return arrayLength(o)*arrayElementSize(o->klass);}
+static uint32_t arrayHeader(void){return offsetof(RelicArray,rows);}
+static RelicArray newIdArray={.base={.klass=&relicIdArray,.ints={1}}};
+static Object *arrayNew(Class *c,uintptr_t length){assert(c==&relicId&&length==1);return &newIdArray.base;}
 static Type kindType={&enumKind};
 #define REF(i) {offsetof(Object,refs[i]),sizeof(Object *),NULL}
 #define INT(i) {offsetof(Object,ints[i]),sizeof(int32_t),NULL}
 #define NUM(i) {offsetof(Object,nums[i]),sizeof(float),NULL}
-static Field managerRoot,globalRoot,r0=REF(0),r1=REF(1),i0=INT(0),i1=INT(1),i2=INT(2),i4=INT(4),n0=NUM(0),
+static Field managerRoot,globalRoot,r0=REF(0),r1=REF(1),r2=REF(2),i0=INT(0),i1=INT(1),i2=INT(2),i4=INT(4),n0=NUM(0),
     dataType={offsetof(Object,ints[3]),sizeof(int32_t),&kindType},
     active={offsetof(Object,active),sizeof(uint8_t),NULL};
-static Method alive={1},identity={2},lookup={3},construct={4},set={5},count={6};
+static Method alive={1},identity={2},lookup={3},construct={4},set={5},count={6},removeR={7},replaceR={8},addR={9},lockR={10};
 static Object *manager,*global,*save;
 static Object weakTargets[1]; // only its address is used for thread existence
-static Object *targets[128]; static uintptr_t nextWeak=1;
+static Object *targets[256]; static uintptr_t nextWeak=1;
 static Object boolBox={.klass=&boolean},intBox={.klass=&integer},intValue={.klass=&integer},floatBox={.klass=&single},
     record={.klass=&ordinary},text={.klass=&string};
-static int writes; static bool skipMirror,raiseAfter;
+static int writes,relicWrites; static bool skipMirror,raiseAfter;
+static Object *relicLocks;
+static Object created={.klass=&relicItemClass};
 
 static void *thread(void){return weakTargets;}
 static bool inited(Class *c){return c!=NULL;}
@@ -43,7 +55,7 @@ static uint32_t flags(Field *f){(void)f;return 0;}
 static void fieldGet(Object *o,Field *f,void *out){assert(o&&f);memcpy(out,(char*)o+f->offset,f->size);}
 static void staticGet(Field *f,void *out){assert(f==&managerRoot||f==&globalRoot);*(Object**)out=f==&managerRoot?manager:global;}
 static void *unbox(Object *box){return box->klass==&single?(void*)box->nums:(void*)box->ints;}
-static uintptr_t weak(Object *o,bool resurrect){assert(o&&!resurrect&&nextWeak<128);targets[nextWeak]=o;return nextWeak++;}
+static uintptr_t weak(Object *o,bool resurrect){assert(o&&!resurrect&&nextWeak<256);targets[nextWeak]=o;return nextWeak++;}
 static Object *weakTarget(uintptr_t r){return targets[r];}
 static void freeWeak(uintptr_t r){targets[r]=NULL;}
 static Object *newObj(Class *cls){assert(cls==&ordinary);return &record;}
@@ -65,6 +77,27 @@ static Object *invoke(const Method *method,void *owner,void **args,Exception **e
     }
     if(method==&count){intBox.ints[0]=o->ints[1];return &intBox;}
     if(method==&construct){assert(o==&record&&args[0]&&args[1]&&args[2]);return NULL;}
+    if(method==&lockR)return relicLocks;
+    if(method==&removeR||method==&replaceR||method==&addR) {
+        assert(o==global);++relicWrites;
+        Object *list=save->refs[0];RelicArray *array=(RelicArray*)list->refs[0];
+        Object *removed=NULL;
+        if(method!=&addR) {
+            int32_t index=*(int32_t*)args[0];
+            assert(index>=0&&index<list->ints[0]);
+            removed=array->rows.refs[index];
+            for(int32_t i=index;i+1<list->ints[0];++i)array->rows.refs[i]=array->rows.refs[i+1];
+            --list->ints[0];
+        }
+        if(method!=&removeR) {
+            int32_t newId=method==&addR?((RelicArray*)args[0])->rows.ints[0]:*(int32_t*)args[1];
+            created.ints[0]=newId;array->rows.refs[list->ints[0]++]=&created;
+        }
+        ++list->ints[1];
+        if(method==&removeR)return removed;
+        if(method==&replaceR){boolBox.ints[0]=1;return &boolBox;}
+        return NULL;
+    }
     assert(method==&set&&o==global&&args[2]==&record);++writes;
     int32_t key=*(int32_t*)args[0];Object *value=args[1];
     Object *wrapper=o->refs[0]->refs[key==0?0:key==9?1:2];
@@ -85,6 +118,8 @@ static void bindings(void){
     managed.field_get_value=fieldGet;managed.field_static_get_value=staticGet;managed.runtime_invoke=invoke;
     managed.object_unbox=unbox;managed.gchandle_new_weakref=weak;managed.gchandle_get_target=weakTarget;managed.gchandle_free=freeWeak;
     managed.object_new=newObj;managed.string_new=newString;managed.value_box=box;
+    managed.array_length=arrayLength;managed.array_get_byte_length=arrayBytes;managed.array_object_header_size=arrayHeader;
+    managed.array_new=arrayNew;managed.array_element_size=arrayElementSize;
     api.unityObject=api.manager=api.global=&unity;api.integer=&integer;api.boolean=&boolean;
     api.isAlive=&alive;api.identity=&identity;api.saver=api.gameSaver=&ordinary;
     api.managerInstance=&managerRoot;api.globalInstance=&globalRoot;
@@ -149,6 +184,39 @@ int main(void){
     assert(goldMultiplierValue(0x3a1f7f0,&map,100,2)==2&&goldMultiplierPoints==100);
     saved.ints[2]--;
 
+    // Map Relic actions operate on the exact persisted owner, not catalog asset instances.
+    Object relicA={.klass=&relicItemClass,.ints={10}},relicB={.klass=&relicItemClass,.ints={10}};
+    RelicArray relicArray={.base={.klass=&relicArrayClass,.ints={8}},.rows.refs={&relicA,&relicB}};
+    Object relicList={.klass=&relicListClass,.refs={&relicArray.base},.ints={2,17}};
+    Object displayA={.klass=&unity,.id=21,.ints={11}},displayB={.klass=&unity,.id=22,.ints={12}};
+    RelicArray displayArray={.base={.klass=&displayArrayClass,.ints={2}},.rows.refs={&displayA,&displayB}};
+    RelicArray lockArray={.base={.klass=&lockArrayClass,.ints={1}},.rows.ints={12}};
+    Object locks={.klass=&lockListClass,.refs={&lockArray.base},.ints={1,2}};
+    relicLocks=&locks;saved.refs[0]=&relicList;map.refs[2]=&displayArray.base;
+    mapRelicAPI.ready=true;mapRelicAPI.savedItem=&relicItemClass;mapRelicAPI.idType=&relicId;mapRelicAPI.idArray=&relicIdArray;
+    mapRelicAPI.savedList=&r0;mapRelicAPI.id=&i0;mapRelicAPI.regularCatalog=&r2;mapRelicAPI.catalogArray=&displayArrayClass;
+    mapRelicAPI.dirty=&active;mapRelicAPI.remove=&removeR;mapRelicAPI.replace=&replaceR;mapRelicAPI.add=&addR;mapRelicAPI.lockList=&lockR;
+    mapRelicAPI.owned=(MapRelicList){.type=&relicListClass,.array=&relicArrayClass,.element=&relicItemClass,.items=&r0,.size=&i0,.version=&i1};
+    mapRelicAPI.locked=(MapRelicList){.type=&lockListClass,.array=&lockArrayClass,.element=&integer,.items=&r0,.size=&i0,.version=&i1};
+    inventoryAPI.relicItem.type=&unity;inventoryAPI.relicItem.id=&i0;
+    char relicText[2048];assert(formatMapRelics(relicText,sizeof(relicText))>0&&strstr(relicText,"\"eligible\":[11]"));
+    MapRelicRequest rr={.version=17,.index=0,.oldId=10,.newId=12,.count=2};
+    strcpy(rr.owner,mapRelicBinding.token);
+    assert(executeMapRelic(rr)==MATCH_NOT_STARTED&&relicWrites==0); // locked recipient
+    rr.newId=0;
+    saved.ints[2]++;assert(executeMapRelic(rr)==MATCH_NOT_STARTED&&relicWrites==0);saved.ints[2]--;
+    assert(executeMapRelic(rr)==MATCH_CONFIRMED&&relicWrites==1&&relicArray.rows.refs[0]==&relicB);
+    assert(executeMapRelic(rr)==MATCH_NOT_STARTED&&relicWrites==1);
+    formatMapRelics(relicText,sizeof(relicText));strcpy(rr.owner,mapRelicBinding.token);
+    rr.version=18;rr.count=1;rr.index=0;rr.oldId=10;rr.newId=11;
+    assert(executeMapRelic(rr)==MATCH_CONFIRMED&&relicWrites==2&&relicArray.rows.refs[0]==&created);
+    // Add exact enum array; mock create uses one shared placeholder, so begin
+    // with another surviving physical object to prove append semantics.
+    relicArray.rows.refs[0]=&relicB;relicB.ints[0]=10;
+    formatMapRelics(relicText,sizeof(relicText));strcpy(rr.owner,mapRelicBinding.token);
+    rr.version=19;rr.count=1;rr.index=-1;rr.oldId=0;rr.newId=11;
+    assert(executeMapRelic(rr)==MATCH_CONFIRMED&&relicWrites==3&&relicArray.rows.refs[0]==&relicB&&relicArray.rows.refs[1]==&created);
+    clearMapRelicBinding();
     MahjongEconomyObservation r;observeEconomy(&r);
     assert(r.row[ECONOMY_COINS].present&&r.row[ECONOMY_COINS].value==100);
     assert(r.row[ECONOMY_SPIRIT].present&&r.row[ECONOMY_SPIRIT].value==4&&r.row[ECONOMY_SPIRIT].minimum==3&&r.row[ECONOMY_SPIRIT].maximum==7);

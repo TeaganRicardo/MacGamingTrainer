@@ -117,25 +117,42 @@ static int formatRoleLevels(MahjongObservation o, MahjongLiveProfile p, char *ou
 #undef APPEND
     return (int)used;
 }
+typedef enum { ROLE_LEVEL, ROLE_ACTIVE, ROLE_PASSIVE } RoleLevelKind;
 typedef struct {
     char owner[33];
     int32_t id, target, count, ids[ROLE_LIMIT];
+    RoleLevelKind kind;
 } RoleLevelRequest;
+static const char *roleLevelCommand(RoleLevelRequest request) {
+    switch (request.kind) {
+        case ROLE_ACTIVE: return "role_skill_active";
+        case ROLE_PASSIVE: return "role_skill_passive";
+        default: return "role_level";
+    }
+}
 static bool parseRoleLevels(const MGTMailboxRequest *request, RoleLevelRequest *out) {
-    const char prefix[] = "role_level:";
-    size_t length = request->length;
-    if (length < sizeof(prefix)-1+32+6 || length >= PATTERN_PACKET_LIMIT ||
-        memcmp(request->source, prefix, sizeof(prefix)-1)) return false;
+    const char *prefixes[] = {"role_level:", "role_skill_active:", "role_skill_passive:"};
+    size_t length = request->length, prefixLength=0;
+    if (length >= PATTERN_PACKET_LIMIT) return false;
+    for (size_t i=0;i<sizeof(prefixes)/sizeof(*prefixes);++i) {
+        size_t n=strlen(prefixes[i]);
+        if(length>=n+32+6&&!memcmp(request->source,prefixes[i],n)){
+            out->kind=(RoleLevelKind)i;prefixLength=n;break;
+        }
+    }
+    if(!prefixLength)return false;
     char text[PATTERN_PACKET_LIMIT];
     memcpy(text, request->source, length); text[length] = 0;
     if (strlen(text) != length) return false;
-    const char *p = text + sizeof(prefix)-1;
+    const char *p = text + prefixLength;
     for (int32_t i = 0; i < 32; ++i)
         if (!((p[i] >= '0' && p[i] <= '9') || (p[i] >= 'a' && p[i] <= 'f'))) return false;
     if (p[32] != ':') return false;
     memcpy(out->owner, p, 32); out->owner[32] = 0; p += 33;
     if (!patternNumber(&p, &out->id) || *p++ != ':' || !patternNumber(&p, &out->target) ||
-        *p++ != ':' || out->target < 1 || out->target > 7 || (!out->id && out->target != 7)) return false;
+        *p++ != ':' || out->target < 1 ||
+        (out->kind == ROLE_LEVEL ? (out->target > 7 || (!out->id && out->target != 7)) :
+            (!out->id || out->target > 3))) return false;
     out->count = 0;
     do {
         int32_t id;
@@ -155,7 +172,9 @@ static bool roleLevelsMatch(RoleLevelRequest r, RoleLevels l) {
 static bool roleLevelsConfirmed(RoleLevelRequest r, RoleLevels l) {
     if (!roleLevelsMatch(r,l)) return false;
     for (int32_t i = 0; i < r.count; ++i)
-        if ((!r.id || r.id == l.rows[i].id) && l.rows[i].level != r.target) return false;
+        if ((!r.id || r.id == l.rows[i].id) &&
+            (r.kind==ROLE_ACTIVE ? l.rows[i].active : r.kind==ROLE_PASSIVE ? l.rows[i].passive : l.rows[i].level) != r.target)
+            return false;
     return true;
 }
 static RoleLevel expectedRoleStep(RoleLevel row) {
@@ -174,12 +193,41 @@ static bool readRoleByID(MahjongLiveProfile p, Object *handle, int32_t id, RoleL
     return profileCurrent(p, handle) && callChecked(roleAPI.getRole, handle, (void *[]){&id}, &role) &&
         readRoleLevel(role, row) && row->id == id && profileCurrent(p, handle);
 }
+static CurrencyOutcome executeRoleSkill(RoleLevelRequest r, MahjongLiveProfile p,Object *handle,
+                                       RoleLevels before,int32_t *actual,bool *hasActual) {
+    int index=patternIndex(r.ids,r.count,r.id);
+    if(index<0||!profileCurrent(p,handle))return CURRENCY_NOT_STARTED;
+    RoleLevel expected=before.rows[index],current={0};
+    int32_t id=r.id;
+    Object *role;
+    if(!callChecked(roleAPI.getRole,handle,(void *[]){&id},&role)||
+       !readRoleLevel(role,&current)||!sameRoleLevel(expected,current)||!profileCurrent(p,handle))
+        return CURRENCY_NOT_STARTED;
+    Field *field=r.kind==ROLE_ACTIVE?roleAPI.active:roleAPI.passive;
+    int32_t *value=r.kind==ROLE_ACTIVE?&expected.active:&expected.passive;
+    if(*value==r.target){*actual=r.target;*hasActual=true;return CURRENCY_CONFIRMED;}
+    *value=r.target;
+    // The installed role record owns these independent typed Int32 fields.
+    // Stock CharacterLevelUp writes the same object, but would also change
+    // level/pools. Do not touch active battle instances or a second role.
+    managed.field_set_value(role,field,value);
+    if(!readRoleLevel(role,&current)||!sameRoleLevel(expected,current)||!profileCurrent(p,handle))
+        return CURRENCY_UNCONFIRMED;
+    MahjongObservation after={0};MahjongLiveProfile next={0};RoleLevels updated={0};
+    if(!observeMahjong(&after,&next)||!readRoleLevels(next,handle,&updated)||!roleLevelsMatch(r,updated))
+        return CURRENCY_UNCONFIRMED;
+    before.rows[index]=expected;
+    for(int32_t i=0;i<before.count;++i)if(!sameRoleLevel(before.rows[i],updated.rows[i]))
+        return CURRENCY_UNCONFIRMED;
+    *actual=r.target;*hasActual=true;return CURRENCY_CONFIRMED;
+}
 static CurrencyOutcome executeRoleLevels(RoleLevelRequest r, int32_t *actual, bool *hasActual) {
     MahjongObservation o = {0}; MahjongLiveProfile p = {0}; RoleLevels before = {0};
     if (!profileBinding.token[0] || strcmp(profileBinding.token,r.owner) || !observeMahjong(&o,&p))
         return CURRENCY_NOT_STARTED;
     Object *handle = profileHandle(o);
     if (!readRoleLevels(p,handle,&before) || !roleLevelsMatch(r,before)) return CURRENCY_NOT_STARTED;
+    if (r.kind != ROLE_LEVEL) return executeRoleSkill(r,p,handle,before,actual,hasActual);
     for (int32_t i = 0; i < before.count; ++i)
         if ((!r.id || r.id == before.rows[i].id) && before.rows[i].level > r.target) return CURRENCY_NOT_STARTED;
     bool started = false;

@@ -81,6 +81,37 @@ enum TileWireFixture {
         try check(attachmentPage.controls["setHandTileSpirit"]?.allowedSubjects?.count == 2 &&
                   attachmentPage.controls["handTileVariant"]?.variants?.count == 2,
                   "independent native attachment editors")
+        let sizedHand = h.merging(["addHandAvailable": true, "removeHandAvailable": false]) { _,new in new }
+        let sized = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(status(hand: sizedHand, deck: d)))
+        let handAdd = try DemonicMahjongTiles.Request(command: "add_hand_tile",
+            fields: ["tileOwner": .string(owner), "tileVersion": .integer(4), "kind": .string("34")]).mutation()
+        let handRemove = try DemonicMahjongTiles.Request(command: "remove_hand_tile",
+            fields: ["tileOwner": .string(owner), "tile": .string("\(owner):4:1:23:1")]).mutation()
+        try check(handAdd.admits(sized) && !handRemove.admits(sized), "native legal hand capacity gates independently")
+        let handAdded = zone(owner, version: 5, rows: [["instance": 17, "face": 1], ["instance": 42, "face": 34], ["instance": 23, "face": 1]])
+        let addReceipt: [String: Any] = ["command":"add_hand_tile", "owner":owner, "selection":"4:-1:0:0:34",
+            "requested":34,"actual":34,"status":status(hand:handAdded,deck:d)]
+        try check(handAdd.decode(try bytes(addReceipt)) != nil, "native verified sorted addition")
+        let handRemoved = zone(owner, version: 5, rows: [["instance": 17, "face": 1]])
+        let removeReceipt: [String: Any] = ["command":"remove_hand_tile", "owner":owner, "selection":"4:1:23:1:0",
+            "requested":1,"actual":1,"status":status(hand:handRemoved,deck:d)]
+        try check(handRemove.decode(try bytes(removeReceipt)) != nil, "removed the selected physical ID")
+        func drawStatus(_ target: Int, _ drawState: String) -> [String: Any] {
+            status(hand: h, deck: d).merging(["nextDraw": ["owner": deckOwner, "version": 7,
+                "available": true, "target": target, "state": drawState, "faces": [12,34]]]) { _,new in new }
+        }
+        let drawNative = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(drawStatus(0, "idle")))
+        let draw = try DemonicMahjongNextDraw.Request(command: "next_player_draw",
+            fields: ["nextDrawOwner": .string(deckOwner), "nextDrawVersion": .integer(7), "face": .string("34")]).mutation()
+        try check(draw.admits(drawNative), "actual current wall face permits ordinary next draw")
+        let drawReceipt: [String: Any] = ["command":"next_player_draw", "owner":deckOwner, "requested":34,
+            "actual":34,"status":drawStatus(34,"armed")]
+        try check(draw.decode(try bytes(drawReceipt)) != nil, "arranged receipt is not future effect")
+        try check(draw.decode(try bytes(drawReceipt.merging(["status":drawStatus(34,"applied")]) { _,new in new })) == nil,
+                  "reject mismatched immediate outcome")
+        var drawPage = WorkbenchState(connected: true, controls: [:])
+        DemonicMahjongNextDraw.project(&drawPage, status: drawNative.nextDraw, writable: true)
+        try check(drawPage.controls["nextDrawChoice"]?.choices?.count == 3, "actual wall faces and clear only")
         var page = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongTiles.project(&page, status: native.tiles, writable: true)
         try check(page.controls["handTileInstance"]?.choices?.count == 2 &&

@@ -1,6 +1,7 @@
 # mgt-test: both
 """Native match ownership and exact Worker wire-provider fixture."""
 from pathlib import Path
+import json
 import os
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from build_swift_worker import worker_inputs, FLAGS
 
 with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
     base = Path(directory)
-    for name in ("MatchObservation", "VitalsState", "SpeedState", "GuardSemantics", "EconomyState", "TileState", "ScoreMath"):
+    for name in ("MatchObservation", "VitalsState", "SpeedState", "GuardSemantics", "EconomyState", "TileState", "ScoreMath", "ShopStockPolicy"):
         binary = base / name
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
@@ -42,8 +43,11 @@ with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
         *map(str, sources), str(generated),
         str(MODULE / "tests" / "fixtures" / "MatchWireFixture.swift"),
         str(MODULE / "tests" / "fixtures" / "EconomyWireFixture.swift"),
+        str(MODULE / "tests" / "fixtures" / "ShopWireFixture.swift"),
         str(MODULE / "tests" / "fixtures" / "KeepOfferingsWireFixture.swift"),
         str(MODULE / "tests" / "fixtures" / "TileWireFixture.swift"), str(main),
         "-o", str(fixture),
     ], check=True)
-    subprocess.run([str(fixture), str(MODULE / "module.json")], check=True)
+    env = dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps(
+        [str(MODULE / "demonic_mahjong.en.json"), str(MODULE / "demonic_mahjong.zh-CN.json")]))
+    subprocess.run([str(fixture), str(MODULE / "module.json")], check=True, env=env)

@@ -153,6 +153,78 @@ enum ProgressionWireFixture {
         DemonicMahjongCollectionDiscovery.project(&eligibilityPage,owner:owner,status:malformed,writable:true)
         DemonicMahjongEligibility.project(&eligibilityPage,owner:owner,status:malformed,writable:true)
         try check(eligibilityPage.controls["unlockSpiritAvailability"]?.binding==nil&&eligibilityPage.controls["unlockSpiritCollection"]?.binding != nil,"malformed eligibility cannot erase real discovery")
+        let talentBinding:BackendFields=["profileOwner":.string(owner),"talentRoster":.string("10,200")]
+        let setTalent=try DemonicMahjongTalents.Request(method:"set_talent_level",params:talentBinding.merging(["talent":.string("200"),"level":.integer(4)]){_,new in new})
+        let unlockTalent=try DemonicMahjongTalents.Request(method:"unlock_talent",params:talentBinding.merging(["talent":.string("200")]){_,new in new})
+        let otherTalent=DemonicMahjongTalents.Row(id:10,level:0,maximum:2,cost:0,prices:[500,1000])
+        let currentTalent=DemonicMahjongTalents.Row(id:200,level:1,maximum:4,cost:200,prices:[200,400,1000,1500])
+        let maxTalent=DemonicMahjongTalents.Row(id:200,level:4,maximum:4,cost:3100,prices:[200,400,1000,1500])
+        let incorrect=DemonicMahjongTalents.Row(id:200,level:4,maximum:4,cost:3000,prices:[200,400,1000,1500])
+        try check(setTalent.packet=="talent:\(owner):200:4:0:10,200"&&unlockTalent.packet=="talent:\(owner):200:1:1:10,200","exact native ordinary talent packet")
+        try check(setTalent.confirms(command:"talent_level",echoedOwner:owner,echoedID:"200",requested:4,actual:4,statusOwner:owner,rows:[otherTalent,maxTalent]),"actual runtime and cost confirmed")
+        try check(!setTalent.confirms(command:"talent_level",echoedOwner:owner,echoedID:"200",requested:4,actual:4,statusOwner:owner,rows:[otherTalent,incorrect]),"wrong cumulative cost unconfirmed")
+        try check(unlockTalent.confirms(command:"talent_unlock",echoedOwner:owner,echoedID:"200",requested:1,actual:4,statusOwner:owner,rows:[otherTalent,maxTalent]),"unlock never downgrades existing talent")
+        let excessive=try DemonicMahjongTalents.Request(method:"set_talent_level",params:talentBinding.merging(["talent":.string("200"),"level":.integer(5)]){_,new in new})
+        try check(!excessive.admits(owner:owner,rows:[otherTalent,currentTalent]),"actual native max not generic UI range")
+        var talentPage=WorkbenchState(connected:true,controls:[:])
+        DemonicMahjongTalents.project(&talentPage,owner:owner,rows:[otherTalent,currentTalent],writable:true)
+        try check(talentPage.controls["talentSubject"]?.choices?.count==2&&talentPage.controls["talentLevel"]?.variants?["200"]?.ceiling == .integer(4),"actual per-talent cap in existing generic editor")
+        try check(talentPage.controls["unlockTalent"]?.binding==talentBinding,"exact current talent roster")
+        talentPage.connected=false
+        DemonicMahjongTalents.project(&talentPage,owner:owner,rows:[otherTalent,maxTalent],writable:true)
+        try check(talentPage.controls["setTalentLevel"]?.binding==nil,"detach retires talent authority")
+
+        let difficultyBinding: BackendFields = ["profileOwner": .string(owner), "difficultyCount": .integer(21)]
+        let difficulty = try DemonicMahjongDifficulty.Request(params: difficultyBinding.merging(["id": .string("12")]) { _, new in new })
+        let beforeDifficulty = DemonicMahjongDifficulty.Status(count: 21, highest: 5, enabled: 6)
+        let afterDifficulty = DemonicMahjongDifficulty.Status(count: 21, highest: 11, enabled: 12)
+        let alreadyDifficulty = DemonicMahjongDifficulty.Status(count: 21, highest: 15, enabled: 16)
+        try check(difficulty.packet == "difficulty:\(owner):12:21" && difficulty.admits(owner: owner, status: beforeDifficulty), "current actual difficulty catalog")
+        try check(difficulty.confirms(command: "difficulty", echoedOwner: owner, requested: 12, actual: 12, statusOwner: owner, status: afterDifficulty), "actual selected difficulty enabled")
+        try check(difficulty.confirms(command: "difficulty", echoedOwner: owner, requested: 12, actual: 16, statusOwner: owner, status: alreadyDifficulty), "unlock never downgrades an existing eligible difficulty")
+        try check(!difficulty.confirms(command: "difficulty", echoedOwner: owner, requested: 12, actual: 6, statusOwner: owner, status: beforeDifficulty), "only real enabled max confirms request")
+        try check(!difficulty.admits(owner: owner, status: .init(count: 20, highest: 11, enabled: 12)), "catalog replacement retires selection authority")
+        var difficultyPage = WorkbenchState(connected: true, controls: [:])
+        DemonicMahjongDifficulty.project(&difficultyPage, owner: owner, status: beforeDifficulty, writable: true)
+        try check(difficultyPage.controls["unlockDifficultyChoice"]?.choices?.count == 21 &&
+                  difficultyPage.controls["unlockDifficultyChoice"]?.selected == .string("7") &&
+                  difficultyPage.controls["unlockDifficulty"]?.binding == difficultyBinding, "actual next locked difficulty preselection")
+        difficultyPage.connected = false
+        DemonicMahjongDifficulty.project(&difficultyPage, owner: owner, status: afterDifficulty, writable: true)
+        try check(difficultyPage.controls["unlockDifficulty"]?.binding == nil, "detach retires difficulty authority")
+
+        // Upper witness from every distinct installed localized item ID,
+        // using its longest actual term and full discovered/eligible lists.
+        let module=WorkerConfiguration.manifestURL.deletingLastPathComponent()
+        let namesURL=module.appendingPathComponent("evidence/0.2.75-26865333/item_name_terms.json")
+        let actualNames=try JSONDecoder().decode(DemonicMahjongInventory.NameTerms.self,from:Data(contentsOf:namesURL))
+        func fullCatalog(prefix:String,eligibility:Bool)->Catalog {
+            var terms=[String:String]()
+            for key in actualNames.keys where key.hasPrefix(prefix+"/Individual/"){
+                let tail=key.dropFirst((prefix+"/Individual/").count)
+                let id=String(tail.split(separator:"_").first!)
+                if Int32(id) != nil&&(terms[id]?.count ?? 0)<key.count{terms[id]=key}
+            }
+            let ids=terms.keys.compactMap(Int32.init).sorted()
+            return .init(catalog:ids,discovered:ids,terms:terms,eligibility:eligibility ? .init(catalog:ids,unlocked:ids):nil)
+        }
+        let allSpirit=fullCatalog(prefix:"LingYong",eligibility:true)
+        let allRelic=fullCatalog(prefix:"Relic",eligibility:true)
+        let allOffering=fullCatalog(prefix:"Offering",eligibility:false)
+        let locale=try JSONSerialization.jsonObject(with:Data(contentsOf:module.appendingPathComponent("demonic_mahjong.en.json"))) as! [String:Any]
+        let localization=locale["entries"] as? [String:String] ?? locale["strings"] as? [String:String] ?? [:]
+        let tileIDs=localization.keys.compactMap{key -> Int32? in
+            let prefix="demonicMahjong.tileCollection."
+            return key.hasPrefix(prefix) ? Int32(key.dropFirst(prefix.count)):nil
+        }.sorted()
+        try check(!tileIDs.isEmpty,"actual installed tile terms included")
+        let tileTerms=Dictionary(uniqueKeysWithValues:tileIDs.map{(String($0),"BaoLing/Individual/\($0)/Name")})
+        let allTile=Catalog(catalog:tileIDs,discovered:tileIDs,terms:tileTerms)
+        let full=Collections(spirit:allSpirit,relic:allRelic,offering:allOffering,tile:allTile)
+        let encoder=JSONEncoder();encoder.outputFormatting=[.withoutEscapingSlashes]
+        let fullBytes=try encoder.encode(full).count
+        try check([allSpirit,allRelic,allOffering,allTile].allSatisfy(\.consistent)&&fullBytes<=98304,"full installed catalog fits 96KiB native collection field")
+        print("mahjong_full_collection_bound_bytes=\(fullBytes)")
         var page = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongProgression.project(&page, owner: owner, balances: balances, writable: true)
         try check(page.controls["merit"]?.value == .integer(500) && page.controls["essence"]?.value == .integer(9), "two native Int32 readings")

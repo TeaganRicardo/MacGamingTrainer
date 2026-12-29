@@ -70,7 +70,7 @@ def unity_asset(path, stack):
     return buf, objects, scripts, externals
 
 
-def descendant_types(metadata):
+def descendant_types(metadata, root=("MaJiang.PlayMaJiang.Player.Offering", "OfferingDisplay")):
     buf = metadata.read_bytes()
     assert u32(buf, 4) == 39
     tables = [struct.unpack_from("<III", buf, 8 + i * 12) for i in range(31)]
@@ -83,9 +83,9 @@ def descendant_types(metadata):
     for i in range(tables[19][2]):
         start = tables[19][0] + i * 82
         types.append((name(u32(buf, start + 4)), name(u32(buf, start)), u32(buf, start + 8), u32(buf, start + 16)))
-    parent = next(t[2] for t in types if t[:2] == ("MaJiang.PlayMaJiang.Player.Offering", "OfferingDisplay"))
+    parent = next(t[2] for t in types if t[:2] == root)
     parents = {parent}
-    found = {("MaJiang.PlayMaJiang.Player.Offering", "OfferingDisplay")}
+    found = {root}
     while True:
         new = [(ns, cls, tag) for ns, cls, tag, base in types if base in parents and tag not in parents]
         if not new:

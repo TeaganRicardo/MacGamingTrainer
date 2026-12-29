@@ -673,7 +673,7 @@
               "icon": "refresh",
               "button": "demonicMahjong.button.refreshShop",
               "action": {
-                "command": "planned"
+                "command": "refresh_shop"
               }
             },
             {
@@ -684,14 +684,15 @@
               "icon": "box",
               "button": "demonicMahjong.button.chooseShopStock",
               "action": {
-                "command": "planned"
+                "command": "choose_shop_stock"
               },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "shopStockChoice",
                   "title": "demonicMahjong.input.shopStockChoice",
-                  "param": "id"
+                  "param": "id",
+                  "retainChoice": true
                 }
               ]
             }
@@ -892,14 +893,18 @@
             "icon": "gem",
             "button": "demonicMahjong.button.acquireRelic",
             "action": {
-              "command": "planned"
+              "command": "map_relic",
+              "params": {
+                "operation": "add"
+              }
             },
             "inputs": [
               {
                 "kind": "choice",
                 "id": "acquireRelicChoice",
                 "title": "demonicMahjong.input.acquireRelicChoice",
-                "param": "id"
+                "param": "id",
+                "retainChoice": true
               }
             ]
           }
@@ -915,7 +920,8 @@
                 "kind": "choice",
                 "id": "relicInstance",
                 "title": "demonicMahjong.input.relicInstance",
-                "param": "instance"
+                "param": "instance",
+                "retainChoice": true
               },
               {
                 "kind": "choice",
@@ -931,7 +937,10 @@
                 "button": "demonicMahjong.button.replaceRelic",
                 "help": "demonicMahjong.control.replaceRelic.help",
                 "action": {
-                  "command": "planned"
+                  "command": "map_relic",
+                  "params": {
+                    "operation": "replace"
+                  }
                 },
                 "inputIDs": [
                   "relicInstance",
@@ -947,7 +956,10 @@
                 "button": "demonicMahjong.button.removeRelic",
                 "help": "demonicMahjong.control.removeRelic.help",
                 "action": {
-                  "command": "planned"
+                  "command": "map_relic",
+                  "params": {
+                    "operation": "remove"
+                  }
                 },
                 "inputIDs": [
                   "relicInstance"
@@ -1066,6 +1078,30 @@
       "icon": "layers",
       "groups": [
         {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "nextPlayerDraw",
+              "title": "demonicMahjong.control.nextPlayerDraw",
+              "help": "demonicMahjong.control.nextPlayerDraw.help",
+              "icon": "layers",
+              "button": "demonicMahjong.button.nextPlayerDraw",
+              "action": {
+                "command": "next_player_draw"
+              },
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "nextDrawChoice",
+                  "title": "demonicMahjong.input.nextDrawChoice",
+                  "param": "face"
+                }
+              ]
+            }
+          ]
+        },
+        {
           "kind": "editor",
           "editor": {
             "id": "handTileEditor",
@@ -1155,7 +1191,7 @@
                 "button": "demonicMahjong.button.removeHandTile",
                 "help": "demonicMahjong.control.removeHandTile.help",
                 "action": {
-                  "command": "planned"
+                  "command": "remove_hand_tile"
                 },
                 "inputIDs": [
                   "handTileInstance"
@@ -1195,7 +1231,7 @@
               "icon": "plus",
               "button": "demonicMahjong.button.addHandTile",
               "action": {
-                "command": "planned"
+                "command": "add_hand_tile"
               },
               "inputs": [
                 {
@@ -1509,7 +1545,8 @@
                 "kind": "choice",
                 "id": "talentSubject",
                 "title": "demonicMahjong.input.talentSubject",
-                "param": "talent"
+                "param": "talent",
+                "retainChoice": true
               },
               {
                 "kind": "number",
@@ -1517,8 +1554,8 @@
                 "title": "demonicMahjong.input.talentLevel",
                 "param": "level",
                 "count": {
-                  "minimum": 1,
-                  "maximum": 99
+                  "minimum": 0,
+                  "maximum": 16
                 },
                 "dependsOn": "talentSubject"
               }
@@ -1529,7 +1566,7 @@
                 "button": "demonicMahjong.button.unlockTalent",
                 "help": "demonicMahjong.control.unlockTalent.help",
                 "action": {
-                  "command": "planned"
+                  "command": "unlock_talent"
                 },
                 "inputIDs": [
                   "talentSubject"
@@ -1541,7 +1578,7 @@
                 "button": "demonicMahjong.button.setTalentLevel",
                 "help": "demonicMahjong.control.setTalentLevel.help",
                 "action": {
-                  "command": "planned"
+                  "command": "set_talent_level"
                 },
                 "inputIDs": [
                   "talentSubject",
@@ -1746,14 +1783,15 @@
               "icon": "book",
               "button": "demonicMahjong.button.unlockDifficulty",
               "action": {
-                "command": "planned"
+                "command": "unlock_difficulty"
               },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "unlockDifficultyChoice",
                   "title": "demonicMahjong.input.unlockDifficultyChoice",
-                  "param": "id"
+                  "param": "id",
+                  "retainChoice": true
                 }
               ]
             }

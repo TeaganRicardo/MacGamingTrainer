@@ -10,6 +10,7 @@
 #include "MahjongRoleUnlock.h"
 #include "MahjongCollectionDiscovery.h"
 #include "MahjongTalentProgression.h"
+#include "MahjongDifficulty.h"
 
 static Object *targets[64];
 static uintptr_t nextHandle = 1;
@@ -48,6 +49,10 @@ static bool parseEligibilityText(const char *text,EligibilityRequest *request){
 static bool parseTalentText(const char *text,TalentRequest *request){
     MGTMailboxRequest packet={1,(const unsigned char*)text,strlen(text)};
     return parseTalent(&packet,request);
+}
+static bool parseDifficultyText(const char *text,DifficultyRequest *request){
+    MGTMailboxRequest packet={1,(const unsigned char*)text,strlen(text)};
+    return parseDifficulty(&packet,request);
 }
 int main(void) {
     managed.gchandle_new_weakref = weakRef;
@@ -177,6 +182,26 @@ int main(void) {
     snprintf(text,sizeof(text),"talent:%s:200:1:1:10,200",profileBinding.token);assert(parseTalentText(text,&talent)&&talent.unlock);
     snprintf(text,sizeof(text),"talent:%s:200:1:1:10,200",original);assert(parseTalentText(text,&talent));
     assert(executeTalent(talent,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
+    RoleLevelRequest skill;
+    snprintf(text,sizeof(text),"role_skill_active:%s:2:3:1,2",profileBinding.token);
+    assert(parseRole(text,&skill)&&skill.kind==ROLE_ACTIVE&&skill.id==2&&skill.target==3&&!strcmp(roleLevelCommand(skill),"role_skill_active"));
+    snprintf(text,sizeof(text),"role_skill_passive:%s:2:1:1,2",profileBinding.token);
+    assert(parseRole(text,&skill)&&skill.kind==ROLE_PASSIVE&&!strcmp(roleLevelCommand(skill),"role_skill_passive"));
+    snprintf(text,sizeof(text),"role_skill_passive:%s:0:3:1,2",profileBinding.token);assert(!parseRole(text,&skill));
+    snprintf(text,sizeof(text),"role_skill_active:%s:2:4:1,2",profileBinding.token);assert(!parseRole(text,&skill));
+    snprintf(text,sizeof(text),"role_skill_active:%s:2:3:1,2",original);assert(parseRole(text,&skill));
+    assert(executeRoleLevels(skill,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
+    DifficultyRequest difficulty;
+    snprintf(text,sizeof(text),"difficulty:%s:12:21",profileBinding.token);
+    assert(parseDifficultyText(text,&difficulty)&&difficulty.requested==12&&difficulty.count==21);
+    assert(difficultyEnabled((DifficultyStatus){.highest=-1,.count=21})==0);
+    assert(difficultyEnabled((DifficultyStatus){.highest=5,.count=21})==6);
+    assert(difficultyEnabled((DifficultyStatus){.highest=30,.count=21})==20);
+    snprintf(text,sizeof(text),"difficulty:%s:21:21",profileBinding.token);assert(!parseDifficultyText(text,&difficulty));
+    snprintf(text,sizeof(text),"difficulty:%s:012:21",profileBinding.token);assert(!parseDifficultyText(text,&difficulty));
+    snprintf(text,sizeof(text),"difficulty:%s:0:21",profileBinding.token);assert(parseDifficultyText(text,&difficulty));
+    snprintf(text,sizeof(text),"difficulty:%s:12:21",original);assert(parseDifficultyText(text,&difficulty));
+    assert(executeDifficulty(difficulty,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
     clearProfileBinding();
     assert(!profileBinding.token[0]);
     puts("mahjong_profile_binding_ok");

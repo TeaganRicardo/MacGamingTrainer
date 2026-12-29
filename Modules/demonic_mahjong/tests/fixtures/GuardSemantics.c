@@ -3,6 +3,7 @@
 #include "MahjongGuardSemantics.h"
 #include "MahjongMetaGuardPolicy.h"
 #include "MahjongCountGuardPolicy.h"
+#include "MahjongEventChoicePolicy.h"
 int main(void) {
     assert(guardHealthValue(true,false,4,3)==4);    // damage
     assert(guardHealthValue(true,false,4,0)==4);    // defeat cannot debit a live HP owner
@@ -47,5 +48,14 @@ int main(void) {
     assert(huSlotAppended(6,3,7,3));
     assert(!huSlotAppended(6,3,7,4)); // old occupied history cannot be overwritten
     assert(!huSlotAppended(6,3,8,3)); // exactly one new physical blank slot
+    int32_t threshold=-1;
+    assert(eventThreshold(13,7,25,&threshold)&&threshold==13);
+    assert(!eventThreshold(25,1,25,&threshold)); // not in actual pool
+    assert(!eventThreshold(4,0,25,&threshold));  // disabled zero weight
+    assert(!eventThreshold(21,5,25,&threshold)); // inconsistent stock total
+    assert(eventConsumption(10,9,21,22,false,true));
+    assert(!eventConsumption(10,10,21,22,false,true));
+    assert(!eventConsumption(10,9,21,22,true,true)); // wrong row removed
+    assert(!eventConsumption(10,9,21,22,false,false)); // returned mismatch
     puts("mahjong_vital_guard_semantics_ok");
 }

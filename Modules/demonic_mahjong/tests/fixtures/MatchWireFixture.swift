@@ -262,17 +262,18 @@ enum MatchWireFixture {
         let releaseDrawReceipt:[String:Any]=["command":"match_count_guard","owner":neutral,"counter":"draws","requested":0,"actual":0,"status":dormantDraw]
         try check(releaseDraw.decode(try data(releaseDrawReceipt)) != nil,"absent match permits exact local lock release")
         try EconomyWireFixture.run()
+        try ShopWireFixture.run()
         try TileWireFixture.run()
         try KeepOfferingsWireFixture.run()
 
         let clear = try DemonicMahjongClearEffects.mutation(resetSpeedPreference: true)
-        let clearStatus = disabled.merging(["speed":1,"speedAvailable":true,"finalScorePoints":100,"finalScoreActive":NSNull(), "finalScoreAvailable":false, "opponentScoreGuardEnabled":false,"opponentScoreGuard":NSNull(),"opponentScoreGuardAvailable":false,"baseScoreTarget":NSNull(),"fanCountTarget":NSNull(),"ordinaryScorePoints":100,"independentScorePoints":100,"keepOfferingEnabled":false,"keepOffering":NSNull(),"freeMetaEnabled":false,"freeMeta":NSNull(),"oneHealthEnabled":false,"oneHealth":NSNull(),"drawGuardEnabled":false,"drawGuard":NSNull(),"winGuardEnabled":false,"winGuard":NSNull(),"goldGuardEnabled":false,"goldGuard":NSNull(),"goldMultiplierPoints":100,"goldMultiplierActive":NSNull()]) { _,new in new }
+        let clearStatus = disabled.merging(["speed":1,"speedAvailable":true,"finalScorePoints":100,"finalScoreActive":NSNull(), "finalScoreAvailable":false, "opponentScoreGuardEnabled":false,"opponentScoreGuard":NSNull(),"opponentScoreGuardAvailable":false,"baseScoreTarget":NSNull(),"fanCountTarget":NSNull(),"ordinaryScorePoints":100,"independentScorePoints":100,"keepOfferingEnabled":false,"keepOffering":NSNull(),"freeMetaEnabled":false,"freeMeta":NSNull(),"oneHealthEnabled":false,"oneHealth":NSNull(),"drawGuardEnabled":false,"drawGuard":NSNull(),"winGuardEnabled":false,"winGuard":NSNull(),"goldGuardEnabled":false,"goldGuard":NSNull(),"goldMultiplierPoints":100,"goldMultiplierActive":NSNull(),"shopStockResult":"none","shopStockPending":NSNull(),"nextDraw":["state":"idle","target":0,"owner":NSNull(),"version":0,"available":false,"faces":[]]]) { _,new in new }
         let clearReceipt: [String: Any] = ["command":"clear_effects","owner":"process","requested":1,"actual":1,"status":clearStatus]
         try check(clear.decode(try data(clearReceipt)) != nil, "clear effects confirms both guards retired and stock speed")
         let unavailableSpeed = clearStatus.merging(["speed":NSNull(),"speedAvailable":false]) { _,new in new }
         try check(clear.decode(try data(clearReceipt.merging(["status":unavailableSpeed]){_,new in new})) != nil,
             "no usable speed owner does not block confirmed local clear")
-        for bad: [String:Any] in [["speed":2],["healthGuard":true],["soulGuardEnabled":true],["keepOfferingEnabled":true],["freeMetaEnabled":true],["oneHealthEnabled":true],["drawGuardEnabled":true],["winGuardEnabled":true],["goldGuardEnabled":true],["goldMultiplierPoints":175],["finalScorePoints":175],["opponentScoreGuardEnabled":true],["baseScoreTarget":0],["fanCountTarget":7],["ordinaryScorePoints":125],["independentScorePoints":200]] {
+        for bad: [String:Any] in [["speed":2],["healthGuard":true],["soulGuardEnabled":true],["keepOfferingEnabled":true],["freeMetaEnabled":true],["oneHealthEnabled":true],["drawGuardEnabled":true],["winGuardEnabled":true],["goldGuardEnabled":true],["goldMultiplierPoints":175],["shopStockResult":"queued","shopStockPending":"1:10002:2"],["nextDraw":["state":"armed","target":5]],["finalScorePoints":175],["opponentScoreGuardEnabled":true],["baseScoreTarget":0],["fanCountTarget":7],["ordinaryScorePoints":125],["independentScorePoints":200]] {
             let nested = clearStatus.merging(bad){_,new in new}
             try check(clear.decode(try data(clearReceipt.merging(["status":nested]){_,new in new})) == nil,
                 "clear cannot succeed on stale speed or active guard")

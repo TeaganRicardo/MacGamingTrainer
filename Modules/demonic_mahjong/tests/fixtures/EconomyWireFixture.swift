@@ -112,6 +112,38 @@ enum EconomyWireFixture {
         try check(neutralize.admits(dormantStatus) && neutralize.decode(try bytes(releaseReceipt)) != nil,
                   "exact neutral release can clear old same-run intent without current map")
         print("demonic_mahjong_map_economy_wire_ok")
+        let relics: [String: Any] = ["owner": owner, "version": 2,
+            "owned": [100, 100, 101], "eligible": [100,101,102], "canAdd": true]
+        let relicNative = native(economy).merging(["mapRelics": relics]) { _, new in new }
+        let relicStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(relicNative))
+        let relicBinding: BackendFields = ["mapRelicOwner": .string(owner), "mapRelicVersion": .integer(2),
+            "mapRelicOwned": .array([.integer(100), .integer(100), .integer(101)])]
+        let replaceParams = relicBinding.merging(["operation": .string("replace"),
+            "instance": .string("2:1:100"), "replacement": .string("102")]) { _,new in new }
+        let replace = try DemonicMahjongMapRelics.Request(replaceParams).mutation()
+        try check(replace.admits(relicStatus) &&
+                  String(decoding: replace.packet, as: UTF8.self) == "map_relic:\(owner):2:1:100:102:3",
+                  "distinct ordered same-catalog relic occurrence")
+        let after = relics.merging(["version":3,"owned":[100,101,102]]) { _,new in new }
+        let relicReceipt: [String: Any] = ["command":"map_relic","owner":owner,"selection":"2:1:100:102:3",
+            "requested":102,"actual":102,"status":relicNative.merging(["mapRelics":after]) { _,new in new }]
+        try check(replace.decode(try bytes(relicReceipt)) != nil, "native replace removes exact ordinal and appends")
+        for wrong in [[100,102,101],[100,100,102],[100,101,101]] {
+            let wrongStatus = after.merging(["owned":wrong]) { _,new in new }
+            let wrongReceipt = relicReceipt.merging(["status":relicNative.merging(["mapRelics":wrongStatus]) { _,new in new }]) { _,new in new }
+            try check(replace.decode(try bytes(wrongReceipt)) == nil, "wrong order/occurrence isn't exact relic proof")
+        }
+        let recoveredRelic = try JSONDecoder().decode(DemonicMahjongMapRelics.Request.self, from: replace.proofContext).mutation()
+        try check(recoveredRelic.packet == replace.packet && recoveredRelic.decode(try bytes(relicReceipt)) != nil,
+                  "retained relic action preserves full exact before-image")
+        let names: DemonicMahjongInventory.NameTerms = ["relic100":["en":"A","zh-CN":"甲"],"relic101":["en":"B","zh-CN":"乙"],"relic102":["en":"C","zh-CN":"丙"]]
+        DemonicMahjongMapRelics.project(&page,status:relicStatus.mapRelics,writable:true,names:names,
+            idTerms:["100":"relic100","101":"relic101","102":"relic102"])
+        try check(page.controls["relicInstance"]?.choices?.count == 3 &&
+            page.controls["replaceRelic"]?.allowedSubjects?.contains("2:1:100") == true &&
+            page.controls["relicReplacement"]?.variants?["2:1:100"]?.choices?.map(\.id) == ["101","102"],
+            "real ordered relic selection and filtered replacement alternatives")
         print("demonic_mahjong_gold_multiplier_wire_ok")
+        print("demonic_mahjong_map_relic_wire_ok")
     }
 }

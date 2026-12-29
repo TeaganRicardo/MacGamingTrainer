@@ -60,6 +60,10 @@
     {
       "source": "@supportedBuild/saved_inventory_catalog.json",
       "destination": "demonic_mahjong.saved_inventory_catalog.json"
+    },
+    {
+      "source": "@supportedBuild/relic_id_terms.json",
+      "destination": "demonic_mahjong.relic_id_terms.json"
     }
   ],
   "supportedBuild": {

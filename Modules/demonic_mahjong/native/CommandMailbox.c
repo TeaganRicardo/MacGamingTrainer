@@ -50,6 +50,7 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongManaged.h"
 #include "MahjongMatch.h"
 #include "MahjongTiles.h"
+#include "MahjongNextDraw.h"
 #include "MahjongMatchMutations.h"
 #include "MahjongCountGuards.h"
 #include "MahjongVitals.h"
@@ -58,12 +59,15 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongGoldGuard.h"
 #include "MahjongGoldMultiplier.h"
 #include "MahjongShop.h"
+#include "MahjongShopStock.h"
 #include "MahjongGuards.h"
 #include "MahjongMapVitals.h"
 #include "MahjongOneHealth.h"
 #include "MahjongScoreEffects.h"
 #include "MahjongInventory.h"
+#include "MahjongEventChoice.h"
 #include "MahjongInventoryMutations.h"
+#include "MahjongMapRelics.h"
 #include "MahjongOfferingGuard.h"
 #include "MahjongSpeedHook.h"
 #include "MahjongProgression.h"
@@ -73,6 +77,7 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongRoleUnlock.h"
 #include "MahjongCollectionDiscovery.h"
 #include "MahjongTalentProgression.h"
+#include "MahjongDifficulty.h"
 
 enum { INVALID_PACKET = -10, OBSERVATION_FAILED = -11, MUTATION_REFUSED = -20, MUTATION_UNCONFIRMED = -21 };
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
@@ -109,6 +114,8 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     observeTiles(&tiles);
     int tileLength = formatTiles(&tiles, tilesText, sizeof(tilesText));
     if (tileLength <= 0 || (size_t)tileLength >= sizeof(tilesText)) memcpy(tilesText, "null", 5);
+    char nextDrawText[512];
+    formatNextDraw(&tiles.rows[TILE_DECK], nextDrawText);
     disposeTiles(&tiles);
     MahjongInventoryObservation inventory = {0};
     // Requests run serially on the game thread. Keep bounded inventory row
@@ -120,6 +127,9 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
         if (n <= 0 || (size_t)n >= sizeof(inventoryText)) memcpy(inventoryText, "null", 5);
     }
     disposeInventory(&inventory);
+    static char mapRelics[6144];
+    int relicLength=formatMapRelics(mapRelics,sizeof(mapRelics));
+    if(relicLength<=0||(size_t)relicLength>=sizeof(mapRelics))memcpy(mapRelics,"null",5);
     bool speedAvailable; char speed[24];
     formatSpeed(&speedAvailable, speed);
     char guardStatus[512];
@@ -179,15 +189,43 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
         int n = formatTalentStatus(snapshot, profile, talents, sizeof(talents));
         if (n <= 0 || (size_t)n >= sizeof(talents)) memcpy(talents, "null", 5);
     }
+    char difficulty[128]="null";
+    if(owner){
+        int n=formatDifficultyStatus(snapshot,profile,difficulty,sizeof(difficulty));
+        if(n<=0||(size_t)n>=sizeof(difficulty))memcpy(difficulty,"null",5);
+    }
     _Static_assert(sizeof(tilesText)+sizeof(inventoryText)+sizeof(patterns)+sizeof(roles)+
-        sizeof(characterCatalog)+sizeof(collections)+sizeof(talents)+8192 <
+        sizeof(characterCatalog)+sizeof(collections)+sizeof(talents)+sizeof(mapRelics)+8192 <
         MGT_MAILBOX_RESULT_CAPACITY - 4096, "Status and receipt capacity");
-    return snprintf(reply, capacity,
-        "{\"command\":\"status\",\"runtimeReady\":%s,\"managerObservation\":\"%s\",\"globalObservation\":\"%s\",\"saveObservation\":\"%s\",\"managerInstance\":%s,\"globalInstance\":%s,\"saveSlot\":%s,\"hasSaver\":%s,\"currencies\":%s,\"profileOwner\":%s,\"currencyWritable\":%s,\"match\":%s,\"inventory\":%s,\"speedAvailable\":%s,\"speed\":%s,%s,\"patterns\":%s,\"roles\":%s,\"economy\":%s,\"mapVitals\":%s,%s,\"characterCatalog\":%s,%s,\"collections\":%s,%s,\"tiles\":%s,%s,%s,%s,%s,\"talents\":%s,%s}",
+    int length = snprintf(reply, capacity,
+        "{\"command\":\"status\",\"runtimeReady\":%s,\"managerObservation\":\"%s\",\"globalObservation\":\"%s\",\"saveObservation\":\"%s\",\"managerInstance\":%s,\"globalInstance\":%s,\"saveSlot\":%s,\"hasSaver\":%s,\"currencies\":%s,\"profileOwner\":%s,\"currencyWritable\":%s,\"match\":%s,\"inventory\":%s,\"speedAvailable\":%s,\"speed\":%s,%s,\"patterns\":%s,\"roles\":%s,\"economy\":%s,\"mapVitals\":%s,%s,\"characterCatalog\":%s,%s,\"collections\":%s,%s,\"tiles\":%s,%s,%s,%s,%s,\"talents\":%s,%s,\"nextDraw\":%s,\"mapRelics\":%s,\"difficulty\":%s}",
         ready ? "true" : "false", ownerObservationName(snapshot.managerObservation),
         ownerObservationName(snapshot.globalObservation), ownerObservationName(snapshot.saveObservation),
         manager, global, slot, snapshot.saveObservation == OWNER_PRESENT ? "true" : "false", currencies,
-        ownerText, owner ? "true" : "false", matchText, inventoryText, speedAvailable ? "true" : "false", speed, guardStatus, patterns, roles, economyText, mapVitals, scoreStatus, characterCatalog, offeringGuardStatus, collections, challengeStatus, tilesText, metaStatus, countGuardStatus, goldStatus, multiplierStatus, talents, shopStatus);
+        ownerText, owner ? "true" : "false", matchText, inventoryText, speedAvailable ? "true" : "false", speed, guardStatus, patterns, roles, economyText, mapVitals, scoreStatus, characterCatalog, offeringGuardStatus, collections, challengeStatus, tilesText, metaStatus, countGuardStatus, goldStatus, multiplierStatus, talents, shopStatus, nextDrawText, mapRelics, difficulty);
+    if (length <= 0 || (size_t)length >= capacity - 1) return -1;
+    // Dynamic shop choices share the remaining envelope. Preserve exact
+    // pending/actual state if the independent catalog cannot fit in full.
+    reply[length-1] = ',';
+    int prefix = snprintf(reply+length, capacity-(size_t)length, "\"eventChoice\":");
+    if(prefix<=0||capacity-(size_t)length<=512||(size_t)prefix>=capacity-(size_t)length-512)return -1;
+    length+=prefix;
+    size_t remaining = capacity-(size_t)length-512;
+    int eventLength=formatEventChoice(reply+length,remaining,true);
+    if(eventLength<0||(size_t)eventLength>=remaining)
+        eventLength=formatEventChoice(reply+length,remaining,false);
+    if(eventLength<=0||(size_t)eventLength>=remaining)return -1;
+    length+=eventLength;
+    reply[length++]=',';
+    remaining=capacity-(size_t)length-1;
+    int stockLength = formatShopStock(reply+length, remaining, true);
+    if (stockLength < 0 || (size_t)stockLength >= remaining)
+        stockLength = formatShopStock(reply+length, remaining, false);
+    if (stockLength <= 0 || (size_t)stockLength >= remaining) return -1;
+    length += stockLength;
+    reply[length++] = '}';
+    reply[length] = 0;
+    return length;
 }
 static void finishMutation(MailboxLease *lease, const MGTMailboxRequest *request,
                            uint64_t started, const char *command, const char *owner,
@@ -325,7 +363,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         char actualText[24] = "null";
         if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
         finishMutation(lease, request, started, tile.command, tile.owner, "selection", tile.selection,
-                       tile.operation == TILE_REMOVE_DECK ? tile.face : tile.target, actualText,
+                       removeTileOperation(tile.operation) ? tile.face : tile.target, actualText,
                        result != TILE_NOT_STARTED, result == TILE_CONFIRMED);
         return;
     }
@@ -345,6 +383,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
         finishMutation(lease, request, started, "match_count_guard", countGuard.owner, "counter", countGuard.id,
                        countGuard.requested, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
+        return;
+    }
+    NextDrawRequest nextDraw;
+    if (parseNextDraw(request, &nextDraw)) {
+        TileOutcome result = executeNextDraw(nextDraw, &actual, &hasActual);
+        char actualText[24] = "null";
+        if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
+        finishMutation(lease, request, started, "next_player_draw", nextDraw.owner, NULL, NULL,
+                       nextDraw.target, actualText, result != TILE_NOT_STARTED, result == TILE_CONFIRMED);
         return;
     }
     GoldGuardRequest gold;
@@ -375,6 +422,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         clearCountGuards();
         clearGoldGuard();
         clearGoldMultiplier();
+        clearNextDraw();
+        clearEventChoice();
+        clearShopStockIntent();
         bool restored = clearSpeed() && challengeRestored;
         finishMutation(lease, request, started, "clear_effects", "process", NULL, NULL, 1,
                        restored ? "1" : "null", true, restored);
@@ -409,6 +459,24 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                        roleUnlock.requested, actualText, result != CURRENCY_NOT_STARTED, result == CURRENCY_CONFIRMED);
         return;
     }
+    EventChoiceRequest event;
+    if (parseEventChoice(request, &event)) {
+        MatchOutcome result = executeEventChoice(event, &actual, &hasActual);
+        char actualText[24]="null";
+        if(hasActual)snprintf(actualText,sizeof(actualText),"%d",actual);
+        finishMutation(lease,request,started,"next_event",event.owner,NULL,NULL,event.target,actualText,
+            result!=MATCH_NOT_STARTED,result==MATCH_CONFIRMED);
+        return;
+    }
+    DifficultyRequest difficulty;
+    if (parseDifficulty(request, &difficulty)) {
+        CurrencyOutcome result = executeDifficulty(difficulty, &actual, &hasActual);
+        char actualText[24] = "null";
+        if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
+        finishMutation(lease, request, started, "difficulty", difficulty.owner, NULL, NULL,
+            difficulty.requested, actualText, result != CURRENCY_NOT_STARTED, result == CURRENCY_CONFIRMED);
+        return;
+    }
     TalentRequest talent;
     if (parseTalent(request, &talent)) {
         CurrencyOutcome result = executeTalent(talent, &actual, &hasActual);
@@ -437,6 +505,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
         finishMutation(lease, request, started, "pattern", pattern.owner, NULL, NULL,
                        pattern.requested, actualText, result != CURRENCY_NOT_STARTED, result == CURRENCY_CONFIRMED);
+        return;
+    }
+    ShopStockRequest shopStock;
+    if (parseShopStock(request, &shopStock)) {
+        MatchOutcome result = executeShopStock(shopStock, &actual, &hasActual);
+        char actualText[24] = "null";
+        if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
+        finishMutation(lease, request, started, "choose_shop_stock", shopStock.owner, "stock", shopStock.key,
+                       1, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
         return;
     }
     ShopRefreshRequest shopRefresh;
@@ -472,6 +549,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
         finishMutation(lease, request, started, "match_vital", vital.owner, "vital", vital.id,
                        vital.requested, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
+        return;
+    }
+    MapRelicRequest mapRelic;
+    if (parseMapRelic(request, &mapRelic)) {
+        MatchOutcome result = executeMapRelic(mapRelic);
+        char actualText[24] = "null";
+        if (result == MATCH_CONFIRMED) snprintf(actualText, sizeof(actualText), "%d", mapRelic.newId);
+        finishMutation(lease, request, started, "map_relic", mapRelic.owner, "selection", mapRelic.selection,
+                       mapRelic.newId, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
         return;
     }
     RemoveSpiritRequest remove;
@@ -528,6 +614,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         clearWinBinding();
         clearVitalsBinding();
         clearInventoryBinding();
+        clearMapRelicBinding();
         clearGuards();
         clearScoreEffects();
         clearOfferingGuard();
@@ -535,12 +622,16 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         clearCountGuards();
         clearGoldGuard();
         clearGoldMultiplier();
+        clearNextDraw();
+        clearEventChoice();
+        clearShopStockIntent();
         clearMapGuardBindings();
         clearOfferingGuardBinding();
         clearEconomyBinding();
         clearGoldGuardBinding();
         clearGoldMultiplierBinding();
         clearShopBinding();
+        clearShopStockLease();
         (void)clearSpeed();
         if (!mgtLeaseActivate(&mahjong_watch, watch, owner_identity))
             (void)mgt_mailbox_close(slot, hi, lo);
@@ -588,7 +679,7 @@ static bool resolveGameAssembly(void) {
     if (!matched) return false;
     void *library = dlopen(matched, RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST);
     bool resolved = library && resolveManaged(library);
-    if (resolved) { bindSpeed(library, assemblyBase); bindGuardImage(assemblyBase); bindScoreEffectImage(assemblyBase); bindOfferingGuardImage(assemblyBase); bindMetaGuardImage(assemblyBase); bindCountGuardImage(assemblyBase); bindGoldGuardImage(assemblyBase); bindGoldMultiplierImage(assemblyBase); }
+    if (resolved) { bindSpeed(library, assemblyBase); bindGuardImage(assemblyBase); bindScoreEffectImage(assemblyBase); bindOfferingGuardImage(assemblyBase); bindMetaGuardImage(assemblyBase); bindCountGuardImage(assemblyBase); bindGoldGuardImage(assemblyBase); bindGoldMultiplierImage(assemblyBase); bindNextDrawImage(assemblyBase); bindEventImage(assemblyBase); }
     if (library) dlclose(library);
     return resolved;
 }
@@ -601,12 +692,16 @@ static int mahjongUnityStart(const char *path, char *diagnostic, size_t size) {
     (void)bindMatch(gameImage, coreImage);
     bindCountGuards(gameImage, coreImage);
     bindTiles(gameImage, coreImage);
+    bindNextDraw();
     (void)bindVitals(gameImage, coreImage);
     (void)bindMapOwner(gameImage, coreImage);
     (void)bindMapGuards(gameImage, coreImage);
     bindEconomy(gameImage, coreImage);
     bindShop(gameImage, coreImage);
+    bindShopStock(gameImage, coreImage, guardImage);
     (void)bindInventory(gameImage, coreImage);
+    bindEventChoice(gameImage,coreImage);
+    bindMapRelics(gameImage, coreImage);
     (void)bindProgression(gameImage, coreImage);
     (void)bindPatternUnlock(gameImage, coreImage);
     (void)bindRoleLevels(gameImage, coreImage);
@@ -614,6 +709,7 @@ static int mahjongUnityStart(const char *path, char *diagnostic, size_t size) {
     (void)bindCollectionDiscovery(gameImage, coreImage);
     (void)bindCollectionEligibility(gameImage, coreImage);
     (void)bindTalentProgression(gameImage, coreImage);
+    (void)bindDifficulty(gameImage,coreImage);
     atomic_store_explicit(&mahjong_unity_started, true, memory_order_release);
     int rc = mgtRdvStart(path, diagnostic, size);
     if (rc) atomic_store_explicit(&mahjong_unity_started, false, memory_order_release);
@@ -635,6 +731,7 @@ static void mahjongUpdate(void) {
         clearWinBinding();
         clearVitalsBinding();
         clearInventoryBinding();
+        clearMapRelicBinding();
         clearGuards();
         clearScoreEffects();
         clearOfferingGuard();
@@ -642,12 +739,16 @@ static void mahjongUpdate(void) {
         clearCountGuards();
         clearGoldGuard();
         clearGoldMultiplier();
+        clearNextDraw();
+        clearEventChoice();
+        clearShopStockIntent();
         clearMapGuardBindings();
         clearOfferingGuardBinding();
         clearEconomyBinding();
         clearGoldGuardBinding();
         clearGoldMultiplierBinding();
         clearShopBinding();
+        clearShopStockLease();
         (void)clearSpeed();
         if (epoch) mgtLeaseRetire(&mahjong_watch);
     }

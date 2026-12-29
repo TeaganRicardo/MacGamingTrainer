@@ -24,12 +24,16 @@ struct DemonicMahjongNativeStatus: Decodable {
     let match: DemonicMahjongMatch.Status?
     let mapVitals: DemonicMahjongMatch.MapVitals?
     let inventory: DemonicMahjongInventory.Status?
+    let mapRelics: DemonicMahjongMapRelics.Status?
     let tiles: DemonicMahjongTiles.Status?
+    let nextDraw: DemonicMahjongNextDraw.Status?
     let economy: DemonicMahjongEconomy.Status?
     let patterns: DemonicMahjongPatterns.Status?
     let characterCatalog: DemonicMahjongRoleUnlock.Status?
     let collections: DemonicMahjongCollectionDiscovery.Status?
     let roles: [DemonicMahjongRoles.Row]?
+    let talents: [DemonicMahjongTalents.Row]?
+    let difficulty: DemonicMahjongDifficulty.Status?
     let speed: Double?
     let speedAvailable: Bool?
     let healthGuardAvailable, healthGuardEnabled, healthGuard: Bool?
@@ -58,6 +62,8 @@ struct DemonicMahjongNativeStatus: Decodable {
     let shopOwner: String?
     let shopRefreshCount: Int32?
     let shopRefreshAvailable: Bool?
+    let shopStockOwner, shopStockPending, shopStockActual, shopStockResult: String?
+    let shopStockChoices: [String]?
     let oneHealthOwner: String?
     let oneHealthAvailable, oneHealthEnabled, oneHealth: Bool?
 
@@ -392,69 +398,58 @@ final class DemonicMahjongSession {
                                                       helperFile: helper, cpu: CPU_TYPE_ARM64)
         func expected(_ row: RecoveryDocument.Entry) -> DemonicMahjongMutation? {
             guard let context = row.ownedMailbox?.proofContext else { return nil }
-            if row.method == "set_profile_currency" {
-                return DemonicMahjongProgression.CurrencyRequest.recoveryExpectation(context)
+            let action: DemonicMahjongMutation?
+            switch row.method {
+            case "set_profile_currency":
+                action = DemonicMahjongProgression.CurrencyRequest.recoveryExpectation(context)
+            case "replace_hand_tile", "replace_deck_tile", "remove_deck_tile", "add_deck_tile",
+                 "set_hand_tile_spirit", "set_hand_tile_variant", "add_hand_tile", "remove_hand_tile":
+                action = DemonicMahjongTiles.Request.recoveryExpectation(method: row.method, context: context)
+            case "next_player_draw":
+                action = DemonicMahjongNextDraw.Request.recoveryExpectation(method: row.method, context: context)
+            case "remove_spirit":
+                action = DemonicMahjongInventory.RemoveSpiritRequest.recoveryExpectation(context)
+            case "refresh_shop", "choose_shop_stock":
+                action = try? DemonicMahjongShop.recover(method: row.method, proofContext: context)
+            case "map_relic":
+                action = try? JSONDecoder().decode(DemonicMahjongMapRelics.Request.self, from: context).mutation()
+            case "set_map_economy":
+                action = DemonicMahjongEconomy.Request.recoveryExpectation(context)
+            case "unlock_pattern", "unlock_all_patterns":
+                action = DemonicMahjongPatterns.Request.recoveryExpectation(context)
+            case "unlock_spirit_availability", "unlock_relic_availability", "unlock_all_availability":
+                action = DemonicMahjongEligibility.Request.recoveryExpectation(context)
+            case "discover_spirit_collection", "discover_relic_collection", "discover_offering_collection",
+                 "discover_tile_collection", "discover_all_collections":
+                action = DemonicMahjongCollectionDiscovery.Request.recoveryExpectation(context)
+            case "unlock_character", "unlock_all_characters":
+                action = DemonicMahjongRoleUnlock.Request.recoveryExpectation(context)
+            case "unlock_difficulty":
+                action = DemonicMahjongDifficulty.Request.recoveryExpectation(context)
+            case "unlock_talent", "set_talent_level":
+                action = DemonicMahjongTalents.Request.recoveryExpectation(context)
+            case "raise_character_level", "max_character_levels":
+                action = DemonicMahjongRoles.Request.recoveryExpectation(context)
+            case "clear_effects":
+                action = DemonicMahjongClearEffects.recoveryExpectation(context)
+            case "set_game_speed":
+                action = DemonicMahjongSpeed.Request.recoveryExpectation(context)
+            case "set_one_health":
+                action = try? DemonicMahjongChallenge.recover(method: row.method, proofContext: context)
+            case "gold_multiplier":
+                action = try? DemonicMahjongGoldMultiplier.Request.recoveryExpectation(context)
+            case "keep_offerings", "free_meta", "gold_guard":
+                action = try? DemonicMahjongScopedToggle.Request.recoveryExpectation(method: row.method, context: context)
+            case "set_score_effect", "set_score_lock":
+                action = try? DemonicMahjongScoreEffects.recover(method: row.method, proofContext: context)
+            case "set_match_count_guard":
+                action = try? DemonicMahjongCountGuards.recover(method: row.method, proofContext: context)
+            case "set_match_guard":
+                action = try? DemonicMahjongGuards.recover(method: row.method, proofContext: context)
+            default:
+                action = try? DemonicMahjongMatch.recover(method: row.method, proofContext: context)
             }
-            if let tile = DemonicMahjongTiles.Request.recoveryExpectation(method: row.method, context: context) {
-                return tile
-            }
-            if row.method == "remove_spirit" {
-                return DemonicMahjongInventory.RemoveSpiritRequest.recoveryExpectation(context)
-            }
-            if row.method == "set_map_economy" {
-                return DemonicMahjongEconomy.Request.recoveryExpectation(context)
-            }
-            if row.method == "unlock_pattern" || row.method == "unlock_all_patterns" {
-                guard let action = DemonicMahjongPatterns.Request.recoveryExpectation(context),
-                      action.method == row.method else { return nil }
-                return action
-            }
-            if row.method == "unlock_spirit_availability" || row.method == "unlock_relic_availability" ||
-                row.method == "unlock_all_availability" {
-                guard let action = DemonicMahjongEligibility.Request.recoveryExpectation(context),
-                      action.method == row.method else { return nil }
-                return action
-            }
-            if row.method.hasPrefix("discover_") {
-                guard let action = DemonicMahjongCollectionDiscovery.Request.recoveryExpectation(context),
-                      action.method == row.method else { return nil }
-                return action
-            }
-            if row.method == "unlock_character" || row.method == "unlock_all_characters" {
-                guard let action = DemonicMahjongRoleUnlock.Request.recoveryExpectation(context),
-                      action.method == row.method else { return nil }
-                return action
-            }
-            if row.method == "raise_character_level" || row.method == "max_character_levels" {
-                guard let action = DemonicMahjongRoles.Request.recoveryExpectation(context),
-                      action.method == row.method else { return nil }
-                return action
-            }
-            if row.method == "clear_effects" {
-                return DemonicMahjongClearEffects.recoveryExpectation(context)
-            }
-            if row.method == "set_game_speed" {
-                return DemonicMahjongSpeed.Request.recoveryExpectation(context)
-            }
-            if row.method == "set_one_health" {
-                return try? DemonicMahjongChallenge.recover(method: row.method, proofContext: context)
-            }
-            if row.method == "gold_multiplier" {
-                return try? DemonicMahjongGoldMultiplier.Request.recoveryExpectation(context)
-            }
-            if row.method == "keep_offerings" || row.method == "free_meta" || row.method == "gold_guard" {
-                return try? DemonicMahjongScopedToggle.Request.recoveryExpectation(method: row.method, context: context)
-            }
-            if row.method == "set_score_effect" || row.method == "set_score_lock" {
-                return try? DemonicMahjongScoreEffects.recover(method: row.method, proofContext: context)
-            }
-            if row.method == "set_match_count_guard" {
-                return try? DemonicMahjongCountGuards.recover(method: row.method, proofContext: context)
-            }
-            if row.method == "set_match_guard" {
-                return try? DemonicMahjongGuards.recover(method: row.method, proofContext: context)
-            }
-            return try? DemonicMahjongMatch.recover(method: row.method, proofContext: context)
+            return action?.method == row.method ? action : nil
         }
         guard let row = try journal.ownedMailboxRow(found.lifetime, requestID: requestID),
               let expectation = expected(row) else { return false }
@@ -583,6 +578,7 @@ final class DemonicMahjongSession {
             runtime.observed?.freeMetaEnabled == true ||
             runtime.observed?.goldGuardEnabled == true ||
             runtime.observed?.goldMultiplierPoints.map({ $0 != 100 }) == true ||
+            runtime.observed?.nextDraw?.state == "armed" || runtime.observed?.shopStockPending != nil ||
             runtime.observed?.oneHealthEnabled == true ||
             runtime.observed?.finalScorePoints.map({ $0 != 100 }) == true ||
             runtime.observed?.ordinaryScorePoints.map({ $0 != 100 }) == true ||

@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
-#include "MahjongTiles.h"
+#include "MahjongReadyDraw.h"
 
 static bool parse(const char *wire,TileRequest *req) {
     MGTMailboxRequest packet={1,(const unsigned char *)wire,strlen(wire)};
@@ -62,5 +62,39 @@ int main(void) {
     assert(tileMutationProved(req,&before,&after));
     attached[1].variant=c;attached[1].variantID=1;
     assert(!tileMutationProved(req,&before,&after));
+    snprintf(wire,sizeof(wire),"add_hand_tile:%s:4:-1:0:0:34",owner);
+    assert(parse(wire,&req)&&req.operation==TILE_ADD_HAND);
+    before=(TileZone){.present=true,.version=4,.rows=hands,.count=2};before.catalog[34]=c;
+    TileRow larger[]={hands[1],{.physical=c,.payload=c,.instance=789,.face=34},hands[0]};
+    after=(TileZone){.present=true,.version=5,.rows=larger,.count=3};
+    assert(tileMutationProved(req,&before,&after));
+    larger[1].instance=123;assert(!tileMutationProved(req,&before,&after));larger[1].instance=789;
+    snprintf(wire,sizeof(wire),"remove_hand_tile:%s:5:0:456:12:0",owner);
+    assert(parse(wire,&req)&&req.operation==TILE_REMOVE_HAND&&removeTileOperation(req.operation));
+    before=after;TileRow smaller[]={larger[2],larger[1]};
+    after.rows=smaller;after.count=2;after.version=6;
+    assert(tileMutationProved(req,&before,&after));
+    smaller[0]=larger[0];assert(!tileMutationProved(req,&before,&after));
+    assert(nextDrawPlayerCaller(0x39c3eb8)&&nextDrawPlayerCaller(0x3a07cd0));
+    assert(!nextDrawPlayerCaller(0x3cf530c)&&!nextDrawPlayerCaller(0x3cff2bc)&&!nextDrawPlayerCaller(0x3d0d45c));
+    TileRow distinct[]={beforeRows[0],beforeRows[1],beforeRows[2],beforeRows[3]};distinct[2].face=23;
+    before=(TileZone){.rows=distinct,.count=4,.version=7};
+    assert(nextDrawIndex(&before,12)==1&&nextDrawIndex(&before,34)==3&&nextDrawIndex(&before,33)==-1);
+    TileRow reversed[]={distinct[3],distinct[2],distinct[1],distinct[0]};
+    after=(TileZone){.rows=reversed,.count=4,.version=8};
+    assert(nextDrawFirstReverseProof(&before,&after,3));
+    assert(!nextDrawOrderedProof(&before,&after,3,0));
+    TileRow stable[]={distinct[3],distinct[0],distinct[1],distinct[2]};
+    after.rows=stable;after.version=9;
+    assert(nextDrawOrderedProof(&before,&after,3,0));
+    after.rows=stable+2;after.count=2;
+    assert(nextDrawOrderedProof(&before,&after,3,2));
+    stable[2].face=3;assert(!nextDrawOrderedProof(&before,&after,3,2));
+    ReadyTile ready=readyTileIdentity(hands[0]);
+    assert(sameReadyTile(ready,readyTileIdentity(hands[0])));
+    TileRow changedHand=hands[0];changedHand.spiritID=10014;
+    assert(!sameReadyTile(ready,readyTileIdentity(changedHand)));
+    changedHand=hands[0];changedHand.face=34;
+    assert(!sameReadyTile(ready,readyTileIdentity(changedHand)));
     puts("demonic_mahjong_tile_state_ok");
 }

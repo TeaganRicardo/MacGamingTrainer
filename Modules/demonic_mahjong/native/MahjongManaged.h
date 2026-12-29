@@ -28,11 +28,14 @@ static struct {
     const char *(*class_get_namespace)(Class *);
     int32_t (*string_length)(Object *);
     const uint16_t *(*string_chars)(Object *);
+    Object *(*array_new)(Class *, uintptr_t);
+    void (*gc_wbarrier_set_field)(Object *, void **, void *);
     uint32_t (*array_length)(Object *);
     uint32_t (*array_get_byte_length)(Object *);
     int32_t (*array_element_size)(const Class *);
     uint32_t (*array_object_header_size)(void);
     const Method *(*class_get_methods)(Class *, void **);
+    Class *(*class_get_interfaces)(Class *, void **);
     Class *(*class_from_type)(const Type *);
     bool (*type_is_byref)(const Type *);
     bool (*class_is_inited)(Class *);
@@ -60,6 +63,7 @@ static struct {
     uint32_t (*field_get_flags)(Field *);
     void (*field_static_get_value)(Field *, void *);
     Class *(*object_get_class)(Object *);
+    const Method *(*object_get_virtual_method)(Object *, const Method *);
     bool (*class_is_assignable_from)(Class *, Class *);
     void *(*thread_current)(void);
     // Unity 6 on this build uses a pointer-width opaque GC handle.
@@ -82,14 +86,14 @@ static struct {
 static bool resolveManaged(void *image) {
 #define BIND(name) if (!(managed.name = dlsym(image, "il2cpp_" #name))) return false
     BIND(domain_get); BIND(domain_get_assemblies); BIND(assembly_get_image); BIND(image_get_name);
-    BIND(get_corlib); BIND(class_from_name); BIND(class_get_methods); BIND(class_from_type);
+    BIND(get_corlib); BIND(class_from_name); BIND(class_get_methods); BIND(class_get_interfaces); BIND(class_from_type);
     BIND(class_get_element_class); BIND(class_get_rank); BIND(class_get_name); BIND(class_get_namespace);
     BIND(string_length); BIND(string_chars);
-    BIND(array_length); BIND(array_get_byte_length); BIND(array_element_size); BIND(array_object_header_size);
+    BIND(array_new); BIND(gc_wbarrier_set_field); BIND(array_length); BIND(array_get_byte_length); BIND(array_element_size); BIND(array_object_header_size);
     BIND(type_is_byref); BIND(class_is_inited); BIND(class_is_valuetype); BIND(class_value_size); BIND(method_get_name); BIND(method_get_flags); BIND(method_is_generic);
     BIND(method_get_param_count); BIND(method_get_param); BIND(method_get_return_type);
     BIND(runtime_invoke); BIND(object_unbox); BIND(object_new); BIND(string_new); BIND(value_box); BIND(class_get_field_from_name); BIND(field_get_type);
-    BIND(field_get_value); BIND(field_set_value); BIND(field_get_offset); BIND(field_get_flags); BIND(field_static_get_value); BIND(object_get_class); BIND(class_is_assignable_from);
+    BIND(field_get_value); BIND(field_set_value); BIND(field_get_offset); BIND(field_get_flags); BIND(field_static_get_value); BIND(object_get_class); BIND(object_get_virtual_method); BIND(class_is_assignable_from);
     BIND(thread_current); BIND(field_get_value_object); BIND(class_is_enum); BIND(class_enum_basetype);
     BIND(gchandle_new_weakref); BIND(gchandle_get_target); BIND(gchandle_free);
 #undef BIND
