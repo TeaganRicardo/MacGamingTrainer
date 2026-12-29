@@ -149,7 +149,7 @@ int main(void){
     manager=&mgr;global=&map;save=&saved;
     MatchOwner authority,run;
     assert(readGoldGuardOwner(&authority,&run)&&authority.refs[5]==&coins);
-    assert(bindMatchOwner(&goldGuardRun,run)&&bindMatchOwner(&goldGuardAuthority,authority));
+    assert(bindRunOwner(&goldGuardRun,run)&&bindRunOwner(&goldGuardAuthority,authority));
     Object debit={.klass=&single,.nums={-35}},gain={.klass=&single,.nums={35}};
     Object otherCoins=coins;
     assert(goldGuardArgument(&coins,&debit)->nums[0]==0&&debit.nums[0]==-35);
@@ -166,12 +166,12 @@ int main(void){
     saved.ints[2]++;
     assert(goldGuardArgument(&coins,&debit)==&debit&&!goldGuardRun.token[0]); // never carry into another run
     saved.ints[2]--;
-    assert(readGoldGuardOwner(&authority,&run)&&bindMatchOwner(&goldGuardRun,run));
+    assert(readGoldGuardOwner(&authority,&run)&&bindRunOwner(&goldGuardRun,run));
     saved.active=0;
     assert(goldGuardArgument(&coins,&debit)==&debit&&!goldGuardRun.token[0]);
     saved.active=1;
     clearGoldGuardBinding();
-    assert(readGoldGuardOwner(&authority,&run)&&bindMatchOwner(&goldMultiplierRun,run));
+    assert(readGoldGuardOwner(&authority,&run)&&bindRunOwner(&goldMultiplierRun,run));
     goldMultiplierPoints=150;
     assert(goldMultiplierValue(0x3a1f7f0,&map,100,2)==3);
     assert(goldMultiplierValue(0x3a1fd30,&map,101,2)==3);
@@ -184,6 +184,19 @@ int main(void){
     saved.ints[2]++;
     assert(goldMultiplierValue(0x3a1f7f0,&map,100,2)==2&&goldMultiplierPoints==100);
     saved.ints[2]--;
+    assert(readGoldGuardOwner(&authority,&run)&&bindRunOwner(&goldGuardRun,run)&&
+        bindRunOwner(&goldGuardAuthority,authority)&&bindRunOwner(&goldMultiplierRun,run)&&
+        bindRunOwner(&goldMultiplierAuthority,authority));
+    goldMultiplierPoints=150;
+    char oldAuthority[33];memcpy(oldAuthority,goldGuardAuthority.token,sizeof(oldAuthority));
+    noteNativeNewRun(); // Identical Saver, slot, seed, map and wrapper reused.
+    assert(goldGuardArgument(&coins,&debit)==&debit&&!goldGuardRun.token[0]);
+    assert(goldMultiplierValue(0x3a1f7f0,&map,100,2)==2&&goldMultiplierPoints==100);
+    assert(!sameRunBinding(&goldGuardAuthority,authority)&&!sameRunBinding(&goldMultiplierAuthority,authority));
+    assert(bindRunOwner(&goldGuardAuthority,authority)&&strcmp(oldAuthority,goldGuardAuthority.token));
+    // The exact same physical owner still admits profile/save-only settings.
+    MatchBinding profileOnly={0};assert(bindMatchOwner(&profileOnly,run));
+    noteNativeNewRun();assert(sameMatchBinding(&profileOnly,run));clearMatchBinding(&profileOnly);
 
     // Map Relic actions operate on the exact persisted owner, not catalog asset instances.
     Object relicA={.klass=&relicItemClass,.ints={10}},relicB={.klass=&relicItemClass,.ints={10}};

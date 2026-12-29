@@ -23,7 +23,7 @@ __attribute__((used,noinline)) static float goldMultiplierHook(Object *global,in
 }
 static void bindGoldMultiplierImage(uintptr_t image){goldMultiplierImage=image;}
 static bool goldMultiplierAvailable(void) {
-    if(!goldMultiplierImage||!economyAPI.field[ECONOMY_COINS].wrapper||!economyAPI.single)return false;
+    if(!nativeRunEpochIsReady()||!goldMultiplierImage||!economyAPI.field[ECONOMY_COINS].wrapper||!economyAPI.single)return false;
     uint8_t observed[16],expected[16];
     if(goldMultiplierInstalled)mgtArm64AbsoluteJump(expected,(uintptr_t)goldMultiplierHook);
     else memcpy(expected,goldMultiplierOriginalBytes,16);
@@ -59,9 +59,9 @@ static MatchOutcome executeGoldMultiplier(GoldMultiplierRequest request,int32_t 
     if(request.requested==100){clearGoldMultiplier();*actual=100;*hasActual=true;return MATCH_CONFIRMED;}
     MatchOwner owner,run,after,afterRun;
     if(strcmp(goldMultiplierAuthority.token,request.owner)||!readGoldGuardOwner(&owner,&run)||
-        !sameMatchBinding(&goldMultiplierAuthority,owner)||!installGoldMultiplier()||
-        !readGoldGuardOwner(&after,&afterRun)||!sameMatchBinding(&goldMultiplierAuthority,after)||
-        !bindMatchOwner(&goldMultiplierRun,afterRun))return MATCH_NOT_STARTED;
+        !sameRunBinding(&goldMultiplierAuthority,owner)||!installGoldMultiplier()||
+        !readGoldGuardOwner(&after,&afterRun)||!sameRunBinding(&goldMultiplierAuthority,after)||
+        !bindRunOwner(&goldMultiplierRun,afterRun))return MATCH_NOT_STARTED;
     goldMultiplierPoints=request.requested;
     if(!goldMultiplierSameRun())return MATCH_NOT_STARTED;
     *actual=goldMultiplierPoints;*hasActual=true;return MATCH_CONFIRMED;
@@ -70,7 +70,7 @@ static void formatGoldMultiplier(char text[256]) {
     bool same=goldMultiplierSameRun(),enabled=goldMultiplierRun.token[0]!=0;
     MatchOwner owner,run;
     bool available=goldMultiplierAvailable()&&readGoldGuardOwner(&owner,&run)&&
-        bindMatchOwner(&goldMultiplierAuthority,owner);
+        bindRunOwner(&goldMultiplierAuthority,owner);
     if(!available)clearGoldMultiplierBinding();
     const char *active=available&&(!enabled||same)?(enabled&&goldMultiplierInstalled?"true":"false"):"null";
     char token[36]="null";

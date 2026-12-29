@@ -186,6 +186,23 @@ int main(void) {
     RoleLevels fullRoles={.count=2,.rows={{.id=1,.level=7,.active=1,.passive=3},{.id=2,.level=7,.active=3,.passive=3}}};
     assert(!roleLevelsConfirmed(fullRole,fullRoles));fullRoles.rows[0].active=3;
     assert(roleLevelsConfirmed(fullRole,fullRoles));
+    // Single owned-role receipts must also preserve the other roles and
+    // the exact independent skill/pool values after the native callback.
+    RoleLevels changedRole=fullRoles;
+    changedRole.rows[1].passive=2;
+    assert(!sameRoleLevels(&fullRoles,&changedRole));
+    assert(sameRoleLevels(&fullRoles,&fullRoles));
+    TalentStatus expectedTalents={.count=2,.rows={{.id=10,.level=1,.maximum=2,.cost=500,.prices={500,1000}},
+        {.id=200,.level=1,.maximum=2,.cost=200,.prices={200,400}}}};
+    TalentStatus rebuiltTalents=expectedTalents;
+    rebuiltTalents.rows[0].runtime=(Object*)&objects[0];
+    rebuiltTalents.rows[0].saved=(Object*)&objects[1];
+    assert(sameTalentValues(&expectedTalents,&rebuiltTalents)); // legitimate native rebuild
+    rebuiltTalents.rows[1].level=2;rebuiltTalents.rows[1].cost=600;
+    assert(!sameTalentValues(&expectedTalents,&rebuiltTalents)); // target alone still matches
+    rebuiltTalents=expectedTalents;rebuiltTalents.rows[1].prices[1]=401;
+    assert(!sameTalentValues(&expectedTalents,&rebuiltTalents));
+
     RoleLevelRequest skill;
     snprintf(text,sizeof(text),"role_skill_active:%s:2:3:1,2",profileBinding.token);
     assert(parseRole(text,&skill)&&skill.kind==ROLE_ACTIVE&&skill.id==2&&skill.target==3&&!strcmp(roleLevelCommand(skill),"role_skill_active"));

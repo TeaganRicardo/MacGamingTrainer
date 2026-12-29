@@ -43,6 +43,17 @@ int main(void) {
     assert(changeSpeed(&speed,200,&actual,&hasActual)==SPEED_NOT_STARTED);
     ignoreSet=false;
     assert(neutralSpeed(&speed) && engine==3 && actualSpeed(&speed,&actual) && actual==100);
+    // Failed release must not become permanent when another stock/foreign
+    // engine write subsequently supersedes the last exact held value.
+    assert(changeSpeed(&speed,200,&actual,&hasActual)==SPEED_CONFIRMED && engine==6);
+    ignoreSet=true;
+    assert(!neutralSpeed(&speed) && speed.resetPending);
+    ignoreSet=false;
+    engine=5;
+    before=writes;
+    assert(neutralSpeed(&speed) && engine==5 && writes==before &&
+        actualSpeed(&speed,&actual) && actual==100 && !speed.resetPending);
+    engine=3;
     clamp=4;
     assert(changeSpeed(&speed,300,&actual,&hasActual)==SPEED_UNCONFIRMED && !hasActual && engine==4);
     assert(gameSpeedGet(&speed)==3 && neutralSpeed(&speed) && engine==3);

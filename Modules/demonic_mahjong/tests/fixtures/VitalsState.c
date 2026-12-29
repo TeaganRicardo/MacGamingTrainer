@@ -178,8 +178,8 @@ int main(void){
     // Game event still invalidates the prior hold and displayed capability.
     assert(bindChallengeCapability(held)&&sameChallengeCapability(held));
     char previousCapability[33];memcpy(previousCapability,challengeBinding.token,33);
-    oneHealth.epoch=challengeEpoch();
-    noteChallengeNewRun();
+    oneHealth.epoch=nativeRunEpoch();
+    noteNativeNewRun();
     assert(challengeReleaseSaveState()==CHALLENGE_REPLACED_SAVE&&!sameChallengeCapability(held));
     assert(!challengeSameSave()&&!oneHealth.save.token[0]);
     assert(bindChallengeCapability(held)&&strcmp(previousCapability,challengeBinding.token));

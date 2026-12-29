@@ -152,7 +152,7 @@ static void clearEventTarget(void){
 }
 static void clearEventChoice(void){clearEventTarget();clearMatchBinding(&eventAuthority);}
 static bool eventSameIntent(EventChoiceSnapshot *s,EventChoiceRow **row){
-    if(!sameMatchBinding(&eventIntent,s->owner)||s->version!=eventVersion||
+    if(!sameRunBinding(&eventIntent,s->owner)||s->version!=eventVersion||
         !(*row=eventRow(s,eventTarget))||managed.gchandle_get_target(eventTargetRef)!=(*row)->row||
         managed.gchandle_get_target(eventPayloadRef)!=(*row)->payload)return false;
     return true;
@@ -195,7 +195,7 @@ __attribute__((used,noinline)) static Object *eventRoot(Object *global,const Met
     eventRootAdmitted=false;
     if(armed&&eventState==EVENT_UNCONFIRMED){
         EventChoiceSnapshot after;
-        if(readEventChoices(&after,false)&&sameMatchBinding(&eventIntent,after.owner)){
+        if(readEventChoices(&after,false)&&sameRunBinding(&eventIntent,after.owner)){
             Object *target=managed.gchandle_get_target(eventTargetRef),*payload=managed.gchandle_get_target(eventPayloadRef);
             bool retained=false;
             // Inspect every raw list row, not just the current enabled set.
@@ -255,12 +255,12 @@ static MatchOutcome executeEventChoice(EventChoiceRequest req,int32_t *actual,bo
     }
     EventChoiceSnapshot before,after;EventChoiceRow *row,*now;
     if(strcmp(eventAuthority.token,req.owner)||!readEventChoices(&before,true)||
-        !sameMatchBinding(&eventAuthority,before.owner)||before.version!=req.version||
+        !sameRunBinding(&eventAuthority,before.owner)||before.version!=req.version||
         !(row=eventRow(&before,req.target))||!eventNameTerm(row->term)||!installEventChoice()||
-        !readEventChoices(&after,true)||!sameMatchBinding(&eventAuthority,after.owner)||after.version!=req.version||
+        !readEventChoices(&after,true)||!sameRunBinding(&eventAuthority,after.owner)||after.version!=req.version||
         !(now=eventRow(&after,req.target))||now->row!=row->row||now->payload!=row->payload||strcmp(now->term,row->term))return MATCH_NOT_STARTED;
     clearEventTarget();
-    if(!bindMatchOwner(&eventIntent,after.owner))return MATCH_NOT_STARTED;
+    if(!bindRunOwner(&eventIntent,after.owner))return MATCH_NOT_STARTED;
     eventTargetRef=managed.gchandle_new_weakref(now->row,false);
     eventPayloadRef=managed.gchandle_new_weakref(now->payload,false);
     if(!eventTargetRef||!eventPayloadRef){clearEventTarget();return MATCH_NOT_STARTED;}
@@ -271,14 +271,14 @@ static MatchOutcome executeEventChoice(EventChoiceRequest req,int32_t *actual,bo
 static int formatEventChoice(char *text,size_t capacity,bool includeChoices){
     static EventChoiceSnapshot s;
     bool present=readEventChoices(&s,true);
-    if(present&&eventIntent.token[0]&&!sameMatchBinding(&eventIntent,s.owner))clearEventTarget();
+    if(present&&eventIntent.token[0]&&!sameRunBinding(&eventIntent,s.owner))clearEventTarget();
     if(present&&eventState==EVENT_ARMED){
         EventChoiceRow *row;
         if(!eventSameIntent(&s,&row))eventState=EVENT_EXPIRED;
     }
     bool named=false;
     if(present)for(int32_t i=0;i<s.choices;++i)named|=s.rows[i].payload&&eventNameTerm(s.rows[i].term);
-    bool authority=present&&named&&eventHooksAvailable()&&bindMatchOwner(&eventAuthority,s.owner);
+    bool authority=present&&named&&eventHooksAvailable()&&bindRunOwner(&eventAuthority,s.owner);
     bool available=authority&&includeChoices;
     if(!authority)clearMatchBinding(&eventAuthority);
     const char *states[]={"idle","armed","applied","expired","unconfirmed"};

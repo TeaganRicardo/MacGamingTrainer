@@ -100,7 +100,7 @@ static MatchOutcome executeGuard(GuardRequest request,int32_t *actual,bool *hasA
     }
     if(!useMatch&&
         (strcmp(mapGuardBinding[request.kind].token,request.owner)||!readMapGuardValue(request.kind,&map)||
-         !sameMatchBinding(&mapGuardBinding[request.kind],map.owner)))return MATCH_NOT_STARTED;
+         !sameRunBinding(&mapGuardBinding[request.kind],map.owner)))return MATCH_NOT_STARTED;
     // Install the other verified scene's neutral hook as well where usable,
     // so this same-save setting naturally follows menu/match transitions.
     bool matchReady=guardHookAvailable(request.kind)&&installGuard(request.kind);
@@ -131,7 +131,7 @@ static void formatGuards(const MahjongMatchObservation *match,char text[512]) {
         bool matchReady=saveKnown&&owner[0]&&guardHookAvailable(kind);
         bool currentInstalled=matchReady&&guardInstalled[kind];
         MapGuardValue map;
-        bool mapKnown=saveKnown&&readMapGuardValue(kind,&map)&&bindMatchOwner(&mapGuardBinding[i],map.owner);
+        bool mapKnown=saveKnown&&readMapGuardValue(kind,&map)&&bindRunOwner(&mapGuardBinding[i],map.owner);
         bool mapReady=mapKnown&&mapGuardAvailable(guardImage);
         if(!mapKnown)clearMatchBinding(&mapGuardBinding[i]);
         if(!matchReady&&mapReady){

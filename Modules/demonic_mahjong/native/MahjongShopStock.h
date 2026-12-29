@@ -191,9 +191,9 @@ __attribute__((used,noinline)) static Object *stockDrawHook(Object *shop,Object 
     MatchOwner owner;int32_t count;
     if(shopStockAPI.installed[0]&&shopStockAPI.installed[1]&&
         stockEventOwner(&owner,&count)&&owner.refs[5]==shop){
-        if(!sameMatchBinding(&stockPoolOwner,owner)||stockPoolCount!=count){
+        if(!sameRunBinding(&stockPoolOwner,owner)||stockPoolCount!=count){
             stockPoolSize=0;stockPoolCount=count;
-            if(!bindMatchOwner(&stockPoolOwner,owner)){
+            if(!bindRunOwner(&stockPoolOwner,owner)){
                 Object *unbound=stockDrawOriginal(shop,goods,exclusive,method);stockGenerating=previous;return unbound;
             }
         }
@@ -208,9 +208,9 @@ __attribute__((used,noinline)) static Object *stockRarityHook(Object *pool,Objec
     if(caller!=shopStockAPI.image+0x3d97710||!pthread_main_np()||!active_lease.slot||!stockGenerating)return stock;
     MatchOwner owner;int32_t count;
     if(!stockEventOwner(&owner,&count)||owner.refs[5]!=stockGenerating||
-        !sameMatchBinding(&stockPoolOwner,owner)||count!=stockPoolCount)return stock;
+        !sameRunBinding(&stockPoolOwner,owner)||count!=stockPoolCount)return stock;
     ShopStock original;
-    bool selecting=stockItem(stock,&original)&&stockMayChoose(sameMatchBinding(&stockIntentOwner,owner),
+    bool selecting=stockItem(stock,&original)&&stockMayChoose(sameRunBinding(&stockIntentOwner,owner),
         stockOutcome,stockReturned,stockIntentCount,count,original,stockIntent);
     Object *iter=NULL;
     if(!callChecked(stockVirtual(pool,shopStockAPI.poolEnumerator),pool,NULL,&iter)||!isObject(iter,shopStockAPI.iterator))return stock;
@@ -237,7 +237,7 @@ __attribute__((used,noinline)) static Object *stockRarityHook(Object *pool,Objec
     if(selecting)stockNameTerm(stock,original,originalTerm);
     bool originalMatches=selecting&&sameStock(original,stockIntent)&&stockTermMatches(stockIntentTerm,originalTerm);
     if(complete&&selecting&&desired&&(!ambiguous||originalMatches)&&
-        stockEventOwner(&again,&after)&&after==count&&sameMatchBinding(&stockIntentOwner,again)){
+        stockEventOwner(&again,&after)&&after==count&&sameRunBinding(&stockIntentOwner,again)){
         stockReturned=true;
         return originalMatches?stock:desired;
     }
@@ -285,11 +285,11 @@ static bool stockActuallyOffered(MahjongShopObservation shop,ShopStock requested
 static bool stockSelectionAvailable(MatchOwner *event,int32_t *count,MahjongShopObservation *shop){
     return shopStockAPI.installed[0]&&shopStockAPI.installed[1]&&stockHooksAvailable()&&
         stockEventOwner(event,count)&&readShop(shop)&&shop->available&&shop->count==*count&&
-        sameMatchBinding(&shopBinding,shop->owner)&&sameMatchBinding(&stockPoolOwner,*event)&&
+        sameRunBinding(&shopBinding,shop->owner)&&sameRunBinding(&stockPoolOwner,*event)&&
         stockPoolCount==*count&&stockPoolHasChoices();
 }
 static bool stockCancellationAvailable(MatchOwner owner,int32_t count){
-    return stockCanCancel(sameMatchBinding(&stockIntentOwner,owner),stockOutcome,stockReturned,stockIntentCount,count);
+    return stockCanCancel(sameRunBinding(&stockIntentOwner,owner),stockOutcome,stockReturned,stockIntentCount,count);
 }
 static MatchOutcome executeShopStock(ShopStockRequest req,int32_t *actual,bool *hasActual){
     *hasActual=false;MatchOwner event;int32_t count;MahjongShopObservation shop;
@@ -299,9 +299,9 @@ static MatchOutcome executeShopStock(ShopStockRequest req,int32_t *actual,bool *
         clearShopStockIntent();*actual=0;*hasActual=true;return MATCH_CONFIRMED;
     }
     if(strcmp(shopBinding.token,req.owner)||!stockSelectionAvailable(&event,&count,&shop)||
-        count==INT32_MAX||(stockOutcome==STOCK_QUEUED&&sameMatchBinding(&stockIntentOwner,event)))return MATCH_NOT_STARTED;
+        count==INT32_MAX||(stockOutcome==STOCK_QUEUED&&sameRunBinding(&stockIntentOwner,event)))return MATCH_NOT_STARTED;
     int selected=stockPoolIndex(req.stock);
-    if(selected<0||stockPoolAmbiguous[selected]||!bindMatchOwner(&stockIntentOwner,event))return MATCH_NOT_STARTED;
+    if(selected<0||stockPoolAmbiguous[selected]||!bindRunOwner(&stockIntentOwner,event))return MATCH_NOT_STARTED;
     memcpy(stockIntentTerm,stockPoolTerms[selected],sizeof(stockIntentTerm));
     stockIntent=req.stock;stockIntentCount=count;stockOutcome=STOCK_QUEUED;stockReturned=false;
     *actual=1;*hasActual=true;return MATCH_CONFIRMED; // confirms queued intent only
@@ -309,14 +309,14 @@ static MatchOutcome executeShopStock(ShopStockRequest req,int32_t *actual,bool *
 static int formatShopStock(char *text,size_t capacity,bool includeChoices){
     MatchOwner event;int32_t count;
     bool present=stockEventOwner(&event,&count);
-    if(present&&stockIntentOwner.token[0]&&!sameMatchBinding(&stockIntentOwner,event))clearShopStockIntent();
-    if(present&&stockPoolOwner.token[0]&&!sameMatchBinding(&stockPoolOwner,event)){
+    if(present&&stockIntentOwner.token[0]&&!sameRunBinding(&stockIntentOwner,event))clearShopStockIntent();
+    if(present&&stockPoolOwner.token[0]&&!sameRunBinding(&stockPoolOwner,event)){
         clearMatchBinding(&stockPoolOwner);stockPoolSize=0;
     }
     if(present&&stockIntentOwner.token[0]&&(count<stockIntentCount||
         (stockOutcome!=STOCK_QUEUED&&count!=stockIntentCount+1)))clearShopStockIntent();
     MahjongShopObservation shop;
-    if(present&&stockOutcome==STOCK_QUEUED&&sameMatchBinding(&stockIntentOwner,event)&&count>stockIntentCount){
+    if(present&&stockOutcome==STOCK_QUEUED&&sameRunBinding(&stockIntentOwner,event)&&count>stockIntentCount){
         bool settled=readShop(&shop)&&!shop.generation&&shop.count==count;
         bool offered=settled&&stockActuallyOffered(shop,stockIntent);
         stockOutcome=stockAfterGeneration(stockOutcome,stockIntentCount,count,settled,offered);

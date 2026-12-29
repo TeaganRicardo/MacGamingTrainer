@@ -128,7 +128,7 @@ static void observeEconomy(MahjongEconomyObservation *out) {
     for(size_t i=0;i<ECONOMY_COUNT;++i) {
         EconomyReading *row=&out->row[i]; Object *wrapper;
         if(economyRead(owner,(EconomyKind)i,row,&wrapper)&&mapWriteAvailable()&&
-           bindMatchOwner(&economyAPI.field[i].binding,economyOwner(owner,wrapper,row->runSeed)))
+           bindRunOwner(&economyAPI.field[i].binding,economyOwner(owner,wrapper,row->runSeed)))
             memcpy(row->owner,economyAPI.field[i].binding.token,sizeof(row->owner));
         else clearMatchBinding(&economyAPI.field[i].binding);
     }
@@ -190,7 +190,7 @@ static EconomyOutcome executeEconomy(EconomyRequest request,int32_t *actual,bool
     MahjongMapOwner owner;
     EconomyReading before;Object *wrapper;
     if(!readMapOwner(&owner)||!economyRead(owner,request.kind,&before,&wrapper)||
-       !sameMatchBinding(&f.binding,economyOwner(owner,wrapper,before.runSeed))||
+       !sameRunBinding(&f.binding,economyOwner(owner,wrapper,before.runSeed))||
        request.requested<before.minimum||request.requested>before.maximum)return ECONOMY_NOT_STARTED;
     if(before.value==request.requested) {
         *actual=before.value;*hasActual=true;return ECONOMY_CONFIRMED;
@@ -202,7 +202,7 @@ static EconomyOutcome executeEconomy(EconomyRequest request,int32_t *actual,bool
     if(result==MAP_NOT_STARTED)return ECONOMY_NOT_STARTED;
     EconomyReading after;Object *current;
     if(economyRead(owner,request.kind,&after,&current)&&current==wrapper&&
-       sameMatchBinding(&f.binding,economyOwner(owner,current,after.runSeed))) {
+       sameRunBinding(&f.binding,economyOwner(owner,current,after.runSeed))) {
         *actual=after.value;*hasActual=true;
     }
     return result==MAP_INVOKED&&*hasActual&&*actual==request.requested?ECONOMY_CONFIRMED:ECONOMY_UNCONFIRMED;

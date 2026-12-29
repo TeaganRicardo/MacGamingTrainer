@@ -129,7 +129,7 @@ static void formatShop(char text[256]) {
     bool available=present&&shop.available;
     if(available) {
         if(shopBindingCount!=shop.count||shopBindingVersion!=shop.version)clearShopBinding();
-        available=bindMatchOwner(&shopBinding,shop.owner);
+        available=bindRunOwner(&shopBinding,shop.owner);
         shopBindingCount=shop.count;shopBindingVersion=shop.version;
     }
     if(!available)clearShopBinding();
@@ -154,10 +154,10 @@ static MatchOutcome executeShopRefresh(ShopRefreshRequest request,int32_t *actua
     *hasActual=false;
     MahjongShopObservation before,after;
     if(strcmp(request.owner,shopBinding.token)||!readShop(&before)||!before.available||
-        !sameMatchBinding(&shopBinding,before.owner)||shopBindingCount!=before.count||
+        !sameRunBinding(&shopBinding,before.owner)||shopBindingCount!=before.count||
         shopBindingVersion!=before.version||before.count+1!=request.requested||
         !shopReadBool(shopAPI.sufficient,before.owner.refs[5]))return MATCH_NOT_STARTED;
-    if(!readShop(&after)||!after.available||!sameMatchBinding(&shopBinding,after.owner)||
+    if(!readShop(&after)||!after.available||!sameRunBinding(&shopBinding,after.owner)||
         before.count!=after.count||before.version!=after.version)return MATCH_NOT_STARTED;
     Object *ignored;
     if(!callChecked(shopAPI.refreshCall,before.owner.refs[5],NULL,&ignored))return MATCH_UNCONFIRMED;

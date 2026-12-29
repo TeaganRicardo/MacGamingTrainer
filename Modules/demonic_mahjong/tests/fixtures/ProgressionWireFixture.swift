@@ -137,6 +137,20 @@ enum ProgressionWireFixture {
             names:["LingYong/Individual/1_real/Name":["en":"Actual Figurine","zh-CN":"真实灵俑"]])
         try check(collectionPage.controls["unlockSpiritCollectionChoice"]?.choices?.first?.names?["en"]=="Actual Figurine","exact native resource term label")
         try check(collectionPage.controls["unlockAllCollections"]?.binding==collectionBinding,"batch authority exact four catalogs")
+        // Actual installed catalog examples: relic 10020 names term 10019,
+        // and the DLC tribute 20028 deliberately uses a LingYong key.
+        let relicTerm="Relic/Individual/10019_f9fbc151ce04eda4cbb0afd19484f9f6/Name"
+        let DLCOfferingTerm="LingYong/Individual/20028_ea486e14324412b4da9c873b8df5ebe7/Name"
+        let exactTerms=Collections(spirit:spiritual,
+            relic:.init(catalog:[10020],discovered:[],terms:["10020":relicTerm]),
+            offering:.init(catalog:[20028],discovered:[],terms:["20028":DLCOfferingTerm]),tile:incomplete)
+        DemonicMahjongCollectionDiscovery.project(&collectionPage,owner:owner,status:exactTerms,writable:true,
+            names:[relicTerm:["en":"Mount Tai Rock","zh-CN":"泰山石"],
+                   DLCOfferingTerm:["en":"Replicate lv.1","zh-CN":"复刻 lv.1"]])
+        try check(collectionPage.controls["unlockRelicCollectionChoice"]?.choices?.first?.names?["en"]=="Mount Tai Rock" &&
+            collectionPage.controls["unlockOfferingCollectionChoice"]?.choices?.first?.names?["zh-CN"]=="复刻 lv.1",
+            "runtime exact signed localization terms need not resemble the catalog ID/domain")
+
         DemonicMahjongCollectionDiscovery.project(&collectionPage,owner:owner,status:.init(spirit:spiritual,relic:nil,offering:offerings,tile:incomplete),writable:true)
         try check(collectionPage.controls["unlockAllCollections"]?.binding==nil && collectionPage.controls["unlockSpiritCollection"]?.binding != nil,"partial catalog keeps unrelated categories usable")
         let eligibilityBinding:BackendFields=["profileOwner":.string(owner),"eligibilityCatalog":.string("2;4")]

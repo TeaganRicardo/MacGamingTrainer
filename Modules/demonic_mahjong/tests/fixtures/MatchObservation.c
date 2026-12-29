@@ -715,6 +715,15 @@ int main(void) {
     hp.unityID = 0; // Unity's destroyed-object state, not merely a retained reference.
     assert(observeMatch(&r) && !r.health.present && r.soul.present);
     hp.unityID = 1;
+    // DebugForceWin neutralizes AI before adding one player point. At
+    // Decimal.MaxValue this would partially mutate then throw.
+    setFakeDecimal(&score,(((__int128)1)<<96)-1);
+    setFakeDecimal(&opposingScore,37);
+    assert(observeMatch(&r)&&!r.canForceWin&&strlen(r.scoreOwner)==32);
+    MatchForceWinRequest saturated;
+    strcpy(saturated.owner,r.scoreOwner);
+    assert(executeMatchForceWin(saturated,&actual,&hasActual)==MATCH_NOT_STARTED&&!hasActual&&
+           !forcedWins&&!scene.flag&&fakeDecimal(opposingScore.ints)==37);
     setFakeDecimal(&score,-5);
     assert(observeMatch(&r) && r.canForceWin && strlen(r.scoreOwner)==32);
     MatchForceWinRequest forceRequest;

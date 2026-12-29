@@ -10,7 +10,7 @@ static bool goldMultiplierSameRun(void) {
     if(!goldMultiplierRun.token[0]||goldMultiplierPoints==100)return false;
     MatchOwner run;bool active;
     if(!goldRunOwner(&run,&active))return false;
-    if(!active||!sameMatchBinding(&goldMultiplierRun,run)){clearGoldMultiplier();return false;}
+    if(!active||!sameRunBinding(&goldMultiplierRun,run)){clearGoldMultiplier();return false;}
     return true;
 }
 static float goldMultiplierValue(uintptr_t caller,Object *global,int32_t kind,float stock) {
@@ -20,7 +20,7 @@ static float goldMultiplierValue(uintptr_t caller,Object *global,int32_t kind,fl
         !isfinite(stock)||stock<=0||!goldMultiplierSameRun())return stock;
     MatchOwner authority,run;
     if(!readGoldGuardOwner(&authority,&run)||authority.refs[0]!=global||
-        !sameMatchBinding(&goldMultiplierRun,run))return stock;
+        !sameRunBinding(&goldMultiplierRun,run))return stock;
     float adjusted=stock*((float)goldMultiplierPoints/100.0f);
     return isfinite(adjusted)?adjusted:stock;
 }

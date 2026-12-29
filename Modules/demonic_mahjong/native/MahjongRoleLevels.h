@@ -80,6 +80,12 @@ static bool sameRoleLevel(RoleLevel a, RoleLevel b) {
     return a.id == b.id && a.level == b.level && a.active == b.active && a.passive == b.passive &&
         a.pool == b.pool && a.exclusive == b.exclusive;
 }
+static bool sameRoleLevels(const RoleLevels *expected,const RoleLevels *actual) {
+    if(expected->count!=actual->count)return false;
+    for(int32_t i=0;i<expected->count;++i)
+        if(!sameRoleLevel(expected->rows[i],actual->rows[i]))return false;
+    return true;
+}
 static bool readRoleLevels(MahjongLiveProfile p, Object *handle, RoleLevels *out) {
     Object *list;
     if (!roleAPI.ready || !handle || !profileCurrent(p, handle) ||
@@ -220,8 +226,7 @@ static CurrencyOutcome executeRoleSkill(RoleLevelRequest r, MahjongLiveProfile p
     if(!observeMahjong(&after,&next)||!readRoleLevels(next,handle,&updated)||!roleLevelsMatch(r,updated))
         return CURRENCY_UNCONFIRMED;
     before.rows[index]=expected;
-    for(int32_t i=0;i<before.count;++i)if(!sameRoleLevel(before.rows[i],updated.rows[i]))
-        return CURRENCY_UNCONFIRMED;
+    if(!sameRoleLevels(&before,&updated))return CURRENCY_UNCONFIRMED;
     *actual=r.target;*hasActual=true;return CURRENCY_CONFIRMED;
 }
 static CurrencyOutcome executeRoleLevels(RoleLevelRequest r, int32_t *actual, bool *hasActual) {
@@ -271,10 +276,7 @@ static CurrencyOutcome executeRoleLevels(RoleLevelRequest r, int32_t *actual, bo
     }
     MahjongObservation after = {0}; MahjongLiveProfile next = {0}; RoleLevels updated = {0};
     *hasActual = observeMahjong(&after,&next) && readRoleLevels(next,handle,&updated) && roleLevelsConfirmed(r,updated);
-    if (*hasActual && !r.id) {
-        for(int32_t i=0;i<before.count;++i)
-            if(!sameRoleLevel(before.rows[i],updated.rows[i])){*hasActual=false;break;}
-    }
+    if (*hasActual && !sameRoleLevels(&before,&updated)) *hasActual=false;
     if (*hasActual) *actual = r.target;
     return *hasActual ? CURRENCY_CONFIRMED : started ? CURRENCY_UNCONFIRMED : CURRENCY_NOT_STARTED;
 }

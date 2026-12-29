@@ -25,7 +25,7 @@ static int formatMapVitals(char *text,size_t capacity) {
         any=true;
         snprintf(values[i],sizeof(values[i]),"%d",v.value);
         snprintf(caps[i],sizeof(caps[i]),"%d",v.cap);
-        if(mapWriteAvailable()&&mapVitalMirror((GuardKind)i,v)&&sameMatchBinding(&mapGuardBinding[i],v.owner))
+        if(mapWriteAvailable()&&mapVitalMirror((GuardKind)i,v)&&sameRunBinding(&mapGuardBinding[i],v.owner))
             snprintf(tokens[i],sizeof(tokens[i]),"\"%s\"",mapGuardBinding[i].token);
     }
     if(!any)return snprintf(text,capacity,"null");
@@ -40,7 +40,7 @@ static MatchOutcome executeMapVital(VitalRequest request,int32_t *actual,bool *h
     MatchBinding *binding=&mapGuardBinding[kind];
     MapGuardValue before;
     if(!binding->token[0]||strcmp(binding->token,request.owner)||!mapWriteAvailable()||
-        !readMapGuardValue(kind,&before)||!sameMatchBinding(binding,before.owner)||!mapVitalMirror(kind,before)||
+        !readMapGuardValue(kind,&before)||!sameRunBinding(binding,before.owner)||!mapVitalMirror(kind,before)||
         (!maximum&&request.requested>before.cap))return MATCH_NOT_STARTED;
     int32_t prior=maximum?before.cap:before.value;
     if(prior==request.requested){
@@ -55,7 +55,7 @@ static MatchOutcome executeMapVital(VitalRequest request,int32_t *actual,bool *h
     if(invoked==MAP_NOT_STARTED)return MATCH_NOT_STARTED;
     MapGuardValue after;
     bool other=false;
-    if(readMapGuardValue(kind,&after)&&sameMatchBinding(binding,after.owner)&&mapVitalMirror(kind,after)){
+    if(readMapGuardValue(kind,&after)&&sameRunBinding(binding,after.owner)&&mapVitalMirror(kind,after)){
         *actual=maximum?after.cap:after.value;*hasActual=true;
         other=maximum?after.value<=after.cap:after.cap==before.cap;
     }

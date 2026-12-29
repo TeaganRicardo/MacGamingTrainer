@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 
 // All references are reacquired through SceneHelper on the Unity main thread.
 // These are observations of specific game fields, not evidence that a write,
@@ -193,9 +194,16 @@ typedef struct { MatchDrawOwner draw; MatchScoreOwner score; MatchWinOwner win; 
 typedef struct {
     uintptr_t refs[MATCH_OWNER_MAX_REFS];
     size_t count;
-    uint64_t seed;
+    uint64_t seed, runEpoch;
     char token[33];
 } MatchBinding;
+// One actual GameMapMgr New Game event, shared by every run-local owner.
+// Profile/save-only settings deliberately keep their existing lifetime.
+static _Atomic uint64_t nativeRunGeneration;
+static bool nativeRunEpochReady;
+static bool nativeRunEpochIsReady(void){return nativeRunEpochReady;}
+static uint64_t nativeRunEpoch(void){return atomic_load_explicit(&nativeRunGeneration,memory_order_acquire);}
+static void noteNativeNewRun(void){atomic_fetch_add_explicit(&nativeRunGeneration,1,memory_order_acq_rel);}
 static MatchBinding drawBinding, scoreBinding, winBinding;
 static void clearMatchBinding(MatchBinding *binding) {
     for (size_t i = 0; i < binding->count; ++i)
@@ -223,6 +231,17 @@ static bool bindMatchOwner(MatchBinding *binding, MatchOwner owner) {
     uint64_t nonce[2];
     arc4random_buf(nonce, sizeof(nonce));
     snprintf(binding->token, sizeof(binding->token), "%016" PRIx64 "%016" PRIx64, nonce[0], nonce[1]);
+    return true;
+}
+static bool sameRunBinding(MatchBinding *binding,MatchOwner owner) {
+    return binding->runEpoch==nativeRunEpoch()&&sameMatchBinding(binding,owner);
+}
+static bool bindRunOwner(MatchBinding *binding,MatchOwner owner) {
+    uint64_t epoch=nativeRunEpoch();
+    if(binding->runEpoch!=epoch)clearMatchBinding(binding);
+    if(!bindMatchOwner(binding,owner))return false;
+    if(epoch!=nativeRunEpoch()){clearMatchBinding(binding);return false;}
+    binding->runEpoch=epoch;
     return true;
 }
 static void clearDrawBinding(void) { clearMatchBinding(&drawBinding); }
@@ -338,6 +357,12 @@ static bool observeMatchOwner(MahjongMatchObservation *out, MatchOwners *owners)
     }
     return true;
 }
+// DebugForceWin first neutralizes the opponent, then adds exactly one
+// Decimal point to the player. Avoid the known partial write when the score
+// has already saturated at Decimal.MaxValue through ordinary scoring.
+static bool forceWinScoreAdmissible(MatchDecimal player) {
+    return player.present && strcmp(player.value,"79228162514264337593543950335")!=0;
+}
 static bool observeMatch(MahjongMatchObservation *out) {
     MatchOwners owners;
     bool ok = observeMatchOwner(out, &owners);
@@ -350,7 +375,7 @@ static bool observeMatch(MahjongMatchObservation *out) {
         memcpy(out->scoreOwner, scoreBinding.token, sizeof(out->scoreOwner));
     else
         clearScoreBinding();
-    out->canForceWin = out->scoreOwner[0] && matchAPI.forceWin && matchAPI.decimalCompare;
+    out->canForceWin = out->scoreOwner[0] && matchAPI.forceWin && matchAPI.decimalCompare && forceWinScoreAdmissible(out->playerScore);
     if (ok && matchAPI.changeWinSlots && owners.win.count && bindMatchOwner(&winBinding, owners.win))
         memcpy(out->winOwner, winBinding.token, sizeof(out->winOwner));
     else

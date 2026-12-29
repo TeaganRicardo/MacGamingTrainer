@@ -145,7 +145,7 @@ static bool parseMapSpiritReplace(const MGTMailboxRequest *request,MapSpiritRepl
 static MatchOutcome beginMapSpiritReplace(MapSpiritReplaceRequest req,uint64_t epoch,SpiritReplacementCompletion completion) {
     if(!epoch||pendingSpiritReplacement.epoch||!completion||strcmp(req.owner,mapSpiritBinding.token)||req.version!=mapSpiritVersion)return MATCH_NOT_STARTED;
     MapSpiritObservation before;if(!readMapSpirits(&before,true))return MATCH_NOT_STARTED;
-    bool ready=sameMatchBinding(&mapSpiritBinding,before.owner)&&before.version==req.version&&before.count==req.count&&
+    bool ready=sameRunBinding(&mapSpiritBinding,before.owner)&&before.version==req.version&&before.count==req.count&&
         before.owned[req.index]==req.oldId&&(!req.newId||before.catalogKnown);
     unsigned duplicates=0;Object *replacement=NULL,*oldPayload=NULL,*ignored;
     for(int32_t i=0;i<before.count;++i)if(before.owned[i]==req.oldId)++duplicates;
@@ -155,7 +155,7 @@ static MatchOutcome beginMapSpiritReplace(MapSpiritReplaceRequest req,uint64_t e
         isObject(oldPayload,mapSpiritAPI.payload)&&installSpiritReplace();
     Object *list=ready?managed.object_new(spiritReplaceAPI.list):NULL;
     ready=ready&&list&&callChecked(spiritReplaceAPI.ctor,list,NULL,&ignored)&&callChecked(spiritReplaceAPI.listAdd,list,(void *[]){oldPayload},&ignored)&&
-        bindMatchOwner(&pendingSpiritReplacement.owner,before.owner)&&bindMatchOwner(&pendingSpiritReplacement.oldPayload,(MatchOwner){{oldPayload},1,0});
+        bindRunOwner(&pendingSpiritReplacement.owner,before.owner)&&bindMatchOwner(&pendingSpiritReplacement.oldPayload,(MatchOwner){{oldPayload},1,0});
     if(!ready){disposeMapSpirits(&before);cancelMapSpiritReplace(0);return MATCH_NOT_STARTED;}
     pendingSpiritReplacement.request=req;pendingSpiritReplacement.completion=completion;
     memcpy(pendingSpiritReplacement.owned,before.owned,(size_t)before.count*sizeof(int32_t));pendingSpiritReplacement.epoch=epoch;
@@ -170,7 +170,7 @@ static MatchOutcome completeMapSpiritReplace(uint64_t epoch,bool (*mayContinue)(
     if(!epoch||pendingSpiritReplacement.epoch!=epoch||!pendingSpiritReplacement.queued)return MATCH_NOT_STARTED;
     if(!pendingSpiritReplacement.success||!mayContinue||!mayContinue(epoch)){cancelMapSpiritReplace(epoch);return MATCH_UNCONFIRMED;}
     MapSpiritReplaceRequest req=pendingSpiritReplacement.request;MapSpiritObservation current,after={0};
-    bool ready=readMapSpirits(&current,true)&&sameMatchBinding(&pendingSpiritReplacement.owner,current.owner)&&
+    bool ready=readMapSpirits(&current,true)&&sameRunBinding(&pendingSpiritReplacement.owner,current.owner)&&
         mapSpiritExactlyRemoved((MapSpiritObservation){.owned=pendingSpiritReplacement.owned,.count=req.count,.version=req.version},current,req.index);
     if(!req.newId){disposeMapSpirits(&current);cancelMapSpiritReplace(epoch);return ready?MATCH_CONFIRMED:MATCH_UNCONFIRMED;}
     ready=ready&&current.catalogKnown&&current.canAdd;Object *payload=NULL,*result;
@@ -182,7 +182,7 @@ static MatchOutcome completeMapSpiritReplace(uint64_t epoch,bool (*mayContinue)(
     // unless the exact live claimed ticket still authorizes another write.
     bool invoked=can&&*can&&mayContinue(epoch)&&callChecked(mapSpiritAPI.add,current.global,(void *[]){array},&result)&&isObject(result,api.boolean);
     const uint8_t *added=invoked?managed.object_unbox(result):NULL;
-    bool confirmed=added&&*added&&readMapSpirits(&after,false)&&sameMatchBinding(&pendingSpiritReplacement.owner,after.owner)&&mapSpiritExactlyAdded(current,after,req.newId);
+    bool confirmed=added&&*added&&readMapSpirits(&after,false)&&sameRunBinding(&pendingSpiritReplacement.owner,after.owner)&&mapSpiritExactlyAdded(current,after,req.newId);
     disposeMapSpirits(&current);disposeMapSpirits(&after);cancelMapSpiritReplace(epoch);
     return confirmed?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
 }

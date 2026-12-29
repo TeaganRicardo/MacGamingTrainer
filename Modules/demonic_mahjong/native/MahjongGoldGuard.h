@@ -23,7 +23,7 @@ __attribute__((used,noinline)) static void goldModifyHook(Object *subject,Object
 }
 static void bindGoldGuardImage(uintptr_t image){goldGuardImage=image;}
 static bool goldGuardAvailable(void) {
-    if(!goldGuardImage||!economyAPI.field[ECONOMY_COINS].wrapper||!economyAPI.single)return false;
+    if(!nativeRunEpochIsReady()||!goldGuardImage||!economyAPI.field[ECONOMY_COINS].wrapper||!economyAPI.single)return false;
     uint8_t observed[16],expected[16];
     if(goldGuardInstalled)mgtArm64AbsoluteJump(expected,(uintptr_t)goldModifyHook);
     else memcpy(expected,goldModifyOriginalBytes,16);
@@ -52,16 +52,16 @@ static MatchOutcome executeGoldGuard(GoldGuardRequest request,int32_t *actual,bo
     if(!request.requested){clearGoldGuard();*actual=0;*hasActual=true;return MATCH_CONFIRMED;}
     MatchOwner owner,run,after,afterRun;
     if(strcmp(goldGuardAuthority.token,request.owner)||!readGoldGuardOwner(&owner,&run)||
-        !sameMatchBinding(&goldGuardAuthority,owner)||!installGoldGuard()||
-        !readGoldGuardOwner(&after,&afterRun)||!sameMatchBinding(&goldGuardAuthority,after)||
-        !bindMatchOwner(&goldGuardRun,afterRun)||!goldGuardSameRun())return MATCH_NOT_STARTED;
+        !sameRunBinding(&goldGuardAuthority,owner)||!installGoldGuard()||
+        !readGoldGuardOwner(&after,&afterRun)||!sameRunBinding(&goldGuardAuthority,after)||
+        !bindRunOwner(&goldGuardRun,afterRun)||!goldGuardSameRun())return MATCH_NOT_STARTED;
     *actual=1;*hasActual=true;return MATCH_CONFIRMED;
 }
 static void formatGoldGuard(char text[256]) {
     bool same=goldGuardSameRun(),enabled=goldGuardRun.token[0]!=0;
     MatchOwner owner,run;
     bool available=goldGuardAvailable()&&readGoldGuardOwner(&owner,&run)&&
-        bindMatchOwner(&goldGuardAuthority,owner);
+        bindRunOwner(&goldGuardAuthority,owner);
     if(!available)clearGoldGuardBinding();
     const char *active=available&&(!enabled||same)?(enabled&&goldGuardInstalled?"true":"false"):"null";
     char token[36]="null";

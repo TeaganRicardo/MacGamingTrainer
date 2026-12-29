@@ -60,7 +60,8 @@ static bool neutralSpeed(MahjongSpeed *speed) {
     speed->points = 100; // all subsequent stock writes are neutral, even if readback fails
     if (!validSpeedStock(raw)) { speed->resetPending = speed->owned; return false; }
     if (speed->resetPending && !ownsSpeed(speed, raw)) {
-        if (raw != speed->stock) return false;
+        // A subsequent observed engine value displaced the last exact held
+        // readback. Never restore stale stock over that independent write.
         speed->owned = speed->resetPending = false;
         return true;
     }

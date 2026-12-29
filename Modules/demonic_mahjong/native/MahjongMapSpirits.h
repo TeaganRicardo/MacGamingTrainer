@@ -126,7 +126,7 @@ static MatchOutcome executeMapSpiritAcquire(MapSpiritAcquireRequest req) {
     if(strcmp(req.owner,mapSpiritBinding.token)||req.version!=mapSpiritVersion)return MATCH_NOT_STARTED;
     MapSpiritObservation before,after={0};
     if(!readMapSpirits(&before,true))return MATCH_NOT_STARTED;
-    bool ready=sameMatchBinding(&mapSpiritBinding,before.owner)&&before.version==req.version&&before.count==req.count&&before.catalogKnown&&before.canAdd;
+    bool ready=sameRunBinding(&mapSpiritBinding,before.owner)&&before.version==req.version&&before.count==req.count&&before.catalogKnown&&before.canAdd;
     Object *payload=NULL,*result;
     if(ready)for(int32_t i=0;i<before.catalogCount;++i)if(before.catalog[i].id==req.id&&before.catalog[i].term==req.term)payload=before.catalog[i].payload;
     Object *array=singleStockItemArray(mapSpiritAPI.itemArray,payload);
@@ -135,12 +135,12 @@ static MatchOutcome executeMapSpiritAcquire(MapSpiritAcquireRequest req) {
     if(!ready||!can||!*can){disposeMapSpirits(&before);return MATCH_NOT_STARTED;}
     bool invoked=callChecked(mapSpiritAPI.add,before.global,(void *[]){array},&result)&&isObject(result,api.boolean);
     const uint8_t *added=invoked?managed.object_unbox(result):NULL;
-    bool confirmed=added&&*added&&readMapSpirits(&after,false)&&sameMatchBinding(&mapSpiritBinding,after.owner)&&mapSpiritExactlyAdded(before,after,req.id);
+    bool confirmed=added&&*added&&readMapSpirits(&after,false)&&sameRunBinding(&mapSpiritBinding,after.owner)&&mapSpiritExactlyAdded(before,after,req.id);
     disposeMapSpirits(&before);disposeMapSpirits(&after);return confirmed?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
 }
 static int formatMapSpirits(char *text,size_t capacity,bool replaceAvailable) {
     MapSpiritObservation r;
-    if(!readMapSpirits(&r,true)||!bindMatchOwner(&mapSpiritBinding,r.owner)){disposeMapSpirits(&r);clearMapSpiritBinding();return snprintf(text,capacity,"null");}
+    if(!readMapSpirits(&r,true)||!bindRunOwner(&mapSpiritBinding,r.owner)){disposeMapSpirits(&r);clearMapSpiritBinding();return snprintf(text,capacity,"null");}
     mapSpiritVersion=r.version;int n=snprintf(text,capacity,"{\"owner\":\"%s\",\"version\":%d,\"owned\":[",mapSpiritBinding.token,r.version);
     if(n<0||(size_t)n>=capacity)goto overflow;
     size_t used=(size_t)n;

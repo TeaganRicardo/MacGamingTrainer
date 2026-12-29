@@ -60,19 +60,29 @@ __attribute__((used,noinline)) static Object *huGuardConsume(Object *slots,Objec
     // The stock function selects/occupies one real slot, advances the cursor
     // and creates the player's normal winning tween. Never roll that back.
     Object *tween=huGuardOriginal(slots,display,mPai,method);
-    if(preserve&&isObject(tween,huGuardTween)){
+    if(preserve){
         MahjongMatchObservation after={0};MatchOwner current=readCountGuard(COUNT_HU,&after);
-        if(countGuardSame(COUNT_HU,current)&&current.refs[3]==slots&&after.winSlots.present&&after.huSlotCursor.present&&
-            consumedOneHuSlot(before.winSlots.value,before.huSlotCursor.value,after.winSlots.value,after.huSlotCursor.value)){
-            int32_t one=1;Object *ignored;
-            huAppendInFlight=true;
-            bool invoked=callChecked(matchAPI.changeWinSlots,slots,(void *[]){&one},&ignored);
-            huAppendInFlight=false;
-            MahjongMatchObservation final={0};MatchOwner last=readCountGuard(COUNT_HU,&final);
-            if(!invoked||!countGuardSame(COUNT_HU,last)||!final.winSlots.present||!final.huSlotCursor.present||
-                !huSlotAppended(before.winSlots.value,after.huSlotCursor.value,final.winSlots.value,final.huSlotCursor.value))
-                clearCountGuard(COUNT_HU);
+        if(!countGuardSame(COUNT_HU,current)||current.refs[3]!=slots||!after.winSlots.present||!after.huSlotCursor.present){
+            clearCountGuard(COUNT_HU);
+            return tween;
         }
+        HuConsumption consumed=observedHuConsumption(isObject(tween,huGuardTween),before.winSlots.value,
+            before.huSlotCursor.value,after.winSlots.value,after.huSlotCursor.value);
+        if(consumed==HU_NO_CONSUMPTION)return tween;
+        if(consumed!=HU_CONSUMED_ONE){
+            // The original may have consumed a real slot despite lacking
+            // a normal returned tween. Do not claim retention or add blindly.
+            clearCountGuard(COUNT_HU);
+            return tween;
+        }
+        int32_t one=1;Object *ignored;
+        huAppendInFlight=true;
+        bool invoked=callChecked(matchAPI.changeWinSlots,slots,(void *[]){&one},&ignored);
+        huAppendInFlight=false;
+        MahjongMatchObservation final={0};MatchOwner last=readCountGuard(COUNT_HU,&final);
+        if(!invoked||!countGuardSame(COUNT_HU,last)||!final.winSlots.present||!final.huSlotCursor.present||
+            !huSlotAppended(before.winSlots.value,after.huSlotCursor.value,final.winSlots.value,final.huSlotCursor.value))
+            clearCountGuard(COUNT_HU);
     }
     return tween;
 }

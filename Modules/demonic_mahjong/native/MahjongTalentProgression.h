@@ -86,6 +86,17 @@ typedef struct {
     TalentRow rows[TALENT_LIMIT];
     Object *manager,*runtimeList,*saveList;
 } TalentStatus;
+// Runtime objects are rebuilt by the game's Init, so compare the full
+// exact profile value roster rather than requiring stale object identity.
+static bool sameTalentValues(const TalentStatus *expected,const TalentStatus *actual) {
+    if(expected->count!=actual->count)return false;
+    for(int32_t i=0;i<expected->count;++i){
+        const TalentRow *a=&expected->rows[i],*b=&actual->rows[i];
+        if(a->id!=b->id||a->level!=b->level||a->maximum!=b->maximum||a->cost!=b->cost||
+           memcmp(a->prices,b->prices,(size_t)a->maximum*sizeof(a->prices[0])))return false;
+    }
+    return true;
+}
 static int32_t talentCost(TalentRow row,int32_t level) {
     if(level<0||level>row.maximum)return -1;
     int64_t sum=0;
@@ -259,8 +270,8 @@ static CurrencyOutcome executeTalent(TalentRequest request,int32_t *actual,bool 
     if(!observeMahjong(&after,&next)||!readTalentStatus(next,handle,&updated)||
        updated.manager!=before.manager||updated.managerID!=before.managerID)return CURRENCY_UNCONFIRMED;
     int verified=talentRowIndex(request,&updated);
-    if(verified<0||updated.rows[verified].level!=target||updated.rows[verified].cost!=cost||
-       updated.rows[verified].maximum!=row.maximum)return CURRENCY_UNCONFIRMED;
+    before.rows[index].level=target;before.rows[index].cost=cost;
+    if(verified<0||!sameTalentValues(&before,&updated))return CURRENCY_UNCONFIRMED;
     *actual=target;*hasActual=true;return CURRENCY_CONFIRMED;
 }
 #endif

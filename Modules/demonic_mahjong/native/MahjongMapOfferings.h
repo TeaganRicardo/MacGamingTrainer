@@ -194,7 +194,7 @@ static MatchOutcome executeMapOffering(MapOfferingRequest req) {
     if(strcmp(req.owner,mapOfferingBinding.token)||req.version!=mapOfferingVersion)return MATCH_NOT_STARTED;
     MapOfferingObservation before,intermediate={0},after={0};
     if(!readMapOfferings(&before,req.newId>0))return MATCH_NOT_STARTED;
-    bool ready=sameMatchBinding(&mapOfferingBinding,before.owner)&&before.version==req.version&&before.count==req.count;
+    bool ready=sameRunBinding(&mapOfferingBinding,before.owner)&&before.version==req.version&&before.count==req.count;
     if(ready&&req.index>=0)ready=before.owned[req.index].id==req.oldId&&before.owned[req.index].level==req.oldLevel;
     Object *array=NULL,*tuple=NULL,*result=NULL,*display=NULL;
     if(ready&&req.newId>0)array=singleStockItemArray(mapOfferingAPI.itemArray,offeringChoice(&before,req.newId,req.newLevel));
@@ -226,20 +226,20 @@ static MatchOutcome executeMapOffering(MapOfferingRequest req) {
     if(req.index>=0) {
         invoked=callChecked(mapOfferingAPI.remove,before.global,(void *[]){tuple},&result);
         if(req.newId>0) {
-            bool removed=invoked&&readMapOfferings(&intermediate,true)&&sameMatchBinding(&mapOfferingBinding,intermediate.owner)&&
+            bool removed=invoked&&readMapOfferings(&intermediate,true)&&sameRunBinding(&mapOfferingBinding,intermediate.owner)&&
                 offeringExactlyChanged(before,intermediate,req.index,0,0)&&intermediate.canAdd;
             array=removed?singleStockItemArray(mapOfferingAPI.itemArray,offeringChoice(&intermediate,req.newId,req.newLevel)):NULL;
             invoked=removed&&offeringAdmits(intermediate.global,array)&&callChecked(mapOfferingAPI.add,intermediate.global,(void *[]){array},&result);
         }
     } else invoked=callChecked(mapOfferingAPI.add,before.global,(void *[]){array},&result);
-    bool confirmed=invoked&&readMapOfferings(&after,false)&&sameMatchBinding(&mapOfferingBinding,after.owner)&&
+    bool confirmed=invoked&&readMapOfferings(&after,false)&&sameRunBinding(&mapOfferingBinding,after.owner)&&
         offeringExactlyChanged(before,after,req.index,req.newId,req.newLevel);
     disposeMapOfferings(&before);disposeMapOfferings(&intermediate);disposeMapOfferings(&after);
     return confirmed?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
 }
 static int formatMapOfferings(char *text,size_t capacity) {
     MapOfferingObservation r;
-    if(!readMapOfferings(&r,true)||!bindMatchOwner(&mapOfferingBinding,r.owner)){disposeMapOfferings(&r);clearMapOfferingBinding();return snprintf(text,capacity,"null");}
+    if(!readMapOfferings(&r,true)||!bindRunOwner(&mapOfferingBinding,r.owner)){disposeMapOfferings(&r);clearMapOfferingBinding();return snprintf(text,capacity,"null");}
     mapOfferingVersion=r.version;
     int n=snprintf(text,capacity,"{\"owner\":\"%s\",\"version\":%d,\"owned\":[",mapOfferingBinding.token,r.version);
     if(n<0||(size_t)n>=capacity)goto overflow;

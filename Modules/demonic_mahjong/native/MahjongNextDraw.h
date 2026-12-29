@@ -41,7 +41,7 @@ __attribute__((used,noinline)) static Object *nextDrawHook(Object *deck,int32_t 
         !nextDrawPlayerCaller(caller-nextDrawImage)||count<=0)
         return nextDrawOriginal(deck,count,method);
     TileZone before={0},reordered={0},after={0};
-    if(!readTileZone(TILE_DECK,&before)||!sameMatchBinding(&nextDrawRun,before.owner)||deck!=before.owner.refs[2]) {
+    if(!readTileZone(TILE_DECK,&before)||!sameRunBinding(&nextDrawRun,before.owner)||deck!=before.owner.refs[2]) {
         finishNextDraw(NEXT_EXPIRED);disposeTileZone(&before);
         return nextDrawOriginal(deck,count,method);
     }
@@ -64,13 +64,13 @@ __attribute__((used,noinline)) static Object *nextDrawHook(Object *deck,int32_t 
         int32_t start=0,length=selected+1;
         Object *ignored;
         reorderedProved=callChecked(nextDrawReverse,before.owner.refs[3],(void *[]){&start,&length},&ignored)&&
-            readTileZone(TILE_DECK,&reordered)&&sameMatchBinding(&nextDrawRun,reordered.owner)&&
+            readTileZone(TILE_DECK,&reordered)&&sameRunBinding(&nextDrawRun,reordered.owner)&&
             reordered.version!=before.version&&nextDrawFirstReverseProof(&before,&reordered,selected);
         if(reorderedProved&&selected>1) {
             disposeTileZone(&reordered);
             start=1;length=selected;
             bool called=callChecked(nextDrawReverse,before.owner.refs[3],(void *[]){&start,&length},&ignored);
-            bool observed=readTileZone(TILE_DECK,&reordered)&&sameMatchBinding(&nextDrawRun,reordered.owner);
+            bool observed=readTileZone(TILE_DECK,&reordered)&&sameRunBinding(&nextDrawRun,reordered.owner);
             reorderedProved=called&&observed&&nextDrawOrderedProof(&before,&reordered,selected,0);
             if(!reorderedProved&&observed&&nextDrawFirstReverseProof(&before,&reordered,selected)) {
                 // The second mutation did not change the proven intermediate.
@@ -82,7 +82,7 @@ __attribute__((used,noinline)) static Object *nextDrawHook(Object *deck,int32_t 
     }
     Object *result=nextDrawOriginal(deck,count,method);
     bool proved=reorderedProved&&nextDrawResultProof(result,&before,selected,count)&&
-        readTileZone(TILE_DECK,&after)&&sameMatchBinding(&nextDrawRun,after.owner)&&
+        readTileZone(TILE_DECK,&after)&&sameRunBinding(&nextDrawRun,after.owner)&&
         after.version!=before.version&&nextDrawOrderedProof(&before,&after,selected,count);
     finishNextDraw(proved?NEXT_APPLIED:NEXT_UNCONFIRMED);
     disposeTileZone(&before);disposeTileZone(&reordered);disposeTileZone(&after);
@@ -139,14 +139,14 @@ static TileOutcome executeNextDraw(NextDrawRequest request,int32_t *actual,bool 
         clearNextDraw();*actual=0;*hasActual=true;return TILE_CONFIRMED;
     }
     if(strcmp(tileAPI.binding[TILE_DECK].token,request.owner)||!readTileZone(TILE_DECK,&wall)||
-       !sameMatchBinding(&tileAPI.binding[TILE_DECK],wall.owner)||wall.version!=request.version||!wall.writable)goto refused;
+       !sameRunBinding(&tileAPI.binding[TILE_DECK],wall.owner)||wall.version!=request.version||!wall.writable)goto refused;
     TileZone hand={0};
     bool legal=request.target==NEXT_LEGAL_READY;
     bool selected=legal?readTileZone(TILE_HAND,&hand)&&hand.writable&&hand.owner.count==10&&nativeLegalReadyIndex(&wall)>=0:
         nextDrawIndex(&wall,request.target)>=0;
     MatchBinding run={0};
     ReadyHand ready={0};
-    bool armed=selected&&installNextDraw()&&bindMatchOwner(&run,wall.owner)&&
+    bool armed=selected&&installNextDraw()&&bindRunOwner(&run,wall.owner)&&
         (!legal||captureReadyDrawHand(&ready,&hand));
     disposeTileZone(&hand);
     if(!armed) {
@@ -160,8 +160,8 @@ refused:
     disposeTileZone(&wall);return TILE_NOT_STARTED;
 }
 static void formatNextDraw(const TileZone *hand,const TileZone *wall,char text[512]) {
-    bool present=wall->present&&sameMatchBinding(&tileAPI.binding[TILE_DECK],wall->owner);
-    if(nextDrawState!=NEXT_IDLE&&(!present||!sameMatchBinding(&nextDrawRun,wall->owner)))
+    bool present=wall->present&&sameRunBinding(&tileAPI.binding[TILE_DECK],wall->owner);
+    if(nextDrawState!=NEXT_IDLE&&(!present||!sameRunBinding(&nextDrawRun,wall->owner)))
         clearNextDraw();
     if(present&&nextDrawState==NEXT_ARMED&&nextDrawTarget!=NEXT_LEGAL_READY&&
         nextDrawIndex(wall,nextDrawTarget)<0)finishNextDraw(NEXT_EXPIRED);

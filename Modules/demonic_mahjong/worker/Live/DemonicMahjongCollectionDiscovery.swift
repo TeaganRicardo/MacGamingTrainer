@@ -15,9 +15,6 @@ enum DemonicMahjongCollectionDiscovery {
             }
         }
         var method: String { "discover_" + name + "_collection" }
-        var prefix: String {
-            switch self { case .spirit: "LingYong"; case .relic: "Relic"; case .offering: "Offering"; case .tile: "BaoLing" }
-        }
     }
     struct Catalog: Codable {
         let catalog, discovered: [Int32]
@@ -122,7 +119,10 @@ enum DemonicMahjongCollectionDiscovery {
                     let name: String?
                     if domain == .tile, term == "BaoLing/Individual/\(id)/Name" {
                         name=BackendFiles.localizedTextIfPresent("demonicMahjong.tileCollection."+String(id),language)
-                    } else if let term,term.hasPrefix("\(domain.prefix)/Individual/\(id)_") {
+                    } else if let term {
+                        // Native captures this exact resource key from the actual
+                        // catalog object. Its lexical ID/prefix need not equal
+                        // the native enum (including installed DLC tributes).
                         name=names[term]?[language]
                     } else { name=nil }
                     translations[language]=name ?? BackendFiles.localizedText("demonicMahjong.input.collectionID",language,[String(id)])

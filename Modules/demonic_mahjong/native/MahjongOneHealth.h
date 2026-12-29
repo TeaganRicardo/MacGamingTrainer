@@ -73,7 +73,7 @@ __attribute__((used,naked,noinline)) static void challengeResetOriginal(const Me
         "adrp x16,_mahjong_challenge_reset_resume@PAGE\nldr x16,[x16,_mahjong_challenge_reset_resume@PAGEOFF]\nbr x16\n");
 }
 __attribute__((used,noinline)) static void challengeResetHook(const Method *method){
-    noteChallengeNewRun();challengeResetOriginal(method);
+    noteNativeNewRun();challengeResetOriginal(method);
 }
 static bool challengeResetAvailable(void){
     if(!guardImage||!challengeResetInstalled)return false;
@@ -91,7 +91,7 @@ static void bindChallengeReset(const Image *game,const Image *core){
     uint64_t now=mgt_mailbox_monotonic_ns();
     if(now&&!mgtInstallPinnedArm64Entry(guardImage+challengeResetEntry,challengeResetOriginalBytes,
         (uintptr_t)challengeResetHook,&mahjong_challenge_reset_resume,now+UINT64_C(1000000000)))
-        challengeResetInstalled=true;
+        challengeResetInstalled=nativeRunEpochReady=true;
 }
 typedef struct {MatchBinding *binding;int32_t cap;bool match;MatchOwner capability;} ChallengeOwner;
 static bool currentChallengeOwner(ChallengeOwner *out,bool bind) {
@@ -115,8 +115,8 @@ static bool currentChallengeOwner(ChallengeOwner *out,bool bind) {
     }
     MapGuardValue map;
     if(mapGuardAvailable(guardImage)&&mapWriteAvailable()&&readMapGuardValue(GUARD_HEALTH,&map)&&mapVitalMirror(GUARD_HEALTH,map)){
-        if(bind&&!bindMatchOwner(&mapGuardBinding[GUARD_HEALTH],map.owner))return false;
-        if(!sameMatchBinding(&mapGuardBinding[GUARD_HEALTH],map.owner))return false;
+        if(bind&&!bindRunOwner(&mapGuardBinding[GUARD_HEALTH],map.owner))return false;
+        if(!sameRunBinding(&mapGuardBinding[GUARD_HEALTH],map.owner))return false;
         map.owner.seed=run.seed;
         *out=(ChallengeOwner){&mapGuardBinding[GUARD_HEALTH],map.cap,false,map.owner};return true;
     }
@@ -182,7 +182,7 @@ static MatchOutcome executeChallenge(ChallengeRequest request,int32_t *actual,bo
         bool restored=clearChallenge();*actual=0;*hasActual=true;
         return restored?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
     }
-    ChallengeOwner owner;MatchOwner save;bool active;uint64_t epoch=challengeEpoch();
+    ChallengeOwner owner;MatchOwner save;bool active;uint64_t epoch=nativeRunEpoch();
     if(!challengeCurrentRun(&save,&active)||!active||!currentChallengeOwner(&owner,false)||strcmp(challengeBinding.token,request.owner)||
         !sameChallengeCapability(owner.capability)||owner.cap<1)
         return MATCH_NOT_STARTED;
@@ -196,7 +196,7 @@ static MatchOutcome executeChallenge(ChallengeRequest request,int32_t *actual,bo
     bool mapReady=mapGuardAvailable(guardImage)&&installMapGuards(guardImage);
     if(process_tainted||(owner.match?!matchReady:!mapReady))return MATCH_NOT_STARTED;
     MatchOwner now;
-    if(epoch!=challengeEpoch()||!challengeCurrentRun(&now,&active)||!active||now.seed!=save.seed||now.refs[0]!=save.refs[0]||now.refs[1]!=save.refs[1]||now.refs[2]!=save.refs[2]||
+    if(epoch!=nativeRunEpoch()||!challengeCurrentRun(&now,&active)||!active||now.seed!=save.seed||now.refs[0]!=save.refs[0]||now.refs[1]!=save.refs[1]||now.refs[2]!=save.refs[2]||
         !currentChallengeOwner(&owner,false)||strcmp(challengeBinding.token,request.owner)||!sameChallengeCapability(owner.capability)||!bindMatchOwner(&oneHealth.save,save))
         return MATCH_NOT_STARTED;
     oneHealth.previous=owner.cap;oneHealth.epoch=epoch;

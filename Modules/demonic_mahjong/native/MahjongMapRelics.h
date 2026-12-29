@@ -195,7 +195,7 @@ static bool mapRelicExactlyChanged(MapRelicObservation before,MapRelicObservatio
 static int formatMapRelics(char *text,size_t capacity) {
     MapRelicObservation r;
     if(!readMapRelics(&r,true)) {clearMapRelicBinding();return snprintf(text,capacity,"null");}
-    bool bound=bindMatchOwner(&mapRelicBinding,r.owner);
+    bool bound=bindRunOwner(&mapRelicBinding,r.owner);
     if(!bound){disposeMapRelics(&r);return snprintf(text,capacity,"null");}
     mapRelicVersion=r.version;
     int n=snprintf(text,capacity,"{\"owner\":\"%s\",\"version\":%d,\"owned\":[",
@@ -254,7 +254,7 @@ static MatchOutcome executeMapRelic(MapRelicRequest req) {
     if(strcmp(req.owner,mapRelicBinding.token)||req.version!=mapRelicVersion)return MATCH_NOT_STARTED;
     MapRelicObservation before,after;
     if(!readMapRelics(&before,req.newId>0))return MATCH_NOT_STARTED;
-    if(!sameMatchBinding(&mapRelicBinding,before.owner)||before.version!=req.version||before.count!=req.count||
+    if(!sameRunBinding(&mapRelicBinding,before.owner)||before.version!=req.version||before.count!=req.count||
         (req.index>=0&&before.owned[req.index].id!=req.oldId)||
         (req.newId>0&&!mapRelicEligible(&before,req.newId))){
         disposeMapRelics(&before);return MATCH_NOT_STARTED;
@@ -280,7 +280,7 @@ static MatchOutcome executeMapRelic(MapRelicRequest req) {
         invoked=changed&&*changed;
     }
     bool observed=readMapRelics(&after,false);
-    bool confirmed=invoked&&observed&&sameMatchBinding(&mapRelicBinding,after.owner)&&
+    bool confirmed=invoked&&observed&&sameRunBinding(&mapRelicBinding,after.owner)&&
         mapRelicExactlyChanged(before,after,req.index,req.newId);
     disposeMapRelics(&before);disposeMapRelics(&after);
     return confirmed?MATCH_CONFIRMED:MATCH_UNCONFIRMED;

@@ -355,7 +355,7 @@ static void observeTiles(MahjongTileObservation *out) {
     *out=(MahjongTileObservation){0};
     for(unsigned i=0;i<TILE_ZONE_COUNT;++i) {
         TileZone *z=&out->rows[i];
-        if(!readTileZone(i,z)||!bindMatchOwner(&tileAPI.binding[i],z->owner))clearMatchBinding(&tileAPI.binding[i]);
+        if(!readTileZone(i,z)||!bindRunOwner(&tileAPI.binding[i],z->owner))clearMatchBinding(&tileAPI.binding[i]);
     }
 }
 static int formatTileZone(unsigned kind,TileZone *z,char *text,size_t capacity) {
@@ -528,7 +528,7 @@ static TileOutcome executeTile(TileRequest request,int32_t *actual,bool *hasActu
     MatchBinding *binding=&tileAPI.binding[kind];
     if(strcmp(binding->token,request.owner))return TILE_NOT_STARTED;
     TileZone before={0},after={0};
-    if(!readTileZone(kind,&before)||!sameMatchBinding(binding,before.owner)||!before.writable||before.version!=request.version)goto refused;
+    if(!readTileZone(kind,&before)||!sameRunBinding(binding,before.owner)||!before.writable||before.version!=request.version)goto refused;
     if(!addTileOperation(request.operation)) {
         if(request.index<0||request.index>=before.count||before.rows[request.index].instance!=request.instance||
             before.rows[request.index].face!=request.face)goto refused;
@@ -592,7 +592,7 @@ static TileOutcome executeTile(TileRequest request,int32_t *actual,bool *hasActu
         if(!tileAPI.addDeck||!target)goto refused;
         called=callChecked(tileAPI.addDeck,container,(void *[]){target},&returned);
     }
-    if(readTileZone(kind,&after)&&sameMatchBinding(binding,after.owner)&&tileMutationProved(request,&before,&after)) {
+    if(readTileZone(kind,&after)&&sameRunBinding(binding,after.owner)&&tileMutationProved(request,&before,&after)) {
         *actual=removeTileOperation(request.operation)?request.face:request.target;*hasActual=true;
     }
     disposeTileZone(&before);disposeTileZone(&after);

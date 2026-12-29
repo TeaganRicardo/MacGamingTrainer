@@ -94,7 +94,7 @@ static bool altarSameEvent(MatchOwner a,MatchOwner b){
 }
 static bool altarSameGuard(MatchOwner owner){
     if(!altarGuard.token[0])return false;
-    if(sameMatchBinding(&altarGuard,owner))return true;
+    if(sameRunBinding(&altarGuard,owner))return true;
     clearAltarGuard();return false;
 }
 static bool altarReroll(AltarObservation before){
@@ -139,7 +139,7 @@ static bool altarCapability(AltarObservation *out){
     if(altarBindingCount!=out->remaining||altarBindingVersion!=out->version)clearMatchBinding(&altarBinding);
     altarBindingCount=out->remaining;altarBindingVersion=out->version;
     altarSameGuard(out->event);
-    return bindMatchOwner(&altarBinding,out->owner);
+    return bindRunOwner(&altarBinding,out->owner);
 }
 static void formatAltar(char text[512]){
     AltarObservation altar;
@@ -168,16 +168,16 @@ static MatchOutcome executeAltar(AltarRequest request,int32_t *actual,bool *hasA
     *hasActual=false;
     if(!request.force&&!request.requested){clearAltarGuard();*actual=0;*hasActual=true;return MATCH_CONFIRMED;}
     AltarObservation before;
-    if(strcmp(altarBinding.token,request.owner)||!readAltar(&before)||!sameMatchBinding(&altarBinding,before.owner)||
+    if(strcmp(altarBinding.token,request.owner)||!readAltar(&before)||!sameRunBinding(&altarBinding,before.owner)||
         altarBindingCount!=before.remaining||altarBindingVersion!=before.version)return MATCH_NOT_STARTED;
     if(request.force){
         if(before.remaining!=0)return MATCH_NOT_STARTED;
         if(!altarReroll(before))return MATCH_UNCONFIRMED;
     }else{
         if(!before.normalButton||!installAltarGuard()||!readAltar(&before)||
-            !sameMatchBinding(&altarBinding,before.owner)||!before.normalButton||
+            !sameRunBinding(&altarBinding,before.owner)||!before.normalButton||
             altarBindingCount!=before.remaining||altarBindingVersion!=before.version||
-            !bindMatchOwner(&altarGuard,before.event))return MATCH_NOT_STARTED;
+            !bindRunOwner(&altarGuard,before.event))return MATCH_NOT_STARTED;
     }
     *actual=1;*hasActual=true;return MATCH_CONFIRMED;
 }

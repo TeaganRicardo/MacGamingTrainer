@@ -33,13 +33,13 @@ static bool sameReadyTile(ReadyTile a,ReadyTile b) {
 }
 static bool sameReadyDrawHand(ReadyHand *expected,const TileZone *hand) {
     if(!hand->present||hand->count!=expected->count||hand->version!=expected->version||
-        !sameMatchBinding(&expected->owner,hand->owner))return false;
+        !sameRunBinding(&expected->owner,hand->owner))return false;
     for(int32_t i=0;i<hand->count;++i)
         if(!sameReadyTile(expected->rows[i],readyTileIdentity(hand->rows[i])))return false;
     return true;
 }
 static bool captureReadyDrawHand(ReadyHand *out,const TileZone *hand) {
-    if(!hand->present||!bindMatchOwner(&out->owner,hand->owner))return false;
+    if(!hand->present||!bindRunOwner(&out->owner,hand->owner))return false;
     out->count=hand->count;out->version=hand->version;
     for(int32_t i=0;i<hand->count;++i)out->rows[i]=readyTileIdentity(hand->rows[i]);
     return true;

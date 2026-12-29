@@ -47,6 +47,11 @@ int main(void) {
     assert(!consumedOneHuSlot(6,2,7,3)); // already altered by native capacity event
     assert(!consumedOneHuSlot(6,6,6,7)); // no physical slot was available
     assert(!consumedOneHuSlot(6,2,6,4)); // ambiguous multiple consumption
+    assert(observedHuConsumption(false,6,2,6,2)==HU_NO_CONSUMPTION);
+    assert(observedHuConsumption(true,6,2,6,3)==HU_CONSUMED_ONE);
+    assert(observedHuConsumption(false,6,2,6,3)==HU_CONSUMPTION_UNCONFIRMED);
+    assert(observedHuConsumption(true,6,2,6,2)==HU_CONSUMPTION_UNCONFIRMED);
+    assert(observedHuConsumption(true,6,2,7,3)==HU_CONSUMPTION_UNCONFIRMED);
     assert(huSlotAppended(6,3,7,3));
     assert(!huSlotAppended(6,3,7,4)); // old occupied history cannot be overwritten
     assert(!huSlotAppended(6,3,8,3)); // exactly one new physical blank slot

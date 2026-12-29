@@ -24,7 +24,7 @@ static bool goldGuardSameRun(void) {
     if(!goldGuardRun.token[0])return false;
     MatchOwner run;bool active;
     if(!goldRunOwner(&run,&active))return false;
-    if(!active||!sameMatchBinding(&goldGuardRun,run)){clearGoldGuard();return false;}
+    if(!active||!sameRunBinding(&goldGuardRun,run)){clearGoldGuard();return false;}
     return true;
 }
 static bool readGoldGuardOwner(MatchOwner *authority,MatchOwner *run) {
@@ -43,7 +43,7 @@ static bool readGoldGuardOwner(MatchOwner *authority,MatchOwner *run) {
 static bool goldGuardSubject(Object *subject) {
     MatchOwner owner,run;
     return goldGuardSameRun()&&subject&&
-        readGoldGuardOwner(&owner,&run)&&owner.refs[5]==subject&&sameMatchBinding(&goldGuardRun,run);
+        readGoldGuardOwner(&owner,&run)&&owner.refs[5]==subject&&sameRunBinding(&goldGuardRun,run);
 }
 static Object *goldGuardArgument(Object *subject,Object *value) {
     if(!goldGuardRun.token[0]||!subject||!value||
