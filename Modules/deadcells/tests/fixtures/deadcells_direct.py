@@ -23,7 +23,7 @@ ROOT = MODULE.parents[1]
 FIXTURES = Path(__file__).resolve().parent
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(FIXTURES)]
 from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
-from direct_peer_session import OwnedDirectSession, send_direct_request, read_direct_reply, read_direct_frame  # noqa: E402
+from direct_peer_session import OwnedDirectSession, lose_settled_reply, settled_mailbox_record, send_direct_request, read_direct_reply, read_direct_frame  # noqa: E402
 from offline_contract import translations_mo  # noqa: E402
 
 RESOURCES = ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
@@ -193,7 +193,12 @@ class Session(OwnedDirectSession):
     def read(self, worker, *, money=None, run=12, passive=False, **values):
         """Read actual owned game state through Connect or an admitted passive Refresh."""
         row = self.request(worker, "pack_status" if passive else "pack_connect")
-        assert row["ok"] and not self.marker.exists(), row
+        assert row["ok"], row
+        if self.marker.exists():
+            # A status read may coexist with the previous Host receipt.
+            previous, = json.loads(self.marker.read_bytes())["requests"]
+            assert previous["outcome"] in ("settled", "settledRefusal"), previous
+            settled_mailbox_record(self.marker, self.peer.pid, outcome=previous["outcome"])
         return self.check_live(row, money=money, run=run, **values)
 
     def failure(self, worker, command, code, **params):
@@ -377,16 +382,21 @@ def journey(session, worker, report):
         written = session.action(first, "gold", value=173)
         assert written["ok"], written
         session.check_live(written, money=173)
-        assert line() == "delivered 3" and not session.marker.exists()
+        assert line() == "delivered 3"
+        settled_mailbox_record(session.marker, session.peer.pid, written["id"])
         # Game time and the timer freeze, each read back in its own receipt.
         written = session.action(first, "levelTime", value=123.45)
         assert written["ok"], written
         session.check_live(written, money=173, gameTimeS=123.45)
-        assert line() == "delivered 4" and not session.marker.exists()
+        assert line() == "delivered 4"
+        settled_mailbox_record(session.marker, session.peer.pid, written["id"])
+        timer_id = written["id"]
         written = session.action(first, "freezeTimer", value=True)
         assert written["ok"], written
         session.check_live(written, money=173, gameTimeS=123.45, stopGameTime=True)
-        assert line() == "delivered 5" and not session.marker.exists()
+        assert line() == "delivered 5"
+        # A write with a post-receipt preference commit stays unkeyed.
+        settled_mailbox_record(session.marker, session.peer.pid, timer_id)
         values = {"gameTimeS": 123.45, "stopGameTime": True}
         # Checked before anything is sent.
         session.action_failure(first, "gold", "invalid_value", value=100_000_000)
@@ -414,7 +424,8 @@ def journey(session, worker, report):
         assert line() == "delivered 9"
         stale_owner = dict(session.page(written)["controls"]["ammo"]["binding"], token=9)
         session.action_failure(first, "ammo", "stale_run", owner=stale_owner, value=5)
-        assert not session.native() and not session.marker.exists()
+        assert not session.native()
+        settled_mailbox_record(session.marker, session.peer.pid, written["id"])
         values["ammo"] = 5
         # One-shot run actions and mutation edits.
         written = session.action(first, "refillFlasks")
@@ -463,7 +474,8 @@ def journey(session, worker, report):
         stale = session.action_failure(first, "gold", "stale_run", value=50)
         session.check_live(stale, money=173, run=13, cells=5, curse=0,
                           heroInfection=0.0, healings=3, gameSpeed=1.5, **values)
-        assert line() == "delivered 16" and not session.marker.exists()
+        assert line() == "delivered 16"
+        settled_mailbox_record(session.marker, session.peer.pid, stale["id"])
         assert session.page(stale)["controls"]["gold"]["binding"]["metricOwner"] != previous_metric["metricOwner"]
         written = session.action(first, "gold", value=50)
         assert written["ok"], written
@@ -473,8 +485,10 @@ def journey(session, worker, report):
         # A write that a loading screen held up is refused, and the lease stays usable.
         retired_metric = session.page(written)["controls"]["gold"]["binding"]
         session.touch("stalled")
-        session.action_failure(first, "gold", "runtime_not_ready", value=60)
-        assert line() == "declined -1106" and not session.marker.exists()
+        refused = session.action_failure(first, "gold", "runtime_not_ready", value=60)
+        assert line() == "declined -1106"
+        settled_mailbox_record(session.marker, session.peer.pid, refused["id"], outcome="settledRefusal")
+        history = session.marker.read_bytes()
         session.remove("stalled")
         # Outside a run or while it loads: waiting, and nothing may be written to the last run.
         for delivered, (marker, declined) in enumerate((("menu", -1100), ("stalled", -1106)), 18):
@@ -482,11 +496,11 @@ def journey(session, worker, report):
             waiting = session.request(first, "pack_connect")
             assert waiting["ok"] and not session.page(waiting)["connected"] and session.page(waiting)["waiting"], waiting
             assert session.native() == [{"phase": "waiting", "pid": session.peer.pid, "rows": []}], waiting
-            assert line() == f"declined {declined}" and not session.marker.exists()
+            assert line() == f"declined {declined}" and session.marker.read_bytes() == history
             retired = {"pid": session.peer.pid, "runId": 13}
             session.action_failure(first, "gold", "not_connected", owner=retired_metric, value=60)
             session.action_failure(first, "freezeTimer", "not_connected", owner=retired, value=False)
-            assert not session.native() and not session.marker.exists()
+            assert not session.native() and session.marker.read_bytes() == history
             session.remove(marker)
             if marker == "menu":
                 # Simulate the one-shot native wake before the lifecycle
@@ -515,7 +529,7 @@ def journey(session, worker, report):
         # A layout the consumer does not recognize refuses, and keeps the lease.
         session.touch("layout")
         session.failure(first, "pack_connect", "incompatible")
-        assert line() == "declined -1104" and not session.marker.exists()
+        assert line() == "declined -1104" and session.marker.read_bytes() == history
         session.remove("layout")
         session.read(first, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
                      **values)
@@ -535,7 +549,7 @@ def journey(session, worker, report):
         session.touch("garble")
         lost = session.failure(warm, "pack_connect", "observation_unavailable")
         assert lost["error"]["presentation"] == "host.backend.error.observationUnavailable", lost
-        assert line() == "delivered 22" and not session.marker.exists()
+        assert line() == "delivered 22" and session.marker.read_bytes() == history
         session.remove("garble")
         # This is a new pure observation, never a replay or an unknown write.
         session.read(warm, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
@@ -545,7 +559,7 @@ def journey(session, worker, report):
         # A fresh pack has no observed run; passive Refresh does not attach.
         passive = session.request(later, "pack_status")
         assert passive["ok"] and not session.page(passive)["connected"] and not session.native(), passive
-        assert not session.marker.exists()
+        assert session.marker.read_bytes() == history
         session.failure(later, "pack_launch", "game_running")
         session.action_failure(later, "gold", "not_connected", owner={}, value=1)
         session.read(later, money=50, run=13, cells=5, curse=0, heroInfection=0.0, healings=3, gameSpeed=1.5,
@@ -702,7 +716,9 @@ def terminal_uncertainty(session, worker):
         unrelated = session.request(active, "pack_action", control="cells", value=10,
                                     **session.page(fresh)["controls"]["cells"]["binding"])
         assert unrelated["ok"] and session.line() == "delivered 4", unrelated
-        assert session.marker.read_bytes() == before
+        kept, history = json.loads(session.marker.read_bytes())["requests"]
+        assert kept == record and kept["requestId"] == lost["id"], kept
+        assert history["outcome"] == "settled" and history["requestId"] == unrelated["id"], history
         session.assert_running()
 
 
@@ -730,10 +746,35 @@ def lost_worker(session, worker):
 
         with session.start(worker) as later:
             assert not recover(later, "other") and marker.read_bytes() == pending
-            assert recover(later, "refill") and not marker.exists()
-            assert not recover(later, "refill")
+            assert recover(later, "refill")
+            history = settled_mailbox_record(marker, session.peer.pid, "refill")
+            assert history["ownedMailbox"] == json.loads(pending)["requests"][0]["ownedMailbox"]
+            assert recover(later, "refill")
             session.read(later, money=606, healings=3)
             assert line() == "delivered 3"
+            params = session.action_params(later, "gold", value=42)
+            send_direct_request(later, dict(command="pack_action", id="after-ack", params=params))
+            assert line() == "delivered 4"
+            lose_settled_reply(later, marker, session.peer.pid, "after-ack")
+        with session.start(worker) as restarted:
+            assert not recover(restarted, "refill")
+            assert recover(restarted, "after-ack")
+            session.read(restarted, money=42, healings=3)
+            assert line() == "delivered 5"
+            session.touch("stalled")
+            params = session.action_params(restarted, "gold", value=99)
+            send_direct_request(restarted, dict(command="pack_action", id="not-started", params=params))
+            assert line() == "declined -1106"
+            lose_settled_reply(restarted, marker, session.peer.pid, "not-started", outcome="settledRefusal")
+            session.remove("stalled")
+        with session.start(worker) as replacement:
+            row = session.request(replacement, "core.runtime.recover_outcome", requestId="not-started")
+            assert row["ok"] and row["result"] == {
+                "requestId": "not-started", "settled": False, "releasedNotStarted": True,
+            }, row
+            session.read(replacement, money=42, healings=3)
+            assert line() == "delivered 6"
+            assert session.action(replacement, "gold", value=43)["ok"] and line() == "delivered 7"
         session.assert_running()
 
 

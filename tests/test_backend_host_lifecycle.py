@@ -209,8 +209,20 @@ for raw in sys.stdin:
             mode = 'settle'
         requested = req['params']['requestId']
         echoed = 'another-request' if mode == 'other-request' else requested
-        reply(req, ok=True, result={'requestId': echoed, 'settled': mode != 'refuse'},
-              targetScope={'kind': 'independent'})
+        result = {'requestId': echoed, 'settled': mode not in {'refuse', 'not-started'}}
+        if mode == 'not-started':
+            result['releasedNotStarted'] = True
+        elif mode == 'contradictory':
+            result['releasedUnconfirmed'] = True
+        elif mode == 'integer':
+            result['settled'] = 1
+        elif mode == 'incomplete':
+            result = {'requestId': echoed, 'releasedNotStarted': True}
+        if mode == 'missing-scope':
+            reply(req, ok=True, result=result)
+        else:
+            scope = 'observation' if mode == 'wrong-scope' else 'independent'
+            reply(req, ok=True, result=result, targetScope={'kind': scope})
         continue
     reply(req, ok=True, result={'command': command})
 '''
@@ -415,9 +427,12 @@ class BackendHostLifecycle(unittest.TestCase):
             rows = [json.loads(line) for line in (scratch / "commands.jsonl").read_text(encoding="utf-8").splitlines()]
             lost = [row for row in rows if row["command"] == "mutate-then-exit"]
             self.assertEqual([row["params"]["case"] for row in lost],
-                             ["proven", "other", "refused", "waiting", "replaced", "crashed"], rows)
+                             ["proven", "known-no-start", "contradictory", "integer", "incomplete",
+                              "missing-scope", "wrong-scope", "other", "refused", "waiting", "replaced", "crashed"], rows)
             # Each lost request is asked about by its own ID, and never sent again.
-            expected = {"proven": 1, "other": 1, "refused": 1, "waiting": 2, "replaced": 1, "crashed": 1}
+            expected = {"proven": 1, "known-no-start": 1, "contradictory": 1, "integer": 1, "incomplete": 1,
+                        "missing-scope": 1, "wrong-scope": 1, "other": 1, "refused": 1, "waiting": 2,
+                        "replaced": 1, "crashed": 1}
             for index, row in enumerate(rows):
                 if row["command"] != "mutate-then-exit":
                     continue
@@ -428,9 +443,9 @@ class BackendHostLifecycle(unittest.TestCase):
                     following.append(later)
                 asked = [later["params"] for later in following if later["command"] == "core.runtime.recover_outcome"]
                 self.assertEqual(asked, [{"requestId": row["id"]}] * expected[row["params"]["case"]], rows)
-            for name in ("blocked-other", "blocked-refused"):
+            for name in ("blocked-missing-scope", "blocked-wrong-scope", "blocked-other", "blocked-refused"):
                 self.assertNotIn(name, [row["command"] for row in rows])
-            for name in ("after-proven", "fresh-target"):
+            for name in ("after-proven", "after-known-no-start", "fresh-target"):
                 self.assertEqual([row["command"] for row in rows].count(name), 1, rows)
 
     def test_outcome_recovery_needs_module_support(self):

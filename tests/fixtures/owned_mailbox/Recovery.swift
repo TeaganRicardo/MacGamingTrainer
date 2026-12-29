@@ -96,16 +96,19 @@ struct Probe {
         _ = try RuntimeRecoveryJournal(path: url, codec: format).begin(owner, method: "write", receiptKey: key())
         let keyed = try Data(contentsOf: url)
         let journal = RuntimeRecoveryJournal(path: url, codec: format)
+        let row = try journal.ownedMailboxRow(owner, requestID: requestID)!
         var releases = 0
         for (lifetime, wrong) in [(owner, key(sequence: 4)), (owner, key(lookalike)), (replacement, key())] {
-            try expect(!journal.settleOwnedMailbox(lifetime, key: wrong, receipt: [:]) { releases += 1 })
+            var stale = row
+            stale.ownedMailbox = wrong
+            try expect(!journal.settleOwnedMailbox(lifetime, expected: stale, receipt: ["requestId": requestID]) { releases += 1 })
         }
         try expect(journal.ownedMailboxRow(owner, requestID: lookalike) == nil)
         try expect(journal.ownedMailboxRow(replacement, requestID: requestID) == nil)
         try expect(Data(contentsOf: url) == keyed && releases == 0)
 
-        try expect(journal.settleOwnedMailbox(owner, key: key(), receipt: ["requestId": requestID]) { releases += 1 })
-        try expect(!journal.settleOwnedMailbox(owner, key: key(), receipt: [:]) { releases += 1 })
+        try expect(journal.settleOwnedMailbox(owner, expected: row, receipt: ["requestId": requestID]) { releases += 1 })
+        try expect(!journal.settleOwnedMailbox(owner, expected: row, receipt: [:]) { releases += 1 })
         try journal.requireClear(owner)
         expect(releases == 1)
     }
@@ -289,7 +292,9 @@ struct Probe {
                                                    sequence: 1, requestID: "wrong-id")!
         expect(client.query(wrongASCIIKey, lifetime) == .inFlightOrUnknown)
         for mismatched in [wrongID, wrongASCIIKey] {
-            try expect(!observer.settleOwnedMailbox(lifetime, key: mismatched, receipt: ["requestId": mismatched.requestID]) {
+            var stale = try observer.ownedMailboxRow(lifetime, requestID: key.requestID)!
+            stale.ownedMailbox = mismatched
+            try expect(!observer.settleOwnedMailbox(lifetime, expected: stale, receipt: ["requestId": mismatched.requestID]) {
                 fatalError("released mailbox on wrong request ID")
             })
         }

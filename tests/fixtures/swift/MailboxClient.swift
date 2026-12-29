@@ -236,6 +236,55 @@ private func recovered(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journa
     }
 }
 
+/// The producer dies only after its ACK and durable retirement, not while
+/// the game holds an unresolved native ticket. The replacement must prove
+/// the exact historical result without sending another native mutation.
+private func recoveredAcknowledged(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journal path: URL) throws {
+    let owner = ProcessLifetime(pid: pid, identity: "birth-A")
+    let journal = RuntimeRecoveryJournal(path: path, codec: JournalFormat.availableReceipts(version: 2,
+        previous: .ownedMailboxReceipts(version: 1), retainAcknowledged: true))
+    let refused = mode.contains("refused")
+    if mode.hasSuffix("loss") {
+        let box = try CommandMailbox(peer)
+        let key = OwnedMailboxReceiptKey(box.nextReceiptKey, requestID: "lost", lifetime: owner)!
+        let tx = try journal.beginOnline(owner, method: "edit", requestID: key.requestID, receiptKey: key)
+        if refused {
+            do { _ = try execute(box, "refuse"); throw Failure.check(#line) }
+            catch Failure.refused { try tx.withdrawNotStarted() }
+        } else {
+            let actual = try execute(box, "mutation")
+            try require(actual.text == "1")
+            try tx.recordConfirmation(["actual": 1])
+            try tx.acknowledgeConfirmed { try box.acknowledge(actual.ticket) }
+            if mode.contains("before_retire") { _exit(0) }
+            try tx.retireConfirmedAfterAck()
+        }
+        _exit(0) // No JSONL reply has been delivered.
+    }
+    let original = try journal.ownedMailboxRow(owner, requestID: "lost")
+    let expected: RecoveryOutcome = refused ? .settledRefusal : mode.contains("before_retire") ? .confirmed : .settled
+    try require(original?.outcome == expected)
+    try require(refused ? original?.receipt == nil : original?.receipt?["actual"] as? Int == 1)
+    let acquire: (ContinuousClock.Instant) throws -> (any RetainedReceiptLease)? = { _ in try peer.recoveryLease() }
+    let wrongBirth = ProcessLifetime(pid: pid, identity: "birth-B")
+    try require(try !journal.recoverOutcome(wrongBirth, requestID: "lost", acquire: acquire) { _, _ in nil })
+    try require(try !journal.recoverOutcome(owner, requestID: "other", acquire: acquire) { _, _ in nil })
+    try require(try peer.ping()?.receiptPending == false && peer.ping()?.tainted == false)
+    if refused {
+        do { _ = try journal.recoverOutcome(owner, requestID: "lost", acquire: acquire) { _, _ in nil }; throw Failure.check(#line) }
+        catch is RecoveredNotStartedOutcome {}
+    } else {
+        try require(try journal.recoverOutcome(owner, requestID: "lost", acquire: acquire) { _, _ in nil })
+    }
+    try journal.requireClear(owner)
+    let box = try CommandMailbox(peer)
+    let before = try execute(box, "count")
+    try require(before.text == (refused ? "0" : "1")); try box.acknowledge(before.ticket)
+    let after = try execute(box, "mutation")
+    try require(after.text == (refused ? "1" : "2")); try box.acknowledge(after.ticket)
+    try box.close()
+}
+
 /// A lease that answers as scripted: each call throws the next failure, or
 /// succeeds when there is none.
 private final class ScriptedLease: RetainedReceiptLease {
@@ -331,6 +380,88 @@ private func checkRecoveryRules(in directory: URL) throws {
         (#line, try run { $0.receipt = receipt(other) }, (.unproven, "read reject close", .unknown)),
     ]
     for (line, actual, expected) in cases { try require(actual == expected, line: line) }
+
+    let format = JournalFormat.availableReceipts(version: 2, previous: .ownedMailboxReceipts(version: 1),
+                                                  retainAcknowledged: true)
+    let owned = OwnedMailboxReceiptKey(key, requestID: "lost", lifetime: owner)!
+    func settled(_ name: String) throws -> RuntimeRecoveryJournal {
+        let journal = RuntimeRecoveryJournal(path: directory.appendingPathComponent(name), codec: format)
+        let tx = try journal.beginOnline(owner, method: "set", receiptKey: owned)
+        try tx.recordConfirmation(["actual": 7])
+        try tx.acknowledgeConfirmed {}
+        try tx.retireConfirmedAfterAck()
+        return journal
+    }
+    let historical = try settled("settled.json")
+    let pending = ScriptedLease(receipt(key))
+    var proofs = 0
+    try require(try !historical.recoverOutcome(owner, requestID: "lost", acquire: { _ in pending }) { _, _ in
+        proofs += 1
+        return ["actual": 7]
+    })
+    try require(proofs == 0 && pending.calls == ["close"])
+    // Swap one independently valid row during lease acquisition. The key
+    // names a native ticket, not the Worker dispatch that observed it. Loss
+    // of identity must leave the replacement byte-for-byte intact.
+    let race = RuntimeRecoveryJournal(path: directory.appendingPathComponent("race.json"), codec: format)
+    func encoded(_ row: RecoveryDocument.Entry) throws -> Data {
+        try JSONSerialization.data(withJSONObject: format.encode(.init(lifetime: owner, requests: [row])))
+    }
+    for outcome in [RecoveryOutcome.unknown, .confirmed, .unconfirmed, .settled, .settledRefusal] {
+        let proof = outcome == .unknown || outcome == .settledRefusal ? nil : ["actual": 7]
+        let original = RecoveryDocument.Entry(id: "é", method: "café", requestID: "lost",
+                                             outcome: outcome, receipt: proof, ownedMailbox: owned)
+        let changedID = RecoveryDocument.Entry(id: "e\u{301}", method: original.method, requestID: "lost",
+                                              outcome: outcome, receipt: proof, ownedMailbox: owned)
+        let changedMethod = RecoveryDocument.Entry(id: original.id, method: "cafe\u{301}", requestID: "lost",
+                                                  outcome: outcome, receipt: proof, ownedMailbox: owned)
+        var replacements = [changedID, changedMethod]
+        var changedResult = original
+        if proof != nil {
+            changedResult.receipt = ["actual": 8]
+            replacements.append(changedResult)
+        }
+        if outcome == .unknown {
+            changedResult.outcome = .confirmed
+            changedResult.receipt = ["actual": 7]
+            replacements.append(changedResult)
+        }
+        for replacement in replacements {
+            let bytes = try encoded(replacement)
+            for pending in [false, true] {
+                try encoded(original).write(to: race.path, options: .atomic)
+                let changed = ScriptedLease(receipt(key))
+                changed.receiptPending = pending
+                try require(try !race.recoverOutcome(owner, requestID: "lost", acquire: { _ in
+                    try bytes.write(to: race.path, options: .atomic)
+                    return changed
+                }, mayReleaseUnconfirmed: { _, _ in true }) { _, _ in ["actual": 7] })
+                try require(try Data(contentsOf: race.path) == bytes)
+                try require(changed.calls == (pending && !outcome.historical ? ["read", "reject", "close"] : ["close"]))
+            }
+        }
+    }
+
+    let uncertain = RuntimeRecoveryJournal(path: directory.appendingPathComponent("uncertain.json"), codec: format)
+    let tx = try uncertain.beginOnline(owner, method: "set", receiptKey: owned)
+    try tx.recordUnconfirmed(["requestId": "lost"])
+    let unresolved = ScriptedLease(receipt(key))
+    do {
+        _ = try uncertain.recoverOutcome(owner, requestID: "lost", acquire: { _ in unresolved }) { _, _ in
+            proofs += 1
+            return ["actual": 7]
+        }
+        throw Failure.check(#line)
+    } catch is RecoveredUnconfirmedOutcome {}
+    try require(proofs == 0 && unresolved.calls == ["read", "accept", "close"])
+    try require(try uncertain.unconfirmed(in: owner).count == 1)
+    let competing = ScriptedLease(receipt(key))
+    competing.receiptPending = false
+    try require(try !uncertain.recoverOutcome(owner, requestID: "lost", acquire: { _ in
+        _ = try uncertain.begin(owner, method: "another", requestID: "another")
+        return competing
+    }) { _, _ in nil })
+    try require(try competing.calls == ["close"] && uncertain.unresolvedRequestID(for: owner) == "another")
 }
 
 private func descriptorCount() throws -> Int {
@@ -424,6 +555,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         }
         if mode == "recovery_rules" {
             try checkRecoveryRules(in: URL(fileURLWithPath: params["journal"] as! String).deletingLastPathComponent())
+            return WorkerReply([:])
+        }
+        if mode.hasPrefix("recover_acknowledged_") {
+            try recoveredAcknowledged(mode, peer: peer, pid: pid, journal: URL(fileURLWithPath: params["journal"] as! String))
             return WorkerReply([:])
         }
         if mode.hasPrefix("recover_terminal_") {

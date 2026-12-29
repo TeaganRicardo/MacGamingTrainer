@@ -1,8 +1,10 @@
 import Foundation
 
-/// V4 retains completed-but-unconfirmed receipts alongside new requests;
-/// v2/v3 evidence remains readable and is never upgraded into stronger proof.
+/// Keep one exact settled Host request. Older ledgers still expose their
+/// original pending, confirmed and terminal-unconfirmed evidence.
 enum HadesRecoveryJournal {
-    static let format = JournalFormat.availableReceipts(version: 4,
-        previous: .ownedMailboxRequest(version: 3, migratesRequest: 2))
+    static let format = JournalFormat.availableReceipts(version: 5,
+        previous: .availableReceipts(version: 4,
+            previous: .ownedMailboxRequest(version: 3, migratesRequest: 2)),
+        retainAcknowledged: true)
 }

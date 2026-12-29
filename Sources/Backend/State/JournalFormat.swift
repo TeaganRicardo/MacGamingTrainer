@@ -1,3 +1,6 @@
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 import Foundation
 
 /// Existing on-disk envelopes. Modules own the version, path, method names and
@@ -10,7 +13,7 @@ enum JournalFormat: RecoveryCodec, Sendable {
     case receipts(version: Int)
     case ownedMailboxReceipts(version: Int, migratesReceipts: Int? = nil)
     /// The terminal result ledger retains unresolved completed effects beside new reservations.
-    indirect case availableReceipts(version: Int, previous: JournalFormat)
+    indirect case availableReceipts(version: Int, previous: JournalFormat, retainAcknowledged: Bool = false)
 
     var exclusive: Bool {
         switch self {
@@ -24,6 +27,11 @@ enum JournalFormat: RecoveryCodec, Sendable {
         case .ownedMailboxRequest, .ownedMailboxReceipts, .availableReceipts: return true
         case .singleRequest, .receipts: return false
         }
+    }
+
+    var retainsAcknowledgedReceipts: Bool {
+        if case .availableReceipts(_, _, let retain) = self { return retain }
+        return false
     }
 
     /// The previous version this format still reads.
@@ -47,7 +55,7 @@ enum JournalFormat: RecoveryCodec, Sendable {
         }
         let lifetime = ProcessLifetime(pid: pid, identity: document["identity"] as? String)
         let version = try BackendFiles.schemaVersion(document)
-        if case .availableReceipts(let current, let previous) = self, version != current {
+        if case .availableReceipts(let current, let previous, _) = self, version != current {
             return try previous.decode(document)
         }
         let rows: [RecoveryDocument.Entry]
@@ -69,7 +77,7 @@ enum JournalFormat: RecoveryCodec, Sendable {
             } else {
                 let receipt = document["receipt"] as? [String: Any]
                 guard receipt != nil || document["receipt"] is NSNull,
-                      let outcome = (document["outcome"] as? String).flatMap(RecoveryOutcome.init) else {
+                      let outcome = (document["outcome"] as? String).flatMap(RecoveryOutcome.init), !outcome.historical else {
                     throw BackendStorageError.malformed
                 }
                 var requestID = receipt?["requestId"] as? String
@@ -85,7 +93,7 @@ enum JournalFormat: RecoveryCodec, Sendable {
                 rows = [.init(id: method, method: method, requestID: requestID,
                               outcome: outcome, receipt: receipt, ownedMailbox: ownedMailbox)]
             }
-        case .receipts(let current), .ownedMailboxReceipts(let current, _), .availableReceipts(let current, _):
+        case .receipts(let current), .ownedMailboxReceipts(let current, _), .availableReceipts(let current, _, _):
             guard version == current || version == migratedVersion else {
                 throw BackendStorageError.unsupportedVersion(version)
             }
@@ -98,14 +106,25 @@ enum JournalFormat: RecoveryCodec, Sendable {
             if case .availableReceipts = self { allowsProofContext = true }
             else { allowsProofContext = false }
             rows = try requests.map { row in
-                let fields: Set<String> = ["id", "method", "requestId", "outcome", "receipt"]
+                var fields: Set<String> = ["id", "method", "requestId", "outcome", "receipt"]
                 let withMailbox = supportsOwnedMailbox && version == current && row["ownedMailbox"] != nil
-                guard Set(row.keys) == (withMailbox ? fields.union(["ownedMailbox"]) : fields),
+                if withMailbox { fields.insert("ownedMailbox") }
+                guard let outcome = (row["outcome"] as? String).flatMap(RecoveryOutcome.init) else {
+                    throw BackendStorageError.malformed
+                }
+                if retainsAcknowledgedReceipts && withMailbox && (outcome == .confirmed || outcome.historical) {
+                    fields.insert("proofDigest")
+                    var proof = row
+                    guard let expected = proof.removeValue(forKey: "proofDigest") as? String,
+                          try Self.proofDigest(proof, lifetime: lifetime) == expected else {
+                        throw BackendStorageError.malformed
+                    }
+                }
+                guard Set(row.keys) == fields,
                       let id = row["id"] as? String, !id.isEmpty, ids.insert(id).inserted,
                       let method = row["method"] as? String, !method.isEmpty,
                       row["requestId"] is String || row["requestId"] is NSNull,
-                      row["receipt"] is [String: Any] || row["receipt"] is NSNull,
-                      let outcome = (row["outcome"] as? String).flatMap(RecoveryOutcome.init) else {
+                      row["receipt"] is [String: Any] || row["receipt"] is NSNull else {
                     throw BackendStorageError.malformed
                 }
                 let requestID = row["requestId"] as? String
@@ -119,14 +138,30 @@ enum JournalFormat: RecoveryCodec, Sendable {
                     }
                     ownedMailbox = key
                 } else { ownedMailbox = nil }
+                let receipt = row["receipt"] as? [String: Any]
+                guard !outcome.historical || (retainsAcknowledgedReceipts && withMailbox &&
+                    lifetime.nativeReceiptStartToken != nil &&
+                    (outcome == .settled ? receipt?.isEmpty == false : receipt == nil)) else {
+                    throw BackendStorageError.malformed
+                }
                 return .init(id: id, method: method, requestID: requestID,
-                             outcome: outcome, receipt: row["receipt"] as? [String: Any], ownedMailbox: ownedMailbox)
+                             outcome: outcome, receipt: receipt, ownedMailbox: ownedMailbox)
             }
         }
+        guard rows.filter({ $0.outcome.historical }).count <= 1 else { throw BackendStorageError.malformed }
         return RecoveryDocument(lifetime: lifetime, requests: rows)
     }
 
-    func encode(_ document: RecoveryDocument) -> [String: Any] {
+    /// Once the ticket is ACKed there is no longer a native copy to compare
+    /// with. Detect storage corruption of the exact key, lifetime or proof
+    /// as one unit. This checksum is not a signature or an admission token.
+    private static func proofDigest(_ row: [String: Any], lifetime: ProcessLifetime) throws -> String {
+        let body: [String: Any] = ["pid": lifetime.pid, "identity": lifetime.identity as Any, "request": row]
+        let bytes = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+        return Data(SHA256.hash(data: bytes)).base64EncodedString()
+    }
+
+    func encode(_ document: RecoveryDocument) throws -> [String: Any] {
         var raw: [String: Any] = ["pid": document.lifetime.pid, "identity": document.lifetime.identity as Any]
         switch self {
         case .singleRequest(let version), .ownedMailboxRequest(let version, _, _):
@@ -142,12 +177,15 @@ enum JournalFormat: RecoveryCodec, Sendable {
                     raw["ownedMailbox"] = owned.storedGeneration
                 }
             }
-        case .receipts(let version), .ownedMailboxReceipts(let version, _), .availableReceipts(let version, _):
+        case .receipts(let version), .ownedMailboxReceipts(let version, _), .availableReceipts(let version, _, _):
             raw["schemaVersion"] = version
-            raw["requests"] = document.requests.map { row in
+            raw["requests"] = try document.requests.map { row in
                 var value = row.payload
                 value["id"] = row.id
                 if supportsOwnedMailbox { value["ownedMailbox"] = row.ownedMailbox?.storedGeneration }
+                if retainsAcknowledgedReceipts && row.ownedMailbox != nil && (row.outcome == .confirmed || row.outcome.historical) {
+                    value["proofDigest"] = try Self.proofDigest(value, lifetime: document.lifetime)
+                }
                 return value
             }
         }

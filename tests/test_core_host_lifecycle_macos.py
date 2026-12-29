@@ -61,10 +61,12 @@ for raw in sys.stdin:
             "protocolVersion": 6, "moduleProtocolVersion": 1, "gameID": args.game,
             "error": {"code": "outcome_unknown", "presentation": "host.backend.error.outcomeUnknown"}}), flush=True)
         continue
-    print(json.dumps({"type": "result", "id": request["id"], "ok": True,
-        "protocolVersion": 6, "moduleProtocolVersion": 1, "gameID": args.game,
-        "result": {"requestId": request["params"]["requestId"], "settled": True}
-            if request["command"] == "core.runtime.recover_outcome" else {}}), flush=True)
+    reply = {"type": "result", "id": request["id"], "ok": True,
+             "protocolVersion": 6, "moduleProtocolVersion": 1, "gameID": args.game, "result": {}}
+    if request["command"] == "core.runtime.recover_outcome":
+        reply["targetScope"] = {"kind": "independent"}
+        reply["result"] = {"requestId": request["params"]["requestId"], "settled": True}
+    print(json.dumps(reply), flush=True)
 '''
 
 HARNESS = (ROOT / "tests/fixtures/swift/CoreHostLifecycleHarness.swift").read_text(encoding="utf-8")

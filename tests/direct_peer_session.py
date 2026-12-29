@@ -6,6 +6,7 @@ Do not infer game identity or launch a target outside a fixture root here.
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import time
@@ -66,6 +67,29 @@ def decode_direct_reply(raw, request_id, *, legacy_file_reply=False):
 
 def read_direct_reply(worker, request_id):
     return decode_direct_reply(read_direct_frame(worker), request_id)
+
+
+def lose_settled_reply(worker, marker, pid, request_id, *, outcome="settled"):
+    """Discard the first reply without letting the simulated Host read any bytes."""
+    readable, _, _ = select.select([worker.stdout], [], [], 10)
+    assert readable and worker.poll() is None, "Worker did not produce a reply"
+    worker.kill()
+    assert worker.wait(timeout=10) == -signal.SIGKILL
+    return settled_mailbox_record(marker, pid, request_id, outcome=outcome)
+
+
+def settled_mailbox_record(marker, pid, request_id=None, *, outcome="settled"):
+    """A single exact terminal witness remains and no live reservation does."""
+    document = json.loads(marker.read_bytes())
+    assert document["pid"] == pid and document["identity"], document
+    row, = document["requests"]
+    assert row["outcome"] == outcome and row["requestId"] and row["proofDigest"], row
+    if request_id is not None:
+        assert row["requestId"] == request_id, row
+    key = row["ownedMailbox"]
+    assert int(key["sequence"]) > 0 and (int(key["generationHigh"]) or int(key["generationLow"])), row
+    assert (isinstance(row["receipt"], dict) and row["receipt"] if outcome == "settled" else row["receipt"] is None), row
+    return row
 
 
 class OwnedDirectSession:

@@ -6,6 +6,7 @@ test_dave_the_diver_settings.py checks which retained receipts settle it.
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -18,7 +19,8 @@ def check_journal(root: Path) -> None:
     shutil.copyfile(FIXTURES / "DaveRecoveryJournalMain.swift", main)
     subprocess.run([
         "swiftc", "-package-name", "MacGamingTrainer", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
-        *[STATE / f"{name}.swift" for name in ("BackendFiles", "JournalFormat", "RuntimeRecovery")],
+        *(["-I", ROOT / "Native/LinuxWorker"] if sys.platform == "linux" else []),
+        *[STATE / f"{name}.swift" for name in ("BackendFiles", "JournalFormat", "RuntimeRecovery", "LinuxSHA256")],
         ROOT / "Modules/dave_the_diver/worker/Live/DaveRecoveryJournal.swift",
         ROOT / "tests/fixtures/swift/JournalFormatContract.swift", main, "-o", binary,
     ], check=True, timeout=90)
