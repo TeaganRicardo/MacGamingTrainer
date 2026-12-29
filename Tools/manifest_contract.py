@@ -249,6 +249,9 @@ def _parse_host_capabilities(data: dict) -> Optional[HostCapabilitiesSpec]:
     workbench: Optional[str] = None
     if 'workbench' in raw:
         workbench = _app_resource_relative_path(raw['workbench'], 'hostCapabilities.workbench')
+    resident = raw.get('residentResources', [])
+    if not isinstance(resident, list):
+        raise ManifestError('hostCapabilities.residentResources must be an array.')
     return HostCapabilitiesSpec(
         recovers_lost_outcomes=recovers,
         quit_reset_settings_paths=tuple(reset_paths),
@@ -256,8 +259,7 @@ def _parse_host_capabilities(data: dict) -> Optional[HostCapabilitiesSpec]:
         sidebar_icon_resource=sidebar_icon,
         workbench=workbench,
         resident_resources=tuple(
-            _app_resource_relative_path(item, 'hostCapabilities.residentResources')
-            for item in raw.get('residentResources', ())
+            _app_resource_relative_path(item, 'hostCapabilities.residentResources') for item in resident
         ),
     )
 

@@ -297,6 +297,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         command_manifest.write_bytes(manifest_bytes)
 
     declared = path.read_bytes()
+    for resources, expected in [
+        (["workbench.json"], 0),
+        (["missing.json"], 2),
+        ({"workbench.json": True}, 2),
+        (None, 2),
+        (["workbench.json", "workbench.json"], 2),
+    ]:
+        declaration = json.loads(declared)
+        declaration["hostCapabilities"]["residentResources"] = resources
+        path.write_text(json.dumps(declaration))
+        for result in (validate(checkout, module_id), native_validate(module_id)):
+            assert result.returncode == expected, (resources, result.stderr)
+            if expected:
+                assert "residentResources" in result.stderr
+    path.write_bytes(declared)
     for value in pack_versions:
         path.write_text(json.dumps({**json.loads(declared), "packVersion": value}))
         for rejected in (validate(checkout, module_id), native_validate(module_id)):

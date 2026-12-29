@@ -120,7 +120,7 @@ enum NumericGate {
             // The native Worker compiles this rendered binding, not a
             // checked-in SwiftUI command enum. Check its source declarations
             // and coverage without recreating an unused frontend file.
-            let (_, rendered) = try commands(metadata, manifest: manifest)
+            let rendered = try commands(metadata, manifest: manifest).source
             if let output {
                 try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(rendered.utf8).write(to: output, options: .atomic)
@@ -141,7 +141,7 @@ enum NumericGate {
         guard MGTBuildManifest.within(folder, module), FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
             throw GenerationError("frontend.sourceDirectory must exist inside the module.")
         }
-        let (enumName, rendered) = try commands(metadata, manifest: manifest, worker: false)
+        let (enumName, rendered, _) = try commands(metadata, manifest: manifest, worker: false)
         let generated = output ?? folder.appendingPathComponent("Generated/\(enumName).generated.swift")
         if check {
             let actual = try? Data(contentsOf: generated)

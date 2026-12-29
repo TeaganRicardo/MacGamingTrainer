@@ -1011,6 +1011,63 @@ done
             self.assertEqual(emitted_defaults["saveManagement"]["restorePolicy"], "hotPreferred")
             self.assertEqual(emitted_defaults["saveManagement"]["stagedRestore"], False)
 
+    def test_source_command_validation_before_publication(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-source-") as td:
+            root = Path(td)
+            source = root / "Modules/reference_pack"
+            shutil.copy2(ROOT / "Info.plist", root)
+            shutil.copytree(MODULE_DIRS["reference_pack"], source)
+            pack = root / "pack"
+            receipt = self.stage_pack_tree("reference_pack", source, pack)
+            approved = receipt.read_bytes()
+            declaration = source / "module.json"
+            metadata = source / "commands.json"
+            original = metadata.read_bytes()
+            emit = ("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                    "--worker", "worker/reference_pack-worker")
+            verify = ("verify-pack", pack, "--module-dir", source)
+
+            def validate():
+                return subprocess.run([self.build_tool, "validate-module", "reference_pack"], cwd=root,
+                                      env={**os.environ, "MGT_BUILD_ROOT": str(root)}, capture_output=True, text=True)
+
+            def rejected(reason, mutation):
+                with self.subTest(command="validate-module", mutation=mutation):
+                    result = validate()
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn(reason, result.stderr)
+                for args in (emit, verify):
+                    with self.subTest(command=args[0], mutation=mutation):
+                        result = self.run_tool(*args, check=False)
+                        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                        self.assertIn(reason, result.stderr)
+                        self.assertEqual(receipt.read_bytes(), approved)
+
+            valid = validate()
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            for field, value, reason in [
+                ("extra", True, "Invalid command fields"),
+                ("pureObservation", None, "Expected boolean: pureObservation"),
+                ("controls", "invalid", "Controls must be an array"),
+                ("controls", [{"id": "bad", "kind": "value"}], "Invalid fields for bad"),
+            ]:
+                rows = json.loads(original)
+                rows[0][field] = value
+                metadata.write_text(json.dumps(rows))
+                rejected(reason, {field: value})
+            metadata.write_bytes(original)
+            original_manifest = declaration.read_bytes()
+            for paths in (["unlisted.json"], ["workbench.json"] * 2):
+                manifest = json.loads(original_manifest)
+                manifest["hostCapabilities"]["residentResources"] = paths
+                declaration.write_text(json.dumps(manifest))
+                rejected("residentResources", paths)
+
+            manifest = json.loads(original_manifest)
+            manifest["appResources"].append(manifest["appResources"][0])
+            declaration.write_text(json.dumps(manifest))
+            rejected("Packaged module path conflict", "duplicate destination")
+
     def test_pack_command_bounds_and_observed_path_collisions(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-pack-admission-") as td:
             base = Path(td)

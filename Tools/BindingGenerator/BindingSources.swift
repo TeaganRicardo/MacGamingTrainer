@@ -137,7 +137,9 @@ func flagProperty(_ signature: String, _ matches: [String], total: Int, value: B
     }
     return ["", "    \(signature) {", "        switch self {", "        case \(matches.joined(separator: ", ")): return \(value)", "        default: return \(!value)", "        }", "    }"]
 }
-func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -> (String, String) {
+/// The Worker and pack.json must use the same validated source rows.
+func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws
+    -> (enumName: String, source: String, rows: [[String: Any]]) {
     guard let spec = manifest["commandContract"] as? [String: Any], spec["metadata"] as? String == "commands.json",
           let rows = try MGTMetadataJSON.decode(Data(contentsOf: url)) as? [[String: Any]], !rows.isEmpty else {
         throw GenerationError("Missing command contract: \(url.path)")
@@ -233,7 +235,7 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
         }
     }
     lines += ["}", ""]
-    return (enumName, lines.joined(separator: "\n"))
+    return (enumName, lines.joined(separator: "\n"), rows)
 }
 func workerSharedCoreSources(_ root: URL, layout: WorkerBindingLayout) -> [URL] {
     let paths = MGTProductInputPaths.workerCoreSources
@@ -267,10 +269,10 @@ enum WorkerBindingLayout {
 
 func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLayout) throws -> String {
     let metadata = try MGTModuleManifestContract.publicMetadata(raw: manifest)
-    let (enumName, contract) = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
-    let configuration = contract + """
+    let binding = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
+    let configuration = binding.source + """
 
-    typealias SelectedWorkerCommand = \(enumName)
+    typealias SelectedWorkerCommand = \(binding.enumName)
     enum WorkerConfiguration {
         static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1])
         static let identity = BackendProtocolExpectation(

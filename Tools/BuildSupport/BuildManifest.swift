@@ -11,7 +11,7 @@ enum BuildManifest {
     }
     static func validate(
         _ arguments: [String], root: URL,
-        validateCommands: ((URL, MGTBuildManifest.Object) throws -> Void)? = nil
+        validateDeclaration: ((URL) throws -> Void)? = nil
     ) throws {
         let values = arguments.filter { $0 != "--json" }
         try MGTBuildManifest.check(values.count == 1, "validate-module requires a module ID or --all.")
@@ -20,8 +20,11 @@ enum BuildManifest {
         let manifests = try ids.map { try MGTBuildManifest.loadModule(root: root, id: $0) }
         for (id, manifest) in zip(ids, manifests) {
             let url = root.appendingPathComponent("Modules/\(id)/module.json")
-            if let validateCommands, manifest["commandContract"] != nil {
-                try validateCommands(url, MGTBuildManifest.json(url))
+            if let validateDeclaration {
+                try validateDeclaration(url)
+            } else if manifest["commandContract"] != nil {
+                _ = try commands(url.deletingLastPathComponent().appendingPathComponent("commands.json"),
+                                 manifest: MGTBuildManifest.json(url))
             }
             try MGTBuildManifest.validateOutputIdentities(root: root, module: manifest)
         }
