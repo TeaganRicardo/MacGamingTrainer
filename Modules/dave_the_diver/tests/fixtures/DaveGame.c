@@ -38,7 +38,9 @@ static DaveFrame readFrame(DaveFlags locks) {
 // Once this file exists, another save is loaded for the next count only. Any text
 // in the file means that the game cannot say yet which save that is.
 static bool visiting;
+static int saveReads;
 static DaveFrame readSave(void) {
+    ++saveReads;
     const char *path = getenv("MGT_DAVE_FIXTURE_VISITED");
     FILE *file = path ? fopen(path, "r") : NULL;
     bool unnamed = file && fgetc(file) != EOF;
@@ -277,6 +279,7 @@ int fixtureStep(int step) {
         // Restaurant room is loaded but Main service has not opened. This
         // is the profile fallback actor, not the composite staff owner.
         case 46: frame.region = RESTAURANT; frame.actor = frame.profile; break;
+        case 47: return saveReads;
         case 40: return (running & DAVE_MENU) ? menuPortions : --menuPortions;
         case 12: return (int)(frame.value[DRONES] * 100 + frame.value[TRAPS]);
     }

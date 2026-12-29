@@ -441,21 +441,6 @@ final class DaveLive {
                                 verifiedLifetime: lifetime)
     }
 
-    func quit(requestID: String) throws -> WorkerReply {
-        let owner = session.binding
-        defer { close() }
-        var reset: WorkerReply?
-        var resetError: Error?
-        do { reset = try resetDesired() } catch { resetError = error }
-        // Release the same ready owner if it still exists. The disconnect
-        // path itself re-verifies the process and unresolved-request journal.
-        if let owner, owner == session.binding {
-            reset = try change(.disconnect, params: [:], requestID: requestID)
-        }
-        if let resetError { throw resetError }
-        return reset!
-    }
-
     func localCleanup(reset: Bool) throws -> WorkerReply {
         defer { close() }
         close()
@@ -474,16 +459,20 @@ final class DaveLive {
         return WorkerReply(session.desired.payload, target: ["kind": "independent"])
     }
 
-    func change(_ command: SelectedWorkerCommand, params: [String: Any], requestID: String) throws -> WorkerReply {
+    func change(_ action: SelectedWorkerCommand, params: [String: Any], requestID: String) throws -> WorkerReply {
+        // Quit discards lock intent. Use the full reset and its matching
+        // receipt so only a manual disconnect keeps watching the save.
+        let command = action == .quit ? SelectedWorkerCommand.disableAll : action
         let previous = session.desired
         let settings = try previous.setting(command, params)
         let resetting = command == .disableAll
-        let disconnecting = command == .disconnect
+        let disconnecting = action == .disconnect || action == .quit
+        defer { if disconnecting { close() } }
+        if action == .quit, session.binding == nil { return try resetDesired() }
         var resetFailure: Error?
         if resetting {
             do { _ = try resetDesired() } catch { resetFailure = error }
         }
-        defer { if disconnecting { close() } }
         if session.binding == nil || !session.ready {
             if let resetFailure { throw resetFailure }
             if disconnecting {

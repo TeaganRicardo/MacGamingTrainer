@@ -1367,4 +1367,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-dave-host-") as scratch:
             journey="dave_the_diver.live", budgets={"dave_the_diver.live": 45.0},
         )
     print("dave_the_diver_live_ok")
+    with tempfile.TemporaryDirectory(prefix="mgt-dave-", dir="/private/tmp") as rendezvous:
+        quit_home = directory / "quit-home"
+        quit_home.mkdir()
+        launch_fixture(
+            [str(binary), str(live_manifest), FixtureWorker(str(live_worker)), str(quit_home / "quit.log"), "quit"],
+            env=dict(os.environ, HOME=str(quit_home), CFFIXED_USER_HOME=str(quit_home),
+                     MGT_MAILBOX_RENDEZVOUS_DIR=rendezvous), check=True,
+            journey="dave_the_diver.quit", budgets={"dave_the_diver.quit": 15.0},
+        )
+    print("dave_the_diver_quit_ok")
     check_numeric_workbench(directory)
