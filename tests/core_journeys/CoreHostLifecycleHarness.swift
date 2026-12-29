@@ -447,6 +447,40 @@ private func verifyTextFieldLifecycle() {
     print("trainer_text_field_lifecycle_ok")
 }
 
+@MainActor
+private func verifyShortcutCapturePersistence() {
+    enum Action: String { case edit }
+    let defaults = InMemoryDefaults()
+    func open() -> TrainerShortcutStore<Action> {
+        TrainerShortcutStore(orderedActions: [.edit], defaultLayout: [.edit: HotkeyChord.controlOptionDigit(1)!],
+                             storage: .init(moduleID: "capture", defaults: defaults))
+    }
+    func capture(_ code: UInt16, _ text: String) -> HotkeyChord? {
+        HotkeyChord.capture(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [.control, .option],
+            timestamp: 0, windowNumber: 0, context: nil, characters: text,
+            charactersIgnoringModifiers: text, isARepeat: false, keyCode: code
+        )!)
+    }
+    let cases: [(UInt16, String, String)] = [
+        (76, "\u{3}", "⌤"), (76, "", "⌤"), (71, "\u{F739}", "⌧"), (115, "\u{F729}", "↖"),
+        (121, "\u{F72D}", "⇟"), (105, "\u{F710}", "F13"), (90, "\u{F717}", "F20"), (0, "é", "É"),
+    ]
+    for (code, text, label) in cases {
+        guard let chord = capture(code, text) else { fail("key \(code) did not capture") }
+        var store = open()
+        check(chord.displayText == "⌃⌥" + label && store.set(.edit, chord: chord) == .applied
+              && open().chord(.edit) == chord, "key \(code) lost its label or binding on reload")
+    }
+    for text in ["", "\u{3}", "\u{7F}", "\u{80}", "\u{F7FF}"] {
+        check(capture(200, text) == nil, "unknown nonprinting key accepted")
+    }
+    defaults.set(["keyCode": 76, "modifiers": 0, "keyLabel": "\u{3}"], forKey: "capture.shortcut.edit")
+    check(open().chord(.edit).displayText == "⌤", "lost a legacy keypad Enter override")
+    check(HotkeyChord(payload: ["keyCode": 18, "modifiers": 0, "keyLabel": "\u{3}"]) == nil,
+          "accepted a control label on a different physical key")
+}
+
 @main
 struct Runner {
     @MainActor
@@ -1484,6 +1518,7 @@ struct Runner {
 
         // 8. Rendered TrainerShortcutSettingsView localization & capture (en & zh-CN).
         recordPhase("8.shortcut-settings-views")
+        verifyShortcutCapturePersistence()
         do {
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 localization.language = language
