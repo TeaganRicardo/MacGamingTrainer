@@ -36,6 +36,8 @@ enum DemonicMahjongEventChoice {
         let term: String?
         let state: String
         let choices: [Row]
+        let pendingOwner: String?
+        let pendingVersion: Int32?
         var consistent: Bool {
             ["idle","armed","applied","expired","unconfirmed"].contains(state) &&
                 (state == "idle" ? target == -1 && term == nil :
@@ -43,7 +45,9 @@ enum DemonicMahjongEventChoice {
                 choices.count <= 128 && choices.allSatisfy(\.valid) &&
                 Set(choices.map(\.index)).count == choices.count &&
                 (owner.map(DemonicMahjongProgression.validToken) ?? !available) &&
-                (available ? !choices.isEmpty && owner != nil : choices.isEmpty)
+                (available ? !choices.isEmpty && owner != nil : choices.isEmpty) &&
+                (state == "armed" ? pendingOwner.map(DemonicMahjongProgression.validToken) == true && pendingVersion != nil :
+                    pendingOwner == nil && pendingVersion == nil)
         }
     }
     struct Request: Codable {
@@ -74,7 +78,7 @@ enum DemonicMahjongEventChoice {
         }
         private func admits(_ native: DemonicMahjongNativeStatus) -> Bool {
             guard native.runtimeReady, let event = native.eventChoice, event.consistent else { return false }
-            if target == -1 { return true }
+            if target == -1 { return event.state == "armed" && event.pendingOwner == owner && event.pendingVersion == version }
             return event.available && event.owner == owner && event.version == version &&
                 event.choices.contains { $0.index == target && $0.term == term }
         }
@@ -112,21 +116,22 @@ enum DemonicMahjongEventChoice {
     static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool) {
         let unavailable = WorkbenchState.Text("demonicMahjong.issue.eventUnavailable")
         let event = state.connected && status?.consistent == true ? status : nil
-        var choices: [WorkbenchState.Choice] = []
-        if event?.available == true || event?.state == "armed" {
-            choices.append(.init(id: "-1", names: ["en": "Clear arrangement", "zh-CN": "清除安排"]))
+        if let event, event.state == "armed", let owner = event.pendingOwner, let version = event.pendingVersion, let term = event.term {
+            let chosen = Row(index:event.target,term:term)
+            state.controls["nextEventChoice"] = .init(value:.string("-1"),choices:[.init(id:"-1",names:chosen.labels)],inputEnabled:false)
+            state.controls["nextEvent"] = .init(issue:writable ? nil:unavailable,
+                binding:writable ? ["eventOwner":.string(owner),"eventVersion":.integer(Int64(version))]:nil,
+                button:.init("host.cancel"),latched:true)
+            return
         }
-        if event?.available == true {
-            choices += (event?.choices ?? []).map { .init(id: $0.key, names: $0.labels) }
-        }
-        let selected = event?.state == "armed" ? "\(event!.target):\(event!.term!)" : "-1"
-        let admitted = writable && !choices.isEmpty
+        let choices:[WorkbenchState.Choice] = event?.available == true ?
+            (event?.choices ?? []).map { .init(id:$0.key,names:$0.labels) } : []
+        let admitted = writable && !choices.isEmpty && event?.owner != nil
         let binding: BackendFields? = admitted ? [
-            "eventOwner": .string(event?.owner ?? String(repeating: "0", count: 32)),
-            "eventVersion": .integer(Int64(event?.version ?? 0))
+            "eventOwner": .string(event!.owner!), "eventVersion": .integer(Int64(event!.version))
         ] : nil
-        state.controls["nextEventChoice"] = .init(issue: choices.isEmpty ? unavailable : nil, choices: choices,
-            selected: choices.isEmpty ? nil : .string(choices.contains { $0.id == selected } ? selected : "-1"))
+        state.controls["nextEventChoice"] = .init(issue: choices.isEmpty ? unavailable : nil, choices:choices,
+            selected:choices.first.map{.string($0.id)})
         state.controls["nextEvent"] = .init(issue: admitted ? nil : unavailable, binding: binding)
     }
 }

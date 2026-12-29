@@ -1,6 +1,7 @@
 #ifndef MGT_MAHJONG_SHOP_STOCK_H
 #define MGT_MAHJONG_SHOP_STOCK_H
 #include "MahjongShop.h"
+#include "MahjongInventory.h"
 #include "MailboxPinnedEntry.h"
 #include "MahjongShopStockPolicy.h"
 
@@ -14,13 +15,15 @@ static struct {
 } shopStockAPI;
 static MatchBinding stockPoolOwner,stockIntentOwner;
 static ShopStock stockPool[SHOP_STOCK_LIMIT],stockIntent;
+static char stockPoolTerms[SHOP_STOCK_LIMIT][96],stockIntentTerm[96];
+static bool stockPoolAmbiguous[SHOP_STOCK_LIMIT];
 static size_t stockPoolSize;
 static int32_t stockPoolCount,stockIntentCount;
 static ShopStockOutcome stockOutcome;
 static bool stockReturned;
 static Object *stockGenerating;
 static void clearShopStockIntent(void){
-    clearMatchBinding(&stockIntentOwner);stockOutcome=STOCK_NONE;stockReturned=false;
+    clearMatchBinding(&stockIntentOwner);stockOutcome=STOCK_NONE;stockReturned=false;stockIntentTerm[0]=0;
 }
 static void clearShopStockLease(void){
     clearShopStockIntent();clearMatchBinding(&stockPoolOwner);stockPoolSize=0;stockGenerating=NULL;
@@ -39,6 +42,21 @@ static bool stockItem(Object *object,ShopStock *out){
         stockReadInt(object,shopStockAPI.itemID,api.integer,&out->id)&&
         stockReadInt(object,shopStockAPI.itemKind,shopStockAPI.itemType,&out->type)&&
         stockReadInt(object,shopStockAPI.itemRarity,api.integer,&out->rarity)&&validStock(*out);
+}
+// The actual pool object, not an inferred numeric-ID prefix, identifies
+// the installed bilingual term. Some display and payload forms differ.
+static void stockNameTerm(Object *item,ShopStock stock,char term[96]){
+    term[0]=0;
+    InventoryDisplay binding={0};
+    if(stock.type==1)binding=inventoryAPI.spiritItem;
+    else if(stock.type==4)binding=inventoryAPI.relicItem;
+    else if(stock.type==5)binding=inventoryAPI.offeringItem;
+    else return; // exact BaoPai/PaiLing IDs have their own signed catalog
+    Object *subject=item;
+    if(binding.payload&&!isObject(item,binding.payload)){
+        if(!isObject(item,binding.type)||!objectField(item,binding.payloadField,binding.payload,&subject)||!subject)return;
+    }else if(!binding.payload&&!isObject(item,binding.type))return;
+    inventoryNameTerm(subject,binding.nameTerm,term);
 }
 // Unlike readShop, generation can precede publication of RandomGoods and
 // button readiness. Its authority is the exact current standard shop event.
@@ -74,12 +92,24 @@ static bool stockEventOwner(MatchOwner *owner,int32_t *count){
         ((uint64_t)(uint32_t)seed<<32)|(uint32_t)map.slot};
     return true;
 }
-static bool stockPoolHas(ShopStock target){
-    for(size_t i=0;i<stockPoolSize;++i)if(sameStock(stockPool[i],target))return true;
+static int stockPoolIndex(ShopStock target){
+    for(size_t i=0;i<stockPoolSize;++i)if(sameStock(stockPool[i],target))return (int)i;
+    return -1;
+}
+static bool stockPoolHasChoices(void){
+    for(size_t i=0;i<stockPoolSize;++i)if(!stockPoolAmbiguous[i])return true;
     return false;
 }
-static void rememberStock(ShopStock target){
-    if(stockPoolSize<SHOP_STOCK_LIMIT&&!stockPoolHas(target))stockPool[stockPoolSize++]=target;
+static void rememberStock(ShopStock target,const char term[96]){
+    int found=stockPoolIndex(target);
+    if(found>=0){
+        if(!stockMergeTerm(stockPoolTerms[found],term))stockPoolAmbiguous[found]=true;
+        return;
+    }
+    if(stockPoolSize<SHOP_STOCK_LIMIT){
+        size_t i=stockPoolSize++;
+        stockPool[i]=target;stockPoolAmbiguous[i]=false;memcpy(stockPoolTerms[i],term,96);
+    }
 }
 static bool bindStockAPI(const Image *game,const Image *core){
     if(!shopAPI.ready)return false;
@@ -193,19 +223,23 @@ __attribute__((used,noinline)) static Object *stockRarityHook(Object *pool,Objec
         Object *item;ShopStock candidate;
         if(!callChecked(stockVirtual(iter,shopStockAPI.iteratorCurrent),iter,NULL,&item))break;
         if(!stockItem(item,&candidate))continue;
-        rememberStock(candidate);
-        if(selecting&&sameStock(candidate,stockIntent)){
-            if(desired&&desired!=item)ambiguous=true;
-            desired=item;
+        char term[96]={0};stockNameTerm(item,candidate,term);
+        rememberStock(candidate,term);
+        if(selecting&&sameStock(candidate,stockIntent)&&stockTermMatches(stockIntentTerm,term)){
+            if(desired&&desired!=item&&!stockIntentTerm[0])ambiguous=true;
+            if(!desired)desired=item;
         }
     }
     Object *ignored;
     if(isObject(iter,shopStockAPI.disposable)) (void)callChecked(stockVirtual(iter,shopStockAPI.dispose),iter,NULL,&ignored);
     MatchOwner again;int32_t after;
-    if(complete&&selecting&&desired&&(!ambiguous||sameStock(original,stockIntent))&&
+    char originalTerm[96]={0};
+    if(selecting)stockNameTerm(stock,original,originalTerm);
+    bool originalMatches=selecting&&sameStock(original,stockIntent)&&stockTermMatches(stockIntentTerm,originalTerm);
+    if(complete&&selecting&&desired&&(!ambiguous||originalMatches)&&
         stockEventOwner(&again,&after)&&after==count&&sameMatchBinding(&stockIntentOwner,again)){
         stockReturned=true;
-        return sameStock(original,stockIntent)?stock:desired;
+        return originalMatches?stock:desired;
     }
     return stock;
 }
@@ -239,7 +273,10 @@ static bool stockActuallyOffered(MahjongShopObservation shop,ShopStock requested
     for(int32_t i=0;i<shop.goodsSize;++i){
         Object *item;ShopStock observed;
         if(!callChecked(shopStockAPI.goodsItem,shop.owner.refs[8],(void *[]){&i},&item))return false;
-        if(stockItem(item,&observed)&&sameStock(observed,requested)){found=true;break;}
+        if(stockItem(item,&observed)&&sameStock(observed,requested)){
+            char term[96]={0};stockNameTerm(item,observed,term);
+            if(stockTermMatches(stockIntentTerm,term)){found=true;break;}
+        }
     }
     MahjongShopObservation after;
     return found&&readShop(&after)&&!after.generation&&after.count==shop.count&&after.version==shop.version&&
@@ -249,33 +286,10 @@ static bool stockSelectionAvailable(MatchOwner *event,int32_t *count,MahjongShop
     return shopStockAPI.installed[0]&&shopStockAPI.installed[1]&&stockHooksAvailable()&&
         stockEventOwner(event,count)&&readShop(shop)&&shop->available&&shop->count==*count&&
         sameMatchBinding(&shopBinding,shop->owner)&&sameMatchBinding(&stockPoolOwner,*event)&&
-        stockPoolCount==*count&&stockPoolSize>0;
+        stockPoolCount==*count&&stockPoolHasChoices();
 }
 static bool stockCancellationAvailable(MatchOwner owner,int32_t count){
     return stockCanCancel(sameMatchBinding(&stockIntentOwner,owner),stockOutcome,stockReturned,stockIntentCount,count);
-}
-typedef struct {char owner[33],key[40];ShopStock stock;bool cancel;} ShopStockRequest;
-static bool parseShopStock(const MGTMailboxRequest *request,ShopStockRequest *out){
-    const char prefix[]="choose_shop_stock:";size_t n=sizeof(prefix)-1;
-    if(request->length<n+38||request->length>=n+73||memcmp(request->source,prefix,n))return false;
-    char text[96];memcpy(text,request->source,request->length);text[request->length]=0;
-    if(strlen(text)!=request->length)return false;
-    char *owner=text+n,*tail=owner+33;
-    if(owner[32]!=':')return false;
-    for(size_t i=0;i<32;++i)if(!((owner[i]>='0'&&owner[i]<='9')||(owner[i]>='a'&&owner[i]<='f')))return false;
-    out->cancel=!strcmp(tail,"cancel");
-    if(out->cancel){memcpy(out->owner,owner,32);out->owner[32]=0;memcpy(out->key,"cancel",7);return true;}
-    char *end;long value[3];
-    for(size_t i=0;i<3;++i){
-        if(*tail<'0'||*tail>'9')return false;
-        errno=0;value[i]=strtol(tail,&end,10);
-        if(errno||value[i]<0||value[i]>INT32_MAX||(i<2?*end!=':':*end!=0))return false;
-        tail=end+1;
-    }
-    out->stock=(ShopStock){(int32_t)value[0],(int32_t)value[1],(int32_t)value[2]};
-    if(!validStock(out->stock))return false;
-    stockKey(out->stock,out->key);if(strcmp(owner+33,out->key))return false;
-    memcpy(out->owner,owner,32);out->owner[32]=0;return true;
 }
 static MatchOutcome executeShopStock(ShopStockRequest req,int32_t *actual,bool *hasActual){
     *hasActual=false;MatchOwner event;int32_t count;MahjongShopObservation shop;
@@ -285,9 +299,10 @@ static MatchOutcome executeShopStock(ShopStockRequest req,int32_t *actual,bool *
         clearShopStockIntent();*actual=0;*hasActual=true;return MATCH_CONFIRMED;
     }
     if(strcmp(shopBinding.token,req.owner)||!stockSelectionAvailable(&event,&count,&shop)||
-        count==INT32_MAX||!stockPoolHas(req.stock)||
-        (stockOutcome==STOCK_QUEUED&&sameMatchBinding(&stockIntentOwner,event))||
-        !bindMatchOwner(&stockIntentOwner,event))return MATCH_NOT_STARTED;
+        count==INT32_MAX||(stockOutcome==STOCK_QUEUED&&sameMatchBinding(&stockIntentOwner,event)))return MATCH_NOT_STARTED;
+    int selected=stockPoolIndex(req.stock);
+    if(selected<0||stockPoolAmbiguous[selected]||!bindMatchOwner(&stockIntentOwner,event))return MATCH_NOT_STARTED;
+    memcpy(stockIntentTerm,stockPoolTerms[selected],sizeof(stockIntentTerm));
     stockIntent=req.stock;stockIntentCount=count;stockOutcome=STOCK_QUEUED;stockReturned=false;
     *actual=1;*hasActual=true;return MATCH_CONFIRMED; // confirms queued intent only
 }
@@ -307,25 +322,39 @@ static int formatShopStock(char *text,size_t capacity,bool includeChoices){
         stockOutcome=stockAfterGeneration(stockOutcome,stockIntentCount,count,settled,offered);
     }
     bool available=includeChoices&&present&&stockSelectionAvailable(&event,&count,&shop);
-    char token[36]="null",pendingOwner[36]="null",pending[48]="null",actual[48]="null";
+    char token[36]="null",pendingOwner[36]="null",pending[48]="null",actual[48]="null",
+        pendingTerm[100]="null",actualTerm[100]="null";
     if(present&&stockCancellationAvailable(event,count))snprintf(pendingOwner,sizeof(pendingOwner),"\"%s\"",stockIntentOwner.token);
     if(available)snprintf(token,sizeof(token),"\"%s\"",shopBinding.token);
     if(present&&(stockOutcome==STOCK_QUEUED||stockOutcome==STOCK_APPLIED)){
         char key[40];stockKey(stockIntent,key);
         snprintf(stockOutcome==STOCK_QUEUED?pending:actual,48,"\"%s\"",key);
+        if(stockIntentTerm[0])snprintf(stockOutcome==STOCK_QUEUED?pendingTerm:actualTerm,100,"\"%s\"",stockIntentTerm);
     }
     const char *result=!present?"none":stockOutcome==STOCK_QUEUED?"queued":stockOutcome==STOCK_APPLIED?"applied":stockOutcome==STOCK_MISSED?"missed":"none";
-    int n=snprintf(text,capacity,"\"shopStockOwner\":%s,\"shopStockPendingOwner\":%s,\"shopStockPending\":%s,\"shopStockActual\":%s,\"shopStockResult\":\"%s\",\"shopStockChoices\":[",
-        token,pendingOwner,pending,actual,result);
+    int n=snprintf(text,capacity,"\"shopStockOwner\":%s,\"shopStockPendingOwner\":%s,\"shopStockPending\":%s,\"shopStockActual\":%s,\"shopStockPendingTerm\":%s,\"shopStockActualTerm\":%s,\"shopStockResult\":\"%s\",\"shopStockChoices\":[",
+        token,pendingOwner,pending,actual,pendingTerm,actualTerm,result);
     if(n<0||(size_t)n>=capacity)return -1;
     size_t used=(size_t)n;
+    bool first=true;
     if(available)for(size_t i=0;i<stockPoolSize;++i){
+        if(stockPoolAmbiguous[i])continue;
         char key[40];stockKey(stockPool[i],key);
-        n=snprintf(text+used,capacity-used,"%s\"%s\"",i?",":"",key);
+        n=snprintf(text+used,capacity-used,"%s\"%s\"",first?"":",",key);
         if(n<0||(size_t)n>=capacity-used)return -1;
-        used+=(size_t)n;
+        used+=(size_t)n;first=false;
     }
-    n=snprintf(text+used,capacity-used,"]");
+    n=snprintf(text+used,capacity-used,"],\"shopStockTerms\":{");
+    if(n<0||(size_t)n>=capacity-used)return -1;
+    used+=(size_t)n;first=true;
+    if(available)for(size_t i=0;i<stockPoolSize;++i){
+        if(stockPoolAmbiguous[i]||!stockPoolTerms[i][0])continue;
+        char key[40];stockKey(stockPool[i],key);
+        n=snprintf(text+used,capacity-used,"%s\"%s\":\"%s\"",first?"":",",key,stockPoolTerms[i]);
+        if(n<0||(size_t)n>=capacity-used)return -1;
+        used+=(size_t)n;first=false;
+    }
+    n=snprintf(text+used,capacity-used,"}");
     return n<0||(size_t)n>=capacity-used?-1:(int)(used+n);
 }
 #endif

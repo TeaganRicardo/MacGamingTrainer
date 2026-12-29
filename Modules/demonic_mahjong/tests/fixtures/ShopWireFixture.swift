@@ -6,18 +6,21 @@ enum ShopWireFixture {
     static func run()throws {
         let owner="11112222333344445555666677778888",replacement="aaaa2222333344445555666677778888"
         let target="1:10002:2",other="4:10002:2"
+        let exactTerm="LingYong/Individual/10002_exact/Name", competingTerm="LingYong/Individual/10002_other/Name"
+        let nameTerms:DemonicMahjongInventory.NameTerms=[exactTerm:["en":"Exact figurine","zh-CN":"正确灵俑"],
+            competingTerm:["en":"Other figurine","zh-CN":"其他灵俑"]]
         func bytes(_ x:[String:Any])throws->Data{try JSONSerialization.data(withJSONObject:x)}
         let initial:[String:Any]=["command":"status","runtimeReady":true,"managerObservation":"present","managerInstance":1,
             "globalObservation":"present","globalInstance":2,"saveObservation":"present","saveSlot":0,"hasSaver":true,
             "currencyWritable":false,"shopOwner":owner,"shopRefreshCount":4,"shopRefreshAvailable":true,
-            "shopStockOwner":owner,"shopStockChoices":[target,other],"shopStockResult":"none"]
+            "shopStockOwner":owner,"shopStockChoices":[target,other],"shopStockTerms":[target:exactTerm],"shopStockResult":"none"]
         let status=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(initial))
         let refresh=try DemonicMahjongShop.RefreshRequest(["shopOwner":.string(owner),"nextRefreshCount":.integer(5)]).mutation()
         try check(refresh.admits(status)&&String(decoding:refresh.packet,as:UTF8.self)=="refresh_shop:\(owner):5","exact refresh generation")
         let stale=try DemonicMahjongShop.RefreshRequest(["shopOwner":.string(owner),"nextRefreshCount":.integer(6)]).mutation()
         try check(!stale.admits(status),"refresh count cannot skip a generation")
         let after=initial.merging(["shopOwner":NSNull(),"shopRefreshCount":5,"shopRefreshAvailable":false,
-            "shopStockOwner":NSNull(),"shopStockChoices":[]]){_,n in n}
+            "shopStockOwner":NSNull(),"shopStockChoices":[],"shopStockTerms":[:]]){_,n in n}
         let receipt:[String:Any]=["command":"refresh_shop","owner":owner,"requested":5,"actual":5,"status":after]
         try check(refresh.decode(try bytes(receipt)) != nil,"ordinary refresh initiation confirms while native UI generates")
         try check(refresh.decode(try bytes(receipt.merging(["status":initial]){_,n in n})) == nil,"unchanged count is not a receipt")
@@ -25,25 +28,35 @@ enum ShopWireFixture {
         try check(choose.admits(status),"choice from observed native candidate pool")
         let wrong=try DemonicMahjongShop.StockRequest(["shopStockOwner":.string(owner),"id":.string("1:10003:2")]).mutation()
         try check(!wrong.admits(status),"unobserved item cannot be queued")
-        let queued=initial.merging(["shopStockResult":"queued","shopStockPending":target,"shopStockPendingOwner":replacement]){_,n in n}
+        let queued=initial.merging(["shopStockResult":"queued","shopStockPending":target,"shopStockPendingTerm":exactTerm,"shopStockPendingOwner":replacement]){_,n in n}
         let chooseReceipt:[String:Any]=["command":"choose_shop_stock","owner":owner,"stock":target,"requested":1,"actual":1,"status":queued]
         try check(choose.decode(try bytes(chooseReceipt)) != nil,"queue receipt verifies exact intent only")
-        let applied=queued.merging(["shopStockResult":"applied","shopStockPending":NSNull(),"shopStockPendingOwner":NSNull(),"shopStockActual":target]){_,n in n}
+        let applied=queued.merging(["shopStockResult":"applied","shopStockPending":NSNull(),"shopStockPendingTerm":NSNull(),"shopStockPendingOwner":NSNull(),"shopStockActual":target,"shopStockActualTerm":exactTerm]){_,n in n}
         try check(choose.decode(try bytes(chooseReceipt.merging(["status":applied]){_,n in n})) == nil,
             "actual offer proof is distinct from queued command receipt")
         let recovered=try DemonicMahjongShop.recover(method:choose.method,proofContext:choose.proofContext)
         try check(recovered?.decode(try bytes(chooseReceipt)) != nil,"exact retained queued intent")
         var page=WorkbenchState(connected:true,controls:[:])
-        DemonicMahjongShop.project(&page,status:status,writable:true)
+        DemonicMahjongShop.project(&page,status:status,writable:true,names:nameTerms)
         try check(page.controls["refreshShop"]?.binding==["shopOwner":.string(owner),"nextRefreshCount":.integer(5)] &&
             page.controls["shopStockChoice"]?.selectionOwner==["shopStockOwner":.string(owner)] &&
             page.controls["shopStockChoice"]?.choices?.map(\.id)==[target,other],"actual generation binds stock picker")
+        let firstChoice=page.controls["shopStockChoice"]?.choices?.first
+        try check(firstChoice?.names?["en"]=="Exact figurine" && firstChoice?.names?["zh-CN"]=="正确灵俑" &&
+            firstChoice?.detail?.first?.key=="demonicMahjong.shop.stockRarity" && firstChoice?.detail?.first?.arguments==["2"],
+            "exact actual term bypasses ambiguous numeric prefix and rarity is detail")
+        let bao=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(initial.merging(
+            ["shopStockChoices":["2:12345:2","3:12345:2"],"shopStockTerms":[:]]){_,n in n}))
+        DemonicMahjongShop.project(&page,status:bao,writable:true,names:nameTerms)
+        let fallback=page.controls["shopStockChoice"]?.choices?.map{ $0.names?["zh-CN"] }
+        try check(fallback==["宝牌 #12345","牌灵 #12345"],"BaoPai and tile Spirit are distinct native kinds")
         let queuedStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(queued))
-        DemonicMahjongShop.project(&page,status:queuedStatus,writable:true)
+        DemonicMahjongShop.project(&page,status:queuedStatus,writable:true,names:nameTerms)
         try check(page.controls["chooseShopStock"]?.button?.key=="host.cancel" &&
             page.controls["chooseShopStock"]?.latched==true &&
             page.controls["chooseShopStock"]?.binding==["shopStockOwner":.string(replacement)] &&
             page.controls["shopStockChoice"]?.value == .string("cancel") &&
+            page.controls["shopStockChoice"]?.choices?.first?.names?["en"]=="Exact figurine" &&
             page.controls["shopStockChoice"]?.inputEnabled==false,"queued reversible intent freezes selection and offers Cancel")
         let cancel=try DemonicMahjongShop.StockRequest(["shopStockOwner":.string(replacement),"id":.string("cancel")]).mutation()
         try check(cancel.admits(queuedStatus) && !choose.admits(queuedStatus),"cancel uses exact queued authority, not old picker")

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "entries": {
     "demonicMahjong.control.nextPlayerDraw": "Next Player Draw",
-    "demonicMahjong.control.nextPlayerDraw.help": "Arrange one existing wall face for the first tile of the next ordinary player draw. If the current hand is already ready, prefer an existing legal winning tile. No tile is drawn now and AI is unaffected. Choose Clear arrangement to cancel.",
+    "demonicMahjong.control.nextPlayerDraw.help": "Arrange one existing wall face for the first tile of the next ordinary player draw. If the current hand is already ready, prefer an existing legal winning tile. No tile is drawn now and AI is unaffected. Use Cancel while the arrangement is pending.",
     "demonicMahjong.button.nextPlayerDraw": "Arrange",
     "demonicMahjong.input.nextDrawChoice": "Tile",
     "demonicMahjong.nextDraw.queued": "Arrangement saved for the next ordinary player draw. No tile has been drawn yet.",
@@ -483,11 +483,9 @@
     "demonicMahjong.shop.stockQueuedButton": "Queued",
     "demonicMahjong.shop.stockAppliedButton": "Offered",
     "demonicMahjong.shop.stockMissedButton": "Not offered",
-    "demonicMahjong.shop.stockLabel": "%1$@ (Rarity %2$@)",
     "demonicMahjong.shop.type.spirit": "Figurine",
     "demonicMahjong.shop.type.relic": "Relic",
     "demonicMahjong.shop.type.offering": "Tribute",
-    "demonicMahjong.shop.type.tile": "Tile",
     "demonicMahjong.control.infiniteAltarRerolls": "Unlimited Altar Rerolls",
     "demonicMahjong.control.infiniteAltarRerolls.help": "Keep the native free reroll allowance at the current Spirit Altar. Does not change coin-paid refreshes or confirmation costs.",
     "demonicMahjong.control.forceAltarReroll": "Force Altar Reroll",
@@ -499,11 +497,14 @@
     "demonicMahjong.button.clearCorpsePoison": "Clear",
     "demonicMahjong.issue.corpsePoisonUnavailable": "Requires a current match with corpse poison on the player.",
     "demonicMahjong.control.nextEvent": "Next Random Event",
-    "demonicMahjong.control.nextEvent.help": "Arrange the next eligible native random event. Does not trigger the event now; choose Clear arrangement to cancel.",
+    "demonicMahjong.control.nextEvent.help": "Arrange the next eligible native random event. Does not trigger the event now; use Cancel while the arrangement is pending.",
     "demonicMahjong.button.nextEvent": "Arrange",
     "demonicMahjong.input.nextEventChoice": "Event",
     "demonicMahjong.issue.eventUnavailable": "No native random event arrangement is available.",
     "demonicMahjong.nextEvent.queued": "Arrangement saved for the next eligible random event. The event has not occurred yet.",
-    "demonicMahjong.nextEvent.cleared": "Next random event arrangement cleared."
+    "demonicMahjong.nextEvent.cleared": "Next random event arrangement cleared.",
+    "demonicMahjong.shop.stockRarity": "Rarity %@",
+    "demonicMahjong.shop.type.variant": "Tile Variant",
+    "demonicMahjong.shop.type.tileSpirit": "Tile Spirit"
   }
 }

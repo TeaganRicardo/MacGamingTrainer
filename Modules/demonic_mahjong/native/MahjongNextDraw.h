@@ -6,7 +6,7 @@
 static uintptr_t nextDrawImage;
 static bool nextDrawInstalled;
 static MatchBinding nextDrawRun;
-static int32_t nextDrawTarget;
+static int32_t nextDrawTarget,nextDrawVersion;
 static enum { NEXT_IDLE, NEXT_ARMED, NEXT_APPLIED, NEXT_EXPIRED, NEXT_UNCONFIRMED } nextDrawState;
 static const Method *nextDrawReverse,*nextDrawResultCount,*nextDrawResultItem;
 __attribute__((used)) static uintptr_t mahjong_next_draw_resume;
@@ -15,7 +15,7 @@ static const uint8_t nextDrawOriginalBytes[16]={
     0xf8,0x5f,0xbc,0xa9,0xf6,0x57,0x01,0xa9,0xf4,0x4f,0x02,0xa9,0xfd,0x7b,0x03,0xa9
 };
 static void clearNextDraw(void) {
-    clearMatchBinding(&nextDrawRun);clearReadyDrawHand();nextDrawTarget=0;nextDrawState=NEXT_IDLE;
+    clearMatchBinding(&nextDrawRun);clearReadyDrawHand();nextDrawTarget=0;nextDrawVersion=0;nextDrawState=NEXT_IDLE;
 }
 static void finishNextDraw(int state) {
     clearReadyDrawHand();nextDrawState=state;
@@ -134,6 +134,8 @@ static TileOutcome executeNextDraw(NextDrawRequest request,int32_t *actual,bool 
     *hasActual=false;
     TileZone wall={0};
     if(!request.target) {
+        if(nextDrawState!=NEXT_ARMED||strcmp(nextDrawRun.token,request.owner)||nextDrawVersion!=request.version)
+            return TILE_NOT_STARTED;
         clearNextDraw();*actual=0;*hasActual=true;return TILE_CONFIRMED;
     }
     if(strcmp(tileAPI.binding[TILE_DECK].token,request.owner)||!readTileZone(TILE_DECK,&wall)||
@@ -151,7 +153,7 @@ static TileOutcome executeNextDraw(NextDrawRequest request,int32_t *actual,bool 
         clearMatchBinding(&run);clearMatchBinding(&ready.owner);goto refused;
     }
     clearNextDraw();nextDrawRun=run;readyDrawHand=ready;
-    nextDrawTarget=request.target;nextDrawState=NEXT_ARMED;
+    nextDrawTarget=request.target;nextDrawVersion=request.version;nextDrawState=NEXT_ARMED;
     *actual=nextDrawTarget;*hasActual=true;disposeTileZone(&wall);
     return TILE_CONFIRMED;
 refused:
@@ -164,12 +166,16 @@ static void formatNextDraw(const TileZone *hand,const TileZone *wall,char text[5
     if(present&&nextDrawState==NEXT_ARMED&&nextDrawTarget!=NEXT_LEGAL_READY&&
         nextDrawIndex(wall,nextDrawTarget)<0)finishNextDraw(NEXT_EXPIRED);
     bool available=present&&wall->writable&&nextDrawAvailable();
-    char owner[36]="null";
+    char owner[36]="null",pendingOwner[36]="null",pendingVersion[16]="null";
+    if(nextDrawState==NEXT_ARMED) {
+        snprintf(pendingOwner,sizeof(pendingOwner),"\"%s\"",nextDrawRun.token);
+        snprintf(pendingVersion,sizeof(pendingVersion),"%d",nextDrawVersion);
+    }
     if(available)snprintf(owner,sizeof(owner),"\"%s\"",tileAPI.binding[TILE_DECK].token);
     const char *states[]={"idle","armed","applied","expired","unconfirmed"};
-    int n=snprintf(text,512,"{\"owner\":%s,\"version\":%d,\"available\":%s,\"target\":%d,\"state\":\"%s\",\"legalAvailable\":%s,\"faces\":[",
+    int n=snprintf(text,512,"{\"owner\":%s,\"version\":%d,\"available\":%s,\"target\":%d,\"state\":\"%s\",\"legalAvailable\":%s,\"pendingOwner\":%s,\"pendingVersion\":%s,\"faces\":[",
         owner,present?wall->version:0,available?"true":"false",nextDrawTarget,states[nextDrawState],
-        available&&hand->present&&hand->writable&&hand->owner.count==10&&nativeLegalReadyIndex(wall)>=0?"true":"false");
+        available&&hand->present&&hand->writable&&hand->owner.count==10&&nativeLegalReadyIndex(wall)>=0?"true":"false",pendingOwner,pendingVersion);
     size_t used=(size_t)n;
     bool first=true;
     if(available)for(int32_t face=1;face<=TILE_FACE_COUNT;++face)if(nextDrawIndex(wall,face)>=0) {

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "entries": {
     "demonicMahjong.control.nextPlayerDraw": "指定玩家下一抽",
-    "demonicMahjong.control.nextPlayerDraw.help": "安排玩家下一次常规抽牌的首张牌；当前手牌已听牌时可优先原生判定可胡的现有牌面。不会立即抽牌或影响对手。选择“清除安排”取消。",
+    "demonicMahjong.control.nextPlayerDraw.help": "安排玩家下一次常规抽牌的首张牌；当前手牌已听牌时可优先原生判定可胡的现有牌面。不会立即抽牌或影响对手。等待生效时可取消。",
     "demonicMahjong.button.nextPlayerDraw": "安排",
     "demonicMahjong.input.nextDrawChoice": "牌面",
     "demonicMahjong.nextDraw.queued": "已安排玩家下一次常规抽牌，尚未实际摸牌。",
@@ -483,11 +483,9 @@
     "demonicMahjong.shop.stockQueuedButton": "已预约",
     "demonicMahjong.shop.stockAppliedButton": "已出现",
     "demonicMahjong.shop.stockMissedButton": "未出现",
-    "demonicMahjong.shop.stockLabel": "%1$@（稀有度 %2$@）",
     "demonicMahjong.shop.type.spirit": "灵俑",
     "demonicMahjong.shop.type.relic": "遗物",
     "demonicMahjong.shop.type.offering": "祭品",
-    "demonicMahjong.shop.type.tile": "牌灵",
     "demonicMahjong.control.infiniteAltarRerolls": "幻灵台无限重抽",
     "demonicMahjong.control.infiniteAltarRerolls.help": "保留当前幻灵台的原生免费重抽次数，不改变金币付费刷新或确认费用。",
     "demonicMahjong.control.forceAltarReroll": "强制幻灵台重抽",
@@ -499,11 +497,14 @@
     "demonicMahjong.button.clearCorpsePoison": "清除",
     "demonicMahjong.issue.corpsePoisonUnavailable": "需要当前对局的玩家存在尸毒。",
     "demonicMahjong.control.nextEvent": "下一随机事件",
-    "demonicMahjong.control.nextEvent.help": "安排下一次符合条件的原生随机事件，不立即触发；选择“清除安排”取消。",
+    "demonicMahjong.control.nextEvent.help": "安排下一次符合条件的原生随机事件，不立即触发；等待生效时可取消。",
     "demonicMahjong.button.nextEvent": "安排",
     "demonicMahjong.input.nextEventChoice": "事件",
     "demonicMahjong.issue.eventUnavailable": "当前无法安排原生随机事件。",
     "demonicMahjong.nextEvent.queued": "已安排下一次符合条件的随机事件，尚未发生。",
-    "demonicMahjong.nextEvent.cleared": "已清除下一随机事件安排。"
+    "demonicMahjong.nextEvent.cleared": "已清除下一随机事件安排。",
+    "demonicMahjong.shop.stockRarity": "稀有度 %@",
+    "demonicMahjong.shop.type.variant": "宝牌",
+    "demonicMahjong.shop.type.tileSpirit": "牌灵"
   }
 }

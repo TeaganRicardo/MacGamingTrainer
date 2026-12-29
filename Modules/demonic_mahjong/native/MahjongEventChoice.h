@@ -249,7 +249,10 @@ static bool parseEventChoice(const MGTMailboxRequest *request,EventChoiceRequest
 }
 static MatchOutcome executeEventChoice(EventChoiceRequest req,int32_t *actual,bool *hasActual){
     *hasActual=false;
-    if(req.target==-1){clearEventTarget();*actual=-1;*hasActual=true;return MATCH_CONFIRMED;}
+    if(req.target==-1){
+        if(eventState!=EVENT_ARMED||strcmp(eventIntent.token,req.owner)||eventVersion!=req.version)return MATCH_NOT_STARTED;
+        clearEventTarget();*actual=-1;*hasActual=true;return MATCH_CONFIRMED;
+    }
     EventChoiceSnapshot before,after;EventChoiceRow *row,*now;
     if(strcmp(eventAuthority.token,req.owner)||!readEventChoices(&before,true)||
         !sameMatchBinding(&eventAuthority,before.owner)||before.version!=req.version||
@@ -279,11 +282,15 @@ static int formatEventChoice(char *text,size_t capacity,bool includeChoices){
     bool available=authority&&includeChoices;
     if(!authority)clearMatchBinding(&eventAuthority);
     const char *states[]={"idle","armed","applied","expired","unconfirmed"};
-    char token[36]="null",term[100]="null";
+    char token[36]="null",term[100]="null",pendingOwner[36]="null",pendingVersion[16]="null";
+    if(eventState==EVENT_ARMED){
+        snprintf(pendingOwner,sizeof(pendingOwner),"\"%s\"",eventIntent.token);
+        snprintf(pendingVersion,sizeof(pendingVersion),"%d",eventVersion);
+    }
     if(authority&&(available||eventState==EVENT_ARMED))snprintf(token,sizeof(token),"\"%s\"",eventAuthority.token);
     if(eventTargetTerm[0])snprintf(term,sizeof(term),"\"%s\"",eventTargetTerm);
-    int n=snprintf(text,capacity,"{\"owner\":%s,\"version\":%d,\"available\":%s,\"target\":%d,\"term\":%s,\"state\":\"%s\",\"choices\":[",
-        token,present?s.version:0,available?"true":"false",eventTarget,term,states[eventState]);
+    int n=snprintf(text,capacity,"{\"owner\":%s,\"version\":%d,\"available\":%s,\"target\":%d,\"term\":%s,\"state\":\"%s\",\"pendingOwner\":%s,\"pendingVersion\":%s,\"choices\":[",
+        token,present?s.version:0,available?"true":"false",eventTarget,term,states[eventState],pendingOwner,pendingVersion);
     if(n<0||(size_t)n>=capacity)return -1;size_t used=(size_t)n;bool first=true;
     if(available)for(int32_t i=0;i<s.choices;++i)if(s.rows[i].payload&&eventNameTerm(s.rows[i].term)){
         n=snprintf(text+used,capacity-used,"%s{\"index\":%d,\"term\":\"%s\"}",first?"":",",s.rows[i].index,s.rows[i].term);

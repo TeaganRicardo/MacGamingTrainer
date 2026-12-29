@@ -62,6 +62,7 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongShop.h"
 #include "MahjongAltar.h"
 #include "MahjongShopStock.h"
+#include "MahjongMutationReceipt.h"
 #include "MahjongGuards.h"
 #include "MahjongMapVitals.h"
 #include "MahjongOneHealth.h"
@@ -269,16 +270,13 @@ static void finishMutation(MailboxLease *lease, const MGTMailboxRequest *request
     // status. No polling or stale cached selection is needed after an
     // unrelated action; these buffers are game-thread serialized.
     static char observed[MGT_MAILBOX_RESULT_CAPACITY - 4096], reply[MGT_MAILBOX_RESULT_CAPACITY];
-    char selectorText[128] = "";
     int observedLength = formatStatus(observed, sizeof(observed), true);
     if (observedLength <= 0 || (size_t)observedLength >= sizeof(observed)) {
         memcpy(observed, "null", 5);
         confirmed = false;
     }
-    if (selector) snprintf(selectorText, sizeof(selectorText), ",\"%s\":\"%s\"", selector, selection);
-    int length = snprintf(reply, sizeof(reply),
-        "{\"command\":\"%s\",\"owner\":\"%s\"%s,\"requested\":%" PRId64 ",\"actual\":%s,\"status\":%s}",
-        command, owner, selectorText, requested, actualText, observed);
+    int length = formatMahjongMutationReceipt(reply,sizeof(reply),command,owner,selector,selection,
+        requested,actualText,observed);
     if (length <= 0 || (size_t)length >= sizeof(reply)) {
         const char error[] = "mutation_readback";
         finishRequest(lease, request, MGT_MAILBOX_ERROR, MUTATION_UNCONFIRMED, error, sizeof(error)-1, started);
@@ -636,7 +634,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         char actualText[24] = "null";
         if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
         finishMutation(lease, request, started, "choose_shop_stock", shopStock.owner, "stock", shopStock.key,
-                       1, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
+                       stockMutationRequested(shopStock), actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
         return;
     }
     ShopRefreshRequest shopRefresh;

@@ -54,22 +54,23 @@ enum DemonicMahjongShop {
             self.type=type;self.id=id;self.rarity=rarity
         }
         var key:String{"\(type):\(id):\(rarity)"}
-        func label(language:String,names:DemonicMahjongInventory.NameTerms)->String{
-            let domain:[Int32:String]=[1:"spirit",2:"tile",3:"tile",4:"relic",5:"offering"]
-            let prefix:[Int32:String]=[1:"LingYong",4:"Relic",5:"Offering"]
+        func label(language:String,term:String?,names:DemonicMahjongInventory.NameTerms)->String{
+            let domain:[Int32:String]=[1:"spirit",2:"variant",3:"tileSpirit",4:"relic",5:"offering"]
             let domainLabel=BackendFiles.localizedText("demonicMahjong.shop.type." + domain[type]!,language)
-            let translated:String?
-            if type==2||type==3 {
-                translated=BackendFiles.localizedTextIfPresent("demonicMahjong.tileCollection."+String(id),language)
-            }else if let p=prefix[type]{
-                let matching=Set(names.compactMap{term,langs in
-                    term.hasPrefix("\(p)/Individual/\(id)_") ? langs[language]:nil
-                })
-                translated=matching.count==1 ? matching.first:nil
-            }else{translated=nil}
-            return BackendFiles.localizedText("demonicMahjong.shop.stockLabel",language,
-                [translated ?? domainLabel+" #"+String(id),String(rarity)])
+            if let term, let actual=names[term]?[language], !actual.isEmpty { return actual }
+            if type==2||type==3, let actual=BackendFiles.localizedTextIfPresent("demonicMahjong.tileCollection."+String(id),language) {
+                return actual
+            }
+            // No speculative numeric ID-to-term prefix mapping. The runtime
+            // exact term is the only authority for non-tile definitions.
+            return domainLabel+" #"+String(id)
         }
+        func choice(id choiceID:String?=nil,term:String?,names:DemonicMahjongInventory.NameTerms)->WorkbenchState.Choice {
+            .init(id:choiceID ?? key,names:["en":label(language:"en",term:term,names:names),
+                "zh-CN":label(language:"zh-CN",term:term,names:names)],
+                detail:[.init("demonicMahjong.shop.stockRarity",arguments:[String(rarity)])])
+        }
+
     }
     private static func stockConsistent(_ status:DemonicMahjongNativeStatus)->Bool {
         guard let choices=status.shopStockChoices,choices.count<=1024,
@@ -78,6 +79,20 @@ enum DemonicMahjongShop {
         if let owner=status.shopStockOwner {
             guard DemonicMahjongMatch.validOwner(owner),available(status),status.shopOwner==owner,!choices.isEmpty else{return false}
         }else if !choices.isEmpty{return false}
+        func validTerm(_ term:String)->Bool {
+            !term.isEmpty && term.utf8.count < 96 && term.utf8.allSatisfy {
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0==47 || $0==95
+            }
+        }
+        if let terms=status.shopStockTerms {
+            guard terms.keys.allSatisfy({choices.contains($0)}),terms.values.allSatisfy(validTerm) else{return false}
+        }
+        if let term=status.shopStockPendingTerm {
+            guard result=="queued",validTerm(term) else{return false}
+        }
+        if let term=status.shopStockActualTerm {
+            guard result=="applied",validTerm(term) else{return false}
+        }
         if let pendingOwner = status.shopStockPendingOwner {
             guard result == "queued", DemonicMahjongMatch.validOwner(pendingOwner) else { return false }
         }
@@ -156,8 +171,7 @@ enum DemonicMahjongShop {
             state.controls["chooseShopStock"] = .init(issue:stockIssue);return
         }
         if status.shopStockResult == "queued", let pending = status.shopStockPending.flatMap(StockKey.init) {
-            let choice = WorkbenchState.Choice(id:"cancel", names:["en":pending.label(language:"en",names:names),
-                "zh-CN":pending.label(language:"zh-CN",names:names)])
+            let choice = pending.choice(id:"cancel",term:status.shopStockPendingTerm,names:names)
             let token: BackendFields? = writable ? status.shopStockPendingOwner.map { ["shopStockOwner":.string($0)] } : nil
             state.controls["shopStockChoice"] = .init(value:.string("cancel"),choices:[choice],inputEnabled:false)
             state.controls["chooseShopStock"] = .init(issue:token==nil ? stockIssue:nil,binding:token,
@@ -174,8 +188,7 @@ enum DemonicMahjongShop {
             state.controls["chooseShopStock"] = .init(issue:stockIssue,button:button);return
         }
         let choices=raw.compactMap(StockKey.init).map { item in
-            WorkbenchState.Choice(id:item.key,names:["en":item.label(language:"en",names:names),
-                "zh-CN":item.label(language:"zh-CN",names:names)])
+            item.choice(term:status.shopStockTerms?[item.key],names:names)
         }
         let selected=status.shopStockPending.flatMap{raw.contains($0) ? $0:nil}
             ?? status.shopStockActual.flatMap{raw.contains($0) ? $0:nil} ?? raw[0]

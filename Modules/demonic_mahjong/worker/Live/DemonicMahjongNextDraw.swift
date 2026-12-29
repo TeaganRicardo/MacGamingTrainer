@@ -11,13 +11,17 @@ enum DemonicMahjongNextDraw {
         let state: String
         let faces: [Int32]
         let legalAvailable: Bool?
+        let pendingOwner: String?
+        let pendingVersion: Int32?
 
         var consistent: Bool {
             ["idle","armed","applied","expired","unconfirmed"].contains(state) &&
                 (state == "idle" ? target == 0 : (1...35).contains(target)) &&
                 faces.count <= 34 && Set(faces).count == faces.count && faces.allSatisfy { (1...34).contains($0) } &&
                 (owner.map(DemonicMahjongProgression.validToken) ?? !available) &&
-                (available || faces.isEmpty)
+                (available || faces.isEmpty) &&
+                (state == "armed" ? pendingOwner.map(DemonicMahjongProgression.validToken) == true && pendingVersion != nil :
+                    pendingOwner == nil && pendingVersion == nil)
         }
     }
     struct Request: Codable {
@@ -37,7 +41,7 @@ enum DemonicMahjongNextDraw {
         private var valid: Bool { DemonicMahjongProgression.validToken(owner) && (0...35).contains(target) }
         private func admits(_ native: DemonicMahjongNativeStatus) -> Bool {
             guard native.runtimeReady, let draw = native.nextDraw, draw.consistent else { return false }
-            if target == 0 { return true }
+            if target == 0 { return draw.state == "armed" && draw.pendingOwner == owner && draw.pendingVersion == version }
             guard draw.available, draw.owner == owner, draw.version == version else { return false }
             return target == 35 ? draw.legalAvailable == true : draw.faces.contains(target)
         }
@@ -70,28 +74,30 @@ enum DemonicMahjongNextDraw {
             return try? expected.mutation()
         }
     }
+    private static func names(_ target: Int32) -> [String: String] {
+        target == 35 ? ["en":"Prefer an existing winning tile","zh-CN":"优先已有合法听牌"] : DemonicMahjongTiles.name(target)
+    }
     static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool) {
         let unavailable = WorkbenchState.Text("demonicMahjong.issue.matchUnavailable")
         let draw = state.connected && status?.consistent == true ? status : nil
+        if let draw, draw.state == "armed", let owner = draw.pendingOwner, let version = draw.pendingVersion {
+            state.controls["nextDrawChoice"] = .init(value:.string("0"),choices:[.init(id:"0",names:names(draw.target))],inputEnabled:false)
+            state.controls["nextPlayerDraw"] = .init(issue:writable ? nil:unavailable,
+                binding:writable ? ["nextDrawOwner":.string(owner),"nextDrawVersion":.integer(Int64(version))]:nil,
+                button:.init("host.cancel"),latched:true)
+            return
+        }
         var choices: [WorkbenchState.Choice] = []
-        if draw?.available == true || draw?.state == "armed" {
-            choices.append(.init(id: "0", names: ["en": "Clear arrangement", "zh-CN": "清除安排"]))
-        }
         if draw?.available == true {
-            choices += (draw?.faces ?? []).map { .init(id: String($0), names: DemonicMahjongTiles.name($0)) }
-            if draw?.legalAvailable == true {
-                choices.append(.init(id: "35", names: ["en": "Prefer an existing winning tile", "zh-CN": "优先已有合法听牌"]))
-            }
+            choices = (draw?.faces ?? []).map { .init(id: String($0), names: names($0)) }
+            if draw?.legalAvailable == true { choices.append(.init(id:"35",names:names(35))) }
         }
-        let target = draw?.state == "armed" ? draw?.target ?? 0 : 0
-        let selected = choices.contains { $0.id == String(target) } ? String(target) : "0"
-        let admitted = writable && !choices.isEmpty
+        let admitted = writable && !choices.isEmpty && draw?.owner != nil
         let binding: BackendFields? = admitted ? [
-            "nextDrawOwner": .string(draw?.owner ?? String(repeating: "0", count: 32)),
-            "nextDrawVersion": .integer(Int64(draw?.version ?? 0))
+            "nextDrawOwner": .string(draw!.owner!), "nextDrawVersion": .integer(Int64(draw!.version))
         ] : nil
         state.controls["nextDrawChoice"] = .init(issue: choices.isEmpty ? unavailable : nil,
-            choices: choices, selected: choices.isEmpty ? nil : .string(selected))
+            choices:choices,selected:choices.first.map{.string($0.id)})
         state.controls["nextPlayerDraw"] = .init(issue: admitted ? nil : unavailable, binding: binding)
     }
 }

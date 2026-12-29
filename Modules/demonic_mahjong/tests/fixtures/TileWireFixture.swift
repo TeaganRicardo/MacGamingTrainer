@@ -96,9 +96,13 @@ enum TileWireFixture {
         let removeReceipt: [String: Any] = ["command":"remove_hand_tile", "owner":owner, "selection":"4:1:23:1:0",
             "requested":1,"actual":1,"status":status(hand:handRemoved,deck:d)]
         try check(handRemove.decode(try bytes(removeReceipt)) != nil, "removed the selected physical ID")
+        let pendingDraw = "11111111111111111111111111111111"
+        let pendingEvent = "22222222222222222222222222222222"
         func drawStatus(_ target: Int, _ drawState: String) -> [String: Any] {
             status(hand: h, deck: d).merging(["nextDraw": ["owner": deckOwner, "version": 7,
-                "available": true, "target": target, "state": drawState, "faces": [12,34]]]) { _,new in new }
+                "available": true, "target": target, "state": drawState, "faces": [12,34],
+                "pendingOwner": drawState == "armed" ? pendingDraw as Any : NSNull(),
+                "pendingVersion": drawState == "armed" ? 7 as Any : NSNull()]]) { _,new in new }
         }
         let drawNative = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(drawStatus(0, "idle")))
         let draw = try DemonicMahjongNextDraw.Request(command: "next_player_draw",
@@ -111,7 +115,7 @@ enum TileWireFixture {
                   "reject mismatched immediate outcome")
         var drawPage = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongNextDraw.project(&drawPage, status: drawNative.nextDraw, writable: true)
-        try check(drawPage.controls["nextDrawChoice"]?.choices?.count == 3, "actual wall faces and clear only")
+        try check(drawPage.controls["nextDrawChoice"]?.choices?.count == 2, "idle selector only actual wall faces")
         let readyStatus = drawStatus(0, "idle").merging(["nextDraw": [
             "owner": deckOwner, "version": 7, "available": true, "target": 0,
             "state": "idle", "faces": [12,34], "legalAvailable": true]]) { _,new in new }
@@ -124,20 +128,32 @@ enum TileWireFixture {
                   "native legal draw choice exposed")
         func noWall(_ target: Int, _ state: String) -> [String: Any] {
             status(hand: h, deck: d).merging(["nextDraw": ["owner": NSNull(), "version": 0,
-                "available": false, "target": target, "state": state, "faces": []]]) { _,new in new }
+                "available": false, "target": target, "state": state, "faces": [],
+                "pendingOwner": state == "armed" ? pendingDraw as Any : NSNull(),
+                "pendingVersion": state == "armed" ? 7 as Any : NSNull()]]) { _,new in new }
         }
         let blockedWall = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(noWall(34, "armed")))
-        let neutral = String(repeating: "0", count: 32)
         let clearDraw = try DemonicMahjongNextDraw.Request(command: "next_player_draw",
-            fields: ["nextDrawOwner": .string(neutral), "nextDrawVersion": .integer(0), "face": .string("0")]).mutation()
-        try check(clearDraw.admits(blockedWall), "clear draw even when wall unavailable")
-        let clearReceipt: [String: Any] = ["command":"next_player_draw","owner":neutral,
+            fields: ["nextDrawOwner": .string(pendingDraw), "nextDrawVersion": .integer(7), "face": .string("0")]).mutation()
+        try check(clearDraw.admits(blockedWall) && !clearDraw.admits(drawNative), "clear exact queued draw even when wall unavailable")
+        let staleDraw = try DemonicMahjongNextDraw.Request(command: "next_player_draw",
+            fields: ["nextDrawOwner": .string(deckOwner), "nextDrawVersion": .integer(7), "face": .string("0")]).mutation()
+        try check(!staleDraw.admits(blockedWall), "old wall authority cannot cancel a different pending draw")
+        DemonicMahjongNextDraw.project(&drawPage,status:blockedWall.nextDraw,writable:true)
+        try check(drawPage.controls["nextPlayerDraw"]?.latched == true &&
+                  drawPage.controls["nextPlayerDraw"]?.binding?["nextDrawOwner"] == .string(pendingDraw) &&
+                  drawPage.controls["nextDrawChoice"]?.value == .string("0") &&
+                  drawPage.controls["nextDrawChoice"]?.inputEnabled == false,
+                  "same-row Cancel freezes queued tile with exact pending token")
+        let clearReceipt: [String: Any] = ["command":"next_player_draw","owner":pendingDraw,
             "requested":0,"actual":0,"status":noWall(0,"idle")]
         try check(clearDraw.decode(try bytes(clearReceipt)) != nil, "clear proof requires nested idle")
         func eventStatus(_ target: Int, _ term: String?, _ state: String, _ available: Bool) -> [String: Any] {
             status(hand: h, deck: d).merging(["eventChoice": [
                 "owner": deckOwner, "version": 4, "available": available,
                 "target": target, "term": term.map { $0 as Any } ?? NSNull(), "state": state,
+                "pendingOwner":state == "armed" ? pendingEvent as Any:NSNull(),
+                "pendingVersion":state == "armed" ? 4 as Any:NSNull(),
                 "choices": available ? [["index": 2, "term": "MapEventNode/Name_23"],
                                         ["index": 3, "term": "MapEventNode/Name_24"]] : []]]) { _,new in new }
         }
@@ -160,7 +176,23 @@ enum TileWireFixture {
             "queue receipt is not effect")
         var eventPage = WorkbenchState(connected:true,controls:[:])
         DemonicMahjongEventChoice.project(&eventPage,status:eventNative.eventChoice,writable:true)
-        try check(eventPage.controls["nextEventChoice"]?.choices?.count == 3,"two same-name choices remain distinct")
+        try check(eventPage.controls["nextEventChoice"]?.choices?.count == 2,"two same-name choices remain distinct")
+        let queuedEvent = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(eventStatus(2,"MapEventNode/Name_23","armed",false)))
+        DemonicMahjongEventChoice.project(&eventPage,status:queuedEvent.eventChoice,writable:true)
+        try check(eventPage.controls["nextEvent"]?.latched == true &&
+                  eventPage.controls["nextEvent"]?.binding?["eventOwner"] == .string(pendingEvent) &&
+                  eventPage.controls["nextEventChoice"]?.value == .string("-1") &&
+                  eventPage.controls["nextEventChoice"]?.inputEnabled == false,
+                  "same-row event Cancel freezes exact current event selection")
+        let clearEvent = try DemonicMahjongEventChoice.Request(command:"next_event",fields:[
+            "eventOwner":.string(pendingEvent),"eventVersion":.integer(4),"event":.string("-1")]).mutation()
+        let staleEvent = try DemonicMahjongEventChoice.Request(command:"next_event",fields:[
+            "eventOwner":.string(deckOwner),"eventVersion":.integer(4),"event":.string("-1")]).mutation()
+        try check(clearEvent.admits(queuedEvent) && !clearEvent.admits(eventNative) && !staleEvent.admits(queuedEvent),
+                  "only exact queued native event token can cancel")
+        let clearEventReceipt:[String:Any] = ["command":"next_event","owner":pendingEvent,
+            "requested":-1,"actual":-1,"status":eventStatus(-1,nil,"idle",false)]
+        try check(clearEvent.decode(try bytes(clearEventReceipt)) != nil,"event cancellation verifies terminal idle")
         var page = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongTiles.project(&page, status: native.tiles, writable: true)
         try check(page.controls["handTileInstance"]?.choices?.count == 2 &&

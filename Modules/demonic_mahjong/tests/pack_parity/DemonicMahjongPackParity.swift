@@ -1,0 +1,125 @@
+import AppKit
+import Foundation
+import SwiftUI
+import TrainerCore
+
+/// Mount the same signed independent pack and actual Worker in private HOME.
+/// No game is launched, patched, attached or required by this journey.
+@MainActor
+enum DemonicMahjongPackParity: MountedPackParityOwner {
+    static func run(_ journey: MountedPackParity) throws {
+        let context = journey.context("demonic_mahjong"), model = context.model
+        let workbench = model.workbench
+        func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
+        func settled(_ label: String, _ result: () -> Bool) {
+            journey.wait(label) { !context.session.currentStatus.busy && result() }
+        }
+        journey.require(workbench.sections.map(\.id) == ["values","common","match","inventory","tiles","progression","management"],
+                        "declared section ordering changed")
+        journey.require(!model.connected && context.canOpenSaveManagementFromHost,
+                        "stopped Save management depends on live gameplay")
+        let live = ["health","maxHealth","soul","maxSoul","coins","merit","essence","playerScore",
+                    "opponentScore","drawsRemaining","winSlots","spiritSlots","offeringSlots"]
+        journey.require(live.allSatisfy { model.reading($0) == nil }, "detached module fabricated gameplay readings")
+        let effects = ["infiniteHealth","infiniteSoul","infiniteGold","keepOfferings","freeMetaPurchases",
+                       "infiniteAltarRerolls","oneHealthChallenge","opponentNoScore"]
+        journey.require(effects.allSatisfy { model.state?.controls[$0]?.active != true && model.state?.controls[$0]?.binding == nil },
+                        "detached guard obtained a physical owner")
+        let editors = workbench.editors.flatMap(\.inputs).filter { $0.kind == .choice }.map(\.id)
+        journey.require(editors.allSatisfy { model.state?.choices($0).isEmpty != false },
+                        "detached editor retained review examples rather than actual catalog choices")
+        for row in workbench.rows where row.id != "gameSpeed" {
+            journey.require(model.state?.controls[row.id]?.binding == nil && model.unavailableReason(row) != nil,
+                            "detached action acquired an owner: " + row.id)
+        }
+        let retired = ["setSpiritLevel","spiritLevelInput","setDeckTileSpirit","setDeckTileVariant","deckTileSpirit","deckTileVariant"]
+        journey.require(retired.allSatisfy { model.state?.controls[$0] == nil }, "retired unproved controls reappeared")
+        journey.require(value("gameSpeed")?.number == 1 && model.state?.controls["gameSpeed"]?.readback?.value == nil,
+                        "detached speed is not configured-only")
+
+        journey.type("150", in: "trainer.speed.gameSpeed.field")
+        settled("actual detached 150% speed target") {
+            value("gameSpeed")?.number == 1.5 && model.state?.controls["gameSpeed"]?.readback?.value == nil
+        }
+        journey.require(!model.connected, "offline speed intent connected the game")
+        var saved = false
+        model.saveProfile("Mahjong mounted speed") { saved = $0 }
+        settled("actual detached preference saved") { saved }
+        model.disableAll()
+        settled("Disable All clears detached speed") { value("gameSpeed")?.number == 1 }
+        model.loadProfile("Mahjong mounted speed")
+        settled("restored preference remains deferred") {
+            value("gameSpeed")?.number == 1.5 && model.state?.controls["gameSpeed"]?.readback?.value == nil
+        }
+        model.disableAll()
+        settled("neutral speed before quit") { value("gameSpeed")?.number == 1 }
+
+        // Same generic Core compound cards, not a second module-drawn UI.
+        journey.checkEditorLayouts(model, state: "detached", lines: [
+            "spiritEditor": [["title","spiritInstance"], ["spiritReplacement","replaceSpirit","removeSpirit"],
+                             ["spiritGrowthInput","setSpiritGrowth","spiritChargeInput","setSpiritCharge"]],
+            "relicEditor": [["title","relicInstance"], ["relicReplacement","replaceRelic","removeRelic"]],
+            "offeringEditor": [["title","offeringInstance"], ["offeringReplacement","replaceOffering","removeOffering"]],
+            "handTileEditor": [["title","handTileInstance"], ["handTileKind","replaceHandTile","removeHandTile"],
+                               ["handTileSpirit","setHandTileSpirit","handTileVariant","setHandTileVariant"]],
+            "deckTileEditor": [["title","deckTileInstance"], ["deckTileKind","replaceDeckTile","removeDeckTile"]],
+            "characterEditor": [["title","characterLevelSubject"],
+                                ["characterLevel","setCharacterLevel","activeSkillLevel","setActiveSkillLevel","passiveSkillLevel","setPassiveSkillLevel"]],
+            "talentEditor": [["title","talentSubject"], ["talentLevel","setTalentLevel","unlockTalent"]],
+            "spiritCollectionEditor": [["title","unlockSpiritCollectionChoice"], ["unlockSpiritCollection","unlockSpiritAvailability"]],
+            "relicCollectionEditor": [["title","unlockRelicCollectionChoice"], ["unlockRelicCollection","unlockRelicAvailability"]]
+        ])
+        try save(journey, context: context, model: model)
+    }
+
+    private static func save(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>,
+                             model: TrainerPackModel) throws {
+        let root = journey.home.appendingPathComponent("Library/Application Support/Steam/userdata")
+        let first = "10001/3444020/remote/Slot0.json", sibling = "10001/3444020/remote/Slot1.json"
+        let source = root.appendingPathComponent(first), other = root.appendingPathComponent(sibling)
+        let original = try Data(contentsOf: source), siblingOriginal = try Data(contentsOf: other)
+        let editor = model.makeSaveEditorModel()
+        editor.open(language: .en)
+        journey.wait("actual independent Save inventory", timeout: 20) { !editor.busy && editor.sources.count == 2 }
+        journey.require(Set(editor.sources.map(\.relativePath)) == [first,sibling] && editor.workspaceID == nil && editor.selectedSourceID.isEmpty,
+                        "one rotating physical save was guessed before user selection")
+        let member = "steam/" + first
+        editor.selectedSourceID = member
+        journey.wait("chosen current physical member opens", timeout: 20) {
+            editor.source?.relativePath == first && editor.workspaceID != nil && !editor.busy && !editor.queryLoading
+        }
+        editor.selectTarget(member, baseline: editor.baselineGeneration)
+        journey.wait("same physical target selected") { editor.selectedTargetID == member && !editor.busy }
+        editor.selectDomain("progression")
+        journey.wait("actual Merit and Essence readback") {
+            !editor.queryLoading && editor.rows.contains { $0.id == "merit" && $0.name == "Merit" && $0.displayValue == "25" && $0.editable }
+        }
+        journey.changeLanguage(.zhCN)
+        editor.setLanguage(.zhCN)
+        journey.wait("same bilingual Merit row") {
+            !editor.queryLoading && editor.rows.contains { $0.id == "merit" && $0.name == "修为" && $0.displayValue == "25" }
+        }
+        guard let row = editor.rows.first(where: { $0.id == "merit" }) else { journey.fail("actual Merit row missing") }
+        var staged: Bool?
+        editor.stage(row.id, operation: "set", value: 503, workspace: editor.workspaceID,
+                     baseline: row.baselineGeneration, accepted: { staged = $0 })
+        journey.wait("stopped physical Save preview") { staged == true && editor.review.count == 1 && editor.canApply }
+        let preview = try Data(contentsOf: source)
+        journey.require(preview == original, "Save preview wrote disk")
+        editor.apply(baseline: editor.baselineGeneration)
+        journey.wait("verified exact stopped Save receipt", timeout: 20) {
+            editor.receipt?.verified == true && !editor.busy && !editor.queryLoading
+        }
+        journey.require(editor.receipt?.hot == false && editor.receipt?.runtimeReloaded == false &&
+                        editor.receipt?.target.id == member && editor.receipt?.previousSnapshotId != nil,
+                        "disk receipt claimed live reload or omitted prior snapshot")
+        let siblingAfter = try Data(contentsOf: other)
+        journey.require(siblingAfter == siblingOriginal, "editing one Save changed sibling")
+        journey.wait("same physical Merit readback") {
+            editor.rows.contains { $0.id == "merit" && $0.displayValue == "503" && $0.editable }
+        }
+        editor.close()
+        journey.wait("actual Save workspace retired") { editor.workspaceID == nil && !context.session.currentStatus.busy }
+        journey.changeLanguage(.en)
+    }
+}
