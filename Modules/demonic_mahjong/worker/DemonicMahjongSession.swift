@@ -22,9 +22,22 @@ struct DemonicMahjongNativeStatus: Decodable {
     let profileOwner: String?
     let currencyWritable: Bool
     let match: DemonicMahjongMatch.Status?
+    let mapVitals: DemonicMahjongMatch.MapVitals?
     let inventory: DemonicMahjongInventory.Status?
+    let economy: DemonicMahjongEconomy.Status?
+    let patterns: DemonicMahjongPatterns.Status?
+    let characterCatalog: DemonicMahjongRoleUnlock.Status?
+    let roles: [DemonicMahjongRoles.Row]?
     let speed: Double?
     let speedAvailable: Bool?
+    let healthGuardAvailable, healthGuardEnabled, healthGuard: Bool?
+    let soulGuardAvailable, soulGuardEnabled, soulGuard: Bool?
+    let healthGuardOwner, soulGuardOwner: String?
+    let scoreEffectOwner: String?
+    let finalScoreAvailable: Bool?
+    let finalScorePoints: Int?
+    let finalScoreActive: Bool?
+    let opponentScoreGuardAvailable, opponentScoreGuardEnabled, opponentScoreGuard: Bool?
 
     var consistent: Bool {
         command == "status" &&
@@ -67,6 +80,7 @@ final class DemonicMahjongSession {
     private let target: DemonicMahjongTarget
     private let journal: RuntimeRecoveryJournal
     private let runtime: RuntimeTargetSession<Int, DemonicMahjongNativeStatus>
+    private var explicitSpeedIntent = false
     private static let unavailable = WorkerFailure("not_ready", "host.backend.error.operationFailed")
     private static let observationFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
     private static let restart = WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
@@ -362,12 +376,41 @@ final class DemonicMahjongSession {
             if row.method == "remove_spirit" {
                 return DemonicMahjongInventory.RemoveSpiritRequest.recoveryExpectation(context)
             }
+            if row.method == "set_map_economy" {
+                return DemonicMahjongEconomy.Request.recoveryExpectation(context)
+            }
+            if row.method == "unlock_pattern" || row.method == "unlock_all_patterns" {
+                guard let action = DemonicMahjongPatterns.Request.recoveryExpectation(context),
+                      action.method == row.method else { return nil }
+                return action
+            }
+            if row.method == "unlock_character" || row.method == "unlock_all_characters" {
+                guard let action = DemonicMahjongRoleUnlock.Request.recoveryExpectation(context),
+                      action.method == row.method else { return nil }
+                return action
+            }
+            if row.method == "raise_character_level" || row.method == "max_character_levels" {
+                guard let action = DemonicMahjongRoles.Request.recoveryExpectation(context),
+                      action.method == row.method else { return nil }
+                return action
+            }
+            if row.method == "clear_effects" {
+                return DemonicMahjongClearEffects.recoveryExpectation(context)
+            }
             if row.method == "set_game_speed" {
                 return DemonicMahjongSpeed.Request.recoveryExpectation(context)
             }
+            if row.method == "set_score_effect" {
+                return try? DemonicMahjongScoreEffects.recover(method: row.method, proofContext: context)
+            }
+            if row.method == "set_match_guard" {
+                return try? DemonicMahjongGuards.recover(method: row.method, proofContext: context)
+            }
             return try? DemonicMahjongMatch.recover(method: row.method, proofContext: context)
         }
-        return try journal.recoverOutcome(found.lifetime, requestID: requestID, acquire: { _ in
+        guard let row = try journal.ownedMailboxRow(found.lifetime, requestID: requestID),
+              let expectation = expected(row) else { return false }
+        let settled = try journal.recoverOutcome(found.lifetime, requestID: requestID, acquire: { _ in
             guard self.target.current(found) else { return nil }
             return try endpoint.recoveryLease()
         }, mayReleaseUnconfirmed: { row, receipt in
@@ -377,6 +420,13 @@ final class DemonicMahjongSession {
                   let decoded = mutation.decode(receipt.bytes), decoded.status.consistent else { return nil }
             return decoded.proof
         })
+        if target.current(found),
+           let points = DemonicMahjongSpeed.recoveredPreference(expectation, settled: settled,
+                                                                 superseded: explicitSpeedIntent) {
+            runtime.stage(points)
+            explicitSpeedIntent = true
+        }
+        return settled
         #else
         return false
         #endif
@@ -405,11 +455,13 @@ final class DemonicMahjongSession {
         if mutationReady, let native = runtime.observed, action.admits(native), let owner = runtime.binding {
             let reply = try mutate(action, requestID: requestID, until: deadline)
             runtime.stage(request.points)
+            explicitSpeedIntent = true
             try runtime.restoreIfReady(owner) { _ in } // This exact intent already has a native receipt.
             return reply
         }
         #endif
         runtime.stage(request.points)
+        explicitSpeedIntent = true
         return independentIntent()
     }
 
@@ -439,21 +491,25 @@ final class DemonicMahjongSession {
         #endif
     }
 
-    private func resetOwnedSpeed(requestID: String, until deadline: ContinuousClock.Instant) throws -> Observation {
+    private func clearEffects(requestID: String, until deadline: ContinuousClock.Instant,
+                              resetDesired: Bool) throws -> Observation {
         #if canImport(Darwin)
-        if speedMayBeOwned || runtime.observed?.speedAvailable == true {
-            return try mutate(DemonicMahjongSpeed.Request.neutral.mutation(), requestID: requestID, until: deadline)
-        }
-        #endif
+        let result = try mutate(DemonicMahjongClearEffects.mutation(resetSpeedPreference: resetDesired),
+                                requestID: requestID, until: deadline)
+        speedMayBeOwned = false
+        return result
+        #else
         return try status()
+        #endif
     }
 
     func disableAll(requestID: String, until deadline: ContinuousClock.Instant) throws -> Observation {
         runtime.stage(100)
+        explicitSpeedIntent = true
         #if canImport(Darwin)
         if connected != nil {
-            let result = try resetOwnedSpeed(requestID: requestID, until: deadline)
-            if let owner = runtime.binding, result.1?.speed == 1 {
+            let result = try clearEffects(requestID: requestID, until: deadline, resetDesired: true)
+            if let owner = runtime.binding {
                 try runtime.restoreIfReady(owner) { _ in }
             }
             return result
@@ -463,13 +519,19 @@ final class DemonicMahjongSession {
     }
 
     func disconnect(requestID: String, until deadline: ContinuousClock.Instant, resetDesired: Bool) throws {
-        if resetDesired { runtime.stage(100) }
+        if resetDesired {
+            runtime.stage(100)
+            explicitSpeedIntent = true
+        }
         #if canImport(Darwin)
-        // A normal disconnect confirms the restoration of owned speed.
-        // Local-only release remains available even if that readback fails;
-        // native lease loss restores its own stock value independently.
-        if speedMayBeOwned {
-            do { _ = try resetOwnedSpeed(requestID: requestID, until: deadline) }
+        // A normal disconnect confirms release of active effects. Native
+        // lease loss independently clears guards and restores owned speed.
+        // Local-only release remains available even if readback fails.
+        if speedMayBeOwned || runtime.observed?.healthGuardEnabled == true ||
+            runtime.observed?.soulGuardEnabled == true ||
+            runtime.observed?.opponentScoreGuardEnabled == true ||
+            runtime.observed?.finalScorePoints.map({ $0 != 100 }) == true {
+            do { _ = try clearEffects(requestID: requestID, until: deadline, resetDesired: resetDesired) }
             catch { close(); throw error }
         }
         #endif
@@ -490,7 +552,10 @@ final class DemonicMahjongSession {
     }
 
     func localCleanup(resetDesired: Bool) -> Observation {
-        if resetDesired { runtime.stage(100) }
+        if resetDesired {
+            runtime.stage(100)
+            explicitSpeedIntent = true
+        }
         close()
         return independentIntent()
     }

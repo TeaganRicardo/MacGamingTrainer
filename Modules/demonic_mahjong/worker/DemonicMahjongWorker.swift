@@ -47,9 +47,19 @@ final class DemonicMahjongWorker: WorkerAdapter {
         let profile = native.flatMap { $0.profileConsistent ? $0 : nil }
         DemonicMahjongProgression.project(&observed, owner: profile?.profileOwner,
             balances: profile?.currencies, writable: profile?.currencyWritable == true && session.mutationReady)
-        DemonicMahjongMatch.project(&observed, status: native?.match, writable: session.mutationReady)
+        DemonicMahjongScoreEffects.project(&observed, status: native, writable: session.mutationReady)
+        DemonicMahjongGuards.project(&observed, status: native, writable: session.mutationReady)
+        DemonicMahjongPatterns.project(&observed, owner: profile?.profileOwner,
+            status: profile?.patterns, writable: session.mutationReady)
+        DemonicMahjongRoleUnlock.project(&observed, owner: profile?.profileOwner,
+            status: profile?.characterCatalog, writable: session.mutationReady)
+        DemonicMahjongRoles.project(&observed, owner: profile?.profileOwner,
+            rows: profile?.roles, writable: session.mutationReady)
+        DemonicMahjongMatch.project(&observed, status: native?.match, mapVitals: native?.mapVitals,
+            writable: session.mutationReady)
         DemonicMahjongInventory.project(&observed, status: native?.inventory,
             writable: session.mutationReady, names: itemNames)
+        DemonicMahjongEconomy.project(&observed, status: native?.economy, writable: session.mutationReady)
         DemonicMahjongSpeed.project(&observed, status: native, writable: session.mutationReady,
                                     desiredPoints: session.desiredSpeed)
         observed.settings = ["speedPoints": .integer(Int64(session.desiredSpeed))]
@@ -104,6 +114,18 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongProgression.CurrencyRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: SelectedWorkerCommand.setProfileCurrency.timeout)))
+        case .unlockPattern, .unlockAllPatterns:
+            let edit = try DemonicMahjongPatterns.Request(method: command.rawValue, params: request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .unlockCharacter, .unlockAllCharacters:
+            let edit = try DemonicMahjongRoleUnlock.Request(method: command.rawValue, params: request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .raiseCharacterLevel, .maxCharacterLevels:
+            let edit = try DemonicMahjongRoles.Request(method: command.rawValue, params: request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
         case .setDrawsRemaining:
             let edit = try DemonicMahjongMatch.DrawRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -118,6 +140,22 @@ final class DemonicMahjongWorker: WorkerAdapter {
                 until: request.replyDeadline(timeout: SelectedWorkerCommand.setMatchWinSlots.timeout)))
         case .setMatchVital:
             let edit = try DemonicMahjongMatch.VitalRequest(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .setScoreEffect:
+            let edit = try DemonicMahjongScoreEffects.Request(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .setMapEconomy:
+            let edit = try DemonicMahjongEconomy.Request(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .setMatchGuard:
+            let edit = try DemonicMahjongGuards.Request(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .winMatch:
+            let edit = try DemonicMahjongMatch.ForceWinRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
         case .removeSpirit:

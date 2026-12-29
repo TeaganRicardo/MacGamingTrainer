@@ -49,15 +49,8 @@ typedef struct {
     MatchOwner healthOwner, soulOwner;
 } VitalObservation;
 
-static bool currentVitalSave(Object **manager, Object **saver, Object **gameSaver, int32_t *slot) {
-    int32_t id = 0;
-    if (!staticObject(api.manager, api.managerInstance, api.manager, manager) ||
-        unityIdentity(*manager, api.manager, &id) != OWNER_PRESENT ||
-        !objectField(*manager, api.managerSaver, api.saver, saver) || !*saver ||
-        !objectField(*manager, api.managerGameSaver, api.gameSaver, gameSaver) || !*gameSaver ||
-        !api.gameSaverSlot) return false;
-    managed.field_get_value(*gameSaver, api.gameSaverSlot, slot);
-    return *slot >= 0 && sameSave(*manager, *saver, *gameSaver, *slot);
+static bool currentVitalSave(Object **manager,Object **saver,Object **gameSaver,int32_t *slot) {
+    return currentNativeSave(manager,saver,gameSaver,slot);
 }
 
 // The pinned GetLastAnim body builds a local predicate and reads the last
@@ -105,6 +98,10 @@ static bool readVitals(VitalObservation *out) {
     if (ended || !seed.present || !player || !pipeline ||
         !vitalSameScene(scene, player, pipeline, out->sceneInstance, seed.value)) return false;
 
+    // Both vital owners must refer to the exact current save, including the
+    // slot when the same GameSaver object is reused.
+    Object *manager, *saver, *gameSaver; int32_t slot;
+    bool hasSave = currentVitalSave(&manager, &saver, &gameSaver, &slot);
     // The active PlayerPipeline consumes these exact physical components and
     // writes their actual HP/Soul values into Saver during round settlement.
     Object *hp = matchChild(player, matchAPI.playerHP, matchAPI.hp, NULL);
@@ -112,9 +109,7 @@ static bool readVitals(VitalObservation *out) {
         matchCurrentField(pipeline, vitalAPI.pipelineHP, matchAPI.hp, hp)) {
         out->health = matchReadInt(hp, matchAPI.hpValue);
         out->maxHealth = matchReadInt(hp, matchAPI.hpMax);
-        Object *manager, *saver, *gameSaver; int32_t slot;
-        if (out->health.present && out->maxHealth.present &&
-            currentVitalSave(&manager, &saver, &gameSaver, &slot)) {
+        if (out->health.present && out->maxHealth.present && hasSave) {
             out->savedMaxHealth = matchReadInt(saver, vitalAPI.savedMaxHealth);
             if (out->savedMaxHealth.present)
                 out->healthOwner = (MatchOwner){{scene, player, pipeline, hp, manager, saver, gameSaver},
@@ -133,7 +128,9 @@ static bool readVitals(VitalObservation *out) {
             if (pendingMax.present) out->maxSoul = pendingMax;
             out->soulBase = pendingSoul.present && pendingSoul.value < out->maxSoul.value ? pendingSoul :
                 pendingSoul.present ? out->maxSoul : out->soul;
-            out->soulOwner = (MatchOwner){{scene, player, pipeline, soul}, 4, (uint64_t)seed.value};
+            if (hasSave)
+                out->soulOwner = (MatchOwner){{scene, player, pipeline, soul, manager, saver, gameSaver},
+                    7, ((uint64_t)(uint32_t)seed.value << 32) | (uint32_t)slot};
         } else out->maxSoul.present = false;
     }
 
@@ -144,8 +141,10 @@ static bool readVitals(VitalObservation *out) {
         out->health.present = out->maxHealth.present = out->savedMaxHealth.present = false;
         out->healthOwner = (MatchOwner){0};
     }
-    if (out->healthOwner.count && !sameSave(out->healthOwner.refs[4], out->healthOwner.refs[5], out->healthOwner.refs[6],
-        (int32_t)(uint32_t)out->healthOwner.seed)) out->healthOwner = (MatchOwner){0};
+    if (hasSave && !sameSave(manager, saver, gameSaver, slot)) {
+        out->healthOwner = (MatchOwner){0};
+        out->soulOwner = (MatchOwner){0};
+    }
     if (out->soul.present && (!matchCurrentField(player, matchAPI.playerSoul, matchAPI.soul, soul) ||
         !matchCurrentField(pipeline, vitalAPI.pipelineSoul, matchAPI.soul, soul))) {
         out->soul.present = out->maxSoul.present = out->soulBase.present = false;

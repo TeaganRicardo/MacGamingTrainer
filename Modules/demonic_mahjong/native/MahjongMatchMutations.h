@@ -188,4 +188,64 @@ static MatchOutcome executeMatchWinSlots(MatchWinRequest request, int32_t *actua
     return invoked && *hasActual && *actual == request.requested &&
         before.huSlotCursor.value == after.huSlotCursor.value ? MATCH_CONFIRMED : MATCH_UNCONFIRMED;
 }
+typedef struct { char owner[33]; } MatchForceWinRequest;
+static bool parseMatchForceWin(const MGTMailboxRequest *request, MatchForceWinRequest *out) {
+    const unsigned char prefix[] = "match_force_win:";
+    size_t offset=sizeof(prefix)-1;
+    if(request->length!=offset+32||memcmp(request->source,prefix,offset))return false;
+    const unsigned char *owner=request->source+offset;
+    for(size_t i=0;i<32;++i)
+        if(!((owner[i]>='0'&&owner[i]<='9')||(owner[i]>='a'&&owner[i]<='f')))return false;
+    memcpy(out->owner,owner,32);out->owner[32]=0;
+    return true;
+}
+static bool scoreGreater(Object *board) {
+    Object *player=managed.field_get_value_object(matchAPI.boardPlayer,board);
+    Object *opponent=managed.field_get_value_object(matchAPI.boardOpponent,board);
+    void *a=matchDecimalValue(player),*b=matchDecimalValue(opponent);
+    Object *compared;
+    if(!a||!b||!callChecked(matchAPI.decimalCompare,NULL,(void *[]){a,b},&compared))return false;
+    void *raw=isObject(compared,api.integer)?managed.object_unbox(compared):NULL;
+    int32_t order;
+    if(!raw)return false;
+    memcpy(&order,raw,sizeof(order));
+    return order>0;
+}
+static MatchOutcome executeMatchForceWin(MatchForceWinRequest request,int32_t *actual,bool *hasActual) {
+    MahjongMatchObservation before;MatchOwners owners;
+    *hasActual=false;
+    if(!matchAPI.forceWin||!matchAPI.decimalCompare||strcmp(scoreBinding.token,request.owner)||
+       !observeMatchOwner(&before,&owners)||!sameScoreBinding(owners.score))return MATCH_NOT_STARTED;
+    // The game's DebugForceWin adds one player point, neutralizes the AI
+    // total, and enters its ordinary settlement. A negative trainer score
+    // must first become zero so this action cannot produce a losing result.
+    if(before.playerScore.value[0]=='-') {
+        MatchScoreRequest prep={.side="player",.player=true,.requested=0};
+        memcpy(prep.owner,request.owner,sizeof(prep.owner));
+        MatchDecimal ignoredScore;
+        MatchOutcome adjusted=executeMatchScore(prep,&ignoredScore);
+        if(adjusted!=MATCH_CONFIRMED)return adjusted;
+        if(!observeMatchOwner(&before,&owners)||!sameScoreBinding(owners.score))return MATCH_UNCONFIRMED;
+    }
+    Object *scene=owners.score.refs[0],*player=owners.score.refs[1],*stats=owners.score.refs[2],*board=owners.score.refs[3];
+    Object *ignored;
+    bool invoked=callChecked(matchAPI.forceWin,scene,NULL,&ignored);
+    Object *now;int32_t id=0;uint8_t ended=0;
+    if(staticObject(matchAPI.scene,matchAPI.instance,matchAPI.scene,&now)&&now==scene&&
+       unityIdentity(now,matchAPI.scene,&id)==OWNER_PRESENT&&id==before.sceneInstance&&
+       matchCurrentField(scene,matchAPI.scenePlayer,matchAPI.player,player)&&
+       matchCurrentField(scene,matchAPI.sceneStats,matchAPI.stats,stats)&&
+       matchCurrentField(scene,matchAPI.sceneBoard,matchAPI.scoreboard,board)&&
+       sameScoreBinding(owners.score)) {
+        MatchInt seed=matchReadInt(scene,matchAPI.battleSeed);
+        managed.field_get_value(scene,matchAPI.roundEnded,&ended);
+        int32_t slot=(int32_t)(uint32_t)owners.score.seed;
+        *hasActual=seed.present&&matchSaveSeed(seed.value,slot)==owners.score.seed&&
+            sameSave(owners.score.refs[4],owners.score.refs[5],owners.score.refs[6],slot)&&ended&&scoreGreater(board);
+    }
+    if(*hasActual)*actual=1;
+    // This confirms the game's winning settlement was initiated exactly once,
+    // not that its later animation and reward progression have already ended.
+    return invoked&&*hasActual?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
+}
 #endif

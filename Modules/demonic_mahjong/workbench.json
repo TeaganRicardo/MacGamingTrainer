@@ -129,7 +129,10 @@
               "feature": "infiniteGold",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "set_map_economy",
+                  "params": {
+                    "field": "coins"
+                  },
                   "valueParam": "value"
                 },
                 "count": {
@@ -330,8 +333,11 @@
               "style": "percent",
               "edit": {
                 "action": {
-                  "command": "planned",
-                  "valueParam": "value"
+                  "command": "set_score_effect",
+                  "valueParam": "value",
+                  "params": {
+                    "effect": "final"
+                  }
                 },
                 "percent": {
                   "minimum": 0,
@@ -350,7 +356,10 @@
               "icon": "layers",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "set_map_economy",
+                  "params": {
+                    "field": "drawsPerTurn"
+                  },
                   "valueParam": "value"
                 },
                 "count": {
@@ -418,7 +427,10 @@
               "icon": "ghost",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "set_map_economy",
+                  "params": {
+                    "field": "spiritSlots"
+                  },
                   "valueParam": "value"
                 },
                 "count": {
@@ -435,7 +447,10 @@
               "icon": "box",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "set_map_economy",
+                  "params": {
+                    "field": "spiritStorageSlots"
+                  },
                   "valueParam": "value"
                 },
                 "count": {
@@ -452,7 +467,10 @@
               "icon": "box",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "set_map_economy",
+                  "params": {
+                    "field": "offeringSlots"
+                  },
                   "valueParam": "value"
                 },
                 "count": {
@@ -482,8 +500,11 @@
               "help": "demonicMahjong.control.infiniteHealth.help",
               "icon": "shield",
               "action": {
-                "command": "planned",
-                "valueParam": "enabled"
+                "command": "set_match_guard",
+                "valueParam": "enabled",
+                "params": {
+                  "vital": "health"
+                }
               },
               "shortcut": true
             },
@@ -494,8 +515,11 @@
               "help": "demonicMahjong.control.infiniteSoul.help",
               "icon": "moon",
               "action": {
-                "command": "planned",
-                "valueParam": "enabled"
+                "command": "set_match_guard",
+                "valueParam": "enabled",
+                "params": {
+                  "vital": "soul"
+                }
               },
               "shortcut": true
             },
@@ -570,8 +594,11 @@
               "help": "demonicMahjong.control.opponentNoScore.help",
               "icon": "enemyBurst",
               "action": {
-                "command": "planned",
-                "valueParam": "enabled"
+                "command": "set_score_effect",
+                "valueParam": "enabled",
+                "params": {
+                  "effect": "opponent"
+                }
               },
               "shortcut": false
             },
@@ -595,7 +622,7 @@
               "icon": "flag",
               "button": "demonicMahjong.button.autoWin",
               "action": {
-                "command": "planned"
+                "command": "win_match"
               }
             }
           ]
@@ -675,7 +702,8 @@
                 "kind": "choice",
                 "id": "spiritInstance",
                 "title": "demonicMahjong.input.spiritInstance",
-                "param": "instance"
+                "param": "instance",
+                "retainChoice": true
               },
               {
                 "kind": "choice",
@@ -1304,14 +1332,15 @@
               "icon": "person",
               "button": "demonicMahjong.button.unlockCharacter",
               "action": {
-                "command": "planned"
+                "command": "unlock_character"
               },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "unlockCharacterChoice",
                   "title": "demonicMahjong.input.unlockCharacterChoice",
-                  "param": "id"
+                  "param": "id",
+                  "retainChoice": true
                 }
               ]
             }
@@ -1328,7 +1357,8 @@
                 "kind": "choice",
                 "id": "characterLevelSubject",
                 "title": "demonicMahjong.input.characterLevelSubject",
-                "param": "character"
+                "param": "character",
+                "retainChoice": true
               },
               {
                 "kind": "number",
@@ -1337,7 +1367,7 @@
                 "param": "level",
                 "count": {
                   "minimum": 1,
-                  "maximum": 99
+                  "maximum": 7
                 },
                 "dependsOn": "characterLevelSubject"
               },
@@ -1348,7 +1378,7 @@
                 "param": "level",
                 "count": {
                   "minimum": 1,
-                  "maximum": 99
+                  "maximum": 3
                 },
                 "dependsOn": "characterLevelSubject"
               },
@@ -1359,7 +1389,7 @@
                 "param": "level",
                 "count": {
                   "minimum": 1,
-                  "maximum": 99
+                  "maximum": 3
                 },
                 "dependsOn": "characterLevelSubject"
               }
@@ -1370,7 +1400,7 @@
                 "button": "demonicMahjong.button.setCharacterLevel",
                 "help": "demonicMahjong.control.setCharacterLevel.help",
                 "action": {
-                  "command": "planned"
+                  "command": "raise_character_level"
                 },
                 "inputIDs": [
                   "characterLevelSubject",
@@ -1587,14 +1617,15 @@
               "icon": "book",
               "button": "demonicMahjong.button.unlockPattern",
               "action": {
-                "command": "planned"
+                "command": "unlock_pattern"
               },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "unlockPatternChoice",
                   "title": "demonicMahjong.input.unlockPatternChoice",
-                  "param": "id"
+                  "param": "id",
+                  "retainChoice": true
                 }
               ]
             },
@@ -1630,7 +1661,7 @@
               "icon": "unlock",
               "button": "demonicMahjong.button.unlockAllCharacters",
               "action": {
-                "command": "planned"
+                "command": "unlock_all_characters"
               }
             },
             {
@@ -1641,7 +1672,7 @@
               "icon": "unlock",
               "button": "demonicMahjong.button.maxCharacterLevels",
               "action": {
-                "command": "planned"
+                "command": "max_character_levels"
               }
             },
             {
@@ -1663,7 +1694,7 @@
               "icon": "unlock",
               "button": "demonicMahjong.button.unlockAllPatterns",
               "action": {
-                "command": "planned"
+                "command": "unlock_all_patterns"
               }
             }
           ]
@@ -1687,7 +1718,7 @@
       "icons": {
         "progression": "chart",
         "characters": "person",
-        "talents": "sparkles"
+        "talents": "twinStars"
       }
     },
     "maintenance": [

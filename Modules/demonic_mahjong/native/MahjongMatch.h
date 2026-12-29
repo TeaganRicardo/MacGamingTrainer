@@ -19,7 +19,7 @@ typedef struct {
 typedef struct {
     OwnerObservation owner;
     int32_t sceneInstance;
-    bool roundEndedKnown, roundEnded;
+    bool roundEndedKnown, roundEnded, canForceWin;
     MatchInt playerInstance, statisticsInstance, scoreboardInstance;
     MatchInt health, maxHealth, soul, maxSoul;
     MatchInt turnCount, openingSwapsLeft, drawsLeft, drawsTotal, fetchNumber;
@@ -38,7 +38,7 @@ static struct {
     Field *initSwaps, *drawOwner, *swapDrawOwner, *drawsLeft, *drawsTotal, *fetchNumber, *huCursor;
     Field *swapHu, *huList, *huListSize;
     Field *decimalFlags, *decimalHigh, *decimalLow, *decimalMiddle;
-    const Method *addDraws, *addPlayerScore, *setOpponentScore, *decimalFromInt64, *decimalSubtract, *changeWinSlots;
+    const Method *addDraws, *addPlayerScore, *setOpponentScore, *decimalFromInt64, *decimalSubtract, *changeWinSlots, *forceWin, *decimalCompare;
 } matchAPI;
 
 static bool bindMatch(const Image *game, const Image *core) {
@@ -113,6 +113,9 @@ static bool bindMatch(const Image *game, const Image *core) {
         (Class *[]){matchAPI.decimal, matchAPI.decimal});
     matchAPI.changeWinSlots = signature(matchAPI.hu, "DynamicChangeSlotsCountDelta", false, empty, 1,
         (Class *[]){api.integer});
+    matchAPI.forceWin = getter(matchAPI.scene, "DebugForceWin", false, empty);
+    matchAPI.decimalCompare = signature(matchAPI.decimal, "Compare", true, api.integer, 2,
+        (Class *[]){matchAPI.decimal, matchAPI.decimal});
 #undef MATCH_INT
 #undef MATCH_FIELD
     matchAPI.ready = matchAPI.instance && matchAPI.scenePlayer && matchAPI.sceneStats && matchAPI.sceneBoard && matchAPI.roundEnded;
@@ -176,7 +179,7 @@ static bool matchCurrentField(Object *owner, Field *field, Class *type, Object *
     Object *now;
     return objectField(owner, field, type, &now) && now == expected;
 }
-enum { MATCH_OWNER_MAX_REFS = 7 };
+enum { MATCH_OWNER_MAX_REFS = 8 };
 typedef struct {
     Object *refs[MATCH_OWNER_MAX_REFS]; // only for this synchronous main-thread command
     size_t count;
@@ -228,6 +231,9 @@ static void clearWinBinding(void) { clearMatchBinding(&winBinding); }
 static bool sameWinBinding(MatchWinOwner owner) { return sameMatchBinding(&winBinding, owner); }
 static bool sameDrawBinding(MatchDrawOwner owner) { return sameMatchBinding(&drawBinding, owner); }
 static bool sameScoreBinding(MatchScoreOwner owner) { return sameMatchBinding(&scoreBinding, owner); }
+static uint64_t matchSaveSeed(int32_t battle, int32_t slot) {
+    return ((uint64_t)(uint32_t)battle<<32) | (uint32_t)slot;
+}
 static bool observeMatchOwner(MahjongMatchObservation *out, MatchOwners *owners) {
     *owners = (MatchOwners){0};
     *out = (MahjongMatchObservation){0};
@@ -318,13 +324,17 @@ static bool observeMatchOwner(MahjongMatchObservation *out, MatchOwners *owners)
          !matchCurrentField(hu, matchAPI.huList, matchAPI.huListType, huList)))
         out->winSlots.present = out->winsRemaining.present = false;
     MatchInt seedAgain = matchReadInt(scene, matchAPI.battleSeed);
-    if (!out->roundEnded && seed.present && seedAgain.present && seed.value == seedAgain.value) {
+    Object *manager,*saver,*gameSaver;
+    int32_t slot;
+    if (!out->roundEnded && seed.present && seedAgain.present && seed.value == seedAgain.value &&
+        currentNativeSave(&manager,&saver,&gameSaver,&slot)) {
+        uint64_t ownerSeed=matchSaveSeed(seed.value,slot);
         if (out->drawsLeft.present && out->drawsTotal.present)
-            owners->draw = (MatchDrawOwner){{scene, player, stats, swap, draws}, 5, seed.value};
+            owners->draw = (MatchDrawOwner){{scene, player, stats, swap, draws, manager, saver, gameSaver}, 8, ownerSeed};
         if (player && stats && board && out->playerScore.present && out->opponentScore.present)
-            owners->score = (MatchScoreOwner){{scene, player, stats, board}, 4, seed.value};
+            owners->score = (MatchScoreOwner){{scene, player, stats, board, manager, saver, gameSaver}, 7, ownerSeed};
         if (out->winSlots.present && out->winsRemaining.present)
-            owners->win = (MatchWinOwner){{scene, player, swap, hu, huList}, 5, seed.value};
+            owners->win = (MatchWinOwner){{scene, player, swap, hu, huList, manager, saver, gameSaver}, 8, ownerSeed};
     }
     return true;
 }
@@ -340,6 +350,7 @@ static bool observeMatch(MahjongMatchObservation *out) {
         memcpy(out->scoreOwner, scoreBinding.token, sizeof(out->scoreOwner));
     else
         clearScoreBinding();
+    out->canForceWin = out->scoreOwner[0] && matchAPI.forceWin && matchAPI.decimalCompare;
     if (ok && matchAPI.changeWinSlots && owners.win.count && bindMatchOwner(&winBinding, owners.win))
         memcpy(out->winOwner, winBinding.token, sizeof(out->winOwner));
     else
@@ -366,7 +377,7 @@ static int formatMatch(const MahjongMatchObservation *r, char *text, size_t capa
     if (r->healthOwner[0]) snprintf(healthText, sizeof(healthText), "\"%s\"", r->healthOwner);
     if (r->soulOwner[0]) snprintf(soulText, sizeof(soulText), "\"%s\"", r->soulOwner);
     return snprintf(text, capacity,
-        "{\"ownerObservation\":\"%s\",\"sceneInstance\":%s,\"roundEnded\":%s,"
+        "{\"ownerObservation\":\"%s\",\"sceneInstance\":%s,\"roundEnded\":%s,\"canForceWin\":%s,"
         "\"playerInstance\":%s,\"statisticsInstance\":%s,\"scoreboardInstance\":%s,"
         "\"health\":%s,\"maxHealth\":%s,\"soul\":%s,\"maxSoul\":%s,\"healthOwner\":%s,\"soulOwner\":%s,"
         "\"turnCount\":%s,\"openingSwapsLeft\":%s,\"drawsLeft\":%s,\"drawsTotal\":%s,"
@@ -375,7 +386,7 @@ static int formatMatch(const MahjongMatchObservation *r, char *text, size_t capa
         ownerObservationName(r->owner),
         matchJSONInt((MatchInt){r->owner == OWNER_PRESENT, r->sceneInstance}, i[0]),
         r->roundEndedKnown ? (r->roundEnded ? "true" : "false") : "null",
-        matchJSONInt(r->playerInstance, i[1]), matchJSONInt(r->statisticsInstance, i[2]),
+        r->canForceWin ? "true" : "false", matchJSONInt(r->playerInstance, i[1]), matchJSONInt(r->statisticsInstance, i[2]),
         matchJSONInt(r->scoreboardInstance, i[3]), matchJSONInt(r->health, i[4]),
         matchJSONInt(r->maxHealth, i[5]), matchJSONInt(r->soul, i[6]), matchJSONInt(r->maxSoul, i[7]), healthText, soulText,
         matchJSONInt(r->turnCount, i[8]), matchJSONInt(r->openingSwapsLeft, i[9]),

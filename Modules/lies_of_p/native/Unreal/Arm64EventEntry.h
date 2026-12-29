@@ -6,91 +6,12 @@
 // Hades II. There is no instruction relocator, executable allocator, frame
 // hook or automatic patch retry. Callers must pin and verify each original
 // 16-byte entry and hand-write that exact static trampoline.
-#include "MailboxPatch.h"
-#include <mach/arm/thread_status.h>
+#include "MailboxPinnedEntry.h"
 
 #if defined(__arm64__) || defined(__aarch64__)
 static inline int lop_install_pinned_entry(uintptr_t entry, const uint8_t original[16],
                                           uintptr_t wrapper, uintptr_t *resume, uint64_t deadline) {
-    MGTPatchPages pages;
-    uint8_t observed[16], patch[16];
-    if (!resume || !original || !wrapper || !entry || (entry & 3u) ||
-        !readSelf(entry, observed, sizeof observed) ||
-        !mgtPatchPages(entry, sizeof observed, &pages) ||
-        pages.protection != (VM_PROT_READ | VM_PROT_EXECUTE)) return INSTALL_FAILURE;
-    if (memcmp(observed, original, sizeof observed)) return INSTALL_RESTART_REQUIRED;
-    mgtArm64AbsoluteJump(patch, wrapper);
-    // Ready original continuation even if the patch is installed before
-    // application-level effect admission. The wrapper defaults to pass-through.
-    *resume = entry + sizeof observed;
-    uint64_t now = mgt_mailbox_monotonic_ns();
-    if (!now) return INSTALL_FAILURE;
-    if (deadline > now + UINT64_C(3000000000)) deadline = now + UINT64_C(3000000000);
-    while (mgt_mailbox_monotonic_ns() < deadline) {
-        thread_act_t self = mach_thread_self();
-        thread_act_t suspended[512];
-        mach_msg_type_number_t count = 0;
-        bool complete = false, overflow = false;
-        // Re-enumerate until a whole pass consists only of the caller and
-        // suspended peers. A newly observed/exiting peer must be resolved
-        // before any target page permission is changed.
-        for (unsigned pass = 0; pass < 8 && !complete && !overflow; ++pass) {
-            thread_act_array_t list = NULL;
-            mach_msg_type_number_t size = 0;
-            if (task_threads(mach_task_self(), &list, &size) != KERN_SUCCESS) break;
-            complete = true;
-            for (mach_msg_type_number_t i = 0; i < size; ++i) {
-                bool known = list[i] == self;
-                for (mach_msg_type_number_t j = 0; !known && j < count; ++j) known = list[i] == suspended[j];
-                if (!known) {
-                    complete = false;
-                    if (count == sizeof suspended / sizeof suspended[0]) overflow = true;
-                    else if (thread_suspend(list[i]) == KERN_SUCCESS) {
-                        suspended[count++] = list[i];
-                        continue;
-                    }
-                }
-                mach_port_deallocate(mach_task_self(), list[i]);
-            }
-            vm_deallocate(mach_task_self(), (vm_address_t)list, (vm_size_t)size * sizeof(thread_act_t));
-        }
-        bool safe = complete && !overflow;
-        for (mach_msg_type_number_t i = 0; i < count && safe; ++i) {
-            arm_thread_state64_t state;
-            mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
-            kern_return_t rc = thread_get_state(suspended[i], ARM_THREAD_STATE64, (thread_state_t)&state, &n);
-            if (rc == KERN_TERMINATED || rc == MACH_SEND_INVALID_DEST) continue;
-            if (rc != KERN_SUCCESS) { safe = false; break; }
-            uintptr_t pc = (uintptr_t)arm_thread_state64_get_pc(state);
-            safe = pc < pages.start || pc >= pages.start + pages.size;
-        }
-        int result = INSTALL_NOT_READY;
-        if (safe) {
-            // Reverify using the same already-resolved kernel read, within
-            // the bounded actual suspended interval. Shared patch restores
-            // original bytes on protection failure; no allocation/dyld/stdio
-            // while paused (same prebound native path as Hades II).
-            uint64_t at_commit = mgt_mailbox_monotonic_ns();
-            if (!at_commit || at_commit >= deadline) result = INSTALL_NOT_READY;
-            else if (!readSelf(entry, observed, sizeof observed) || memcmp(observed, original, sizeof observed))
-                result = INSTALL_RESTART_REQUIRED;
-            else if (mgt_mailbox_monotonic_ns() >= deadline) result = INSTALL_NOT_READY;
-            else result = mgtPatchCode(entry, patch, original, sizeof patch);
-        }
-        bool resumed = true;
-        for (mach_msg_type_number_t i = 0; i < count; ++i) {
-            kern_return_t rc = thread_resume(suspended[i]);
-            if (rc != KERN_SUCCESS && rc != KERN_TERMINATED && rc != MACH_SEND_INVALID_DEST) resumed = false;
-            mach_port_deallocate(mach_task_self(), suspended[i]);
-        }
-        mach_port_deallocate(mach_task_self(), self);
-        if (!resumed) { process_tainted = 1; return INSTALL_RESTART_REQUIRED; }
-        if (overflow) return INSTALL_FAILURE;
-        if (safe) return result;
-        struct timespec pause = {0, 500000};
-        nanosleep(&pause,NULL);
-    }
-    return INSTALL_NOT_READY;
+    return mgtInstallPinnedArm64Entry(entry, original, wrapper, resume, deadline);
 }
 // A small set of exact native virtual slots is committed under one finite
 // safe interval. Other threads may neither load nor call through the slots

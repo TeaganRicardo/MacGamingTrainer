@@ -22,7 +22,7 @@ enum MatchWireFixture {
              "hasSaver": false, "currencyWritable": false, "match": match]
         }
         let match: [String: Any] = [
-            "ownerObservation": "present", "sceneInstance": -20, "roundEnded": false,
+            "ownerObservation": "present", "sceneInstance": -20, "roundEnded": false, "canForceWin": true,
             "playerInstance": -30, "statisticsInstance": -40, "scoreboardInstance": -50,
             "drawsLeft": 8, "drawsTotal": 20, "drawOwner": drawOwner,
             "winOwner": winOwner, "winSlots": 6, "winsRemaining": 4, "huSlotCursor": 2,
@@ -102,6 +102,123 @@ enum MatchWireFixture {
         try check(maxSoul.decode(try data(maxReceipt.merging(["status":native(match.merging(["maxSoul":10]) { _,new in new })]) { _,new in new })) == nil,
             "requested cap without actual queued native state is not completion")
 
+        let force = try DemonicMahjongMatch.ForceWinRequest(["scoreOwner": .string(owner), "sceneInstance": .integer(-20)]).mutation()
+        let ended = match.merging(["scoreOwner": NSNull(), "drawOwner": NSNull(), "winOwner": NSNull(),
+            "healthOwner": NSNull(), "soulOwner": NSNull(), "roundEnded": true, "canForceWin": false,
+            "playerScore": "1", "opponentScore": "0"]) { _, new in new }
+        let forceReceipt: [String: Any] = ["command":"match_force_win", "owner":owner, "requested":1,
+            "actual":1, "status":native(ended)]
+        try check(force.admits(nativeStatus) && force.decode(try data(forceReceipt)) != nil,
+            "exact normal winning settlement initiated on same scene")
+        let repeated = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from:data(native(ended)))
+        try check(!force.admits(repeated), "ended scene cannot accept a second win")
+        for changed: [String: Any] in [["sceneInstance": -21], ["roundEnded": false], ["playerScore": "0"], ["opponentScore": "2"]] {
+            let receipt = forceReceipt.merging(["status": native(ended.merging(changed) { _,new in new })]) { _,new in new }
+            try check(force.decode(try data(receipt)) == nil, "reject false or wrong-scene winning settlement receipt")
+        }
+
+        let mapToken = "abababababababababababababababab"
+        let mapValues:[String:Any] = ["health":4,"maxHealth":8,"healthOwner":mapToken,
+            "soul":10,"maxSoul":15,"soulOwner":soulOwner]
+        let mapNative = native(match).merging(["match":NSNull(),"mapVitals":mapValues]){_,new in new}
+        let mapStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:data(mapNative))
+        let mapVital = try DemonicMahjongMatch.VitalRequest(["vital":.string("health"),
+            "vitalOwner":.string(mapToken),"value":.integer(4)]).mutation()
+        try check(mapVital.admits(mapStatus),"exact map HP authority")
+        let mapReceipt:[String:Any] = ["command":"match_vital","owner":mapToken,"vital":"health",
+            "requested":4,"actual":4,"status":mapNative]
+        try check(mapVital.decode(try data(mapReceipt)) != nil,"actual map health mirror receipt")
+        let both = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,
+            from:data(native(match).merging(["mapVitals":mapValues]){_,new in new}))
+        try check(!mapVital.admits(both),"old map token cannot retarget active match")
+        var mapPage=WorkbenchState(connected:true,controls:[:])
+        DemonicMahjongMatch.project(&mapPage,status:mapStatus.match,mapVitals:mapStatus.mapVitals,writable:true)
+        try check(mapPage.controls["health"]?.binding == ["vitalOwner":.string(mapToken)] &&
+            mapPage.controls["health"]?.value == .integer(4),"map resource uses exact displayed owner and value")
+
+        let initialGuards: [String: Any] = ["healthGuardAvailable": true, "healthGuardEnabled": false, "healthGuard": false, "healthGuardOwner":healthOwner,
+            "soulGuardAvailable": true, "soulGuardEnabled": false, "soulGuard": false, "soulGuardOwner":soulOwner]
+        let healthGuard = try DemonicMahjongGuards.Request(["vital": .string("health"), "guardOwner": .string(healthOwner), "enabled": .bool(true)]).mutation()
+        let guarded = native(match).merging(initialGuards) { _, new in new }
+        let guardStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from:data(guarded))
+        try check(healthGuard.admits(guardStatus), "guard enable uses the exact active health owner")
+        let enabled = guarded.merging(["healthGuardEnabled": true, "healthGuard": true]) { _, new in new }
+        let enabledReceipt: [String: Any] = ["command":"match_guard","owner":healthOwner,"vital":"health",
+            "requested":1,"actual":1,"status":enabled]
+        try check(healthGuard.decode(try data(enabledReceipt)) != nil, "actual native health guard enabled")
+        try check(healthGuard.decode(try data(enabledReceipt.merging(["status":guarded]) { _,new in new })) == nil,
+            "stored request does not masquerade as active guard")
+        let neutral = String(repeating:"0",count:32)
+        var rejectedNeutral = false
+        do { _ = try DemonicMahjongGuards.Request(["vital":.string("health"),"guardOwner":.string(neutral),"enabled":.bool(true)]) }
+        catch { rejectedNeutral = true }
+        try check(rejectedNeutral, "neutral release token is never activation authority")
+        let dormantGuard = enabled.merging(["match":NSNull(), "healthGuardAvailable":false, "healthGuard":NSNull(), "healthGuardOwner":NSNull()]) { _,new in new }
+        let dormantStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from:data(dormantGuard))
+        var dormantPage=WorkbenchState(connected:true,controls:[:])
+        DemonicMahjongGuards.project(&dormantPage,status:dormantStatus,writable:true)
+        try check(dormantPage.controls["infiniteHealth"]?.value == .bool(true) &&
+            dormantPage.controls["infiniteHealth"]?.active == nil && dormantPage.controls["infiniteHealth"]?.issue == nil &&
+            dormantPage.controls["infiniteHealth"]?.binding == ["guardOwner":.string(neutral)],
+            "dormant guard remains releasable without claiming actual effect")
+        let release = try DemonicMahjongGuards.Request(["vital":.string("health"),"guardOwner":.string(neutral),"enabled":.bool(false)]).mutation()
+        let disabled = dormantGuard.merging(["healthGuardEnabled":false]) { _,new in new }
+        let offReceipt: [String: Any] = ["command":"match_guard","owner":neutral,"vital":"health",
+            "requested":0,"actual":0,"status":disabled]
+        try check(release.admits(dormantStatus)&&release.decode(try data(offReceipt)) != nil,
+            "individual no-scene guard release has exact OFF receipt")
+
+        let initialScoreEffects: [String: Any] = ["scoreEffectOwner":owner, "finalScoreAvailable":true,
+            "finalScorePoints":100, "finalScoreActive":false, "opponentScoreGuardAvailable":true,
+            "opponentScoreGuardEnabled":false, "opponentScoreGuard":false]
+        let effectStatus = native(match).merging(initialScoreEffects) { _, new in new }
+        let finalFactor = try DemonicMahjongScoreEffects.Request(["effect":.string("final"),
+            "scoreEffectOwner":.string(owner),"value":.real(1.75)]).mutation()
+        try check(String(decoding:finalFactor.packet,as:UTF8.self) == "score_effect:\(owner):final:175",
+            "exact hundredth-factor wire")
+        let finalApplied = effectStatus.merging(["finalScorePoints":175,"finalScoreActive":true]){_,new in new}
+        let finalReceipt:[String:Any] = ["command":"score_effect","owner":owner,"effect":"final",
+            "requested":175,"actual":175,"status":finalApplied]
+        try check(finalFactor.decode(try data(finalReceipt)) != nil, "final score coefficient exact active confirmation")
+        let wrongEffect = finalApplied.merging(["finalScoreActive":NSNull()]){_,new in new}
+        try check(finalFactor.decode(try data(finalReceipt.merging(["status":wrongEffect]){_,new in new})) == nil,
+            "configured score factor is not active proof")
+        let suppress = try DemonicMahjongScoreEffects.Request(["effect":.string("opponent"),
+            "scoreEffectOwner":.string(owner),"enabled":.bool(true)]).mutation()
+        let suppressApplied = effectStatus.merging(["opponentScoreGuardEnabled":true,"opponentScoreGuard":true]){_,new in new}
+        let suppressReceipt:[String:Any] = ["command":"score_effect","owner":owner,"effect":"opponent",
+            "requested":1,"actual":1,"status":suppressApplied]
+        try check(suppress.decode(try data(suppressReceipt)) != nil,"opponent guard exact active confirmation")
+        let recoveredEffect = try DemonicMahjongScoreEffects.recover(method:suppress.method,proofContext:suppress.proofContext)
+        try check(recoveredEffect?.decode(try data(suppressReceipt)) != nil,"historical score effect identity")
+        try EconomyWireFixture.run()
+
+        let clear = try DemonicMahjongClearEffects.mutation(resetSpeedPreference: true)
+        let clearStatus = disabled.merging(["speed":1,"speedAvailable":true,"finalScorePoints":100,"finalScoreActive":NSNull(), "finalScoreAvailable":false, "opponentScoreGuardEnabled":false,"opponentScoreGuard":NSNull(),"opponentScoreGuardAvailable":false]) { _,new in new }
+        let clearReceipt: [String: Any] = ["command":"clear_effects","owner":"process","requested":1,"actual":1,"status":clearStatus]
+        try check(clear.decode(try data(clearReceipt)) != nil, "clear effects confirms both guards retired and stock speed")
+        let unavailableSpeed = clearStatus.merging(["speed":NSNull(),"speedAvailable":false]) { _,new in new }
+        try check(clear.decode(try data(clearReceipt.merging(["status":unavailableSpeed]){_,new in new})) != nil,
+            "no usable speed owner does not block confirmed local clear")
+        for bad: [String:Any] in [["speed":2],["healthGuard":true],["soulGuardEnabled":true],["finalScorePoints":175],["opponentScoreGuardEnabled":true]] {
+            let nested = clearStatus.merging(bad){_,new in new}
+            try check(clear.decode(try data(clearReceipt.merging(["status":nested]){_,new in new})) == nil,
+                "clear cannot succeed on stale speed or active guard")
+        }
+        let clearRecovery = DemonicMahjongClearEffects.recoveryExpectation(clear.proofContext)
+        try check(clearRecovery?.packet == clear.packet &&
+            DemonicMahjongClearEffects.recoveryExpectation(Data("other".utf8)) == nil, "exact durable clear context")
+        try check(clearRecovery.flatMap { DemonicMahjongSpeed.recoveredPreference($0,settled:true,superseded:false) } == 100,
+            "confirmed Disable All recovery resets speed preference")
+        let disconnect = try DemonicMahjongClearEffects.mutation(resetSpeedPreference:false)
+        try check(DemonicMahjongSpeed.recoveredPreference(disconnect,settled:true,superseded:false) == nil,
+            "Disconnect release does not erase desired speed")
+        let speed=try DemonicMahjongSpeed.Request(points:175).mutation()
+        try check(DemonicMahjongSpeed.recoveredPreference(speed,settled:true,superseded:false) == 175 &&
+            DemonicMahjongSpeed.recoveredPreference(speed,settled:false,superseded:false) == nil &&
+            DemonicMahjongSpeed.recoveredPreference(speed,settled:true,superseded:true) == nil,
+            "historical speed proof cannot overwrite newer preference or claim unconfirmed effect")
+
         var page = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongMatch.project(&page, status: nativeStatus.match, writable: true)
         try check(page.controls["playerScore"]?.value == .integer(123456789012345) &&
@@ -112,7 +229,8 @@ enum MatchWireFixture {
             page.controls["health"]?.value == .integer(3) && page.controls["health"]?.maximum == .integer(6) &&
             page.controls["soul"]?.value == .integer(14) && page.controls["soul"]?.maximum == .integer(15),
             "all independent native readings")
-        try check(page.controls["playerScore"]?.binding == ["scoreOwner": .string(owner)] &&
+        try check(page.controls["autoWin"]?.binding == ["scoreOwner": .string(owner), "sceneInstance": .integer(-20)] &&
+            page.controls["playerScore"]?.binding == ["scoreOwner": .string(owner)] &&
             page.controls["drawsRemaining"]?.binding == ["drawOwner": .string(drawOwner)], "separate exact owners")
         let fractional = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,
             from: data(native(match.merging(["playerScore": "79228162514264337593543950335"]) { _, new in new })))

@@ -79,9 +79,10 @@ static SpeedOutcome executeSpeed(int32_t points, int32_t *actual, bool *hasActua
     }
     return changeSpeed(&speedState, points, actual, hasActual);
 }
-static void clearSpeed(void) {
+static bool clearSpeed(void) {
     if (speedState.get && speedState.set && (speedState.points != 100 || speedState.owned || speedState.resetPending))
-        (void)neutralSpeed(&speedState);
+        return neutralSpeed(&speedState);
+    return true;
 }
 static void formatSpeed(bool *available, char value[24]) {
     int32_t points;

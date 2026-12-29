@@ -114,15 +114,15 @@ static bool patternNumber(const char **text, int32_t *value) {
     *text = p; *value = (int32_t)n;
     return true;
 }
-static bool parsePatternUnlock(const MGTMailboxRequest *request, PatternRequest *out) {
-    const char prefix[] = "pattern:";
+static bool parseProfileCatalogRequest(const MGTMailboxRequest *request, const char *prefix, PatternRequest *out) {
+    size_t prefixLength = strlen(prefix);
     size_t length = request->length;
-    if (length < sizeof(prefix)-1+32+4 || length >= PATTERN_PACKET_LIMIT ||
-        memcmp(request->source, prefix, sizeof(prefix)-1)) return false;
+    if (length < prefixLength+32+4 || length >= PATTERN_PACKET_LIMIT ||
+        memcmp(request->source, prefix, prefixLength)) return false;
     char text[PATTERN_PACKET_LIMIT];
     memcpy(text, request->source, length); text[length] = 0;
     if (strlen(text) != length) return false;
-    const char *p = text + sizeof(prefix)-1;
+    const char *p = text + prefixLength;
     for (int i = 0; i < 32; ++i)
         if (!((p[i] >= '0' && p[i] <= '9') || (p[i] >= 'a' && p[i] <= 'f'))) return false;
     if (p[32] != ':') return false;
@@ -138,6 +138,9 @@ static bool parsePatternUnlock(const MGTMailboxRequest *request, PatternRequest 
         if (*p++ != ',') return false;
     } while (true);
     return out->requested == 0 || patternIndex(out->ids, out->count, out->requested) >= 0;
+}
+static bool parsePatternUnlock(const MGTMailboxRequest *request, PatternRequest *out) {
+    return parseProfileCatalogRequest(request, "pattern:", out);
 }
 static bool patternMatches(PatternRequest request, PatternCatalog c) {
     return c.count == request.count && !memcmp(c.ids, request.ids, (size_t)c.count * sizeof(int32_t));

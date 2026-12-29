@@ -20,14 +20,16 @@ struct FieldInfo { size_t offset, size; };
 struct MethodInfo { int id; };
 
 static Class unityClass = {1}, intClass = {2}, boolClass = {3}, decimalClass = {4}, matchListClass = {6};
-static Method isAlive = {1}, instanceID = {2}, addDraws = {3}, addScore = {4}, setScore = {5}, fromInt64 = {6}, subtract = {7}, changeWinSlots = {8}, destroySpirit = {9};
+static Method isAlive = {1}, instanceID = {2}, addDraws = {3}, addScore = {4}, setScore = {5}, fromInt64 = {6}, subtract = {7}, changeWinSlots = {8}, destroySpirit = {9}, forceWin = {10}, compareDecimal = {11};
+static int forcedWins;
 static int mutations, inventoryMutations;
 static Object *destroyFixtureList;
 static Object **destroyFixtureItems;
 static bool raiseAfterDestroy;
 static bool raiseAfterDraw, replaceAfterDraw;
-static Field staticRoot;
-static Object *currentRoot;
+static Field staticRoot, staticSaveRoot;
+static Object *currentRoot, *currentSaveRoot;
+static Object savedSlot, saver, manager;
 static Field playerField = {offsetof(Object, refs[0]), sizeof(Object *)};
 static Field statsField = {offsetof(Object, refs[1]), sizeof(Object *)};
 static Field boardField = {offsetof(Object, refs[2]), sizeof(Object *)};
@@ -44,9 +46,9 @@ static Field decimal0 = {offsetof(Object, decimals[0]), sizeof(Object *)};
 static Field decimal1 = {offsetof(Object, decimals[1]), sizeof(Object *)};
 
 static Field *changeRootOnRead, *replaceReferenceOnRead;
-static Object **referenceToReplace, *replacementReference;
+static Object **referenceToReplace, *replacementReference, *replaceReferenceOwner;
 static Object boxedBool = {.klass = &boolClass}, boxedInt = {.klass = &intClass};
-static Object *weakTargets[256];
+static Object *weakTargets[512];
 static uintptr_t nextWeak = 1;
 static uintptr_t weakRef(Object *object, bool resurrection) {
     assert(object && !resurrection && nextWeak < sizeof(weakTargets)/sizeof(*weakTargets));
@@ -60,12 +62,12 @@ static bool initialized(Class *c) { return c != NULL; }
 static Class *objectClass(Object *object) { return object->klass; }
 static bool assignable(Class *expected, Class *observed) { return expected == observed; }
 static void *threadCurrent(void) { return &staticRoot; }
-static void readStatic(Field *f, void *out) { assert(f == &staticRoot); *(Object **)out = currentRoot; }
+static void readStatic(Field *f, void *out) { assert(f == &staticRoot || f == &staticSaveRoot); *(Object **)out = f==&staticRoot?currentRoot:currentSaveRoot; }
 static void readField(Object *owner, Field *field, void *out) {
     assert(owner && field);
     memcpy(out, (char *)owner + field->offset, field->size);
     if (field == changeRootOnRead) currentRoot = NULL;
-    if (field == replaceReferenceOnRead) *referenceToReplace = replacementReference;
+    if (field == replaceReferenceOnRead && owner == replaceReferenceOwner) *referenceToReplace = replacementReference;
 }
 static Object *boxedField(Field *field, Object *owner) {
     Object *value;
@@ -142,6 +144,19 @@ static Object *invoke(const Method *method, void *owner, void **args, Exception 
         if (raiseAfterDestroy) *exception = (Exception *)owner;
         return NULL;
     }
+    if (method->id == 10) {
+        assert(owner);
+        ++forcedWins;
+        Object *scene = owner, *board = scene->refs[2];
+        setFakeDecimal(board->decimals[0],fakeDecimal(board->decimals[0]->ints)+1);
+        setFakeDecimal(board->decimals[1],0);
+        scene->flag=1;return NULL;
+    }
+    if (method->id == 11) {
+        __int128 a=fakeDecimal(args[0]),b=fakeDecimal(args[1]);
+        boxedInt.ints[0]=a>b?1:a<b?-1:0;
+        return &boxedInt;
+    }
     assert(method->id == 2 && owner);
     boxedInt.ints[0] = ((Object *)owner)->unityID;
     return &boxedInt;
@@ -171,6 +186,13 @@ static void mockBindings(void) {
     api.integer = &intClass;
     api.identity = &instanceID;
     api.isAlive = &isAlive;
+    api.manager=api.saver=api.gameSaver=&unityClass;
+    api.managerInstance=&staticSaveRoot;api.managerSaver=&playerField;api.managerGameSaver=&soulField;
+    api.gameSaverSlot=&int0;
+    savedSlot=(Object){.klass=&unityClass,.unityID=101,.ints={0}};
+    saver=(Object){.klass=&unityClass,.unityID=102};
+    manager=(Object){.klass=&unityClass,.unityID=103,.refs={&saver,&savedSlot}};
+    currentSaveRoot=&manager;
     matchAPI.ready = true;
     matchAPI.scene = matchAPI.player = matchAPI.stats = matchAPI.scoreboard =
         matchAPI.hp = matchAPI.soul = matchAPI.hand = matchAPI.swap = matchAPI.draws = matchAPI.hu = &unityClass;
@@ -207,6 +229,8 @@ static void mockBindings(void) {
     matchAPI.huListType = &matchListClass;
     matchAPI.huListSize = &int0;
     matchAPI.changeWinSlots = &changeWinSlots;
+    matchAPI.forceWin = &forceWin;
+    matchAPI.decimalCompare = &compareDecimal;
     matchAPI.decimalFlags = &int0;
     matchAPI.decimalHigh = &int1;
     matchAPI.decimalLow = &int2;
@@ -269,6 +293,7 @@ static void testInventoryItems(void) {
     items = readInventoryItems(&list, listBinding, displayBinding, &container, &unityClass, (MatchInt){true,4});
     assert(!items.present); // logical count exceeds array length
     replaceReferenceOnRead = &int0;
+    replaceReferenceOwner = &list;
     referenceToReplace = &list.refs[2];
     replacementReference = &replacement.base;
     items = readInventoryItems(&list, listBinding, displayBinding, &container, &unityClass, (MatchInt){true,2});
@@ -338,6 +363,7 @@ static void testInventory(void) {
     assert(observeInventory(&r, true) && r.owner == OWNER_PRESENT && !r.spiritSlots.present && !r.offeringCount.present);
     scene.flag = 0;
     replaceReferenceOnRead = &int0;
+    replaceReferenceOwner = &spiritList;
     referenceToReplace = &spirit.refs[1];
     replacementReference = &changedList;
     assert(observeInventory(&r, true) && r.spiritSlots.present && !r.spiritCount.present && r.relicCount.present && r.offeringCount.present);
@@ -459,6 +485,17 @@ int main(void) {
     assert(!strcmp(r.playerScore.value, "9007199254740993"));
     assert(!strcmp(r.statisticsPlayerScore.value, "12.3"));
     assert(strlen(r.drawOwner) == 32);
+    char oldDrawSave[33],oldScoreSave[33],oldWinSave[33];
+    strcpy(oldDrawSave,r.drawOwner);strcpy(oldScoreSave,r.scoreOwner);strcpy(oldWinSave,r.winOwner);
+    savedSlot.ints[0]++;
+    MatchDrawRequest staleDraw={.requested=100};strcpy(staleDraw.owner,oldDrawSave);
+    MatchScoreRequest staleScore={.player=true,.requested=100};strcpy(staleScore.owner,oldScoreSave);
+    MatchWinRequest staleWin={.requested=100};strcpy(staleWin.owner,oldWinSave);
+    int32_t staleActual;bool staleHas;MatchDecimal staleDecimal;
+    assert(executeMatchDrawsLeft(staleDraw,&staleActual,&staleHas)==MATCH_NOT_STARTED);
+    assert(executeMatchScore(staleScore,&staleDecimal)==MATCH_NOT_STARTED);
+    assert(executeMatchWinSlots(staleWin,&staleActual,&staleHas)==MATCH_NOT_STARTED);
+    assert(observeMatch(&r)&&strcmp(r.drawOwner,oldDrawSave)&&strcmp(r.scoreOwner,oldScoreSave)&&strcmp(r.winOwner,oldWinSave));
     char original[33];
     strcpy(original, r.drawOwner);
     assert(observeMatch(&r) && !strcmp(r.drawOwner, original));
@@ -561,6 +598,16 @@ int main(void) {
     hp.unityID = 0; // Unity's destroyed-object state, not merely a retained reference.
     assert(observeMatch(&r) && !r.health.present && r.soul.present);
     hp.unityID = 1;
+    setFakeDecimal(&score,-5);
+    assert(observeMatch(&r) && r.canForceWin && strlen(r.scoreOwner)==32);
+    MatchForceWinRequest forceRequest;
+    snprintf(wire,sizeof(wire),"match_force_win:%s",r.scoreOwner);packet.length=strlen(wire);
+    assert(parseMatchForceWin(&packet,&forceRequest));
+    assert(executeMatchForceWin(forceRequest,&actual,&hasActual)==MATCH_CONFIRMED&&hasActual&&actual==1);
+    assert(forcedWins==1&&scene.flag&&fakeDecimal(score.ints)==1&&fakeDecimal(opposingScore.ints)==0);
+    assert(executeMatchForceWin(forceRequest,&actual,&hasActual)==MATCH_NOT_STARTED&&!hasActual&&forcedWins==1);
+    assert(observeMatch(&r)&&r.roundEnded&&!r.canForceWin&&!r.scoreOwner[0]);
+    scene.flag=0;scene.ints[3]++;
     changeRootOnRead = &int0;
     assert(observeMatch(&r) && r.owner == OWNER_UNKNOWN && !r.health.present && !r.playerScore.present);
     assert(formatMatch(&r, json, sizeof(json)) > 0);

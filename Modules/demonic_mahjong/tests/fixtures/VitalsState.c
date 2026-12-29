@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include "MailboxProtocol.h"
 #include "MahjongVitals.h"
+#include "MahjongGuardOwners.h"
 
 struct Il2CppClass { int id; };
 struct Il2CppObject { Class *klass; int32_t id, ints[4]; Object *refs[7]; uint8_t flag; };
@@ -86,6 +87,33 @@ int main(void){
     observeVitals(&match);
     assert(match.health.value==3&&match.maxHealth.value==6&&match.soul.value==18&&match.maxSoul.value==20);
     assert(strlen(match.healthOwner)==32&&strlen(match.soulOwner)==32);
+    MatchOwner guardSave;
+    assert(guardCurrentSave(&guardSave)&&bindMatchOwner(&guards[GUARD_HEALTH].save,guardSave));
+    assert(bindMatchOwner(&guards[GUARD_SOUL].save,guardSave));
+    assert(guardSubject(GUARD_HEALTH,&hpObject)&&guardSubject(GUARD_SOUL,&soulObject));
+    Object foreignHp=hpObject; // same fake Unity ID cannot substitute physical owner
+    assert(!guardSubject(GUARD_HEALTH,&foreignHp));
+    scene.flag=1; // authoritative settlement can occur after roundEnded
+    assert(guardSubject(GUARD_HEALTH,&hpObject));
+    scene.flag=0;
+    sceneRoot=NULL; // loading/absence does not imply the same save was replaced
+    assert(!guardSubject(GUARD_HEALTH,&hpObject)&&guards[GUARD_HEALTH].save.token[0]);
+    sceneRoot=&scene;
+    mgrRoot=NULL;
+    assert(!guardSubject(GUARD_SOUL,&soulObject)&&guards[GUARD_SOUL].save.token[0]);
+    mgrRoot=&manager;
+    player.refs[0]=pipeline.refs[1]=scene.refs[2]=&foreignHp;
+    assert(!guardSubject(GUARD_HEALTH,&hpObject)&&guardSubject(GUARD_HEALTH,&foreignHp));
+    player.refs[0]=pipeline.refs[1]=scene.refs[2]=&hpObject;
+    gameSaver.ints[0]=2;
+    assert(!guardSubject(GUARD_HEALTH,&hpObject)&&!guards[GUARD_HEALTH].save.token[0]);
+    assert(!guardSubject(GUARD_SOUL,&soulObject)&&!guards[GUARD_SOUL].save.token[0]);
+    gameSaver.ints[0]=0;
+    assert(!guardSubject(GUARD_HEALTH,&hpObject));
+    assert(bindMatchOwner(&guards[GUARD_HEALTH].save,guardSave));
+    clearGuards();
+    assert(!guardSubject(GUARD_HEALTH,&hpObject));
+
     VitalRequest edit;char text[80];int32_t result;bool has;
     snprintf(text,sizeof(text),"match_vital:%s:health:4",match.healthOwner);
     MGTMailboxRequest req={1,(const unsigned char *)text,strlen(text)};
@@ -94,10 +122,14 @@ int main(void){
     snprintf(text,sizeof(text),"match_vital:%s:maxHealth:2",match.healthOwner);req.length=strlen(text);
     assert(parseVital(&req,&edit)&&executeVital(edit,&result,&has)==MATCH_CONFIRMED&&result==2);
     assert(hpObject.ints[0]==2&&hpObject.ints[1]==2&&saver.ints[1]==2);
-    VitalRequest old=edit;gameSaver.ints[0]=1;
+    VitalRequest old=edit,oldSoul;
+    snprintf(text,sizeof(text),"match_vital:%s:soul:16",match.soulOwner);req.length=strlen(text);
+    assert(parseVital(&req,&oldSoul));
+    gameSaver.ints[0]=1;
     assert(executeVital(old,&result,&has)==MATCH_NOT_STARTED&&!has);
+    assert(executeVital(oldSoul,&result,&has)==MATCH_NOT_STARTED&&!has&&calls[6]==0);
     observeVitals(&match);
-    assert(strcmp(old.owner,match.healthOwner));
+    assert(strcmp(old.owner,match.healthOwner)&&strcmp(oldSoul.owner,match.soulOwner));
     snprintf(text,sizeof(text),"match_vital:%s:soul:16",match.soulOwner);req.length=strlen(text);
     assert(parseVital(&req,&edit)&&executeVital(edit,&result,&has)==MATCH_CONFIRMED&&result==16&&calls[6]==1);
     snprintf(text,sizeof(text),"match_vital:%s:maxSoul:15",match.soulOwner);req.length=strlen(text);

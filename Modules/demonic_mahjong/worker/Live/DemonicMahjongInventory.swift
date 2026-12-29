@@ -92,14 +92,22 @@ enum DemonicMahjongInventory {
             guard command == "remove_spirit", echoedOwner == owner, echoedSelection == selection,
                   requested == instance, actual == instance,
                   let status, status.consistent, status.ownerObservation == .present,
-                  status.spiritOwner == owner, status.spiritCount == beforeCount - 1 else { return false }
-            // Compact receipts may not carry rows; native has checked the exact
-            // post-action list and all retained physical identities.
-            return status.spiritItems.map { $0.version != version && !$0.items.contains { $0.instance == instance } } ?? true
+                  status.spiritOwner == owner, status.spiritCount == beforeCount - 1,
+                  let rows = status.spiritItems else { return false }
+            // The exact post-action rows are required, not only a count.
+            return rows.version != version && !rows.items.contains { $0.instance == instance }
         }
     }
 
     typealias NameTerms = [String: [String: String]]
+
+    private static func displayNames(_ item: Item, category: String, index: Int,
+                                     catalog: NameTerms) -> [String: String]? {
+        guard let term = item.nameTerm, term.hasPrefix("\(category)/Individual/\(item.id)_"),
+              let translation = catalog[term], let en = translation["en"], !en.isEmpty,
+              let zh = translation["zh-CN"], !zh.isEmpty else { return nil }
+        return ["en": "\(index + 1) · \(en)", "zh-CN": "\(index + 1) · \(zh)"]
+    }
 
     static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool = false,
                         names: NameTerms = [:]) {
@@ -115,28 +123,46 @@ enum DemonicMahjongInventory {
         // The same native catalog ID at two physical slots remains two choices.
         var choices: [WorkbenchState.Choice] = []
         var allowed: [String] = []
-        if let current, let owner = current.spiritOwner, let list = current.spiritItems,
-           let count = current.spiritCount {
+        if let current, let list = current.spiritItems, let count = current.spiritCount {
             for (index, item) in list.items.enumerated() {
-                let selection = "\(owner):\(list.version):\(item.instance):\(item.id):\(count)"
-                guard let term = item.nameTerm, term.hasPrefix("LingYong/Individual/\(item.id)_"),
-                      let translation = names[term], let en = translation["en"], let zh = translation["zh-CN"] else { continue }
-                choices.append(.init(id: selection, names: ["en": "\(index + 1) · \(en)", "zh-CN": "\(index + 1) · \(zh)"]))
-                if writable { allowed.append(selection) }
+                let selection = current.spiritOwner.map { "\($0):\(list.version):\(item.instance):\(item.id):\(count)" }
+                    ?? "observed:\(item.instance)"
+                guard let labels = displayNames(item, category: "LingYong", index: index, catalog: names) else { continue }
+                choices.append(.init(id: selection, names: labels))
+                if writable, current.spiritOwner != nil { allowed.append(selection) }
             }
         }
         let unavailable = WorkbenchState.Text("demonicMahjong.issue.matchUnavailable")
         if !choices.isEmpty {
-            state.controls["spiritInstance"] = .init(choices: choices, selected: .string(choices[0].id))
+            state.controls["spiritInstance"] = .init(choices: choices, selected: .string(choices[0].id),
+                selectionOwner: current?.spiritOwner.map { ["spiritOwner": .string($0)] })
         } else {
             state.controls["spiritInstance"] = .init(issue: unavailable, choices: [])
         }
         let bound = allowed.isEmpty ? nil : current?.spiritOwner.map { ["spiritOwner": BackendValue.string($0)] }
         state.controls["removeSpirit"] = .init(issue: allowed.isEmpty ? unavailable : nil, binding: bound, allowedSubjects: allowed)
+        // Other current inventory can be inspected without conferring an
+        // acquisition or mutation grant. Physical IDs remain distinct.
+        for (input, category, rows) in [
+            ("relicInstance", "Relic", current?.relicItems),
+            ("offeringInstance", "Offering", current?.offeringItems),
+        ] {
+            let observed: [WorkbenchState.Choice] = rows?.items.enumerated().compactMap { index, item in
+                displayNames(item, category: category, index: index, catalog: names).map {
+                    .init(id: String(item.instance), names: $0)
+                }
+            } ?? []
+            state.controls[input] = .init(issue: observed.isEmpty ? unavailable : nil, choices: observed,
+                selected: observed.first.map { .string($0.id) })
+        }
         // Remove the planned preview variants for the other operations yet to
         // be implemented; they cannot own a real live physical choice.
-        for id in ["spiritReplacement", "spiritLevelInput", "spiritGrowthInput", "spiritChargeInput"] {
+        for id in ["spiritReplacement", "spiritLevelInput", "spiritGrowthInput", "spiritChargeInput",
+                   "relicReplacement", "offeringReplacement"] {
             state.controls[id] = .init(issue: .init("demonicMahjong.issue.planned"))
+        }
+        for id in ["acquireSpiritChoice", "acquireRelicChoice", "acquireOfferingChoice"] {
+            state.controls[id] = .init(issue: .init("demonicMahjong.issue.planned"), choices: [])
         }
     }
 }

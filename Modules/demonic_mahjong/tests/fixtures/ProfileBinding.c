@@ -6,6 +6,8 @@
 #include "MahjongManaged.h"
 #include "MahjongProgression.h"
 #include "MahjongPatternUnlock.h"
+#include "MahjongRoleLevels.h"
+#include "MahjongRoleUnlock.h"
 
 static Object *targets[64];
 static uintptr_t nextHandle = 1;
@@ -24,6 +26,14 @@ static bool parse(const char *text, CurrencyRequest *request) {
 static bool parsePattern(const char *text, PatternRequest *request) {
     MGTMailboxRequest packet = {1, (const unsigned char *)text, strlen(text)};
     return parsePatternUnlock(&packet, request);
+}
+static bool parseRole(const char *text, RoleLevelRequest *request) {
+    MGTMailboxRequest packet = {1, (const unsigned char *)text, strlen(text)};
+    return parseRoleLevels(&packet,request);
+}
+static bool parseUnlock(const char *text, PatternRequest *request) {
+    MGTMailboxRequest packet={1,(const unsigned char *)text,strlen(text)};
+    return parseRoleUnlock(&packet,request);
 }
 int main(void) {
     managed.gchandle_new_weakref = weakRef;
@@ -87,6 +97,37 @@ int main(void) {
     snprintf(text, sizeof(text), "pattern:%s:0:1,2", original);
     assert(parsePattern(text, &pattern));
     assert(executePatternUnlock(pattern, &actual, &hasActual) == CURRENCY_NOT_STARTED && !hasActual);
+    RoleLevelRequest roles;
+    snprintf(text,sizeof(text),"role_level:%s:0:7:1,4,33",profileBinding.token);
+    assert(parseRole(text,&roles) && roles.id == 0 && roles.target == 7 && roles.count == 3);
+    RoleLevel base = {.id=1,.level=1,.active=1,.passive=1};
+    RoleLevel expected = base;
+    for (int i=2;i<=7;++i) expected=expectedRoleStep(expected);
+    assert(expected.level==7 && expected.active==3 && expected.passive==3 && expected.pool && expected.exclusive);
+    RoleLevels steps = {.count=3,.rows={expected,{.id=4,.level=7},{.id=33,.level=6}}};
+    assert(roleLevelsMatch(roles,steps) && !roleLevelsConfirmed(roles,steps));
+    steps.rows[2].level=7;
+    assert(roleLevelsConfirmed(roles,steps));
+    steps.rows[2].id=34;
+    assert(!roleLevelsConfirmed(roles,steps));
+    snprintf(text,sizeof(text),"role_level:%s:1:5:1,4,33",profileBinding.token);
+    assert(parseRole(text,&roles));
+    steps.rows[0].level=5;steps.rows[2].id=33;
+    assert(roleLevelsConfirmed(roles,steps));
+    snprintf(text,sizeof(text),"role_level:%s:0:6:1,4,33",profileBinding.token);assert(!parseRole(text,&roles));
+    snprintf(text,sizeof(text),"role_level:%s:1:8:1,4,33",profileBinding.token);assert(!parseRole(text,&roles));
+    snprintf(text,sizeof(text),"role_level:%s:2:7:1,4,33",profileBinding.token);assert(!parseRole(text,&roles));
+    snprintf(text,sizeof(text),"role_level:%s:0:7:4,1,33",profileBinding.token);assert(!parseRole(text,&roles));
+    snprintf(text,sizeof(text),"role_level:%s:0:7:1,4,33",original);assert(parseRole(text,&roles));
+    assert(executeRoleLevels(roles,&actual,&hasActual) == CURRENCY_NOT_STARTED && !hasActual);
+    PatternRequest unlock;
+    snprintf(text,sizeof(text),"role_unlock:%s:4:33,1,4",profileBinding.token);
+    assert(parseUnlock(text,&unlock)&&unlock.requested==4&&unlock.count==3);
+    assert(!parsePattern(text,&unlock));
+    snprintf(text,sizeof(text),"role_unlock:%s:5:33,1,4",profileBinding.token);assert(!parseUnlock(text,&unlock));
+    snprintf(text,sizeof(text),"role_unlock:%s:0:33,1,1",profileBinding.token);assert(!parseUnlock(text,&unlock));
+    snprintf(text,sizeof(text),"role_unlock:%s:0:33,1,4",original);assert(parseUnlock(text,&unlock));
+    assert(executeRoleUnlock(unlock,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
     clearProfileBinding();
     assert(!profileBinding.token[0]);
     puts("mahjong_profile_binding_ok");

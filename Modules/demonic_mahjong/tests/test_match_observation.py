@@ -13,14 +13,14 @@ from build_swift_worker import worker_inputs, FLAGS
 
 with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
     base = Path(directory)
-    for name in ("MatchObservation", "VitalsState", "SpeedState"):
+    for name in ("MatchObservation", "VitalsState", "SpeedState", "GuardSemantics", "EconomyState"):
         binary = base / name
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-Wno-unused-function", "-I", str(MODULE / "native"),
             "-I", str(ROOT / "Native" / "CommandMailbox"),
             str(MODULE / "tests" / "fixtures" / (name + ".c")),
-            "-o", str(binary),
+            "-lm", "-o", str(binary),
         ], check=True)
         subprocess.run([str(binary)], check=True)
 
@@ -40,7 +40,8 @@ with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
     subprocess.run([
         compiler, *FLAGS, "-module-name", "MGTMatchWireFixture", "-j", "2",
         *map(str, sources), str(generated),
-        str(MODULE / "tests" / "fixtures" / "MatchWireFixture.swift"), str(main),
+        str(MODULE / "tests" / "fixtures" / "MatchWireFixture.swift"),
+        str(MODULE / "tests" / "fixtures" / "EconomyWireFixture.swift"), str(main),
         "-o", str(fixture),
     ], check=True)
     subprocess.run([str(fixture), str(MODULE / "module.json")], check=True)

@@ -37,6 +37,7 @@ static struct {
     bool (*type_is_byref)(const Type *);
     bool (*class_is_inited)(Class *);
     bool (*class_is_valuetype)(Class *);
+    int32_t (*class_value_size)(Class *, uint32_t *);
     bool (*class_is_enum)(Class *);
     const Type *(*class_enum_basetype)(Class *);
     const char *(*method_get_name)(const Method *);
@@ -47,9 +48,14 @@ static struct {
     const Type *(*method_get_return_type)(const Method *);
     Object *(*runtime_invoke)(const Method *, void *, void **, Exception **);
     void *(*object_unbox)(Object *);
+    Object *(*object_new)(Class *);
+    Object *(*string_new)(const char *);
+    Object *(*value_box)(Class *, void *);
     Field *(*class_get_field_from_name)(Class *, const char *);
     const Type *(*field_get_type)(Field *);
     void (*field_get_value)(Object *, Field *, void *);
+    void (*field_set_value)(Object *, Field *, void *);
+    size_t (*field_get_offset)(Field *);
     Object *(*field_get_value_object)(Field *, Object *);
     uint32_t (*field_get_flags)(Field *);
     void (*field_static_get_value)(Field *, void *);
@@ -80,10 +86,10 @@ static bool resolveManaged(void *image) {
     BIND(class_get_element_class); BIND(class_get_rank); BIND(class_get_name); BIND(class_get_namespace);
     BIND(string_length); BIND(string_chars);
     BIND(array_length); BIND(array_get_byte_length); BIND(array_element_size); BIND(array_object_header_size);
-    BIND(type_is_byref); BIND(class_is_inited); BIND(class_is_valuetype); BIND(method_get_name); BIND(method_get_flags); BIND(method_is_generic);
+    BIND(type_is_byref); BIND(class_is_inited); BIND(class_is_valuetype); BIND(class_value_size); BIND(method_get_name); BIND(method_get_flags); BIND(method_is_generic);
     BIND(method_get_param_count); BIND(method_get_param); BIND(method_get_return_type);
-    BIND(runtime_invoke); BIND(object_unbox); BIND(class_get_field_from_name); BIND(field_get_type);
-    BIND(field_get_value); BIND(field_get_flags); BIND(field_static_get_value); BIND(object_get_class); BIND(class_is_assignable_from);
+    BIND(runtime_invoke); BIND(object_unbox); BIND(object_new); BIND(string_new); BIND(value_box); BIND(class_get_field_from_name); BIND(field_get_type);
+    BIND(field_get_value); BIND(field_set_value); BIND(field_get_offset); BIND(field_get_flags); BIND(field_static_get_value); BIND(object_get_class); BIND(class_is_assignable_from);
     BIND(thread_current); BIND(field_get_value_object); BIND(class_is_enum); BIND(class_enum_basetype);
     BIND(gchandle_new_weakref); BIND(gchandle_get_target); BIND(gchandle_free);
 #undef BIND
@@ -231,6 +237,16 @@ static bool sameSave(Object *manager, Object *saver, Object *gameSaver, int32_t 
         return false;
     managed.field_get_value(gameSaver, api.gameSaverSlot, &slotAgain);
     return slotAgain == slot;
+}
+static bool currentNativeSave(Object **manager, Object **saver, Object **gameSaver, int32_t *slot) {
+    int32_t id = 0;
+    if (!staticObject(api.manager, api.managerInstance, api.manager, manager) ||
+        unityIdentity(*manager, api.manager, &id) != OWNER_PRESENT ||
+        !objectField(*manager, api.managerSaver, api.saver, saver) || !*saver ||
+        !objectField(*manager, api.managerGameSaver, api.gameSaver, gameSaver) || !*gameSaver ||
+        !api.gameSaverSlot) return false;
+    managed.field_get_value(*gameSaver, api.gameSaverSlot, slot);
+    return *slot >= 0 && sameSave(*manager, *saver, *gameSaver, *slot);
 }
 typedef struct {
     Object *manager, *saver, *gameSaver, *account, *currency;
