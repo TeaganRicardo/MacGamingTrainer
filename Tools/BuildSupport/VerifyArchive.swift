@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 import CoreFoundation
 #if canImport(Darwin)
 import Darwin
@@ -50,6 +51,15 @@ enum BuildVerify {
         try fm.createDirectory(at: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return path
     }
+    private static func stop(_ process: Process, exited: DispatchSemaphore) {
+        guard process.isRunning else { return }
+        process.terminate()
+        if exited.wait(timeout: .now() + .milliseconds(100)) == .timedOut, process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+            _ = exited.wait(timeout: .now() + .seconds(2))
+        }
+    }
+
     /// File-backed output avoids deadlocking when tools emit more than a pipe buffer.
     static func runTool(_ args: [String], input: Data? = nil, timeout: Double = 120,
                         environment: [String: String]? = nil, cwd: URL? = nil) throws -> (Data, Data) {
@@ -65,11 +75,11 @@ enum BuildVerify {
             let file = scratch.appendingPathComponent("stdin"); try input.write(to: file)
             process.standardInput = try FileHandle(forReadingFrom: file)
         } else { process.standardInput = FileHandle.nullDevice }
-        try process.run()
-        let end = Date().addingTimeInterval(timeout)
-        while process.isRunning && Date() < end { Thread.sleep(forTimeInterval: 0.01) }
-        if process.isRunning { process.terminate(); Thread.sleep(forTimeInterval: 0.1); if process.isRunning { kill(process.processIdentifier, SIGKILL) }; process.waitUntilExit(); throw Failure(description: "Command timed out: \(args)") }
-        process.waitUntilExit()
+        let exited = try BuildIO.launch(process)
+        if exited.wait(timeout: .now() + timeout) == .timedOut, process.isRunning {
+            stop(process, exited: exited)
+            throw Failure(description: "Command timed out: \(args)")
+        }
         let o = try Data(contentsOf: out), e = try Data(contentsOf: err)
         try check(process.terminationStatus == 0, "Command failed: \(args)\n\(String(decoding: e, as: UTF8.self))")
         return (o, e)
@@ -270,9 +280,13 @@ enum BuildVerify {
         if python || lldb { try check(images.isEmpty, "Expected Mach-O images missing: \(images)") }
     }
     static func integer(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
-              number.doubleValue.rounded() == number.doubleValue else { return nil }
-        return number.intValue
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        #if canImport(Darwin)
+        guard !CFNumberIsFloatType(number) else { return nil }
+        #else
+        guard !["f", "d"].contains(String(cString: number.objCType)) else { return nil }
+        #endif
+        return Int(exactly: number)
     }
 
     static func hello(_ app: URL, selection: [String: Any]) throws {
@@ -314,23 +328,25 @@ enum BuildVerify {
         process.currentDirectoryURL = home
         process.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "TMPDIR": session.path, "PATH": "/usr/bin:/bin", "MGT_JSONL_SESSION_V1": session.path]
         process.standardInput = stdin; process.standardOutput = stdout; process.standardError = errorHandle
-        try process.run()
+        let exited = try BuildIO.launch(process)
         defer {
             try? stdin.fileHandleForWriting.close(); try? stdout.fileHandleForReading.close()
-            if process.isRunning { process.terminate(); Thread.sleep(forTimeInterval: 0.1); if process.isRunning { kill(process.processIdentifier, SIGKILL) }; process.waitUntilExit() }
+            stop(process, exited: exited)
         }
         try stdin.fileHandleForWriting.write(contentsOf: Data("{\"id\":\"hello\",\"command\":\"hello\"}\n".utf8))
         let fd = stdout.fileHandleForReading.fileDescriptor
-        var bytes = Data(); let deadline = Date().addingTimeInterval(6)
+        var bytes = Data(); let deadline = DispatchTime.now() + .seconds(6)
         while bytes.last != 10 {
-            let remaining = deadline.timeIntervalSinceNow
-            try check(remaining > 0, "Worker hello deadline exceeded: \(id)")
+            let now = DispatchTime.now()
+            try check(now < deadline, "Worker hello deadline exceeded: \(id)")
+            let remaining = deadline.uptimeNanoseconds - now.uptimeNanoseconds
             var pollFD = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            let status = poll(&pollFD, 1, Int32(max(1, remaining * 1000)))
+            let status = poll(&pollFD, 1, Int32((remaining + 999_999) / 1_000_000))
             if status < 0 && errno == EINTR { continue }
             try check(status > 0, "Worker hello did not reply: \(id)")
             var buffer = [UInt8](repeating: 0, count: 4096)
             let readCount = read(fd, &buffer, buffer.count)
+            if readCount < 0 && errno == EINTR { continue }
             try check(readCount > 0, "Worker closed stdout before hello: \(id)")
             bytes.append(contentsOf: buffer.prefix(readCount))
             try check(bytes.count <= 4096 && !bytes.dropLast().contains(10), "Invalid Worker JSONL control frame")
@@ -340,16 +356,18 @@ enum BuildVerify {
             let name = try string(reply["file"])
             try check(Set(reply.keys) == Set(["id", "type", "file", "bytes"]) && reply["id"] as? String == "hello", "Invalid Worker file envelope")
             try check(try !matches(name, #"^payload-[0-9a-f]{32}\.json$"#).isEmpty, "Invalid Worker payload name")
-            guard let count = reply["bytes"] as? NSNumber, CFGetTypeID(count) != CFBooleanGetTypeID(), count.intValue >= 4096 else { throw Failure(description: "Invalid payload size") }
+            guard let count = integer(reply["bytes"]), count >= 4096 else { throw Failure(description: "Invalid payload size") }
             let payload = session.appendingPathComponent(name); try regular(payload)
             let data = try Data(contentsOf: payload)
-            try check(data.count == count.intValue, "Worker payload size mismatch")
+            try check(data.count == count, "Worker payload size mismatch")
             reply = try dictionary(JSONSerialization.jsonObject(with: data)); try fm.removeItem(at: payload)
         }
         try check(reply["type"] as? String == "result" && reply["id"] as? String == "hello" && reply["gameID"] as? String == id && integer(reply["protocolVersion"]) == hostProtocolVersion && integer(reply["moduleProtocolVersion"]) == moduleProtocolVersion, "Worker hello identity mismatch: \(id)")
         guard let ok = reply["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue, reply["error"] == nil else { throw Failure(description: "Worker hello failed: \(id)") }
         let result = try dictionary(reply["result"]), game = try dictionary(result["game"])
-        try check((game as NSDictionary) == (expected as NSDictionary) && integer(result["hostProtocolVersion"]) == hostProtocolVersion, "Worker hello metadata mismatch: \(id)")
+        try check(integer(game["protocolVersion"]) == moduleProtocolVersion &&
+                  (game as NSDictionary) == (expected as NSDictionary) &&
+                  integer(result["hostProtocolVersion"]) == hostProtocolVersion, "Worker hello metadata mismatch: \(id)")
         if let backendVersion {
             try check(result["backendVersion"] as? String == backendVersion, "Worker backendVersion mismatch: \(id)")
         }
@@ -359,10 +377,9 @@ enum BuildVerify {
                       integer(range["maximum"]) == expectedWorkerRange.maximum, "Worker hostProtocolRange mismatch: \(id)")
         }
         try stdin.fileHandleForWriting.close()
-        let shutdown = Date().addingTimeInterval(2)
-        while process.isRunning && Date() < shutdown { Thread.sleep(forTimeInterval: 0.01) }
-        try check(!process.isRunning, "Worker did not shut down on EOF: \(id)")
-        process.waitUntilExit(); try check(process.terminationStatus == 0, "Worker exit status \(process.terminationStatus): \(id)")
+        let shutdown = exited.wait(timeout: .now() + .seconds(2))
+        try check(shutdown == .success || !process.isRunning, "Worker did not shut down on EOF: \(id)")
+        try check(process.terminationStatus == 0, "Worker exit status \(process.terminationStatus): \(id)")
     }
     static func linkedModules(_ app: URL, selection: [String: Any]) throws {
         let frontend = try dictionary(selection["frontend"]), swift = try dictionary(frontend["swift"]), spec = try dictionary(selection["app"])
@@ -382,7 +399,12 @@ enum BuildVerify {
         if let old { try check(old[.type] as? FileAttributeType == .typeRegular, "ZIP destination must be a regular file") }
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".mgt-archive-" + UUID().uuidString)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]); defer { try? fm.removeItem(at: staging) }
-        let candidate = staging.appendingPathComponent(destination.lastPathComponent), extraction = staging.appendingPathComponent("extracted")
+        // Keep the ZIP beside its destination for atomic replacement. File
+        // providers can add Finder metadata to an extracted bundle in that
+        // folder, so check the delivered bytes in a private temporary home.
+        let candidate = staging.appendingPathComponent(destination.lastPathComponent)
+        let extraction = try temp("mgt-verify-extraction-")
+        defer { try? fm.removeItem(at: extraction) }
         _ = try runTool(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", directory.path, candidate.path])
         _ = try runTool(["ditto", "-x", "-k", candidate.path, extraction.path])
         let delivered = extraction.appendingPathComponent(directory.lastPathComponent)

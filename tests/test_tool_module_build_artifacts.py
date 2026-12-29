@@ -126,6 +126,29 @@ def test_swift_worker_requires_selected_helper_and_never_falls_back():
             assert session.call_args.kwargs["manifest"] == manifest
 
 
+def test_empty_worker_inventory_requires_helpers_directory():
+    selection = SimpleNamespace(modules=(), swift_ids=())
+    with tempfile.TemporaryDirectory(prefix="mgt-empty-workers-") as temporary:
+        contents = Path(temporary)
+        helpers = contents / "Helpers"
+        other = contents / "other"
+        other.mkdir()
+        for kind in ("missing", "file", "symlink"):
+            if kind == "file":
+                helpers.touch()
+            elif kind == "symlink":
+                helpers.symlink_to(other, target_is_directory=True)
+            try:
+                verify_module_build._verify_swift_workers(contents, selection, None)
+            except ValueError as error:
+                assert "packaged helper directory" in str(error), error
+            else:
+                raise AssertionError(f"Accepted {kind} Helpers for an empty selection")
+            helpers.unlink(missing_ok=True)
+        helpers.mkdir()
+        assert verify_module_build._verify_swift_workers(contents, selection, None) == ()
+
+
 def test_swift_only_layout_rejects_python_outside_resources():
     identity = SimpleNamespace(display_name="Fixture", bundle_identifier="org.example.fixture", executable="Fixture")
     selection = SimpleNamespace(app=identity, selection_id="fixture", product=None, modules=(),
@@ -140,6 +163,7 @@ def test_swift_only_layout_rejects_python_outside_resources():
         (contents / "_CodeSignature").mkdir()
         (contents / "_CodeSignature/CodeResources").touch()
         (contents / "Resources/Modules").mkdir(parents=True)
+        (contents / "Helpers").mkdir()
         (contents / "Resources/ACTIVE_GAME_ID").write_text("fixture\n")
         (contents / "Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": identity.bundle_identifier,
@@ -456,6 +480,7 @@ def test_real_lua_parses_unicode_paths_without_executing_the_runtime():
 if __name__ == "__main__":
     test_native_library_requires_every_declared_architecture()
     test_swift_worker_requires_selected_helper_and_never_falls_back()
+    test_empty_worker_inventory_requires_helpers_directory()
     test_swift_only_layout_rejects_python_outside_resources()
     test_python_free_check_checks_nested_payload()
     test_optional_runtime_checks_inspect_mach_o_linkage_in_all_slices()

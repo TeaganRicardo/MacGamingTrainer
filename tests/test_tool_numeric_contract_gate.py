@@ -343,6 +343,22 @@ let title = "6 × 4"
     result = linux_runner("product")
     assert result.returncode == 0 and "PASS: Modules/product/tests/test_product_numeric.py" in result.stdout, result
 
+    # A parser can fill its pipe and close stdout before reporting failure.
+    # The gate must drain all output and still reject the nonzero exit.
+    with tempfile.TemporaryDirectory(prefix="mgt-parser-failure-") as temporary:
+        parser = Path(temporary) / "swiftc"
+        parser.write_text("#!/bin/sh\nprintf '%262144s' ''\nexec 1>&-\nsleep 0.05\nexit 7\n")
+        parser.chmod(0o755)
+        plan = Path(temporary) / "plan"
+        plan.write_text("Modules/product/tests/test_product_numeric.py\n")
+        failed = subprocess.run(
+            [command_binary, "--command-contract", root, "--check", "--scope", "product",
+             "--require-portable-numeric", "--portable-plan", plan],
+            env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"]},
+            capture_output=True, text=True, timeout=20,
+        )
+        assert failed.returncode == 2 and "Authored.swift: cannot parse numeric editor uses" in failed.stderr, failed
+
     # A second use in the same previously reviewed file must fail too.
     authored.write_text(
         'let countEditor = TrainerCore.TrainerNumberField()\nlet otherEditor = TrainerNumberField()\n',
@@ -694,6 +710,23 @@ elif MODE == "verified":
         "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled\n"
     ), registered
     assert selected(root, "macos", "unbundled") == []
+    core = root / "tests/test_core_numeric.py"
+    core.write_text("# mgt-test: macos core.numeric native_core_ok\n")
+    subprocess.run(["git", "-C", root, "add", str(core)], check=True)
+
+    def inventory():
+        return discover(root, "macos", "--scope", "all", "--native-numeric-coverage")
+
+    full = inventory()
+    assert full.returncode == 0 and full.stdout == (
+        "tests/test_core_numeric.py\tcore.numeric\tnative_core_ok\n" + registered.stdout
+    ), full
+    nested = module / "nested/module.json"
+    nested.parent.mkdir()
+    nested.write_text('{"id":"nested"}')
+    misplaced = inventory()
+    assert misplaced.returncode == 2 and "directly below Modules" in misplaced.stderr, misplaced
+    nested.unlink()
     extra = owner.with_name("OtherPackParity.swift")
     extra.write_text("fixture\n")
     subprocess.run(["git", "-C", root, "add", str(extra)], check=True)
@@ -755,10 +788,23 @@ def main():
         scopes_root.mkdir()
         check_scopes(scopes_root, rows, command_binary)
     assert check_scoped_bindings(ROOT, "core") == ["reference_fixture"]
-    with tempfile.TemporaryDirectory(prefix="mgt-native-numeric-gate-") as temporary:
+    # Darwin's /tmp alias exercises both spellings of the same checkout.
+    with tempfile.TemporaryDirectory(prefix="mgt-native-numeric-gate-",
+                                     dir="/tmp" if sys.platform == "darwin" else None) as temporary:
         check_native_execution(Path(temporary).resolve())
     print("numeric declarations: portable scopes passed; native numeric gate requires actual journey completion")
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("MGT_TEST_PLATFORM_TOOL"):
+        main()
+    else:
+        # Match CI when run standalone. Every synthetic checkout still invokes
+        # its own discovery wrapper and supplies its own root and Git index.
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory(prefix="mgt-numeric-discovery-") as temporary:
+            tool = Path(temporary).resolve() / "test-platform"
+            subprocess.run(["bash", ROOT / "Tools/test_platform.sh", "--compile", tool], check=True, timeout=90)
+            with patch.dict(os.environ, MGT_TEST_PLATFORM_TOOL=str(tool)):
+                main()

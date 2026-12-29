@@ -599,6 +599,10 @@ private func verifyLocalizedMetricLayout() {
     expectColumns(2)
     values.title = "暴击率加成（百分点）"
     expectColumns(4)
+    // This standard-width caption must keep the partial second row aligned
+    // at the minimum supported page width, even with an active lock.
+    values.title = "Enemy Animation Speed"
+    expectColumns(4)
     values.title = "Gold Reserves Level"
     expectColumns(4)
     values.expanded = true

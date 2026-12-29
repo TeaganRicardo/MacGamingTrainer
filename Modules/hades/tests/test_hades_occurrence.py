@@ -10,7 +10,7 @@ MODULE = ROOT / "Modules/hades"
 sys.path[:0] = [str(Path(__file__).parent), str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from build_swift_worker import worker_inputs  # noqa: E402
-from portable_worker_fixture import LINUX_FLAGS  # noqa: E402
+from portable_worker_fixture import WORKER_PROBE_COMPILER  # noqa: E402
 
 with tempfile.TemporaryDirectory(prefix="mgt-hades-occurrence-") as tmp:
     root = Path(tmp)
@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-occurrence-") as tmp:
     binding = root / "WorkerBinding.swift"
     binding.write_text(worker_inputs("hades")[1])
     subprocess.run([
-        "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
+        *WORKER_PROBE_COMPILER,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, MODULE / "worker/HadesPreferences.swift", MODULE / "worker/HadesColdConnect.swift", MODULE / "worker/HadesRecoveryJournal.swift",

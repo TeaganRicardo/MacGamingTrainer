@@ -1,6 +1,114 @@
 import XCTest
 
 extension FixtureContracts {
+    func testWorkerHelloNumericIdentity() throws {
+        for literal in ["6.0", "6e0", "6.5", "true", "false", "9223372036854775808", "18446744073709551615", "\"6\""] {
+            let number = try JSONSerialization.jsonObject(with: Data(literal.utf8), options: [.fragmentsAllowed])
+            XCTAssertNil(BuildVerify.integer(number), literal)
+        }
+        for value in [Int.min, 0, 1, 6, Int.max] {
+            XCTAssertEqual(BuildVerify.integer(NSNumber(value: value)), value)
+        }
+
+        let root = try BuildVerify.temp("mgt-test-hello-")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let worker = root.appendingPathComponent("worker")
+        let reply = root.appendingPathComponent("reply.json")
+        try """
+        #!/bin/sh
+        read -r request || exit 1
+        /bin/cat "$1"
+        if read -r extra; then exit 2; fi
+        exit 0
+        """.write(to: worker, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: worker.path)
+        func probe(_ frame: String) throws {
+            try (frame + "\n").write(to: reply, atomically: true, encoding: .utf8)
+            try BuildVerify.probeHello(executable: worker, manifest: reply, id: "fixture",
+                                       hostProtocolVersion: 6, moduleProtocolVersion: 1,
+                                       expected: ["id": "fixture", "protocolVersion": 1])
+        }
+        let valid = #"{"id":"hello","type":"result","ok":true,"gameID":"fixture","protocolVersion":6,"moduleProtocolVersion":1,"result":{"hostProtocolVersion":6,"game":{"id":"fixture","protocolVersion":1}}}"#
+        try probe(valid)
+        for key in [#""protocolVersion":6"#, #""moduleProtocolVersion":1"#, #""hostProtocolVersion":6"#, #""protocolVersion":1"#] {
+            XCTAssertThrowsError(try probe(valid.replacingOccurrences(of: key, with: key + ".0")), key) {
+                XCTAssertTrue(String(describing: $0).contains("mismatch"), "\($0)")
+            }
+        }
+        let envelope = #"{"id":"hello","type":"mgt.file","file":"payload-00000000000000000000000000000000.json","bytes":4096.5}"#
+        XCTAssertThrowsError(try probe(envelope)) {
+            XCTAssertEqual(String(describing: $0), "Invalid payload size")
+        }
+    }
+
+    func testToolCompletionAndTimeout() throws {
+        let data = Data(repeating: 65, count: 256 * 1024)
+        XCTAssertEqual(try BuildVerify.runTool(["/bin/cat"], input: data).0, data)
+        XCTAssertThrowsError(try BuildVerify.runTool(["/bin/sh", "-c", "echo expected-message >&2; exit 3"])) {
+            XCTAssertTrue(String(describing: $0).contains("expected-message"))
+        }
+        let home = try BuildVerify.temp("mgt-tool-timeout-")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let sample = home.appendingPathComponent("large-output")
+        try data.write(to: sample)
+        let echo = ["/bin/cat", sample.path]
+        XCTAssertEqual(try BuildIO.run(echo, capture: true), String(decoding: data, as: UTF8.self))
+        XCTAssertEqual(try ReleaseArchiveProof.command(echo), data)
+        // Closing stdout and exiting successfully are separate events.
+        let fail = ["/bin/sh", "-c", "exec 1>&-; exit 7"]
+        XCTAssertThrowsError(try BuildIO.run(fail, capture: true)) {
+            XCTAssertTrue(String(describing: $0).contains("(7)"))
+        }
+        XCTAssertThrowsError(try ReleaseArchiveProof.command(fail)) {
+            XCTAssertTrue(String(describing: $0).contains("(7)"))
+        }
+        // exec keeps the child's PID. An ignored TERM exercises forced termination and reaping.
+        let shell = "trap '' TERM; echo $$ > pid; exec /bin/sleep 15"
+        XCTAssertThrowsError(try BuildVerify.runTool(["/bin/sh", "-c", shell], timeout: 0.5, cwd: home)) {
+            XCTAssertTrue(String(describing: $0).contains("Command timed out"))
+        }
+        let text = try String(contentsOf: home.appendingPathComponent("pid"), encoding: .utf8)
+        let pid = try XCTUnwrap(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+        XCTAssertEqual(kill(pid, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testArchiveExtractionIsolation() throws {
+        let root = try BuildVerify.temp("mgt-archive-ownership-")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("Test.app")
+        let output = root.appendingPathComponent("shared")
+        let archive = output.appendingPathComponent("Test.zip")
+        for folder in [source, output] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+        let contents = Data("bundle".utf8), previous = Data("previous".utf8)
+        try contents.write(to: source.appendingPathComponent("marker"))
+        try previous.write(to: archive)
+        var extraction: URL?
+        func verify(_ app: URL) throws {
+            extraction = app.deletingLastPathComponent()
+            let directory = output.resolvingSymlinksInPath().path + "/"
+            XCTAssertFalse(app.resolvingSymlinksInPath().path.hasPrefix(directory))
+            XCTAssertEqual(try Data(contentsOf: app.appendingPathComponent("marker")), contents)
+            XCTAssertEqual(try Data(contentsOf: archive), previous)
+        }
+        enum Rejection: Error { case fixture }
+        XCTAssertThrowsError(try BuildVerify.archiveDirectory(source, to: archive) { app in
+            try verify(app)
+            throw Rejection.fixture
+        }) { XCTAssertTrue($0 is Rejection) }
+        XCTAssertEqual(try Data(contentsOf: archive), previous)
+        let first = try XCTUnwrap(extraction)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        try BuildVerify.archiveDirectory(source, to: archive, verify: verify)
+        let second = try XCTUnwrap(extraction)
+        XCTAssertNotEqual(first, second)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path))
+        XCTAssertNotEqual(try Data(contentsOf: archive), previous)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path), ["Test.zip"])
+    }
+
     func testArchiveAcceptance() throws { try BuildVerifyChecks.run() }
     func testPackPublicationRollback() throws {
         let checkoutPath = try XCTUnwrap(ProcessInfo.processInfo.environment["MGT_XCTEST_REPOSITORY_ROOT"])

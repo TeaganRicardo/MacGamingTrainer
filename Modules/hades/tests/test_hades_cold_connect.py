@@ -11,7 +11,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(FIXTURES)]
 from build_swift_worker import worker_inputs  # noqa: E402
 from hades_connected_vectors import observation, receipt  # noqa: E402
-from portable_worker_fixture import LINUX_FLAGS, launch_worker_fixture  # noqa: E402
+from portable_worker_fixture import WORKER_PROBE_COMPILER, launch_worker_fixture  # noqa: E402
 
 
 house = observation("house")
@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp:
     binding = root / "WorkerBinding.swift"
     binding.write_text(worker_inputs("hades")[1])
     subprocess.run([
-        "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
+        *WORKER_PROBE_COMPILER,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, ROOT / "Modules/hades/worker/HadesPreferences.swift",

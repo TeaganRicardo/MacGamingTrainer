@@ -245,7 +245,8 @@ extension MGTModuleManifestContract {
         }
         if !lua.isEmpty { buildReq["luaScripts"] = lua }
         let natives = try normalizedNativeLibraries(raw, module: module)
-        destinations += natives.map { "native/" + ($0["filename"] as! String) }
+        let nativePaths = nativeResourceDestinations(natives, processTimeWarp: timewarp)
+        destinations += nativePaths
         try validateDestinations(destinations)
         if let c = raw["commandContract"] {
             let c = try object(c, "commandContract")
@@ -265,6 +266,7 @@ extension MGTModuleManifestContract {
             if let workbench = capabilities["workbench"] as? String {
                 try check(resourceSources[workbench] != nil, "hostCapabilities.workbench must name an appResources destination.")
             }
+            try validateResidentResources(capabilities, resources: Set(resourceSources.keys).union(nativePaths))
             result["hostCapabilities"] = capabilities
         }
         result["hostProtocolVersion"] = hostProtocolVersion
@@ -290,6 +292,13 @@ extension MGTModuleManifestContract {
         }
         return natives
     }
+    static func validateResidentResources(_ capabilities: Object, resources: Set<String>) throws {
+        let paths = capabilities["residentResources"] as? [String] ?? []
+        let distinct = Set(paths)
+        try check(distinct.count == paths.count && distinct.isSubset(of: resources),
+                  "hostCapabilities.residentResources must name declared resources once.")
+    }
+
     /// Runtime paths produced by the module native build, shared by the
     /// standalone builder and manifest emitter. They remain ordinary hashed
     /// resources; Core does not need to know any module's library names.

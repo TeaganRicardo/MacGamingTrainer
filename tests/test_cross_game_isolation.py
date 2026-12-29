@@ -70,35 +70,24 @@ def check_python_import_boundaries(root: Path) -> list[str]:
 selection = load_selection("all")
 normalized = selection.normalized()
 layout = {module["name"]: module for module in normalized["frontend"]["swift"]["modules"]}
-games = [module.frontend.swift_module for module in selection.modules]
-assert list(layout) == [SWIFT_CORE_MODULE, *games, SWIFT_APP_MODULE], list(layout)
+assert list(layout) == [SWIFT_CORE_MODULE, SWIFT_APP_MODULE], list(layout)
 assert layout[SWIFT_CORE_MODULE]["dependencies"] == []
-for game in games:
-    assert layout[game]["dependencies"] == [SWIFT_CORE_MODULE], (game, layout[game])
-assert layout[SWIFT_APP_MODULE]["dependencies"] == [SWIFT_CORE_MODULE, *games]
-for module in selection.modules:
-    isolated = load_selection(module.id).normalized()["frontend"]["swift"]["modules"]
-    assert [item["name"] for item in isolated] == [SWIFT_CORE_MODULE, module.frontend.swift_module, SWIFT_APP_MODULE]
+assert layout[SWIFT_APP_MODULE]["dependencies"] == [SWIFT_CORE_MODULE]
+assert normalized == load_selection(":core").normalized()
+assert normalized["id"] == "core-only" and normalized["moduleIDs"] == []
 
-# The default product with no bundled modules is the same Core-only
-# selection, not an invalid manifest or an implicit all-pack App.
-core_only = load_selection(":core").normalized()
-assert core_only["id"] == "core-only" and core_only["moduleIDs"] == []
-assert normalized["id"] == ("all" if selection.modules else "core-only")
-emptied = {**product_support.load_product_declaration(), "modules": []}
-with patch.object(product_support, "load_product_declaration", return_value=emptied):
-    assert load_selection("all").normalized() == core_only
-
-for game_id, declaration in discover_module_manifests(ROOT).items():
-    if "frontend" not in json.loads(declaration.read_bytes()):
-        # A pure pack has no compiled game App target. It cannot leak into
-        # the Core or diagnostic App composition via the legacy selector.
-        try:
-            load_selection(game_id)
-        except product_support.ManifestError as error:
-            assert "standalone pack has no bundled App frontend" in str(error)
-        else:
-            raise AssertionError(f"standalone pack selected as an App: {game_id}")
+# A pack cannot enter either the diagnostic App or the default App via
+# app.json. Exercise both selectors for each current pack.
+product = product_support.load_product_declaration()
+for game_id in discover_module_manifests(ROOT):
+    with patch.object(product_support, "load_product_declaration", return_value={**product, "modules": [game_id]}):
+        for selector in (game_id, "all"):
+            try:
+                load_selection(selector)
+            except product_support.ManifestError as error:
+                assert "standalone pack has no bundled App frontend" in str(error)
+            else:
+                raise AssertionError(f"standalone pack selected as an App: {game_id} via {selector}")
 
 with tempfile.TemporaryDirectory(prefix="mgt-swift-sources-") as tmp_gen:
     gen_dir = Path(tmp_gen)
@@ -109,12 +98,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-swift-sources-") as tmp_gen:
         src.is_relative_to(ROOT / "Sources" / "Core") or src.is_relative_to(gen_dir / SWIFT_CORE_MODULE)
         for src in compiled[SWIFT_CORE_MODULE]
     )
-    for module in selection.modules:
-        mod_name = module.frontend.swift_module
-        mod_dir = ROOT / module.frontend.source_directory
-        assert all(
-            src.is_relative_to(mod_dir) or src.is_relative_to(gen_dir / mod_name) for src in compiled[mod_name]
-        ), f"{mod_name} compiled foreign sources: {compiled[mod_name]}"
     assert all(
         src in {ROOT / "Sources" / "App.swift", ROOT / "Sources" / "ProductMigrations.swift"}
         or src.is_relative_to(gen_dir / SWIFT_APP_MODULE)

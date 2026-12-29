@@ -13,6 +13,12 @@ from macos_fixture_policy import launch_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 LINUX_FLAGS = ["-I", ROOT / "Native/LinuxWorker"] if sys.platform == "linux" else []
+# These standalone probes compile every source afresh. Use one frontend for
+# the entire module and keep its code generation bounded on shared runners.
+WORKER_PROBE_COMPILER = (
+    "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library",
+    "-whole-module-optimization", "-num-threads", "2", *LINUX_FLAGS,
+)
 INLINE_BYTES = 4096
 
 

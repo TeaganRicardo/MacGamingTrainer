@@ -15,6 +15,7 @@ select = ["E4", "E7", "E9", "F"]
 quote-style = "preserve"
 
 [tool.mypy]
+mypy_path = "$MYPY_CONFIG_FILE_DIR/Tools"
 follow_imports = "silent"
 explicit_package_bases = true
 python_version = "3.10"

@@ -76,19 +76,26 @@ enum DirectWorkers {
                       sourceOverrides: [String: URL] = [:]) throws {
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         let inputs = try inputs(root: root, moduleDirectory: moduleDirectory)
-        // Unlike build.sh, a standalone pack may not inherit SDKROOT. The
-        // Swift driver's clang linker must use the same SDK as its -sdk flag.
-        var compilerEnvironment: [String: String]? = nil
-        if let sdk, !sdk.isEmpty {
-            var environment = ProcessInfo.processInfo.environment
-            environment["SDKROOT"] = sdk
-            compilerEnvironment = environment
-        }
         try compileWorker(
             root: root, inputs: inputs, output: output, compiler: compiler,
-            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides,
-            environment: compilerEnvironment
+            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides
         )
+    }
+
+    #if os(macOS)
+    static func macOSSDK() throws -> String {
+        let configured = ProcessInfo.processInfo.environment["SDKROOT"] ?? ""
+        if !configured.isEmpty && !configured.hasPrefix("/Library/Developer/CommandLineTools/") { return configured }
+        return try BuildIO.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture: true)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    #endif
+
+    // The Swift driver's linker must see the same SDK as the compiler.
+    static func compilerEnvironment(sdk: String?) -> [String: String] {
+        var environment = ProcessInfo.processInfo.environment
+        if let sdk, !sdk.isEmpty { environment["SDKROOT"] = sdk }
+        return environment
     }
 
     private static func compileWorker(
@@ -100,8 +107,7 @@ enum DirectWorkers {
         sdk: String?,
         typecheck: Bool,
         optimize: Bool,
-        sourceOverrides: [String: URL],
-        environment: [String: String]? = nil
+        sourceOverrides: [String: URL]
     ) throws {
         try withTemporaryDirectory { directory in
             var sources = inputs.sources
@@ -120,12 +126,15 @@ enum DirectWorkers {
             if let sdk, !sdk.isEmpty { flags += ["-sdk", sdk] }
             if let target { flags += ["-target", target] }
             if typecheck {
-                flags.append("-typecheck")
+                // Typecheck the module in one frontend job instead of reparsing
+                // all shared sources for every primary file. No code is emitted.
+                flags += ["-typecheck", "-whole-module-optimization"]
             } else {
                 flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
                 flags += ["-o", output.path]
             }
-            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path], env: environment)
+            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path],
+                            env: compilerEnvironment(sdk: sdk))
         }
     }
 
@@ -168,7 +177,11 @@ enum DirectWorkers {
                               target: "\(arch)-apple-macosx\(minimum)", typecheck: typecheck)
                     if let batch, let cached {
                         try FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
-                        try FileManager.default.copyItem(at: slice, to: cached)
+                        // A second App may be reading or publishing this same slice.
+                        let staged = batch.appendingPathComponent(".slice-\(UUID())")
+                        defer { try? FileManager.default.removeItem(at: staged) }
+                        try FileManager.default.copyItem(at: slice, to: staged)
+                        try BuildIO.publishWorkerFile(staged, cached)
                     }
                     slices.append(slice)
                 }
@@ -248,13 +261,7 @@ enum DirectWorkers {
                 let minimum = try MGTBuildManifest.workerPlatform(manifest).minimumMacOS
                 target = "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)"
             }
-            if target?.contains("-apple-macos") == true {
-                let configured = ProcessInfo.processInfo.environment["SDKROOT"] ?? ""
-                sdk = !configured.isEmpty && !configured.hasPrefix("/Library/Developer/CommandLineTools/")
-                    ? configured
-                    : try BuildIO.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture: true)
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-            }
+            if target?.contains("-apple-macos") == true { sdk = try macOSSDK() }
             #endif
             try build(root: root, id: args[1], output: URL(fileURLWithPath: args[2]),
                       compiler: compiler, target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: overrides)
