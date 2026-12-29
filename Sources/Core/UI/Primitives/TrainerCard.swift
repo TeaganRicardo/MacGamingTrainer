@@ -10,7 +10,9 @@ struct TrainerMetricHeaderWidth: LayoutValueKey {
     static let minimumScale: CGFloat = 0.82
     static let padding: CGFloat = 12
     static let iconSpacing: CGFloat = 6
-    static let accessorySpacing: CGFloat = 8
+    // A flexible spacer has a gap on both sides. Keep the combined
+    // minimum at 12 points so ordinary long captions still fit four cards.
+    static let accessorySpacing: CGFloat = 4
     static let spacer: CGFloat = 4
 
     @MainActor final class Measurement {
