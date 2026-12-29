@@ -41,7 +41,8 @@ for raw in sys.stdin:
     result = {'snapshots':[{'id':'snap-1'}]} if command == 'core.save.list' else {'connected':True}
     if command == 'fixture_edit':
         result = {'workbench': {'connected': False, 'controls': {}}, 'edited': req['params']}
-    print(json.dumps({**envelope, 'ok':True, 'result':result, 'targetScope': {'kind': 'observation'}}), flush=True)
+    scope = 'independent' if command == 'fixture_edit' else 'observation'
+    print(json.dumps({**envelope, 'ok':True, 'result':result, 'targetScope': {'kind': scope}}), flush=True)
 '''
 
 

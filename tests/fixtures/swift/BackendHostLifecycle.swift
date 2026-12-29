@@ -35,6 +35,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
     let declaration = #"""
     {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "management":{"maintenance":[{"id":"cleanup","title":"stub.cleanup","icon":"shield",
+                                   "confirm":"stub.review","action":{"command":"fixture_edit"}}]},
      "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
        {"kind":"toggle","id":"enabled","title":"stub.enabled","icon":"shield","shortcut":true,
         "multiplier":{"id":"multiplier","percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
@@ -75,7 +77,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
             "subject": ["value": "A", "choices": [["id": "A"], ["id": "B"]]],
             "current": ["value": 12, "maximum": 21], "maximum": ["value": 21], "multiplier": ["value": 1],
-            "relative": ["value": 1], "clear": [:],
+            "relative": ["value": 1], "clear": [:], "cleanup": [:],
         ]
         if blocked { controls["enabled"]?["issue"] = ["key": "stub.disabled"] }
         if let owner { for id in controls.keys { controls[id]?["binding"] = ["item": owner] } }
@@ -145,6 +147,36 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
             behindRead(relative.clear.id) { model.clear(relative, title: metric.title, generation: $0) }
         }
     }
+
+    // The fixture only echoes parameters. Simulate the Host's pending
+    // launch and observed target transitions without opening an application.
+    guard let entry = model.workbench.management?.maintenance.first else { fail("missing maintenance action") }
+    func observe(_ running: Bool) {
+        let generation = services.targetObservation.launchGeneration + (running ? 1 : 0)
+        let target = TrainerTargetObservation(isRunning: running, launchGeneration: generation)
+        services.targetObservation = target
+        model.hostTargetLifetimeChanged(observation: target)
+        session.invalidateTargetObservation()
+    }
+    func approvedDuringRead(_ change: @escaping () -> Void) -> Int {
+        report()
+        let before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in change() })
+        model.ask(entry, generation: model.controlGeneration(entry.id))
+        guard let review = model.management.confirming else { fail("maintenance review did not open") }
+        model.answerMaintenance(review.id, approved: true)
+        guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("maintenance did not settle") }
+        return edits().count - before
+    }
+    let unchanged = approvedDuringRead {}
+    let launching = approvedDuringRead { precondition(services.launch.begin()) }
+    services.launch.finish(success: false)
+    let running = approvedDuringRead { observe(true) }
+    observe(false)
+    let replaced = approvedDuringRead { observe(true); observe(false) }
+    let reapproved = approvedDuringRead {}
+    let deliveries = [unchanged, launching, running, replaced, reapproved]
+    guard deliveries == [1, 0, 0, 0, 1] else { fail("queued maintenance outlived its review: \(deliveries)") }
 }
 
 @MainActor

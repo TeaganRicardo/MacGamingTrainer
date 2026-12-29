@@ -106,10 +106,15 @@ extension TrainerPackModel {
 
     /// The Host may not have noticed yet that the game started, so it looks once more.
     private func performMaintenance(_ entry: GamePackWorkbench.Management.Maintenance, generation: UInt64) {
-        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
+        let stillAllowed: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return generation == self.controlGeneration(entry.id) && self.unavailableReason(entry) == nil
+        }
+        guard stillAllowed() else { return }
         services.refreshTargetPresence()
-        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
-        send(entry.action, with: binding(entry.id), operation: entry.title)
+        guard stillAllowed() else { return }
+        // A launch can begin while this command waits behind a read.
+        send(entry.action, with: binding(entry.id), operation: entry.title, canDispatch: stillAllowed)
     }
 
     func cancelMaintenance() { if management.confirming != nil { management.confirming = nil } }
