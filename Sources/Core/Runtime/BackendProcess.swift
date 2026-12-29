@@ -285,6 +285,28 @@ final class BackendProcess {
     }
 }
 
+#if !os(Linux)
+extension FileHandle {
+    /// Recheck readiness under the buffer lock. A flush may have consumed
+    /// the bytes and availableData on an empty open pipe would block.
+    func readBackendPipeIfReady() -> Data? {
+        #if canImport(Darwin) || canImport(Glibc)
+        var descriptor = pollfd(fd: fileDescriptor, events: Int16(POLLIN | POLLHUP), revents: 0)
+        guard poll(&descriptor, 1, 0) > 0,
+              descriptor.revents & Int16(POLLIN | POLLHUP) != 0 else { return nil }
+        #endif
+        let data = availableData
+        guard !data.isEmpty else {
+            // EOF stays readable. Retire just this handler, leaving the other
+            // stream and the final synchronous drain available until exit.
+            readabilityHandler = nil
+            return nil
+        }
+        return data
+    }
+}
+#endif
+
 /// FileHandle callbacks and explicit flushes can race. Only the byte buffers
 /// are shared: a synchronous drain must work even when the main actor is busy.
 /// Keep blocking pipe waits, file decoding and writes off cooperative executors.
@@ -357,7 +379,7 @@ private final class BackendPipes: Sendable {
                 guard let self else { return }
                 // Drain before returning a level-triggered notification.
                 self.buffers.withLock { state in
-                    guard state.reading, let data = self.readPipeIfReadableLocked(handle) else { return }
+                    guard state.reading, let data = handle.readBackendPipeIfReady() else { return }
                     self.receive(data, from: handle, state: &state)
                 }
             }
@@ -489,23 +511,6 @@ private final class BackendPipes: Sendable {
             }
         }
     }
-    #else
-    /// Recheck readiness while locked. A flush may have already consumed
-    /// everything, and availableData on an empty open pipe would block.
-    private func readPipeIfReadableLocked(_ handle: FileHandle) -> Data? {
-        #if canImport(Darwin) || canImport(Glibc)
-        var descriptor = pollfd(
-            fd: handle.fileDescriptor,
-            events: Int16(POLLIN | POLLHUP),
-            revents: 0
-        )
-        guard poll(&descriptor, 1, 0) > 0,
-              descriptor.revents & Int16(POLLIN | POLLHUP) != 0 else { return nil }
-        #endif
-        let data = handle.availableData
-        return data.isEmpty ? nil : data
-    }
-
     #endif
 
     /// A byte-count snapshot also bounds cancellation when a descendant keeps
