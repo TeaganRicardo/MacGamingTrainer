@@ -81,6 +81,7 @@ def _check_native_driver(work: Path) -> None:
     block = 'echo "$$" > "$RUNNER_TEMP/$role.pid"\nexec sleep 20\n'
     (tools / "run_macos_checks.sh").write_text(
         'echo "$2" >> "$RUNNER_TEMP/scopes"\n'
+        'echo "${MGT_PACK_FIXTURE_CORE:-}" >> "$RUNNER_TEMP/fixture-core"\n'
         'case "$DRIVER_CASE" in\n'
         '  scopes-failed) exit 3 ;;\n'
         '  interrupted) exit 130 ;;\n'
@@ -130,6 +131,7 @@ def _check_native_driver(work: Path) -> None:
         job.mkdir()
         app = job.name.endswith("-app")
         return dict(env, HOME=str(job), TMPDIR=str(scratch), RUNNER_TEMP=str(job), DRIVER_CASE=job.name,
+                    MGT_PACK_FIXTURE_CORE=str(work / "other-job"),
                     MGT_BUILD_OUTPUT_DIR=str(job / "redirect"), MGT_PACKAGING_SDK="fixture",
                     GITHUB_ENV=str(job / "env"), REAL_GIT=real_git, PATH=str(work) + os.pathsep + os.environ["PATH"],
                     GITHUB_STEP_SUMMARY=str(job / "summary"), MAC_JOB=json.dumps({"app": app}),
@@ -141,6 +143,11 @@ def _check_native_driver(work: Path) -> None:
         assert result.returncode == expected, (case, result)
         scopes = ["alpha"] if case == "interrupted" else ["alpha", "beta"]
         assert (job / "scopes").read_text().splitlines() == scopes
+        # Both driver slots and the later mount receive the same private path.
+        entries = (job / "env").read_text().splitlines()
+        location, = [line.split("=", 1)[1] for line in entries if line.startswith("MGT_PACK_FIXTURE_CORE=")]
+        assert Path(location).is_dir() and Path(location).parent == job
+        assert (job / "fixture-core").read_text().splitlines() == [location] * len(scopes)
         if case in ("passed", "scopes-failed"):
             assert (job / "pack-candidates.receipts").read_text() == "MGT_ARTIFACT_RESULT simulated\n"
         if case == "scopes-failed":
@@ -214,6 +221,8 @@ def _check_native_driver(work: Path) -> None:
         assert Path((job / "checkout").read_text().strip()).parent.resolve() == scratch.resolve()
         assert not list(scratch.iterdir()) and worktrees() == before
         assert (job / "MacGamingTrainer.zip").exists() == (expected == 0)
+        assert "MGT_PACK_FIXTURE_CORE=" not in (job / "env").read_text()
+        assert not (job / "fixture-core").read_text().strip()
 
 
 def check_required_gates() -> None:

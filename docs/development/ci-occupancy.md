@@ -61,6 +61,13 @@ A single Mac job may also mount two signed candidates concurrently.
 Each candidate keeps its own temporary directories and completion check.
 The combined install and released-data upgrade have separate checks.
 
+When both the Pack model and signed mount need the same test-only session
+constructor, the Pack job compiles that Core once in a private runner
+directory. Its source, compiler, SDK, flags and outputs must still match at
+reuse. The directory is never part of an Actions cache, product or release.
+Development probes and released compatibility checks use separate builds.
+Run the mount script with Python assertions enabled, including in local runs.
+
 A shared fixture can be imported by tests on a different platform. The
 router follows those imports before choosing platform-specific owners.
 Uncertain dependencies still expand coverage. To reproduce a CI discovery

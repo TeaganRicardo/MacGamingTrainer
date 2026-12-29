@@ -2,6 +2,7 @@
 # Compile the selected shipping products alongside tests on the same runner.
 # Only the producer writes the ZIPs. Mounts run after both sides have joined.
 set -euo pipefail
+unset MGT_PACK_FIXTURE_CORE
 cd "$(dirname "$0")/.."
 verifier="$(bash Tools/BuildSupport/run.sh --tool-path)"
 echo "MGT_VERIFICATION_TOOL=$verifier" >> "$GITHUB_ENV"
@@ -83,6 +84,11 @@ if [ "$app" = true ]; then
   ) &
   producer=$!
 elif [ "$packs" -gt 0 ]; then
+  # The Pack model and the later signed mounts can share their test-only
+  # Core within this job. Never include it in a restored cache or archive.
+  MGT_PACK_FIXTURE_CORE="$(mktemp -d "$RUNNER_TEMP/pack-fixture-core.XXXXXX")"
+  export MGT_PACK_FIXTURE_CORE
+  echo "MGT_PACK_FIXTURE_CORE=$MGT_PACK_FIXTURE_CORE" >> "$GITHUB_ENV"
   build_packs &
   producer=$!
 fi

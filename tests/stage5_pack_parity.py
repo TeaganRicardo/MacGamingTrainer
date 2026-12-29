@@ -218,16 +218,9 @@ def compile_mounted_harness(base: Path, inputs: dict[str, tuple[Path, Path]]) ->
     registry.write_text(registry_source(inputs))
     # Only producer owner fixtures need the test-only peer constructor.
     # Compatibility mounts production Workers through the untouched Core.
-    patched = {}
-    if inputs:
-        session_source = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
-        session_fixture = base / session_source.name
-        session_fixture.write_text(session_source.read_text() + "\n" +
-                                   (fixtures / "pack_parity/FixturePackSession.swift").read_text())
-        patched[session_source] = session_fixture
     build_probe(
         "stage5_mounted_pack_parity" if inputs else "stage5_released_pack_compatibility",
-        patched=patched,
+        fixture_session=bool(inputs),
         core=True,
         harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", fixtures / "pack_parity/ReleasedDataUpgrade.swift",
                          registry, fixtures / "NativeAccessibility.swift",
@@ -432,6 +425,8 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("Pack parity requires Python assertions. Unset PYTHONOPTIMIZE and omit -O or -OO.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--receipts", type=Path)
     parser.add_argument("--candidate-dir", type=Path)

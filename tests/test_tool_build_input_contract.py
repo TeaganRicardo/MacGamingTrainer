@@ -167,6 +167,96 @@ def test_core_link_inputs():
                 assert build.call_args.args[0][-2:] == ["--target", "TrainerCore"]
 
 
+def test_pack_fixture_link_inputs():
+    import swift_build
+    with TemporaryDirectory(prefix="mgt-pack-link-") as temporary:
+        root = Path(temporary).resolve()
+        job, private = root / "mounted", root / "standalone"
+        job.mkdir()
+        private.mkdir()
+        (root / "Package.swift").touch()
+        swiftc = root / "swiftc"
+        swiftc.touch()
+        session = root / "Sources/Core/Runtime/TrainerBackendSession.swift"
+        extension = root / "tests/fixtures/swift/pack_parity/FixturePackSession.swift"
+        for source in (session, extension):
+            source.parent.mkdir(parents=True)
+            source.write_text(source.stem)
+        archive = job / "libTrainerCore.a"
+        module = job / "TrainerCore.swiftmodule"
+        marker = job / "session.generation"
+
+        def compile_fixture(args):
+            folder = Path(args[-1]).parent
+            source = (folder / session.name) if "-DDEVELOPMENT" not in args else session
+            assert str(source) in args
+            if source != session:
+                assert source.read_bytes() == session.read_bytes() + b"\n" + extension.read_bytes()
+            Path(args[args.index("-emit-module-path") + 1]).write_bytes(b"module")
+            Path(args[-1]).write_bytes(b"archive")
+
+        def link(*opts, expected=job, development=False):
+            flags, objects = swift_build.instrument_core(private, [str(swiftc), *opts],
+                                                        ["-DDEVELOPMENT"] if development else [],
+                                                        fixture_session=not development)
+            assert flags[-1] == str(expected)
+            assert objects == [str(expected / archive.name)]
+
+        with patch.object(swift_build, "ROOT", root), patch.object(sys, "platform", "darwin"), \
+             patch.object(swift_build, "compile_swift", side_effect=compile_fixture) as build, \
+             patch.dict(os.environ, {"MGT_PACK_FIXTURE_CORE": str(job), "MGT_SWIFT_TEST_JOB_TOOLCHAIN": "v1"}):
+            link()
+            link()
+            assert build.call_count == 1
+            for changed in (extension, session, swiftc, archive, module, marker):
+                before = build.call_count
+                changed.write_bytes(b"changed")
+                link()
+                link()
+                assert build.call_count == before + 1, changed
+            for changed in (archive, module):
+                before = build.call_count
+                changed.unlink()
+                link()
+                assert build.call_count == before + 1
+            before = build.call_count
+            os.environ["MGT_SWIFT_TEST_JOB_TOOLCHAIN"] = "v2"
+            link()
+            link("-O")
+            link("-O")
+            assert build.call_count == before + 2
+
+            # A failed or changing input cannot certify an older archive.
+            build.side_effect = subprocess.CalledProcessError(1, ["swiftc"])
+            try:
+                link()
+            except subprocess.CalledProcessError:
+                pass
+            else:
+                raise AssertionError("Reused objects for a different compiler command")
+            assert not marker.exists()
+
+            def edited_during_build(args):
+                compile_fixture(args)
+                os.utime(session, times=(session.stat().st_mtime + 60,) * 2)
+
+            build.side_effect = edited_during_build
+            link()
+            assert not marker.exists()
+            session.touch()
+            build.side_effect = compile_fixture
+            # A folder name ending in .swift is not a source file.
+            (session.parent / "Archive.swift").mkdir()
+            before = build.call_count
+            link()
+            link(development=True, expected=private)
+            with patch.dict(os.environ, {"MGT_PACK_FIXTURE_CORE": ""}):
+                link(expected=private)
+                link(expected=private)
+            link()
+            assert build.call_count == before + 4
+
+
 def test_linked_host_modules():
     def check_output(command, *, text, input=None):
         if command[1] == "nm":
@@ -819,6 +909,7 @@ if __name__ == "__main__":
     test_core_only_verifier_selectors()
     test_native_direct_inputs_and_worker_routes()
     test_core_link_inputs()
+    test_pack_fixture_link_inputs()
     test_linked_host_modules()
     test_static_development_package()
     test_build_identity_checkout_states()
