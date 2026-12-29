@@ -280,10 +280,11 @@ final class DeadCellsPackSession {
         case "pack_reset_desired":
             try ensureEmpty(params)
             guard !ready else { throw DeadCellsPreferences.invalid }
+            // Cancelling a future plan must not queue a write of defaults.
+            prefs.resetDesired()
             if !unresolved.isEmpty || live?["phase"] as? String == "unavailable" {
-                prefs.resetDesired()
                 endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
-            } else { _ = prefs.commit(DeadCellsPreferences.defaults) }
+            }
             return report(prefs, scope: .independent)
         case "pack_restore":
             guard !ready else { throw DeadCellsPreferences.invalid }

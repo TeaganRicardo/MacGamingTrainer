@@ -1305,7 +1305,7 @@ def check_pack_mutation_group_retention(binary, work):
     fixture.mkdir()
     catalog = {**rows, "item": rows["item"] + [
         item("Vengeance", 12, tier1="Brutality"),
-        item("Support", 12, tier1="Tactics"),
+        item("Support", 12, tier1="Tactic"),
         item("Recovery", 12),
     ]}
     h = Harness(binary, fixture, catalog_rows=catalog)
@@ -1347,13 +1347,45 @@ def check_pack_mutation_group_retention(binary, work):
         assert state["mutationGroup"]["selected"] == "brutality"
         assert "selected" not in state["mutationChoice"]
         # A retained draft is never allowed to cross a new native run.
+        h.overlay.mutations = []
         h.overlay.run_id = 13
         next_state = report(h.ok("pack_status"))
         assert next_state["acquireMutation"]["binding"]["runId"] == 13
         assert not h.fail("pack_action", "stale_run", control="acquireMutation", group="tactics", id="Support", **owner)["calls"]
+        current = next_state["acquireMutation"]["binding"]
+        assert not h.fail("pack_action", "invalid_value", control="acquireMutation", group="general", id="Support", **current)["calls"]
+        added = h.ok("pack_action", control="acquireMutation", group="tactics", id="Support", **current)
+        packet(added, 102, run=13, payload=b"Support".hex())
     finally:
         h.close()
     print("deadcells_pack_mutation_group_retention_receipts_ok")
+
+
+def check_pack_preference_reset(binary, work):
+    """Clearing a future plan must leave an already active run untouched."""
+    for waiting in (False, True):
+        fixture = work / ("reset-waiting" if waiting else "reset-offline")
+        fixture.mkdir()
+        h = Harness(binary, fixture)
+        try:
+            h.ok("pack_set_desired", control="infiniteHealth", value=True)
+            if waiting:
+                h.overlay.waiting_for_profile = True
+                assert h.ok("pack_connect")["result"]["workbench"]["waiting"]
+            cleared = h.ok("pack_reset_desired")
+            assert cleared["target"] == {"kind": "independent"} and not cleared["calls"]
+            assert not cleared["result"]["workbench"]["settings"]["infiniteHealth"]
+            h.overlay.waiting_for_profile = False
+            h.overlay.fields["lifeLock"] = True
+            for command in (["pack_status", "pack_connect"] if waiting else ["pack_connect", "pack_status"]):
+                observed = h.ok(command)
+                state = observed["result"]["workbench"]
+                assert [call["call"] for call in observed["calls"]] == ["observe"], observed["calls"]
+                assert state["connected"] and not state.get("waiting", False), command
+                assert state["controls"]["infiniteHealth"]["active"] and h.overlay.fields["lifeLock"]
+        finally:
+            h.close()
+    print("deadcells_reset_cancels_pending_preferences_ok")
 
 
 def check_pack_preference_refusal(binary, work):
@@ -1697,6 +1729,7 @@ def check_commands(binary, work):
     check_metric_locks(binary, work)
     check_malaise_metric_owner(binary, work)
     check_pack_mutation_group_retention(binary, work)
+    check_pack_preference_reset(binary, work)
     check_pack_preference_refusal(binary, work)
 
     # --- Only a plain live_state may connect ----------------------------------
@@ -1811,6 +1844,12 @@ def check_commands(binary, work):
     assert values(adjusted["state"]["live"])["money"] == 100
     assert adjusted["stateTarget"] == {"kind": "process", "pid": 1234}
     overlay.post.clear()
+    # A flag that changes during the edit uses localized on/off labels.
+    overlay.post[122] = lambda state: state.fields.update(noMalaise=False)
+    adjusted = harness.fail("live_set", "value_adjusted", field="noMalaise", value=True)
+    assert adjusted["error"]["arguments"] == ["deadcells.live.flagOn", "deadcells.live.flagOff"], adjusted["error"]
+    overlay.post.clear()
+    harness.ok("live_set", field="noMalaise", value=True)
     # An unchanged readback is action_unavailable with the fresh state.
     overlay.skip_effect.add(1)
     unchanged = harness.fail("live_set", "action_unavailable", field="money", value=999)
