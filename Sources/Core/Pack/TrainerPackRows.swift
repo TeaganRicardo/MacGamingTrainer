@@ -123,6 +123,9 @@ struct TrainerPackPicker: View {
             let language: TrainerPresentationLanguage
             let sorted: Bool
             let selected: String?
+            // Canonically equivalent strings can have different byte counts.
+            // Grouped menu IDs include those counts even without a selection.
+            let groupByteCounts: [Int?]?
             let choices: [WorkbenchState.Choice]
         }
         private var last: (key: Key, entries: [TrainerPopupMenuEntry])?
@@ -134,8 +137,9 @@ struct TrainerPackPicker: View {
 
         @MainActor
         func entries(_ picker: TrainerPackPicker, selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
-            let key = Key(language: picker.localization.language, sorted: picker.sorted,
-                          selected: selected, choices: picker.choices)
+            let key = Key(language: picker.localization.language, sorted: picker.sorted, selected: selected,
+                          groupByteCounts: grouped ? picker.choices.map { $0.group?.utf8.count } : nil,
+                          choices: picker.choices)
             if let last, key == last.key { return last.entries }
             let result = picker.entries(selected, grouped: grouped)
             let literal = picker.choices.allSatisfy {
@@ -178,8 +182,11 @@ struct TrainerPackPicker: View {
             menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil,
             selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: choices.map(\.identity)),
             onSelect: { id in
-                if let onIdentity, let choice = choices.first(where: { menuID($0, grouped: groupedKeys) == id }) { onIdentity(choice.identity) }
-                else { onSelect(id) }
+                // AppKit can retain a canonically equivalent string. Dispatch
+                // the Worker's current bytes and keep grouped keys menu-local.
+                guard let choice = choices.first(where: { menuID($0, grouped: groupedKeys) == id }), choice.isEnabled else { return }
+                if let onIdentity { onIdentity(choice.identity) }
+                else if !groupedKeys { onSelect(choice.id) }
             }
         )
     }

@@ -231,10 +231,11 @@ private func verifyPackPickerRefresh() {
     let choices = [Choice(id: "a", names: ["en": "Reward 10", "zh-CN": "奖励1"]),
                    Choice(id: "b", names: ["en": "Reward 2", "zh-CN": "奖励2"])]
     var picked: [String] = []
-    func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String = "a",
-                sorted: Bool = true) -> some View {
-        TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: .string(selected),
-                          identifier: "rewards", generation: owner, onSelect: { picked.append(name + "." + $0) })
+    func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String? = "a",
+                sorted: Bool = true, onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
+        TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
+                          identifier: "rewards", generation: owner, onIdentity: onIdentity,
+                          onSelect: { picked.append(name + "." + $0) })
             .environmentObject(strings)
     }
     func popup(in view: NSView) -> NSPopUpButton? {
@@ -310,6 +311,25 @@ private func verifyPackPickerRefresh() {
     waitWindow(host, message: "equal names break ties by option ID") {
         button.menu?.items.compactMap { $0.representedObject as? String } == ["a", "b"]
             && button.menu?.items.map(\.title) == ["奖励2", "奖励2"]
+    }
+    var identities: [Choice.Identity] = []
+    for group in ["é", "e\u{301}", "é"] {
+        let duplicate = [Choice(id: "same", group: group), Choice(id: "same", group: "other")]
+        let name = "group.\(group.utf8.count)"
+        host.rootView = picker(duplicate, name, selected: nil, sorted: false, onIdentity: { identities.append($0) })
+        waitWindow(host, message: "current unselected grouped picker") { button.menu?.title == name }
+        let prior = identities.count
+        button.menu?.performActionForItem(at: 0)
+        check(identities.count == prior + 1 && identities.last?.group?.utf8.elementsEqual(group.utf8) == true
+              && identities.last?.id == "same" && picked == ["second.b", "third.b"],
+              "grouped selection missed the current identity or sent a menu-local ID")
+    }
+    for id in ["é", "e\u{301}"] {
+        let name = "plain.\(id.utf8.count)"
+        host.rootView = picker([Choice(id: id, names: ["zh-CN": "一"])], name, selected: nil)
+        waitWindow(host, message: "plain picker with a canonically equivalent ID") { button.menu?.title == name }
+        button.menu?.performActionForItem(at: 0)
+        check(picked.last?.utf8.elementsEqual((name + "." + id).utf8) == true, "plain picker sent an old ID encoding")
     }
 }
 
