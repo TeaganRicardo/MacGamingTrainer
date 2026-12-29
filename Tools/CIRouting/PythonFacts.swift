@@ -84,7 +84,11 @@ struct PythonFacts {
     /// and keep the existing shared-directory analysis independent.
     private static func packScans(_ file: String, _ statements: [PythonStatement]) -> Set<String> {
         typealias Paths = Set<[String]>
+        // Bound ambiguous paths from repeated assignments. Beyond the
+        // limit retain every Pack consumer this statement could describe.
+        let alternativeLimit = 64
         var aliases = [String: Paths]()
+        var literals = [String: Set<String>]()
         var scans = Set<String>()
         func append(_ child: String, to paths: Paths) -> Paths {
             guard !child.hasPrefix("/") else { return [] }
@@ -102,8 +106,35 @@ struct PythonFacts {
                 scans.insert(path.joined(separator: "/"))
             }
         }
+        // Both / and joinpath accept literal path components or names
+        // bound to them. Keep alternatives for conditionally assigned names.
+        func descend(_ token: PythonToken, from paths: inout Paths) -> Bool {
+            if let child = token.literal {
+                paths = append(child, to: paths)
+                return true
+            }
+            // The name may also have a computed value. Retain any
+            // known reader of the directory before following literal bindings.
+            record(paths)
+            guard let name = token.name, let children = literals[name] else { return false }
+            guard children.count <= alternativeLimit / max(1, paths.count) else {
+                scans.insert("Modules")
+                return false
+            }
+            paths = children.reduce(into: Paths()) { $0.formUnion(append($1, to: paths)) }
+            return true
+        }
         for statement in statements {
             let tokens = statement.tokens
+            let targets = assignments(tokens)
+            let names = targets.compactMap { i -> String? in
+                guard i > 0 else { return nil }
+                if i > 2, tokens[1].symbol == ":" { return tokens[0].name }
+                return tokens[i - 1].name
+            }
+            if let last = targets.last, last + 2 == tokens.count, let child = tokens.last?.literal {
+                for name in names { literals[name, default: []].insert(child) }
+            }
             expression: for start in tokens.indices {
                 guard let name = tokens[start].name else { continue }
                 var paths: Paths
@@ -119,8 +150,7 @@ struct PythonFacts {
                     if tokens[i].symbol == ")" { i += 1; continue }
                     guard i + 1 < tokens.count else { break }
                     if tokens[i].symbol == "/" {
-                        guard let value = tokens[i + 1].literal else { record(paths); break }
-                        paths = append(value, to: paths)
+                        guard descend(tokens[i + 1], from: &paths) else { continue expression }
                         i += 2
                         continue
                     }
@@ -135,10 +165,17 @@ struct PythonFacts {
                     } else if member == "resolve", i + 1 < tokens.count,
                               tokens[i].symbol == "(", tokens[i + 1].symbol == ")" {
                         i += 2
-                    } else if member == "joinpath", i + 2 < tokens.count, tokens[i].symbol == "(",
-                              let child = tokens[i + 1].literal, tokens[i + 2].symbol == ")" {
-                        paths = append(child, to: paths)
-                        i += 3
+                    } else if member == "joinpath", i < tokens.count, tokens[i].symbol == "(" {
+                        i += 1
+                        while i < tokens.count && tokens[i].symbol != ")" {
+                            guard descend(tokens[i], from: &paths) else { continue expression }
+                            i += 1
+                            guard i < tokens.count else { continue expression }
+                            if tokens[i].symbol == "," { i += 1 }
+                            else if tokens[i].symbol != ")" { record(paths); continue expression }
+                        }
+                        guard i < tokens.count else { continue expression }
+                        i += 1
                     } else {
                         guard ["glob", "rglob", "iterdir"].contains(member), i < tokens.count,
                               tokens[i].symbol == "(" else { continue expression }
@@ -150,11 +187,11 @@ struct PythonFacts {
                     }
                 }
                 guard i == tokens.count else { continue }
-                let targets = assignments(tokens)
                 guard let last = targets.last, last < start,
                       tokens[(last + 1)..<start].allSatisfy({ $0.symbol == "(" }) else { continue }
-                for index in targets where index > 0 {
-                    if let target = tokens[index - 1].name { aliases[target, default: []].formUnion(paths) }
+                for target in names {
+                    aliases[target, default: []].formUnion(paths)
+                    if aliases[target, default: []].count > alternativeLimit { return ["Modules"] }
                 }
             }
         }

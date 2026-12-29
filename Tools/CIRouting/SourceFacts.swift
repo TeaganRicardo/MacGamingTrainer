@@ -220,7 +220,8 @@ final class SourceIndex {
 
     private func packReaders(_ parts: [String]) -> Set<String> {
         guard parts.count == 3, parts[0] == "Modules", parts[2] == "tests" else { return [] }
-        return helperReaders[parts.joined(separator: "/")] ?? []
+        let readers = helperReaders[parts.joined(separator: "/")] ?? []
+        return readers.union(helperReaders["Modules"] ?? [])
     }
 
     func testConsumerScopes(_ paths: [String], macos: Bool) -> Set<String> {

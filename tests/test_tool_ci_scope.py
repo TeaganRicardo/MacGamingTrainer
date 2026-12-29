@@ -561,7 +561,8 @@ def check_linux_only_test_scoping(root: Path) -> None:
     case_file = "Modules/alpha/tests/test_cases_blue.py"
     reader = MAC + "from pathlib import Path\n"
     scan = 'print([p.read_text().strip() for p in cases.glob("test_cases_*.py")])\n'
-    write(alpha_mac, reader + 'module = Path(__file__).resolve().parents[1]\ncases = module / "tests"\n' + scan)
+    write(alpha_mac, reader + 'owner = "alpha"\n'
+          'cases: Path = Path(__file__).resolve().parents[3].joinpath("Modules", owner, "tests")\n' + scan)
     prior = commit()
     for value in ["first", "changed", None]:
         if value is None:
@@ -576,14 +577,20 @@ def check_linux_only_test_scoping(root: Path) -> None:
 
     for path, local in (
         ("Path(__file__).resolve().parent", True),
+        ('module / "tests"', True),
         ('(Path(__file__).resolve().parents[3] / "Modules" / "alpha" / "tests")', True),
         ('Path(__file__).resolve().parents[1].joinpath("tests")', True),
+        ('Path(__file__).resolve().parents[1] / subdir', True),
+        ('Path(__file__).resolve().parents[2].joinpath("alpha", "tests", ".")', True),
+        ('Path(__file__).resolve().parents[2].joinpath("beta", "tests")', False),
+        ('Path(__file__).resolve().parents[2].joinpath("alpha", "tests", "fixtures")', False),
         ('Path(__file__).resolve().parents[3] / "tests"', False),
         ('Path(__file__).resolve().parents[3] / "Modules" / "beta" / "tests"', False),
         ('Path(__file__).resolve().parent / "fixtures"', False),
     ):
         git("checkout", "-q", "--detach", base)
-        write(alpha_mac, reader + f"cases = {path}\n" + scan)
+        write(alpha_mac, reader + 'module = Path(__file__).resolve().parents[1]\n'
+              f'subdir = "tests"\ncases = {path}\n' + scan)
         prior = commit()
         write(case_file, "VALUE = 1\n")
         commit()
