@@ -167,11 +167,13 @@ private func checkSignatureBundleAlias(_ directory: URL) throws {
     check(prepared != original, "fixture actually prepared")
     try files.createSymbolicLink(at: alias, withDestinationURL: actual)
     check(preparation(alias).inspect().state == .prepared, "same physical install discovered through an alias")
+    let pinned = preparation(alias)
 
     try files.copyItem(at: actual, to: other)
     try files.removeItem(at: alias)
     try files.createSymbolicLink(at: alias, withDestinationURL: other)
     check(preparation(alias).inspect().state == .conflict, "retargeted alias cannot inherit another bundle's backup")
+    check(pinned.inspect().state == .prepared, "a maintenance operation pins its original physical installation")
     do {
         try preparation(alias).restore(stopped: {})
         fatalError("retargeted alias restored")
@@ -179,6 +181,22 @@ private func checkSignatureBundleAlias(_ directory: URL) throws {
         check(failure.presentation == "host.preparation.error.noOriginalBackup", "strict backup namespace")
     }
     check(try hash(other.appendingPathComponent("Contents/MacOS/sample")) == prepared, "other bundle unchanged")
+    try files.removeItem(at: alias)
+    try files.createSymbolicLink(at: alias, withDestinationURL: actual)
+
+    // Older records sometimes persisted the alias spelling. Its installed
+    // identity, not the alias's present destination alone, proves ownership.
+    let backupURL = directory.appendingPathComponent("trainer/backups")
+    guard let backup = try files.contentsOfDirectory(at: backupURL, includingPropertiesForKeys: nil)
+        .first(where: { $0.lastPathComponent.hasPrefix("signature-") }) else { fatalError("missing fixture backup") }
+    let manifestURL = backup.appendingPathComponent("manifest.json")
+    var record = try BackendFiles.json(Data(contentsOf: manifestURL))
+    record["game"] = alias.path
+    try JSONSerialization.data(withJSONObject: record).write(to: manifestURL)
+    check(preparation(actual).inspect().state == .prepared, "legacy alias requires exact installed file proof")
+    try files.removeItem(at: alias)
+    try files.createSymbolicLink(at: alias, withDestinationURL: other)
+    check(preparation(alias).inspect().state == .conflict, "legacy alias retarget cannot adopt a copied prepared image")
     try files.removeItem(at: alias)
     try files.createSymbolicLink(at: alias, withDestinationURL: actual)
     try preparation(alias).restore(stopped: {})

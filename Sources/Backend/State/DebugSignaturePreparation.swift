@@ -45,6 +45,7 @@ struct DebugSignaturePreparation {
     )
 
     private let install: SteamBundleInstall
+    private let canonicalBundlePath: String
     private let directory: URL
     private let bundleIdentifier: String
     private let executableName: String
@@ -64,7 +65,15 @@ struct DebugSignaturePreparation {
         supportedOriginalSHA256: String,
         extraEntitlements: [[String]] = []
     ) {
-        self.install = install
+        // Pin the physical bundle and executable directory before scanning
+        // records. A library symlink retarget during maintenance must never
+        // redirect the later atomic replacement into a different install.
+        let bundle = install.bundle.resolvingSymlinksInPath().standardizedFileURL
+        let executable = install.executable.deletingLastPathComponent()
+            .resolvingSymlinksInPath().standardizedFileURL
+            .appendingPathComponent(install.executable.lastPathComponent)
+        self.install = SteamBundleInstall(bundle: bundle, executable: executable, manifest: install.manifest)
+        canonicalBundlePath = bundle.path
         self.directory = directory
         self.bundleIdentifier = bundleIdentifier
         self.executableName = executableName
@@ -237,10 +246,6 @@ struct DebugSignaturePreparation {
 
     private var backupParent: URL {
         directory.appendingPathComponent("backups", isDirectory: true)
-    }
-
-    private var canonicalBundlePath: String {
-        install.bundle.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     /// Steam can rediscover one physical installation through a different
@@ -464,6 +469,10 @@ struct DebugSignaturePreparation {
         stopped: () throws -> Void
     ) throws -> String {
         let destination = install.executable
+        guard let observedIdentity = fileIdentity(at: destination),
+              expectedIdentity.map({ $0 == observedIdentity }) ?? true else {
+            throw unverified("Installed file identity changed before staging; original backup retained.")
+        }
         let verificationDir = try makeDirectory(prefix: "verification")
         defer { try? FileManager.default.removeItem(at: verificationDir) }
 
@@ -526,7 +535,7 @@ struct DebugSignaturePreparation {
                 diagnostic: "The game file changed during the operation and was not overwritten."
             )
         }
-        if let expectedIdentity, fileIdentity(at: destination) != expectedIdentity {
+        guard fileIdentity(at: destination) == observedIdentity else {
             throw unverified("Installed file identity changed during the operation; original backup retained.")
         }
         guard rename(staged.path, destination.path) == 0 else {
