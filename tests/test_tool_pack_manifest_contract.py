@@ -678,10 +678,6 @@ done
             editor["editor"]["layout"]["settingsSubject"] = "editSubject"
             plan["sections"][1]["groups"].append(editor)
             workbench.write_text(json.dumps(plan))
-            commands = native_source / "commands.json"
-            rows = json.loads(commands.read_bytes())
-            rows[0]["pureObservation"] = True
-            commands.write_text(json.dumps(rows))
             for game_id, module_dir in (("reference_fixture", MODULE_DIRS["reference_fixture"]),
                                         ("reference_pack", native_source)):
                 pack_dir = base / game_id
@@ -1011,6 +1007,18 @@ done
             self.assertEqual(emitted_defaults["saveManagement"]["restorePolicy"], "hotPreferred")
             self.assertEqual(emitted_defaults["saveManagement"]["stagedRestore"], False)
 
+    def test_reference_pack_declares_passive_reads(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-passive-") as td:
+            receipt = self.stage_pack_tree("reference_pack", MODULE_DIRS["reference_pack"], Path(td) / "pack")
+            rules = {row["name"]: row for row in json.loads(receipt.read_bytes())["commands"]}
+            for name in ("status", "diagnostics"):
+                with self.subTest(command=name):
+                    self.assertIs(rules[name].get("pureObservation"), True)
+                    self.assertFalse(rules[name]["requiresTargetOwnership"])
+                    self.assertFalse(rules[name]["requiresTrustedTarget"])
+            for name in ("set_enabled", "live_set", "disable_all"):
+                self.assertFalse(rules[name].get("pureObservation", False))
+
     def test_source_command_validation_before_publication(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-pack-source-") as td:
             root = Path(td)
@@ -1291,9 +1299,6 @@ done
             shutil.copytree(MODULE_DIRS["reference_pack"], source)
             commands = source / "commands.json"
             rules = json.loads(commands.read_bytes())
-            for entry in rules:
-                if entry["name"] in ("status", "diagnostics"):
-                    entry["pureObservation"] = True
             for name, trusted, ownership, observation in (
                 ("fixture_connect", True, True, False),
                 ("fixture_launch", True, True, False),

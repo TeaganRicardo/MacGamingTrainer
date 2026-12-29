@@ -274,7 +274,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             for arguments in ((command_file.parent.name,), ("--all",)):
                 assert validate(checkout, *arguments).returncode == native_validate(*arguments).returncode == 2
         invalid_command = json.loads(command_bytes)
-        invalid_command[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
+        invalid_command[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False,
+                                  supportsOfflineIntent=True, pureObservation=False)
         command_file.write_text(json.dumps(invalid_command), encoding="utf-8")
         assert validate(checkout, command_file.parent.name).returncode == native_validate(command_file.parent.name).returncode == 2
         command_file.write_bytes(command_bytes)
