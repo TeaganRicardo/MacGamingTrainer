@@ -811,6 +811,10 @@ def check_shared_inputs(root: Path) -> None:
     for setup, change, reason in (
         ((".github/workflows/ci.yml", "run: python3 tests/core_helper.py\n"), helper,
          ".github/workflows/ci.yml refers to tests/core_helper.py"),
+        ((".github/workflows/build2-macos.yml", "run: swift tests/fixtures/kit/Other.swift\n"), other,
+         ".github/workflows/build2-macos.yml refers to tests/fixtures/kit/Other.swift"),
+        ((".github/workflows/build2-macos.yml", "if: hashFiles('tests/fixtures/**') != ''\n"), other,
+         ".github/workflows/build2-macos.yml refers to tests/fixtures/kit/Other.swift"),
         (("Tools/runner.py", "import core_helper\n"), helper, "Tools/runner.py refers to tests/core_helper.py"),
         (("Modules/future/tests/test_future.py", "import core_helper\n"), helper,
          "Modules/future/tests/test_future.py refers to tests/core_helper.py"),

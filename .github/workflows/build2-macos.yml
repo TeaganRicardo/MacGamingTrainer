@@ -183,13 +183,18 @@ jobs:
           done <<< "$selected"
           [ "$passing" -gt 0 ]
 
-      - name: Install Lua 5.2
-        run: bash Tools/ci_prerequisites/lua52.sh
-
-      - name: Compile test discovery
+      - name: Install Lua 5.2 and compile test discovery
         run: |
+          # The Swift discovery tool has no Lua inputs. Join both tasks before
+          # exporting the tool, including when the Ubuntu package install fails.
           tool="$RUNNER_TEMP/mgt-test-platform"
-          bash Tools/test_platform.sh --compile "$tool"
+          bash Tools/test_platform.sh --compile "$tool" &
+          discovery=$!
+          status=0
+          bash Tools/ci_prerequisites/lua52.sh || status=$?
+          wait "$discovery" || status=$?
+          [ "$status" -eq 0 ] || exit "$status"
+          test -x "$tool"
           echo "MGT_TEST_PLATFORM_TOOL=$tool" >> "$GITHUB_ENV"
 
       - name: Run portable tests
@@ -348,12 +353,13 @@ jobs:
         if: matrix.job.scopes[0] != null
         id: swift-cache
         env:
-          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'tests/fixtures/**', 'Tools/build_inputs.py', 'Tools/manifest_contract.py', 'Tools/module_support.py', 'Tools/module_inventory.py', 'Tools/supported_build.py', 'Tools/numeric_control.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'tests/SwiftPMPlugins/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'Tools/swiftpm_bindings.py', 'Tools/fixture_worker_build.py', 'Tools/swift_worker_sources.py', 'Tools/swift_module_layout.py', 'tests/swift_build.py', 'tests/swift_test_toolchain.py') }}
+          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'Tools/build_inputs.py', 'Tools/manifest_contract.py', 'Tools/module_support.py', 'Tools/module_inventory.py', 'Tools/supported_build.py', 'Tools/numeric_control.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_game_binding.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'Tools/swiftpm_bindings.py', 'Tools/fixture_worker_build.py', 'Tools/swift_worker_sources.py', 'Tools/swift_module_layout.py') }}
         run: |
           echo "MGT_FIXTURE_WORKER_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/fixture-workers" >> "$GITHUB_ENV"
-          echo "core=$CORE_INPUTS" >> "$GITHUB_OUTPUT"
           cache_tool="$RUNNER_TEMP/mgt-ci-cache"
           bash Tools/CICache/compile.sh "$cache_tool"
+          shared_tests="$("$cache_tool" shared-tests)"
+          echo "core=$CORE_INPUTS-$shared_tests" >> "$GITHUB_OUTPUT"
           snapshot="$("$cache_tool" toolchain)"
           version="$(jq -r '.identity.swiftc_version' <<< "$snapshot")"
           sdk="$(jq -er '.identity.sdk_path | select(length > 0)' <<< "$snapshot")"
