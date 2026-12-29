@@ -17,7 +17,7 @@ extension DemonicMahjongRoles.Request {
     static func recoveryExpectation(_ context: Data) -> DemonicMahjongMutation? {
         guard let expected = try? JSONDecoder().decode(Expected.self, from: context) else { return nil }
         var params: BackendFields = ["profileOwner": .string(expected.owner), "roleRoster": .string(expected.roster)]
-        if expected.method == "raise_character_level" {
+        if expected.method != "max_character_levels" {
             params["character"] = .string(String(expected.id)); params["level"] = .integer(Int64(expected.target))
         }
         guard let request = try? Self(method: expected.method, params: params),

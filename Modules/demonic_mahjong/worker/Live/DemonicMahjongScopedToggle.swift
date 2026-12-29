@@ -9,12 +9,14 @@ enum DemonicMahjongScopedToggle {
         case keepOfferings = "keep_offerings"
         case freeMeta = "free_meta"
         case infiniteGold = "gold_guard"
+        case altarGuard = "altar_guard"
 
         var control: String {
             switch self {
             case .keepOfferings: "keepOfferings"
             case .freeMeta: "freeMetaPurchases"
             case .infiniteGold: "infiniteGold"
+            case .altarGuard: "infiniteAltarRerolls"
             }
         }
         var bindingKey: String {
@@ -22,15 +24,23 @@ enum DemonicMahjongScopedToggle {
             case .keepOfferings: "offeringOwner"
             case .freeMeta: "profileOwner"
             case .infiniteGold: "goldOwner"
+            case .altarGuard: "altarOwner"
             }
         }
-        var unavailable: String { self == .freeMeta ? "demonicMahjong.issue.profileUnavailable" : "demonicMahjong.issue.matchUnavailable" }
+        var unavailable: String {
+            switch self {
+            case .freeMeta: "demonicMahjong.issue.profileUnavailable"
+            case .altarGuard: "demonicMahjong.issue.altarUnavailable"
+            default: "demonicMahjong.issue.matchUnavailable"
+            }
+        }
 
         func owner(_ status: DemonicMahjongNativeStatus) -> String? {
             switch self {
             case .keepOfferings: status.keepOfferingOwner
             case .freeMeta: status.freeMetaOwner
             case .infiniteGold: status.goldGuardOwner
+            case .altarGuard: status.altarOwner
             }
         }
         func available(_ status: DemonicMahjongNativeStatus) -> Bool? {
@@ -38,6 +48,7 @@ enum DemonicMahjongScopedToggle {
             case .keepOfferings: status.keepOfferingAvailable
             case .freeMeta: status.freeMetaAvailable
             case .infiniteGold: status.goldGuardAvailable
+            case .altarGuard: status.altarGuardAvailable
             }
         }
         func enabled(_ status: DemonicMahjongNativeStatus) -> Bool? {
@@ -45,6 +56,7 @@ enum DemonicMahjongScopedToggle {
             case .keepOfferings: status.keepOfferingEnabled
             case .freeMeta: status.freeMetaEnabled
             case .infiniteGold: status.goldGuardEnabled
+            case .altarGuard: status.altarGuardEnabled
             }
         }
         func active(_ status: DemonicMahjongNativeStatus) -> Bool? {
@@ -52,6 +64,7 @@ enum DemonicMahjongScopedToggle {
             case .keepOfferings: status.keepOffering
             case .freeMeta: status.freeMeta
             case .infiniteGold: status.goldGuard
+            case .altarGuard: status.altarGuard
             }
         }
         func consistent(_ status: DemonicMahjongNativeStatus) -> Bool {

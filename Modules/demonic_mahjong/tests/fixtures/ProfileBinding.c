@@ -123,7 +123,7 @@ int main(void) {
     RoleLevel expected = base;
     for (int i=2;i<=7;++i) expected=expectedRoleStep(expected);
     assert(expected.level==7 && expected.active==3 && expected.passive==3 && expected.pool && expected.exclusive);
-    RoleLevels steps = {.count=3,.rows={expected,{.id=4,.level=7},{.id=33,.level=6}}};
+    RoleLevels steps = {.count=3,.rows={expected,{.id=4,.level=7,.active=3,.passive=3},{.id=33,.level=6,.active=3,.passive=3}}};
     assert(roleLevelsMatch(roles,steps) && !roleLevelsConfirmed(roles,steps));
     steps.rows[2].level=7;
     assert(roleLevelsConfirmed(roles,steps));
@@ -182,6 +182,10 @@ int main(void) {
     snprintf(text,sizeof(text),"talent:%s:200:1:1:10,200",profileBinding.token);assert(parseTalentText(text,&talent)&&talent.unlock);
     snprintf(text,sizeof(text),"talent:%s:200:1:1:10,200",original);assert(parseTalentText(text,&talent));
     assert(executeTalent(talent,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
+    RoleLevelRequest fullRole={.id=0,.target=7,.count=2,.ids={1,2},.kind=ROLE_LEVEL};
+    RoleLevels fullRoles={.count=2,.rows={{.id=1,.level=7,.active=1,.passive=3},{.id=2,.level=7,.active=3,.passive=3}}};
+    assert(!roleLevelsConfirmed(fullRole,fullRoles));fullRoles.rows[0].active=3;
+    assert(roleLevelsConfirmed(fullRole,fullRoles));
     RoleLevelRequest skill;
     snprintf(text,sizeof(text),"role_skill_active:%s:2:3:1,2",profileBinding.token);
     assert(parseRole(text,&skill)&&skill.kind==ROLE_ACTIVE&&skill.id==2&&skill.target==3&&!strcmp(roleLevelCommand(skill),"role_skill_active"));

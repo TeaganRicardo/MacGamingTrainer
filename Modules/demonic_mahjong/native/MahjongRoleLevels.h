@@ -171,10 +171,13 @@ static bool roleLevelsMatch(RoleLevelRequest r, RoleLevels l) {
 }
 static bool roleLevelsConfirmed(RoleLevelRequest r, RoleLevels l) {
     if (!roleLevelsMatch(r,l)) return false;
-    for (int32_t i = 0; i < r.count; ++i)
-        if ((!r.id || r.id == l.rows[i].id) &&
-            (r.kind==ROLE_ACTIVE ? l.rows[i].active : r.kind==ROLE_PASSIVE ? l.rows[i].passive : l.rows[i].level) != r.target)
+    for (int32_t i = 0; i < r.count; ++i) {
+        RoleLevel row=l.rows[i];
+        if ((!r.id || r.id == row.id) &&
+            (r.kind==ROLE_ACTIVE ? row.active : r.kind==ROLE_PASSIVE ? row.passive : row.level) != r.target)
             return false;
+        if (!r.id && r.kind==ROLE_LEVEL && (row.active!=3||row.passive!=3)) return false;
+    }
     return true;
 }
 static RoleLevel expectedRoleStep(RoleLevel row) {
@@ -250,9 +253,28 @@ static CurrencyOutcome executeRoleLevels(RoleLevelRequest r, int32_t *actual, bo
                 return CURRENCY_UNCONFIRMED;
             row = next;
         }
+        // Bulk max includes already level-seven roles with separately lowered skills.
+        if (!r.id && (row.active != 3 || row.passive != 3)) {
+            RoleLevel current={0}; Object *role; int32_t id=row.id;
+            if(!profileCurrent(p,handle)||!callChecked(roleAPI.getRole,handle,(void *[]){&id},&role)||
+               !readRoleLevel(role,&current)||!sameRoleLevel(row,current)||!profileCurrent(p,handle))
+                return started?CURRENCY_UNCONFIRMED:CURRENCY_NOT_STARTED;
+            int32_t maximum=3;
+            started=true;
+            if(row.active!=maximum) managed.field_set_value(role,roleAPI.active,&maximum);
+            if(row.passive!=maximum) managed.field_set_value(role,roleAPI.passive,&maximum);
+            row.active=row.passive=maximum;
+            if(!readRoleLevel(role,&current)||!sameRoleLevel(row,current)||!profileCurrent(p,handle))
+                return CURRENCY_UNCONFIRMED;
+        }
+        before.rows[i]=row;
     }
     MahjongObservation after = {0}; MahjongLiveProfile next = {0}; RoleLevels updated = {0};
     *hasActual = observeMahjong(&after,&next) && readRoleLevels(next,handle,&updated) && roleLevelsConfirmed(r,updated);
+    if (*hasActual && !r.id) {
+        for(int32_t i=0;i<before.count;++i)
+            if(!sameRoleLevel(before.rows[i],updated.rows[i])){*hasActual=false;break;}
+    }
     if (*hasActual) *actual = r.target;
     return *hasActual ? CURRENCY_CONFIRMED : started ? CURRENCY_UNCONFIRMED : CURRENCY_NOT_STARTED;
 }

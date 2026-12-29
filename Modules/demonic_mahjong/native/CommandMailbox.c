@@ -506,7 +506,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         char actualText[24] = "null", id[16];
         if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
         snprintf(id, sizeof(id), "%d", role.id);
-        finishMutation(lease, request, started, "role_level", role.owner, "role", id,
+        finishMutation(lease, request, started, roleLevelCommand(role), role.owner, "role", id,
                        role.target, actualText, result != CURRENCY_NOT_STARTED, result == CURRENCY_CONFIRMED);
         return;
     }
