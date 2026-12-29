@@ -46,6 +46,21 @@ assert {"host", "referenceFixture", "referencePack"} <= set(TABLES), sorted(TABL
 # 1. Both languages have the same keys, no blank value and the same {0} arguments.
 verify_language_pair_parity(TABLES)
 
+# Matching unsupported placeholders in both languages used to pass parity
+# while the player saw the literal token instead of the two values.
+for specifier in ("%@", "%2$@", "%d", "%lld", "%.2f", "%s"):
+    invalid = {language: {"fixture.adjusted": f"{specifier} / {specifier}"} for language in LANGUAGES}
+    try:
+        verify_language_pair_parity({"fixture": invalid})
+    except AssertionError as error:
+        assert "fixture.adjusted" in str(error) and specifier in str(error), str(error)
+    else:
+        raise AssertionError(f"Accepted unsupported localization placeholder {specifier}")
+verify_language_pair_parity({"fixture": {
+    "en": {"fixture.rate": "{0}% chance at 50% speed"},
+    "zh-CN": {"fixture.rate": "50% 速度下有 {0}% 的概率"},
+}})
+
 # Shared chrome has one owner in both languages. Game-specific domain,
 # diagnostics and profile descriptions stay in their respective module tables.
 shared_glossary = {
