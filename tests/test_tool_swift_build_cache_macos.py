@@ -127,7 +127,8 @@ Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
                  ROOT / "tests/dev/BuildVerifyChecks.swift"]
         run_offline_xctest(
             "native_packaging_contracts", test_sources=[*support, *cases],
-            methods=["testArchiveAcceptance", "testPackPublicationRollback", "testAssetCacheAndMetadata",
+            methods=["testWorkerHelloNumericIdentity", "testToolCompletionAndTimeout",
+                     "testArchiveAcceptance", "testPackPublicationRollback", "testAssetCacheAndMetadata",
                      "testMetadataJSONSemantics", "testExportedSwiftSourceDiscovery",
                      "testExportFiltersAndMetadata", "testIndexUsesWorkingTreeAndOmitsUntracked",
                      "testSourceAndDestinationLinksRejected", "testRuntimeLocalizationResourcesAndMarker",
