@@ -27,25 +27,35 @@ private final class ProductTree {
     /// One git process reads the known native source blobs in the tree.
     /// Headers outside the usual roots remain demand-loaded by exact object.
     func preloadNativeSources() throws {
-        let candidates = files.filter { path, entry in
-            guard ["100644", "100755"].contains(entry.mode) else { return false }
+        let paths = files.keys.filter { path in
             let native = path.hasPrefix("Native/") || path.hasPrefix("Modules/") && path.contains("/native/")
             let source = ["c", "h", "cc", "hh", "cpp", "hpp", "m", "mm", "inc", "modulemap"]
                 .contains(URL(fileURLWithPath: path).pathExtension)
             return native && source || path.hasPrefix("Modules/") && path.hasSuffix("/module.json")
         }
+        try preload(paths)
+    }
+
+    /// Static capability discovery shares this exact committed blob reader.
+    /// One batch for module manifests and one for their declared workbenches.
+    func preload(_ paths: [String]) throws {
+        let candidates = Dictionary(uniqueKeysWithValues: Set(paths).compactMap { path -> (String, Entry)? in
+            guard let entry = files[path], ["100644", "100755"].contains(entry.mode),
+                  contents[path] == nil else { return nil }
+            return (path, entry)
+        })
         let objects = Set(candidates.values.map(\.object)).sorted()
         guard !objects.isEmpty else { return }
         let data = try router.command(["git", "cat-file", "--batch"], input: Data(objects.map { $0 + "\n" }.joined().utf8))
         var offset = data.startIndex, blobs: [String: String] = [:]
         for object in objects {
             guard offset < data.endIndex, let end = data[offset...].firstIndex(of: 10) else {
-                throw RoutingFailure("missing native producer blob")
+                throw RoutingFailure("missing tracked producer blob")
             }
             let header = String(decoding: data[offset..<end], as: UTF8.self).split(separator: " ")
             guard header.count == 3, header[0] == object, header[1] == "blob",
                   let size = Int(header[2]), size >= 0, size < data.endIndex - end - 1,
-                  data[end + size + 1] == 10 else { throw RoutingFailure("malformed native producer blob") }
+                  data[end + size + 1] == 10 else { throw RoutingFailure("malformed tracked producer blob") }
             if let text = String(data: data[(end + 1)..<(end + size + 1)], encoding: .utf8) { blobs[object] = text }
             offset = end + size + 2
         }
@@ -209,10 +219,10 @@ private final class ProductTree {
     /// mounted native journey belongs to Packs that actually declare it.
     /// Resolve the Workbench through its packaged resource destination, not
     /// a game name or a presumed filename.
-    func declaresFileTransform(_ id: String) throws -> Bool {
+    func workbenchPath(_ id: String) throws -> String? {
         let directory = "Modules/" + id
         let manifest = directory + "/module.json"
-        guard files[manifest] != nil else { return false }
+        guard files[manifest] != nil else { return nil }
         let raw = try MGTBuildManifest.object(MGTBuildManifest.decodeJSON(Data(read(manifest).utf8)), manifest)
         guard let capabilities = try MGTModuleManifestContract.hostCapabilities(raw: raw),
               let workbench = capabilities["workbench"] else {
@@ -226,7 +236,11 @@ private final class ProductTree {
             return try MGTBuildManifest.resourceSource(row["source"], build: raw["supportedBuild"] as? MGTBuildManifest.Object)
         }
         guard sources.count == 1 else { throw RoutingFailure("ambiguous workbench resource for \(id)") }
-        let path = directory + "/" + sources[0]
+        return directory + "/" + sources[0]
+    }
+
+    func declaresFileTransform(_ id: String) throws -> Bool {
+        guard let path = try workbenchPath(id) else { return false }
         let declaration = try MGTBuildManifest.object(MGTBuildManifest.decodeJSON(Data(read(path).utf8)), path)
         guard let management = declaration["management"] else { return false }
         return try MGTBuildManifest.object(management, "management")["fileTransform"] != nil
@@ -268,7 +282,14 @@ extension Router {
             "Sources/Core/Input/TrainerFileTransformCatalog.swift",
         ]
         guard !fileTransformInputs.isDisjoint(with: paths) else { return [] }
-        let trees = try [ProductTree(self, ref: base), ProductTree(self, ref: "HEAD")]
+        // When no module path changed, HEAD has the identical capability
+        // declarations. Otherwise preserve old and new owners.
+        let refs = paths.contains { $0.hasPrefix("Modules/") } ? [base, "HEAD"] : ["HEAD"]
+        let trees = try refs.map { try ProductTree(self, ref: $0) }
+        for tree in trees {
+            try tree.preload(modules.map { "Modules/" + $0 + "/module.json" })
+            try tree.preload(modules.compactMap { try? tree.workbenchPath($0) })
+        }
         return Set(modules.filter { id in
             for tree in trees {
                 // An incomplete/malformed declaration cannot prove absence
