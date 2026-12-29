@@ -453,7 +453,7 @@ import SwiftUI
                                                                    object: nil, queue: .main) { notification in
                 MainActor.assumeIsolated {
                     guard let menu = notification.object as? NSMenu else { return }
-                    let timer = Timer(timeInterval: 0.10, repeats: false) { _ in
+                    RunLoop.main.perform(inModes: [.eventTracking]) {
                         MainActor.assumeIsolated {
                             defer { menu.cancelTrackingWithoutAnimation() }
                             guard let index = menu.items.firstIndex(where: { $0.title == id && $0.isEnabled }) else { return }
@@ -461,12 +461,30 @@ import SwiftUI
                             selected = true
                         }
                     }
-                    RunLoop.main.add(timer, forMode: .common)
-                    RunLoop.main.add(timer, forMode: .eventTracking)
                 }
             }
             defer { NotificationCenter.default.removeObserver(observer) }
-            precondition(recoveryControl(role, role: "AXPopUpButton")?.press() == true)
+            // SwiftUI's popup node can decline accessibility activation.
+            // Click once in this fixture's own sheet and observe the selection.
+            guard let question = sheet.window, question == window.attachedSheet else {
+                fatalError("missing attached Recovery sheet for \(role)")
+            }
+            var center = NSPoint.zero
+            wait("visible enabled native \(role) picker") {
+                guard question.isVisible, let picker = recoveryControl(role, role: "AXPopUpButton"),
+                      picker.enabled, !picker.frame.isEmpty else { return false }
+                let rect = question.convertFromScreen(picker.frame)
+                center = NSPoint(x: rect.midX, y: rect.midY)
+                return sheet.bounds.contains(sheet.convert(center, from: nil))
+            }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: question.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                ) else { fatalError("could not create native \(role) picker event") }
+                question.sendEvent(event)
+            }
             wait("native recovery \(role) selection") {
                 selected && recoveryControl(role, role: "AXPopUpButton")?.valueText == id
             }
