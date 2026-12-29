@@ -15,6 +15,7 @@ private func expect(_ accepted: Bool, _ message: String) {
 }
 
 enum PathValidationJourney {
+    @MainActor
     static func run(_ args: [String]) throws {
         if args.count != 3 { fail("expected fixture root + outside directory") }
         let root = URL(fileURLWithPath: args[1], isDirectory: true)
@@ -98,6 +99,44 @@ enum PathValidationJourney {
             TrainerSavePathValidator.validatedLocalURL(for: fifoURL.path, under: root) == nil,
             "non-regular FIFO must be rejected"
         )
+        try verifyExport(source: insideFile, destination: root, output: insideDirectory,
+                         invalid: ["", "relative", insideDirectory.absoluteString, outside.path, similarRoot.path,
+                                   insideFile.path, escapedDirectory.path, root.appendingPathComponent("missing").path])
         print("core_save_manager_path_validation_u02_ok")
+    }
+
+    @MainActor
+    private static func verifyExport(source: URL, destination: URL, output: URL, invalid: [String]) throws {
+        let tool = GamePackWorkbench.Management.FileTransform(labels: "fixture.", icon: "gear",
+            catalog: "catalog", export: "export", categories: [], ruleIcons: [:])
+        let published = output.appendingPathComponent("Published #1", isDirectory: true)
+        try FileManager.default.createDirectory(at: published, withIntermediateDirectories: false)
+        var path = published.path
+        let state = TrainerFileTransformWindowState(tool: tool, backendReady: { true }) { request, receive, complete in
+            let (command, _) = request.invocation(tool)
+            var reply = BackendReply(requestID: UUID().uuidString, command: command,
+                hostProtocolVersion: MGTModuleManifestContract.hostProtocolVersion, moduleProtocolVersion: 1,
+                gameID: "fixture", operation: TrainerTextToken(key: "fixture"), announceSuccess: false, success: true,
+                projectedResult: ["sourcePath": source.path, "rules": [], "changed": ["rule": 1], "folder": path],
+                projectedState: nil, deferredBody: nil, failure: nil, targetScope: .independent,
+                hello: nil, save: nil, managementPayload: nil)
+            reply.targetAccepted = true
+            receive(reply)
+            complete(true)
+        }
+        state.read(source)
+        state.export(source, destination, ["rule": .boolean(true)])
+        expect(state.receipt?.ruleCount == 1 && state.failure == nil, "real export folder was rejected")
+        expect(state.receipt?.currentFolder?.path == published.resolvingSymlinksInPath().standardizedFileURL.path,
+               "unexpected Finder destination")
+        try FileManager.default.removeItem(at: published)
+        try FileManager.default.createSymbolicLink(at: published, withDestinationURL: output)
+        expect(state.receipt?.currentFolder == nil, "followed a replaced folder after export")
+        for invalidPath in invalid + [output.path + "\u{0}"] {
+            path = invalidPath
+            state.export(source, destination, ["rule": .boolean(true)])
+            expect(state.receipt == nil && state.failure?.key == tool.key("exportFailed") && !state.busy,
+                   "accepted invalid export folder \(path.debugDescription)")
+        }
     }
 }

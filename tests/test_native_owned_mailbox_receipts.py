@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 
@@ -21,6 +22,11 @@ def run() -> None:
         subprocess.run([cc, *strict, "-I", MAILBOX_HEADERS, FIXTURES / "wire_version.c", "-o", wire],
                        check=True, timeout=60)
         subprocess.run([wire], check=True, timeout=15)
+        observation = work / "observation"
+        for flags in ([], ["-DMGT_MAILBOX_RETAINS_RECEIPT"]):
+            subprocess.run([cc, *strict, *flags, "-I", MAILBOX_HEADERS, FIXTURES / "observation.c", "-o", observation],
+                           check=True, timeout=60)
+            subprocess.run([observation], check=True, timeout=15)
         native = work / "OwnedMailbox.o"
         subprocess.run([cc, *strict, "-I", MAILBOX_HEADERS, "-c", FIXTURES / "OwnedMailbox.c", "-o", native], check=True, timeout=60)
         c_test = work / "concurrency"
@@ -31,11 +37,11 @@ def run() -> None:
         swift_test = work / "recovery"
         subprocess.run([
             swiftc, "-swift-version", "6", "-package-name", "MacGamingTrainer", "-I", FIXTURES,
-            "-Xcc", f"-I{MAILBOX_HEADERS}",
+            "-Xcc", f"-I{MAILBOX_HEADERS}", *(["-I", ROOT / "Native/LinuxWorker"] if sys.platform == "linux" else []),
             "-module-cache-path", work / "modules", "-o", swift_test, native,
             ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
             FIXTURES / "OwnedMailboxReceiptClient.swift",
-            *[state / name for name in ("BackendFiles.swift", "RuntimeRecovery.swift", "JournalFormat.swift")],
+            *[state / name for name in ("BackendFiles.swift", "RuntimeRecovery.swift", "JournalFormat.swift", "LinuxSHA256.swift")],
             FIXTURES / "Recovery.swift",
         ], check=True, timeout=120)
         subprocess.run([swift_test, work / "journal.json"], check=True, timeout=15)

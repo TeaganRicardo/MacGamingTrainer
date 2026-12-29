@@ -39,11 +39,37 @@ extension CoreSaveService {
 
     // Stage and claim share one short critical section. Snapshot verification
     // and live-file I/O never run while holding this lock.
-    private func withStagedLock<T>(_ body: () throws -> T) throws -> T {
+    private func withStagedLock<T>(_ body: (SaveDirectory) throws -> T) throws -> T {
         let directory = try SaveDirectory(root: saveRoot)
         guard flock(directory.fd, LOCK_EX) == 0 else { throw savePOSIXError() }
         defer { _ = flock(directory.fd, LOCK_UN) }
-        return try body()
+        return try body(directory)
+    }
+
+    // A claim prevents replay of the queue it supersedes. Keep it until
+    // removal of that queue is durable, including a retry after fsync failed.
+    private func clearMarkers(in directory: SaveDirectory, removeStaged: Bool, applying: [URL]) throws {
+        func remove(_ url: URL) throws {
+            guard unlinkat(directory.fd, url.lastPathComponent, 0) == 0 else { throw savePOSIXError() }
+        }
+        if removeStaged { try remove(staged) }
+        guard fsync(directory.fd) == 0 else { throw savePOSIXError() }
+        guard !applying.isEmpty else { return }
+        try applying.forEach(remove)
+        guard fsync(directory.fd) == 0 else { throw savePOSIXError() }
+    }
+
+    // The module directory is distinct from the queue's short-lived lock on
+    // saves/. Hold it across restore, queue changes and snapshot deletion so
+    // each decision still owns the backup and queue it just checked.
+    func ownRestore() throws -> SaveDirectory {
+        guard try saveDirectory(dataDirectory) else { throw SaveFailure.missing("Snapshot does not exist.") }
+        let owner = try SaveDirectory(root: dataDirectory)
+        guard flock(owner.fd, LOCK_EX | LOCK_NB) == 0 else {
+            if errno == EWOULDBLOCK || errno == EAGAIN { throw SaveFailure.busy("Another restore is active.") }
+            throw savePOSIXError()
+        }
+        return owner
     }
 
     private func claims() throws -> [URL] {
@@ -86,6 +112,17 @@ extension CoreSaveService {
         } catch is BackendStorageError {}
     }
 
+    // Check before touching the queued marker, even if no rollback folder was
+    // published. An interrupted v1 claim still needs explicit acknowledgement.
+    private func requireReplaceableQueue() throws {
+        let applying = try claims()
+        try applying.forEach(refuseNewerMarker)
+        guard applying.isEmpty else {
+            throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
+        }
+        try refuseNewerMarker(staged)
+    }
+
     func stagedState() throws -> (pending: SaveObject?, ids: Set<String>, marker: FileHandle?) {
         let applying = try claims()
         var ids = Set<String>(), pending: SaveObject?, marker: FileHandle?, newer: String?
@@ -122,7 +159,7 @@ extension CoreSaveService {
             } catch is BackendStorageError {
                 // Nothing can use this marker: it is damaged or its backup is gone.
                 // Another worker may have queued a usable one since it was read.
-                let current = try withStagedLock {
+                let current = try withStagedLock { _ in
                     guard seen?.matches(try saveStat(url)) == true else { return false }
                     try BackendFiles.quarantine(url)
                     return true
@@ -174,11 +211,8 @@ extension CoreSaveService {
         }
         _ = try snapshot(id)
         var intent: SaveObject = ["snapshotId": id, "preserveCurrent": true, "stagedAt": saveTime()]
-        try withStagedLock {
-            guard try claims().isEmpty else {
-                throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
-            }
-            try refuseNewerMarker(staged)
+        try withStagedLock { _ in
+            try requireReplaceableQueue()
             try writeMarker(intent, at: staged)
         }
         intent["staged"] = true
@@ -186,40 +220,50 @@ extension CoreSaveService {
     }
 
     func restore(_ id: String, preserve: Bool) throws -> SaveObject {
+        let owner = try ownRestore()
+        defer { _ = flock(owner.fd, LOCK_UN) }
         let source = try snapshot(id)
         let hot = try running()
         if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id) }
-        let replaced: Data? = try withStagedLock {
-            // A newer or unreadable applying claim is just as opaque as a queued marker.
-            // Do not start another restore while its save contract is unknown.
-            try claims().forEach(refuseNewerMarker)
-            try refuseNewerMarker(staged)
-            let queued = try saveStat(staged)?.saveKind == S_IFREG
-                ? SaveDirectory(root: saveRoot).read(staged.lastPathComponent) : nil
-            if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
-            return queued
+        // Keep any prior choice durable, but fence its automatic application
+        // if the replacing restore dies or cannot roll back. An interrupted
+        // claim must describe the write attempted, not the one it supersedes.
+        let claim = saveRoot.appendingPathComponent(".staged-restore-applying-" + saveNonce() + ".json")
+        var intent: SaveObject = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": saveTime()]
+        let replaced: FileHandle? = try withStagedLock { _ in
+            try requireReplaceableQueue()
+            guard try saveStat(staged) != nil else { return nil }
+            let prior = try SaveDirectory(root: saveRoot).openFile(staged.lastPathComponent)
+            try writeMarker(intent, at: claim)
+            return prior
         }
+        func settle(committed: Bool) throws {
+            guard let replaced else { return }
+            try withStagedLock { directory in
+                let removeStaged = try committed && stagedMarkerIsCurrent(replaced)
+                try clearMarkers(in: directory, removeStaged: removeStaged, applying: [claim])
+            }
+        }
+        let result: SaveObject
         do {
-            do { return try transact(snapshot: source, preserve: preserve, hot: hot) }
-            catch let failure as SaveFailure where failure.code == "save_busy" && spec.stagedRestore {
-                guard try hot || running() else { throw failure }
+            result = try transact(snapshot: source, preserve: preserve, record: { previous in
+                guard replaced != nil else { return }
+                intent["previousSnapshotId"] = previous
+                try writeMarker(intent, at: claim)
+            }, hot: hot)
+        } catch let failure as SaveFailure where failure.code == "rollback_failed" {
+            throw failure
+        } catch {
+            try settle(committed: false)
+            if let failure = error as? SaveFailure, failure.code == "save_busy", spec.stagedRestore,
+               try hot || running() {
                 return try stage(id)
             }
-        } catch {
-            // Only a restore that happened, or was queued, replaces the queued one.
-            if let replaced { requeue(replaced) }
             throw error
         }
-    }
-
-    private func requeue(_ marker: Data) {
-        do {
-            try withStagedLock {
-                // A restore that another worker queued meanwhile is the later choice.
-                guard try claims().isEmpty, try saveStat(staged) == nil else { return }
-                try BackendFiles.write(marker, to: staged)
-            }
-        } catch { NSLog("Queued restore was not kept: %@", SaveFailure.diagnostic(for: error)) }
+        do { try settle(committed: true) }
+        catch { NSLog("Committed restore claim remains: %@", claim.path) }
+        return result
     }
 
     func stagedMarkerIsCurrent(_ marker: FileHandle) throws -> Bool {
@@ -244,8 +288,10 @@ extension CoreSaveService {
             throw SaveFailure.busy("Game is still running.")
         }
         let source = try snapshot(id)
+        let owner = try ownRestore()
+        defer { _ = flock(owner.fd, LOCK_UN) }
         let claim = saveRoot.appendingPathComponent(".staged-restore-applying-" + saveNonce() + ".json")
-        let refusal: SaveObject? = try withStagedLock {
+        let refusal: SaveObject? = try withStagedLock { _ in
             guard try claims().isEmpty else { return ["applied": false, "indeterminate": true] }
             guard try stagedMarkerIsCurrent(marker) else { return ["applied": false] }
             let current = try BackendFiles.json(SaveDirectory(root: saveRoot).read(staged.lastPathComponent))
@@ -265,7 +311,7 @@ extension CoreSaveService {
         } catch let failure as SaveFailure where failure.code == "rollback_failed" {
             throw failure
         } catch {
-            try withStagedLock {
+            try withStagedLock { _ in
                 try FileManager.default.moveItem(at: claim, to: staged)
                 BackendFiles.syncDirectory(saveRoot)
             }
@@ -303,7 +349,18 @@ extension CoreSaveService {
                 $0["protected"] = value
             }
         case let .delete(item):
-            guard try !stagedState().ids.contains(item) else { throw SaveFailure.request("Pending restore.") }
+            let owner = try ownRestore()
+            defer { _ = flock(owner.fd, LOCK_UN) }
+            let queue = try stagedState()
+            if let version = queue.pending?["newerSchemaVersion"] as? String {
+                throw SaveFailure.newer("host.save.error.stagedNewer", version)
+            }
+            // Any unreadable marker can hide both the queued backup and its
+            // rollback. The visible IDs are only a lower bound until resolved.
+            guard queue.pending?["indeterminate"] as? Bool != true else {
+                throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
+            }
+            guard !queue.ids.contains(item) else { throw SaveFailure.request("Pending restore.") }
             answer.operation = try deleteSnapshot(item)
         case let .deleteLeftover(name):
             answer.operation = try deleteLeftover(name)
@@ -318,14 +375,16 @@ extension CoreSaveService {
         case let .restore(id, preserve):
             answer.operation = try restore(id, preserve: preserve)
         case .cancelStaged:
-            let cancelled = try ensureStorage() && withStagedLock {
-                var markers = try claims()
-                if try saveStat(staged) != nil { markers.append(staged) }
-                try markers.forEach(refuseNewerMarker)
-                for url in markers {
-                    guard unlink(url.path) == 0 else { throw savePOSIXError() }
-                }
-                return !markers.isEmpty
+            let cancelled = try ensureStorage() && withStagedLock { directory in
+                let owner = try ownRestore()
+                defer { _ = flock(owner.fd, LOCK_UN) }
+                let applying = try claims()
+                let queued = try saveStat(staged) != nil
+                guard queued || !applying.isEmpty else { return false }
+                try applying.forEach(refuseNewerMarker)
+                if queued { try refuseNewerMarker(staged) }
+                try clearMarkers(in: directory, removeStaged: queued, applying: applying)
+                return true
             }
             answer.operation = ["cancelled": cancelled]
         case let .applyStaged(id):

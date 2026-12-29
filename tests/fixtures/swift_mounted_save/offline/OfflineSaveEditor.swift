@@ -27,6 +27,32 @@ import SwiftUI
                         && model.selectedTargetID == "main/Slot1.json" && model.canEditRows)
         try FileManager.default.removeItem(at: wrongOpen)
 
+        // Entry IDs are opaque bytes. Two Unicode spellings and the name of
+        // the failed Open operation must each own an independent draft error.
+        func row(_ id: String) throws -> TrainerSaveEditorRow {
+            let json = """
+            {"id":"\(id)","baselineGeneration":"original","domain":"general","name":"Value",
+             "englishName":"Value","group":"Group","groupId":"group","owner":"Owner","ownerId":"owner",
+             "valueType":"json","displayValue":"{}","editable":true,"operations":["set"],"choices":[]}
+            """
+            return try JSONDecoder().decode(TrainerSaveEditorRow.self, from: Data(json.utf8))
+        }
+        let composed = try row("caf\u{e9}"), decomposed = try row("cafe\u{301}"), open = try row("open")
+        let existing = model.failures.count
+        for entry in [composed, decomposed, open] {
+            precondition(!model.commitSheet(entry, text: "{", workspace: model.workspaceID))
+        }
+        precondition(model.failures.count == existing + 3, "Draft and operation errors collided")
+        precondition(model.failures[.entry(open.byteID)]?.key == "host.saveEditor.invalidValue")
+        precondition(model.failures["open"]?.key == "host.saveEditor.invalidResponse")
+        model.discardDraft(decomposed, workspace: model.workspaceID)
+        precondition(model.hasFailedDraft(composed) && !model.hasFailedDraft(decomposed))
+        precondition(model.failures[.entry(composed.byteID)]?.key == "host.saveEditor.invalidValue")
+        precondition(model.failures[.entry(decomposed.byteID)] == nil)
+        model.discardDraft(composed, workspace: model.workspaceID)
+        model.discardDraft(open, workspace: model.workspaceID)
+        precondition(model.failures.count == existing && model.failures["open"]?.key == "host.saveEditor.invalidResponse")
+
         // Typing precedes a target click, but its debounce expires before the target reply.
         let hold = peer.deletingLastPathComponent().appendingPathComponent("hold-target")
         try Data().write(to: hold)

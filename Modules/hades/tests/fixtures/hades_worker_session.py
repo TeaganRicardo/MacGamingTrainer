@@ -54,7 +54,7 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
     data = home / "Library/Application Support/MacGamingTrainer/hades"
     assert not (data / "preferences.json").exists()
     document = json.loads((data / "runtime-request.json").read_bytes())
-    assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+    assert document["schemaVersion"] == 5 and len(document["requests"]) == 1
     receipt = document["requests"][0]
     assert receipt["outcome"] == "confirmed" and receipt["receipt"]["heroId"] == "hero-6"
     assert (home / "trace").read_text().splitlines() == [
@@ -147,7 +147,7 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
     files = other / "Library/Application Support/MacGamingTrainer/hades"
     assert json.loads((files / "preferences.json").read_bytes())["features"]["gameSpeed"] == 2.5
     document = json.loads((files / "runtime-request.json").read_bytes())
-    assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+    assert document["schemaVersion"] == 5 and len(document["requests"]) == 1
     assert document["requests"][0]["outcome"] == "confirmed"
     assert (other / "trace").read_text().splitlines() == (home / "trace").read_text().splitlines()
 
@@ -332,7 +332,7 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
             assert rows[5]["error"].get("earlierAction", False) is (error == "outcome_unknown"), rows[5]
             marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
             document = json.loads(marker.read_bytes())
-            assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+            assert document["schemaVersion"] == 5 and len(document["requests"]) == 1
             assert document["requests"][0]["outcome"] == expected_outcome
             assert events[reset + 1:] == ["close"], events
         else:
@@ -363,7 +363,7 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
     assert not (other / "Library/Application Support/MacGamingTrainer/hades/preferences.json").exists()
     marker = other / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
     document = json.loads(marker.read_bytes())
-    assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+    assert document["schemaVersion"] == 5 and len(document["requests"]) == 1
     record = document["requests"][0]
     assert record["method"] == "set_feature" and record["outcome"] == "unknown", record
     assert (other / "trace").read_text().splitlines() == ["ping", "status", "ack", "set_feature", "close"]

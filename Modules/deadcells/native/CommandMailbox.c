@@ -52,6 +52,7 @@ typedef struct {
 #define MGT_MAILBOX_IMAGE_NAME "Dead Cells"
 /* A successful Bridge receipt can be proven by a new worker's journal. */
 #define MGT_MAILBOX_RETAINS_RECEIPT 1
+#define MGT_MAILBOX_DISCARDS_OBSERVATIONS 1
 #include "MailboxConsumer.h"
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
 #include "MailboxPatch.h"
@@ -227,6 +228,7 @@ typedef struct {
 
 typedef struct {
     int active;
+    int observation;
     MailboxLease lease;
     uint64_t mailbox_sequence;
     uint64_t posted_ns;
@@ -1387,7 +1389,13 @@ static void dcBridgePollInFlight(void) {
         return;
     }
     uint32_t flags = mgt_mailbox_flags(slot);
-    if (flags & MGT_MAILBOX_POISONED_FLAG) {
+    int32_t expected = in_flight.transport_seq;
+    int32_t started_seq = *bridge.started_seq;
+    int32_t resp_seq = *bridge.resp_seq;
+    /* A producer may time out after Boot.update returned but before this
+     * poll. Only a matching terminal status read may cross that boundary. */
+    if ((flags & MGT_MAILBOX_POISONED_FLAG)
+        && !(in_flight.observation && started_seq == expected && resp_seq == expected)) {
         process_tainted = 1;
         if (bridge.req_bytes != NULL) *bridge.req_bytes = NULL;
         if (bridge.req_len != NULL) *bridge.req_len = 0;
@@ -1395,9 +1403,6 @@ static void dcBridgePollInFlight(void) {
         return;
     }
 
-    int32_t expected = in_flight.transport_seq;
-    int32_t started_seq = *bridge.started_seq;
-    int32_t resp_seq = *bridge.resp_seq;
     int32_t resp_status = *bridge.resp_status;
     const hl_string *resp_text = *bridge.resp_text;
     int32_t frame_count = *bridge.frame_count;
@@ -1433,13 +1438,15 @@ static void dcBridgePollInFlight(void) {
                 // prove the effect. Allow the Worker to preserve that
                 // uncertainty before acknowledging the transport ticket.
                 const char *message = "Dead Cells Boot.update produced an unreadable completed receipt";
-                finishRequest(&in_flight.lease, &req, MGT_MAILBOX_ERROR, DC_COMPLETED_UNREADABLE,
-                              message, strlen(message), in_flight.started_ns);
+                (in_flight.observation ? finishObservation : finishRequest)(
+                    &in_flight.lease, &req, MGT_MAILBOX_ERROR, DC_COMPLETED_UNREADABLE,
+                    message, strlen(message), in_flight.started_ns);
                 return;
             }
             run_ready_probe.waiting_for_run = 0;
-            finishRequest(&in_flight.lease, &req, MGT_MAILBOX_SUCCESS, 0, bridge_receipt_buffer, receipt_len,
-                          in_flight.started_ns);
+            (in_flight.observation ? finishObservation : finishRequest)(
+                &in_flight.lease, &req, MGT_MAILBOX_SUCCESS, 0, bridge_receipt_buffer, receipt_len,
+                in_flight.started_ns);
             return;
         }
         if (resp_status == DC_RESP_WAITING) {
@@ -1506,8 +1513,9 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         dcRefuse(lease, request, DC_MALFORMED, "Dead Cells request packet length is invalid", started);
         return;
     }
+    memcpy(bridge_request_buffer, request->source, request->length);
     int32_t header[5];
-    memcpy(header, request->source, sizeof(header));
+    memcpy(header, bridge_request_buffer, sizeof(header));
     if (header[0] <= 0 || (uint64_t)header[0] != request->sequence) {
         dcRefuse(lease, request, DC_MALFORMED, "Dead Cells packet sequence differs from the mailbox sequence", started);
         return;
@@ -1517,10 +1525,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         return;
     }
 
-    memcpy(bridge_request_buffer, request->source, request->length);
     int32_t next_seq = ++transport_sequence;
     in_flight = (DCInFlight){
         .active = 1,
+        /* Only the exact, operand-free Worker status packet. */
+        .observation = request->length == DC_REQUEST_HEADER_SIZE
+            && !header[1] && !header[2] && !header[3] && !header[4],
         .lease = *lease,
         .mailbox_sequence = request->sequence,
         .posted_ns = lease->slot->submitted_ns,

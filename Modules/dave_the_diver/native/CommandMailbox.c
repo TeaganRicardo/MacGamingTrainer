@@ -50,6 +50,7 @@ static void dave_rendezvous_queued(uint32_t peer_pid) {
 #define MGT_MAILBOX_RENDEZVOUS_ENABLED 1
 #define MGT_MAILBOX_HAS_CONTROL 1
 #define MGT_MAILBOX_RETAINS_RECEIPT 1
+#define MGT_MAILBOX_DISCARDS_OBSERVATIONS 1
 typedef struct {
     MGTMailboxSlot *slot;
     uint64_t hi, lo;
@@ -65,15 +66,16 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     static char reply[DAVE_COUNTS_BYTES > DAVE_REPLY_BYTES ? DAVE_COUNTS_BYTES : DAVE_REPLY_BYTES];
     const uint8_t *packet = (const uint8_t *)request->source;
     size_t length = 0;
-    int result = isCountsRequest(packet, request->length) ? daveCounts(packet, request->length, reply, &length)
-                                                          : daveCommand(packet, request->length, reply, &length);
+    bool observation = false;
+    int result = daveExchange(packet, request->length, reply, &length, &observation);
     if (result) {
         const char *error = result == INVALID_PACKET ? "invalid" : "readback";
         finishRequest(lease, request, result == READBACK_FAILED ? MGT_MAILBOX_UNKNOWN : MGT_MAILBOX_ERROR,
                       result, error, strlen(error), started);
         return;
     }
-    finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, length, started);
+    (observation ? finishObservation : finishRequest)(
+        lease, request, MGT_MAILBOX_SUCCESS, 0, reply, length, started);
 }
 
 static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64_t lo,
@@ -99,7 +101,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         return mgtMailboxFinishRendezvousInstall(&candidate, wake,
             failure(output, size, INSTALL_FAILURE, "Cannot watch the authenticated mailbox producer lifetime"), owner);
 #endif
-    if (!reset()) {
+    if (!resetForWorker(mgtMailboxRetirableObservation(&active_lease))) {
         process_tainted = 1;
 #if defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
         mgtLeaseRetire(&dave_watch);
@@ -210,8 +212,8 @@ EXPORT void MGTDaveUpdate(void) {
         if (epoch) mgtLeaseRetire(&dave_watch);
 #endif
     }
-    if (hasSettings() && lost)
-        { if (!reset()) process_tainted = 1; }
+    if (hasSettings() && lost && !resetForWorker(mgtMailboxRetirableObservation(&active_lease)))
+        process_tainted = 1;
     if (!maintain()) process_tainted = 1;
     mgtCommandMailboxPump();
 #if defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)

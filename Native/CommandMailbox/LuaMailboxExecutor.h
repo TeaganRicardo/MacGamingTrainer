@@ -9,6 +9,8 @@
  *   - MGT_LUA_CHUNK_NAME: the name Lua errors give a request's chunk.
  * and, only when the game needs them:
  *   - MGT_LUA_PREPARES_CHUNK and the hook mgtLuaPrepareChunk.
+ *   - MGT_LUA_OBSERVATION_SOURCE_LIMIT and mgtLuaIsObservation, which
+ *     recognizes only a complete canonical read-only chunk.
  *
  * This file owns the Lua registry generation, chunk execution, readiness and
  * the proof that a request never ran. The module owns image verification and
@@ -47,6 +49,9 @@ static _Atomic int hook_installed;
 #endif
 
 /* A replacement Worker may settle the exact terminal Lua receipt. */
+#if defined(MGT_LUA_OBSERVATION_SOURCE_LIMIT)
+#define MGT_MAILBOX_DISCARDS_OBSERVATIONS 1
+#endif
 #define MGT_MAILBOX_RETAINS_RECEIPT 1
 #include "MailboxConsumer.h"
 
@@ -136,9 +141,20 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 #if defined(MGT_LUA_PREPARES_CHUNK)
     status = mgtLuaPrepareChunk(current, diagnostic, sizeof(diagnostic));
 #endif
+    const char *source = (const char *)request->source;
+#if defined(MGT_LUA_OBSERVATION_SOURCE_LIMIT)
+    // Match the same private bytes we load. A producer cannot change the
+    // meaning of a recognized observation between dispatch and completion.
+    char snapshot[MGT_LUA_OBSERVATION_SOURCE_LIMIT];
+    int observation = 0;
+    if (status == 0 && request->length <= sizeof(snapshot)) {
+        memcpy(snapshot, source, request->length);
+        source = snapshot;
+        observation = mgtLuaIsObservation(source, request->length);
+    }
+#endif
     if (status == 0)
-        status = lua.loadbufferx(current, (const char *)request->source, request->length,
-                                 MGT_LUA_CHUNK_NAME, NULL);
+        status = lua.loadbufferx(current, source, request->length, MGT_LUA_CHUNK_NAME, NULL);
     if (status == 0) status = lua.pcallk(current, 0, 1, 0, 0, NULL);
     uint32_t outcome = status == 0 ? MGT_MAILBOX_SUCCESS : MGT_MAILBOX_ERROR;
     const char *result = diagnostic;
@@ -160,7 +176,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         }
     }
     /* Copy before popping the Lua value; its bytes belong to the Lua GC. */
-    finishRequest(lease, request, outcome, status, result, length, started);
+#if defined(MGT_LUA_OBSERVATION_SOURCE_LIMIT)
+    if (observation)
+        finishObservation(lease, request, outcome, status, result, length, started);
+    else
+#endif
+        finishRequest(lease, request, outcome, status, result, length, started);
     lua.settop(current, top);
 }
 

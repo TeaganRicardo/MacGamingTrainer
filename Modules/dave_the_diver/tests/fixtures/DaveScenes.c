@@ -108,7 +108,10 @@ static int request(DaveFlags action, bool enabled, float value, uint32_t first, 
     uint8_t packet[DAVE_PACKET_BYTES] = {DAVE_PACKET_TAG, enabled};
     const uint32_t words[] = {action, bits(value), first, second};
     memcpy(packet + 4, words, sizeof(words));
-    return daveCommand(packet, sizeof(packet), reply, count);
+    bool observation;
+    int result = daveExchange(packet, sizeof(packet), reply, count, &observation);
+    CHECK(observation == (!result && !action));
+    return result;
 }
 
 static void send(DaveFlags action, bool enabled, float value, uint32_t first, uint32_t second, bool accepted) {
@@ -218,11 +221,27 @@ static void oneShots(void) {
     snprintf(none, sizeof(none), "[%u,%u,0,0]", DAVE_PACKET_TAG, DAVE_COUNTS);
     CHECK(!daveCounts(packet, sizeof(packet), reply, &count) && count == strlen(none) && !memcmp(reply, none, count));
     world = (DaveFrame){.region = BOAT, .actor = 1, .profile = 1, .saveObject = 1};
-    CHECK(isCountsRequest(packet, sizeof(packet)) && !daveCounts(packet, sizeof(packet), reply, &count));
+    bool observation;
+    CHECK(!daveExchange(packet, sizeof(packet), reply, &count, &observation) && observation);
     reply[count] = 0;
     puts(reply);
     packet[8] = 1;
-    CHECK(daveCounts(packet, sizeof(packet), reply, &count) == INVALID_PACKET);
+    CHECK(daveExchange(packet, sizeof(packet), reply, &count, &observation) == INVALID_PACKET && !observation);
+
+    // Save ownership can change during a count. Losing that result must
+    // neither restore an old lock nor drop the one-shot owner-loss report.
+    packet[8] = 0;
+    requestedLocks = locked = 1u << GOLD;
+    ++world.saveObject;
+    CHECK(!daveExchange(packet, sizeof(packet), reply, &count, &observation) && observation);
+    CHECK(!requestedLocks && !locked && (releases & LOST_OWNER));
+    CHECK(resetForWorker(true) && (releases & LOST_OWNER));
+    CHECK(!fails(0, false, 0, 0, 0) && statusReleases == LOST_OWNER && !releases);
+    releases |= LOST_SCENE;
+    CHECK(resetForWorker(true) && resetForWorker(true)); // watchdog followed by replacement
+    CHECK(!fails(0, false, 0, 0, 0) && statusReleases == (LOST_OWNER | LOST_SCENE) && !releases);
+    CHECK(resetForWorker(false)); // this time the Worker acknowledged the status
+    CHECK(!fails(0, false, 0, 0, 0) && !statusReleases && !releases);
 }
 
 // An item count belongs to the save it was read from. Another scene of that save

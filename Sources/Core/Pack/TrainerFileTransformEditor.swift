@@ -18,6 +18,7 @@ struct TrainerFileTransformEditor: View {
     @Environment(\.trainerCloseToolWindow) private var closeWindow
     @State private var draft = TrainerFileTransformDraft()
     @State private var draftGeneration: UInt64 = 0
+    @State private var exportFolderUnavailable = false
 
     var body: some View {
         TrainerSheetScaffold(title: text(tool.key("title")),
@@ -64,6 +65,7 @@ struct TrainerFileTransformEditor: View {
         .trainerDismissTextEditingOnClickAway()
         .environment(\.trainerDraftGeneration, draftGeneration)
         .onChange(of: catalog) { resetDraft() }
+        .alert(text("host.fileTransform.folderUnavailable"), isPresented: $exportFolderUnavailable) {}
     }
 
     private var sourceRow: some View {
@@ -87,7 +89,9 @@ struct TrainerFileTransformEditor: View {
         let categories = categoryOrder.filter { groups[$0] != nil }
             + groups.keys.filter { !categoryOrder.contains($0) }.sorted()
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: theme.pageSpacing) {
+            // Native number fields own their unfinished edit until commit.
+            // Scrolling a category offscreen must not dismantle its fields.
+            VStack(alignment: .leading, spacing: theme.pageSpacing) {
                 ForEach(categories, id: \.self) { category in
                     if let rules = groups[category] {
                         TrainerSection(
@@ -206,7 +210,8 @@ struct TrainerFileTransformEditor: View {
                     Text(receipt.folder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     Spacer()
                     TrainerSecondaryActionButton(title: text("host.showInFinder"), widthRole: .sheet) {
-                        NSWorkspace.shared.activateFileViewerSelecting([receipt.folder])
+                        guard let folder = receipt.currentFolder else { exportFolderUnavailable = true; return }
+                        NSWorkspace.shared.activateFileViewerSelecting([folder])
                     }
                 }
             }

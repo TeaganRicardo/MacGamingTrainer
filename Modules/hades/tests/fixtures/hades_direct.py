@@ -20,7 +20,7 @@ from diagnostics_report_contract import assert_diagnostic_report  # noqa: E402
 from hades_native_lua_fixture import NATIVE  # noqa: E402
 from lua_native_prerequisites import require_lua52_native  # noqa: E402
 from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
-from direct_peer_session import OwnedDirectSession, send_direct_request, read_direct_reply  # noqa: E402
+from direct_peer_session import OwnedDirectSession, lose_settled_reply, settled_mailbox_record, send_direct_request, read_direct_reply  # noqa: E402
 
 WORLD_PRESENTATION_FIELDS = frozenset(("names", "group", "section", "sectionNames"))
 
@@ -202,7 +202,7 @@ def unknown(session, worker):
     def held():
         pending = marker.read_bytes()
         document = json.loads(pending)
-        assert document["pid"] == session.peer.pid and document["schemaVersion"] == 4 and len(document["requests"]) == 1
+        assert document["pid"] == session.peer.pid and document["schemaVersion"] == 5 and len(document["requests"]) == 1
         record = document["requests"][0]
         assert record["method"] == "connect" and record["outcome"] == "unknown", record
         return pending
@@ -350,7 +350,7 @@ def journey(session, binary, report, reads):
         assert line() == f"delivered {reads + 19}"
         pending = marker.read_bytes()
         document = json.loads(pending)
-        assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+        assert document["schemaVersion"] == 5 and len(document["requests"]) == 1
         assert document["requests"][0]["outcome"] == "unknown"
     refused = session.connect_once(binary, "retry")
     assert refused["error"]["code"] == "outcome_unknown" and refused["error"]["earlierAction"], refused
@@ -536,7 +536,7 @@ def lost_worker(session, binary):
         (root / "hold").unlink()
         pending = marker.read_bytes()
         document = json.loads(pending)
-        assert document["schemaVersion"] == 4 and len(document["requests"]) == 1
+        assert document["schemaVersion"] == 5 and len(document["requests"]) == 1
         record = document["requests"][0]
         assert (record["method"], record["requestId"], record["outcome"]) == ("spawn_reward", "reward", "unknown"), record
 
@@ -547,10 +547,22 @@ def lost_worker(session, binary):
 
         with session.start(binary) as worker:
             assert not recover(worker, "other") and marker.read_bytes() == pending
-            assert recover(worker, "reward") and not marker.exists()
-            assert not recover(worker, "reward", ask="again-")
+            assert recover(worker, "reward")
+            history = settled_mailbox_record(marker, session.peer.pid, "reward")
+            assert history["ownedMailbox"] == record["ownedMailbox"]
+            # An additional lost recovery reply can be proved without a repeat ACK.
+            assert recover(worker, "reward", ask="again-")
             row, _ = session.request(worker, "connect", "after")
             assert row["ok"] and row["result"]["heroReady"] and line() == "delivered 3", row
+            session.send(worker, "spawn_reward", "after-ack", params={"target": row["result"]["target"],
+                                                                       "reward": "ZeusUpgrade"})
+            assert line() == "delivered 4"
+            lose_settled_reply(worker, marker, session.peer.pid, "after-ack")
+        with session.start(binary) as replacement:
+            assert not recover(replacement, "reward")
+            assert recover(replacement, "after-ack")
+            row, _ = session.request(replacement, "connect", "again")
+            assert row["ok"] and row["result"]["heroReady"] and line() == "delivered 5", row
         session.assert_running()
     setup.write_text(world)
 
@@ -581,7 +593,7 @@ def alternative_plan(session, worker):
             assert session.line() == "delivered 2"
             assert marker.read_bytes() == witness.read_bytes()
             pending = json.loads(marker.read_bytes())
-            assert pending["pid"] == session.peer.pid and pending["schemaVersion"] == 4 and len(pending["requests"]) == 1
+            assert pending["pid"] == session.peer.pid and pending["schemaVersion"] == 5 and len(pending["requests"]) == 1
             assert pending["requests"][0]["method"] == "fixture_clock_race", pending
             retry, _ = session.request(variant, "connect", "blocked")
             assert not retry["ok"] and retry["error"]["code"] == "outcome_unknown", retry

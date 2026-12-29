@@ -53,6 +53,34 @@
 #define LUA_INTERFACE_RVA ((uintptr_t)UINT64_C(0x602b648))
 #endif
 
+/* Only the two complete catalog chunks emitted by Hades2Mailbox are
+ * read-only. Status can bootstrap the resident. Lua expressions, extra
+ * statements, arbitrary generation strings and other limits stay journaled. */
+#define MGT_LUA_OBSERVATION_SOURCE_LIMIT 128
+static int mgtLuaIsObservation(const char *source, size_t length) {
+    static const char start[] = "return __MacGamingTrainerV1.encodeCatalogSnapshot(\"";
+    static const char page[] = "return __MacGamingTrainerV1.readCatalogPage(\"";
+    static const char end[] = ",262144)";
+    _Static_assert(MGT_MAILBOX_RESULT_CAPACITY == 262144, "Review the catalog wire limit");
+    int paging = length >= sizeof(page) - 1 && !memcmp(source, page, sizeof(page) - 1);
+    if (!paging && (length < sizeof(start) - 1 || memcmp(source, start, sizeof(start) - 1))) return 0;
+    size_t pos = paging ? sizeof(page) - 1 : sizeof(start) - 1;
+    if (length < pos + 32 + 1 + sizeof(end) - 1) return 0;
+    for (size_t i = 0; i < 32; ++i) {
+        char ch = source[pos++];
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return 0;
+    }
+    if (source[pos++] != '"') return 0;
+    if (paging) {
+        if (source[pos++] != ',') return 0;
+        size_t first = pos;
+        while (pos < length && source[pos] >= '0' && source[pos] <= '9') ++pos;
+        // The Worker assembles at most 8 MiB and emits canonical decimal offsets.
+        if (first == pos || pos - first > 7 || (pos - first > 1 && source[first] == '0')) return 0;
+    }
+    return length - pos == sizeof(end) - 1 && !memcmp(source + pos, end, sizeof(end) - 1);
+}
+
 #define MGT_MAILBOX_IMAGE_NAME "Hades"
 #define MGT_LUA_CHUNK_NAME "MacGamingTrainer"
 #define MGT_LUA_PREPARES_CHUNK 1
