@@ -334,6 +334,75 @@ private func verifyPackPickerRefresh() {
 }
 
 @MainActor
+@Observable
+private final class RetainedSearchQuery {
+    var text = ""
+    var available = true
+    @ObservationIgnored var lookups: [(text: String, enabled: Bool, language: TrainerPresentationLanguage)] = []
+}
+
+@MainActor
+private func verifyRetainedSearch() {
+    struct Panel: View {
+        @Bindable var query: RetainedSearchQuery
+        var body: some View {
+            TrainerHostWorkbenchSearch(catalog: .init(query: $query.text) { text, localization in
+                query.lookups.append((text, query.available, localization.language))
+                return [.init(id: "one", title: localization.localized("host.search.clear"), detail: "",
+                              icon: .declared("controls"), sectionID: "tools", isAvailable: query.available,
+                              onNavigate: { fail("unexpected navigation") })]
+            })
+        }
+    }
+    let query = RetainedSearchQuery(), visibility = TrainerGamePageVisibility()
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(query: query).trainerTheme(.standard)
+        .environmentObject(localization).environment(\.trainerGamePageVisibility, visibility))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 200),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func field(_ view: NSView) -> NSTextField? {
+        if let input = view as? NSTextField { return input }
+        return view.subviews.lazy.compactMap(field).first
+    }
+    func rendered(_ text: String, enabled: Bool = true) {
+        waitWindow(host, message: "search text \(text) in \(localization.language)") {
+            guard let input = field(host) else { return false }
+            return input.stringValue == text && input.isEnabled == enabled
+                && input.placeholderString == localization.localized("host.workbench.search")
+        }
+    }
+    rendered("")
+    query.text = "   "
+    rendered("   ")
+    check(query.lookups.isEmpty, "empty search resolved the whole catalog")
+    query.text = "one"
+    rendered("one")
+    waitWindow(host, message: "active search") { query.lookups.last?.text == "one" }
+    query.available = false
+    waitWindow(host, message: "result changed while the query stayed the same") { query.lookups.last?.enabled == false }
+    localization.language = .zhCN
+    waitWindow(host, message: "results translated without retyping") { query.lookups.last?.language == .zhCN }
+    visibility.setVisible(false)
+    rendered("one", enabled: false)
+    query.lookups.removeAll()
+    localization.language = .en
+    rendered("one", enabled: false)
+    visibility.setVisible(true)
+    rendered("one")
+    check(query.lookups.isEmpty, "switching back reopened a dismissed search")
+    query.text = "two"
+    rendered("two")
+    waitWindow(host, message: "new search after switching pages") { query.lookups.last?.text == "two" }
+    query.text = ""
+    rendered("")
+    check(query.lookups.allSatisfy { $0.text == "two" }, "clearing a search scanned the catalog")
+}
+
+@MainActor
 func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
@@ -341,6 +410,7 @@ func verifyRetainedHostPages() {
     verifyPopupRefresh()
     verifyPopupNaturalSize()
     verifyPackPickerRefresh()
+    verifyRetainedSearch()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")

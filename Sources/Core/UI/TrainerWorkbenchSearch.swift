@@ -106,7 +106,7 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
         return true
     }
 
-    private func canSearch(_ query: String, pageVisible: Bool) -> Bool {
+    func canSearch(_ query: String, pageVisible: Bool) -> Bool {
         pageVisible && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

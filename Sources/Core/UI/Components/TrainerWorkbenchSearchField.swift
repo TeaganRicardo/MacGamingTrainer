@@ -50,8 +50,15 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     @State private var fieldWidth: CGFloat = 420
     @FocusState private var searchFocused: Bool
 
-    private var results: [Entry] { search(text) }
-    private var navigableResultIDs: [Entry.ID] { results.compactMap { canNavigate($0) ? $0.id : nil } }
+    private var results: [Entry] {
+        // A Pack can enumerate its entire catalog for an empty query.
+        guard presentation.canSearch(text, pageVisible: pageVisible) else { return [] }
+        return search(text)
+    }
+
+    private func navigableIDs(in entries: [Entry]) -> [Entry.ID] {
+        entries.compactMap { canNavigate($0) ? $0.id : nil }
+    }
 
     // The presentation coordinator's availability predicate means eligible
     // for selection, not whether the destination's action is enabled.
@@ -88,7 +95,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     }
 
     private func moveSelection(by offset: Int) -> Bool {
-        presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: navigableResultIDs)
+        presentation.moveSelection(by: offset, query: text, pageVisible: pageVisible, results: navigableIDs(in: results))
     }
 
     private func dismissResults() {
@@ -149,6 +156,11 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                 .onChange(of: presentation.selectedID) { _, id in
                     if let id { scroll.scrollTo(id) }
                 }
+                // Track availability on the entries being displayed. A retained
+                // page with a dismissed popover has no selection to maintain.
+                .onChange(of: navigableIDs(in: entries), initial: true) { _, ids in
+                    presentation.resultsChanged(ids)
+                }
             }
             .padding(8)
             // Budget the entire content, including its padding. AppKit owns
@@ -161,10 +173,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
             .onExitCommand(perform: dismissResults)
         }
         .onChange(of: text) { _, query in
-            presentation.queryChanged(query, pageVisible: pageVisible, results: navigableResultIDs)
-        }
-        .onChange(of: navigableResultIDs) { _, ids in
-            presentation.resultsChanged(ids)
+            presentation.queryChanged(query, pageVisible: pageVisible, results: navigableIDs(in: results))
         }
         .background {
             TrainerGamePageVisibilityObserver { visible in
