@@ -30,6 +30,8 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
       app: ${{ steps.scope.outputs.app }}
       packs: ${{ steps.scope.outputs.packs }}
+      pack_batches: ${{ steps.scope.outputs.pack_batches }}
+      pack_batch_count: ${{ steps.scope.outputs.pack_batch_count }}
       compatibility: ${{ steps.scope.outputs.compatibility }}
       macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
     steps:
@@ -67,6 +69,7 @@ jobs:
           run="$(jq -r '.run' <<< "$plan")"
           app="$(jq -r '.app' <<< "$plan")"
           packs="$(jq -c '.packs' <<< "$plan")"
+          pack_batches="$(jq -c '.pack_batches' <<< "$plan")"
           compatibility="$(jq -er '.compatibility | select(IN("none","representative","all"))' <<< "$plan")"
           macos_jobs="$(jq -c '.macos_jobs' <<< "$plan")"
           # This public repository's Bitrise pool is trusted, not a fork sandbox.
@@ -83,6 +86,8 @@ jobs:
             echo "run=$run"
             echo "app=$app"
             echo "packs=$packs"
+            echo "pack_batches=$pack_batches"
+            echo "pack_batch_count=$(jq -er 'length' <<< "$pack_batches")"
             echo "compatibility=$compatibility"
             echo "macos_jobs=$macos_jobs"
           } >> "$GITHUB_OUTPUT"
@@ -120,12 +125,21 @@ jobs:
           path: ${{ runner.temp }}/app-asset-cache
           key: &app_asset_key mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/BuildSupport/AssetCatalog.swift', 'app.json', 'build.sh') }}
 
+      # Only the post-build archive regression fixture needs Python.
+      - uses: ./.github/actions/macos-python
+
       - name: Build and verify Core App
         shell: bash
         run: |
           started=$SECONDS
           verifier="$(mktemp "$RUNNER_TEMP/mgt-build-tool.XXXXXXXX")"
           trap 'rm -f "$verifier"; echo "Core App build, verification and archive: $((SECONDS-started))s" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          # Build the actual product from an exact clean sparse checkout with
+          # no game implementation or fixture game present. Keep Git HEAD so
+          # the accepted production archive carries real source provenance.
+          git sparse-checkout set --no-cone '/Sources/' '/Tools/' '/Native/' '/Resources/' '/app.json' '/Info.plist' '/build.sh' '/AppIcon.icns' '/.gitignore' '/.github/actions/macos-python/' '/tests/test_delivered_archive_macos.py' '/tests/build_support_fixture.py'
+          test ! -e Modules && test ! -e ContractFixtures
+          test -z "$(git status --porcelain)"
           bash Tools/BuildSupport/compile.sh "$verifier"
           MGT_BUILD_TOOL="$verifier" ./build.sh --core-only | tee "$RUNNER_TEMP/app-build.log"
           grep -F "MGT_BUILD_TIMING mode=release selection=:core phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
@@ -133,6 +147,9 @@ jobs:
           archive="$RUNNER_TEMP/MacGamingTrainer.zip"
           MGT_BUILD_ROOT="$PWD" "$verifier" verify-module-build core-only --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
           shasum -a 256 "$archive" | tee -a "$GITHUB_STEP_SUMMARY"
+          # Keep SDK/signature/atomic replacement negatives against copies of
+          # this exact accepted artifact, never compile another Core.
+          python3 tests/test_delivered_archive_macos.py --archive "$archive" --build-tool "$verifier"
 
       - name: Save compiled App assets
         if: github.ref == 'refs/heads/main' && steps.app-assets.outputs.cache-hit != 'true'
@@ -149,17 +166,23 @@ jobs:
           retention-days: 14
 
   packs:
+    name: packs (${{ matrix.batch.name }})
     needs: scope
     if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.run == 'true' && needs.scope.outputs.packs != '[]'
     runs-on: mgt-bitrise-mac
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        batch: ${{ fromJSON(needs.scope.outputs.pack_batches) }}
     env:
       DEVELOPER_DIR: *packaging_developer_dir
       LANG: en_US.UTF-8
       LC_ALL: en_US.UTF-8
       LANGUAGE: en
       MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
-      PACKS_JSON: ${{ needs.scope.outputs.packs }}
+      PACKS_JSON: ${{ toJSON(matrix.batch.packs) }}
     steps:
       - *checkout
       - uses: ./.github/actions/macos-python
@@ -200,7 +223,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: github.event_name == 'push' || env.MGT_CI_FULL == '1'
         with:
-          name: MGT-pack-candidates-${{ github.sha }}
+          name: MGT-pack-candidates-${{ github.sha }}${{ needs.scope.outputs.pack_batch_count != '1' && format('-{0}', matrix.batch.name) || '' }}
           path: ${{ runner.temp }}/pack-candidates/
           retention-days: 14
 
@@ -393,6 +416,7 @@ jobs:
           RUN: ${{ needs.scope.outputs.run }}
           APP_PLANNED: ${{ needs.scope.outputs.app }}
           PACKS_PLANNED: ${{ needs.scope.outputs.packs }}
+          PACK_BATCHES_PLANNED: ${{ needs.scope.outputs.pack_batches }}
           COMPATIBILITY_PLANNED: ${{ needs.scope.outputs.compatibility }}
           MACOS_JOBS_PLANNED: ${{ needs.scope.outputs.macos_jobs }}
           APP: ${{ needs.app.result }}
@@ -409,6 +433,14 @@ jobs:
           [ "$APP_PLANNED" = true ] || [ "$APP_PLANNED" = false ] || exit 1
           jq -e 'type == "array"' <<< "$MACOS_JOBS_PLANNED" >/dev/null
           jq -e 'type == "array"' <<< "$PACKS_PLANNED" >/dev/null
+          jq -e --argjson packs "$PACKS_PLANNED" '
+            type == "array" and
+            all(.[]; .packs as $ids |
+              ($ids | type == "array" and length >= 1 and length <= 5) and
+              (.name == ($ids | join("+")))) and
+            ([.[].packs[]] | sort) == ($packs | sort) and
+            ([.[].packs[]] | unique | length) == ($packs | length)
+          ' <<< "$PACK_BATCHES_PLANNED" >/dev/null
           case "$COMPATIBILITY_PLANNED:$COMPATIBILITY" in
             none:skipped|representative:success|all:success) ;;
             *) exit 1 ;;

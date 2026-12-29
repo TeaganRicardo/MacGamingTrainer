@@ -2,6 +2,7 @@
 """The delivered ZIP passes only if a fresh extraction of it verifies."""
 
 
+import argparse
 import hashlib
 import json
 import os
@@ -46,6 +47,17 @@ def verify_real_core_only_build(root, build_tool):
     assert receipt["bytes"] == native_zip.stat().st_size
     assert receipt["sha256"] == hashlib.sha256(native_zip.read_bytes()).hexdigest()
     subprocess.run(["shasum", "-a", "256", "-c", native_zip.name + ".sha256"], cwd=candidates, check=True)
+    verify_core_archive(root, build_tool, source, native_zip)
+
+
+def verify_core_archive(root, build_tool, source, native_zip):
+    """Reuse the producer's exact accepted ZIP, not a second Core build."""
+    assert not (source / "Modules").exists()
+    assert not (source / "ContractFixtures").exists()
+    expected_digest = hashlib.sha256(native_zip.read_bytes()).hexdigest()
+    dist = root / "archive-extraction"
+    env = dict(os.environ, MGT_BUILD_ROOT=str(source), MGT_BUILD_TOOL=str(build_tool),
+               MGT_BUILD_OUTPUT_DIR=str(dist), PYTHONDONTWRITEBYTECODE="1")
     subprocess.run(["ditto", "-x", "-k", str(native_zip), str(dist)], check=True)
     plan = json.loads(subprocess.check_output([build_tool, "product-selection", ":core"], cwd=source, env=env))
     assert plan["id"] == "core-only" and plan["moduleIDs"] == plan["swiftWorkerIDs"] == plan["modules"] == []
@@ -57,8 +69,15 @@ def verify_real_core_only_build(root, build_tool):
     for empty in (resources / "Modules", contents / "Helpers"):
         assert empty.is_dir() and not empty.is_symlink() and not list(empty.iterdir()), empty
     assert not (resources / "Backend").exists()
-    identity = plistlib.loads((contents / "Info.plist").read_bytes())["MGTBuildIdentity"]
+    product_info = plistlib.loads((contents / "Info.plist").read_bytes())
+    source_info = plistlib.loads((source / "Info.plist").read_bytes())
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        assert product_info[key] == source_info[key]
+    identity = product_info["MGTBuildIdentity"]
     assert identity["productSelection"] == "core-only" and identity["moduleIDs"] == []
+    if (source / ".git").exists():
+        revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=source, text=True).strip()
+        assert identity["sourceRevision"] == revision and identity["sourceState"] == "clean"
 
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
     args = ["core-only", "--dist-dir", str(dist), "--linked-sdk", sdk, "--require-python-free", "--require-lldb-free",
@@ -94,7 +113,7 @@ def verify_real_core_only_build(root, build_tool):
     data["FixtureSignatureTamper"] = True
     info.write_bytes(plistlib.dumps(data))
     refuses(damaged, sdk, "codesign")
-    assert hashlib.sha256(native_zip.read_bytes()).hexdigest() == receipt["sha256"]
+    assert hashlib.sha256(native_zip.read_bytes()).hexdigest() == expected_digest
     print("core_only_build_and_archive_ok")
 
 
@@ -145,6 +164,20 @@ def test_unchanged_game_libraries_keep_their_identity():
 
 
 if __name__ == "__main__":
-    test_unchanged_game_libraries_keep_their_identity()
-    test_delivered_archive_rejects_bad_content_and_signatures()
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--standalone-export", action="store_true", help="Build the explicit no-Git source export")
+    mode.add_argument("--archive", type=Path, help="Use the current Core producer's exact archive")
+    parser.add_argument("--build-tool", type=Path)
+    args = parser.parse_args()
+    if bool(args.archive) != bool(args.build_tool):
+        parser.error("--archive needs its producer's --build-tool")
+    if args.archive:
+        with tempfile.TemporaryDirectory(prefix="mgt-delivered-archive-") as temporary:
+            verify_core_archive(Path(temporary), args.build_tool.resolve(strict=True), ROOT,
+                                args.archive.resolve(strict=True))
+    elif args.standalone_export:
+        test_delivered_archive_rejects_bad_content_and_signatures()
+    else:
+        test_unchanged_game_libraries_keep_their_identity()
     print("delivered_archive_ok")

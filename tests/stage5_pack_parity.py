@@ -1,9 +1,9 @@
-"""Mount the already-built signed pack candidates, compiling one test Core.
+"""Mount either verified current Pack producers or pinned released Packs.
 
-Not a discovered test: the existing pack-candidate job runs this only after
-all production modules have migrated. Full scope exercises each pack's owner
-journey once, then tests isolation with all installed together. A selected-pack
-run reuses that candidate.
+The producer runs each selected owner's current-source journey and applicable
+released-data upgrade. The separate compatibility consumer mounts exactly
+the old signed releases with today's Core, using only the shared isolation
+journey; it never compiles a game Worker or its owner test code.
 """
 from __future__ import annotations
 
@@ -25,6 +25,9 @@ from swift_fixture_layout import ROOT, SWIFT_CORE_MODULE, SwiftModule
 from swiftpm_offline_fixture import build_offline_fixture
 
 from module_inventory import discover_module_manifests
+from released_pack_compatibility import (
+    coinstall_cohorts, download_releases, selected_releases, verify_released_signatures,
+)
 
 
 def owner_inputs(root: Path = ROOT) -> dict[str, tuple[Path, Path]]:
@@ -52,7 +55,7 @@ def registry_source(inputs: dict[str, tuple[Path, Path]]) -> str:
     """Only the test executable links owner assertions; Core has no game names."""
     rows = [f"        MountedPackParityCase({json.dumps(game)}, owner: {fixture.stem}.self)"
             for game, (_, fixture) in inputs.items()]
-    return "@MainActor enum MountedPackParityRegistry {\n    static let cases = [\n" + ",\n".join(rows) + "\n    ]\n}\n"
+    return "@MainActor enum MountedPackParityRegistry {\n    static let cases: [MountedPackParityCase] = [\n" + ",\n".join(rows) + "\n    ]\n}\n"
 
 
 def owner_hook(script: Path, hook: str, *, home: Path, module: Path, pack: Path, cwd: Path, env: dict[str, str]) -> None:
@@ -108,10 +111,10 @@ def verified_candidates(receipts: Path, candidate_dir: Path, inputs: dict[str, t
 RELEASED_DATA_ROOT = Path("Library/Application Support/MacGamingTrainer")
 
 
-def released_upgrade_inputs(inputs: dict[str, tuple[Path, Path]]) -> dict[str, dict]:
+def released_upgrade_inputs(games) -> dict[str, dict]:
     result = {}
-    for game, (_, source) in inputs.items():
-        capture = source.parent / "released_v0.6.1.json"
+    for game in games:
+        capture = ROOT / "Modules" / game / "tests/pack_parity/released_v0.6.1.json"
         if capture.is_file():
             result[game] = json.loads(capture.read_bytes())
     return result
@@ -178,6 +181,76 @@ def verify_released_upgrade(home: Path, captures: dict[str, dict], originals: di
             assert path.read_bytes() == data, path
 
 
+def stage_verified_packs(base: Path, candidates: dict[str, tuple[Path, str]], verifier: Path, *,
+                         released: bool = False) -> tuple[Path, dict[str, str], dict[str, str]]:
+    artifacts = base / "verified-packs"
+    artifacts.mkdir()
+    build_env = {**os.environ, "MGT_BUILD_ROOT": str(ROOT)}
+    fingerprints = {}
+    # Only inspect and extract accepted bytes. The release consumer must
+    # never substitute the current source module for the old sealed Pack.
+    for game, (archive, version) in candidates.items():
+        extracted = base / (game + "-extracted")
+        extracted.mkdir()
+        subprocess.run(["ditto", "-x", "-k", str(archive), str(extracted)], check=True)
+        pack = extracted / f"{game}.pack"
+        if list(extracted.iterdir()) != [pack]:
+            raise AssertionError(f"{game}: candidate did not extract one expected pack root")
+        receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
+        if receipt["id"] != game or receipt["packVersion"] != version:
+            raise AssertionError(f"{game}: extracted pack identity differs from its candidate")
+        if released:
+            verify_released_signatures(pack)
+        fingerprints[game] = hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest()
+        pack.rename(artifacts / pack.name)
+
+    return artifacts, fingerprints, build_env
+
+
+def compile_mounted_harness(base: Path, inputs: dict[str, tuple[Path, Path]]) -> Path:
+    fixtures = ROOT / "tests/fixtures/swift"
+    executable = base / "MountedPackParity"
+    registry = base / "MountedPackParityRegistry.swift"
+    registry.write_text(registry_source(inputs))
+    # Only producer owner fixtures need the test-only peer constructor.
+    # Compatibility mounts production Workers through the untouched Core.
+    patched = {}
+    if inputs:
+        session_source = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
+        session_fixture = base / session_source.name
+        session_fixture.write_text(session_source.read_text() + "\n" +
+                                   (fixtures / "pack_parity/FixturePackSession.swift").read_text())
+        patched[session_source] = session_fixture
+    build_offline_fixture(
+        "stage5_four_pack_mounted_parity" if inputs else "stage5_released_pack_compatibility",
+        patched=patched,
+        modules=[SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)],
+        support_flags=("-parse-as-library", "-swift-version", "5"),
+        harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", fixtures / "pack_parity/ReleasedDataUpgrade.swift",
+                         registry, fixtures / "NativeAccessibility.swift",
+                         fixtures / "InMemoryDefaults.swift", ROOT / "Sources/ProductMigrations.swift",
+                         *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
+        output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
+    )
+    # The executable has no App bundle. It reads Core's own texts beside itself.
+    for language in ("en", "zh-CN"):
+        shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", base / f"{language}.lproj")
+    return executable
+
+
+def isolated_install(scenario: Path) -> tuple[Path, Path, dict[str, str]]:
+    home = scenario / "home"
+    home.mkdir(parents=True, mode=0o700)
+    installed = home / "Library/Application Support/MacGamingTrainer/Modules"
+    installed.mkdir(parents=True)
+    env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(scenario)}
+    # A legacy source resource path must not repair an incomplete Pack.
+    for key in ("MGT_MODULE_RESOURCES_ROOT", "MGT_WORKER_LOCALIZATION_FILES", "MGT_SWIFTPM_MODULES",
+                "GH_TOKEN", "GITHUB_TOKEN"):
+        env.pop(key, None)
+    return home, installed, env
+
+
 def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[str], verifier: Path) -> None:
     if sys.platform != "darwin":
         raise RuntimeError("Stage 5 mounted pack parity requires macOS")
@@ -190,51 +263,9 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
     verifier = verifier.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="mgt-stage5-pack-parity-") as temporary:
         base = Path(temporary)
-        artifacts = base / "verified-packs"
-        artifacts.mkdir()
-        build_env = {**os.environ, "MGT_BUILD_ROOT": str(ROOT)}
-        fingerprints = {}
-        # Never compile a Worker here. These are the exact signed candidate
-        # archives whose build/probe/extraction already ran in this CI step.
-        for game, (archive, version) in candidates.items():
-            extracted = base / (game + "-extracted")
-            extracted.mkdir()
-            subprocess.run(["ditto", "-x", "-k", str(archive), str(extracted)], check=True)
-            pack = extracted / f"{game}.pack"
-            if list(extracted.iterdir()) != [pack]:
-                raise AssertionError(f"{game}: candidate did not extract one expected pack root")
-            receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
-            if receipt["id"] != game or receipt["packVersion"] != version:
-                raise AssertionError(f"{game}: extracted pack identity differs from its candidate")
-            fingerprints[game] = hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest()
-            pack.rename(artifacts / pack.name)
-
-        fixtures = ROOT / "tests/fixtures/swift"
-        executable = base / "MountedPackParity"
-        registry = base / "MountedPackParityRegistry.swift"
-        registry.write_text(registry_source(inputs))
-        # One Core build for individual owner journeys, combined isolation,
-        # and released data upgrade. No legacy SwiftUI game module is compiled.
-        # Append a test-only transport constructor in the same Swift file as
-        # the private initializer. The real mounted sessions are unchanged.
-        session_source = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
-        session_fixture = base / session_source.name
-        session_fixture.write_text(session_source.read_text() + "\n" +
-                                   (fixtures / "pack_parity/FixturePackSession.swift").read_text())
-        build_offline_fixture(
-            "stage5_four_pack_mounted_parity", patched={session_source: session_fixture},
-            modules=[SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)],
-            support_flags=("-parse-as-library", "-swift-version", "5"),
-            harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", fixtures / "pack_parity/ReleasedDataUpgrade.swift",
-                             registry, fixtures / "NativeAccessibility.swift",
-                             fixtures / "InMemoryDefaults.swift", ROOT / "Sources/ProductMigrations.swift",
-                             *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
-            output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
-        )
-        # The executable has no App bundle. It reads Core's own texts beside itself.
-        for language in ("en", "zh-CN"):
-            shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", base / f"{language}.lproj")
-        scopes = (*inputs, "all") if inputs.keys() == all_inputs.keys() and len(inputs) > 1 else tuple(inputs)
+        artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier)
+        executable = compile_mounted_harness(base, inputs)
+        scopes = (*inputs, "all") if len(inputs) > 1 else tuple(inputs)
         released_captures = released_upgrade_inputs(inputs)
         released_games = tuple(released_captures)
         if released_games:
@@ -244,14 +275,7 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
             coinstalled = scope == "all"
             games = released_games if upgrade else tuple(inputs) if coinstalled else (scope,)
             scenario = base / scope
-            home = scenario / "home"
-            home.mkdir(parents=True, mode=0o700)
-            installed = home / "Library/Application Support/MacGamingTrainer/Modules"
-            installed.mkdir(parents=True)
-            env = {**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "TMPDIR": str(scenario)}
-            # A legacy source resource path must not repair an incomplete pack.
-            for key in ("MGT_MODULE_RESOURCES_ROOT", "MGT_WORKER_LOCALIZATION_FILES", "MGT_SWIFTPM_MODULES"):
-                env.pop(key, None)
+            home, installed, env = isolated_install(scenario)
             originals = prepare_released_upgrade(home, released_captures) if upgrade else {}
             for game in games:
                 module, source = inputs[game]
@@ -302,11 +326,84 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
         print("stage5_four_pack_parity_ok" if inputs.keys() == all_inputs.keys() else "stage5_selected_pack_parity_ok")
 
 
+def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
+    if sys.platform != "darwin":
+        raise RuntimeError("Released Pack compatibility requires macOS")
+    pins = selected_releases(mode)
+    cohorts = coinstall_cohorts(pins)
+    verifier = verifier.resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="mgt-released-pack-compatibility-") as temporary:
+        base = Path(temporary)
+        downloads = download_releases(pins, base)
+        candidates = {pin.id: (downloads[pin.id], pin.version) for pin in pins}
+        for pin in pins:
+            print(f"Verified published Pack {pin.id} {pin.version} {pin.revision} {pin.sha256}", flush=True)
+        artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier, released=True)
+        # No current Module owner assertions or game-specific preparation are
+        # compiled. The actual old Worker/manifest drive the generic journey.
+        executable = compile_mounted_harness(base, {})
+        # Representative Core verification proves the shared contract.
+        # Broad compatibility also checks the historical data upgrade on
+        # published Workers, using the existing byte-exact captures, not
+        # current game owner assertions or a newly compiled game Worker.
+        released_captures = released_upgrade_inputs(candidates) if mode == "all" else {}
+        for index, cohort in enumerate(cohorts):
+            games = [pin.id for pin in cohort]
+            scenarios = [("compatibility", games)]
+            if released_captures:
+                upgrade_games = [game for game in games if game in released_captures]
+                if index:
+                    # The overlapping anchor already had its data checked.
+                    upgrade_games = [game for game in upgrade_games if game != pins[0].id]
+                if upgrade_games:
+                    scenarios.append(("compatibility-upgrade", upgrade_games))
+            for scope, games in scenarios:
+                upgrade = scope == "compatibility-upgrade"
+                scenario = base / f"{scope}-{index}"
+                home, installed, env = isolated_install(scenario)
+                captures = {game: released_captures[game] for game in games} if upgrade else {}
+                originals = prepare_released_upgrade(home, captures) if upgrade else {}
+                for game in games:
+                    pack = installed / f"{game}.pack"
+                    shutil.copytree(artifacts / pack.name, pack)
+                    receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
+                    if (receipt["id"] != game or
+                            hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprints[game]):
+                        raise AssertionError(f"{game}: copied compatibility Pack identity differs from release")
+                phase = scenario / "phase"
+                env["MGT_FIXTURE_PHASE_FILE"] = str(phase)
+                completion = "stage5_released_pack_upgrade_scope_ok" if upgrade else "stage5_released_pack_compatibility_scope_ok"
+                journey = "native.stage5_released_pack_upgrade" if upgrade else "native.stage5_released_pack_compatibility"
+                run = launch_fixture([str(executable), str(home), scope, *games],
+                                     journey=journey, provisional=True, budgets={journey: 300.0},
+                                     native_completion=completion, phase_file=phase, environ=env, cwd=scenario,
+                                     env=env, text=True, capture_output=True)
+                print(run.stdout, end="")
+                lines = run.stdout.splitlines()
+                if run.returncode or completion not in lines:
+                    raise RuntimeError(f"Released Pack {scope} failed for {games} ({run.returncode}):\n{run.stderr}")
+                marker = "stage5_released_data_upgrade_ok " if upgrade else "stage5_released_pack_compatible "
+                actual = [line.removeprefix(marker) for line in lines if line.startswith(marker)]
+                if actual != games:
+                    raise AssertionError(f"Expected released Pack {scope} receipts {games}, got {actual}")
+                if upgrade:
+                    verify_released_upgrade(home, captures, originals)
+        print("stage5_released_pack_compatibility_ok")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--receipts", type=Path, required=True)
-    parser.add_argument("--candidate-dir", type=Path, required=True)
-    parser.add_argument("--selected", type=json.loads, required=True)
+    parser.add_argument("--receipts", type=Path)
+    parser.add_argument("--candidate-dir", type=Path)
+    parser.add_argument("--selected", type=json.loads)
+    parser.add_argument("--compatibility", choices=("representative", "all"))
     parser.add_argument("--verifier", type=Path, required=True)
     args = parser.parse_args()
-    run_stage5_pack_parity(args.receipts, args.candidate_dir, args.selected, args.verifier)
+    if args.compatibility:
+        if any(value is not None for value in (args.receipts, args.candidate_dir, args.selected)):
+            parser.error("Released Pack compatibility does not consume current producer candidates")
+        run_released_pack_compatibility(args.compatibility, args.verifier)
+    else:
+        if any(value is None for value in (args.receipts, args.candidate_dir, args.selected)):
+            parser.error("Producer verification requires --receipts, --candidate-dir and --selected")
+        run_stage5_pack_parity(args.receipts, args.candidate_dir, args.selected, args.verifier)

@@ -1,6 +1,46 @@
 # Mounted production pack parity
 
-[`tests/stage5_pack_parity.py`](../../../stage5_pack_parity.py) opens the built packs in the Core App's real page, each game's full owner journey alone, then all packs in one process for a shared-window isolation check. The combined check edits available detached settings through real native controls and verifies a fresh independent Worker receipt for every pack, including read-only packs; it does not repeat per-game Save, layout or live-peer fixtures. It is not a discovered test: the `packs` job in CI runs it once, on the packs that the job has just built and verified. No Worker is built again for it.
+[`tests/stage5_pack_parity.py`](../../../stage5_pack_parity.py) opens the built packs in the Core App's real page, each game's full owner journey alone, then the selected Pack batch in one process for a shared-window isolation check when it contains at least two Packs. The combined check edits available detached settings through real native controls and verifies a fresh independent Worker receipt for every pack, including read-only packs; it does not repeat per-game Save, layout or live-peer fixtures. It is not a discovered test: the `packs` job in CI runs it once, on the packs that the job has just built and verified. No Worker is built again for it.
+
+## Released Pack compatibility (Core consumer)
+
+Ordinary Core implementation changes also mount a fixed representative set of
+real, previously verified published Packs; shared installer/protocol/schema
+changes use the entire supported release corpus. This is independent of the
+current producer candidates. The same generic co-install journey starts real
+released Workers, edits available detached settings through native controls,
+checks fresh scoped replies, retains distinct page/Worker identities and
+retires every Worker. No current game owner assertion code is compiled.
+
+```sh
+# CI provides a read-only GH_TOKEN to download the immutable release assets.
+python3 tests/stage5_pack_parity.py --compatibility representative --verifier "$verifier"
+python3 tests/stage5_pack_parity.py --compatibility all --verifier "$verifier"
+```
+
+The [release pins](../../pack_compatibility/releases.json) name the exact
+published tag, source commit, versioned inner ZIP, size and independently
+recorded SHA-256. The driver checks the remote source tags, release metadata,
+ZIP and sidecar bytes before extraction; verifies the sealed manifest/resources
+with the current production validator and actual Mach-O signatures; and mounts
+those identical bytes without current-source substitution, re-signing, or a
+rebuilt Worker. Missing or changed publication data fails the required job.
+
+The initial pins are the five independent 0.7.0-era Pack releases produced at
+`08a3592265e31c77092fa8a05056f74409f2fc6e`. Dead Cells, Hades II and Lies of P
+form the representative set: resident overlay, Lua/shared speed and staged
+save, quit reset, and a Worker without retained-outcome recovery/stopped-only
+restore. A representative run does not grow with the number of new modules.
+Broad runs mount every pinned identity, in cohorts of up to ten, with a
+shared real released Pack between cohorts. Current-source declarations and
+new/unpublished/changed Pack producers must still pass their own checks.
+
+Add a new pinned Pack only after its actual independent publication is
+verified, and preserve supported older contract evidence when updating the
+pins. Do not point them to a mutable latest asset or unverified build.
+The native harness is compiled from current Core source once for the selected
+corpus; the separate Core App producer/verification job retains signed App
+artifact proof. Compatibility does not claim real-game behavior.
 
 The job passes one `MGT_ARTIFACT_RESULT` line for each pack, as `Tools/prepare_release_artifact.sh` prints it:
 
@@ -23,10 +63,13 @@ The packs run here without a game. Connecting to a real game, Rosetta, downloade
 
 ### Last released built-in data upgrade
 
-The additional `upgrade` scope reuses the same compiled Core harness and exact
-signed Pack candidates from this job. It does not build Workers again or fetch
-an earlier release during CI. It uses its own fresh HOME and checks the old
-release's data **before** deliberate preset loads and restores.
+The producer's additional `upgrade` scope reuses the same compiled Core
+harness and exact signed current Pack candidates. Broad released compatibility
+also applies these byte-exact historical captures to the pinned prior signed
+Pack Workers, using the current Core as consumer. This preserves Core migration
+evidence on a Core-only storage/lifecycle change without requiring fresh game
+producers. Neither mode rebuilds Workers. Each uses a fresh HOME and checks
+old data **before** deliberate preset loads and restores.
 
 Each released module owns its `Modules/<id>/tests/pack_parity/released_v0.6.1.json`
 with its exact historical data and expected upgrade behavior. These capture

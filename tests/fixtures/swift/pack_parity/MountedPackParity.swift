@@ -668,12 +668,31 @@ struct MountedPackParityCase {
 @main
 struct FourPackParityJourney {
     @MainActor static func main() throws {
-        guard CommandLine.arguments.count == 3 else { throw CocoaError(.fileReadUnknown) }
+        guard CommandLine.arguments.count >= 3 else { throw CocoaError(.fileReadUnknown) }
         NSApplication.shared.setActivationPolicy(.accessory)
         enableNativeAccessibility()
-        let allCases = MountedPackParityRegistry.cases
         let scope = CommandLine.arguments[2]
         let home = URL(fileURLWithPath: CommandLine.arguments[1])
+        if scope == "compatibility-upgrade" {
+            let ids = Array(CommandLine.arguments.dropFirst(3))
+            guard !ids.isEmpty, Set(ids).count == ids.count else { throw CocoaError(.fileReadUnknown) }
+            try ReleasedDataUpgrade.run(home: home, ids: ids)
+            print("stage5_released_pack_upgrade_scope_ok")
+            return
+        }
+        if scope == "compatibility" {
+            let ids = Array(CommandLine.arguments.dropFirst(3))
+            guard ids.count >= 2, Set(ids).count == ids.count else { throw CocoaError(.fileReadUnknown) }
+            let journey = MountedPackParity(home: home, defaults: InMemoryDefaults())
+            journey.start(expected: Set(ids))
+            journey.checkCoInstalled(ids: ids)
+            journey.finish(expected: Set(ids))
+            for id in ids { print("stage5_released_pack_compatible \(id)") }
+            print("stage5_released_pack_compatibility_scope_ok")
+            return
+        }
+        guard CommandLine.arguments.count == 3 else { throw CocoaError(.fileReadUnknown) }
+        let allCases = MountedPackParityRegistry.cases
         if scope == "upgrade" {
             try ReleasedDataUpgrade.run(home: home, ids: allCases.map(\.id))
             print("stage5_pack_parity_scope_ok_upgrade")

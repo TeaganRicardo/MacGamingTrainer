@@ -138,8 +138,7 @@ final class Router {
     /// Released compatibility is a separate consumer check, not a fresh
     /// producer build. The compatibility corpus owns its own immutable pins.
     func compatibilityOnlyInput(_ path: String) -> Bool {
-        path.hasPrefix("tests/fixtures/pack_compatibility/") ||
-            path == "tests/fixtures/swift/pack_parity/ReleasedPackCompatibility.swift"
+        path.hasPrefix("tests/fixtures/pack_compatibility/") || path == "tests/released_pack_compatibility.py"
     }
 
     func compatibilityMode(_ paths: [String], app: Bool) -> String {

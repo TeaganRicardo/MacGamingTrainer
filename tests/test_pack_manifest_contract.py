@@ -18,13 +18,14 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from module_inventory import discover_module_manifests
 from build_support_fixture import compile_build_tool
 
-# Cover every discovered owner without coupling the Core test to game IDs.
-MODULE_DIRS = {game_id: manifest.parent for game_id, manifest in discover_module_manifests(ROOT).items()}
-MODULE_DIRS["reference_fixture"] = ROOT / "ContractFixtures/reference_module"
-MODULE_DIRS["reference_pack"] = ROOT / "ContractFixtures/reference_pack"
+# Fixed contract representatives. Real producers verify their own signed files;
+# the current-tree declaration scan below never creates a staged Pack.
+MODULE_DIRS = {
+    "reference_fixture": ROOT / "ContractFixtures/reference_module",
+    "reference_pack": ROOT / "ContractFixtures/reference_pack",
+}
 
 FORBIDDEN_TOP_LEVEL_KEYS = {
     "frontend",
@@ -424,6 +425,7 @@ else: raise AssertionError(sys.argv)
         )
         return pack_dir / "pack.json"
 
+    @unittest.skipUnless(sys.platform == "linux", "Portable release wrapper transaction and SDK spy")
     def test_candidate_pair_not_replaced_on_known_failure(self) -> None:
         # Exercise the real wrapper publication logic, independently of the
         # signed Mac compiler journey, without building another Worker.
@@ -548,6 +550,7 @@ done
             self.assertEqual(json.loads((root / "pack/pack.json").read_text())["worker"]["architectures"], [os.uname().machine])
             self.assertEqual(env["SDKROOT"], str(root / "incorrect-sdk"))
 
+    @unittest.skipUnless(sys.platform == "linux", "Portable declaration projection; Darwin compiler SDK has its own case")
     def test_frontend_free_pack_platform_and_binding(self) -> None:
         # Both the emitter and source verifier use the same pure pack platform.
         # Inert payload is only a portable manifest test; the hosted native
@@ -636,10 +639,44 @@ done
             self.assertIn("requires macOS", refusal.stderr)
             self.assertFalse(zip_path.exists())
 
-    def test_emit_and_verify_pack_for_all_modules(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="mgt-emit-all-") as td:
+    @unittest.skipUnless(sys.platform == "linux", "Portable representative resource and command declaration contract")
+    def test_emit_and_verify_pack_contract(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-emit-contract-") as td:
             base = Path(td)
-            for game_id, module_dir in MODULE_DIRS.items():
+            # One native-bearing representative exercises file inventory,
+            # dependency refusal, TimeWarp license and runtime/source metadata
+            # projection independently of the number of real game producers.
+            native_source = base / "source"
+            shutil.copytree(MODULE_DIRS["reference_pack"], native_source)
+            manifest_file = native_source / "module.json"
+            raw = json.loads(manifest_file.read_bytes())
+            raw["nativeLibraries"] = [
+                {"source": "library.c", "filename": "libFixture.dylib", "architectures": ["arm64", "x86_64"]},
+            ]
+            (native_source / "library.c").write_text("int fixture(void) { return 0; }\n")
+            raw["buildRequirements"]["processTimeWarp"] = True
+            raw["supportedBuild"] = {
+                "architecture": "arm64", "uuid": "B1234567-1234-1234-1234-123456789ABC",
+                "originalExecutableSHA256": "a" * 64, "steamBuildID": "1",
+                "buildVersion": "fixture", "referenceDirectory": "evidence",
+            }
+            (native_source / "evidence").mkdir()
+            manifest_file.write_text(json.dumps(raw))
+            workbench = native_source / "workbench.json"
+            plan = json.loads(workbench.read_bytes())
+            from fixtures.pack_choice_editor import declaration
+            editor = declaration()
+            editor["editor"]["inputs"][0]["retainChoice"] = True
+            editor["editor"]["actions"][1].update(subject="editMode", inputIDs=["editMode"])
+            editor["editor"]["layout"]["settingsSubject"] = "editSubject"
+            plan["sections"][1]["groups"].append(editor)
+            workbench.write_text(json.dumps(plan))
+            commands = native_source / "commands.json"
+            rows = json.loads(commands.read_bytes())
+            rows[0]["pureObservation"] = True
+            commands.write_text(json.dumps(rows))
+            for game_id, module_dir in (("reference_fixture", MODULE_DIRS["reference_fixture"]),
+                                        ("reference_pack", native_source)):
                 pack_dir = base / game_id
                 pack_json_path = self.stage_pack_tree(game_id, module_dir, pack_dir)
                 self.assertTrue(pack_json_path.is_file(), game_id)
@@ -718,6 +755,37 @@ done
                 # Exercise each real dependency against the exact tree just verified.
                 self.check_required_native_resources(game_id, module_dir / "module.json", pack_dir, pack_json_path,
                                                      native_resource_paths(module))
+
+    @unittest.skipUnless(sys.platform == "linux", "Current source declaration scan is portable")
+    def test_current_pack_declarations_without_artifacts(self) -> None:
+        self.run_tool("validate-pack-declarations", "--all")
+
+        # Prove the source gate reads actual current resources with the same
+        # runtime contract. There is no Worker, archive or emitted pack.json
+        # to accidentally satisfy it using the previous released declaration.
+        with tempfile.TemporaryDirectory(prefix="mgt-declarations-") as temporary:
+            root = Path(temporary)
+            module = root / "Modules/reference_pack"
+            shutil.copytree(MODULE_DIRS["reference_pack"], module)
+            for name in ("Info.plist", "app.json"):
+                shutil.copy2(ROOT / name, root / name)
+
+            def check():
+                return subprocess.run([str(self.build_tool), "validate-pack-declarations", "--all"],
+                                      cwd=root, env=dict(os.environ, MGT_BUILD_ROOT=str(root)),
+                                      capture_output=True, text=True)
+
+            result = check()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            workbench = module / "workbench.json"
+            plan = json.loads(workbench.read_bytes())
+            plan["sections"][0]["groups"][0]["metrics"][0]["title"] = "referencePack.missing"
+            workbench.write_text(json.dumps(plan))
+            result = check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("referencePack.missing", result.stderr)
+            self.assertFalse(list(root.rglob("pack.json")))
+            self.assertFalse(list(root.rglob("*.zip")))
 
     def check_required_native_resources(self, game_id, declaration, pack, pack_json, required):
         original = pack_json.read_bytes()
@@ -1089,6 +1157,7 @@ done
                 self.assertIn("colliding on-disk paths", refused.stderr)
                 self.assertEqual(collision_manifest.read_bytes(), before)
 
+    @unittest.skipUnless(sys.platform == "linux", "Portable resource catalog validation")
     def test_declared_resource_catalog(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-resource-contract-") as td:
             base = Path(td)
@@ -1181,6 +1250,7 @@ done
             reseal("workbench.json", json.dumps(dynamic))
             self.run_tool("verify-pack", pack)
 
+    @unittest.skipUnless(sys.platform == "linux", "Portable availability declaration validation")
     def test_live_workbench_availability_contract(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-live-availability-") as td:
             base = Path(td)
@@ -1339,6 +1409,7 @@ done
             self.assertNotEqual(refused.returncode, 0, refused.stdout)
             self.assertIn("session.localDisconnect is required", refused.stderr)
 
+    @unittest.skipUnless(sys.platform == "linux", "Portable workbench shape and localization validation")
     def test_declared_workbench_refusals(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-workbench-") as td:
             pack = Path(td) / "pack"

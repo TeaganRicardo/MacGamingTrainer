@@ -148,7 +148,21 @@ def log(*row):
     with open(os.environ["JOURNAL"], "a") as out: out.write(json.dumps(row) + "\n")
 sha = os.environ["GITHUB_SHA"]
 if cmd == "gh":
-    if args[0] == "api":
+    if args[0] == "api" and "/artifacts?" in args[1]:
+        assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['CANDIDATE_RUN']}/artifacts?per_page=100"
+        assert "--paginate" in args and "select(.expired == false)" in args[-1]
+        prefix = "MGT-pack-candidates-" + sha
+        suffixes = {
+            "batched": ["-alpha", "-beta"],
+            "missing-batch": ["-alpha"],
+            "duplicate-batch": ["-alpha", "-alpha+beta"],
+            "mixed-batch": ["", "-alpha"],
+            "wrong-batch": ["-alpha_extra", "-beta"],
+            "batched-corrupt": ["-alpha", "-beta"],
+        }.get(mode, [""])
+        print("\n".join(prefix + suffix for suffix in suffixes))
+        log("artifacts")
+    elif args[0] == "api":
         log("run", args[-1])
         value = dict(head_sha=sha, head_branch="main", repository=dict(full_name=os.environ["GITHUB_REPOSITORY"]),
                      path=".github/workflows/build2-macos.yml@main", event="workflow_dispatch", status="completed", conclusion="success")
@@ -163,11 +177,17 @@ if cmd == "gh":
         assert args[2] == os.environ["CANDIDATE_RUN"]
         assert args[args.index("--repo") + 1] == os.environ["GITHUB_REPOSITORY"]
         kind = "core" if name == "MacGamingTrainer-" + sha else "packs"
-        assert name == ("MacGamingTrainer-" if kind == "core" else "MGT-pack-candidates-") + sha
-        log("download", kind)
+        prefix = ("MacGamingTrainer-" if kind == "core" else "MGT-pack-candidates-") + sha
+        assert name == prefix or (kind == "packs" and name.startswith(prefix + "-"))
+        suffix = name.removeprefix(prefix)
+        ids = suffix[1:].split("+") if suffix else []
+        log("download", kind + (":" + "+".join(ids) if ids else ""))
         for path in (pathlib.Path(os.environ["ARTIFACTS"]) / kind).iterdir():
             if mode == "missing-beta" and "-beta-" in path.name: continue
+            if ids and not any("-" + game + "-" in path.name for game in ids): continue
             shutil.copy2(path, out / path.name)
+            if mode == "batched-corrupt" and "-beta-" in path.name and path.suffix == ".zip":
+                with (out / path.name).open("ab") as changed: changed.write(b"changed")
     elif args[:2] == ["release", "view"]:
         log("prior-pack", args[2])
         if mode == "missing-prior": sys.exit(1)
@@ -259,6 +279,14 @@ else: raise AssertionError(cmd)
         rows = run(target="pack", pack="alpha", expected={"alpha": digests["alpha"]}, succeeds=True)
         assert [row[1] for row in rows if row[0] == "download"] == ["packs"]
         assert [row[1] for row in rows if row[0] == "publish"] == ["alpha"]
+        rows = run("batched", succeeds=True)
+        assert [row[1] for row in rows if row[0] == "download"] == ["core", "packs:alpha", "packs:beta"]
+        assert [row[1] for row in rows if row[0] == "publish"] == ["alpha", "beta", "core"]
+        rows = run("batched", target="pack", pack="beta", expected={"beta": digests["beta"]}, succeeds=True)
+        assert [row[1] for row in rows if row[0] == "download"] == ["packs:beta"]
+        assert [row[1] for row in rows if row[0] == "publish"] == ["beta"]
+        for mode in ("missing-batch", "duplicate-batch", "mixed-batch", "wrong-batch", "batched-corrupt"):
+            run(mode)
         git("remote", "add", "origin", str(repo))
         git("tag", "pack-alpha-v1.0.0", "v0.6.1")
         git("tag", "pack-beta-v1.0.0")
