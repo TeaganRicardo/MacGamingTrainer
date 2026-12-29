@@ -108,13 +108,13 @@ def test_linked_host_modules():
 
 
 def test_static_development_package():
-    # Only the native packaging command selects products. SwiftPM's default
-    # Xcode project has the same shipped modules, SDK floor and compiler gates.
+    # The static SwiftPM graph keeps the App Core-only and builds each
+    # standalone Worker independently, including the reference Worker.
     plan = json.loads(subprocess.check_output(
         ["swift", "package", "--package-path", ROOT, "dump-package"], text=True,
     ))
     config = json.loads((ROOT / "app.json").read_text())
-    manifests = [json.loads((ROOT / "Modules" / game / "module.json").read_text()) for game in config["modules"]]
+    assert config["modules"] == []
     targets = {target["name"]: target for target in plan["targets"]}
     products = {product["name"]: product for product in plan["products"]}
     worker_ids = discover_module_ids(ROOT)
@@ -127,11 +127,19 @@ def test_static_development_package():
         assert targets[target]["path"] == f"Modules/{game}/worker"
         worker_targets.append(target)
     assert plan["platforms"][0]["version"] == config["minimumMacOS"]
-    expected = [module["frontend"]["swiftModule"] for module in manifests]
-    assert [dependency["target"][0] for dependency in targets["TrainerApp"]["dependencies"] if "target" in dependency] == expected
-    assert all(targets[name]["path"] == f"Modules/{module['id']}/frontend" for name, module in zip(expected, manifests))
-    for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker", *expected,
-                 *worker_targets]:
+
+    def dependencies(name):
+        # SwiftPM encodes string dependencies as byName and explicit ones as target.
+        return {edge[0] for dependency in targets[name]["dependencies"]
+                for kind, edge in dependency.items() if kind in {"byName", "target"}}
+
+    assert dependencies("TrainerApp") == {"TrainerCore"}
+    for name in ("TrainerCore", "TrainerBackendCore", "MGTMailboxClient"):
+        assert not dependencies(name), (name, dependencies(name))
+    for worker in ["ReferenceFixtureWorker", *worker_targets]:
+        linked = dependencies(worker)
+        assert {"TrainerBackendCore"} <= linked <= {"TrainerBackendCore", "MGTMailboxClient"}, (worker, linked)
+    for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker", *worker_targets]:
         flags = {flag for setting in targets[name]["settings"] if setting["tool"] == "swift"
                  for flag in setting["kind"].get("unsafeFlags", {}).get("_0", [])}
         assert {"-strict-concurrency=targeted", "-warnings-as-errors"} <= flags, name

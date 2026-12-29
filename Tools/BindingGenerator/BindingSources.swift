@@ -303,7 +303,10 @@ func generate(root: URL, name: String, target: URL, games: [String], scriptedFix
     if name == "TrainerBackendCore" { return ["TrainerJSON.swift": try Data(contentsOf: root.appendingPathComponent("Sources/Core/Runtime/TrainerJSON.swift"))] }
     if name == "TrainerApp" {
         let m = try games.map { id in
-            _ = try MGTBuildManifest.loadModule(root: root, id: id)
+            let module = try MGTBuildManifest.loadModule(root: root, id: id)
+            guard module["frontend"] != nil else {
+                throw GenerationError("\(id): standalone pack has no bundled App frontend.")
+            }
             return try object(root.appendingPathComponent("Modules/\(id)/module.json"))
         }
         return ["TrainerGameCatalog.generated.swift": Data(try catalog(m).utf8)]
