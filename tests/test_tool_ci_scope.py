@@ -695,7 +695,7 @@ def check_shared_inputs(root: Path) -> None:
     swift_test = ("tests/SwiftPM/QueueTests.swift", "struct QueueTests {}")
     package = '.testTarget(name: "ReferenceTests", dependencies: ["TrainerCore"], path: "tests/SwiftPM", resources: [])'
     isolated(swift_test, "core", setup=("Package.swift", package))
-    isolated(swift_test, "core beta", setup=("Modules/beta/tests/test_beta.py", 'src = ROOT / "tests/SwiftPM"'))
+    isolated(swift_test, "core beta", setup=("Modules/beta/tests/test_beta.py", MAC + HEADER + 'src = ROOT / "tests/SwiftPM"'))
     for manifest in (package + '\nlet extra = "tests/SwiftPM/QueueTests.swift"',
                      '.executableTarget(name: "Other", path: "tests/SwiftPM")'):
         expect(swift_test, ALL, "", f"full suite because Package.swift refers to {swift_test[0]}; {TESTS_ONLY}",

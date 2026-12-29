@@ -132,7 +132,7 @@ final class SourceIndex {
                 // registration isn't another consumer of every test source.
                 // Preserve any other use, including one in this same manifest.
                 text = text.replacingOccurrences(
-                    of: #"(\.testTarget\(\s*name:\s*"ReferenceTests"\s*,\s*dependencies:\s*\[[^\[\]()]*\]\s*,\s*path:\s*)"tests/SwiftPM"(?=\s*[,)])"#,
+                    of: #"(\.testTarget\(\s*name:\s*"ReferenceTests"\s*,\s*dependencies:\s*\[[^\[\]()]*\]\s*,\s*path:\s*)"tests/[A-Za-z0-9_-]+"(?=\s*[,)])"#,
                     with: "$1\"\"", options: .regularExpression)
             }
             let inspect = path.hasPrefix("tests/") || path.hasPrefix("Modules/")
