@@ -1203,7 +1203,11 @@ def check_core_independence(root: Path) -> None:
         for i in range(len(existing), count):
             owner = f"game_{i:03d}"
             existing.append(owner)
-            write(f"Modules/{owner}/module.json", json.dumps(pack_declaration(owner)))
+            module = pack_declaration(owner)
+            module["appResources"] = [{"source": "data/editor.json", "destination": "workbench.json"}]
+            write(f"Modules/{owner}/module.json", json.dumps(module))
+            workbench = {"management": {"fileTransform": {}}} if owner == "game_000" else {}
+            write(f"Modules/{owner}/data/editor.json", json.dumps(workbench))
             write(f"Modules/{owner}/tests/test_worker.py", MAC)
         base = commit()
         write(ui, f"let version = {count}")
@@ -1227,12 +1231,23 @@ def check_core_independence(root: Path) -> None:
     assert release["app"] and release["packs"] == release["pack_batches"] == []
     assert release["scopes"] == ["core"] and release["compatibility"] == "all"
     for presentation in ("Sources/Core/Save/TrainerSaveEditorView.swift", "Sources/Core/Save/TrainerSaveManagerView.swift",
-                         "Sources/Core/Save/TrainerSaveRecoveryView.swift", "Sources/Core/Pack/TrainerFileTransformWindow.swift",
-                         "Sources/Core/Pack/TrainerFileTransformEditor.swift", "Sources/Core/Host/TrainerPresentationLanguage.swift"):
+                         "Sources/Core/Save/TrainerSaveRecoveryView.swift", "Sources/Core/Host/TrainerPresentationLanguage.swift"):
         write(presentation, "let version = 1")
         end = commit()
         p = planned(root, base, "--macos-plan")
         assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "representative", p
+        base = end
+    for capability_path, mode in (
+        ("Sources/Core/Pack/TrainerFileTransformWindow.swift", "all"),
+        ("Sources/Core/Pack/TrainerFileTransformEditor.swift", "representative"),
+        ("Sources/Core/Input/TrainerFileTransformCatalog.swift", "all"),
+    ):
+        write(capability_path, "let version = 1")
+        end = commit()
+        for platform in ("--plan", "--macos-plan"):
+            p = planned(root, base, platform)
+            assert p["app"] and p["packs"] == [] and p["scopes"] == ["core", "game_000"], p
+            assert p["compatibility"] == mode, p
         base = end
     for contract in ("Sources/Core/Pack/TrainerPackModel.swift", "Sources/Core/Pack/TrainerPackGame.swift",
                      "Sources/Core/Pack/TrainerPackManagement.swift", "Sources/Core/Pack/TrainerPackShortcutActions.swift",
