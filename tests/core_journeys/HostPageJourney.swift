@@ -225,12 +225,102 @@ private func verifyPopupRefresh() {
 }
 
 @MainActor
+private func verifyPackPickerRefresh() {
+    typealias Choice = WorkbenchState.Choice
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let choices = [Choice(id: "a", names: ["en": "Reward 10", "zh-CN": "奖励1"]),
+                   Choice(id: "b", names: ["en": "Reward 2", "zh-CN": "奖励2"])]
+    var picked: [String] = []
+    func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String = "a",
+                sorted: Bool = true) -> some View {
+        TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: .string(selected),
+                          identifier: "rewards", generation: owner, onSelect: { picked.append(name + "." + $0) })
+            .environmentObject(strings)
+    }
+    func popup(in view: NSView) -> NSPopUpButton? {
+        if let popup = view as? NSPopUpButton { return popup }
+        return view.subviews.lazy.compactMap { popup(in: $0) }.first
+    }
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 340, height: 70),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: picker(choices, "first"))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "numeric sorting of localized picker options") {
+        popup(in: host)?.menu?.items.map(\.title) == ["Reward 2", "Reward 10"]
+    }
+    guard let button = popup(in: host), let menu = button.menu, let original = menu.items.first,
+          let coordinator = original.target as? TrainerNestedPopupButton.Coordinator else { fail("missing picker owner") }
+    host.rootView = picker(choices, "second")
+    waitWindow(host, message: "fresh picker callback") { button.menu?.title == "second" }
+    check(button.menu === menu, "unchanged picker lost its menu")
+    coordinator.selectItem(original)
+    host.rootView = picker(choices, "third", owner: 2)
+    waitWindow(host, message: "replacement picker owner") { button.menu !== menu }
+    coordinator.selectItem(original)
+    button.menu?.performActionForItem(at: 0)
+    check(picked == ["second.b", "third.b"], "reused picker invoked a retired callback")
+
+    host.rootView = picker(choices, "selected", owner: 2, selected: "b")
+    waitWindow(host, message: "selection moved without an option change") {
+        button.menu?.items.first?.state == .on && button.menu?.items.last?.state == .off
+    }
+    host.rootView = picker(choices, "unsorted", selected: "b", sorted: false)
+    waitWindow(host, message: "source order and new picker selection") {
+        button.menu?.items.map(\.title) == ["Reward 10", "Reward 2"] && button.menu?.items.last?.state == .on
+    }
+    host.rootView = picker(choices, "sorted", selected: "b")
+    waitWindow(host, message: "same options sorted again") { button.menu?.items.first?.title == "Reward 2" }
+    strings.language = .zhCN
+    waitWindow(host, message: "translated options reordered") {
+        button.menu?.items.map(\.title) == ["奖励1", "奖励2"] && button.menu?.items.last?.state == .on
+    }
+    var changed = choices
+    changed[0].enabled = false
+    changed[0].help = ["zh-CN": "暂不可用"]
+    host.rootView = picker(changed, "disabled", selected: "b")
+    waitWindow(host, message: "same identities with new availability and help") {
+        button.menu?.items.first?.isEnabled == false && button.menu?.items.first?.toolTip == "暂不可用"
+    }
+    let grouped = [
+        Choice(id: "before"),
+        Choice(id: "ten", names: ["zh-CN": "奖励10"], sectionNames: ["zh-CN": "组一"], menu: ["zh-CN": "类型"]),
+        Choice(id: "middle"),
+        Choice(id: "other", sectionNames: ["zh-CN": "组二"], menu: ["zh-CN": "类型"]),
+        Choice(id: "two", names: ["zh-CN": "奖励2"], sectionNames: ["zh-CN": "组一"], menu: ["zh-CN": "类型"]),
+        Choice(id: "after", menu: ["zh-CN": "其他"]),
+    ]
+    host.rootView = picker(grouped, "nested")
+    waitWindow(host, message: "first-seen sections, submenus and separate ungrouped runs") {
+        guard let items = button.menu?.items, items.map(\.title) == ["before", "类型", "middle", "其他"] else { return false }
+        return items[1].submenu?.items.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "other"]
+    }
+    var label = "奖励10"
+    check(strings.registerModulePresentation(prefix: "fixture.", resolver: { _, _, _ in label }), "picker resolver")
+    let dynamic = [Choice(id: "a", title: .init("fixture.a")), choices[1]]
+    host.rootView = picker(dynamic, "dynamic")
+    waitWindow(host, message: "module-provided option") { button.menu?.items.map(\.title) == ["奖励2", "奖励10"] }
+    label = "奖励1"
+    host.rootView = picker(dynamic, "fresh")
+    waitWindow(host, message: "picker reordered fresh module text") { button.menu?.items.map(\.title) == ["奖励1", "奖励2"] }
+    label = "奖励2"
+    host.rootView = picker(Array(dynamic.reversed()), "equal")
+    waitWindow(host, message: "equal names break ties by option ID") {
+        button.menu?.items.compactMap { $0.representedObject as? String } == ["a", "b"]
+            && button.menu?.items.map(\.title) == ["奖励2", "奖励2"]
+    }
+}
+
+@MainActor
 func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     verifyNativeVisibilityOwnership()
     verifyPopupRefresh()
     verifyPopupNaturalSize()
+    verifyPackPickerRefresh()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
