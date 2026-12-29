@@ -12,7 +12,7 @@ ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from offline_xctest import run_offline_xctest
-from swift_fixture_layout import portable_runtime_core_module, SwiftModule
+from swift_build import workbench_sources
 
 
 MATRIX = ROOT / "tests/fixtures/percent_migration_paths.tsv"
@@ -46,10 +46,8 @@ def portable_numeric():
         missing.write_text("".join(row for row in matrix if row != battery))
         wrong = directory / "wrong.tsv"
         wrong.write_text("".join(row.replace("\tpercentage\t", "\tfactor\t") if row == battery else row for row in matrix))
-        core = portable_runtime_core_module(ROOT)
         run_offline_xctest("dave_the_diver_workbench_portable",
-            modules=[SwiftModule(core.name, core.sources, core.dependencies, private=True)],
-            test_sources=[main],
+            test_sources=[*workbench_sources(), main],
             methods=["testNumericMatrix"],
             inputs={"MATRIX": MATRIX, "MISSING": missing, "WRONG": wrong, "WORKBENCH": MODULE / "workbench.json"},
         )

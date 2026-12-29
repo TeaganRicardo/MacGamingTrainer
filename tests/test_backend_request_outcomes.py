@@ -8,8 +8,7 @@ import tempfile
 
 from build_support_fixture import compile_build_tool
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import main_actor_entrypoint
+from swift_build import build_probe, main_actor_entrypoint
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +58,7 @@ def main():
         game_ids = json.dumps(list(routes))
         source.write_text("import Foundation\n" + main_actor_entrypoint(f"let gameIDs = {game_ids}\n" + HARNESS))
         host = root / "Harness"
-        build_offline_fixture("backend_request_outcomes", harness_sources=[source], output=host)
+        build_probe("backend_request_outcomes", core=True, harness_sources=[source], output=host)
 
         def outcomes(log):
             return [json.loads(line.split(" RequestOutcome ", 1)[1])

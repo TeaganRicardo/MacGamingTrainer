@@ -258,13 +258,13 @@ def assert_fixture_retired(pid, label):
 def check_owned_fixture_worker():
     # Foundation launches the real private child group. The only worker is an
     # owned probe whose process identity is recorded in a private directory.
-    from swiftpm_offline_fixture import build_offline_fixture
+    from swift_build import build_probe
 
     source = Path(__file__).with_name("fixtures") / "watchdog" / "OwnershipProbe.swift"
     with tempfile.TemporaryDirectory(prefix="mgt-fixture-ownership-") as temporary:
         root = Path(temporary)
         host = root / "native-probe"
-        build_offline_fixture("watchdog_worker_ownership", modules=(), harness_sources=[source],
+        build_probe("watchdog_worker_ownership", harness_sources=[source],
                               flags=(), output=host)
         for mode in ("graceful", "signal-dispositions", "timeout", "held-pipe"):
             completed = mode in {"graceful", "signal-dispositions"}
@@ -393,19 +393,19 @@ def check_pin_closes_unrelated_pipe():
 
 
 def check_fixture_launcher_setup():
-    import swiftpm_offline_fixture as builder
+    import swift_build as builder
 
     with tempfile.TemporaryDirectory(prefix="mgt-launcher-setup-") as temporary:
         root = Path(temporary)
 
-        def compile_fixture(profile, specs, *, timeout):
+        def compile_fixture(profile, *, harness_sources, output, flags, timeout):
             assert profile == "watchdog_worker_launcher" and timeout == 60
-            assert len(specs) == 1 and specs[0].sources[0].name == "WorkerLauncher.swift"
-            specs[0].output.write_bytes(b"prepared launcher")
+            assert not flags and len(harness_sources) == 1 and harness_sources[0].name == "WorkerLauncher.swift"
+            output.write_bytes(b"prepared launcher")
 
         policy._cached_worker_launcher.cache_clear()
         try:
-            with patch.object(builder, "build_offline_executables", side_effect=compile_fixture) as compile:
+            with patch.object(builder, "build_probe", side_effect=compile_fixture) as compile:
                 for enabled, total in (("1", 1), ("0", 3)):
                     with patch.dict(os.environ, {"MGT_SWIFT_TEST_CACHE": enabled}):
                         for index in range(2):
@@ -428,14 +428,13 @@ def check_fixture_launcher_setup():
         )
         command = [sys.executable, "-c", surrogate, str(ready)]
         before = time.monotonic()
-        with patch.object(builder, "_fixture_command", return_value=command):
-            try:
-                builder._run_recipe(Path(sys.executable), os.environ, {}, capture=True, timeout=0.5)
-            except subprocess.TimeoutExpired:
-                assert time.monotonic() - before < 3 and ready.is_file()
-                assert_fixture_retired(int(ready.read_text()), "owned compiler child")
-            else:
-                raise AssertionError("the fixture compile ignored its deadline")
+        try:
+            builder.compile_swift(command, timeout=0.5)
+        except subprocess.TimeoutExpired:
+            assert time.monotonic() - before < 3 and ready.is_file()
+            assert_fixture_retired(int(ready.read_text()), "owned compiler child")
+        else:
+            raise AssertionError("the fixture compile ignored its deadline")
 
 
 @dataclass(frozen=True)

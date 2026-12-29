@@ -15,12 +15,12 @@ from time import perf_counter
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
-from build_swift_worker import build_worker
+from fixture_worker_build import build_fixture_worker
 from module_support import load_manifest
 from build_support_fixture import compile_build_tool
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import portable_runtime_core_module
+from swift_build import build_probe
+from offline_xctest import run_offline_xctest
 from hades_journey_budgets import JOURNEY_BUDGETS
 from hades_worker_legacy_settings_backup import check_legacy_settings_backup
 from hades_worker_session import check_worker_session
@@ -57,14 +57,14 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     root = Path(temporary)
     binary = root / "worker"
     started = perf_counter()
-    build_worker("hades", binary, optimize=False)
+    build_fixture_worker(ROOT, "hades", binary, optimize=False)
     print(f"mgt_hades_catalog_compile build=shipping-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
     manifest = load_manifest("hades").runtime
     source = root / "main.swift"
     shutil.copyfile(Path(__file__).parent / "fixtures/HadesWorkerCatalog.swift", source)
     host = root / "host"
     started = perf_counter()
-    build_offline_fixture("hades_worker_catalog", modules=[portable_runtime_core_module(ROOT)], harness_sources=[source], output=host, cwd=ROOT)
+    build_probe("hades_worker_catalog", core=True, harness_sources=[source], output=host, cwd=ROOT)
     print(f"mgt_hades_catalog_compile build=host wall_seconds={perf_counter() - started:.3f}", flush=True)
 
     fixture = root / "module.json"
@@ -206,3 +206,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     assert "value" not in detached_controls["health"] and "preEntry" not in detached_controls["rerolls"]
     check_worker_session(root, launcher, invoke, metric_manifest=metric_manifest)
     print("hades_worker_catalog_ok")
+
+
+# These assertions exercise the Host's actual installed shortcuts and search.
+fixtures = Path(__file__).with_name("fixtures")
+os.environ["MGT_HADES_PACK_FIXTURE_ROOT"] = str(ROOT / "Modules/hades")
+run_offline_xctest(
+    "hades_declared_host_controls", core=True, test_class="HadesHostTests",
+    test_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+                  fixtures / "DeclaredHadesWorkbench.swift", fixtures / "HadesHostTests.swift"],
+)

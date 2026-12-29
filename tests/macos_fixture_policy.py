@@ -427,16 +427,14 @@ def _signal_group(group: int, number: int) -> None:
 
 
 def _build_worker_launcher(contents: bytes, _toolchain: tuple[str, ...]) -> tuple[tempfile.TemporaryDirectory, Path]:
-    from swiftpm_offline_fixture import OfflineExecutable, build_offline_executables
+    from swift_build import build_probe
 
     scratch = tempfile.TemporaryDirectory(prefix="mgt-worker-launcher-")
     try:
         root = Path(scratch.name)
         source, binary = root / "WorkerLauncher.swift", root / "worker-launcher"
         source.write_bytes(contents)
-        build_offline_executables(
-            "watchdog_worker_launcher", [OfflineExecutable(binary, [source], flags=())], timeout=60.0,
-        )
+        build_probe("watchdog_worker_launcher", output=binary, harness_sources=[source], flags=(), timeout=60.0)
         return scratch, binary
     except BaseException:
         scratch.cleanup()
@@ -450,7 +448,6 @@ _worker_launcher_lock = threading.Lock()
 def _install_worker_launcher(destination: Path) -> None:
     """Use the native fixture cache once per process, then copy privately."""
     # Only the watchdogs that own a Worker group need this executable.
-    from swiftpm_offline_fixture import fixture_cache_enabled
 
     source = Path(__file__).with_name("fixtures") / "watchdog" / "WorkerLauncher.swift"
     contents = source.read_bytes()
@@ -458,7 +455,7 @@ def _install_worker_launcher(destination: Path) -> None:
     toolchain = (str(Path(compiler).resolve()) if compiler else "",) + tuple(
         os.environ.get(name, "") for name in ("PATH", "DEVELOPER_DIR", "SDKROOT")
     )
-    cache = fixture_cache_enabled(os.environ)
+    cache = os.environ.get("MGT_SWIFT_TEST_CACHE", "1").strip().lower() not in {"0", "false", "no", "off"}
     with _worker_launcher_lock:
         build = _cached_worker_launcher if cache else _build_worker_launcher
         scratch, binary = build(contents, toolchain)

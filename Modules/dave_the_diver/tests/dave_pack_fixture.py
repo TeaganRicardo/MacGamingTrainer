@@ -11,8 +11,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "Tools")]
 
 from build_support_fixture import compile_build_tool
 from supported_build import native_header
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
-from swiftpm_offline_fixture import build_offline_fixture
+from swift_build import build_probe
 
 def build_fixture_mailbox(module, declaration, *, cold):
     native = module / "native"
@@ -93,11 +92,10 @@ extension BackendReply {
     }
 }
 """)
-    core = SwiftModule(SWIFT_CORE_MODULE, tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))), private=True)
     for language in ("en", "zh-CN"):
         destination = directory / f"{language}.lproj"
         shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", destination, dirs_exist_ok=True)
-    build_offline_fixture(profile, modules=[core], patched={source: patched}, output=binary,
+    build_probe(profile, patched={source: patched}, output=binary,
                           harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                                            ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
                                            MODULE / "tests/fixtures/DaveGame.swift",

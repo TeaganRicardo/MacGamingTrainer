@@ -15,8 +15,6 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import check_pack_contract, check_supported_build_contract
-from numeric_catalog_fixtures import worker_preference_sources
-from offline_xctest import run_offline_xctest
 from manifest_contract import GameModuleManifest
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
@@ -116,12 +114,6 @@ for operation in ("inventory", "open", "target", "query", "detail", "stage", "un
     row = declared[f"save_editor_{operation}"]
     assert not row["requiresTrustedTarget"] and not row["requiresTargetOwnership"], row["name"]
     assert row["timeoutSeconds"] > 0, row["name"]
-
-with tempfile.TemporaryDirectory(prefix="mgt-hades2-worker-admission-") as temporary:
-    sources = worker_preference_sources("hades2", "Hades2", Path(temporary))
-    run_offline_xctest("hades2_command_flags", test_sources=[*sources,
-        ROOT / "Modules/hades2/tests/fixtures/Hades2CommandFlagTests.swift"],
-        methods=["testCommandFlags"], inputs={"COMMANDS": ROOT / "Modules/hades2/commands.json"}, cwd=ROOT)
 
 # 6. The standalone declaration preserves every packaged Worker input and its own platform.
 module = ROOT / "Modules/hades2"

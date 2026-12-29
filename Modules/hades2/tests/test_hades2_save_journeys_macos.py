@@ -13,8 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 from hades2_save_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
+from swift_build import build_probe
 import hashlib
 import json
 import os
@@ -173,9 +172,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-journeys-") as build_di
     binary = Path(build_dir) / "hades2-save-journeys"
     worker = binary.with_name("hades2-save-worker")
     compile_journey_worker(worker)
-    build_offline_fixture("hades2_save_journeys_macos",
-        modules=[SwiftModule(SWIFT_CORE_MODULE,tuple(sorted((ROOT / "Sources/Core").rglob("*.swift"))),private=True)],
-        support_flags=("-parse-as-library","-swift-version","5"),
+    build_probe("hades2_save_journeys_macos",
+        core=True,
         harness_sources=[
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",

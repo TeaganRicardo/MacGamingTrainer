@@ -1,3 +1,4 @@
+# mgt-test: macos
 """Hades II declarative cheat catalog, bilingual labels, shortcut identity, and Swift parity."""
 
 from __future__ import annotations
@@ -15,7 +16,6 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import load_strings_table  # noqa: E402
 from offline_xctest import run_offline_xctest  # noqa: E402
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module  # noqa: E402
 
 MODULE = ROOT / "Modules/hades2"
 manifest = MODULE / "module.json"
@@ -91,11 +91,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-cheat-swift-") as td:
     main_swift = root / "main.swift"
     main_swift.write_text(harness, encoding="utf-8")
     run_offline_xctest("hades2_cheats",
-        modules=[SwiftModule(SWIFT_CORE_MODULE, (*portable_runtime_core_module(ROOT).sources,
-            ROOT / "Sources/Core/Input/HotkeyChord.swift",
-            ROOT / "Sources/Core/Input/TrainerShortcutStore.swift",
-            ROOT / "Sources/Core/Pack/TrainerPackShortcuts.swift",
-        ))],
+        core=True,
         test_sources=[main_swift, ROOT / "tests/fixtures/swift/InMemoryDefaults.swift"],
         methods=["testPublishedCatalog"],
         inputs={"CATALOG": hades2_catalog_json, "WORKBENCH": MODULE / "workbench.json"},

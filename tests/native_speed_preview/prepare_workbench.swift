@@ -53,7 +53,9 @@ enum PrepareWorkbench {
         try writeJSON(scenario, to: source.appendingPathComponent("preview-seed.json"))
         try copy(source.appendingPathComponent("preview-seed.json"), to: pack.appendingPathComponent("preview-seed.json"))
         resources.append(["source": "preview-seed.json", "destination": "preview-seed.json"])
-        try copy(module.appendingPathComponent("commands.json"), to: source.appendingPathComponent("commands.json"))
+        let contract = try object(raw["commandContract"])
+        try copy(MGTBuildManifest.resolved(module, contract["metadata"], "command metadata"),
+                 to: source.appendingPathComponent("commands.json"))
 
         // The exact production workbench/commands/resources remain unchanged.
         // The synthetic native peer cannot discover or attach a real game's
@@ -115,37 +117,6 @@ enum PrepareWorkbench {
                      "NSPrincipalClass": "NSApplication"]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             .write(to: contents.appendingPathComponent("Info.plist"))
-
-        // A fixed Core-only graph, not a generated list of game frontends.
-        let package = work.appendingPathComponent("staged-workbench/MacGamingTrainer")
-        func stageSources(_ files: [URL], in folder: URL) throws {
-            var seen = Set<String>()
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            for file in files {
-                var name = file.lastPathComponent, suffix = 0
-                while !seen.insert(name).inserted { suffix += 1; name = "\(suffix)_\(file.lastPathComponent)" }
-                try copy(file, to: folder.appendingPathComponent(name))
-            }
-        }
-        let core = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent("Sources/Core"))
-            .filter { $0.pathExtension == "swift" }
-        try stageSources(core, in: package.appendingPathComponent("TrainerCore"))
-        let harness = ["HostedSpeedPreview.swift", "WorkbenchPreviewHost.swift", "PackSpeedPreviewWorker.swift"].map {
-            scripts.appendingPathComponent($0)
-        } + [root.appendingPathComponent("tests/fixtures/swift/InMemoryDefaults.swift")]
-        try stageSources(harness, in: package.appendingPathComponent("WorkbenchPreview"))
-        let threads = max(1, min(ProcessInfo.processInfo.activeProcessorCount, 8))
-        let swift = """
-        // swift-tools-version: 6.1
-        import PackageDescription
-        let package = Package(name: "MacGamingTrainer", platforms: [.macOS("\(floor)")],
-            products: [.executable(name: "WorkbenchPreview", targets: ["WorkbenchPreview"])],
-            targets: [
-                .target(name: "TrainerCore", path: "TrainerCore", swiftSettings: [.unsafeFlags(["-parse-as-library", "-whole-module-optimization", "-num-threads", "\(threads)", "-enable-testing"])]),
-                .executableTarget(name: "WorkbenchPreview", dependencies: ["TrainerCore"], path: "WorkbenchPreview", swiftSettings: [.unsafeFlags(["-parse-as-library", "-whole-module-optimization", "-num-threads", "\(threads)"])]),
-            ], swiftLanguageModes: [.v5])
-        """
-        try Data((swift + "\n").utf8).write(to: package.appendingPathComponent("Package.swift"))
     }
 
     static func main() {

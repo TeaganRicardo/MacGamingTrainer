@@ -41,7 +41,7 @@ func prepare(_ arguments: [String]) throws {
     let paths = "enum FixturePaths { static let home = \(String(reflecting: root.path)); static let nonces = \(String(reflecting: nonces)) }\n"
     try Data(paths.utf8).write(to: root.appendingPathComponent("FixturePaths.swift"), options: .atomic)
 
-    // The staged App plist and SwiftPM graph already use the manifest's
+    // The staged App plist and executable already use the manifest's
     // deployment floor. Use that exact value for all three Xcode settings.
     let plist = try Data(contentsOf: root.appendingPathComponent("WorkbenchPreview.app/Contents/Info.plist"))
     guard let info = try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],

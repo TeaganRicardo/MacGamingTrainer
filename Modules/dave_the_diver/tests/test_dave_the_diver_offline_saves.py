@@ -1,4 +1,4 @@
-# mgt-test: both
+# mgt-test: macos
 """Run the synthetic Dave Save XCTest under the same process watchdog."""
 
 import json
@@ -13,28 +13,26 @@ ROOT = MODULE.parents[1]
 sys.path[:0] = [str(ROOT / "tests")]
 
 from macos_fixture_policy import launch_fixture
-from offline_xctest import build_offline_xctest
-from swift_fixture_layout import portable_linux_flags, portable_save_support_module
+from offline_xctest import build_offline_xctest, xctest_command
+from offline_save_provider_build import save_sources
+from swift_build import worker_headers
 
 with tempfile.TemporaryDirectory(prefix="dave-offline-") as scratch:
     folder = Path(scratch)
     artifact = build_offline_xctest(
         "dave_the_diver_offline_save",
         output_directory=folder,
-        modules=[portable_save_support_module(ROOT)],
+        core=True, test_class="DaveOfflineSaveTests",
         test_sources=[
+            *save_sources(),
             MODULE / "worker/Save/DaveTheDiverSaves.swift",
             Path(__file__).with_name("fixtures") / "DaveOfflineSaveTests.swift",
         ],
-        support_flags=portable_linux_flags(ROOT),
+        support_flags=worker_headers(),
         cwd=ROOT,
     )
     selector = "OfflineFixtureTests.DaveOfflineSaveTests/testSyntheticSnapshotLabelsAndRestore"
-    if sys.platform == "darwin":
-        xctest = subprocess.check_output(["xcrun", "--find", "xctest"], text=True).strip()
-        command = [xctest, "-XCTest", selector, artifact]
-    else:
-        command = [artifact, selector]
+    command = xctest_command(artifact, selector)
     # Run the built test directly: the watchdog owns the process that exercises
     # the fixture, not a SwiftPM parent that starts it later.
     locales = [

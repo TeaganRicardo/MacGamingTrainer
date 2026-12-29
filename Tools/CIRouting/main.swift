@@ -23,12 +23,23 @@ final class Router {
     let discovery: String
     let env = ProcessInfo.processInfo.environment
     let modules: Set<String>
-    var allScopes: [String] { ["core"] + modules.sorted() }
+    let shared: [String]
+    var allScopes: [String] { ["core"] + shared + modules.sorted() }
+
+    static func testOwner(_ path: String) -> String {
+        for name in ["tool", "sdk", "native"] where path.hasPrefix("tests/test_\(name)_") {
+            return "@" + name
+        }
+        return "core"
+    }
 
     init(root: URL, discovery: String) throws {
         self.root = root
         self.discovery = discovery
         self.modules = Set(try MGTBuildManifest.discoverModuleIDs(root: root))
+        let tests = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("tests").path)) ?? []
+        self.shared = Set(tests.filter { $0.hasPrefix("test_") && $0.hasSuffix(".py") }
+            .map { Self.testOwner("tests/" + $0) }).subtracting(["core"]).sorted()
     }
 
     func command(_ arguments: [String], input: Data? = nil) throws -> Data {
@@ -47,9 +58,13 @@ final class Router {
             try input.write(to: inputURL, options: .atomic)
             process.standardInput = try FileHandle(forReadingFrom: inputURL)
         }
+        // Foundation waitUntilExit polls a run loop on Linux. Signal after
+        // termination while the caller drains stdout, including large blobs.
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
         try process.run()
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        done.wait()
         guard process.terminationStatus == 0 else {
             throw RoutingFailure("\(arguments.first ?? "command") exited \(process.terminationStatus)")
         }
@@ -117,9 +132,18 @@ final class Router {
         return paths.allSatisfy(nonBuildDocumentation)
     }
 
+    /// Routing, cache, dispatch and ledger changes have no runtime bytes.
+    /// A change to a compiler or packager still follows its product recipe.
+    func toolOnlyInput(_ path: String) -> Bool {
+        path.hasPrefix("Tools/CIRouting/") || path.hasPrefix("Tools/CICache/") ||
+            ["Tools/ci_scope.sh", "Tools/ci_occupancy.py", "Tools/publish_tested_release.sh",
+             "Tools/verify_release_handoff.sh", "Tools/verify_release_handoff.swift",
+             ".github/workflows/release.yml"].contains(path)
+    }
+
     func buildInput(_ path: String) -> Bool {
         let parts = path.components(separatedBy: "/")
-        if parts[0] == "tests" { return false }
+        if parts[0] == "tests" || toolOnlyInput(path) { return false }
         if let module = owner(path), parts.count > 3, parts[2] == "tests" {
             return packaged(module, path: parts.dropFirst(2).joined(separator: "/"))
         }
@@ -210,11 +234,14 @@ final class Router {
     /// A bounded group is just a matrix row, not a second scheduler. Whole
     /// owner journeys remain isolated; a 100-Pack explicit full run cannot
     /// put every build into the original single 45-minute runner.
-    func packBatches(_ packs: [String]) -> [[String: Any]] {
-        stride(from: 0, to: packs.count, by: 5).map { offset in
-            let ids = Array(packs[offset..<min(offset + 5, packs.count)])
-            return ["name": ids.joined(separator: "+"), "packs": ids]
+    func batches(_ owners: [String]) -> [[String]] {
+        stride(from: 0, to: owners.count, by: 5).map { offset in
+            Array(owners[offset..<min(offset + 5, owners.count)])
         }
+    }
+
+    func packBatches(_ packs: [String]) -> [[String: Any]] {
+        batches(packs).map { ["name": $0.joined(separator: "+"), "packs": $0] }
     }
 
     func portableNativeFixtureInput(_ path: String) -> Bool {
@@ -226,78 +253,31 @@ final class Router {
         return parts.count == 2 && parts[0] == "tests" && parts[1].hasPrefix("test_") && parts[1].hasSuffix(".py")
     }
 
-    func lanes(_ scopes: [String], _ loads: [String: Int]) -> [[String: Any]] {
-        let active = scopes.compactMap { scope in loads[scope].map { (scope, $0) } }
-        guard !active.isEmpty else { return [] }
-        let scopes = active.map(\.0)
-        func lane(_ scopes: [String]) -> [String: Any] {
-            ["name": scopes.joined(separator: "+"), "scopes": scopes]
+    /// Co-locate a producer with its own tests, even for a single Pack.
+    /// Core's private checkout, released consumers and preview share one
+    /// runner. A test-only change never adds a producer to fill a batch.
+    func nativeJobs(_ plan: [String: Any], preview: Bool) throws -> [[String: Any]] {
+        guard let active = plan["macos_scopes"] as? [String], let app = plan["app"] as? Bool,
+              let compatibility = plan["compatibility"] as? String,
+              let packs = plan["packs"] as? [String] else { throw RoutingFailure("incomplete native plan") }
+        var jobs: [[String: Any]] = []
+        func add(_ name: String, _ tests: [String], products: [String] = [], core: Bool = false) {
+            jobs.append(["name": name, "scopes": tests, "packs": products,
+                         "app": core && app, "preview": core && preview,
+                         "compatibility": core ? compatibility : "none"])
         }
-        if active.count == 1 || (active.count <= 10 && active.reduce(0, { $0 + $1.1 }) <= 600) { return [lane(scopes)] }
-        // Keep the existing two-lane balance for the present cohort. A
-        // genuinely broad change grows by bounded lanes rather than exceeding
-        // 45-minute job limits. Cap number of owners as weights for a new
-        // game are only estimates.
-        let work = active.reduce(0) { $0 + $1.1 }
-        if active.count > 10 || work > 1800 {
-            var groups: [[String]] = [], load: [Int] = []
-            for (scope, weight) in active.sorted(by: { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }) {
-                let available = groups.indices.filter { groups[$0].count < 5 && load[$0] + weight <= 900 }
-                if let index = available.min(by: { load[$0] == load[$1] ? $0 < $1 : load[$0] < load[$1] }) {
-                    groups[index].append(scope)
-                    load[index] += weight
-                } else {
-                    groups.append([scope])
-                    load.append(weight)
-                }
-            }
-            return groups.map { group in scopes.filter(Set(group).contains) }
-                .sorted { scopes.firstIndex(of: $0[0])! < scopes.firstIndex(of: $1[0])! }.map(lane)
+        let common = active.filter { !modules.contains($0) }
+        if !common.isEmpty || app || preview || compatibility != "none" {
+            add(compatibility == "none" ? "Core and shared contracts" : "compatibility (\(compatibility))",
+                common, core: true)
         }
-        // Non-core-only lanes restore/install Lua 5.2 (~5s observed setup delta).
-        func setupDelta(_ list: [String]) -> Int { list == ["core"] ? 0 : 5 }
-        if active.count <= 16 {
-            let rest = Array(active.dropFirst())
-            let limit = (1 << rest.count) - 1
-            var best: (peak: Int, gap: Int, left: [String], right: [String])?
-            for mask in 0..<limit {
-                var left = [active[0].0], right: [String] = []
-                var leftLoad = active[0].1, rightLoad = 0
-                for (bit, item) in rest.enumerated() {
-                    if (mask & (1 << bit)) != 0 {
-                        left.append(item.0)
-                        leftLoad += item.1
-                    } else {
-                        right.append(item.0)
-                        rightLoad += item.1
-                    }
-                }
-                let lCost = leftLoad + setupDelta(left)
-                let rCost = rightLoad + setupDelta(right)
-                let peak = max(lCost, rCost)
-                let gap = abs(lCost - rCost)
-                let better: Bool
-                if let current = best {
-                    if peak != current.peak { better = peak < current.peak }
-                    else if gap != current.gap { better = gap < current.gap }
-                    else if left != current.left { better = left.lexicographicallyPrecedes(current.left) }
-                    else { better = right.lexicographicallyPrecedes(current.right) }
-                } else {
-                    better = true
-                }
-                if better { best = (peak, gap, left, right) }
-            }
-            if let best { return [lane(best.left), lane(best.right)] }
+        for batch in batches(packs) {
+            add("packs (\(batch.joined(separator: "+")))", active.filter(batch.contains), products: batch)
         }
-        var buckets = [Set<String>(), Set<String>()], totals = [0, 0]
-        for (scope, weight) in active.sorted(by: { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }) {
-            let i = totals[0] <= totals[1] ? 0 : 1
-            buckets[i].insert(scope)
-            totals[i] += weight
+        for tests in batches(active.filter { modules.contains($0) && !packs.contains($0) }) {
+            add("tests (\(tests.joined(separator: "+")))", tests)
         }
-        return buckets.map { bucket in scopes.filter(bucket.contains) }
-            .filter { !$0.isEmpty }
-            .sorted { scopes.firstIndex(of: $0[0])! < scopes.firstIndex(of: $1[0])! }.map(lane)
+        return jobs
     }
 
     struct ArtifactPlan {
@@ -379,13 +359,13 @@ final class Router {
         }
         if env["MGT_CI_CORE_RELEASE"] == "1" {
             let artifacts = try artifactPlan(base: base, paths: nil)
-            return try result(scopes: ["core"], app: artifacts.app, packs: artifacts.packs,
+            return try result(scopes: ["core"] + shared, app: artifacts.app, packs: artifacts.packs,
                               compatibility: artifacts.compatibility, reason: "Core release; Core release")
         }
         let full = env["MGT_CI_FULL"] == "1"
         var scopes = allScopes, reason = "full run", paths: [String] = [], artifactPaths: [String]?
         var knownArtifacts: ArtifactPlan?
-        let linuxOnly = Set([".github/workflows/linux-contracts.yml", "Tools/run_linux_checks.sh",
+        let linuxOnly = Set(["Tools/run_linux_checks.sh",
                              "Tools/python_static_checks.py", "Tools/python_static_requirements.txt"])
         let changed: [String]
         do {
@@ -396,8 +376,11 @@ final class Router {
                           packs: artifacts.packs, compatibility: artifacts.compatibility, reason: "full suite because scope could not be determined (\(error)); \(artifacts.reason)")
         }
         paths = changed.filter {
-            !nonBuildDocumentation($0) && !(macos &&
-                ($0.hasPrefix("docs/") || linuxOnly.contains($0) || portableNativeFixtureInput($0) || nativePreviewOnlyPath($0)))
+            // The preview owns its private sources. Its Python still goes
+            // through shared lint and type checks on the portable runner.
+            if nativePreviewOnlyPath($0) { return !macos && $0.hasSuffix(".py") }
+            return !nonBuildDocumentation($0) && !(macos &&
+                ($0.hasPrefix("docs/") || linuxOnly.contains($0) || portableNativeFixtureInput($0)))
         }
         if !changed.isEmpty && paths.isEmpty {
             return skipped(macos: macos)
@@ -406,6 +389,13 @@ final class Router {
             if !macos { return skipped(macos: false, reason: "version-only product metadata") }
             return try result(scopes: [], app: true, packs: [], compatibility: "none",
                               reason: "version-only product metadata; Core App-only build inputs")
+        }
+        // Shared workflow changes exercise every producer. Avoid constructing
+        // a text index of the entire repository to rediscover that union.
+        if paths.contains(".github/workflows/build2-macos.yml") {
+            let artifacts = try artifactPlan(base: base, paths: [])
+            return try result(scopes: allScopes, app: true, packs: artifacts.packs, compatibility: "all",
+                              reason: "full suite for shared workflow")
         }
         let facts = facts(base: base, paths: paths, macos: macos)
         if !full {
@@ -455,13 +445,36 @@ final class Router {
         }
         for path in paths {
             if nonBuildDocumentation(path) { continue }
-            if let owner = owner(path) { touched.insert(owner) }
-            else if Self.coreTest(path) || coreAppInput(path) || compatibilityOnlyInput(path) || reverseCompatibilityInput(path) { touched.insert("core") }
+            if let owner = owner(path) { touched.insert(owner); continue }
+            if nativePreviewOnlyPath(path) { touched.insert("core"); continue }
+            if Self.coreTest(path) { touched.insert(Self.testOwner(path)); continue }
+            if toolOnlyInput(path) { touched.insert("@tool"); continue }
+            if coreAppInput(path) || compatibilityOnlyInput(path) || reverseCompatibilityInput(path) {
+                touched.insert("core")
+            }
+            if path.hasPrefix("Native/") { touched.insert("@native") }
+            if path.hasPrefix("Sources/Backend/") || MGTProductInputPaths.workerCoreSources.contains(path) {
+                touched.formUnion(["@sdk", "@native"])
+            }
+            if path.hasPrefix("Tools/") || path == "build.sh" || path == "app.json" ||
+                path == "Info.plist" || path.hasPrefix("Plugins/") || path == "Package.swift" {
+                touched.insert("@tool")
+            }
+            if path.hasPrefix("Sources/Core/") && !artifacts.producerPacks.isEmpty {
+                // BuildSupport compiles the same declaration and validation
+                // sources as the product. Preserve its negative tests too.
+                touched.formUnion(["@sdk", "@tool"])
+            }
+        }
+        if !buildPaths.isEmpty, artifacts.app, artifacts.producerPacks == modules,
+           buildPaths.contains(where: { owner($0) == nil && !coreAppInput($0) }) {
+            touched.formUnion(shared)
         }
         if let reason = facts.sharedUncertainty { return (allScopes, "full suite because \(reason)") }
         touched.formUnion(facts.sharedScopes ?? [])
         if touched.isEmpty { return ([], "documentation-only change") }
         let scopes = allScopes.filter(touched.contains)
+        if scopes.isEmpty { return (allScopes, "full suite for unresolved test ownership") }
         if scopes == allScopes, let shared = buildPaths.first(where: { owner($0) == nil && !coreAppInput($0) }) {
             return (scopes, "full suite for shared or unknown ownership in \(shared)")
         }
@@ -469,15 +482,20 @@ final class Router {
     }
 
     private func skipped(macos: Bool, reason: String? = nil) -> [String: Any] {
-        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "packs": [], "compatibility": "none", "pack_batches": [],
+        ["run": false, "scopes": [], "macos_scopes": [], "app": false, "packs": [], "compatibility": "none", "pack_batches": [],
          "reason": reason ?? (macos ? "no macOS inputs" : "documentation-only change")]
     }
 
+    private var cachedScopes: [[String]: [String]] = [:]
+
     private func result(scopes: [String], app: Bool, packs: [String], compatibility: String, reason: String) throws -> [String: Any] {
-        let data = try command(["bash", discovery, "--macos-weights"] + scopes)
-        let weights = try JSONDecoder().decode([String: Int].self, from: data)
-        let jobs = lanes(scopes, weights)
-        return ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
+        if cachedScopes[scopes] == nil {
+            let data = try command(["bash", discovery, "--macos-scopes"] + scopes)
+            let active = try JSONDecoder().decode([String].self, from: data)
+            guard active == scopes.filter(active.contains) else { throw RoutingFailure("invalid macOS test discovery") }
+            cachedScopes[scopes] = active
+        }
+        return ["run": true, "scopes": scopes, "macos_scopes": cachedScopes[scopes]!, "app": app,
                 "packs": packs, "pack_batches": packBatches(packs), "compatibility": compatibility, "reason": reason]
     }
 
@@ -486,8 +504,8 @@ final class Router {
 do {
     let args = Array(CommandLine.arguments.dropFirst())
     guard args.count == 5, args[0] == "--base",
-          ["--plan", "--macos-plan", "--native-preview-plan", "--artifacts", "--documentation-only"].contains(args[2]) else {
-        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan|--native-preview-plan|--artifacts|--documentation-only) ROOT DISCOVERY")
+          ["--verify-plan", "--plan", "--macos-plan", "--native-preview-plan", "--artifacts", "--documentation-only"].contains(args[2]) else {
+        throw RoutingFailure("Expected --base COMMIT (--verify-plan|--plan|--macos-plan|--native-preview-plan|--artifacts|--documentation-only) ROOT DISCOVERY")
     }
     let root = URL(fileURLWithPath: args[3]).resolvingSymlinksInPath()
     if args[2] == "--documentation-only" {
@@ -501,7 +519,14 @@ do {
     }
     let router = try Router(root: root, discovery: args[4])
     let value: [String: Any]
-    if args[2] == "--artifacts" {
+    if args[2] == "--verify-plan" {
+        let portable = try router.plan(base: args[1], macos: false)
+        let mac = try router.plan(base: args[1], macos: true)
+        let preview = try router.nativePreviewPlan(base: args[1])
+        guard let run = preview["run"] as? Bool else { throw RoutingFailure("incomplete preview plan") }
+        value = try ["portable": portable, "mac": mac, "preview": preview,
+                     "macos_jobs": router.nativeJobs(mac, preview: run)]
+    } else if args[2] == "--artifacts" {
         let plan = try router.artifactPlan(base: args[1], paths: nil)
         value = ["app": plan.app, "packs": plan.packs, "pack_batches": router.packBatches(plan.packs), "compatibility": plan.compatibility, "reason": plan.reason]
     } else if args[2] == "--native-preview-plan" {

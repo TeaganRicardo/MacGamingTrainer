@@ -24,7 +24,7 @@ extension Router {
     }
 
     func mountedConsumers(_ paths: [String]) throws -> Set<String> {
-        var pending = paths.filter { testInput($0) && !$0.hasSuffix(".md") }
+        var pending = paths.filter { testInput($0) && !$0.hasSuffix(".md") && !nativePreviewOnlyPath($0) }
         var packs = Set<String>(), seen = Set<String>()
         while let path = pending.popLast() {
             guard seen.insert(path).inserted else { continue }
@@ -49,18 +49,18 @@ extension Router {
         let candidates = macos ? paths.filter { testEntrypoint($0) && !buildInput($0) } : []
         // A Core App-only input no longer selects all module tests. Still
         // trace any mixed shared fixture to its actual consuming modules.
-        let relevant = paths.filter { !coreAppInput($0) && !compatibilityOnlyInput($0) && !reverseCompatibilityInput($0) }
-        let shared = relevant.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) } &&
-            relevant.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
-        let owned = relevant.filter { owner($0) != nil && testInput($0) && mountedOwners($0).isEmpty }
-        guard shared || !candidates.isEmpty || !owned.isEmpty else { return .empty }
+        let relevant = paths.filter { !nativePreviewOnlyPath($0) && !coreAppInput($0) && !compatibilityOnlyInput($0) && !reverseCompatibilityInput($0) }
+        let shared = relevant.filter { $0.hasPrefix("tests/") && !Self.coreTest($0) }
+        // Top-level tests are importable by other owners just like Pack tests.
+        // Their own owner is selected by classify; follow the other consumers here.
+        let inputs = relevant.filter { testInput($0) && mountedOwners($0).isEmpty }
+        guard !candidates.isEmpty || !inputs.isEmpty || !shared.isEmpty else { return .empty }
         do {
             let index = try sourceIndex.get()
             let analysis = try index.macosImpacts(base: base, candidates: candidates)
-            let remaining = relevant.filter { !analysis.excluded.contains($0) }
-            let extra = index.ownedConsumers(owned.filter { !analysis.excluded.contains($0) }, macos: macos)
-            let uses = analysis.unknown == nil && remaining.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
-                ? index.sharedImpacts(remaining.filter { $0.hasPrefix("tests/") && !Self.coreTest($0) }) : (nil, nil)
+            let extra = index.testConsumerScopes(inputs.filter { !analysis.excluded.contains($0) }, macos: macos)
+            let uses = analysis.unknown == nil
+                ? index.sharedImpacts(shared) : (nil, nil)
             return RoutingFacts(excluded: analysis.excluded.sorted(), extraScopes: analysis.extra.union(extra).sorted(),
                                 macosUncertainty: analysis.unknown, sharedScopes: uses.0?.sorted(),
                                 sharedUncertainty: uses.1, scopeError: nil)
@@ -71,14 +71,23 @@ extension Router {
     }
 }
 
-struct SourceIndex {
+final class SourceIndex {
     struct Entry {
         let path: String
         let folded: String
         let directories: Set<String>
         let platform: String
+
+        // The path grammar admits only ASCII stems, and the index excludes
+        // NUL-containing blobs. Avoid Unicode substring search on every byte
+        // of every file for every transitive input. The boundary regex still
+        // decides whether a candidate is an actual reference.
+        func contains(_ stem: String) -> Bool {
+            folded.withCString { strstr($0, stem) != nil }
+        }
     }
 
+    private var consumers: [String: [String]] = [:]
     unowned let router: Router
     let entries: [Entry]
     static let implicit: Set<String> = ["__init__.py", "__main__.py", "conftest.py", "sitecustomize.py", "usercustomize.py"]
@@ -166,16 +175,19 @@ struct SourceIndex {
     }
 
     func testConsumers(_ path: String) -> [String]? {
+        if let cached = consumers[path] { return cached }
         guard let (stem, _, pattern) = query(path) else { return nil }
-        return entries.compactMap { entry in
+        let result: [String] = entries.compactMap { entry in
             guard entry.path != path, router.testInput(entry.path) else { return nil }
             if entry.directories.contains(where: { path.hasPrefix($0 + "/") }) { return entry.path }
-            guard entry.folded.contains(stem), Self.matches(pattern, entry.folded) else { return nil }
+            guard entry.contains(stem), Self.matches(pattern, entry.folded) else { return nil }
             return entry.path
         }
+        consumers[path] = result
+        return result
     }
 
-    func ownedConsumers(_ paths: [String], macos: Bool) -> Set<String> {
+    func testConsumerScopes(_ paths: [String], macos: Bool) -> Set<String> {
         var pending = paths, seen = Set<String>(), scopes = Set<String>()
         while let path = pending.popLast() {
             guard seen.insert(path).inserted, router.mountedOwners(path).isEmpty else { continue }
@@ -183,7 +195,7 @@ struct SourceIndex {
                 if !router.mountedOwners(consumer).isEmpty || router.testEntrypoint(consumer) {
                     let platform = entries.first { $0.path == consumer }?.platform
                     if platform != (macos ? "linux" : "macos") {
-                        scopes.insert(router.owner(consumer) ?? "core")
+                        scopes.insert(router.owner(consumer) ?? Router.testOwner(consumer))
                     }
                 }
                 pending.append(consumer)
@@ -202,12 +214,13 @@ struct SourceIndex {
             for entry in entries where entry.path != path {
                 let inspect = entry.path.hasSuffix(".py") && (entry.path.hasPrefix("tests/") || entry.path.hasPrefix("Modules/"))
                 let searched = inspect ? nested.dropFirst() : nested[...]
-                guard (entry.folded.contains(stem) && Self.matches(pattern, entry.folded)) ||
-                    searched.contains(where: { entry.folded.contains($0.0) && Self.matches($0.1, entry.folded) }) ||
+                guard (entry.contains(stem) && Self.matches(pattern, entry.folded)) ||
+                    searched.contains(where: { entry.contains($0.0) && Self.matches($0.1, entry.folded) }) ||
                     entry.directories.contains(where: { path.hasPrefix($0 + "/") }) else { continue }
                 if let owner = router.owner(entry.path) { scopes.insert(owner) }
                 else if entry.path.hasPrefix("tests/") {
-                    if !Router.coreTest(entry.path) { pending.append(entry.path) }
+                    if Router.coreTest(entry.path) { scopes.insert(Router.testOwner(entry.path)) }
+                    else { pending.append(entry.path) }
                 } else { return (nil, "\(entry.path) refers to \(path)") }
             }
         }
@@ -319,17 +332,17 @@ struct SourceIndex {
                 guard seen.insert(path).inserted else { continue }
                 guard let (stem, _, pattern) = query(path) else { return ([], [], "\(path) may be loaded without being named") }
                 for entry in entries where entry.path != path {
-                    let named = entry.folded.contains(stem) && Self.matches(pattern, entry.folded)
+                    let named = entry.contains(stem) && Self.matches(pattern, entry.folded)
                     let directory = path.hasPrefix("tests/") && entry.directories.contains { path.hasPrefix($0 + "/") }
                     guard named || directory else { continue }
                     if !router.mountedOwners(entry.path).isEmpty {
                         excludedCandidate = false
-                        consumers.insert(router.owner(entry.path) ?? "core")
+                        consumers.insert(router.owner(entry.path) ?? Router.testOwner(entry.path))
                     } else if router.testEntrypoint(entry.path) {
                         if entry.platform == "linux" { pending.append(entry.path) }
                         else {
                             excludedCandidate = false
-                            consumers.insert(router.owner(entry.path) ?? "core")
+                            consumers.insert(router.owner(entry.path) ?? Router.testOwner(entry.path))
                         }
                     } else if router.testInput(entry.path) {
                         pending.append(entry.path)

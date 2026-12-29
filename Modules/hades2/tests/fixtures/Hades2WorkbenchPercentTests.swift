@@ -1,9 +1,8 @@
 
 import Foundation
 import XCTest
-@testable import TrainerCore
 
-final class FixtureContracts: XCTestCase {
+extension FixtureContracts {
     func testWorkbenchPercent() throws {
         let scale: Set<String> = [
             "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed",

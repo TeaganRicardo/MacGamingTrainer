@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-final class FixtureContracts: XCTestCase {
+extension FixtureContracts {
     func testCommandFlags() throws {
         XCTAssertTrue(Hades2Command.setDesired.offlineIntent(connected: false))
         XCTAssertTrue(!Hades2Command.setDesired.offlineIntent(connected: true))

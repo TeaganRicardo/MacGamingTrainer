@@ -1,4 +1,5 @@
-"""Exercise portable Swift Host request handling with one build and isolated cases."""
+# mgt-test: macos
+"""Exercise macOS Swift Host request handling with one build and isolated cases."""
 
 import json
 import os
@@ -9,8 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import portable_runtime_core_module
+from swift_build import build_probe
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -295,10 +295,9 @@ class BackendHostLifecycle(unittest.TestCase):
         assert spec is not None
         binding = folder / "ReferenceFixtureCommand.swift"
         binding.write_text(render_manifest_commands(declaration, raw, spec, worker=False))
-        build_offline_fixture("backend_host_lifecycle",
-            modules=[portable_runtime_core_module(ROOT)],
-            support_flags=("-parse-as-library", "-swift-version", "6", "-strict-concurrency=complete"),
-            harness_sources=[
+        build_probe("backend_host_lifecycle",
+            core=True,
+                harness_sources=[
                 binding,
                 harness,
             ],

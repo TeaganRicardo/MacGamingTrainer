@@ -37,10 +37,10 @@ Worker-only fixtures cannot be selected as a bundled App. Archive and build-inpu
 - `python3 tests/test_core_backend_swiftpm.py` — static portable Core/Backend tests.
 - `python3 tests/test_reference_swift_worker.py` — real relocated Worker, typed
   requests/readback, framing, profile, diagnostics and unknown-outcome handling.
-- `python3 tests/test_reference_recovery_replay.py` — durable recovery without
+- `python3 tests/test_sdk_reference_recovery_replay.py` — durable recovery without
   replaying an unresolved write.
-- `python3 tests/test_reference_module_save_editor.py` and
-  `python3 tests/test_reference_save_percent.py` — isolated Save round-trip,
+- `python3 tests/test_sdk_reference_module_save_editor.py` and
+  `python3 tests/test_sdk_reference_save_percent.py` — isolated Save round-trip,
   rollback, resource authority and exact numeric semantics.
 - `python3 tests/test_pack_root_resolution_macos.py` — declared pack
   presentation, install/update/rollback and multi-game lifecycle in Core.

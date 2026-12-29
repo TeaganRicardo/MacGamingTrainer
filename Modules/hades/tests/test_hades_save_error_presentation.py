@@ -13,12 +13,10 @@ ROOT = MODULE.parents[1]
 LOCALIZATION = MODULE / "presentation/Localization"
 LANGUAGES = ("en", "zh-CN")
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(MODULE / "tests/fixtures")]
-from build_inputs import source_tree_entries
 from hades_save import build_save, container, lua
 from hades_pack_fixture import seal_hades_pack
 from macos_fixture_policy import launch_fixture
-from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule
+from swift_build import build_probe
 
 
 def check_catalogs():
@@ -45,9 +43,8 @@ if __name__ == "__main__":
         (directory / "format").write_bytes(b"BAD!" + valid[4:])
         harness = MODULE / "tests/fixtures/HadesSaveErrorPresentation.swift"
         binary = directory / "save-error-presentation"
-        core = [path for path in source_tree_entries(ROOT, ROOT / "Sources/Core") if path.suffix == ".swift"]
-        build_offline_fixture("hades_save_error_presentation",
-            modules=[SwiftModule(SWIFT_CORE_MODULE, core)],
+        build_probe("hades_save_error_presentation",
+            core=True,
             harness_sources=[
                 ROOT / "Sources/Backend/Save/SaveFiles.swift",
                 MODULE / "worker/HadesSaveDocument.swift",

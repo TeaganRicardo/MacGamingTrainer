@@ -20,7 +20,7 @@ WORKSHOP = WORKER / "Workshop"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import translations_mo  # noqa: E402
 from offline_xctest import run_offline_xctest  # noqa: E402
-from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from swift_build import build_probe  # noqa: E402
 
 
 # Hand-transcribed overlay field contract: (id, category, kind, minimum, maximum).
@@ -582,7 +582,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
             "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
             "CastleDatabase.swift", "WorkshopRule.swift",
         )]
-        build_offline_fixture("deadcells_observation_decoder", modules=[], flags=(),
+        build_probe("deadcells_observation_decoder", flags=(),
                               harness_sources=[main, *archive_sources], output=binary)
         for version in (0, 1):
             file = work / f"catalog-v{version}.pak"

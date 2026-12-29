@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 compile() {
   local output="$1" module="$2"
-  swiftc -module-name "$module" "$root"/Tools/BindingGenerator/*.swift \
+  swiftc -whole-module-optimization -num-threads 4 -module-name "$module" "$root"/Tools/BindingGenerator/*.swift \
     "$root"/Tools/BuildSupport/{Manifest,ModuleManifestContract,MetadataJSON,SupportedBuild,BuildManifest}.swift -o "$output"
 }
 

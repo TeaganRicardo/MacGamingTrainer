@@ -1,9 +1,9 @@
 #!/bin/bash
 # One explicit release dispatch. Consume the accepted, exact inner ZIPs
-# from a successful main Build 2 run; never rebuild or replace them.
+# from a successful main Verify run; never rebuild or replace them.
 set -euo pipefail
-[[ "$GITHUB_ACTIONS" == true && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]]
-[[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]]
+[[ "$GITHUB_ACTIONS" == true && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main ]] || exit 2
+[[ "$CANDIDATE_RUN" =~ ^[1-9][0-9]*$ ]] || exit 2
 gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" | jq -e \
   --arg revision "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
   '.head_sha == $revision and .head_branch == "main" and
@@ -19,7 +19,7 @@ if [[ "$RELEASE_TARGET" == core || "$RELEASE_TARGET" == all ]]; then
   compatibility="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/jobs?filter=latest&per_page=100" \
     --paginate --jq '.jobs[] | select(.name == "compatibility (all)") | [.head_sha, .status, .conclusion] | @tsv')"
   [[ "$compatibility" == "$GITHUB_SHA"$'\t'completed$'\t'success ]] || {
-    echo "Core release requires a successful compatibility (all) job on the exact candidate run. Verify main with Build 2 macOS (core-release)." >&2
+    echo "Core release requires a successful compatibility (all) job on the exact candidate run. Verify main (core-release)." >&2
     exit 2
   }
 
@@ -38,7 +38,7 @@ if [[ "$RELEASE_TARGET" == core || "$RELEASE_TARGET" == all ]]; then
   missing="$(jq -r --argjson latest "$latest" '$latest - [.releases[].tag] | .[]' \
     tests/fixtures/pack_compatibility/releases.json)"
   if [[ -n "$missing" ]]; then
-    printf 'Core release compatibility corpus is missing newest stable Pack tags:\n%s\nRefresh the verified pins and rerun Build 2 macOS (core-release).\n' "$missing" >&2
+    printf 'Core release compatibility corpus is missing newest stable Pack tags:\n%s\nRefresh the verified pins and rerun Verify (core-release).\n' "$missing" >&2
     exit 2
   fi
 fi
@@ -75,9 +75,9 @@ for manifest in Modules/*/module.json; do
   all_packs+=("$(jq -er '.id' "$manifest")")
 done
 case "$RELEASE_TARGET" in
-  core) [[ -z "$PACK_ID" ]]; products=(core) ;;
-  pack) [[ "$PACK_ID" =~ ^[a-z][a-z0-9_]*$ ]] && [[ -f "Modules/$PACK_ID/module.json" ]]; products=("$PACK_ID") ;;
-  all) [[ -z "$PACK_ID" ]]; products=("${all_packs[@]}" core) ;;
+  core) [[ -z "$PACK_ID" ]] || exit 2; products=(core) ;;
+  pack) [[ "$PACK_ID" =~ ^[a-z][a-z0-9_]*$ ]] && [[ -f "Modules/$PACK_ID/module.json" ]] || exit 2; products=("$PACK_ID") ;;
+  all) [[ -z "$PACK_ID" ]] || exit 2; products=("${all_packs[@]}" core) ;;
   *) exit 2 ;;
 esac
 # A first Core-only dispatch is recovery from the initial cohort, not
@@ -211,7 +211,12 @@ if [[ "$first_core" == true ]]; then
     gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets | \
       jq -e --arg name "$name" '.isDraft == false and .isPrerelease == false and
         ([.assets[].name] | index($name) != null and index($name + ".sha256") != null)' >/dev/null
-    [[ "$(git ls-remote --refs --exit-code origin "refs/tags/$tag")" == "$GITHUB_SHA"$'\t'"refs/tags/$tag" ]]
+    # Bash 3.2 does not reliably apply errexit to a failed [[ ... ]].
+    prior_ref="$(git ls-remote --refs --exit-code origin "refs/tags/$tag")"
+    [[ "$prior_ref" == "$GITHUB_SHA"$'\t'"refs/tags/$tag" ]] || {
+      echo "$tag does not point to the accepted revision" >&2
+      exit 2
+    }
     prior="$root/published/$pack"
     mkdir -p "$prior"
     gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$name" --pattern "$name.sha256" --dir "$prior"

@@ -1,0 +1,5 @@
+#!/bin/bash
+# Only for synthetic, instrumented Workers. Preserve the Pack compiler's
+# target, SDK, binding, concurrency and WMO settings. No shipping caller.
+set -euo pipefail
+exec swiftc "$@" -Onone -num-threads 4

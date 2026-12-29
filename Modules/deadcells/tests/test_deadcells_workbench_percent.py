@@ -10,7 +10,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
 from offline_xctest import run_offline_xctest
-from swift_fixture_layout import SWIFT_CORE_MODULE, SwiftModule, portable_runtime_core_module
+from swift_build import worker_contract_sources, worker_headers
+import tempfile
 
 
 def check_offline_matrix():
@@ -52,27 +53,15 @@ if __name__ == "__main__":
     assert rows.intersection(declared) == declared - {"ammo", "ammoSecondary", "movementSpeed", "damageMultiplier", "cellsMultiplier"}
     check_offline_matrix()
     fixtures = Path(__file__).with_name("fixtures")
-    core = SwiftModule(
-        SWIFT_CORE_MODULE,
-        (
-            *portable_runtime_core_module(ROOT).sources,
-            ROOT / "Sources/Core/Cheats/TrainerCheatDefinition.swift",
-            ROOT / "Sources/Core/Runtime/WorkbenchState.swift",
-        ),
-    )
-    run_offline_xctest(
-        "deadcells_workbench_percent",
-        test_class="DeadCellsPreferenceTests",
-        modules=[core],
-        test_sources=[
-            ROOT / "Sources/Backend/State/BackendFiles.swift",
-            ROOT / "Sources/Backend/WorkerAdapter.swift",
-            module / "worker/DeadCellsLiveFields.swift",
-            module / "worker/DeadCellsPackWorkbench.swift",
-            module / "worker/DeadCellsPreferences.swift",
-            fixtures / "DeadCellsPreferenceTests.swift",
-            fixtures / "OfflineWorkbenchPreferences.swift",
-        ],
-        inputs={"ROOT": ROOT},
-        cwd=ROOT,
-    )
+    with tempfile.TemporaryDirectory(prefix="mgt-deadcells-contracts-") as tmp:
+        run_offline_xctest(
+            "deadcells_workbench_percent",
+            test_class="DeadCellsPreferenceTests",
+            test_sources=[
+                *worker_contract_sources("deadcells", Path(tmp), [
+                    "DeadCellsLiveFields", "DeadCellsPackWorkbench", "DeadCellsPreferences",
+                ]),
+                fixtures / "DeadCellsPreferenceTests.swift", fixtures / "OfflineWorkbenchPreferences.swift",
+            ],
+            inputs={"ROOT": ROOT}, support_flags=worker_headers(),
+        )

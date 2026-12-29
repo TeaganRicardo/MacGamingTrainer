@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from build_inputs import source_tree_entries
-from generate_game_binding import generate_module_sources
 from module_inventory import ModuleInventoryError
 from module_support import (
     ROOT, app_executable, AppBuildSpec, ManifestError, load_manifest, load_product_declaration,
@@ -158,33 +157,6 @@ def swift_module_sources(modules, root, generated):
         result.append((module, sources))
         built.add(name)
     return result
-
-
-def swift_library_modules(game_ids, generated):
-    """TrainerCore and each game's Swift module for ``game_ids``, with their files.
-
-    Writes each module's generated sources under ``generated`` first. A Swift
-    test harness compiles these modules and takes the App module's place.
-    """
-    manifests = [load_manifest(game_id) for game_id in game_ids]
-    modules = [module for module in swift_layout(manifests)['modules'] if module['role'] != 'app']
-    # Harnesses inject their own clients, without an App's packaged helpers.
-    generate_module_sources(manifests, Path(generated), swift_workers=())
-    return swift_module_sources(modules, ROOT, generated)
-
-
-def swift_harness_resources(game_ids):
-    """Declared `appResources` for ``game_ids`` as `(moduleID, source, destination)` dicts."""
-    resources = []
-    for game_id in game_ids:
-        manifest = load_manifest(game_id)
-        for resource in manifest.app_resources:
-            resources.append({
-                'moduleID': manifest.id,
-                'source': str(ROOT / resource.source),
-                'destination': resource.destination,
-            })
-    return resources
 
 
 def diagnostic_selection(module):

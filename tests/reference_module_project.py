@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 
-from swift_fixture_layout import ROOT
+from swift_build import ROOT
 from fixture_worker_build import build_fixture_worker
 from headless_worker import stage_worker_localizations
 

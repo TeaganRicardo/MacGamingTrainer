@@ -1,5 +1,4 @@
 import Foundation
-import TrainerCore
 
 enum PercentMatrixMismatch: Error {
     case inventory(String, [String])

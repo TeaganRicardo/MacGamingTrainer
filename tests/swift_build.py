@@ -1,0 +1,201 @@
+"""Link disposable probes to the development product. SwiftPM owns the macOS Core.
+
+Each invocation runs the real compiler. A probe may explicitly request a private
+instrumented copy, but it still uses the complete production target's inputs.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import textwrap
+
+from swift_test_toolchain import resolve_swiftc
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "Tools"))
+SCRATCH = ROOT / ".build/verify"
+BUILD = ["--build-system", "native", "--package-path", str(ROOT), "--scratch-path", str(SCRATCH),
+         "--jobs", "6", "--disable-index-store"]
+
+
+def fixture_minimum_macos() -> str:
+    return json.loads((ROOT / "app.json").read_bytes())["minimumMacOS"]
+
+
+def compiler(swiftc: str | None = None, minimum: str | None = None) -> list[str]:
+    command = [resolve_swiftc(swiftc), "-whole-module-optimization", "-num-threads", "4"]
+    if sys.platform == "darwin":
+        sdk = os.environ.get("SDKROOT", "")
+        if not sdk or sdk.startswith("/Library/Developer/CommandLineTools/"):
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+        command += ["-target", f"{platform.machine()}-apple-macosx{minimum or fixture_minimum_macos()}", "-sdk", sdk]
+    return command
+
+
+def compile_swift(args: Sequence[str | Path], *, cwd: Path = ROOT, timeout: float | None = None) -> None:
+    if timeout is None:
+        subprocess.run(args, cwd=cwd, check=True)
+        return
+    # Only bounded builds own a separate group. The lane owns all other children.
+    with subprocess.Popen(args, cwd=cwd, start_new_session=True) as process:
+        try:
+            process.wait(timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, args)
+
+
+def prepare_core(swiftc: str | None = None, *, tests: bool = False) -> None:
+    """Build once per isolated lane, including the test product when selected.
+
+    The two process groups have separate HOME and TMPDIR, but share SwiftPM's
+    build database. Serialize writers even for simultaneous standalone probes.
+    The ready marker lives only in the current runner's disposable directory.
+    """
+    if sys.platform != "darwin":
+        raise RuntimeError("TrainerCore requires macOS")
+    swift = Path(resolve_swiftc(swiftc)).absolute().with_name("swift")
+    session = os.environ.get("MGT_SWIFT_TEST_SESSION")
+    include_tests = tests or bool(session and os.environ.get("MGT_MACOS_TEST_SCOPE") in ("core", "all"))
+    selection = ["--product", "MacGamingTrainerPackageTests"] if include_tests else ["--target", "TrainerCore"]
+    ready = Path(session) / selection[1] if session else None
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    with (SCRATCH / "swiftpm.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if ready and ready.is_file():
+            return
+        subprocess.run([swift, "build", *BUILD, *selection], cwd=ROOT, check=True)
+        if ready:
+            ready.touch()
+
+
+def core_inputs(swiftc: str | None = None) -> tuple[list[str], list[str]]:
+    """Use the active package's object list, never a glob over stale products."""
+    prepare_core(swiftc)
+    plan = json.loads((SCRATCH / "debug/description.json").read_bytes())
+    target, = [c for c in plan["swiftCommands"].values() if c["moduleName"] == "TrainerCore"]
+    flags = target["otherArguments"]
+    package = flags[flags.index("-package-name") + 1]
+    objects = target["objects"]
+    if not package or not objects or not all(Path(obj).is_file() for obj in objects):
+        raise RuntimeError("Incomplete TrainerCore build")
+    return ["-package-name", package, "-I", target["importPath"]], objects
+
+
+def instrument_core(directory: Path, compiler_args: list[str], patched: Mapping[Path, Path],
+                    defines: Sequence[str]) -> tuple[list[str], list[str]]:
+    # The isolated development-worker switch and private transport fault injection
+    # require different code. Neither may ever write to the normal product graph.
+    if sys.platform != "darwin":
+        raise RuntimeError("TrainerCore requires macOS")
+    from build_inputs import runtime_source_files
+    sources = [path for path in runtime_source_files(ROOT, ROOT / "Sources/Core") if path.suffix == ".swift"]
+    if remaining := patched.keys() - set(sources):
+        raise ValueError(f"Not in TrainerCore: {remaining}")
+    archive = directory / "libTrainerCore.a"
+    flags = ["-package-name", "MacGamingTrainer", "-I", str(directory)]
+    compile_swift([*compiler_args, *flags, "-module-name", "TrainerCore", "-parse-as-library",
+                   "-enable-testing", "-strict-concurrency=targeted", "-warnings-as-errors",
+                   "-emit-library", "-static", "-emit-module", "-emit-module-path", directory / "TrainerCore.swiftmodule",
+                   *defines, *(patched.get(p, p) for p in sources), "-o", archive])
+    return flags, [str(archive)]
+
+
+def importing(directory: Path, sources: Sequence[Path], module: str) -> list[Path]:
+    """Keep package/internal access in test code. Leave product visibility unchanged."""
+    result = []
+    for index, source in enumerate(sources):
+        name = source.name
+        if (directory / name).exists():
+            name = f"{index}_{name}"
+        target = directory / name
+        target.write_bytes(f"@testable import {module}\n".encode() + source.read_bytes())
+        result.append(target)
+    return result
+
+
+def build_probe(
+    profile: str, *, harness_sources: Sequence[Path], output: Path, core: bool = False,
+    patched: Mapping[Path, Path] | None = None, core_defines: Sequence[str] = (),
+    minimum: str | None = None, diagnostic_fixture: Path | None = None, flags: Sequence[str | Path] = ("-parse-as-library",),
+    swiftc: str | None = None, cwd: Path = ROOT, timeout: float | None = None,
+) -> Path:
+    started = time.monotonic()
+    command = compiler(swiftc, minimum)
+    objects: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="mgt-probe-") as temporary:
+        folder = Path(temporary)
+        if core or patched or core_defines:
+            if patched or core_defines:
+                imports, objects = instrument_core(folder, command, patched or {}, core_defines)
+            else:
+                imports, objects = core_inputs(swiftc)
+            command += imports
+            harness_sources = importing(folder, harness_sources, "TrainerCore")
+        else:
+            command += ["-package-name", "MacGamingTrainer"]
+        if diagnostic_fixture:
+            compile_swift([*command, "-typecheck", "-Xfrontend", "-verify", "-Xfrontend", "-verify-ignore-unrelated",
+                           diagnostic_fixture], cwd=cwd)
+        compile_swift([*command, *flags, *harness_sources, *objects, "-o", output], cwd=cwd, timeout=timeout)
+    print(f"Swift probe build {profile} {time.monotonic() - started:.2f}s", flush=True)
+    return output
+
+
+def workbench_sources() -> list[Path]:
+    """The Core declarations compiled into the actual packaging/validation tool."""
+    return [path.resolve() for path in sorted((ROOT / "Tools/BuildSupport").glob("*.swift"))
+            if path.is_symlink() and path.resolve().is_relative_to(ROOT / "Sources/Core")]
+
+
+def worker_contract_sources(game: str, directory: Path, adapters: Sequence[str]) -> list[Path]:
+    """Bind the portable model to the same wire, metadata and commands as its Worker.
+
+    Require every adapter to be an actual compiler input. The Mach transport and
+    process entry point are exercised by the native Worker in the macOS suite.
+    """
+    binding = directory / "WorkerBinding.swift"
+    files = json.loads(subprocess.check_output([
+        "bash", ROOT / "Tools/BuildSupport/run.sh", "prepare-worker-inputs", ROOT, game, binding,
+    ]))
+    inputs = {Path(file) for file in files}
+    wire = sorted(path for path in inputs if path.is_relative_to(ROOT / "Sources/Core"))
+    backend = ROOT / "Sources/Backend"
+    state = [backend / "WorkerAdapter.swift",
+             *(backend / "State" / f"{name}.swift" for name in (
+                "BackendFiles", "LinuxSHA256", "AtomicFilePublication", "PrivateSettingsSnapshot",
+                "OpaqueProfile", "ProfileStore", "VersionedDocumentStore", "WorkerObservation",
+             ))]
+    selected = [*state, *(ROOT / "Modules" / game / "worker" / f"{name}.swift" for name in adapters)]
+    if missing := set(selected) - inputs:
+        raise ValueError(f"Not compiled by the {game} Worker: {missing}")
+    return [*wire, *selected, binding, *(path for path in workbench_sources() if path not in inputs)]
+
+
+def worker_headers() -> list[str]:
+    return ["-I", str(ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/CommandMailbox/SwiftClient"))]
+
+
+def main_actor_entrypoint(body: str) -> str:
+    """Run synchronous Swift fixture statements from an explicit MainActor entry point."""
+    return (
+        "\n@main struct Main {\n"
+        "    @MainActor static func main() throws {\n"
+        + textwrap.indent(body.strip("\n"), "        ")
+        + "\n    }\n}\n"
+    )

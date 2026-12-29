@@ -60,7 +60,8 @@ def build(base: Path) -> tuple[Path, Path, Path]:
     shutil.copyfile(fixture / "ReceiptFixture.swift", worker / "ReceiptFixture.swift")
     tool = compile_build_tool(base / "mgt-build-tool")
     pack = base / "pack"
-    subprocess.run([tool, "build-pack", "--module-dir", source, "--output", pack], cwd=ROOT, check=True, timeout=240)
+    subprocess.run([tool, "build-pack", "--module-dir", source, "--output", pack,
+                    "--compiler", ROOT / "tests/fixtures/fixture-swiftc"], cwd=ROOT, check=True, timeout=240)
     subprocess.run([tool, "verify-pack", pack], cwd=ROOT, check=True, timeout=60)
     return pack, lib, host
 
