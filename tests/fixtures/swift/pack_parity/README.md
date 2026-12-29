@@ -39,8 +39,10 @@ new/unpublished/changed Pack producers must still pass their own checks.
 
 Add a new pinned Pack tag only after its actual independent publication is
 verified. Retain older tags whose protocol/schema remains supported, and keep
-representative tags fixed unless their capability coverage changes. Do not
-point them to a mutable latest asset or unverified build.
+representative tags fixed unless their capability coverage changes. Core/all
+publication requires every Pack's newest public stable semantic-version tag
+to be among the already-tested pins; ordinary CI does not scan mutable release
+listings. Do not point them to a mutable latest asset or unverified build.
 The native harness is compiled from current Core source once for the selected
 corpus; the separate Core App producer/verification job retains signed App
 artifact proof. Compatibility does not claim real-game behavior.
