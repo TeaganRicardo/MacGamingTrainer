@@ -8,9 +8,11 @@ A Git checkout checks indexed files; a source export checks the available files.
 from __future__ import annotations
 
 import argparse
+from importlib.util import find_spec
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -40,7 +42,14 @@ def discover(root: Path, scope: str) -> list[str]:
 
 
 def run(root: Path, tool: str, arguments: list[str]) -> bool:
-    return subprocess.run([sys.executable, "-m", tool, *arguments], cwd=root).returncode == 0
+    if find_spec(tool) is not None:
+        command = [sys.executable, "-m", tool]
+    elif executable := shutil.which(tool):
+        command = [executable]
+    else:
+        print(f"Missing {tool}. Install Tools/python_static_requirements.txt.", file=sys.stderr)
+        return False
+    return subprocess.run([*command, *arguments], cwd=root).returncode == 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -87,9 +96,9 @@ def main(argv: list[str] | None = None) -> int:
             lambda: (
                 not typed
                 or run(
-                    ROOT / "Tools",
+                    ROOT,
                     "mypy",
-                    ["--config-file", str(ROOT / "pyproject.toml"), *[Path(path).name for path in typed]],
+                    ["--config-file", str(ROOT / "pyproject.toml"), *typed],
                 )
             ),
         ),
