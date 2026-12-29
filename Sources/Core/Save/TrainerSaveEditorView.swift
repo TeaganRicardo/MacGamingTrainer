@@ -945,7 +945,7 @@ private struct TrainerSaveJSONSheet: View {
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
                 }
                 // The Worker's own reason, or Core's if the text is not JSON.
-                if let failure = model.failures[row.id] {
+                if let failure = model.failures[.entry(row.byteID)] {
                     TrainerInlineNotice(color: theme.warning) {
                         Text(localization.string(failure))
                             .font(.caption)
