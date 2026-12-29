@@ -12,6 +12,51 @@ gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN" | jq -e \
    (.event == "push" or .event == "workflow_dispatch") and
    .status == "completed" and .conclusion == "success"' >/dev/null
 
+# A Core release must have passed the whole supported old-Pack compatibility
+# corpus, not only a representative UI check or a version-only App build.
+# Bind that evidence to the very same accepted run and source revision.
+if [[ "$RELEASE_TARGET" == core || "$RELEASE_TARGET" == all ]]; then
+  compatibility="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/jobs?filter=latest&per_page=100" \
+    --paginate --jq '.jobs[] | select(.name == "compatibility (all)") | [.head_sha, .status, .conclusion] | @tsv')"
+  [[ "$compatibility" == "$GITHUB_SHA"$'\t'completed$'\t'success ]] || {
+    echo "Core release requires a successful compatibility (all) job on the exact candidate run. Verify main with Build 2 macOS (core-release)." >&2
+    exit 2
+  }
+
+  # A Pack may have been independently published after the previous corpus
+  # update. Check all public stable releases only at actual Core publication;
+  # the exact candidate SHA must already have tested the current newest tag
+  # of every Pack, while retaining any supported historical pins.
+  released_tags="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+    --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')"
+  latest="$(jq -Rn '
+    [inputs | . as $tag |
+      capture("^pack-(?<id>[a-z][a-z0-9_]{0,63})-v(?<version>(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2})$") |
+      {id, tag: $tag, version: (.version | split(".") | map(tonumber))}]
+    | group_by(.id) | map(max_by(.version).tag)
+  ' <<< "$released_tags")"
+  missing="$(jq -r --argjson latest "$latest" '$latest - [.releases[].tag] | .[]' \
+    tests/fixtures/pack_compatibility/releases.json)"
+  if [[ -n "$missing" ]]; then
+    printf 'Core release compatibility corpus is missing newest stable Pack tags:\n%s\nRefresh the verified pins and rerun Build 2 macOS (core-release).\n' "$missing" >&2
+    exit 2
+  fi
+fi
+
+if [[ "$RELEASE_TARGET" == pack || "$RELEASE_TARGET" == all ]]; then
+  # Only Core releases are repository Latest. A Pack's accepted candidate
+  # must have been admitted by the currently shipped Core, not an older pin.
+  core_pin=tests/fixtures/core_compatibility/release.json
+  pinned_core="$(jq -er '.tag' "$core_pin")"
+  if ! latest_core="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -er '
+      select(.draft == false and .prerelease == false) | .tag_name | strings |
+      select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+(?:\\+b[1-9][0-9]*)?$"))
+    ')" || [[ "$latest_core" != "$pinned_core" ]]; then
+    printf 'Pack publication requires its Core pin (%s) to match the currently shipped stable Core release. Refresh the pin and rerun candidate verification.\n' "$pinned_core" >&2
+    exit 2
+  fi
+fi
+
 if [[ "$RELEASE_TARGET" != core ]]; then
   bash Tools/ci_prerequisites/lua52.sh
   # GITHUB_ENV applies only to subsequent workflow steps; this verifier
@@ -56,9 +101,40 @@ if [[ "$RELEASE_TARGET" != pack ]]; then
     --name "MacGamingTrainer-$GITHUB_SHA" --dir "$root/core"
 fi
 if [[ "$RELEASE_TARGET" != core ]]; then
-  gh run download "$CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
-    --name "MGT-pack-candidates-$GITHUB_SHA" --dir "$root/packs"
+  # The successful run already binds the exact source SHA. A single batch
+  # retains the original artifact name; larger plans identify each bounded
+  # batch by its Pack IDs. Query only live artifacts on that accepted run.
+  pack_prefix="MGT-pack-candidates-$GITHUB_SHA"
+  pack_artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/artifacts?per_page=100" \
+    --paginate --jq '.artifacts[] | select(.expired == false) | .name')"
 fi
+
+pack_artifact() {
+  local product="$1" name suffix match="" legacy=0 batches=0 matches=0
+  while IFS= read -r name; do
+    case "$name" in
+      "$pack_prefix")
+        legacy=$((legacy + 1))
+        ;;
+      "$pack_prefix-"*)
+        batches=$((batches + 1))
+        suffix="${name#"$pack_prefix-"}"
+        [[ "$suffix" =~ ^[a-z][a-z0-9_]*(\+[a-z][a-z0-9_]*)*$ ]] || return 2
+        if [[ "+$suffix+" == *"+$product+"* ]]; then
+          match="$name"
+          matches=$((matches + 1))
+        fi
+        ;;
+    esac
+  done <<< "$pack_artifacts"
+  if [[ "$legacy" -gt 0 ]]; then
+    [[ "$legacy" -eq 1 && "$batches" -eq 0 ]] || return 2
+    match="$pack_prefix"
+  else
+    [[ "$matches" -eq 1 ]] || return 2
+  fi
+  printf '%s\n' "$match"
+}
 
 # Preflight the entire chosen cohort before claiming any tag. The
 # existing archive verifier checks the fresh extraction; do NOT
@@ -82,6 +158,32 @@ for product in "${products[@]}"; do
     version="$(jq -er '.version' <<< "$plan")"
     short="$(jq -er '.shortRevision' <<< "$plan")"
     archive="$root/packs/MacGamingTrainer-$product-$version-$short.zip"
+    # Download each selected batch once. Never overwrite an inner ZIP
+    # from another artifact; copy only this product's exact expected name.
+    artifact="$(pack_artifact "$product")"
+    downloaded="$root/downloaded-packs/$artifact"
+    if [[ ! -d "$downloaded" ]]; then
+      mkdir -p "$downloaded"
+      gh run download "$CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
+        --name "$artifact" --dir "$downloaded"
+    fi
+    name="$(basename "$archive")"
+    # A development run may correctly observe that the shipped Core refuses
+    # a candidate requiring a new capability. Only actual admission on that
+    # exact Core and exact candidate release bytes authorizes publication.
+    if ! jq -se --slurpfile pin "$core_pin" --arg revision "$GITHUB_SHA" \
+      --arg product "$product" --arg archive "$name" --arg digest "$digest" '
+        length == 1 and ($pin | length == 1) and (.[0] |
+          .schemaVersion == 1 and .sourceRevision == $revision and
+          .core == ($pin[0] | {tag, revision, sha256}) and
+          .candidates[$product] == {archive: $archive, sha256: $digest,
+                                    outcome: "admitted", missingCapabilities: []})
+      ' "$downloaded/reverse-core-admission.json" >/dev/null; then
+      echo "$product: no exact admitted released-Core receipt for this accepted candidate. Publish compatible Core first if needed, refresh its pin and reverify the Pack." >&2
+      exit 2
+    fi
+    cp "$downloaded/$name" "$archive"
+    cp "$downloaded/$name.sha256" "$archive.sha256"
   fi
   "$verifier" verify-tested-independent-release "${target[@]}" "$archive" "$digest"
   extracted="$root/extracted/$product"

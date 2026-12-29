@@ -34,7 +34,7 @@ enum DirectWorkers {
         guard GamePackValidator.nodeKind(atPath: worker.path) == .directory else {
             throw BuildToolError("\(id) has no Swift worker")
         }
-        let backend = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent("Sources/Backend"))
+        let backend = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent(MGTProductInputPaths.backendSources))
         let adapter = try BuildIO.sourceFiles(root: root, directory: worker, allowExternalDirectory: true)
         let sources = workerSharedCoreSources(root, layout: .flattened) + (backend + adapter).filter { $0.pathExtension == "swift" }
         return Inputs(sources: sources, binding: try workerBinding(manifest: raw, module: module, layout: .flattened))
@@ -42,9 +42,9 @@ enum DirectWorkers {
 
     static func nativeHeaders(root: URL) -> URL {
         #if os(Linux)
-        root.appendingPathComponent("Native/LinuxWorker")
+        root.appendingPathComponent(MGTProductInputPaths.linuxWorkerHeaders)
         #else
-        root.appendingPathComponent("Native/CommandMailbox/SwiftClient")
+        root.appendingPathComponent(MGTProductInputPaths.macWorkerHeaders)
         #endif
     }
 

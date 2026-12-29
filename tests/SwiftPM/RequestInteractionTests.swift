@@ -1,7 +1,7 @@
-
 import XCTest
+@testable import TrainerCore
 
-final class FixtureContracts: XCTestCase {
+final class RequestInteractionTests: XCTestCase {
     func testRequestInteraction() {
         typealias Interaction = TrainerRequestInteraction
         XCTAssertTrue(

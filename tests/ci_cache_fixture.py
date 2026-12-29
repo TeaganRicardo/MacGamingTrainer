@@ -47,10 +47,10 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
         data = b"".join(name.encode() + b"\0" + (files[name] + b"\0" if name in files else b"") for name in records)
         return f"scopes={hashlib.sha256(data).hexdigest()[:16]}"
 
-    def key(scope):
-        return subprocess.check_output([cache_tool, "cache", "macos", json.dumps([scope])], cwd=root, text=True).strip()
+    def key(*scopes):
+        return subprocess.check_output([cache_tool, "cache", "macos", json.dumps(scopes)], cwd=root, text=True).strip()
 
-    core, module = key("core"), key("example")
+    core, module, mixed = key("core"), key("example"), key("core", "example")
     assert core == digest([
         "core", f"{base}/module.json", f"{base}/worker/a/Generated.swift", f"{base}/worker/a-1.swift",
         f"{base}/worker/main.swift", f"{base}/commands.json",
@@ -70,9 +70,11 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
         path = root / name
         path.write_bytes(files[name] + b" changed")
         assert key("example") != module, f"{name} missing from its scope cache key"
+        assert key("core", "example") != mixed
         assert key("core") == core, f"{name} leaked into an unrelated scope"
         path.write_bytes(files[name])
         assert key("example") == module
+        assert key("core", "example") == mixed
     (root / "Modules/other/tests/fixtures/OtherJourney.swift").write_text("unrelated edit")
     (root / "Modules/other/tests/swiftpm-test-contracts.json").write_text("unrelated graph edit")
     assert key("core") == core and key("example") == module
@@ -82,3 +84,16 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     shared = next(line for line in workflow.splitlines() if "CORE_INPUTS: ${{ hashFiles(" in line)
     for tree in ("Sources/Core/**", "Tools/BuildSupport/**", "tests/fixtures/**"):
         assert f"'{tree}'" in shared, tree
+
+    # The cache transport does not depend on whichever other owners were
+    # grouped with Core. Exact workspace, toolchain and graph inputs remain.
+    assert """cache macos '["core"]'""" in workflow
+    graph_key = next(line for line in workflow.splitlines() if "&fixture_graph_key" in line)
+    for exact in ("runner.arch", "outputs.toolchain", "outputs.graph-location", "outputs.core",
+                  "outputs.core-scope", "hashFiles('app.json', 'tests/**/*.py')"):
+        assert exact in graph_key, exact
+    assert "matrix.job.name" not in graph_key and "outputs.scopes" not in graph_key
+    worker_keys = [line for line in workflow.splitlines() if "key: mgt-swift-tests-v7-" in line]
+    assert len(worker_keys) == 2 and worker_keys[0].strip() == worker_keys[1].strip()
+    assert "matrix.job.name" not in worker_keys[0]
+    assert "outputs.core" in worker_keys[0] and "outputs.scopes" in worker_keys[0]

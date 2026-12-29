@@ -4,6 +4,31 @@ import CoreFoundation
 /// Source-tree build validation extends the same metadata contract compiled into Core.
 typealias MGTBuildManifest = MGTModuleManifestContract
 
+/// Source roots shared by the production recipes and the CI producer plan.
+/// Keep recipe facts here, not a separate CI-specific list of game IDs.
+enum MGTProductInputPaths {
+    static let coreSources = "Sources/Core"
+    static let appSources = ["Sources/App.swift", "Sources/ProductMigrations.swift"]
+    static let workerCoreSources = [
+        "Sources/Core/Runtime/TrainerJSON.swift",
+        "Sources/Core/Runtime/BackendWire.swift",
+        "Sources/Core/Runtime/WorkbenchState.swift",
+        "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+        "Sources/Core/Save/TrainerSaveRequest.swift",
+    ]
+    static let backendSources = "Sources/Backend"
+    static let mailboxHeaders = "Native/CommandMailbox"
+    static let macWorkerHeaders = mailboxHeaders + "/SwiftClient"
+    static let linuxWorkerHeaders = "Native/LinuxWorker"
+    static let timeWarpSources = "Native/ProcessTimeWarp"
+    static let timeWarpLibrary: [String: Any] = [
+        "source": "ProcessTimeWarp.c", "extraSources": ["vendor/fishhook/fishhook.c"],
+        "includeDirectories": ["vendor/fishhook"], "frameworks": ["QuartzCore"],
+        "filename": "libMGTTimeWarp.dylib",
+        "license": ["source": "vendor/fishhook/LICENSE", "destination": "LICENSE.fishhook"],
+    ]
+}
+
 extension MGTModuleManifestContract {
     static let swiftPattern = "[A-Za-z_][A-Za-z0-9_]*"
     static let macPattern = "[0-9]{1,2}(?:\\.[0-9]{1,2}){1,2}"
@@ -324,9 +349,9 @@ extension MGTModuleManifestContract {
         let gameNames = fronts.map { $0["swiftModule"] as! String }, types = fronts.map { $0["moduleType"] as! String }, dirs = fronts.map { $0["sourceDirectory"] as! String }
         try check(Set(gameNames.map { $0.lowercased() }).count == gameNames.count, "Duplicate Swift module name.")
         try check(Set(types).count == types.count && Set(dirs).count == dirs.count, "Product modules must have distinct frontend types and directories.")
-        var layout: [Object] = [["name": "TrainerCore", "role": "core", "sources": ["Sources/Core"], "dependencies": [String]()]]
+        var layout: [Object] = [["name": "TrainerCore", "role": "core", "sources": [MGTProductInputPaths.coreSources], "dependencies": [String]()]]
         for (i, id) in ids.enumerated() { layout.append(["name": gameNames[i], "role": "game", "gameID": id, "sources": [dirs[i]], "dependencies": ["TrainerCore"]]) }
-        layout.append(["name": "TrainerApp", "role": "app", "sources": ["Sources/App.swift", "Sources/ProductMigrations.swift"], "dependencies": ["TrainerCore"] + gameNames])
+        layout.append(["name": "TrainerApp", "role": "app", "sources": MGTProductInputPaths.appSources, "dependencies": ["TrainerCore"] + gameNames])
         try validateSwiftOwnership(layout, root: root)
         let application = product ? try app(raw, id: "product", displayName: "Product", executable: appExecutable(root)) : modules[0]["app"] as! Object
         var minimum = product ? try version(raw["minimumMacOS"], "app.json minimumMacOS") : fronts[0]["minimumMacOS"] as! String

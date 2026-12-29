@@ -135,10 +135,90 @@ final class Router {
             || path.hasPrefix("Resources/Assets.xcassets/")
     }
 
-    /// Worker-only runtime inputs affect every independent pack, not the
-    /// Core App binary. Core's test scope still verifies shared contracts.
-    func sharedPackInput(_ path: String) -> Bool {
-        ["Sources/Backend/", "Native/CommandMailbox/", "Native/ProcessTimeWarp/"].contains { path.hasPrefix($0) }
+    /// Released compatibility is a separate consumer check, not a fresh
+    /// producer build. The compatibility corpus owns its own immutable pins.
+    func compatibilityOnlyInput(_ path: String) -> Bool {
+        path.hasPrefix("tests/fixtures/pack_compatibility/")
+    }
+
+    func reverseCompatibilityInput(_ path: String) -> Bool {
+        path.hasPrefix("tests/fixtures/core_compatibility/") ||
+            path == "tests/released_core_compatibility.py" ||
+            path == "tests/released_pack_compatibility.py"
+    }
+
+    func compatibilityMode(_ paths: [String], app: Bool) -> String {
+        if paths.contains(where: { compatibilityOnlyInput($0) ||
+            $0 == "tests/released_pack_compatibility.py" || $0 == "tests/stage5_pack_parity.py" || $0.hasPrefix("tests/fixtures/swift/pack_parity/") }) {
+            return "all"
+        }
+        // Bundle version, icon and visual asset packaging do not change the
+        // consumer contract. The product/archive gate proves these inputs.
+        let coreInputs = paths.filter(buildInput).filter { owner($0) == nil }
+        func metadata(_ path: String) -> Bool {
+            path == "Info.plist" || path == "AppIcon.icns" || path.hasPrefix("Resources/Assets.xcassets/")
+        }
+        guard app && !coreInputs.allSatisfy(metadata) else { return "none" }
+        // Only presentation-owned inputs get the fixed representative
+        // cohort. Newly introduced Core contract/lifecycle/model adapters
+        // default to broad released compatibility, not fresh Pack builds.
+        func presentation(_ path: String) -> Bool {
+            metadata(path) || path.hasPrefix("Sources/Core/UI/") ||
+                path.hasPrefix("Sources/Core/Cheats/") ||
+                path.hasPrefix("Resources/Localization/") ||
+                ["Sources/Core/Pack/TrainerPackRows.swift", "Sources/Core/Pack/TrainerPackView.swift",
+                 "Sources/Core/Pack/TrainerPacksView.swift", "Sources/Core/Pack/TrainerPackSearchEntry.swift",
+                 "Sources/Core/Pack/TrainerFileTransformEditor.swift",
+                 "Sources/Core/Save/TrainerSaveEditorView.swift", "Sources/Core/Save/TrainerSaveManagerView.swift",
+                 "Sources/Core/Save/TrainerSaveRecoveryView.swift", "Sources/Core/Host/TrainerPresentationLanguage.swift",
+                 "Sources/Core/Input/TrainerPercentField.swift", "Sources/Core/Input/TrainerPercentFieldFeedback.swift",
+                 "Sources/Core/Input/TrainerShortcutCapture.swift"].contains(path)
+        }
+        return coreInputs.allSatisfy(presentation) ? "representative" : "all"
+    }
+
+    /// Version-only release metadata still requires the actual signed Core
+    /// product/archive check, but neither Linux nor Core behavioral journeys.
+    /// Compare complete property lists; malformed or otherwise changed
+    /// content retains ordinary verification.
+    func versionMetadataOnly(base: String, paths: [String]) -> Bool {
+        guard paths == ["Info.plist"] else { return false }
+        func read(_ ref: String) throws -> [String: Any]? {
+            let data = try command(["git", "-C", root.path, "show", "\(ref):Info.plist"])
+            return try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        }
+        do {
+            guard var before = try read(base), var after = try read("HEAD") else { return false }
+            let keys = ["CFBundleShortVersionString", "CFBundleVersion"]
+            func versions(_ fields: inout [String: Any]) -> [String]? {
+                guard let version = fields.removeValue(forKey: keys[0]) as? String,
+                      let build = fields.removeValue(forKey: keys[1]) as? String,
+                      version.range(of: #"\A[0-9]+\.[0-9]+\.[0-9]+\z"#, options: .regularExpression) != nil,
+                      build.range(of: #"\A[1-9][0-9]*\z"#, options: .regularExpression) != nil else { return nil }
+                return [version, build]
+            }
+            guard let old = versions(&before), let new = versions(&after), old != new else { return false }
+            // Property-list equality must preserve types; NSNumber compares
+            // true and integer 1 as equal. A non-version field changing type
+            // is not a version-only change.
+            let oldFields = try PropertyListSerialization.data(fromPropertyList: before, format: .xml, options: 0)
+            let newFields = try PropertyListSerialization.data(fromPropertyList: after, format: .xml, options: 0)
+            return oldFields == newFields
+        } catch { return false }
+    }
+
+    /// A bounded group is just a matrix row, not a second scheduler. Whole
+    /// owner journeys remain isolated; a 100-Pack explicit full run cannot
+    /// put every build into the original single 45-minute runner.
+    func packBatches(_ packs: [String]) -> [[String: Any]] {
+        stride(from: 0, to: packs.count, by: 5).map { offset in
+            let ids = Array(packs[offset..<min(offset + 5, packs.count)])
+            return ["name": ids.joined(separator: "+"), "packs": ids]
+        }
+    }
+
+    func portableNativeFixtureInput(_ path: String) -> Bool {
+        path == "Native/Package.swift" || path.hasPrefix("Native/LinuxWorker/")
     }
 
     static func coreTest(_ path: String) -> Bool {
@@ -153,7 +233,27 @@ final class Router {
         func lane(_ scopes: [String]) -> [String: Any] {
             ["name": scopes.joined(separator: "+"), "scopes": scopes]
         }
-        if active.count == 1 || active.reduce(0, { $0 + $1.1 }) <= 600 { return [lane(scopes)] }
+        if active.count == 1 || (active.count <= 10 && active.reduce(0, { $0 + $1.1 }) <= 600) { return [lane(scopes)] }
+        // Keep the existing two-lane balance for the present cohort. A
+        // genuinely broad change grows by bounded lanes rather than exceeding
+        // 45-minute job limits. Cap number of owners as weights for a new
+        // game are only estimates.
+        let work = active.reduce(0) { $0 + $1.1 }
+        if active.count > 10 || work > 1800 {
+            var groups: [[String]] = [], load: [Int] = []
+            for (scope, weight) in active.sorted(by: { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }) {
+                let available = groups.indices.filter { groups[$0].count < 5 && load[$0] + weight <= 900 }
+                if let index = available.min(by: { load[$0] == load[$1] ? $0 < $1 : load[$0] < load[$1] }) {
+                    groups[index].append(scope)
+                    load[index] += weight
+                } else {
+                    groups.append([scope])
+                    load.append(weight)
+                }
+            }
+            return groups.map { group in scopes.filter(Set(group).contains) }
+                .sorted { scopes.firstIndex(of: $0[0])! < scopes.firstIndex(of: $1[0])! }.map(lane)
+        }
         // Non-core-only lanes restore/install Lua 5.2 (~5s observed setup delta).
         func setupDelta(_ list: [String]) -> Int { list == ["core"] ? 0 : 5 }
         if active.count <= 16 {
@@ -200,7 +300,15 @@ final class Router {
             .sorted { scopes.firstIndex(of: $0[0])! < scopes.firstIndex(of: $1[0])! }.map(lane)
     }
 
-    func artifactPlan(base: String, paths: [String]?) throws -> (app: Bool, packs: [String], reason: String) {
+    struct ArtifactPlan {
+        let app: Bool
+        let packs: [String]
+        let producerPacks: Set<String>
+        let compatibility: String
+        let reason: String
+    }
+
+    func artifactPlan(base: String, paths: [String]?) throws -> ArtifactPlan {
         let raw = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
         guard let selected = raw["modules"] as? [String], selected.isEmpty else {
             throw RoutingFailure("Core-only product requires app.json modules to be empty")
@@ -215,36 +323,49 @@ final class Router {
             throw RoutingFailure("Core-only product requires independently declared packs for: \(missing.joined(separator: ", "))")
         }
         let allPacks = independent.sorted()
-        if env["MGT_CI_FULL"] == "1" { return (true, allPacks, "full run") }
+        func full(_ reason: String) -> ArtifactPlan {
+            .init(app: true, packs: allPacks, producerPacks: independent, compatibility: "all", reason: reason)
+        }
+        if env["MGT_CI_CORE_RELEASE"] == "1" {
+            return .init(app: true, packs: [], producerPacks: [], compatibility: "all", reason: "Core release")
+        }
+        if env["MGT_CI_FULL"] == "1" { return full("full run") }
         do {
             let changed = try paths ?? changedPaths(base)
-            // The mounted journey consumes the signed candidate from this
-            // job. A change to its input needs that same artifact; ordinary
-            // test inputs continue to run without building a product.
-            let parityPacks = try mountedConsumers(changed)
+            if changed.isEmpty { return full("empty diff") }
+            // Only producer fixture changes require freshly built owner
+            // candidates. A compatibility-only change consumes released
+            // artifacts and cannot accidentally rebuild the current owners.
+            let parityPacks = try mountedConsumers(changed.filter { !compatibilityOnlyInput($0) })
             let inputs = changed.filter(buildInput)
-            if !changed.isEmpty && inputs.isEmpty {
-                return (false, parityPacks.sorted(), parityPacks.isEmpty
-                    ? "only tests or non-build documentation changed" : "mounted pack parity inputs changed")
+            let archiveFixture = changed.contains("tests/test_delivered_archive_macos.py")
+            if inputs.isEmpty {
+                return .init(app: archiveFixture, packs: parityPacks.sorted(), producerPacks: [],
+                             compatibility: compatibilityMode(changed, app: archiveFixture),
+                             reason: archiveFixture ? "Core archive verification inputs changed" :
+                                parityPacks.isEmpty ? "only tests or non-build documentation changed" :
+                                "mounted pack parity inputs changed")
             }
-            var app = false, sharedPacks = false, owners = Set<String>()
-            for path in inputs {
-                if coreAppInput(path) { app = true }
-                else if sharedPackInput(path) { sharedPacks = true }
-                else if let module = owner(path) { owners.insert(module) }
-                else { return (true, allPacks, "shared or unknown ownership in \(path)") }
+            let producers = try artifactProducers(base: base, paths: inputs)
+            let app = producers.app || archiveFixture
+            let packs = producers.packs.union(parityPacks).intersection(independent).sorted()
+            let sharedInputs = inputs.filter { owner($0) == nil && !coreAppInput($0) }
+            let reason: String
+            if app && packs.isEmpty { reason = "Core App-only build inputs" }
+            else if !sharedInputs.isEmpty && !packs.isEmpty {
+                if app && Set(packs) == independent {
+                    reason = "shared or unknown ownership in \(sharedInputs[0])"
+                } else {
+                    reason = app ? "Core App and shared independent-pack build inputs" : "shared independent-pack build inputs"
+                }
+            } else if !packs.isEmpty {
+                reason = "\(app ? "Core App and independent pack build inputs" : "build inputs only in independent packs") (\(packs.joined(separator: ", ")))"
+            } else {
+                reason = "no affected product build inputs"
             }
-            let packs = (sharedPacks ? independent : owners.union(parityPacks)).sorted()
-            if app && packs.isEmpty { return (true, [], "Core App-only build inputs") }
-            if sharedPacks {
-                return (app, packs, app ? "Core App and shared independent-pack build inputs" : "shared independent-pack build inputs")
-            }
-            if !packs.isEmpty {
-                let reason = app ? "Core App and independent pack build inputs" : "build inputs only in independent packs"
-                return (app, packs, "\(reason) (\(packs.joined(separator: ", ")))")
-            }
-            return (true, allPacks, "empty diff")
-        } catch { return (true, allPacks, "build inputs could not be determined (\(error))") }
+            let uncertain = app && Set(packs) == independent && !sharedInputs.isEmpty
+            return .init(app: app, packs: packs, producerPacks: producers.packs, compatibility: uncertain ? "all" : compatibilityMode(changed, app: app), reason: reason)
+        } catch { return full("build inputs could not be determined (\(error))") }
     }
 
     func plan(base: String, macos: Bool) throws -> [String: Any] {
@@ -256,8 +377,14 @@ final class Router {
                 }
             }
         }
+        if env["MGT_CI_CORE_RELEASE"] == "1" {
+            let artifacts = try artifactPlan(base: base, paths: nil)
+            return try result(scopes: ["core"], app: artifacts.app, packs: artifacts.packs,
+                              compatibility: artifacts.compatibility, reason: "Core release; Core release")
+        }
         let full = env["MGT_CI_FULL"] == "1"
         var scopes = allScopes, reason = "full run", paths: [String] = [], artifactPaths: [String]?
+        var knownArtifacts: ArtifactPlan?
         let linuxOnly = Set([".github/workflows/linux-contracts.yml", "Tools/run_linux_checks.sh",
                              "Tools/python_static_checks.py", "Tools/python_static_requirements.txt"])
         let changed: [String]
@@ -266,14 +393,19 @@ final class Router {
         } catch {
             let artifacts = try artifactPlan(base: base, paths: nil)
             return try result(scopes: scopes, app: artifacts.app,
-                          packs: artifacts.packs, reason: "full suite because scope could not be determined (\(error)); \(artifacts.reason)")
+                          packs: artifacts.packs, compatibility: artifacts.compatibility, reason: "full suite because scope could not be determined (\(error)); \(artifacts.reason)")
         }
         paths = changed.filter {
             !nonBuildDocumentation($0) && !(macos &&
-                ($0.hasPrefix("docs/") || linuxOnly.contains($0) || nativePreviewOnlyPath($0)))
+                ($0.hasPrefix("docs/") || linuxOnly.contains($0) || portableNativeFixtureInput($0) || nativePreviewOnlyPath($0)))
         }
         if !changed.isEmpty && paths.isEmpty {
             return skipped(macos: macos)
+        }
+        if !full && versionMetadataOnly(base: base, paths: paths) {
+            if !macos { return skipped(macos: false, reason: "version-only product metadata") }
+            return try result(scopes: [], app: true, packs: [], compatibility: "none",
+                              reason: "version-only product metadata; Core App-only build inputs")
         }
         let facts = facts(base: base, paths: paths, macos: macos)
         if !full {
@@ -287,47 +419,66 @@ final class Router {
                 paths.removeAll(where: excluded.contains)
                 if !changed.isEmpty && paths.isEmpty { return skipped(macos: macos) }
                 artifactPaths = paths
-                (scopes, reason) = classify(paths: paths, facts: facts)
-                if !facts.extraScopes.isEmpty {
-                    let merged = Set(scopes + facts.extraScopes)
+                let selected = try artifactPlan(base: base, paths: paths)
+                knownArtifacts = selected
+                (scopes, reason) = classify(paths: paths, facts: facts, artifacts: selected)
+                let capabilityScopes = (try? capabilityConsumerScopes(base: base, paths: paths)) ?? modules
+                let extraScopes = Set(facts.extraScopes).union(capabilityScopes)
+                if !extraScopes.isEmpty {
+                    let merged = Set(scopes).union(extraScopes)
                     scopes = allScopes.filter(merged.contains)
                     reason = "isolated scopes (\(scopes.joined(separator: ", ")))"
                 }
                 if !excluded.isEmpty { reason += "; excluded \(excluded.count) Linux-only test(s)" }
             }
         }
-        let artifacts = try artifactPlan(base: base, paths: artifactPaths)
-        return try result(scopes: scopes, app: artifacts.app, packs: artifacts.packs,
+        let artifacts = try knownArtifacts ?? artifactPlan(base: base, paths: artifactPaths)
+        return try result(scopes: scopes, app: artifacts.app, packs: artifacts.packs, compatibility: artifacts.compatibility,
                           reason: "\(reason); \(artifacts.reason)")
     }
 
-    private func classify(paths: [String], facts: RoutingFacts) -> ([String], String) {
+    private func classify(paths: [String], facts: RoutingFacts, artifacts: ArtifactPlan) -> ([String], String) {
         if paths.isEmpty { return (allScopes, "full suite for an empty diff") }
+        if let path = paths.first(where: portableNativeFixtureInput) {
+            return (allScopes, "full portable suite for shared native fixture input \(path)")
+        }
         var touched = Set<String>()
+        let buildPaths = paths.filter(buildInput)
+        if !buildPaths.isEmpty {
+            // The producer graph, not the number of declared games, gives
+            // the actual build fan-out. Shared SDK inputs also exercise Core's
+            // common portable contract suite even when the App is unchanged.
+            touched.formUnion(artifacts.producerPacks)
+            if artifacts.app || buildPaths.contains(where: { owner($0) == nil }) {
+                touched.insert("core")
+            }
+        }
         for path in paths {
             if nonBuildDocumentation(path) { continue }
             if let owner = owner(path) { touched.insert(owner) }
-            else if Self.coreTest(path) || coreAppInput(path) { touched.insert("core") }
-            else if !path.hasPrefix("tests/") { return (allScopes, "full suite for shared or unknown ownership in \(path)") }
+            else if Self.coreTest(path) || coreAppInput(path) || compatibilityOnlyInput(path) || reverseCompatibilityInput(path) { touched.insert("core") }
         }
         if let reason = facts.sharedUncertainty { return (allScopes, "full suite because \(reason)") }
         touched.formUnion(facts.sharedScopes ?? [])
         if touched.isEmpty { return ([], "documentation-only change") }
         let scopes = allScopes.filter(touched.contains)
+        if scopes == allScopes, let shared = buildPaths.first(where: { owner($0) == nil && !coreAppInput($0) }) {
+            return (scopes, "full suite for shared or unknown ownership in \(shared)")
+        }
         return (scopes, "isolated scopes (\(scopes.joined(separator: ", ")))")
     }
 
-    private func skipped(macos: Bool) -> [String: Any] {
-        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "packs": [],
-         "reason": macos ? "no macOS inputs" : "documentation-only change"]
+    private func skipped(macos: Bool, reason: String? = nil) -> [String: Any] {
+        ["run": false, "scopes": [], "macos_jobs": [], "app": false, "packs": [], "compatibility": "none", "pack_batches": [],
+         "reason": reason ?? (macos ? "no macOS inputs" : "documentation-only change")]
     }
 
-    private func result(scopes: [String], app: Bool, packs: [String], reason: String) throws -> [String: Any] {
+    private func result(scopes: [String], app: Bool, packs: [String], compatibility: String, reason: String) throws -> [String: Any] {
         let data = try command(["bash", discovery, "--macos-weights"] + scopes)
         let weights = try JSONDecoder().decode([String: Int].self, from: data)
         let jobs = lanes(scopes, weights)
         return ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
-                "packs": packs, "reason": reason]
+                "packs": packs, "pack_batches": packBatches(packs), "compatibility": compatibility, "reason": reason]
     }
 
 }
@@ -352,7 +503,7 @@ do {
     let value: [String: Any]
     if args[2] == "--artifacts" {
         let plan = try router.artifactPlan(base: args[1], paths: nil)
-        value = ["app": plan.app, "packs": plan.packs, "reason": plan.reason]
+        value = ["app": plan.app, "packs": plan.packs, "pack_batches": router.packBatches(plan.packs), "compatibility": plan.compatibility, "reason": plan.reason]
     } else if args[2] == "--native-preview-plan" {
         value = try router.nativePreviewPlan(base: args[1])
     } else {

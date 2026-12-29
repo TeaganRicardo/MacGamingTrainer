@@ -30,7 +30,7 @@ enum BuildNative {
         guard let clang = values["--clang"], let sdk = values["--sdk"], let minimum = values["--minimum-macos"], !architectures.isEmpty else { throw BuildToolError("Missing native compiler settings") }
         var libraries = manifest["nativeLibraries"] as? [[String: Any]] ?? []
         let requirements = manifest["buildRequirements"] as? [String: Any] ?? [:]
-        var includes = ["-I" + BuildIO.root.appendingPathComponent("Native/CommandMailbox").path]
+        var includes = ["-I" + BuildIO.root.appendingPathComponent(MGTProductInputPaths.mailboxHeaders).path]
         if timeWarp {
             if requirements["processTimeWarp"] as? Bool != true { return }
             guard values["--output-dir"] != nil else { throw BuildToolError("Process Time Warp needs --output-dir") }
@@ -42,7 +42,7 @@ enum BuildNative {
                 if !architectures.contains(arch) { architectures.append(arch) }
             }
             guard !architectures.isEmpty else { throw BuildToolError("Process Time Warp has no selected target architecture") }
-            libraries = [["source": "ProcessTimeWarp.c", "extraSources": ["vendor/fishhook/fishhook.c"], "includeDirectories": ["vendor/fishhook"], "frameworks": ["QuartzCore"], "filename": "libMGTTimeWarp.dylib", "license": ["source": "vendor/fishhook/LICENSE", "destination": "LICENSE.fishhook"]]]
+            libraries = [MGTProductInputPaths.timeWarpLibrary]
         } else if !libraries.isEmpty && requirements["processTimeWarp"] as? Bool == true {
             guard let helper = values["--process-time-warp-helper"], let supported = manifest["supportedBuild"] as? [String: Any], let arch = supported["architecture"] as? String else { throw BuildToolError("Build the Process Time Warp helper before native consumers") }
             let uuid = try nativeUUID(URL(fileURLWithPath: helper), arch: arch)
