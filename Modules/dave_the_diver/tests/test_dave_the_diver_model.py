@@ -1151,13 +1151,21 @@ def check_cold_connect(worker, root):
                 assert st2["ok"] and not st2["result"]["liveRestartRequired"] and st2["result"]["liveAvailable"], st2
                 assert conn2["ok"] and conn2["result"]["connected"] and conn2["result"]["pid"] == proc2.pid, conn2
 
-                # A worker lost during a pure read leaves a retained native
-                # receipt, but no mutation identity. Do not invent an action ID.
+                # The game completed a pure read before its Worker died. A new
+                # Worker must be able to reconnect to that same game and read
+                # fresh items, without creating mutation recovery evidence.
+                before_loss = journal.read_bytes() if journal.exists() else None
                 lose_reader(signed_worker, manifest, home, reader)
-                kept, again = run(dict(command="connect", id="c5"), dict(command="connect", id="c6"))
-                for refused in (kept, again):
-                    assert refused["error"]["code"] == "restart_required", refused
-                    assert not refused["error"].get("earlierAction") and "earlierRequestID" not in refused["error"], refused
+                kept, inventory, again = run(
+                    dict(command="connect", id="c5"),
+                    dict(command="observe_items", id="after-lost-read"),
+                    dict(command="connect", id="c6"),
+                )
+                for reply in (kept, again):
+                    assert reply["ok"] and reply["result"]["connected"] and reply["result"]["pid"] == proc2.pid, reply
+                    assert not reply["result"]["liveRestartRequired"], reply
+                assert inventory["ok"] and len(inventory["result"]["items"]["jungleItems"]) == 4094, inventory
+                assert (journal.read_bytes() if journal.exists() else None) == before_loss
             finally:
                 proc2.terminate()
                 proc2.wait(timeout=5)
