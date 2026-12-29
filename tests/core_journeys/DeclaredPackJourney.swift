@@ -650,6 +650,65 @@ struct DeclaredPackJourney {
               model.services.feedback.notice?.text.key != "host.hotkeys.speedTarget" else {
             fail("A saved speed intent was not kept separate from a confirmed held step")
         }
+
+        // A missing coefficient from the same speed control is not a new
+        // editing owner. Retain the actual native field and uncommitted input.
+        let sink = context.services.logSink
+        func valueWrites() throws -> Int {
+            sink.flush()
+            return try String(contentsOf: sink.currentLogURL(), encoding: .utf8).split(separator: "\n")
+                .filter { $0.contains(" HOST request set_value ·") }.count
+        }
+        let beforeDraft = try valueWrites()
+        var speedPayload: [String: Any]?
+        context.session.send(commandName: "status", connected: false, operation: "host.refreshStatus",
+                             announceSuccess: false, reply: { speedPayload = $0.result })
+        let fieldID = "trainer.speed.speed.field"
+        wait("editable declared speed") {
+            speedPayload != nil && context.session.hasNothingPending && field(fieldID, in: host)?.isEnabled == true
+        }
+        let original = speedPayload!, owner = model.controlGeneration("speed")
+        let speedField = field(fieldID, in: host)!
+        speedField.scrollToVisible(speedField.bounds)
+        guard window.makeFirstResponder(speedField), let editor = speedField.currentEditor() as? NSTextView else {
+            fail("Speed field did not begin native editing")
+        }
+        editor.selectAll(nil)
+        editor.insertText("0137", replacementRange: editor.selectedRange())
+        func observeSpeed(_ update: [String: Any]) {
+            model.applyBackendPayload(update)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        }
+        var missing = original, speedReport = original[WorkbenchState.payloadKey] as! [String: Any]
+        var speedFields = speedReport["controls"] as! [String: [String: Any]]
+        speedFields["speed"]?.removeValue(forKey: "value")
+        speedReport["controls"] = speedFields
+        missing[WorkbenchState.payloadKey] = speedReport
+        for update in [missing, original] {
+            observeSpeed(update)
+            guard model.controlGeneration("speed") == owner, speedField === field(fieldID, in: host),
+                  editor === speedField.currentEditor(), editor.string == "0137", context.session.hasNothingPending else {
+                fail("A transient missing coefficient lost the focused speed draft or submitted it")
+            }
+        }
+        observeSpeed(missing)
+        guard window.makeFirstResponder(nil) else { fail("Could not end a suspended speed edit") }
+        observeSpeed(original)
+        guard speedField.stringValue == "110", window.makeFirstResponder(speedField),
+              let nextEditor = speedField.currentEditor() as? NSTextView else {
+            fail("A suspended speed edit did not yield to the next coefficient")
+        }
+        nextEditor.selectAll(nil)
+        nextEditor.insertText("0151", replacementRange: nextEditor.selectedRange())
+        speedFields["speed"] = nil
+        speedReport["controls"] = speedFields
+        missing[WorkbenchState.payloadKey] = speedReport
+        observeSpeed(missing)
+        observeSpeed(original)
+        guard model.controlGeneration("speed") != owner, field(fieldID, in: host)?.stringValue == "110",
+              context.session.hasNothingPending, try valueWrites() == beforeDraft else {
+            fail("An unavailable or replacement speed owner received an old draft")
+        }
         press("trainer.toggle.enabled")
         wait("the Worker's switch receipt") { model.state?.controls["enabled"]?.value == .bool(true) }
         press("trainer.action.addGold")
@@ -680,12 +739,6 @@ struct DeclaredPackJourney {
         wait("the actual nondefault power receipt and native field") {
             model.number("power") == 2 && power.stringValue == "200" && power.currentEditor() == nil
                 && context.session.hasNothingPending
-        }
-        let sink = context.services.logSink
-        func valueWrites() throws -> Int {
-            sink.flush()
-            return try String(contentsOf: sink.currentLogURL(), encoding: .utf8).split(separator: "\n")
-                .filter { $0.contains(" HOST request set_value ·") }.count
         }
         let beforeReset = try valueWrites()
         let title = localization.string("referencePack.power")

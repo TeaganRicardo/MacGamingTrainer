@@ -626,6 +626,9 @@ struct TrainerPackSpeedRow: View {
                     if let valid = row.speedGesture(value) { model.set(row, to: valid, generation: generation) }
                 }),
             text: text, issue: { model.unavailableReason(row) },
+            // Keep an active native editor through a missing same-owner
+            // reading. Refused commands and a new binding still end the edit.
+            preserveDraft: model.state?.controls[row.id]?.issue == nil && model.unavailableReason(row) == .notReported,
             readback: model.speedReadback(row),
             decrease: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue),
             increase: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue),
