@@ -1192,6 +1192,8 @@ def check_core_independence(root: Path) -> None:
     ui = "Sources/Core/UI/TrainerShell.swift"
     interface = "Sources/Core/Runtime/TrainerBackendSession.swift"
     shared = "Sources/Core/Runtime/BackendWire.swift"
+    info = {"CFBundleIdentifier": "com.example.trainer", "CFBundleShortVersionString": "0.7.0", "CFBundleVersion": "13"}
+    write("Info.plist", plistlib.dumps(info).decode())
     write(ui, "let version = 0")
     write(interface, "let version = 0")
     write(shared, "let version = 0")
@@ -1224,6 +1226,14 @@ def check_core_independence(root: Path) -> None:
     release = planned(root, base, "--macos-plan", core_release=True, event="workflow_dispatch")
     assert release["app"] and release["packs"] == release["pack_batches"] == []
     assert release["scopes"] == ["core"] and release["compatibility"] == "all"
+    for presentation in ("Sources/Core/Save/TrainerSaveEditorView.swift", "Sources/Core/Save/TrainerSaveManagerView.swift",
+                         "Sources/Core/Save/TrainerSaveRecoveryView.swift", "Sources/Core/Pack/TrainerFileTransformWindow.swift",
+                         "Sources/Core/Pack/TrainerFileTransformEditor.swift", "Sources/Core/Host/TrainerPresentationLanguage.swift"):
+        write(presentation, "let version = 1")
+        end = commit()
+        p = planned(root, base, "--macos-plan")
+        assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "representative", p
+        base = end
     for contract in ("Sources/Core/Pack/TrainerPackModel.swift", "Sources/Core/Pack/TrainerPackGame.swift",
                      "Sources/Core/Pack/TrainerPackManagement.swift", "Sources/Core/Pack/TrainerPackShortcutActions.swift",
                      "Sources/Core/Pack/TrainerPackInputs.swift", "Sources/Core/Host/TrainerHost.swift"):
@@ -1256,10 +1266,20 @@ def check_core_independence(root: Path) -> None:
     end = commit()
     p = planned(root, shared_helper_end, "--macos-plan")
     assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "none", p
-    write("Info.plist", "version only")
-    info_end = commit()
+    info["CFBundleShortVersionString"], info["CFBundleVersion"] = "0.7.1", "14"
+    write("Info.plist", plistlib.dumps(info).decode())
+    version_end = commit()
     p = planned(root, end, "--macos-plan")
-    assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "none", p
+    assert p["run"] and p["app"] and p["packs"] == p["scopes"] == p["macos_jobs"] == [] and p["compatibility"] == "none", p
+    linux = planned(root, end, "--plan")
+    assert not linux["run"] and linux["scopes"] == [], linux
+    release = planned(root, end, "--macos-plan", core_release=True)
+    assert release["app"] and release["scopes"] == ["core"] and release["compatibility"] == "all", release
+    info["CFBundleIdentifier"] = "com.example.changed"
+    write("Info.plist", plistlib.dumps(info).decode())
+    info_end = commit()
+    p = planned(root, version_end, "--macos-plan")
+    assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"], p
     write("Modules/game_000/worker/Worker.swift", "let value = 1")
     end = commit()
     p = planned(root, info_end, "--macos-plan")

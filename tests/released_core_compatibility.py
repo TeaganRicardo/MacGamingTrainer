@@ -68,6 +68,19 @@ def completed_refresh(game_data: Path, commands: set[str]) -> bool:
     return False
 
 
+def is_worker_command(command: str, worker: Path) -> bool:
+    # ps displays argv as text, so splitting at whitespace would lose the
+    # legitimate "Application Support" path component. The known executable
+    # suffix ends argv[0]. Resolve both spellings (/var and /private/var on
+    # macOS) to the same actual fixture copy, not merely the Worker basename.
+    suffix = "/" + worker.parent.name + "/" + worker.name
+    prefix, found, remainder = command.partition(suffix)
+    if not found or (remainder and not remainder.startswith(" ")):
+        return False
+    executable = Path(prefix + suffix)
+    return executable.is_absolute() and executable.resolve() == worker.resolve()
+
+
 def running_workers(paths: dict[str, Path], host_pid: int | None = None) -> dict[str, list[int]]:
     processes = subprocess.check_output(["ps", "-axww", "-o", "pid=", "-o", "ppid=", "-o", "command="], text=True)
     result: dict[str, list[int]] = {game: [] for game in paths}
@@ -79,7 +92,7 @@ def running_workers(paths: dict[str, Path], host_pid: int | None = None) -> dict
         if host_pid is not None and int(parent) != host_pid:
             continue
         for game, worker in paths.items():
-            if command == str(worker) or command.startswith(str(worker) + " "):
+            if is_worker_command(command, worker):
                 result[game].append(int(pid))
     return result
 

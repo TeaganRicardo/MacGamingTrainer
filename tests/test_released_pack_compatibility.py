@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from released_core_compatibility import core_release_pin, completed_refresh, expected_refreshes
+from released_core_compatibility import core_release_pin, completed_refresh, expected_refreshes, running_workers
 from stage5_pack_parity import verified_candidates
 from released_pack_compatibility import (
     MAX_COINSTALLED_PACKS, ReleasePin, coinstall_cohorts, download_releases, selected_releases, verify_download,
@@ -132,6 +132,30 @@ class ReleasedCompatibilityTests(unittest.TestCase):
             with log.open("a") as stream:
                 stream.write('2026-12-29T00:00:02Z BACKEND RequestOutcome {"command":"offline","outcome":"success"}\n')
             self.assertTrue(completed_refresh(root, commands))
+
+    def test_worker_liveness_resolves_fixture_path_alias_not_basename(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            actual = root / "private" / "var" / "Library/Application Support/fixture/worker"
+            actual.mkdir(parents=True)
+            worker = actual / "fixture-worker"
+            worker.write_bytes(b"fixture")
+            alias = root / "var"
+            alias.symlink_to(root / "private/var", target_is_directory=True)
+            aliased = alias / "Library/Application Support/fixture/worker/fixture-worker"
+            other = root / "other/worker/fixture-worker"
+            other.parent.mkdir(parents=True)
+            other.write_bytes(b"not our fixture")
+            process_listing = "\n".join([
+                f"11 10 {aliased} /path/pack.json --game fixture",
+                f"12 20 {worker} /path/pack.json --game fixture",
+                f"13 10 {other} /path/pack.json --game fixture",
+                f"14 10 /bin/cat {worker}",
+                f"15 10 {worker}-other",
+            ])
+            with patch("released_core_compatibility.subprocess.check_output", return_value=process_listing):
+                self.assertEqual(running_workers({"fixture": worker}, 10), {"fixture": [11]})
+                self.assertEqual(running_workers({"fixture": worker}), {"fixture": [11, 12]})
 
     def test_download_refuses_unverified_publication(self) -> None:
         pin = self.pin()
