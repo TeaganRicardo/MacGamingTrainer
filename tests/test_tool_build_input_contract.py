@@ -57,9 +57,10 @@ def test_core_link_inputs():
     # The compiler's manifest is authoritative, even if an old product survived.
     import swift_build
     with TemporaryDirectory(prefix="mgt-core-link-") as temporary:
-        scratch = Path(temporary)
+        checkout = Path(temporary)
+        scratch = checkout / ".build"
         debug = scratch / "debug"
-        debug.mkdir()
+        debug.mkdir(parents=True)
         (debug / "old.swift.o").touch()
         obj = debug / "Current.swift.o"
         target = dict(moduleName="TrainerCore", otherArguments=["-package-name", "test_checkout"],
@@ -84,6 +85,86 @@ def test_core_link_inputs():
                 pass
             else:
                 raise AssertionError("Reused stale objects after a failed build")
+
+        lane = scratch / "lane"
+        lane.mkdir()
+        (checkout / "Package.swift").write_text("test manifest")
+        source = checkout / "Sources/Core/Current.swift"
+        source.parent.mkdir(parents=True)
+        source.write_text("let n = 1")
+        dependency = checkout / "tests/SwiftPM/Original.swift"
+        dependency.parent.mkdir(parents=True)
+        dependency.touch()
+        product = debug / "MacGamingTrainerPackageTests"
+        module = debug / "TrainerCore.swiftmodule"
+        target.update(sources=[str(source)], moduleOutputPath=str(module))
+        tests = dict(moduleName="ReferenceTests", sources=[str(dependency)])
+        plan = {"swiftCommands": {"current": target, "ReferenceTests": tests}, "builtTestProducts": [{"binaryPath": str(product)}],
+                "targetDependencyMap": {"MacGamingTrainerPackageTests": ["TrainerCore", "ReferenceTests"], "TrainerCore": []}}
+
+        def prepare(*args, **kwargs):
+            product.touch()
+            module.touch()
+            (debug / "description.json").write_text(json.dumps(plan))
+
+        with patch.object(swift_build, "SCRATCH", scratch), patch.object(swift_build, "ROOT", checkout), \
+             patch.object(sys, "platform", "darwin"), patch.object(subprocess, "run", side_effect=prepare) as build, \
+             patch.dict(os.environ, {"MGT_SWIFT_TEST_SESSION": str(lane), "MGT_MACOS_TEST_SCOPE": "core"}):
+            swift_build.prepare_core(tests=True)
+            # SwiftPM can replace the live plan while running --skip-build.
+            (debug / "description.json").write_text("{")
+            assert swift_build.core_inputs() == (flags, objects)
+            assert build.call_count == 1
+            source.touch()
+            assert swift_build.core_inputs() == (flags, objects)
+            assert build.call_count == 1
+            for count, changed in enumerate([source, obj, module, product], 2):
+                before = changed.stat()
+                replacement = changed.with_suffix(".replacement")
+                replacement.write_bytes(changed.read_bytes().replace(b"1", b"2"))
+                os.utime(replacement, ns=(before.st_atime_ns, before.st_mtime_ns))
+                replacement.replace(changed)
+                assert swift_build.core_inputs() == (flags, objects)
+                assert build.call_count == count, changed
+            for count, directory in enumerate([source.parent, dependency.parent], 6):
+                (directory / "Added.swift").touch()
+                assert swift_build.core_inputs() == (flags, objects)
+                assert build.call_count == count, directory
+            with patch.dict(os.environ, {"SDKROOT": str(checkout / "other.sdk")}):
+                assert swift_build.core_inputs() == (flags, objects)
+                assert build.call_count == 8
+            assert swift_build.core_inputs() == (flags, objects)
+            assert build.call_count == 9
+            marker = lane / "MacGamingTrainerPackageTests.json"
+            damaged = json.loads(marker.read_bytes())
+            damaged["target"]["objects"] = [str(debug / "old.swift.o")]
+            missing = dict(damaged, generation=None)
+            module.unlink()
+            for payload in (json.dumps(missing), json.dumps(damaged), "{", "{}", "[]"):
+                marker.write_text(payload)
+                before_calls = build.call_count
+                assert swift_build.core_inputs() == (flags, objects)
+                assert build.call_count == before_calls + 1
+
+            def edit_after_compile(*args, **kwargs):
+                prepare()
+                source.write_text("let n = 3")
+                # Model an edit after the build start even on coarse filesystem clocks.
+                os.utime(source, times=(source.stat().st_mtime + 60,) * 2)
+
+            marker.unlink()
+            build.side_effect = edit_after_compile
+            swift_build.core_inputs()
+            assert not marker.exists(), "Published a generation newer than its objects"
+            source.touch()
+            build.side_effect = prepare
+            before_calls = build.call_count
+            assert swift_build.core_inputs() == (flags, objects)
+            assert swift_build.core_inputs() == (flags, objects)
+            assert build.call_count == before_calls + 1
+            with patch.dict(os.environ, {"MGT_MACOS_TEST_SCOPE": "other"}):
+                swift_build.core_inputs()
+                assert build.call_args.args[0][-2:] == ["--target", "TrainerCore"]
 
 
 def test_linked_host_modules():

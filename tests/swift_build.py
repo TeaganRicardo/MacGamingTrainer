@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -60,12 +61,42 @@ def compile_swift(args: Sequence[str | Path], *, cwd: Path = ROOT, timeout: floa
             raise subprocess.CalledProcessError(process.returncode, args)
 
 
-def prepare_core(swiftc: str | None = None, *, tests: bool = False) -> None:
+def _generation(command: list[str], plan: dict, *, started_ns: int | None = None) -> str | None:
+    """Bind the lane's link plan to this checkout, compiler and compiled outputs."""
+    toolchain = [os.environ.get(key) for key in ("DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "SWIFT_EXEC")]
+    digest = hashlib.sha256(json.dumps([command, toolchain, plan["target"]], sort_keys=True).encode())
+    try:
+        # The old plan cannot name new implicit sources in Core or its selected dependencies.
+        files = {ROOT / "Package.swift", *map(Path, plan["sources"])}
+        roots = {p.parent for p in files if p.parent != ROOT and p.is_relative_to(ROOT) and not p.is_relative_to(SCRATCH)}
+        roots.add(ROOT / "Sources/Core")
+        for root in roots:
+            if roots.isdisjoint(root.parents):
+                files.update(root.rglob("*.swift"))
+        for path in sorted(files):
+            digest.update(os.fsencode(path) + b"\0")
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+            # An edit after compilation cannot describe the just-built objects.
+            if started_ns is not None and not path.is_relative_to(SCRATCH):
+                info = path.stat()
+                if max(info.st_mtime_ns, info.st_ctime_ns) >= started_ns:
+                    return None
+        for path in [*map(Path, plan["products"]), Path(command[0])]:
+            info = path.stat()
+            digest.update(json.dumps([str(path), info.st_dev, info.st_ino, info.st_size,
+                                      info.st_mtime_ns, info.st_ctime_ns]).encode())
+    except FileNotFoundError:
+        return None
+    return digest.hexdigest()
+
+
+def prepare_core(swiftc: str | None = None, *, tests: bool = False) -> dict:
     """Build once per isolated lane, including the test product when selected.
 
     The two process groups have separate HOME and TMPDIR, but share SwiftPM's
     build database. Serialize writers even for simultaneous standalone probes.
-    The ready marker lives only in the current runner's disposable directory.
+    Even 'swift test --skip-build' can replan. Keep the completed TrainerCore
+    link inputs in the current runner's disposable directory for concurrent readers.
     """
     if sys.platform != "darwin":
         raise RuntimeError("TrainerCore requires macOS")
@@ -73,22 +104,44 @@ def prepare_core(swiftc: str | None = None, *, tests: bool = False) -> None:
     session = os.environ.get("MGT_SWIFT_TEST_SESSION")
     include_tests = tests or bool(session and os.environ.get("MGT_MACOS_TEST_SCOPE") in ("core", "all"))
     selection = ["--product", "MacGamingTrainerPackageTests"] if include_tests else ["--target", "TrainerCore"]
-    ready = Path(session) / selection[1] if session else None
+    command = [str(swift), "build", *BUILD, *selection]
+    ready = Path(session) / (selection[1] + ".json") if session else None
     SCRATCH.mkdir(parents=True, exist_ok=True)
     with (SCRATCH / "swiftpm.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if ready and ready.is_file():
-            return
-        subprocess.run([swift, "build", *BUILD, *selection], cwd=ROOT, check=True)
+            try:
+                cached = json.loads(ready.read_bytes())
+                stamp = cached["generation"]
+                if isinstance(stamp, str) and stamp == _generation(command, cached):
+                    return cached["target"]
+            except (OSError, ValueError, TypeError, KeyError):
+                # A lost or malformed marker cannot authorize a retained object list.
+                pass
+            ready.unlink(missing_ok=True)
+        started_ns = time.time_ns()
+        subprocess.run(command, cwd=ROOT, check=True)
+        plan = json.loads((SCRATCH / "debug/description.json").read_bytes())
+        target, = [c for c in plan["swiftCommands"].values() if c["moduleName"] == "TrainerCore"]
         if ready:
-            ready.touch()
+            modules = {selection[1], "TrainerCore", *plan["targetDependencyMap"][selection[1]]}
+            sources = sorted({source for entry in plan["swiftCommands"].values() if entry["moduleName"] in modules
+                              for source in entry["sources"]})
+            products = [*target["objects"], target["moduleOutputPath"]]
+            if include_tests:
+                products.extend(item["binaryPath"] for item in plan["builtTestProducts"])
+            snapshot = dict(target=target, sources=sources, products=products)
+            generation = _generation(command, snapshot, started_ns=started_ns)
+            if generation is not None:
+                temporary = ready.with_suffix(".tmp")
+                temporary.write_text(json.dumps(dict(snapshot, generation=generation)))
+                temporary.replace(ready)
+        return target
 
 
 def core_inputs(swiftc: str | None = None) -> tuple[list[str], list[str]]:
     """Use the active package's object list, never a glob over stale products."""
-    prepare_core(swiftc)
-    plan = json.loads((SCRATCH / "debug/description.json").read_bytes())
-    target, = [c for c in plan["swiftCommands"].values() if c["moduleName"] == "TrainerCore"]
+    target = prepare_core(swiftc)
     flags = target["otherArguments"]
     package = flags[flags.index("-package-name") + 1]
     objects = target["objects"]
