@@ -555,6 +555,56 @@ def check_linux_only_test_scoping(root: Path) -> None:
     commit()
     expect(cases_base, "alpha", "alpha", "", f"isolated scopes (alpha); {TESTS_ONLY}")
 
+    # The Mac reader discovers the Linux case by directory, without naming
+    # its stem. Check the actual files it reads through each history change.
+    git("checkout", "-q", "--detach", base)
+    case_file = "Modules/alpha/tests/test_cases_blue.py"
+    reader = MAC + "from pathlib import Path\n"
+    scan = 'print([p.read_text().strip() for p in cases.glob("test_cases_*.py")])\n'
+    write(alpha_mac, reader + 'module = Path(__file__).resolve().parents[1]\ncases = module / "tests"\n' + scan)
+    prior = commit()
+    for value in ["first", "changed", None]:
+        if value is None:
+            (root / case_file).unlink()
+        else:
+            write(case_file, f"# {value}\n")
+        head = commit()
+        actual = subprocess.check_output([sys.executable, "-IB", root / alpha_mac], text=True)
+        assert actual.strip() == str([f"# {value}"] if value else [])
+        expect(prior, "alpha", "alpha", "", f"isolated scopes (alpha); {TESTS_ONLY}")
+        prior = head
+
+    for path, local in (
+        ("Path(__file__).resolve().parent", True),
+        ('(Path(__file__).resolve().parents[3] / "Modules" / "alpha" / "tests")', True),
+        ('Path(__file__).resolve().parents[1].joinpath("tests")', True),
+        ('Path(__file__).resolve().parents[3] / "tests"', False),
+        ('Path(__file__).resolve().parents[3] / "Modules" / "beta" / "tests"', False),
+        ('Path(__file__).resolve().parent / "fixtures"', False),
+    ):
+        git("checkout", "-q", "--detach", base)
+        write(alpha_mac, reader + f"cases = {path}\n" + scan)
+        prior = commit()
+        write(case_file, "VALUE = 1\n")
+        commit()
+        if local:
+            expect(prior, "alpha", "alpha", "", f"isolated scopes (alpha); {TESTS_ONLY}")
+        else:
+            expect(prior, "", "", "", "no macOS inputs")
+
+    # A helper without a literal "tests" can read a computed sibling path.
+    # Retain its consuming Mac suite across modules, without building Packs.
+    git("checkout", "-q", "--detach", base)
+    write("Modules/alpha/tests/collect_cases.py",
+          'from pathlib import Path\nhere = Path(__file__).resolve().parent\n'
+          'data = (here / ("test_cases_" + "blue.py")).read_text()\n')
+    write(beta_mac, MAC + "from Modules.alpha.tests.collect_cases import data\n")
+    write(case_file, "VALUE = 1\n")
+    prior = commit()
+    write(case_file, "VALUE = 2\n")
+    commit()
+    expect(prior, "alpha beta", "alpha+beta", "", f"isolated scopes (alpha, beta); {TESTS_ONLY}")
+
     # A consumer in another module, reached through another Linux-only test or a
     # directory it lists, retains macOS on the consuming scope as well.
     for consumer, changed, scopes in (

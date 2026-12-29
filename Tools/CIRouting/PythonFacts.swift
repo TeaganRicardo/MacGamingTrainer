@@ -7,7 +7,7 @@ struct PythonFacts {
     let directories: Set<String>
     let platform: String
 
-    init(_ text: String) {
+    init(_ text: String, path: String? = nil) {
         // The token reader and the lines used for source positions must see
         // identical Python newlines. Most tracked sources already use LF.
         let source = text.utf8.contains(13)
@@ -17,8 +17,12 @@ struct PythonFacts {
         let statements = reader.statements()
         platform = header ?? (reader.uncertain || statements.contains(where: Self.hasUnfinishedAssignment)
                               ? "both" : Self.legacyPlatform(statements))
-        guard text.contains("tests") else { directories = []; return }
-        if reader.uncertain { directories = ["tests"]; return }
+        var used = Set<String>()
+        if let path, text.contains("__file__") {
+            used = Self.packScans(path, statements)
+        }
+        guard text.contains("tests") else { directories = used; return }
+        if reader.uncertain { directories = used.union(["tests"]); return }
 
         let lines = source.components(separatedBy: "\n")
         var named = [String: Bool]()
@@ -35,7 +39,6 @@ struct PythonFacts {
 
         let compounds: Set<String> = ["if", "elif", "else", "for", "while", "try", "except", "finally",
                                        "with", "def", "class", "async", "match", "case"]
-        var used = Set<String>()
         for statement in statements {
             let tokens = statement.tokens
             guard let first = tokens.first, let last = tokens.last else { continue }
@@ -74,6 +77,88 @@ struct PythonFacts {
             }
         }
         directories = used
+    }
+
+    /// A Python reader can enumerate top-level Pack tests without naming
+    /// them. Track paths anchored at __file__, union possible assignments
+    /// and keep the existing shared-directory analysis independent.
+    private static func packScans(_ file: String, _ statements: [PythonStatement]) -> Set<String> {
+        typealias Paths = Set<[String]>
+        var aliases = [String: Paths]()
+        var scans = Set<String>()
+        func append(_ child: String, to paths: Paths) -> Paths {
+            guard !child.hasPrefix("/") else { return [] }
+            let parts = child.split(separator: "/").prefix { !$0.contains("*") && !$0.contains("?") && !$0.contains("[") }
+            return Set(paths.map { path in
+                var result = path
+                for part in parts where part != "." {
+                    if part == ".." { _ = result.popLast() } else { result.append(String(part)) }
+                }
+                return result
+            })
+        }
+        func record(_ paths: Paths) {
+            for path in paths where path.count == 3 && path[0] == "Modules" && path[2] == "tests" {
+                scans.insert(path.joined(separator: "/"))
+            }
+        }
+        for statement in statements {
+            let tokens = statement.tokens
+            expression: for start in tokens.indices {
+                guard let name = tokens[start].name else { continue }
+                var paths: Paths
+                var i = start + 1
+                if name == "Path", i + 2 < tokens.count, tokens[i].symbol == "(",
+                   tokens[i + 1].name == "__file__", tokens[i + 2].symbol == ")" {
+                    paths = [file.components(separatedBy: "/")]
+                    i += 3
+                } else if let known = aliases[name] {
+                    paths = known
+                } else { continue }
+                while i < tokens.count {
+                    if tokens[i].symbol == ")" { i += 1; continue }
+                    guard i + 1 < tokens.count else { break }
+                    if tokens[i].symbol == "/" {
+                        guard let value = tokens[i + 1].literal else { record(paths); break }
+                        paths = append(value, to: paths)
+                        i += 2
+                        continue
+                    }
+                    guard tokens[i].symbol == ".", let member = tokens[i + 1].name else { break }
+                    i += 2
+                    if member == "parent" {
+                        paths = Set(paths.map { Array($0.dropLast()) })
+                    } else if member == "parents", i + 2 < tokens.count, tokens[i].symbol == "[",
+                              case let .index(n) = tokens[i + 1].kind, tokens[i + 2].symbol == "]" {
+                        paths = Set(paths.compactMap { n < $0.count ? Array($0.dropLast(n + 1)) : nil })
+                        i += 3
+                    } else if member == "resolve", i + 1 < tokens.count,
+                              tokens[i].symbol == "(", tokens[i + 1].symbol == ")" {
+                        i += 2
+                    } else if member == "joinpath", i + 2 < tokens.count, tokens[i].symbol == "(",
+                              let child = tokens[i + 1].literal, tokens[i + 2].symbol == ")" {
+                        paths = append(child, to: paths)
+                        i += 3
+                    } else {
+                        guard ["glob", "rglob", "iterdir"].contains(member), i < tokens.count,
+                              tokens[i].symbol == "(" else { continue expression }
+                        if member == "glob", i + 2 < tokens.count, let pattern = tokens[i + 1].literal,
+                           tokens[i + 2].symbol == ")" {
+                            record(append(pattern, to: paths))
+                        } else { record(paths) }
+                        continue expression
+                    }
+                }
+                guard i == tokens.count else { continue }
+                let targets = assignments(tokens)
+                guard let last = targets.last, last < start,
+                      tokens[(last + 1)..<start].allSatisfy({ $0.symbol == "(" }) else { continue }
+                for index in targets where index > 0 {
+                    if let target = tokens[index - 1].name { aliases[target, default: []].formUnion(paths) }
+                }
+            }
+        }
+        return scans
     }
 
     static func sharedDirectory(_ literal: String) -> String? {
@@ -226,7 +311,7 @@ struct PythonFacts {
 
 private struct PythonToken {
     enum Kind {
-        case name(String), string(String), interpolated(String), symbol(String), other
+        case name(String), string(String), interpolated(String), symbol(String), index(Int), other
     }
     let kind: Kind
     let line: Int
@@ -301,7 +386,9 @@ private struct PythonSourceReader {
             } else if digit(c) {
                 offset += 1
                 while let next = byte(), nameStart(next) || digit(next) || next == 46 { offset += 1 }
-                kind = .other
+                if tokens.last?.symbol == "[", let index = Int(String(decoding: bytes[start..<offset], as: UTF8.self)) {
+                    kind = .index(index)
+                } else { kind = .other }
             } else {
                 offset += 1
                 var symbol = String(UnicodeScalar(c))

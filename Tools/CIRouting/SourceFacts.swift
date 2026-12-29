@@ -88,6 +88,18 @@ final class SourceIndex {
     }
 
     private var consumers: [String: [String]] = [:]
+    // Helpers without "tests" cannot refer to a shared test directory.
+    // Resolve their sibling scans only when following a Pack test.
+    private var packHelpers = [String: String]()
+    private lazy var helperReaders: [String: Set<String>] = {
+        var readers = [String: Set<String>]()
+        for (path, source) in packHelpers {
+            for directory in PythonFacts(source, path: path).directories {
+                readers[directory, default: []].insert(path)
+            }
+        }
+        return readers
+    }()
     unowned let router: Router
     let entries: [Entry]
     static let implicit: Set<String> = ["__init__.py", "__main__.py", "conftest.py", "sitecustomize.py", "usercustomize.py"]
@@ -137,7 +149,10 @@ final class SourceIndex {
             }
             let inspect = path.hasPrefix("tests/") || path.hasPrefix("Modules/")
             let python = inspect && path.hasSuffix(".py") && (text.contains("tests") || router.testEntrypoint(path))
-                ? PythonFacts(text) : nil
+                ? PythonFacts(text, path: path) : nil
+            if inspect && python == nil && path.hasSuffix(".py") && text.contains("__file__") {
+                packHelpers[path] = text
+            }
             let directories = !inspect ? [] : path.hasSuffix(".py") ? (python?.directories ?? []) : Self.nonPythonDirectories(text)
             // A symlink blob contains a path, not the target's platform declaration.
             let platform = regular && router.testEntrypoint(path) ? (python?.platform ?? "both") : "both"
@@ -191,15 +206,21 @@ final class SourceIndex {
 
     func testConsumers(_ path: String) -> [String]? {
         if let cached = consumers[path] { return cached }
-        guard let (stem, _, pattern) = query(path) else { return nil }
+        guard let (stem, parts, pattern) = query(path) else { return nil }
+        let helpers = packReaders(parts)
         let result: [String] = entries.compactMap { entry in
             guard entry.path != path, router.testInput(entry.path) else { return nil }
-            if entry.directories.contains(where: { path.hasPrefix($0 + "/") }) { return entry.path }
+            if helpers.contains(entry.path) || entry.directories.contains(where: { path.hasPrefix($0 + "/") }) { return entry.path }
             guard entry.contains(stem), Self.matches(pattern, entry.folded) else { return nil }
             return entry.path
         }
         consumers[path] = result
         return result
+    }
+
+    private func packReaders(_ parts: [String]) -> Set<String> {
+        guard parts.count == 3, parts[0] == "Modules", parts[2] == "tests" else { return [] }
+        return helperReaders[parts.joined(separator: "/")] ?? []
     }
 
     func testConsumerScopes(_ paths: [String], macos: Bool) -> Set<String> {
@@ -349,11 +370,12 @@ final class SourceIndex {
             var pending = [candidate], seen = Set<String>(), excludedCandidate = true, consumers = Set<String>()
             while let path = pending.popLast() {
                 guard seen.insert(path).inserted else { continue }
-                guard let (stem, _, pattern) = query(path) else { return ([], [], "\(path) may be loaded without being named") }
+                guard let (stem, parts, pattern) = query(path) else { return ([], [], "\(path) may be loaded without being named") }
+                let helpers = packReaders(parts)
                 for entry in entries where entry.path != path {
                     let named = entry.contains(stem) && Self.matches(pattern, entry.folded)
-                    let directory = path.hasPrefix("tests/") && entry.directories.contains { path.hasPrefix($0 + "/") }
-                    guard named || directory else { continue }
+                    let directory = entry.directories.contains { path.hasPrefix($0 + "/") }
+                    guard named || directory || helpers.contains(entry.path) else { continue }
                     if !router.mountedOwners(entry.path).isEmpty {
                         excludedCandidate = false
                         consumers.insert(router.owner(entry.path) ?? Router.testOwner(entry.path))
