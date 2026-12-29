@@ -11,7 +11,7 @@ MODULE = ROOT / "Modules/hades"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from build_swift_worker import worker_inputs  # noqa: E402
-from portable_worker_fixture import LINUX_FLAGS  # noqa: E402
+from portable_worker_fixture import WORKER_PROBE_COMPILER  # noqa: E402
 
 OBJECTS = dict(objects=["well"], objectReasons={"trove": "hades.error.chamberObjectExists",
                                                "purge": "hades.error.chamberObjectPlacement"})
@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-reconnect-") as tmp:
     binary, binding = root / "ReconnectRecovery", root / "WorkerBinding.swift"
     binding.write_text(worker_inputs("hades")[1])
     subprocess.run([
-        "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
+        *WORKER_PROBE_COMPILER,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, *[worker / f"Hades{name}.swift" for name in (

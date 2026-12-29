@@ -2,10 +2,11 @@
 
 from copy import deepcopy
 from pathlib import Path
+from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
-from ci_occupancy import summarize, VERIFY  # noqa: E402
+from ci_occupancy import collect, summarize, VERIFY  # noqa: E402
 
 
 def sample(number, event, workflow=VERIFY, name="Verify"):
@@ -44,4 +45,46 @@ for invalid in ([missing], [pr, pr], [dict(push, attempts=[])]):
     except ValueError:
         continue
     raise AssertionError("Accepted invalid timing or attempt data")
+# The legacy Mac routing job selected a runner. It produced no App or tests.
+routed = deepcopy(old[0])
+routed["run"]["created_at"] = "2025-12-31T23:59:56Z"
+routed["attempts"][0][0]["name"] = "route"
+routed["attempts"][0][1]["created_at"] = "2025-12-31T23:59:57Z"
+routed["attempts"][1][1]["created_at"] = "2026-01-01T00:00:01Z"
+historical = summarize([routed])["observations"][0]
+assert historical["substantiveSeconds"] == 10 and historical["coordinationSeconds"] == 5
+assert historical["jobs"][1]["pickupSeconds"] == 3
+assert historical["jobs"][0]["pickupSeconds"] is None
+assert historical["jobs"][1]["seconds"] == 5
+assert historical["jobs"][2]["pickupSeconds"] is None
+
+# A repeated, carried-forward job can have a new creation time later than
+# its original start. Do not count that placeholder as a second pickup.
+duplicate = deepcopy(push)
+duplicate["attempts"][1][0] = dict(duplicate["attempts"][0][0], id=12, created_at="2026-01-01T00:01:00Z")
+assert summarize([duplicate])["observations"] == summarize([push])["observations"]
+
+# Pagination must not hide work if a page is missing or repeated.
+for page in ({"total_count": 2, "jobs": [{"id": 1}]},
+             {"total_count": 2, "jobs": [{"id": 1}, {"id": 1}]}):
+    with patch("ci_occupancy.api", side_effect=[dict(push["run"], run_attempt=1), [page]]):
+        try:
+            collect("test/repo", None, [1])
+        except ValueError as error:
+            assert "incomplete" in str(error)
+        else:
+            raise AssertionError("Accepted incomplete runner history")
+
+# Validate the entire page sequence before filtering out unrelated workflows.
+unrelated = dict(push["run"], path=".github/workflows/other.yml")
+for pages in ([], [{"total_count": 2, "workflow_runs": [unrelated]}] * 2,
+              [{"total_count": 2, "workflow_runs": [unrelated]},
+               {"total_count": 1, "workflow_runs": [dict(unrelated, id=9)]}]):
+    with patch("ci_occupancy.api", return_value=pages):
+        try:
+            collect("test/repo", "closed", None)
+        except ValueError as error:
+            assert "incomplete" in str(error)
+        else:
+            raise AssertionError("Accepted an inconsistent Actions window")
 print("ci_occupancy_ok")

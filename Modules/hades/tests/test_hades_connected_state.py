@@ -17,7 +17,7 @@ from hades_connected_locks_case import run as run_locks
 from hades_connected_preferences_case import run as run_preferences
 from hades_hero_values_case import run as run_hero_values
 from hades_preference_versions_case import run as run_preference_versions
-from portable_worker_fixture import LINUX_FLAGS
+from portable_worker_fixture import WORKER_PROBE_COMPILER
 
 
 with tempfile.TemporaryDirectory(prefix="hades-connected-state-") as temporary:
@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="hades-connected-state-") as temporary:
     binding.write_text(worker_inputs("hades")[1])
     binary = root / "ConnectedState"
     subprocess.run([
-        "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
+        *WORKER_PROBE_COMPILER,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
         binding,

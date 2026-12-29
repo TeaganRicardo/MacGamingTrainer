@@ -15,9 +15,7 @@ do {
     if args.count >= 3, args[1] == "--validate-source" {
         do {
             let root = URL(fileURLWithPath: args[2]).resolvingSymlinksInPath()
-            try BuildManifest.validate(Array(args.dropFirst(3)), root: root) { declaration, manifest in
-                _ = try commands(declaration.deletingLastPathComponent().appendingPathComponent("commands.json"), manifest: manifest)
-            }
+            try BuildManifest.validate(Array(args.dropFirst(3)), root: root)
         } catch {
             FileHandle.standardError.write(Data("\(error)\n".utf8))
             exit(2)

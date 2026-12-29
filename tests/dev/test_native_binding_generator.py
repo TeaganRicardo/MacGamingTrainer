@@ -2,7 +2,6 @@
 """Compare the native SwiftPM generator with the retained direct-build oracle."""
 from __future__ import annotations
 
-import itertools
 import json
 from pathlib import Path
 import shutil
@@ -27,36 +26,33 @@ def main():
             ROOT / "Tools/BuildSupport/SupportedBuild.swift", ROOT / "Tools/BuildSupport/BuildManifest.swift",
             "-o", binary,
         ], check=True)
-        games = json.loads((ROOT / "app.json").read_text())["modules"]
-        cases = [("TrainerBackendCore", ROOT / "Sources/Backend/State", [])]
-        # Every standalone/unified subset and order follows exactly the passed selection.
-        for size in range(1, len(games) + 1):
-            for selection in itertools.combinations(games, size):
-                cases.append(("TrainerApp", ROOT / "Sources", list(selection)))
-        cases.append(("TrainerApp", ROOT / "Sources", list(reversed(games))))
-        # The static development graph still exposes each independent Worker
-        # after the product's bundled frontend selection becomes empty.
+        cases = [("TrainerBackendCore", ROOT / "Sources/Backend/State"), ("TrainerApp", ROOT / "Sources")]
+        # No pack can be compiled into the App. Every independent Worker
+        # must still match its source manifest and the Python generator.
         graph = json.loads(subprocess.check_output(["swift", "package", "--package-path", ROOT, "dump-package"], text=True))
         products = {product["name"]: product["targets"] for product in graph["products"]}
         targets = {target["name"]: target["path"] for target in graph["targets"] if "path" in target}
-        for game in discover_module_ids(ROOT):
+        games = discover_module_ids(ROOT)
+        assert games, "No pack Workers discovered"
+        for game in games:
             folder = ROOT / "Modules" / game
-            module = json.loads((folder / "module.json").read_text())
             worker, = products[game + "-worker"]
             assert ROOT / targets[worker] == folder / "worker"
-            cases.append((worker, folder / "worker", []))
-            if module.get("frontend") is not None:
-                name = module["frontend"]["swiftModule"]
-                cases.append((name, folder / module["frontend"]["sourceDirectory"], []))
-        cases.append(("ReferenceFixtureWorker", ROOT / "ContractFixtures/reference_module/worker", []))
+            cases.append((worker, folder / "worker"))
+            rejected = scratch / "rejected" / game
+            refused = subprocess.run([binary, ROOT, rejected, "TrainerApp", ROOT / "Sources", game],
+                                     capture_output=True, text=True)
+            assert refused.returncode != 0 and "standalone pack has no bundled App frontend" in refused.stderr, refused
+            assert not rejected.exists(), f"emitted a partial App catalog for {game}"
+        cases.append(("ReferenceFixtureWorker", ROOT / "ContractFixtures/reference_module/worker"))
         total = 0
-        for index, (name, target, selection) in enumerate(cases):
+        for index, (name, target) in enumerate(cases):
             output = scratch / str(index)
-            command = [str(binary), str(ROOT), str(output), name, str(target), *selection]
+            command = [str(binary), str(ROOT), str(output), name, str(target)]
             subprocess.run(command, check=True)
-            expected = generated(name, target, selection)
+            expected = generated(name, target, [])
             actual = {p.name: p.read_bytes() for p in output.glob("*.swift")}
-            assert actual == expected, (name, selection, set(actual) ^ set(expected))
+            assert actual == expected, (name, set(actual) ^ set(expected))
             mtimes = {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")}
             (output / "Stale.swift").write_text("obsolete")
             subprocess.run(command, check=True)

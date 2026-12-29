@@ -67,9 +67,6 @@ class PackRootResolutionTests(unittest.TestCase):
                 # the production reference_pack stays small and unchanged.
                 declaration = module / "commands.json"
                 commands = json.loads(declaration.read_bytes())
-                for row in commands:
-                    if row["name"] in {"status", "diagnostics"}:
-                        row["pureObservation"] = True
                 for command, trusted, ownership in (
                     ("fixture_connect", True, True), ("fixture_disconnect", True, True),
                     ("fixture_local_disconnect", False, False),

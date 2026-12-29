@@ -40,8 +40,28 @@ or lifecycle use the full pinned corpus.
 Changed Packs must prove compatibility or a precise developmental refusal
 against the shipped Core. Only admitted candidates can be published.
 Use Verify's `core-release` dispatch for a Core artifact and all supported
-consumer checks, or `full` for the whole repository. Follow the
-[release checklist](release-checklist.md) for the exact candidate handoff
+consumer checks, or `full` for the whole repository.
+
+When a change needs the bilingual preview, the plan assigns it to exactly
+one Mac job. It can run beside Core compatibility or Pack verification.
+The final gate checks both the plan and the result of the preview step.
+A single Mac job may also mount two signed candidates concurrently.
+Each candidate keeps its own temporary directories and completion check.
+The combined install and released-data upgrade have separate checks.
+
+A shared fixture can be imported by tests on a different platform. The
+router follows those imports before choosing platform-specific owners.
+Uncertain dependencies still expand coverage. To reproduce a CI discovery
+failure locally, compile the tool once in a private temporary directory
+and set `MGT_TEST_PLATFORM_TOOL` to the resulting absolute path.
+
+```sh
+directory="$(mktemp -d)"
+bash Tools/test_platform.sh --compile "$directory/test-platform"
+MGT_TEST_PLATFORM_TOOL="$directory/test-platform" python3 tests/test_tool_ci_scope.py
+```
+
+Follow the [release checklist](release-checklist.md) for the exact candidate handoff
 to Publish.
 
 ## Measure occupied time
@@ -63,12 +83,17 @@ python3 Tools/ci_occupancy.py --window 'START..END' --capture cohort.json
 python3 Tools/ci_occupancy.py --input cohort.json
 ```
 
-Use an authenticated, read-only GitHub CLI session. The ledger includes every attempt of a completed workflow. It deduplicates
-carry-forward jobs by name, runner, start and end. It sums elapsed time on assigned runners,
-including executed portions of failed and cancelled jobs and reruns. The report separates planning and aggregate checks from product work for
-comparison with the historical baseline. For total occupancy, use
-`occupiedSeconds`. Workflow wall time also includes queueing and can be
-shorter than the sum of concurrent jobs.
+Use an authenticated, read-only GitHub CLI session. The ledger checks the job
+count for each attempt and counts carried-forward jobs once by name, runner,
+start and end. It includes executed portions of failures, cancellations and
+reruns. `occupiedSeconds` includes product work, planning, runner selection
+and aggregate gates. Use `substantiveSeconds` for the historical comparison.
+
+Each assigned job reports `pickupSeconds` from job creation to runner start.
+Missing or out-of-order timestamps yield `null`. Filter out those entries
+when measuring pickup. Time spent waiting for a dependent job to be created
+is separate. Workflow wall time includes both waits and can still be shorter
+than the sum of concurrent jobs.
 
 Compare private Core, a single expensive Pack and full verification separately.
 Record the exact source, tree, runner and toolchain, cache hits and setup,

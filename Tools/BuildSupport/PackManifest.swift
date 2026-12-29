@@ -1,5 +1,4 @@
 import Foundation
-import CoreFoundation
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -11,15 +10,6 @@ import Glibc
 /// `GamePackValidator` types compiled into Core.
 enum BuildPackManifest {
     private static let fm = FileManager.default
-
-    private struct RawCommandRow: Decodable {
-        let name: String
-        let timeoutSeconds: TimeInterval
-        let requiresTrustedTarget: Bool
-        let requiresTargetOwnership: Bool
-        let supportsOfflineIntent: Bool
-        let pureObservation: Bool?
-    }
 
     static func emit(
         manifestURL: URL,
@@ -104,47 +94,31 @@ enum BuildPackManifest {
             throw BuildToolError("Module manifest requires hostCapabilities to emit pack.json: \(manifestURL.path)")
         }
 
-        if let contract = raw["commandContract"] {
-            let fields = try MGTModuleManifestContract.object(contract, "commandContract")
-            let timeout = fields["defaultTimeoutSeconds"] ?? 6.0
-            guard let seconds = timeout as? NSNumber, CFGetTypeID(seconds) != CFBooleanGetTypeID(),
-                  MGTModuleManifestContract.isValidCommandTimeout(seconds.doubleValue) else {
-                throw BuildToolError("Invalid commandContract.defaultTimeoutSeconds; expected 1 nanosecond through 24 hours.")
-            }
-        }
-        let commandsURL = manifestURL.deletingLastPathComponent().appendingPathComponent("commands.json")
-        guard let decodedCommands = try MGTMetadataJSON.decode(Data(contentsOf: commandsURL)) as? [[String: Any]] else {
-            throw BuildToolError("commands.json must be a JSON array: \(commandsURL.path)")
-        }
-        let commandRules: [TrainerCommandRule] = try decodedCommands.map { row in
-            let rowData = try JSONSerialization.data(withJSONObject: row)
-            let parsed = try JSONDecoder().decode(RawCommandRow.self, from: rowData)
-            return TrainerCommandRule(
-                name: parsed.name,
-                timeoutSeconds: parsed.timeoutSeconds,
-                requiresTrustedTarget: parsed.requiresTrustedTarget,
-                requiresTargetOwnership: parsed.requiresTargetOwnership,
-                supportsOfflineIntent: parsed.supportsOfflineIntent,
-                pureObservation: parsed.pureObservation ?? false
-            )
-        }
+        // Resolve ownership before binding generation reads any legacy frontend fields.
+        let effectiveArches = try MGTBuildManifest.workerPlatform(raw).resolvedArchitectures(architectures)
+        let commandsURL = manifestURL.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent("commands.json")
+        let binding = try commands(commandsURL, manifest: raw)
+        // Controls belong to the Worker binding. Only validated admission
+        // fields cross into the public Pack manifest.
+        let rows = binding.rows.map { $0.filter { $0.key != "controls" } }
+        let commandRules = try JSONDecoder().decode([TrainerCommandRule].self,
+                                                    from: JSONSerialization.data(withJSONObject: rows))
         // Validate command rules before writing pack.json.
         _ = try TrainerCommandAdmissionTable(packCommands: commandRules)
 
         let rawResources = try MGTModuleManifestContract.array(raw["appResources"], "appResources")
-        var resourceDestinations = Set<String>()
-        for item in rawResources {
+        let appDestinations = try rawResources.map { item in
             let entry = try MGTModuleManifestContract.object(item, "appResource")
-            let destination = try MGTModuleManifestContract.relative(entry["destination"], "appResources.destination")
-            resourceDestinations.insert(destination)
+            return try MGTModuleManifestContract.relative(entry["destination"], "appResources.destination")
         }
         let requirements = try MGTModuleManifestContract.object(raw["buildRequirements"] ?? [:], "buildRequirements")
         let timeWarp = try MGTModuleManifestContract.bool(requirements["processTimeWarp"], false, "processTimeWarp")
         let nativeLibraries = try MGTBuildManifest.normalizedNativeLibraries(raw, module: manifestURL.deletingLastPathComponent())
         let nativeDestinations = MGTBuildManifest.nativeResourceDestinations(nativeLibraries, processTimeWarp: timeWarp)
-        try MGTBuildManifest.validateDestinations(Array(resourceDestinations) + nativeDestinations)
-        resourceDestinations.formUnion(nativeDestinations)
-        let resources = resourceDestinations.sorted()
+        let resources = (appDestinations + nativeDestinations).sorted()
+        try MGTBuildManifest.validateDestinations(resources)
+        try MGTBuildManifest.validateResidentResources(rawCapabilities, resources: Set(resources))
         let capabilities = GamePackManifest.HostCapabilities(
             recoversLostOutcomes: rawCapabilities["recoversLostOutcomes"] as! Bool,
             quitResetSettingsPaths: rawCapabilities["quitResetSettingsPaths"] as! [String],
@@ -184,7 +158,6 @@ enum BuildPackManifest {
         }
 
         let cleanWorkerPath = try MGTModuleManifestContract.relative(workerRelativePath, "worker path")
-        let effectiveArches = try MGTBuildManifest.workerPlatform(raw).resolvedArchitectures(architectures)
         let signingIdentifier = try BuildSigning.workerIdentifier(rawManifest: raw, id: id)
 
         let files = try collectFiles?()
@@ -275,12 +248,7 @@ enum BuildPackManifest {
             let root = BuildManifest.root()
             // Keep the same module/command metadata and source path checks as
             // the actual producer, then read the declared workbench resources.
-            try BuildManifest.validate(["--all"], root: root) { declaration, manifest in
-                _ = try commands(declaration.deletingLastPathComponent().appendingPathComponent("commands.json"), manifest: manifest)
-            }
-            for id in try MGTBuildManifest.discoverModuleIDs(root: root) {
-                try validateSourceDeclaration(manifestURL: root.appendingPathComponent("Modules/\(id)/module.json"))
-            }
+            try BuildManifest.validate(["--all"], root: root, validateDeclaration: validateSourceDeclaration)
             return true
         case "emit-pack-manifest":
             var manifestPath: String?

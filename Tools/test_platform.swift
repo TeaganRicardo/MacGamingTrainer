@@ -137,7 +137,10 @@ private func moduleScopes() throws -> [String] {
     for case let path as URL in manifestPaths?.allObjects ?? [] where path.lastPathComponent == "module.json" {
         let directory = path.deletingLastPathComponent()
         let mode = try path.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard mode.isRegularFile == true, mode.isSymbolicLink != true, directory.deletingLastPathComponent().path == modules.path else {
+        // Darwin's enumerator can report /private/tmp for a root spelled /tmp.
+        // Normalize only the parent comparison, preserving the manifest's own type.
+        guard mode.isRegularFile == true, mode.isSymbolicLink != true,
+              directory.deletingLastPathComponent().standardizedFileURL.path == modules.standardizedFileURL.path else {
             throw DiscoveryError("\(path.path): expected an ordinary module manifest directly below Modules/<id>")
         }
         let manifest = try JSONDecoder().decode(Module.self, from: Data(contentsOf: path))

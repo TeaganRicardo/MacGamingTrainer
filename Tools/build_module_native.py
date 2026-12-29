@@ -1,26 +1,27 @@
-"""Build native libraries for isolated macOS fixtures; production uses BuildSupport."""
-import shutil
-import subprocess
+"""Exercise the product's native packaging tool on isolated macOS fixtures."""
+import json
 from pathlib import Path
+import subprocess
+import tempfile
 
-from macho_uuid import MH_DYLIB, macho_slice_uuid
-
-# Core native headers every module library may include, such as the command
-# mailbox protocol shared by producer and game-side consumer.
 ROOT = Path(__file__).resolve().parents[1]
-CORE_NATIVE_INCLUDE = ROOT / 'Native' / 'CommandMailbox'
 
-PROCESS_TIME_WARP_LIBRARY = {
-    'source': 'ProcessTimeWarp.c',
-    'extraSources': ['vendor/fishhook/fishhook.c'],
-    'includeDirectories': ['vendor/fishhook'],
-    'frameworks': ['QuartzCore'],
-    'filename': 'libMGTTimeWarp.dylib',
-    'license': {
-        'source': 'vendor/fishhook/LICENSE',
-        'destination': 'LICENSE.fishhook',
-    },
-}
+
+def _build_native(manifest, module, staging, *, clang, sdk, architectures, minimum_macos,
+                  output_dir, defer_signing, extra):
+    # Preserve fixture-specific declarations while sharing source inventory,
+    # architecture selection, install names, signing and output staging.
+    with tempfile.TemporaryDirectory(prefix="mgt-native-declarations-") as temporary:
+        declaration = Path(temporary) / "module.json"
+        declaration.write_text(json.dumps(manifest), encoding="utf-8")
+        command = ["bash", ROOT / "Tools/BuildSupport/run.sh", "build-native", declaration,
+                   Path(module).resolve(), Path(staging).resolve(), "--clang", clang, "--sdk", sdk,
+                   "--minimum-macos", minimum_macos, "--architectures", *architectures, *extra]
+        if output_dir is not None:
+            command.extend(["--output-dir", Path(output_dir).resolve()])
+        if defer_signing:
+            command.append("--defer-signing")
+        subprocess.run(command, cwd=ROOT, check=True)
 
 
 def build_libraries(
@@ -36,59 +37,13 @@ def build_libraries(
     defer_signing=False,
     process_time_warp_helper=None,
 ):
-    module, staging = Path(module), Path(staging)
-    target_dir = Path(output_dir) if output_dir is not None else (module / 'native')
-    libraries = manifest.get('nativeLibraries', [])
-    native_includes = [f'-I{CORE_NATIVE_INCLUDE}']
-    if libraries and manifest.get('buildRequirements', {}).get('processTimeWarp', False):
-        if process_time_warp_helper is None:
-            raise ValueError('Build the packaged Process Time Warp helper before its native consumers.')
-        architecture = manifest['supportedBuild']['architecture']
-        uuid_hex = macho_slice_uuid(
-            process_time_warp_helper, architecture=architecture, require_filetype=MH_DYLIB, dashed=False,
-        )
-        uuid_bytes = ', '.join(f'0x{byte:02x}' for byte in bytes.fromhex(uuid_hex))
-        generated = staging / f'{module.name}-native-include'
-        generated.mkdir(parents=True, exist_ok=True)
-        (generated / 'ProcessTimeWarpIdentity.h').write_text(
-            f'#define MGT_PROCESS_TIME_WARP_UUID_BYTES {uuid_bytes}\n', encoding='ascii',
-        )
-        native_includes.append(f'-I{generated}')
-    for library in libraries:
-        sources = [module / library['source'], *(module / item for item in library.get('extraSources', ()))]
-        for src in sources:
-            if not src.is_file():
-                raise FileNotFoundError(f'Missing native source: {src}')
-        license_spec = library.get('license')
-        if license_spec is not None and not (module / license_spec['source']).is_file():
-            raise FileNotFoundError(f"Missing native license: {module / license_spec['source']}")
-        include_args = [f'-I{module / item}' for item in library.get('includeDirectories', ())]
-        include_args.extend(native_includes)
-        framework_args = [arg for fw in library.get('frameworks', ()) for arg in ('-framework', fw)]
-        destination = target_dir / library['filename']
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        binaries = []
-        for architecture in library.get('architectures') or architectures:
-            binary = staging / f"{module.name}-{library['filename']}.{architecture}"
-            subprocess.run([
-                clang, '-dynamiclib', '-install_name', f"@rpath/{library['filename']}",
-                '-isysroot', sdk, '-arch', architecture,
-                f'-mmacosx-version-min={minimum_macos}', '-std=c11', '-Wall', '-Wextra',
-                '-Os', '-fvisibility=hidden', *include_args, *map(str, sources),
-                *framework_args, '-o', str(binary),
-            ], check=True)
-            binaries.append(binary)
-        if len(binaries) == 1:
-            shutil.copy2(binaries[0], destination)
-        else:
-            subprocess.run(['xcrun', 'lipo', '-create', *map(str, binaries), '-output', str(destination)], check=True)
-        if license_spec is not None:
-            shutil.copy2(module / license_spec['source'], target_dir / license_spec['destination'])
-        if defer_signing:
-            print(destination)
-        else:
-            subprocess.run(['codesign', '--force', '--sign', '-', '--timestamp=none', str(destination)], check=True)
-            subprocess.run(['codesign', '--verify', '--strict', str(destination)], check=True)
+    if not manifest.get("nativeLibraries"):
+        return
+    extra = []
+    if process_time_warp_helper is not None:
+        extra = ["--process-time-warp-helper", Path(process_time_warp_helper).resolve()]
+    _build_native(manifest, module, staging, clang=clang, sdk=sdk, architectures=architectures,
+                  minimum_macos=minimum_macos, output_dir=output_dir, defer_signing=defer_signing, extra=extra)
 
 
 def process_time_warp_architectures(manifest):
@@ -120,15 +75,7 @@ def build_process_time_warp(
     architectures = process_time_warp_architectures(manifest)
     if not architectures:
         raise ValueError('Process Time Warp has no selected target architecture.')
-    build_libraries(
-        {'nativeLibraries': [PROCESS_TIME_WARP_LIBRARY]},
-        time_warp_root,
-        staging,
-        clang=clang,
-        sdk=sdk,
-        architectures=architectures,
-        minimum_macos=minimum_macos,
-        output_dir=output_dir,
-        defer_signing=defer_signing,
-    )
+    _build_native(manifest, time_warp_root, staging, clang=clang, sdk=sdk, architectures=architectures,
+                  minimum_macos=minimum_macos, output_dir=output_dir, defer_signing=defer_signing,
+                  extra=["--process-time-warp"])
     return True

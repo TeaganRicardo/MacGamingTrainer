@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 struct HandoffError: Error, CustomStringConvertible {
     let description: String
@@ -12,9 +13,13 @@ enum ReleaseArchiveProof {
         process.arguments = args
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = pipe
+        // This file also builds in the standalone handoff verifier, without
+        // BuildIO. Observe exit before launch to avoid Linux run-loop polling.
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
         let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        exited.wait()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
             throw HandoffError("\(args.joined(separator: " ")) failed (\(process.terminationStatus))")
         }

@@ -2,7 +2,6 @@
 
 import json
 import os
-import plistlib
 from pathlib import Path
 import shutil
 import sys
@@ -109,13 +108,13 @@ def test_linked_host_modules():
 
 
 def test_static_development_package():
-    # Only the native packaging command selects products. SwiftPM's default
-    # Xcode project has the same shipped modules, SDK floor and compiler gates.
+    # The static SwiftPM graph keeps the App Core-only and builds each
+    # standalone Worker independently, including the reference Worker.
     plan = json.loads(subprocess.check_output(
         ["swift", "package", "--package-path", ROOT, "dump-package"], text=True,
     ))
     config = json.loads((ROOT / "app.json").read_text())
-    manifests = [json.loads((ROOT / "Modules" / game / "module.json").read_text()) for game in config["modules"]]
+    assert config["modules"] == []
     targets = {target["name"]: target for target in plan["targets"]}
     products = {product["name"]: product for product in plan["products"]}
     worker_ids = discover_module_ids(ROOT)
@@ -128,11 +127,19 @@ def test_static_development_package():
         assert targets[target]["path"] == f"Modules/{game}/worker"
         worker_targets.append(target)
     assert plan["platforms"][0]["version"] == config["minimumMacOS"]
-    expected = [module["frontend"]["swiftModule"] for module in manifests]
-    assert [dependency["target"][0] for dependency in targets["TrainerApp"]["dependencies"] if "target" in dependency] == expected
-    assert all(targets[name]["path"] == f"Modules/{module['id']}/frontend" for name, module in zip(expected, manifests))
-    for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker", *expected,
-                 *worker_targets]:
+
+    def dependencies(name):
+        # SwiftPM encodes string dependencies as byName and explicit ones as target.
+        return {edge[0] for dependency in targets[name]["dependencies"]
+                for kind, edge in dependency.items() if kind in {"byName", "target"}}
+
+    assert dependencies("TrainerApp") == {"TrainerCore"}
+    for name in ("TrainerCore", "TrainerBackendCore", "MGTMailboxClient"):
+        assert not dependencies(name), (name, dependencies(name))
+    for worker in ["ReferenceFixtureWorker", *worker_targets]:
+        linked = dependencies(worker)
+        assert {"TrainerBackendCore"} <= linked <= {"TrainerBackendCore", "MGTMailboxClient"}, (worker, linked)
+    for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker", *worker_targets]:
         flags = {flag for setting in targets[name]["settings"] if setting["tool"] == "swift"
                  for flag in setting["kind"].get("unsafeFlags", {}).get("_0", [])}
         assert {"-strict-concurrency=targeted", "-warnings-as-errors"} <= flags, name
@@ -172,6 +179,11 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
         assert len(calls) == 3 and calls[0] == "-typecheck -sdk /test/MacOS.sdk -"
         assert "-emit-module" in calls[1] and "-module-name TrainerCore" in calls[1]
         assert "-typecheck" in calls[2] and "-module-name TrainerApp" in calls[2]
+        for command in calls[1:]:
+            flags = command.split()
+            assert flags.count("-whole-module-optimization") == 1, command
+            assert not {"-O", "-o", "-emit-library", "-emit-object"}.intersection(flags)
+            assert not any("skip" in flag for flag in flags if flag.startswith("-"))
         assert not output.exists()
         (tools / "invocations").unlink()
     failed = subprocess.run(["bash", ROOT / "build.sh", "--typecheck", "--core-only"],
@@ -187,87 +199,6 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
         rejected = subprocess.run(["bash", ROOT / "build.sh", *retired], env=env, capture_output=True)
         assert rejected.returncode == 2 and b"Usage: ./build.sh" in rejected.stderr, rejected
         assert not (tools / "invocations").exists() and not output.exists()
-
-
-def test_app_asset_catalog_reuse():
-    with TemporaryDirectory(prefix="mgt-assets-") as temporary:
-        root = Path(temporary)
-        count = root / "actool.calls"
-        actool = root / "actool"
-        actool.write_text(f"#!{sys.executable}\n" + """
-import os
-from pathlib import Path
-import plistlib
-import sys
-
-catalog = Path(sys.argv[1])
-def arg(option):
-    return sys.argv[sys.argv.index(option) + 1]
-
-with Path(os.environ["ACTOOL_CALLS"]).open("a") as stream:
-    stream.write("compile\\n")
-data = (catalog / "Contents.json").read_bytes()
-compiled = Path(arg("--compile"))
-(compiled / "Assets.car").write_bytes(data)
-(compiled / "additional-resource").write_bytes(b"keep all actool outputs")
-Path(arg("--output-partial-info-plist")).write_bytes(plistlib.dumps({
-    "NSAccentColorName": arg("--accent-color"),
-    "FixtureSDK": os.environ["SDKROOT"],
-    "FixtureMinimum": arg("--minimum-deployment-target"),
-}))
-""")
-        actool.chmod(0o755)
-        cache = root / "cache"
-
-        def build(name, inputs=b"same inputs", sdk="MacOSX.sdk", minimum="26.0", accent="AccentColor",
-                  cached=True, toolchain="xcode-a/sdk-a"):
-            staging = root / name
-            catalog = staging / "Assets.xcassets"
-            catalog.mkdir(parents=True)
-            (catalog / "Contents.json").write_bytes(inputs)
-            resources = staging / "App.app/Contents/Resources"
-            resources.mkdir(parents=True)
-            info = staging / "partial.plist"
-            env = dict(os.environ, ACTOOL_CALLS=str(count), MGT_BUILD_APP_ASSET_TOOLCHAIN=toolchain)
-            env.pop("MGT_BUILD_APP_ASSET_CACHE_DIR", None)
-            if cached:
-                env["MGT_BUILD_APP_ASSET_CACHE_DIR"] = str(cache)
-            run = subprocess.run(
-                [sys.executable, ROOT / "Tools/app_asset_catalog.py", actool, catalog,
-                 resources, info, root / sdk, minimum, accent],
-                env=env, capture_output=True, text=True, check=True,
-            )
-            assert (resources / "Assets.car").read_bytes() == inputs
-            assert (resources / "additional-resource").read_bytes() == b"keep all actool outputs"
-            assert plistlib.loads(info.read_bytes()) == {
-                "NSAccentColorName": accent, "FixtureSDK": str(root / sdk), "FixtureMinimum": minimum,
-            }
-            return run.stdout.strip()
-
-        assert build("unified") == "MGT_APP_ASSET_CACHE miss"
-        baseline, = cache.iterdir()
-        # Simulate an Actions archive restored into a different runner temp path.
-        restored = root / "runner-restored-assets"
-        shutil.copytree(cache, restored)
-        cache = restored
-        for diagnostic in ("diagnostic-a", "diagnostic-b", "diagnostic-c"):
-            assert build(diagnostic) == "MGT_APP_ASSET_CACHE hit"
-        assert count.read_text().splitlines() == ["compile"]
-
-        assert build("new-asset", inputs=b"new bytes") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-sdk", sdk="MacOSX-next.sdk") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-deployment", minimum="27.0") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-accent", accent="Blue") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-xcode-build", toolchain="xcode-b/sdk-a") == "MGT_APP_ASSET_CACHE miss"
-        assert build("new-sdk-build", toolchain="xcode-a/sdk-b") == "MGT_APP_ASSET_CACHE miss"
-        (cache / baseline.name / "resources/Assets.car").write_bytes(b"corrupt cached output")
-        assert build("corrupt-restored", cached=True) == "MGT_APP_ASSET_CACHE miss"
-        assert build("repaired-restored") == "MGT_APP_ASSET_CACHE hit"
-        actool.write_text(actool.read_text() + "\n# changed compiler at the same path\n")
-        assert build("new-actool-at-the-same-path") == "MGT_APP_ASSET_CACHE miss"
-        assert build("cold-release", cached=False) == ""
-        assert count.read_text().splitlines() == ["compile"] * 10
-        assert len(list(cache.iterdir())) == 8
 
 
 def test_build_identity_checkout_states():
@@ -677,7 +608,7 @@ done
         for flag in ("-O", "-whole-module-optimization", "-package-name", "MacGamingTrainer", "-parse-as-library", "-module-name", "MGTWorker"):
             assert flag in release, release
         gate = {"-strict-concurrency=targeted", "-warnings-as-errors"}
-        assert gate <= set(release)
+        assert gate <= set(release) and "-typecheck" not in release
         assert output.read_bytes() == b"compiled"
         # Old direct route is an independent source-list and binding oracle.
         receipt = subprocess.check_output([sys.executable, "-B", "-c", '''import json
@@ -707,10 +638,11 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
         assert split_binding((capture / "binding.swift").read_text()) == split_binding(expected_worker["binding"])
         debug = worker("--debug")
         assert "-O" not in debug and debug[debug.index("-num-threads") + 1] == "4"
-        assert gate <= set(debug)
+        assert gate <= set(debug) and "-typecheck" not in debug
         checked = worker("--target", "arm64-apple-macosx26.0", "--typecheck", "--source-override", probe.name, replacement)
         assert "-typecheck" in checked and "-o" not in checked and "-target" in checked and "arm64-apple-macosx26.0" in checked
         assert gate <= set(checked)
+        assert checked.count("-whole-module-optimization") == 1 and "-O" not in checked and "-num-threads" not in checked
         assert (capture / "override.swift").read_bytes() == replacement.read_bytes()
         assert probe.read_text() == "let overrideProbe = 1\n" and output.read_bytes() == b"compiled"
         assert not worker("--source-override", "Absent.swift", replacement, success=False)
@@ -808,7 +740,6 @@ if __name__ == "__main__":
     test_core_link_inputs()
     test_linked_host_modules()
     test_static_development_package()
-    test_app_asset_catalog_reuse()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()

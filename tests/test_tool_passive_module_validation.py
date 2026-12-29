@@ -274,7 +274,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             for arguments in ((command_file.parent.name,), ("--all",)):
                 assert validate(checkout, *arguments).returncode == native_validate(*arguments).returncode == 2
         invalid_command = json.loads(command_bytes)
-        invalid_command[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
+        invalid_command[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False,
+                                  supportsOfflineIntent=True, pureObservation=False)
         command_file.write_text(json.dumps(invalid_command), encoding="utf-8")
         assert validate(checkout, command_file.parent.name).returncode == native_validate(command_file.parent.name).returncode == 2
         command_file.write_bytes(command_bytes)
@@ -297,6 +298,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         command_manifest.write_bytes(manifest_bytes)
 
     declared = path.read_bytes()
+    for resources, expected in [
+        (["workbench.json"], 0),
+        (["missing.json"], 2),
+        ({"workbench.json": True}, 2),
+        (None, 2),
+        (["workbench.json", "workbench.json"], 2),
+    ]:
+        declaration = json.loads(declared)
+        declaration["hostCapabilities"]["residentResources"] = resources
+        path.write_text(json.dumps(declaration))
+        for result in (validate(checkout, module_id), native_validate(module_id)):
+            assert result.returncode == expected, (resources, result.stderr)
+            if expected:
+                assert "residentResources" in result.stderr
+    path.write_bytes(declared)
     for value in pack_versions:
         path.write_text(json.dumps({**json.loads(declared), "packVersion": value}))
         for rejected in (validate(checkout, module_id), native_validate(module_id)):

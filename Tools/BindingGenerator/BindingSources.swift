@@ -137,7 +137,9 @@ func flagProperty(_ signature: String, _ matches: [String], total: Int, value: B
     }
     return ["", "    \(signature) {", "        switch self {", "        case \(matches.joined(separator: ", ")): return \(value)", "        default: return \(!value)", "        }", "    }"]
 }
-func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -> (String, String) {
+/// The Worker and pack.json must use the same validated source rows.
+func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws
+    -> (enumName: String, source: String, rows: [[String: Any]]) {
     guard let spec = manifest["commandContract"] as? [String: Any], spec["metadata"] as? String == "commands.json",
           let rows = try MGTMetadataJSON.decode(Data(contentsOf: url)) as? [[String: Any]], !rows.isEmpty else {
         throw GenerationError("Missing command contract: \(url.path)")
@@ -233,25 +235,37 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws -
         }
     }
     lines += ["}", ""]
-    return (enumName, lines.joined(separator: "\n"))
+    return (enumName, lines.joined(separator: "\n"), rows)
 }
 func workerSharedCoreSources(_ root: URL, layout: WorkerBindingLayout) -> [URL] {
     let paths = MGTProductInputPaths.workerCoreSources
     return (layout == .flattened ? paths : Array(paths.dropFirst())).map { root.appendingPathComponent($0) }
 }
 
+/// The generator also builds standalone without BuildIO. Subscribe before
+/// launch and drain stdout before waiting for the final exit status.
+func runBindingCommand(root: URL? = nil, args: [String]) throws -> (String, Int32) {
+    let process = Process(), pipe = Pipe(), exited = DispatchSemaphore(value: 0)
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = args
+    if let root { process.currentDirectoryURL = root }
+    process.standardOutput = pipe
+    process.terminationHandler = { _ in exited.signal() }
+    try process.run()
+    let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+    exited.wait()
+    return (String(decoding: bytes, as: UTF8.self), process.terminationStatus)
+}
+
 func sharedSources(_ root: URL) throws -> [URL] {
     let fm = FileManager.default, backend = root.appendingPathComponent(MGTProductInputPaths.backendSources)
     let files: [URL]
     if fm.fileExists(atPath: root.appendingPathComponent(".git").path) {
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--", MGTProductInputPaths.backendSources]
-        process.standardOutput = pipe
-        try process.run()
-        let bytes = pipe.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw GenerationError("Cannot list indexed backend sources") }
-        files = String(decoding: bytes, as: UTF8.self).split(separator: "\0").map { root.appendingPathComponent(String($0)) }
+        let (output, status) = try runBindingCommand(
+            args: ["git", "-C", root.path, "--literal-pathspecs", "ls-files", "-z", "--", MGTProductInputPaths.backendSources]
+        )
+        guard status == 0 else { throw GenerationError("Cannot list indexed backend sources") }
+        files = output.split(separator: "\0").map { root.appendingPathComponent(String($0)) }
     } else {
         files = (fm.enumerator(at: backend, includingPropertiesForKeys: [.isDirectoryKey])?.allObjects as? [URL] ?? []).filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
     }
@@ -267,10 +281,10 @@ enum WorkerBindingLayout {
 
 func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLayout) throws -> String {
     let metadata = try MGTModuleManifestContract.publicMetadata(raw: manifest)
-    let (enumName, contract) = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
-    let configuration = contract + """
+    let binding = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
+    let configuration = binding.source + """
 
-    typealias SelectedWorkerCommand = \(enumName)
+    typealias SelectedWorkerCommand = \(binding.enumName)
     enum WorkerConfiguration {
         static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1])
         static let identity = BackendProtocolExpectation(
@@ -303,7 +317,10 @@ func generate(root: URL, name: String, target: URL, games: [String], scriptedFix
     if name == "TrainerBackendCore" { return ["TrainerJSON.swift": try Data(contentsOf: root.appendingPathComponent("Sources/Core/Runtime/TrainerJSON.swift"))] }
     if name == "TrainerApp" {
         let m = try games.map { id in
-            _ = try MGTBuildManifest.loadModule(root: root, id: id)
+            let module = try MGTBuildManifest.loadModule(root: root, id: id)
+            guard module["frontend"] != nil else {
+                throw GenerationError("\(id): standalone pack has no bundled App frontend.")
+            }
             return try object(root.appendingPathComponent("Modules/\(id)/module.json"))
         }
         return ["TrainerGameCatalog.generated.swift": Data(try catalog(m).utf8)]

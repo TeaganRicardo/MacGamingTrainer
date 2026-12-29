@@ -110,7 +110,7 @@ enum BuildDevelopmentWorkers {
 
     // CI cancels the lane process group. Foundation Process starts a new
     // group, so spawn the compiler and linker directly into the caller's.
-    private static func swiftc(_ arguments: [String], captureErrors: Bool = false) throws -> (Int32, Data) {
+    private static func swiftc(_ arguments: [String], sdk: String?, captureErrors: Bool = false) throws -> (Int32, Data) {
         #if os(Linux)
         var actions = posix_spawn_file_actions_t()
         #else
@@ -131,7 +131,7 @@ enum BuildDevelopmentWorkers {
             for fd in fds { try check(posix_spawn_file_actions_addclose(&actions, fd)) }
         }
         var argv = (["swiftc"] + arguments).map { strdup($0) }
-        var envp = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") }
+        var envp = DirectWorkers.compilerEnvironment(sdk: sdk).map { strdup("\($0.key)=\($0.value)") }
         defer { for value in argv + envp { free(value) } }
         guard argv.allSatisfy({ $0 != nil }), envp.allSatisfy({ $0 != nil }) else {
             throw BuildToolError("Cannot allocate compiler arguments")
@@ -152,8 +152,8 @@ enum BuildDevelopmentWorkers {
         return (signal == 0 ? (status >> 8) & 0xff : 128 + signal, messages)
     }
 
-    private static func compileObjects(_ arguments: [String]) throws -> [String] {
-        let (status, messages) = try swiftc(arguments + ["-parseable-output"], captureErrors: true)
+    private static func compileObjects(_ arguments: [String], sdk: String?) throws -> [String] {
+        let (status, messages) = try swiftc(arguments + ["-parseable-output"], sdk: sdk, captureErrors: true)
         var compiled: [String] = [], position = messages.startIndex
         // Object timestamps are not job receipts. Swift's framed driver output
         // records exactly which primary files actually entered compilation.
@@ -185,19 +185,13 @@ enum BuildDevelopmentWorkers {
         var files = ["module.json": try text(module["manifestPath"], "manifestPath")]
         for resource in module["appResources"] as! [[String: Any]] {
             let destination = try text(resource["destination"], "destination")
-            if destination.hasSuffix(".json") { files[destination] = try text(resource["source"], "source") }
+            files[destination] = try text(resource["source"], "source")
         }
         return try files.mapValues { try Data(contentsOf: root.appendingPathComponent($0)) }
     }
 
     private static func remove(_ path: URL) throws {
         if fm.fileExists(atPath: path.path) { try fm.removeItem(at: path) }
-    }
-
-    private static func publish(_ from: URL, _ to: URL) throws {
-        if rename(from.path, to.path) != 0 {
-            throw BuildToolError("Cannot publish \(to.path): \(String(cString: strerror(errno)))")
-        }
     }
 
     struct Fixture {
@@ -233,21 +227,21 @@ enum BuildDevelopmentWorkers {
         let generated = cache.appendingPathComponent("WorkerBinding.swift")
         try writeChanged(Data(source.binding.utf8), to: generated)
         let files = source.sources + [generated]
-        var fixtureFlags: [String] = [], linkFlags: [String] = []
-        if let fixture {
-            fixtureFlags = fixture.mode == "debug" ? ["-DDEBUG", "-g"] : ["-O"]
-            // Clang can otherwise reuse a stale module when a header changes
-            // without changing size or mtime. A cold input identity drops this.
-            fixtureFlags += ["-module-cache-path", cache.appendingPathComponent("objects/ModuleCache").path]
-            #if os(macOS)
-            let minimum = try MGTBuildManifest.workerPlatform(manifest).minimumMacOS
-            linkFlags = ["-target", "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)"]
-            if let sdk = ProcessInfo.processInfo.environment["SDKROOT"], !sdk.isEmpty {
-                linkFlags += ["-sdk", sdk]
-            }
-            #endif
-        }
-        let flags = DirectWorkers.baseFlags(root: root) + fixtureFlags + linkFlags + ["-incremental", "-enable-batch-mode", "-j", "4", "-c"]
+        let optimization = fixture?.mode == "release" ? ["-O"] : ["-Onone", "-DDEBUG", "-g"]
+        // A changed header can retain both size and mtime. A cold rebuild
+        // drops the private Clang module cache together with the objects.
+        let objects = cache.appendingPathComponent("objects")
+        let moduleCache = ["-module-cache-path", objects.appendingPathComponent("ModuleCache").path]
+        #if os(macOS)
+        let minimum = try MGTBuildManifest.workerPlatform(manifest).minimumMacOS
+        let sdk = try DirectWorkers.macOSSDK()
+        let linkFlags = ["-target", "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)", "-sdk", sdk]
+        #else
+        let sdk: String? = nil
+        let linkFlags: [String] = []
+        #endif
+        let flags = DirectWorkers.baseFlags(root: root) + optimization + moduleCache + linkFlags
+            + ["-incremental", "-enable-batch-mode", "-j", "4", "-c"]
         let config = try configuration(root: root, flags: flags, declarations: declarations)
         let inputs = try hashes(files)
         let record = cache.appendingPathComponent("build.json")
@@ -256,7 +250,6 @@ enum BuildDevelopmentWorkers {
         let oldHashes = Dictionary(uniqueKeysWithValues: (previous?.inputs ?? []).map { ($0.path, $0.hash) })
         let changed = Set(inputs.filter { oldHashes[$0.path] != $0.hash }.map(\.path))
         let cold = clean || previous?.config != config || previous?.inputs.map(\.path) != inputs.map(\.path)
-        let objects = cache.appendingPathComponent("objects")
         if cold { try remove(objects) }
         try fm.createDirectory(at: objects, withIntermediateDirectories: true)
         let paths = files.map { objects.appendingPathComponent($0.deletingPathExtension().lastPathComponent + ".o") }
@@ -270,7 +263,7 @@ enum BuildDevelopmentWorkers {
         // Do not certify partial objects after any compile, link or snapshot failure.
         try remove(record)
         for (file, object) in zip(files, paths) where changed.contains(file.path) { try remove(object) }
-        let compiled = try compileObjects(flags + ["-output-file-map", outputMap.path] + files.map(\.path))
+        let compiled = try compileObjects(flags + ["-output-file-map", outputMap.path] + files.map(\.path), sdk: sdk)
         let compileTime = clock() - start
         guard changed.isSubset(of: compiled) else {
             throw BuildToolError("Swift skipped changed inputs: \(changed.subtracting(compiled).sorted())")
@@ -285,7 +278,7 @@ enum BuildDevelopmentWorkers {
         var linkTime = 0.0
         if linked {
             let start = clock()
-            let (status, _) = try swiftc(linkFlags + paths.map(\.path) + ["-o", candidate.path])
+            let (status, _) = try swiftc(linkFlags + paths.map(\.path) + ["-o", candidate.path], sdk: sdk)
             guard status == 0 else { throw BuildToolError("Swift Worker link failed (\(status))") }
             linkTime = clock() - start
         }
@@ -315,8 +308,8 @@ enum BuildDevelopmentWorkers {
         try JSONEncoder().encode(Record(config: config, inputs: inputs, binary: binary)).write(to: stagedRecord)
         if snapshotRuntime { try fm.moveItem(at: stagedRuntime, to: destination) }
         do {
-            try publish(stagedRecord, record)
-            if linked { try publish(candidate, output) }
+            try BuildIO.publishWorkerFile(stagedRecord, record)
+            if linked { try BuildIO.publishWorkerFile(candidate, output) }
         } catch {
             try remove(record)
             if snapshotRuntime { try remove(destination) }
@@ -327,7 +320,7 @@ enum BuildDevelopmentWorkers {
             let replica = requested.deletingLastPathComponent().appendingPathComponent(".fixture-worker-\(UUID())")
             defer { try? fm.removeItem(at: replica) }
             try fm.copyItem(at: output, to: replica)
-            try publish(replica, requested)
+            try BuildIO.publishWorkerFile(replica, requested)
         }
         print(String(decoding: try json([
             "worker": output.path, "cache": cache.path, "action": cold ? "cold" : !compiled.isEmpty ? "incremental" : linked ? "relink" : "no-op",

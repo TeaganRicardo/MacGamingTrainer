@@ -1,6 +1,7 @@
 """Verify static scopes and active host-check policy without a legacy checkout."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -32,6 +33,39 @@ def write(root, relative, content):
     return path
 
 
+def check_tool_resolution(root, typed):
+    commands = root / "commands"
+    modules = root / "importable"
+    log = root / "runs.jsonl"
+    program = f"#!{sys.executable}\n" + """
+import json, os, sys
+from pathlib import Path
+with open(os.environ["RUNS"], "a") as sink:
+    print(json.dumps([str(Path.cwd()), Path(sys.argv[0]).name, sys.argv[1:]]), file=sink)
+sys.exit(int(os.environ.get("MODULE_EXIT", "0")) if sys.argv[0].endswith(".py") else 0)
+"""
+    for name in ("ruff", "mypy"):
+        write(commands, name, program).chmod(0o755)
+        write(modules, name + ".py", program)
+    # A Python without site packages can use standalone CLI tools. A failing
+    # importable tool must retain its failure even if a different CLI succeeds.
+    for installed in (False, True):
+        log.write_text("")
+        env = dict(os.environ, RUNS=str(log), PATH=str(commands) + os.pathsep + os.environ["PATH"],
+                   PYTHONPATH=str(modules) if installed else "", MODULE_EXIT="1")
+        result = subprocess.run([sys.executable, "-S", root / "Tools/python_static_checks.py", "--scope", "core"],
+                                cwd=root, text=True, env=env, capture_output=True)
+        assert result.returncode == int(installed), result
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        assert all(Path(cwd) == root.resolve() and tool.endswith(".py") == installed for cwd, tool, _ in calls), calls
+        args, = [args for _, tool, args in calls if tool in ("mypy", "mypy.py")]
+        assert args[2:] == typed, args
+
+    missing = subprocess.run([sys.executable, "-S", root / "Tools/python_static_checks.py", "--scope", "core"],
+                             cwd=root, text=True, env=dict(os.environ, PYTHONPATH="", PATH=""), capture_output=True)
+    assert missing.returncode == 1 and "Missing ruff" in missing.stderr and "Missing mypy" in missing.stderr, missing
+
+
 def main():
     tracked = subprocess.check_output(
         ["git", "ls-files", "-z", "--", "Tools", "tests", "Modules"],
@@ -56,6 +90,7 @@ def main():
         beta = "Modules/beta/tests/fixtures/codec.py"
         for file in (shared, alpha, beta):
             write(root, file, "VALUE = 1\n")
+        check_tool_resolution(root, real["typed"])
         assert not (root / "Backend").exists()
         assert listing(root, "--scope", "alpha")["sources"] == [alpha]
         assert listing(root, "--scope", "beta")["sources"] == [beta]

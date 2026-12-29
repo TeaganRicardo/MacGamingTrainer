@@ -17,7 +17,7 @@ from build_swift_worker import worker_inputs  # noqa: E402
 from hades_catalog_contract import ordered_catalog_labels  # noqa: E402
 from hades_connected_vectors import host_state  # noqa: E402
 from hades_native_lua_fixture import LUA, resident_asset  # noqa: E402
-from portable_worker_fixture import LINUX_FLAGS, launch_worker_fixture  # noqa: E402
+from portable_worker_fixture import WORKER_PROBE_COMPILER, launch_worker_fixture  # noqa: E402
 
 
 # Handwritten scene, owner, room, purse and permanent balance expectations.
@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
     binding = root / "WorkerBinding.swift"
     binding.write_text(worker_inputs("hades")[1])
     subprocess.run([
-        "swiftc", "-package-name", "MacGamingTrainer", "-parse-as-library", *LINUX_FLAGS,
+        *WORKER_PROBE_COMPILER,
         runtime / "TrainerTargetExecutable.swift", runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
         backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", *sorted((backend / "State").glob("*.swift")),
         binding, MODULE / "worker/HadesPackReadings.swift", MODULE / "worker/HadesPreferences.swift",

@@ -36,7 +36,8 @@ def verify_real_core_only_build(root, build_tool):
                PYTHONDONTWRITEBYTECODE="1")
     candidates = root / "core-candidates"
     prepared = subprocess.run(["bash", "Tools/prepare_release_artifact.sh", "core", str(candidates)],
-                              cwd=source, env=env, check=True, capture_output=True, text=True)
+                              cwd=source, env=env, capture_output=True, text=True)
+    assert prepared.returncode == 0, (prepared.stdout, prepared.stderr)
     receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
     print(receipt_line)
     receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))
@@ -113,6 +114,35 @@ def verify_core_archive(root, build_tool, source, native_zip):
     data["FixtureSignatureTamper"] = True
     info.write_bytes(plistlib.dumps(data))
     refuses(damaged, sdk, "codesign")
+
+    # The directory-only entry point must enforce the same sealed Core App
+    # and per-slice entitlement policy even when it never writes a ZIP.
+    def check_python(directory, reason=None, *, archive=False):
+        command = [sys.executable, source / "Tools/verify_module_build.py", "core-only", "--dist-dir", str(directory)]
+        if archive:
+            command.extend(["--archive", str(python_zip)])
+        result = subprocess.run(command, cwd=source, env=env, capture_output=True, text=True)
+        if reason is None:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode == 2 and reason in result.stderr, (result.stdout, result.stderr)
+            if archive:
+                assert python_zip.read_bytes() == prior and stat.S_IMODE(python_zip.stat().st_mode) == 0o600
+
+    check_python(dist)
+    # An empty directory can disappear without breaking the signature. Require
+    # the explicit zero-Worker inventory in both the App and a fresh extraction.
+    missing = root / "missing-helpers-core"
+    shutil.copytree(app, missing / app.name, symlinks=True)
+    (missing / app.name / "Contents/Helpers").rmdir()
+    for archive in (False, True):
+        check_python(missing, "packaged helper directory", archive=archive)
+    check_python(damaged, "signature verification")
+    entitlements = root / "extra.plist"
+    entitlements.write_bytes(plistlib.dumps({"com.example.fixture": True}))
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", "--entitlements",
+                    str(entitlements), str(copy)], check=True)
+    check_python(damaged, "must not have entitlements")
     assert hashlib.sha256(native_zip.read_bytes()).hexdigest() == expected_digest
     print("core_only_build_and_archive_ok")
 
@@ -121,6 +151,109 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
     with tempfile.TemporaryDirectory(prefix="mgt-delivered-archive-") as temporary:
         root = Path(temporary)
         verify_real_core_only_build(root, compile_build_tool(root / "build-tool"))
+
+
+def test_native_library_source_inventory():
+    """Use disposable C files to compare the checked-out, exported and fixture builds."""
+    from build_module_native import build_libraries
+
+    clang = subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
+    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    with tempfile.TemporaryDirectory(prefix="mgt-native-inputs-") as temporary:
+        root = Path(temporary).resolve() / "another checkout"
+        root.mkdir()
+        tool = compile_build_tool(root / "build-tool")
+        module = root / "module"
+        native = module / "native"
+        native.mkdir(parents=True)
+        source, header = native / "sample.c", native / "sample.h"
+        source.write_text('#include "sample.h"\nint sample(void) { return RESULT; }\n')
+        header.write_text("#define RESULT 5\n")
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "add", "module"], cwd=root, check=True)
+        stage, output = root / "stage", root / "output"
+        stage.mkdir()
+        manifest = root / "module.json"
+        library = "libSample.dylib"
+        settings = dict(clang=clang, sdk=sdk, architectures=["arm64"], minimum_macos="14.0")
+        env = dict(os.environ, MGT_BUILD_ROOT=str(root))
+
+        def build(src="native/sample.c", *, fixture=False, rejection=None):
+            (output / library).unlink(missing_ok=True)
+            record = {"nativeLibraries": [{"source": src, "filename": library}]}
+            if fixture:
+                try:
+                    build_libraries(record, module, stage, output_dir=output, **settings)
+                except subprocess.CalledProcessError as error:
+                    if not rejection or error.returncode != 2:
+                        raise
+                    assert not (output / library).exists()
+                    return
+                assert not rejection, "Fixture accepted an input rejected by the product"
+            else:
+                manifest.write_text(json.dumps(record))
+                result = subprocess.run(
+                    [tool, "build-native", manifest, module, stage, "--output-dir", output,
+                     "--clang", clang, "--sdk", sdk, "--minimum-macos", "14.0", "--architectures", "arm64"],
+                    capture_output=True, text=True, env=env,
+                )
+                if rejection:
+                    assert result.returncode == 2 and rejection in result.stderr, result
+                    assert not (output / library).exists()
+                    return
+                assert result.returncode == 0, result.stderr
+            return (output / library).read_bytes()
+
+        original = build()
+        assert build(fixture=True) == original, "Fixture and product disagree for the same inputs"
+        (native / "scratch.h").write_text("/* not part of the build */\n")
+        assert build() == original, "An untracked header changed the library identity"
+        assert build(fixture=True) == original, "Fixture counted a file outside the module index"
+        (native / "untracked.c").write_text("int sample(void) { return 2; }\n")
+        build("native/untracked.c", rejection="untracked native source")
+        build("native/untracked.c", fixture=True, rejection="untracked native source")
+        (native / "untracked.c").unlink()
+        # Excluding an untracked file from the digest alone is insufficient.
+        # A quoted include can still pick it up beside the tracked source.
+        subprocess.run(["git", "rm", "-q", "--cached", "--force", "module/native/sample.h"], cwd=root, check=True)
+        build(rejection="sample.h")
+        build(fixture=True, rejection="sample.h")
+        subprocess.run(["git", "add", "module/native/sample.h"], cwd=root, check=True)
+        # The product graph supports transitive includes, sibling paths,
+        # spaces and include files without a .h suffix.
+        (module / "shared").mkdir()
+        forwarded = module / "shared/result value.inc"
+        forwarded.write_text("#define RESULT 5\n")
+        header.write_text('#include "../shared/result value.inc"\n')
+        build(rejection="result value.inc")
+        subprocess.run(["git", "add", "module/shared"], cwd=root, check=True)
+        custom = build()
+        assert custom == build(fixture=True)
+        forwarded.write_text("#define RESULT 5\n// changed metadata\n")
+        assert build() != custom, "Transitive inputs must participate in the identity"
+        # An include from a sibling module also participates in the CI graph.
+        sibling = root / "other.h"
+        sibling.write_text("#define RESULT 5\n")
+        subprocess.run(["git", "add", "other.h"], cwd=root, check=True)
+        header.write_text('#include "../../other.h"\n')
+        assert build() == build(fixture=True)
+        header.write_text("#define RESULT 5\n// new metadata\n")
+        assert build() != original, "A tracked header-only change must invalidate the native identity"
+        header.rename(root / "real.h")
+        header.symlink_to(root / "real.h")
+        build(rejection="non-symlink")
+        header.unlink()
+        (root / "real.h").rename(header)
+        (native / "scratch.h").unlink()
+        native.rename(module / "c")
+        subprocess.run(["git", "add", "-A", "module"], cwd=root, check=True)
+        header = module / "c" / "sample.h"
+        header.write_text('#include "../shared/result value.inc"\n')
+        tracked = build("c/sample.c")
+        module = module.rename(root.parent / "exported module")
+        env["MGT_BUILD_ROOT"] = str(module)
+        exported = build("c/sample.c")
+        assert tracked == exported == build("c/sample.c", fixture=True)
 
 
 def test_unchanged_game_libraries_keep_their_identity():
@@ -179,5 +312,6 @@ if __name__ == "__main__":
     elif args.standalone_export:
         test_delivered_archive_rejects_bad_content_and_signatures()
     else:
+        test_native_library_source_inventory()
         test_unchanged_game_libraries_keep_their_identity()
     print("delivered_archive_ok")

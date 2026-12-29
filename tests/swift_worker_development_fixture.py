@@ -20,6 +20,7 @@ from portable_worker_fixture import worker_exchange
 from reference_module_project import MODULE_ID, create_swift_project
 from headless_backend_fixture import journeys as headless_journeys
 from reference_save_conformance import check_reopen
+from Tools.headless_worker import stage_worker_localizations
 
 MGT_PLATFORM = "both"
 
@@ -70,7 +71,8 @@ def build(project, *options):
     output = project / "reference-worker"
     result = native_tool(project, "build-development-worker", output, *options)
     report = json.loads(result.stdout)
-    assert report["worker"] == str(output)
+    # Foundation can shorten /private/var to /var once the file exists.
+    assert Path(report["worker"]).samefile(output), (report["worker"], output)
     report["compiled"] = {Path(name).name for name in report["compiled"]}
     print(report["action"], sorted(report["compiled"]), "link:", report["linked"], flush=True)
     return report
@@ -165,7 +167,6 @@ def check_runtime_snapshots(project):
     spec = json.loads(original)
     sources = {"module.json": manifest, **{
         item["destination"]: module / item["source"] for item in spec["appResources"]
-        if item["destination"].endswith(".json")
     }}
     first = project / "first-snapshot" / "worker"
     second = project / "second-snapshot" / "worker"
@@ -216,6 +217,7 @@ def run(project, repeats):
     assert expected[-1]["result"]["gold"] == 17
     # Exercise the CLI with the existing clean Reference artifact, before any edits.
     headless_journeys(project.parent, "--implementation", "swift", "--worker", str(output))
+    stage_worker_localizations(module / "module.json", module)
     check_reopen(project, output)
     start = perf_counter()
     native_tool(project, "build-swift-worker", project / "optimized")

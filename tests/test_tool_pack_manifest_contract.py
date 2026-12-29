@@ -120,10 +120,19 @@ class PackManifestContractTests(unittest.TestCase):
             gh.write_text('#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_GH" "$@"\n')
             gh.chmod(0o755)
             intercept = binary_dir / "git"
-            intercept.write_text('#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_INTERCEPT" "$@"\n')
+            # Only URL reports and simulated tag races need the fixture. Let
+            # every other invocation run Git without starting an interpreter.
+            intercept.write_text("""#!/bin/bash
+verb=$1
+if [[ "$verb" == -C ]]; then verb=$3; fi
+if [[ "$verb" == remote || ( "$verb" == push && "$FIXTURE_MODE" == claim-* ) ]]; then
+    exec "$FIXTURE_PYTHON" "$FIXTURE_INTERCEPT" "$@"
+fi
+exec "$FIXTURE_REAL_GIT" "$@"
+""")
             intercept.chmod(0o755)
             git_intercept = base / "git.py"
-            git_intercept.write_text("""import os, pathlib, subprocess, sys
+            git_intercept.write_text("""import os, pathlib, sys
 args = sys.argv[1:]
 git = os.environ["FIXTURE_REAL_GIT"]
 mode = os.environ.get("FIXTURE_MODE")
@@ -143,6 +152,7 @@ if "remote" in args and "get-url" in args:
         print(expected)
     sys.exit(0)
 if mode in ("claim-other", "claim-same") and "push" in args and ":refs/tags/" in args[-1]:
+    import subprocess
     revision, ref = args[-1].split(":", 1)
     if mode == "claim-other":
         revision = os.environ["FIXTURE_PREVIOUS"]
@@ -557,7 +567,6 @@ done
             self.assertEqual(json.loads((root / "pack/pack.json").read_text())["worker"]["architectures"], [os.uname().machine])
             self.assertEqual(env["SDKROOT"], str(root / "incorrect-sdk"))
 
-    @unittest.skipUnless(sys.platform == "linux", "Portable declaration projection; Darwin compiler SDK has its own case")
     def test_frontend_free_pack_platform_and_binding(self) -> None:
         # Both the emitter and source verifier use the same pure pack platform.
         # Inert payload is only a portable manifest test; the hosted native
@@ -678,10 +687,6 @@ done
             editor["editor"]["layout"]["settingsSubject"] = "editSubject"
             plan["sections"][1]["groups"].append(editor)
             workbench.write_text(json.dumps(plan))
-            commands = native_source / "commands.json"
-            rows = json.loads(commands.read_bytes())
-            rows[0]["pureObservation"] = True
-            commands.write_text(json.dumps(rows))
             for game_id, module_dir in (("reference_fixture", MODULE_DIRS["reference_fixture"]),
                                         ("reference_pack", native_source)):
                 pack_dir = base / game_id
@@ -1011,6 +1016,75 @@ done
             self.assertEqual(emitted_defaults["saveManagement"]["restorePolicy"], "hotPreferred")
             self.assertEqual(emitted_defaults["saveManagement"]["stagedRestore"], False)
 
+    def test_reference_pack_declares_passive_reads(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-passive-") as td:
+            receipt = self.stage_pack_tree("reference_pack", MODULE_DIRS["reference_pack"], Path(td) / "pack")
+            rules = {row["name"]: row for row in json.loads(receipt.read_bytes())["commands"]}
+            for name in ("status", "diagnostics"):
+                with self.subTest(command=name):
+                    self.assertIs(rules[name].get("pureObservation"), True)
+                    self.assertFalse(rules[name]["requiresTargetOwnership"])
+                    self.assertFalse(rules[name]["requiresTrustedTarget"])
+            for name in ("set_enabled", "live_set", "disable_all"):
+                self.assertFalse(rules[name].get("pureObservation", False))
+
+    def test_source_command_validation_before_publication(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="mgt-pack-source-") as td:
+            root = Path(td)
+            source = root / "Modules/reference_pack"
+            shutil.copy2(ROOT / "Info.plist", root)
+            shutil.copytree(MODULE_DIRS["reference_pack"], source)
+            pack = root / "pack"
+            receipt = self.stage_pack_tree("reference_pack", source, pack)
+            approved = receipt.read_bytes()
+            declaration = source / "module.json"
+            metadata = source / "commands.json"
+            original = metadata.read_bytes()
+            emit = ("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                    "--worker", "worker/reference_pack-worker")
+            verify = ("verify-pack", pack, "--module-dir", source)
+
+            def validate():
+                return subprocess.run([self.build_tool, "validate-module", "reference_pack"], cwd=root,
+                                      env={**os.environ, "MGT_BUILD_ROOT": str(root)}, capture_output=True, text=True)
+
+            def rejected(reason, mutation):
+                with self.subTest(command="validate-module", mutation=mutation):
+                    result = validate()
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn(reason, result.stderr)
+                for args in (emit, verify):
+                    with self.subTest(command=args[0], mutation=mutation):
+                        result = self.run_tool(*args, check=False)
+                        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                        self.assertIn(reason, result.stderr)
+                        self.assertEqual(receipt.read_bytes(), approved)
+
+            valid = validate()
+            self.assertEqual(valid.returncode, 0, valid.stderr)
+            for field, value, reason in [
+                ("extra", True, "Invalid command fields"),
+                ("pureObservation", None, "Expected boolean: pureObservation"),
+                ("controls", "invalid", "Controls must be an array"),
+                ("controls", [{"id": "bad", "kind": "value"}], "Invalid fields for bad"),
+            ]:
+                rows = json.loads(original)
+                rows[0][field] = value
+                metadata.write_text(json.dumps(rows))
+                rejected(reason, {field: value})
+            metadata.write_bytes(original)
+            original_manifest = declaration.read_bytes()
+            for paths in (["unlisted.json"], ["workbench.json"] * 2):
+                manifest = json.loads(original_manifest)
+                manifest["hostCapabilities"]["residentResources"] = paths
+                declaration.write_text(json.dumps(manifest))
+                rejected("residentResources", paths)
+
+            manifest = json.loads(original_manifest)
+            manifest["appResources"].append(manifest["appResources"][0])
+            declaration.write_text(json.dumps(manifest))
+            rejected("Packaged module path conflict", "duplicate destination")
+
     def test_pack_command_bounds_and_observed_path_collisions(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-pack-admission-") as td:
             base = Path(td)
@@ -1234,9 +1308,6 @@ done
             shutil.copytree(MODULE_DIRS["reference_pack"], source)
             commands = source / "commands.json"
             rules = json.loads(commands.read_bytes())
-            for entry in rules:
-                if entry["name"] in ("status", "diagnostics"):
-                    entry["pureObservation"] = True
             for name, trusted, ownership, observation in (
                 ("fixture_connect", True, True, False),
                 ("fixture_launch", True, True, False),

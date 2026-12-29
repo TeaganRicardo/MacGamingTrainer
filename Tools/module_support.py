@@ -400,6 +400,14 @@ def load_manifest(game_id: str) -> BuildManifest:
             raise ManifestError(f'{field}.architectures must contain unique arm64/x86_64 values.')
         native_libraries.append(NativeLibrary(source, filename, tuple(library_arches)))
 
+    if runtime.host_capabilities is not None:
+        resident = runtime.host_capabilities.resident_resources
+        declared = set(lua_resource_sources) | {f'native/{filename}' for filename in filenames}
+        if process_time_warp:
+            declared.update({'native/libMGTTimeWarp.dylib', 'native/LICENSE.fishhook'})
+        if len(set(resident)) != len(resident) or not set(resident) <= declared:
+            raise ManifestError('hostCapabilities.residentResources must name declared resources once.')
+
     try:
         command_contract = parse_command_contract(raw)
     except CommandMetadataError as error:
