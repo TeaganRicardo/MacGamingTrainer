@@ -122,6 +122,10 @@ def test_release_dispatch():
             module = repo / "Modules" / game
             module.mkdir(parents=True)
             (module / "module.json").write_text(json.dumps(dict(id=game, packVersion="1.0.0")))
+        pins = repo / "tests/fixtures/pack_compatibility/releases.json"
+        pins.parent.mkdir(parents=True)
+        pins.write_text(json.dumps({"releases": [{"tag": tag} for tag in (
+            "pack-alpha-v1.0.0", "pack-alpha-v1.10.0", "pack-beta-v1.0.0")]}))
         git("add", ".")
         git("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "candidate", "--no-gpg-sign")
         revision = git("rev-parse", "HEAD")
@@ -141,14 +145,30 @@ def test_release_dispatch():
         journal = root / "journal.jsonl"
         fake = root / "fake.py"
         fake.write_text(r"""
-import hashlib, json, os, pathlib, shutil, sys
+import hashlib, json, os, pathlib, shutil, subprocess, sys
 cmd, *args = sys.argv[1:]
 mode = os.environ.get("MODE", "")
 def log(*row):
     with open(os.environ["JOURNAL"], "a") as out: out.write(json.dumps(row) + "\n")
 sha = os.environ["GITHUB_SHA"]
 if cmd == "gh":
-    if args[0] == "api" and "/jobs?" in args[1]:
+    if args[0] == "api" and args[1].endswith("/releases?per_page=100"):
+        assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100"
+        assert "--paginate" in args
+        log("stable-releases")
+        if mode == "release-list-failed": sys.exit(1)
+        def release(tag, draft=False, prerelease=False):
+            return dict(tag_name=tag, draft=draft, prerelease=prerelease)
+        # Two deliberately unsorted pages; 1.10.0 must outrank 1.9.0.
+        pages = [[release("v0.9.0"), release("pack-alpha-v1.10.0"),
+                  release("pack-beta-v99.0.0", draft=True)],
+                 [release("pack-alpha-v1.9.0"), release("pack-beta-v1.0.0"),
+                  release("pack-alpha-v9.0.0", prerelease=True)]]
+        if mode == "missing-newest": pages[1].append(release("pack-alpha-v1.11.0"))
+        if mode == "missing-new-pack": pages[1].append(release("pack-gamma-v1.0.0"))
+        for page in pages:
+            subprocess.run(["jq", "-r", args[-1]], input=json.dumps(page), text=True, check=True)
+    elif args[0] == "api" and "/jobs?" in args[1]:
         assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['CANDIDATE_RUN']}/jobs?filter=latest&per_page=100"
         assert "--paginate" in args and 'select(.name == "compatibility (all)")' in args[-1]
         log("compatibility")
@@ -286,7 +306,14 @@ else: raise AssertionError(cmd)
                 assert [row[0] for row in rows] == ["run", "compatibility"], rows
         rows = run("missing-compatibility", target="pack", pack="alpha",
                    expected={"alpha": digests["alpha"]}, succeeds=True)
-        assert not any(row[0] == "compatibility" for row in rows)
+        assert not any(row[0] in ("compatibility", "stable-releases") for row in rows)
+        for mode in ("missing-newest", "missing-new-pack", "release-list-failed"):
+            for target in ("core", "all"):
+                rows = run(mode, target=target)
+                assert [row[0] for row in rows] == ["run", "compatibility", "stable-releases"], rows
+        rows = run("missing-newest", target="pack", pack="alpha",
+                   expected={"alpha": digests["alpha"]}, succeeds=True)
+        assert not any(row[0] == "stable-releases" for row in rows)
         run(expected={"core": digests["core"]})
         run("missing-beta")
         run(expected=digests | {"core": "0" * 64})

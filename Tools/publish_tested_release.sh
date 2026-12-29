@@ -22,6 +22,25 @@ if [[ "$RELEASE_TARGET" == core || "$RELEASE_TARGET" == all ]]; then
     echo "Core release requires a successful compatibility (all) job on the exact candidate run. Verify main with Build 2 macOS (core-release)." >&2
     exit 2
   }
+
+  # A Pack may have been independently published after the previous corpus
+  # update. Check all public stable releases only at actual Core publication;
+  # the exact candidate SHA must already have tested the current newest tag
+  # of every Pack, while retaining any supported historical pins.
+  released_tags="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+    --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')"
+  latest="$(jq -Rn '
+    [inputs | . as $tag |
+      capture("^pack-(?<id>[a-z][a-z0-9_]{0,63})-v(?<version>(?:0|[1-9][0-9]{0,8})(?:\\.(?:0|[1-9][0-9]{0,8})){2})$") |
+      {id, tag: $tag, version: (.version | split(".") | map(tonumber))}]
+    | group_by(.id) | map(max_by(.version).tag)
+  ' <<< "$released_tags")"
+  missing="$(jq -r --argjson latest "$latest" '$latest - [.releases[].tag] | .[]' \
+    tests/fixtures/pack_compatibility/releases.json)"
+  if [[ -n "$missing" ]]; then
+    printf 'Core release compatibility corpus is missing newest stable Pack tags:\n%s\nRefresh the verified pins and rerun Build 2 macOS (core-release).\n' "$missing" >&2
+    exit 2
+  fi
 fi
 
 if [[ "$RELEASE_TARGET" != core ]]; then
