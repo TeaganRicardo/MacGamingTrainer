@@ -40,8 +40,28 @@ or lifecycle use the full pinned corpus.
 Changed Packs must prove compatibility or a precise developmental refusal
 against the shipped Core. Only admitted candidates can be published.
 Use Verify's `core-release` dispatch for a Core artifact and all supported
-consumer checks, or `full` for the whole repository. Follow the
-[release checklist](release-checklist.md) for the exact candidate handoff
+consumer checks, or `full` for the whole repository.
+
+When a change needs the bilingual preview, the plan assigns it to exactly
+one Mac job. It can run beside Core compatibility or Pack verification.
+The final gate checks both the plan and the result of the preview step.
+A single Mac job may also mount two signed candidates concurrently.
+Each candidate keeps its own temporary directories and completion check.
+The combined install and released-data upgrade have separate checks.
+
+A shared fixture can be imported by tests on a different platform. The
+router follows those imports before choosing platform-specific owners.
+Uncertain dependencies still expand coverage. To reproduce a CI discovery
+failure locally, compile the tool once in a private temporary directory
+and set `MGT_TEST_PLATFORM_TOOL` to the resulting absolute path.
+
+```sh
+directory="$(mktemp -d)"
+bash Tools/test_platform.sh --compile "$directory/test-platform"
+MGT_TEST_PLATFORM_TOOL="$directory/test-platform" python3 tests/test_tool_ci_scope.py
+```
+
+Follow the [release checklist](release-checklist.md) for the exact candidate handoff
 to Publish.
 
 ## Measure occupied time
