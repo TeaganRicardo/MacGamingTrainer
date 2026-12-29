@@ -546,6 +546,12 @@ if scenario == "forced-equipment" then
   check(GameState.TraitsTaken == priorTraits and priorTraits.Original, "forced effects replaced durable trait progression")
   for key, value in pairs(priorTraits) do eq(value, nativeTraitsTaken[key], "forced effects entered durable trait progression") end
   eq(GameState.LastPickedTraitName, lastPickedAfterNativeSwap, "forced equipment changed last-picked progression")
+  local close = M.hooks.KeepsakeScreenClose.original
+  M.dispatch("disable_all", {})
+  check(KeepsakeScreenClose == close and not M.hooks.KeepsakeScreenClose,
+    "forced keepsake callback survived Disable All")
+  check(not M.forcedKeepsake and not M.forcedArcana, "forced equipment owner survived Disable All")
+  eq(GameState.Resources.Money, 125, "retiring forced equipment replayed a one-time action")
   print("hades2_exact_boon_acquisition_runtime_ok")
   return
 end

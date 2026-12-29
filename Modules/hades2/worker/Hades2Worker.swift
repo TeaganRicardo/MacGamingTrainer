@@ -551,6 +551,7 @@ final class Hades2Worker: WorkerAdapter {
         case .disconnect where session != nil:
             guard let last = latest else { throw WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired") }
             profiles?.runtimeDirty = true
+            let disconnectingReader = reader
             func detached(restart: Bool) -> WorkerReply {
                 var state = last.projected(disconnected: true) ?? [:]
                 state["pid"] = last.owner.pid
@@ -558,6 +559,11 @@ final class Hades2Worker: WorkerAdapter {
                 state["hasCurrentRuntimeObservations"] = false
                 state["status"] = restart ? "restart_required" : "disconnected"
                 state["recovery"] = presence.recovery(observing: last.owner) ?? NSNull()
+                // The cleanup observation itself may first report an earlier
+                // asynchronous failure. Lua hooks are gone, native effects may remain.
+                if disconnectingReader?.residentMutationUnavailable == true {
+                    state["localCleanup"] = "host.backend.error.effectsUnconfirmed"
+                }
                 let reply = WorkerReply(state, target: ["kind": "process", "pid": last.owner.pid])
                 return projectConnected(reply, owner: last.owner, includeApplyError: false)
             }
@@ -1166,6 +1172,11 @@ final class Hades2Worker: WorkerAdapter {
             }
             profiles?.runtimeDirty = false
             preferenceApplyError = nil
+            if activeReader.residentMutationUnavailable {
+                var state = projected.payload
+                state["localCleanup"] = "host.backend.error.intentClearedEffectsUnconfirmed"
+                return publish(WorkerReply(state, target: projected.target), full: true)
+            }
             return publish(projected, full: true)
         } catch let failure as WorkerFailure {
             if failure.code == "resident_generation_missing" { invalidateTimeWarpObservation(markDirty: true) }

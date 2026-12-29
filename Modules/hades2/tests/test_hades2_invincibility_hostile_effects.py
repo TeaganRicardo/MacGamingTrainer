@@ -451,6 +451,61 @@ GameplaySetElapsedTimeMultiplier({ Name = 'ChronosTimeSlow', ElapsedTimeMultipli
   ApplyToPlayerUnits = true })
 assert(playerTime[1] == 0.3, 'uncertain old time lease changed replacement Unit gameplay')
 ''',
+    "cleanup_after_unrelated_failure": r'''
+local timer, damage, remove = UpdateTimers, Damage, RemoveEffectBlock
+SacrificeHealth = function(args) return args.DeductHealth end
+for _, name in ipairs(M.manaSpendFunctions) do _G[name] = _G[name] or function() end end
+GetHeroMaxAvailableMana = function() return 50 end
+local writes = 0
+SetUnitProperty = function() writes = writes + 1 end
+enable(true)
+M.dispatch('set_feature', { feature = 'infiniteHealth', value = true })
+M.dispatch('set_feature', { feature = 'infiniteMana', value = true })
+M.dispatch('set_stat', { stat = 'moveSpeed', value = 150, locked = true })
+assert(SessionState.BlockHeroDeath and M.infiniteMana and writes == 1 and UpdateTimers ~= timer)
+ShowRerollUI = function() error('presentation failed after counter change') end
+UpdateRerollUI = function() end
+local ok, message = pcall(M.dispatch, 'set_rerolls', { amount = 7, requestId = 'counter' })
+assert(not ok and tostring(message):find('MGT_OUTCOME_UNKNOWN', 1, true) and CurrentRun.NumRerolls == 7)
+UpdateWeaponMana = function() writes = writes + 1 end
+for _, command in ipairs({ 'disable_all', 'cleanup' }) do
+  local state = M.dispatch(command, { includeCatalogs = false })
+  assert(state.runtimeOutcomeUnknown and state.lastAction.requestId == 'counter'
+    and state.lastAction.outcome == 'outcome_unknown', 'cleanup changed earlier evidence')
+  assert(not SessionState.BlockHeroDeath and not M.deathFlag and not M.invincibility and not M.infiniteMana)
+  assert(Damage == damage and RemoveEffectBlock == remove and UpdateTimers == timer and not next(M.hooks))
+  assert(not M.statRuntime.moveSpeed and not next(M.statTargets) and not next(M.statLocks))
+  assert(writes == 1 and count(1, 'StasisStun') == 1, 'cleanup attempted an untrusted native restore')
+  assert(not pcall(enable, true), 'cleanup reopened native trust')
+end
+''',
+    "teardown_after_replacement": r'''
+local timer, damage = UpdateTimers, Damage
+SacrificeHealth = function() end
+enable(true)
+M.dispatch('set_feature', { feature = 'infiniteHealth', value = true })
+local replacement = function() error('foreign callback') end
+RemoveEffectBlock = replacement
+local ok, message = pcall(M.dispatch, 'cleanup', {})
+assert(not ok and tostring(message):find('MGT_OUTCOME_UNKNOWN', 1, true) and M.terminalActionUnknown)
+assert(RemoveEffectBlock == replacement and not next(M.hooks), 'cleanup overwrote a foreign owner or leaked hooks')
+assert(not SessionState.BlockHeroDeath and UpdateTimers == timer and Damage == damage)
+assert(M.dispatch('disable_all', {}).runtimeOutcomeUnknown, 'later cleanup lost uncertainty')
+''',
+    "transition_with_replaced_owner": r'''
+local timer, oldSession = UpdateTimers, SessionState
+SacrificeHealth = function() end
+enable(true)
+M.dispatch('set_feature', { feature = 'infiniteHealth', value = true })
+local replacement = function() end
+RemoveEffectBlock = replacement
+CurrentRun = { Hero = hero(2), CurrentRoom = {} }
+local ok, message = pcall(M.dispatch, 'status', {})
+assert(not ok and tostring(message):find('MGT_OUTCOME_UNKNOWN', 1, true))
+assert(M.run == CurrentRun and M.hero == CurrentRun.Hero and not oldSession.BlockHeroDeath)
+assert(RemoveEffectBlock == replacement and UpdateTimers == timer and not next(M.hooks))
+assert(M.dispatch('status', {}).runtimeOutcomeUnknown and not M.infiniteHealth)
+''',
     "partial_release_unknown": r'''
 enable(true)
 local nativeProperty = SetThingProperty

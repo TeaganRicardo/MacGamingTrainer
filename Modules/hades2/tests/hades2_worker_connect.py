@@ -235,6 +235,31 @@ def check_connect(root, run, directory):
             assert state["recovery"]["outcome"] == outcome, (fault, state)
             record, = json.loads(journal.read_bytes())["requests"]
             assert record["method"] == "disable_all" and record["outcome"] == outcome, (fault, record)
+    # Lua can release local hooks after an earlier action closed native trust.
+    # ACK that cleanup and release the independent speed lease, but do not
+    # claim that the native effects were restored or settle the earlier action.
+    earlier = dict(command="set_rerolls", requestId="prior", outcome="outcome_unknown")
+    def uncertain(revision):
+        return json.dumps(dict(row, __trainerObservation=dict(generation="first", revision=revision, retained=[]),
+                               runtimeOutcomeUnknown=True, lastAction=earlier))
+    for reset in (False, True):
+        commands, frames, events = [connect], [first, ack], [*acknowledged]
+        if reset:
+            commands.append(dict(id="disable", command="disable_all"))
+        commands.append(disconnect)
+        for revision in range(1, len(commands)):
+            event = f"mutate:disable_all:first:{revision}"
+            frames.extend([[event, uncertain(revision + 1)], ack])
+            events.extend([event, "ack"])
+        replies = journey("ready", commands, frames, [*events, "close"], reset=True)
+        assert all(reply["ok"] for reply in replies), replies
+        if reset:
+            assert replies[1]["result"]["localCleanup"] == "host.backend.error.intentClearedEffectsUnconfirmed"
+        detached = replies[-1]["result"]
+        assert not detached["connected"] and detached["localCleanup"] == "host.backend.error.effectsUnconfirmed"
+        record, = json.loads(journal.read_bytes())["requests"]
+        assert record["outcome"] == "unconfirmed" and record["receipt"] == earlier
+
     print("Hades II explicit disconnect: reset receipt, refusal, unknown fence and lost ACK checked")
 
     # The Pack sends one Quit command. The existing same-lifetime Worker
