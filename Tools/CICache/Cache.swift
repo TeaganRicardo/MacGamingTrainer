@@ -1,6 +1,6 @@
 import Foundation
 
-// Cache material stays identical across the old and new callers.
+// The Actions archive key scopes a restore. The compiler still validates each cached product.
 enum Cache {
     static let fm = FileManager.default
     static func toolchain(_ env: [String: String]) throws -> Object {
@@ -97,9 +97,18 @@ enum Cache {
         for scope in scopes {
             elements.append(scope)
             if scope.hasPrefix("@") { continue }
-            let base = scope == "core" ? "ContractFixtures/reference_module" : "Modules/" + scope
-            for sub in ["module.json", "frontend", "worker", "commands.json", "resources", "tests"] {
-                let path = base + "/" + sub
+            let paths: [String]
+            if scope == "core" {
+                paths = ["module.json", "worker", "commands.json", "resources", "tests"].map {
+                    "ContractFixtures/reference_module/" + $0
+                } + ["ContractFixtures/reference_pack"]
+            } else {
+                paths = ["module.json", "commands.json", "workbench.json", "worker", "presentation",
+                         "native", "data", "runtime", "signing", "resources", "tests"].map {
+                    "Modules/" + scope + "/" + $0
+                }
+            }
+            for path in paths {
                 let entries = isFile(path) ? [path] : try walk(path).sorted(by: pathOrder)
                 elements += entries
                 files.formUnion(entries)
