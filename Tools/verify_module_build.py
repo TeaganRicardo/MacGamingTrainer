@@ -305,9 +305,9 @@ def _verify_app_linkage(app, expected_images, forbidden_linkage):
 
 def _verify_swift_workers(contents, manifest, linked_sdk):
     helpers = contents / 'Helpers'
-    if helpers.is_symlink() or (helpers.exists() and not helpers.is_dir()):
-        raise ValueError(f'Unsafe packaged helper directory: {helpers}')
-    actual = set(helpers.iterdir()) if helpers.is_dir() else set()
+    if helpers.is_symlink() or not helpers.is_dir():
+        raise ValueError(f'Missing or unsafe packaged helper directory: {helpers}')
+    actual = set(helpers.iterdir())
     expected = {helpers / f'{module.id}-worker': module for module in manifest.modules
                 if module.id in manifest.swift_ids}
     if actual != expected.keys():
