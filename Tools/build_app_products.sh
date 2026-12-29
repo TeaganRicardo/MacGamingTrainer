@@ -75,6 +75,12 @@ compile_swift_modules() {
         local sources=()
         while IFS= read -r file; do sources+=("$file"); done < "$SWIFT_SOURCE_LISTS/$name.txt"
         local command=()
+        # The check emits a module interface or diagnostics only. A single
+        # frontend can check all bodies without reloading every other source
+        # once per primary file. Leave the shipping compile and link unchanged.
+        if [[ "$mode" == "typecheck" ]]; then
+            arguments+=(-whole-module-optimization)
+        fi
         if [[ "$role" == "app" && "$mode" == "typecheck" ]]; then
             command=("$SWIFTC" -typecheck "${arguments[@]}" "${sources[@]}")
         elif [[ "$role" == "app" ]]; then

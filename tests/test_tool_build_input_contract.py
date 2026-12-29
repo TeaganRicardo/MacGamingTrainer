@@ -179,6 +179,11 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
         assert len(calls) == 3 and calls[0] == "-typecheck -sdk /test/MacOS.sdk -"
         assert "-emit-module" in calls[1] and "-module-name TrainerCore" in calls[1]
         assert "-typecheck" in calls[2] and "-module-name TrainerApp" in calls[2]
+        for command in calls[1:]:
+            flags = command.split()
+            assert flags.count("-whole-module-optimization") == 1, command
+            assert not {"-O", "-o", "-emit-library", "-emit-object"}.intersection(flags)
+            assert not any("skip" in flag for flag in flags if flag.startswith("-"))
         assert not output.exists()
         (tools / "invocations").unlink()
     failed = subprocess.run(["bash", ROOT / "build.sh", "--typecheck", "--core-only"],
