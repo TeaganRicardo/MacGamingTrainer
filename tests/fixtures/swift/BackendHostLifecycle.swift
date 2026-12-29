@@ -25,10 +25,11 @@ private func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Boo
 private let requestTimeout: TimeInterval = 6.0
 private let waitBudget: TimeInterval = 4.0
 
-/// Use the live fixture session so the refusal comes from the Pack control,
-/// while transport and shortcut registration stay unchanged.
+/// Keep the transport and registration alive while the fixture replaces
+/// a control's readiness or binding.
 @MainActor
-private func checkShortcutReadiness(_ session: TrainerBackendSession, descriptor: GameModuleDescriptor, root: URL) throws {
+private func checkQueuedPackControls(_ session: TrainerBackendSession, descriptor: GameModuleDescriptor,
+                                     root: URL, edits: () -> [[String: Any]]) throws {
     let services = TrainerModuleServices(descriptor: descriptor, session: session,
         logSink: TrainerLogSink(gameID: descriptor.id, homeDirectory: root),
         targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
@@ -36,22 +37,35 @@ private func checkShortcutReadiness(_ session: TrainerBackendSession, descriptor
     {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
      "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
        {"kind":"toggle","id":"enabled","title":"stub.enabled","icon":"shield","shortcut":true,
-        "action":{"command":"set_enabled","valueParam":"value"}}
+        "action":{"command":"fixture_edit","valueParam":"value"}},
+       {"kind":"action","id":"claim","title":"stub.claim","icon":"gift","button":"stub.claim",
+        "action":{"command":"fixture_edit"}},
+       {"kind":"select","id":"subject","title":"stub.subject","icon":"gift",
+        "action":{"command":"fixture_edit","valueParam":"value"}},
+       {"kind":"percent","id":"rate","title":"stub.rate","icon":"gift",
+        "percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
+        "action":{"command":"fixture_edit","valueParam":"value"}}
+     ]},{"kind":"rows","rows":[
+       {"kind":"speed","id":"speed","title":"stub.speed","icon":"speedometer",
+        "action":{"command":"fixture_edit","valueParam":"value"}}
      ]}]}]}
     """#
-    let commands = try TrainerCommandAdmissionTable(packCommands: ["status", "set_enabled"].map { name in
+    let commands = try TrainerCommandAdmissionTable(packCommands: ["status", "fixture_edit"].map { name in
         TrainerCommandRule(name: name, timeoutSeconds: requestTimeout, requiresTrustedTarget: false,
                            requiresTargetOwnership: false, supportsOfflineIntent: false, pureObservation: name == "status")
     })
-    // Storage is disabled for this ephemeral model, including preference reads.
     let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
-        commands: commands, services: services, defaults: .standard, shortcutStorageAllowed: false)
+        commands: commands, services: services, defaults: InMemoryDefaults())
     let key = model.shortcutBinding(model.shortcuts.entries[0])
     let row = model.workbench.rows[0]
-    func report(blocked: Bool) {
-        var control: [String: Any] = ["value": false]
-        if blocked { control["issue"] = ["key": "stub.disabled"] }
-        model.applyBackendPayload(["workbench": ["connected": false, "controls": ["enabled": control]]])
+    func report(blocked: Bool = false, owner: String? = nil) {
+        var controls: [String: [String: Any]] = [
+            "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
+            "subject": ["value": "A", "choices": [["id": "A"], ["id": "B"]]],
+        ]
+        if blocked { controls["enabled"]?["issue"] = ["key": "stub.disabled"] }
+        if let owner { for id in controls.keys { controls[id]?["binding"] = ["item": owner] } }
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
     }
     report(blocked: true)
     let queued = key.captureOwner()
@@ -63,6 +77,41 @@ private func checkShortcutReadiness(_ session: TrainerBackendSession, descriptor
     let fresh = key.captureOwner()
     guard model.unavailableReason(row) == nil, !queued(), fresh() else {
         fail("key pressed during a refusal ran when the control recovered, or a fresh press stayed disabled")
+    }
+
+    // A read already under way can replace the item before a queued edit
+    // starts. Count only what actually reached the fixture Worker.
+    func behindRead(_ row: GamePackWorkbench.Row, owner: String?, then replacement: String?) {
+        report(owner: owner)
+        let generation = model.controlGeneration(row.id)
+        let before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation,
+                     reply: { _ in report(owner: replacement) })
+        var completions: [Bool] = []
+        switch row.kind {
+        case .toggle:
+            for _ in 0..<2 { model.toggle(row, generation: generation, completion: { completions.append($0) }) }
+        case .action: model.perform(row, intent: model.actionIntent(row), generation: generation)
+        case .select: model.select("B", in: row, generation: generation)
+        case .percent, .speed: model.set(row, to: 1.1, generation: generation)
+        }
+        guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("queued edit did not settle") }
+        let delivered = edits().dropFirst(before)
+        guard delivered.allSatisfy({ $0["item"] as? String == owner }) else { fail("edit changed its item") }
+        if row.kind == .toggle {
+            let accepted = owner == replacement
+            guard completions == [accepted, accepted], delivered.count == (accepted ? 2 : 0),
+                  delivered.compactMap({ $0["value"] as? Bool }) == (accepted ? [true, false] : []) else {
+                fail("queued toggles lost their owner or order: \(delivered)")
+            }
+        } else if delivered.count != (owner == replacement ? 1 : 0) {
+            fail("queued \(row.id) edit lost its owner: \(delivered)")
+        }
+    }
+    for row in model.workbench.rows {
+        behindRead(row, owner: "first", then: "second")
+        behindRead(row, owner: "second", then: "second")
+        behindRead(row, owner: nil, then: nil)
     }
 }
 
@@ -132,7 +181,6 @@ private func checkReplyCallbacks(args: [String]) throws {
     }
     if snapshots != 1 { fail("request-specific reply did not receive Core payload") }
     if !applied.isEmpty { fail("Core payload leaked into game applyPayload") }
-    try checkShortcutReadiness(session, descriptor: descriptor, root: URL(fileURLWithPath: args[2]).deletingLastPathComponent())
 
     var failureReply: BackendReply? = nil
     var failureDone: Bool? = nil
@@ -227,6 +275,9 @@ private func checkReplyCallbacks(args: [String]) throws {
         fail("stale projection lost the durable effect or exact failure receipt")
     }
 
+    try checkQueuedPackControls(session, descriptor: descriptor, root: URL(fileURLWithPath: args[2]).deletingLastPathComponent()) {
+        applied.compactMap { $0["edited"] as? [String: Any] }
+    }
     session.stop()
     _ = waitUntil(waitBudget) { !session.isStarted }
 

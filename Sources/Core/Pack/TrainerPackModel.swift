@@ -1800,11 +1800,19 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    /// A refresh ahead of a queued edit can replace the item it describes.
+    /// Unbound settings retain their existing dispatch policy.
+    private func checkBinding(_ id: String, generation: UInt64) -> (() -> Bool)? {
+        guard !binding(id).isEmpty else { return nil }
+        return { [weak self] in self?.controlGeneration(id) == generation }
+    }
+
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
                         reason: TrainerTextToken?, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
         sendToggleIntent(id, action: action, title: title, desired: !(pendingToggles[id]?.visible ?? chosen),
-                         acknowledged: chosen, reply: reply, failed: failed, completion: completion)
+                         acknowledged: chosen, canDispatch: checkBinding(id, generation: generation),
+                         reply: reply, failed: failed, completion: completion)
     }
 
     private func sendToggleIntent(_ id: String, action: Action, title: String, desired: Bool, acknowledged: Bool,
@@ -1883,6 +1891,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         send(row.action, with: binding(row.id), inputs: values, operation: row.title,
              interaction: repeatableAction(row) ? .repeatableAction : .barrier,
+             canDispatch: checkBinding(row.id, generation: generation),
              reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
         // Editor mutations consume the values they edit, not the selected subject.
@@ -1898,7 +1907,8 @@ final class TrainerPackModel: TrainerHostModel {
         guard generation == controlGeneration(row.id), unavailableReason(row) == nil,
               state?.controls[row.id]?.value != .string(choice),
               choices(row.id).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
-        send(row.action, with: binding(row.id), value: choice, operation: row.title)
+        send(row.action, with: binding(row.id), value: choice, operation: row.title,
+             canDispatch: checkBinding(row.id, generation: generation))
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
@@ -2162,15 +2172,18 @@ final class TrainerPackModel: TrainerHostModel {
         if row.kind == .speed, (try? row.speedField.parse(row.speedField.editable(value), locale: Locale(identifier: "en_US_POSIX"))) != value {
             completion?(false); return
         }
+        let canDispatch = checkBinding(row.id, generation: generation)
         guard row.kind == .speed, let acknowledged = number(row.id) else {
-            set(row.id, row.action, to: value, operation: row.title, reply: reply, failed: failed, completion: completion)
+            set(row.id, row.action, to: value, operation: row.title, canDispatch: canDispatch,
+                reply: reply, failed: failed, completion: completion)
             return
         }
         guard newestSpeed(row) != value else { completion?(false); return }
         let request = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledged)
         // The slider already shows the outcome of each step.
         send(row.action, with: binding(row.id), value: BackendValue(number: value).foundation, operation: row.title,
-             interaction: .queuedEdit, announceSuccess: false, reply: reply, failed: failed, completion: { [weak self] success in
+             interaction: .queuedEdit, announceSuccess: false, canDispatch: canDispatch,
+             reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingSpeed) }
             completion?(success)
