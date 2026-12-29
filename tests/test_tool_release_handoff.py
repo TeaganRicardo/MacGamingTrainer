@@ -155,7 +155,9 @@ def test_release_dispatch():
         journal = root / "journal.jsonl"
         fake = root / "fake.py"
         fake.write_text(r"""
-import hashlib, json, os, pathlib, shutil, subprocess, sys
+# The dispatch checks start a fresh CLI for each operation. Only downloads,
+# filtering and artifact validation need the heavier standard library modules.
+import json, os, sys
 cmd, *args = sys.argv[1:]
 mode = os.environ.get("MODE", "")
 def log(*row):
@@ -174,6 +176,7 @@ if cmd == "gh":
         if mode == "latest-core-missing": result.pop("tag_name")
         print(json.dumps(result))
     elif args[0] == "api" and args[1].endswith("/releases?per_page=100"):
+        import subprocess
         assert args[1] == f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100"
         assert "--paginate" in args
         log("stable-releases")
@@ -226,6 +229,7 @@ if cmd == "gh":
         if mode == "failed-run": value["conclusion"] = "failure"
         print(json.dumps(value))
     elif args[:2] == ["run", "download"]:
+        import pathlib, shutil
         name, out = args[args.index("--name") + 1], pathlib.Path(args[args.index("--dir") + 1])
         assert args[2] == os.environ["CANDIDATE_RUN"]
         assert args[args.index("--repo") + 1] == os.environ["GITHUB_REPOSITORY"]
@@ -273,6 +277,7 @@ if cmd == "gh":
         if mode == "wrong-prior-assets": name = "unrelated.zip"
         print(json.dumps(dict(isDraft=False, isPrerelease=False, assets=[{"name": name}, {"name": name + ".sha256"}])))
     elif args[:2] == ["release", "download"]:
+        import pathlib, shutil
         game = args[2].split("-")[1]
         name = f"MacGamingTrainer-{game}-1.0.0-{sha[:8]}.zip"
         assert [args[i + 1] for i, arg in enumerate(args) if arg == "--pattern"] == [name, name + ".sha256"]
@@ -291,6 +296,7 @@ elif cmd == "verifier":
         game = "core" if target == ["core"] else target[1]
         print(json.dumps(dict(version="0.7.0" if game == "core" else "1.0.0", build="13", shortRevision=sha[:8])))
     elif op in ("verify-tested-independent-release", "publish-independent-release"):
+        import hashlib, pathlib
         game = "core" if target[0] == "core" else target[1]
         path, expected = pathlib.Path(target[-2]), target[-1]
         assert hashlib.sha256(path.read_bytes()).hexdigest() == expected
@@ -302,18 +308,20 @@ elif cmd == "verifier":
         log("native", "core")
         if mode == "invalid-native": sys.exit(2)
     elif op == "verify-pack":
+        import pathlib
         assert "--archive" not in target and "--module-dir" in target and "--probe-local-worker" in target
         assert os.environ["MGT_LUA52"] == str(pathlib.Path(os.environ["RUNNER_TEMP"]) / "ci-prerequisites/lua-5.2.4/src/lua")
         log("native", pathlib.Path(target[0]).stem)
     else: raise AssertionError(args)
 elif cmd == "ditto":
+    import pathlib
     assert args[:2] == ["-x", "-k"] and pathlib.Path(args[2]).is_file()
     log("extract", pathlib.Path(args[2]).name)
 else: raise AssertionError(cmd)
 """)
         for command in ("gh", "ditto", "verifier"):
             executable = bin_dir / command
-            executable.write_text(f'#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_SCRIPT" {command} "$@"\n')
+            executable.write_text(f'#!/bin/bash\nexec "$FIXTURE_PYTHON" -IS "$FIXTURE_SCRIPT" {command} "$@"\n')
             executable.chmod(0o755)
         tools = repo / "Tools"
         (tools / "BuildSupport").mkdir(parents=True)
