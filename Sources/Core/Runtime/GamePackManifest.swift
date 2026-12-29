@@ -471,6 +471,19 @@ public enum GamePackValidator {
         } catch {
             throw GamePackValidationError.malformedJSON(String(describing: error))
         }
+        let resources = try validateDeclaration(manifest, supportedHostRange: supportedHostRange,
+                                                supportedCoreCapabilities: supportedCoreCapabilities)
+        try validateFilesAndWorker(manifest.files, worker: manifest.worker, resources: resources, id: manifest.id)
+        return manifest
+    }
+
+    // Source declarations can be checked before a Worker or native library
+    // exists. The ordinary runtime entry point still requires its file proof.
+    static func validateDeclaration(
+        _ manifest: GamePackManifest,
+        supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
+        supportedCoreCapabilities: Set<String> = defaultCoreCapabilities
+    ) throws -> [String] {
         guard MGTModuleManifestContract.matches(manifest.id, MGTModuleManifestContract.idPattern) else {
             throw GamePackValidationError.invalidField("Pack id must be a lowercase safe identifier.")
         }
@@ -528,8 +541,7 @@ public enum GamePackValidator {
             throw GamePackValidationError.invalidCommands(String(describing: error))
         }
 
-        try validateFilesAndWorker(manifest.files, worker: manifest.worker, resources: normalizedResources, id: manifest.id)
-        return manifest
+        return normalizedResources
     }
 
     public static func validatePack(

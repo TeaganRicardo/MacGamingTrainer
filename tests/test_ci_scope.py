@@ -13,6 +13,7 @@ import textwrap
 import traceback
 
 from ci_cache_fixture import check_test_cache
+from ci_product_inputs_fixture import check_product_inputs
 from ci_runner_fixture import check_required_gates, check_runners
 
 REPO = Path(__file__).resolve().parents[1]
@@ -1542,6 +1543,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-ci-independent-packs-") as temporar
 
 with tempfile.TemporaryDirectory() as temporary:
     check_core_independence(Path(temporary))
+with tempfile.TemporaryDirectory() as temporary:
+    check_product_inputs(Path(temporary), planned, fixture_repository)
 
 with tempfile.TemporaryDirectory(prefix="mgt-ci-lane-bipartition-") as temporary:
     check_lane_bipartition(Path(temporary))

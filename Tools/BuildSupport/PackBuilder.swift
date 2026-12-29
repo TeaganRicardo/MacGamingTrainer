@@ -165,7 +165,7 @@ enum BuildPackBuilder {
             ] + architectures
 
             if needsTimeWarp {
-                let timeWarpRoot = BuildIO.root.appendingPathComponent("Native/ProcessTimeWarp")
+                let timeWarpRoot = BuildIO.root.appendingPathComponent(MGTProductInputPaths.timeWarpSources)
                 try BuildNative.build([
                     nativeManifest.path, timeWarpRoot.path, nativeStage.path, "--process-time-warp",
                 ] + commonArgs)

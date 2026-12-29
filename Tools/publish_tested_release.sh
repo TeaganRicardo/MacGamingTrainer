@@ -56,9 +56,40 @@ if [[ "$RELEASE_TARGET" != pack ]]; then
     --name "MacGamingTrainer-$GITHUB_SHA" --dir "$root/core"
 fi
 if [[ "$RELEASE_TARGET" != core ]]; then
-  gh run download "$CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
-    --name "MGT-pack-candidates-$GITHUB_SHA" --dir "$root/packs"
+  # The successful run already binds the exact source SHA. A single batch
+  # retains the original artifact name; larger plans identify each bounded
+  # batch by its Pack IDs. Query only live artifacts on that accepted run.
+  pack_prefix="MGT-pack-candidates-$GITHUB_SHA"
+  pack_artifacts="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/artifacts?per_page=100" \
+    --paginate --jq '.artifacts[] | select(.expired == false) | .name')"
 fi
+
+pack_artifact() {
+  local product="$1" name suffix match="" legacy=0 batches=0 matches=0
+  while IFS= read -r name; do
+    case "$name" in
+      "$pack_prefix")
+        legacy=$((legacy + 1))
+        ;;
+      "$pack_prefix-"*)
+        batches=$((batches + 1))
+        suffix="${name#"$pack_prefix-"}"
+        [[ "$suffix" =~ ^[a-z][a-z0-9_]*(\+[a-z][a-z0-9_]*)*$ ]] || return 2
+        if [[ "+$suffix+" == *"+$product+"* ]]; then
+          match="$name"
+          matches=$((matches + 1))
+        fi
+        ;;
+    esac
+  done <<< "$pack_artifacts"
+  if [[ "$legacy" -gt 0 ]]; then
+    [[ "$legacy" -eq 1 && "$batches" -eq 0 ]] || return 2
+    match="$pack_prefix"
+  else
+    [[ "$matches" -eq 1 ]] || return 2
+  fi
+  printf '%s\n' "$match"
+}
 
 # Preflight the entire chosen cohort before claiming any tag. The
 # existing archive verifier checks the fresh extraction; do NOT
@@ -82,6 +113,18 @@ for product in "${products[@]}"; do
     version="$(jq -er '.version' <<< "$plan")"
     short="$(jq -er '.shortRevision' <<< "$plan")"
     archive="$root/packs/MacGamingTrainer-$product-$version-$short.zip"
+    # Download each selected batch once. Never overwrite an inner ZIP
+    # from another artifact; copy only this product's exact expected name.
+    artifact="$(pack_artifact "$product")"
+    downloaded="$root/downloaded-packs/$artifact"
+    if [[ ! -d "$downloaded" ]]; then
+      mkdir -p "$downloaded"
+      gh run download "$CANDIDATE_RUN" --repo "$GITHUB_REPOSITORY" \
+        --name "$artifact" --dir "$downloaded"
+    fi
+    name="$(basename "$archive")"
+    cp "$downloaded/$name" "$archive"
+    cp "$downloaded/$name.sha256" "$archive.sha256"
   fi
   "$verifier" verify-tested-independent-release "${target[@]}" "$archive" "$digest"
   extracted="$root/extracted/$product"
