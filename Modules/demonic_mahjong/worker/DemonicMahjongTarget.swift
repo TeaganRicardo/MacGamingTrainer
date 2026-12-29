@@ -20,6 +20,9 @@ final class DemonicMahjongTarget {
         let executable: ExecutableUUIDProof
         let files: [URL: RegularFileIdentity]
     }
+    // Only a positively verified different lifetime may replace this proof.
+    // An observation refusal/temporary absence cannot attest new files for a
+    // process that might still own the old mapped image.
     private var verified: Proof?
     #endif
 
@@ -84,16 +87,12 @@ final class DemonicMahjongTarget {
         #if canImport(Darwin)
         do {
             if try probe.locate(verifyBuild: verify) != nil { return .verified }
-            verified = nil
             return .absent
         } catch BuildFailure.unsupported {
-            verified = nil
             return .unsupported
         } catch BuildFailure.incompatible {
-            verified = nil
             return .incompatible
         } catch {
-            verified = nil
             return .unknown
         }
         #else

@@ -11,12 +11,13 @@ from portable_worker_fixture import worker_exchange
 def check(pack: Path):
     manifest = pack / "pack.json"
     spec = json.loads(manifest.read_text())
-    assert spec["targetApplication"]["bundleIdentifier"] == "com.itaotuo.wodima"
-    assert spec["supportedBuild"]["steamBuildID"] == "26865333"
-    assert spec["supportedBuild"]["uuid"] == "F1FC9A34-6F1D-3D1C-8CF7-19CD6786EC2F"
-    assert spec["supportedBuild"]["architecture"] == "arm64"
+    module = json.loads((Path(__file__).resolve().parents[1] / "module.json").read_text())
+    assert spec["targetApplication"] == module["targetApplication"]
+    for key in ("steamBuildID", "uuid", "architecture", "originalExecutableSHA256", "buildVersion"):
+        assert spec["supportedBuild"][key] == module["supportedBuild"][key]
     source = json.loads((pack / "demonic_mahjong.installed_source_hashes.json").read_text())
     assert source["target"]["gameVersion"] == spec["supportedBuild"]["buildVersion"]
+    assert source["target"]["steamBuild"] == spec["supportedBuild"]["steamBuildID"]
     worker = pack / spec["worker"]["path"]
     # No valid launch on macOS: never open Steam during a contract check.
     requests = [
