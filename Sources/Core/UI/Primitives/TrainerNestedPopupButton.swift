@@ -192,9 +192,9 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
     }
 
     package func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
-        let height = nsView.intrinsicContentSize.height
-        let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? nsView.intrinsicContentSize.width
-        return CGSize(width: width, height: height)
+        let size = (nsView as? TrainerPopupDescriptionButton)?.layoutSize ?? nsView.intrinsicContentSize
+        let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? size.width
+        return CGSize(width: width, height: size.height)
     }
 
     private func selectedToolTip(in entries: [TrainerPopupMenuEntry]) -> String? {

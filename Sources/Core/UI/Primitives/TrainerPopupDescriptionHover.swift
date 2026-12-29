@@ -13,6 +13,21 @@ package final class TrainerPopupDescriptionButton: NSPopUpButton {
     package var descriptionText: String? { descriptionHover?.closedText }
     weak var descriptionHover: TrainerPopupDescriptionHover?
     private var descriptionTracking: NSTrackingArea?
+    private var measuredSize: NSSize?
+
+    // Row layout proposes multiple widths for the same closed title.
+    // AppKit invalidates its natural size when the cell or font changes.
+    var layoutSize: NSSize {
+        if let measuredSize { return measuredSize }
+        let size = intrinsicContentSize
+        measuredSize = size
+        return size
+    }
+
+    package override func invalidateIntrinsicContentSize() {
+        measuredSize = nil
+        super.invalidateIntrinsicContentSize()
+    }
 
     package override func updateTrackingAreas() {
         super.updateTrackingAreas()

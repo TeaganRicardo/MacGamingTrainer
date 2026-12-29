@@ -116,6 +116,37 @@ private struct PageProbeContent: View {
 }
 
 @MainActor
+private func verifyPopupNaturalSize() {
+    func control(_ metadata: String) -> some View {
+        TrainerNestedPopupButton(title: .init(primary: "One", metadata: [metadata]),
+            entries: [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)],
+            menuTitle: "Values", onSelect: { _ in })
+            .fixedSize()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    func popup(in view: NSView) -> NSPopUpButton? {
+        if let button = view as? NSPopUpButton { return button }
+        return view.subviews.lazy.compactMap { popup(in: $0) }.first
+    }
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 600, height: 80),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: control(""))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "mounted natural-width popup") { popup(in: host) != nil }
+    guard let button = popup(in: host) else { fail("no native popup") }
+    let original = button.frame.size
+    host.rootView = control("a longer localized description")
+    waitWindow(host, message: "popup expanded with its closed title") {
+        button.frame.width > original.width && abs(button.frame.width - button.intrinsicContentSize.width) <= 1
+    }
+    host.rootView = control("")
+    waitWindow(host, message: "popup shrank with its closed title") { button.frame.size == original }
+}
+
+@MainActor
 private func verifyNativeVisibilityOwnership() {
     let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
     let document = NSView(frame: scroll.bounds)
@@ -199,6 +230,7 @@ func verifyRetainedHostPages() {
     app.setActivationPolicy(.prohibited)
     verifyNativeVisibilityOwnership()
     verifyPopupRefresh()
+    verifyPopupNaturalSize()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")
