@@ -142,6 +142,70 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
         verify_real_core_only_build(root, compile_build_tool(root / "build-tool"))
 
 
+def test_native_library_source_inventory():
+    """Use disposable C files to compare the checked-out, exported and fixture builds."""
+    from build_module_native import build_libraries
+
+    clang = subprocess.check_output(["xcrun", "--find", "clang"], text=True).strip()
+    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+    with tempfile.TemporaryDirectory(prefix="mgt-native-inputs-") as temporary:
+        root = Path(temporary).resolve()
+        tool = compile_build_tool(root / "build-tool")
+        module = root / "module"
+        native = module / "native"
+        native.mkdir(parents=True)
+        source, header = native / "sample.c", native / "sample.h"
+        source.write_text('#include "sample.h"\nint sample(void) { return RESULT; }\n')
+        header.write_text("#define RESULT 5\n")
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        subprocess.run(["git", "add", "module"], cwd=root, check=True)
+        stage, output = root / "stage", root / "output"
+        stage.mkdir()
+        manifest = root / "module.json"
+        library = "libSample.dylib"
+        settings = dict(clang=clang, sdk=sdk, architectures=["arm64"], minimum_macos="14.0")
+        env = dict(os.environ, MGT_BUILD_ROOT=str(root))
+
+        def build(src="native/sample.c", *, fixture=False, rejection=None):
+            (output / library).unlink(missing_ok=True)
+            record = {"nativeLibraries": [{"source": src, "filename": library}]}
+            if fixture:
+                build_libraries(record, module, stage, output_dir=output, **settings)
+            else:
+                manifest.write_text(json.dumps(record))
+                result = subprocess.run(
+                    [tool, "build-native", manifest, module, stage, "--output-dir", output,
+                     "--clang", clang, "--sdk", sdk, "--minimum-macos", "14.0", "--architectures", "arm64"],
+                    capture_output=True, text=True, env=env,
+                )
+                if rejection:
+                    assert result.returncode == 2 and rejection in result.stderr, result
+                    assert not (output / library).exists()
+                    return
+                assert result.returncode == 0, result.stderr
+            return (output / library).read_bytes()
+
+        original = build()
+        assert build(fixture=True) == original, "Fixture and product disagree for the same inputs"
+        (native / "scratch.h").write_text("/* not part of the build */\n")
+        assert build() == original, "An untracked header changed the library identity"
+        (native / "untracked.c").write_text("int sample(void) { return 2; }\n")
+        build("native/untracked.c", rejection="untracked native source")
+        (native / "untracked.c").unlink()
+        header.write_text("#define RESULT 5\n// new metadata\n")
+        assert build() != original, "A tracked header-only change must invalidate the native identity"
+        header.rename(root / "real.h")
+        header.symlink_to(root / "real.h")
+        build(rejection="non-symlink")
+        header.unlink()
+        (root / "real.h").rename(header)
+        env["MGT_BUILD_ROOT"] = str(module)
+        (native / "scratch.h").unlink()
+        native.rename(module / "c")
+        exported = build("c/sample.c")
+        assert build("c/sample.c", fixture=True) == exported
+
+
 def test_unchanged_game_libraries_keep_their_identity():
     """A running game refuses a Worker whose library differs, so only a code change may alter one."""
     sdk_path = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
@@ -198,5 +262,6 @@ if __name__ == "__main__":
     elif args.standalone_export:
         test_delivered_archive_rejects_bad_content_and_signatures()
     else:
+        test_native_library_source_inventory()
         test_unchanged_game_libraries_keep_their_identity()
     print("delivered_archive_ok")

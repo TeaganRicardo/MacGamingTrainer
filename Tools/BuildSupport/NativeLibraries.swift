@@ -12,7 +12,7 @@ enum BuildNative {
     static func build(_ arguments: [String], reportDeferredPath: ((String) -> Void)? = nil) throws {
         guard arguments.count >= 3 else { throw BuildToolError("build-native MANIFEST MODULE STAGING [OPTIONS]") }
         let manifest = try BuildIO.json(arguments[0])
-        let module = URL(fileURLWithPath: arguments[1])
+        let module = URL(fileURLWithPath: arguments[1]).standardizedFileURL.resolvingSymlinksInPath()
         let staging = URL(fileURLWithPath: arguments[2])
         var values: [String: String] = [:], architectures: [String] = [], timeWarp = false, deferred = false
         var index = 3
@@ -57,14 +57,23 @@ enum BuildNative {
         // The UUID covers the install name, which defaults to the temporary output
         // path. Name the sources instead: unchanged code keeps its UUID, and a
         // change to any of a game's libraries changes all of them.
-        let identity = try sourceIdentity(timeWarp ? module : module.appendingPathComponent("native"),
+        let declared = try libraries.flatMap { library -> [String] in
+            let main = try MGTBuildManifest.relative(library["source"], "native source")
+            return [main] + (library["extraSources"] as? [String] ?? [])
+        }
+        // Preserve existing install names for the native/ layout. Other
+        // legal module-relative declarations do not require that directory.
+        let conventional = !timeWarp && declared.allSatisfy { $0.hasPrefix("native/") }
+        let directory = conventional ? module.appendingPathComponent("native") : module
+        let identity = try sourceIdentity(directory, declared: declared.map { module.appendingPathComponent($0) },
                                           list: staging.appendingPathComponent(module.lastPathComponent + "-native-sources"))
         for library in libraries {
             guard let source = library["source"] as? String, let name = library["filename"] as? String else { throw BuildToolError("Invalid native library declaration") }
             let sources = ([source] + (library["extraSources"] as? [String] ?? [])).map { module.appendingPathComponent($0) }
             let license = library["license"] as? [String: String]
             for file in sources + (license?["source"].map { [module.appendingPathComponent($0)] } ?? []) {
-                guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw BuildToolError("Missing native source/license: \(file.path)") }
+                guard file.resolvingSymlinksInPath().path == file.standardizedFileURL.path,
+                      (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { throw BuildToolError("Missing native source/license: \(file.path)") }
             }
             let localIncludes = (library["includeDirectories"] as? [String] ?? []).map { "-I" + module.appendingPathComponent($0).path } + includes
             let frameworks = (library["frameworks"] as? [String] ?? []).flatMap { ["-framework", $0] }
@@ -87,10 +96,22 @@ enum BuildNative {
             }
         }
     }
-    static func sourceIdentity(_ directory: URL, list: URL) throws -> String {
-        let sources = try FileManager.default.subpathsOfDirectory(atPath: directory.path).sorted()
-            .filter { $0.hasSuffix(".c") || $0.hasSuffix(".h") }
-            .map { "\(try BuildDevelopmentWorkers.hash(directory.appendingPathComponent($0)))  \($0)\n" }
+    private static func sourceIdentity(_ directory: URL, declared: [URL], list: URL) throws -> String {
+        guard directory.resolvingSymlinksInPath().path == directory.path else {
+            throw BuildToolError("Native source directory must not be a symlink: \(directory.path)")
+        }
+        // Use indexed working files in a checkout and the regular-file
+        // inventory in source exports. Do not silently omit a declared input.
+        let inputs = try BuildIO.sourceFiles(root: BuildIO.root, directory: directory, allowExternalDirectory: true)
+            .filter { $0.pathExtension == "c" || $0.pathExtension == "h" }
+        let paths = Set(inputs.map(\.path))
+        for source in declared where !paths.contains(source.standardizedFileURL.path) {
+            throw BuildToolError("Missing or untracked native source: \(source.path)")
+        }
+        let sources = try inputs.map { source in
+            let relative = source.path.dropFirst(directory.path.count + 1)
+            return "\(try BuildDevelopmentWorkers.hash(source))  \(relative)\n"
+        }
         try Data(sources.joined().utf8).write(to: list)
         return try BuildDevelopmentWorkers.hash(list)
     }
