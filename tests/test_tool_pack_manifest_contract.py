@@ -120,10 +120,19 @@ class PackManifestContractTests(unittest.TestCase):
             gh.write_text('#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_GH" "$@"\n')
             gh.chmod(0o755)
             intercept = binary_dir / "git"
-            intercept.write_text('#!/bin/bash\nexec "$FIXTURE_PYTHON" "$FIXTURE_INTERCEPT" "$@"\n')
+            # Only URL reports and simulated tag races need the fixture. Let
+            # every other invocation run Git without starting an interpreter.
+            intercept.write_text("""#!/bin/bash
+verb=$1
+if [[ "$verb" == -C ]]; then verb=$3; fi
+if [[ "$verb" == remote || ( "$verb" == push && "$FIXTURE_MODE" == claim-* ) ]]; then
+    exec "$FIXTURE_PYTHON" "$FIXTURE_INTERCEPT" "$@"
+fi
+exec "$FIXTURE_REAL_GIT" "$@"
+""")
             intercept.chmod(0o755)
             git_intercept = base / "git.py"
-            git_intercept.write_text("""import os, pathlib, subprocess, sys
+            git_intercept.write_text("""import os, pathlib, sys
 args = sys.argv[1:]
 git = os.environ["FIXTURE_REAL_GIT"]
 mode = os.environ.get("FIXTURE_MODE")
@@ -143,6 +152,7 @@ if "remote" in args and "get-url" in args:
         print(expected)
     sys.exit(0)
 if mode in ("claim-other", "claim-same") and "push" in args and ":refs/tags/" in args[-1]:
+    import subprocess
     revision, ref = args[-1].split(":", 1)
     if mode == "claim-other":
         revision = os.environ["FIXTURE_PREVIOUS"]
