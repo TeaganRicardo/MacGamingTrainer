@@ -178,7 +178,14 @@ import SwiftUI
         localization.language = .en
         let recoveryState = TrainerSaveRecoveryState()
         let model = TrainerSaveEditorModel(session: session, repairState: recoveryState)
+        let manager = TrainerSaveManagerModel(session: session)
+        model.saveManager = manager
+        recoveryState.saveManager = manager
         let windows = TrainerToolWindowStore()
+        let originalManager = manager.windowContent()
+        let managerWindow = windows.open(id: "manager", title: "Manager", localization: localization, theme: .standard) {
+            originalManager
+        }
         let window = windows.open(id: "offline", title: "Editor", localization: localization, theme: .standard) {
             model.windowContent()
         }
@@ -192,6 +199,11 @@ import SwiftUI
             } while Date() < deadline
             fatalError("\(message); failures: \(model.failures)")
         }
+        wait("Manager did not observe initial backups") {
+            !manager.busy && managerWindow.isVisible && manager.snapshots.map(\.id) == ["auto-old", "manual"]
+        }
+        let oldBackup = manager.snapshots[0]
+        precondition(manager.canRestore(oldBackup) && manager.canDelete(oldBackup.id))
         func field(_ view: NSView) -> NSTextField? {
             if let input = view as? NSTextField, input.identifier?.rawValue == "Amount" { return input }
             return view.subviews.lazy.compactMap(field).first
@@ -392,6 +404,12 @@ import SwiftUI
         model.apply(baseline: "original")  // Must not dispatch even if called outside the button.
         retarget("main/Slot1.json")
         precondition(model.review.actions.first?.value == .int(58))
+        // Leave a review open for the backup that retention will retire.
+        precondition(editorControl(managerWindow.contentView!, "host.restore")?.press() == true)
+        wait("Restore confirmation missing") { managerWindow.attachedSheet?.contentView != nil }
+        let restoreSheet = managerWindow.attachedSheet!.contentView!
+        let staleRestore = editorControl(restoreSheet, "host.restore")!
+        precondition(staleRestore.enabled)
         precondition(button()?.press() == true)
         wait("Verified Apply did not reload the draft as the new baseline") {
             !model.busy && !model.queryLoading && model.receipt?.verified == true
@@ -400,6 +418,25 @@ import SwiftUI
                 && !model.canApply && button()?.enabled != true && shows("host.saveEditor.applied")
         }
         precondition(model.receipt?.target.id == "main/Slot1.json" && model.failures.isEmpty)
+        wait("Manager did not observe the checkpoint and automatic retention after Apply") {
+            !manager.busy && managerWindow.isVisible && manager.snapshots.map(\.id) == ["auto-edit", "manual"]
+        }
+        precondition(!manager.canRestore(oldBackup) && !manager.canDelete(oldBackup.id) && manager.canDelete("manual"))
+        _ = staleRestore.press()
+        precondition(!manager.busy && managerWindow.attachedSheet != nil)
+        precondition(editorControl(restoreSheet, "host.cancel")?.press() == true)
+        wait("Restore confirmation did not close") { managerWindow.attachedSheet == nil }
+        managerWindow.performClose(nil)
+        wait("Manager did not close") { !managerWindow.isVisible }
+        manager.refreshAfterEditorWrite(lifecycle: session.lifecycleID)
+        precondition(!manager.busy, "Closed Manager requested another inventory")
+        let reopenedManager = windows.open(id: "manager", title: "Manager", localization: localization, theme: .standard) {
+            manager.windowContent()
+        }
+        wait("Manager did not reopen") { !manager.busy && reopenedManager.isVisible }
+        originalManager.onClose()
+        manager.refreshAfterEditorWrite(lifecycle: UUID())
+        precondition(!manager.busy && manager.canDelete("manual"), "Retired window or unrelated session affected Manager")
         precondition(model.recoveryTargets.map(\.id) == ["main/Damaged.json"] && model.canChooseRepair)
         // The actual Core sheet owns the workflow, including a verified receipt.
         let verifiedField = field(root)!
@@ -489,9 +526,21 @@ import SwiftUI
         _ = cancel.press()
         _ = cancelledConfirm.press()
         precondition(!model.busy && model.repairPlan?.confirmationID == reopenedPreview)
+        let gate = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("hold-manager-read")
+        try Data().write(to: gate)
         precondition(recoveryControl("confirm")?.press() == true)
         wait("Verified recovery receipt") { !model.busy && model.repairReceipt?.previousSnapshotID == "pre-recovery" }
         precondition(model.repairReceipt?.plan.sourceSHA256 == String(repeating: "a", count: 64))
+        // A newer failed read must not silently reinstall the older reply.
+        wait("Recovery did not queue its inventory read") { manager.busy }
+        manager.refresh(preservingFeedback: true)
+        try FileManager.default.removeItem(at: gate)
+        wait("Failed inventory did not surface separately from successful Recovery") {
+            !manager.busy && manager.observationWarning == "host.save.warning.refreshFailed"
+        }
+        precondition(!manager.canDelete("manual") && manager.snapshots.map(\.id) == ["auto-edit", "manual"])
+        precondition(model.repairReceipt?.previousSnapshotID == "pre-recovery" && manager.unconfirmedWrites.isEmpty)
+        manager.refresh()
         wait("Recovery Done control") {
             sheet.layoutSubtreeIfNeeded()
             return namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.done"))?.enabled == true
@@ -500,6 +549,12 @@ import SwiftUI
         wait("Receipt dismissed") { window.attachedSheet == nil && !model.busy }
         precondition(field(root) === verifiedField && verifiedField.stringValue == "58")
         precondition(model.baselineGeneration == "verified" && model.receipt?.verified == true)
+        wait("Manager did not observe the backup created by Recovery") {
+            !manager.busy && manager.snapshots.map(\.id) == ["pre-recovery", "auto-edit", "manual"]
+        }
+        precondition(manager.observationWarning.isEmpty && manager.canDelete("manual"))
+        reopenedManager.performClose(nil)
+        wait("Reopened Manager did not close") { !reopenedManager.isVisible }
         model.beginRepair()
         model.selectRepairSource("main/Slot1.json"); model.selectRepairTarget("main/Damaged.json")
         model.previewRepair()

@@ -9,9 +9,14 @@ struct TrainerSaveManagerView: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
+    private struct RenameDraft: Identifiable {
+        let id = UUID()
+        let snapshot: TrainerSaveSnapshot
+        var text: String
+    }
+
     @State private var selectedIDs: Set<String> = []
-    @State private var editingID: String?
-    @State private var renameText = ""
+    @State private var rename: RenameDraft?
     @State private var pendingRenameNames: [String: String] = [:]
     @State private var review: Review?
     @State private var snapshotsToDelete: [TrainerSaveSnapshot]?
@@ -53,6 +58,7 @@ struct TrainerSaveManagerView: View {
             )
         } content: {
             if let pending = model.pendingRestore {
+                let reviewID = model.pendingReviewID
                 let color = pending.needsAttention ? theme.warning : theme.deferred
                 TrainerInlineNotice(color: color) {
                     HStack(spacing: theme.compactControlSpacing) {
@@ -61,18 +67,22 @@ struct TrainerSaveManagerView: View {
                             .font(.caption)
                             .foregroundStyle(color)
                         Spacer()
-                        if pending.canRetryWhileRunning, let snapshotID = pending.snapshotID {
+                        if pending.canRetryWhileRunning, !pending.blocksRestore, pending.snapshotID != nil {
                             Button(localization.localized("host.save.retryRestore")) {
-                                model.applyStagedIfPossible(snapshotID: snapshotID)
+                                model.retryStaged(reviewID: reviewID)
                             }
-                            .disabled(model.busy)
+                            .disabled(model.busy || reviewID == nil)
                         }
                         if pending.newerSchemaVersion == nil && !pending.unreadable {
-                            Button(localization.localized(pending.indeterminate ? "host.clearStatus" : "host.cancel")) { model.cancelStaged() }
-                                .disabled(model.busy)
+                            Button(localization.localized(pending.indeterminate ? "host.clearStatus" : "host.cancel")) {
+                                model.cancelStaged(reviewID: reviewID)
+                            }
+                            .disabled(model.busy || reviewID == nil)
                         }
                     }
                 }
+                // AppKit must not reuse an old Retry or Cancel for a new queue.
+                .id(reviewID)
             }
 
             if !model.recoveryPaths.isEmpty {
@@ -160,7 +170,7 @@ struct TrainerSaveManagerView: View {
                         if model.error.isEmpty { TrainerEmptyState(text: localization.localized("host.save.empty")) }
                     } else {
                         LazyVStack(spacing: 1) {
-                            ForEach(model.snapshots) { snapshot in
+                            ForEach(model.snapshots, id: \.byteID) { snapshot in
                                 snapshotRow(snapshot)
                             }
                         }
@@ -174,16 +184,16 @@ struct TrainerSaveManagerView: View {
                 Spacer()
                 TrainerPrimaryActionButton(
                     title: localization.localized("host.done"),
-                    enabled: !model.busy && editingID == nil,
+                    enabled: !model.busy && rename == nil,
                     widthRole: .sheet,
                     action: closeSheet
                 )
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .interactiveDismissDisabled(model.busy || editingID != nil)
+        .interactiveDismissDisabled(model.busy || rename != nil)
         .trainerSheetDoneGestures(
-            enabled: !model.busy && editingID == nil && !reviewing,
+            enabled: !model.busy && rename == nil && !reviewing,
             outsideWindowClicks: true,
             perform: closeSheet
         )
@@ -226,19 +236,16 @@ struct TrainerSaveManagerView: View {
         ), presenting: leftoverToDelete) { item in
             Button(localization.localized("host.cancel"), role: .cancel) {}
             Button(localization.localized("host.deletePermanently"), role: .destructive) {
-                guard !model.busy, model.leftovers.contains(item) else { return }
-                model.deleteLeftover(name: item.name)
+                model.deleteLeftover(item)
             }
         } message: { item in
             Text(localization.localized("host.save.leftover.deleteMessage", arguments: [item.name]))
         }
-        .onChange(of: model.snapshots.map(\.id), initial: true) { _, ids in
-            let current = Set(ids)
-            selectedIDs.formIntersection(current)
-            pendingRenameNames = pendingRenameNames.filter { current.contains($0.key) }
-            if let editingID, !current.contains(editingID) {
-                cancelRename()
-            }
+        .onChange(of: model.snapshots, initial: true) { _, snapshots in
+            let current = Set(snapshots.map(\.byteID))
+            selectedIDs = selectedIDs.filter { current.contains(Data($0.utf8)) }
+            pendingRenameNames = pendingRenameNames.filter { current.contains(Data($0.key.utf8)) }
+            if let rename, !model.isCurrent(rename.snapshot) { self.rename = nil }
         }
     }
 
@@ -255,17 +262,17 @@ struct TrainerSaveManagerView: View {
                             .foregroundStyle(theme.warning)
                         ForEach(items) { item in
                             HStack(spacing: theme.compactControlSpacing) {
-                                Text(item.path)
+                                Text(item.path.isEmpty ? item.name : item.path)
                                     .font(.system(.caption2, design: .monospaced))
                                     .textSelection(.enabled)
                                 Text(item.storageBytes.map(bytes) ?? localization.localized("host.save.usage.sizeUnknown"))
                                     .font(.caption)
                                 Spacer()
                                 Button(localization.localized("host.delete"), role: .destructive) {
-                                    guard !reviewing, !model.busy, model.leftovers.contains(item) else { return }
+                                    guard !reviewing, model.canDeleteLeftover(item) else { return }
                                     leftoverToDelete = item
                                 }
-                                .disabled(model.busy)
+                                .disabled(!model.canDeleteLeftover(item))
                             }
                             .foregroundStyle(.secondary)
                         }
@@ -311,13 +318,17 @@ struct TrainerSaveManagerView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
-                        if editingID == snapshot.id {
+                        if let draft = rename, draft.snapshot.byteID == snapshot.byteID {
                             TrainerInlineNameEditor(
-                                text: $renameText,
+                                text: Binding(
+                                    get: { rename?.id == draft.id ? rename?.text ?? "" : draft.text },
+                                    set: { if rename?.id == draft.id { rename?.text = $0 } }
+                                ),
                                 placeholder: localization.localized("host.save.namePlaceholder"),
-                                onCommit: commitRename,
-                                onCancel: cancelRename
+                                onCommit: { commitRename(draft.id) },
+                                onCancel: { if rename?.id == draft.id { rename = nil } }
                             )
+                            .id(draft.id)
                         } else {
                             Text(displayName(for: snapshot))
                                 .font(.headline.weight(.semibold))
@@ -378,6 +389,7 @@ struct TrainerSaveManagerView: View {
                 TrainerOverflowMenu(enabled: !model.busy) {
                     if let managedBackupEditor {
                         Button {
+                            guard !reviewing, !model.busy, snapshot.valid, model.isCurrent(snapshot) else { return }
                             toolWindows.open("managed-backup-editor-" + snapshot.id,
                                              localization.localized("host.save.edit") + " · " + displayName(for: snapshot)) {
                                 managedBackupEditor(snapshot)
@@ -385,14 +397,16 @@ struct TrainerSaveManagerView: View {
                         } label: {
                             Label(localization.localized("host.save.edit"), trainerIcon: .edit)
                         }
-                        .disabled(!snapshot.valid)
+                        .disabled(!snapshot.valid || !model.isCurrent(snapshot))
                     }
                     if snapshot.valid && snapshot.origin == "automaticPreEdit" && snapshot.retentionEligible {
                         Button {
-                            model.protect(id: snapshot.id, protected: !snapshot.protected)
+                            guard !reviewing else { return }
+                            model.protect(snapshot, protected: !snapshot.protected)
                         } label: {
                             Label(localization.localized(snapshot.protected ? "host.save.allowAutomaticCleanup" : "host.save.keepBackup"), trainerIcon: snapshot.protected ? .unlock : .lock)
                         }
+                        .disabled(!model.isCurrent(snapshot))
                     }
                     if snapshot.newerSchemaVersion == nil {
                         Button {
@@ -400,6 +414,7 @@ struct TrainerSaveManagerView: View {
                         } label: {
                             Label(localization.localized("host.rename"), trainerIcon: .edit)
                         }
+                        .disabled(!model.isCurrent(snapshot))
                     }
                     Button {
                         model.reveal(id: snapshot.id)
@@ -418,6 +433,9 @@ struct TrainerSaveManagerView: View {
                         .disabled(!model.canDelete(snapshot.id))
                     }
                 }
+                // AppKit may keep tracking the old menu across a list update.
+                // Never retarget that menu to the replacement row.
+                .id(snapshot.observationID)
             }
         }
     }
@@ -451,7 +469,7 @@ struct TrainerSaveManagerView: View {
             return localization.localized("host.save.pendingIndeterminate")
         }
         let snapshotID = pending.snapshotID!
-        let name = model.snapshots.first(where: { $0.id == snapshotID })?
+        let name = model.snapshots.first(where: { $0.id.utf8.elementsEqual(snapshotID.utf8) })?
             .displayName(for: localization.language.rawValue) ?? snapshotID
         let key = pending.backupUnavailable ? "host.save.pendingUnavailable"
             : pending.canRetryWhileRunning ? "host.save.pendingRetry" : "host.save.pendingWaiting"
@@ -472,34 +490,26 @@ struct TrainerSaveManagerView: View {
     }
 
     private func beginRename(_ snapshot: TrainerSaveSnapshot) {
-        guard snapshot.newerSchemaVersion == nil else { return }
-        editingID = snapshot.id
-        renameText = displayName(for: snapshot)
+        guard !reviewing, !model.busy, model.isCurrent(snapshot) else { return }
+        rename = RenameDraft(snapshot: snapshot, text: displayName(for: snapshot))
     }
 
-    private func commitRename() {
-        guard let id = editingID else { return }
-        let clean = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let current = model.snapshots.first(where: { $0.id == id })
-        editingID = nil
-        renameText = ""
-        guard !clean.isEmpty,
-              clean != current.map({ displayName(for: $0) }) else { return }
-
+    private func commitRename(_ draftID: UUID) {
+        guard let draft = rename, draft.id == draftID else { return }
+        rename = nil
+        let clean = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reviewing, !clean.isEmpty, model.isCurrent(draft.snapshot),
+              !clean.utf8.elementsEqual(displayName(for: draft.snapshot).utf8) else { return }
+        let id = draft.snapshot.id
         pendingRenameNames[id] = clean
-        model.rename(id: id, name: clean) { _ in
+        model.rename(draft.snapshot, name: clean) { _ in
             pendingRenameNames.removeValue(forKey: id)
         }
     }
 
     private func closeSheet() {
-        guard !model.busy, editingID == nil, !reviewing else { return }
+        guard !model.busy, rename == nil, !reviewing else { return }
         if let closeWindow { closeWindow() } else { dismiss() }
-    }
-
-    private func cancelRename() {
-        editingID = nil
-        renameText = ""
     }
 }
 

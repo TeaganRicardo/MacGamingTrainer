@@ -216,7 +216,11 @@ extension CoreSaveService {
 
     func inventoryFolder(_ id: String) throws -> URL {
         guard SaveKey.component(id), id.hasPrefix("snap-") else { throw SaveFailure.request("Invalid snapshot ID.") }
-        guard let folder = try inventory().first(where: { $0.lastPathComponent == id }) else {
+        // Damaged folders can have non-ASCII names. A canonically equivalent
+        // spelling must never select a different entry for permanent deletion.
+        let matches = try inventory().filter { $0.lastPathComponent == id }
+        guard matches.count == 1, let folder = matches.first,
+              folder.lastPathComponent.utf8.elementsEqual(id.utf8) else {
             throw SaveFailure.missing("Snapshot does not exist.")
         }
         return folder

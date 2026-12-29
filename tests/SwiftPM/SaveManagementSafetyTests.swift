@@ -461,6 +461,29 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try f.rows().count, 1)
     }
 
+    func testDamagedBackupDeletionRequiresTheExactListedFolder() throws {
+        let service = try Fixture(home, "damaged-name").service
+        let folder = service.snapshots.appendingPathComponent("snap-caf\u{e9}")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let marker = folder.appendingPathComponent("recovery")
+        try Data("keep".utf8).write(to: marker)
+        let listed = try XCTUnwrap(service.inventory().first?.lastPathComponent)
+        let composed = listed.precomposedStringWithCanonicalMapping
+        let other = composed.utf8.elementsEqual(listed.utf8)
+            ? listed.decomposedStringWithCanonicalMapping : composed
+        XCTAssertEqual(listed, other)
+        XCTAssertFalse(listed.utf8.elementsEqual(other.utf8))
+        expect("save_not_found", "host.save.error.notFound") {
+            _ = try service.manage(.openFolder(id: other))
+        }
+        expect("save_not_found", "host.save.error.notFound") {
+            _ = try service.manage(.delete(id: other))
+        }
+        XCTAssertEqual(try Data(contentsOf: marker), Data("keep".utf8))
+        _ = try service.manage(.delete(id: listed))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
     func testPartialRestoreInventoryCannotAuthorizeSnapshotDeletion() throws {
         try XCTSkipIf(geteuid() == 0, "root ignores file permissions")
         let f = try Fixture(home, "partial-restore-inventory", hot: true)
@@ -596,6 +619,33 @@ final class SaveManagementSafetyTests: XCTestCase {
         try BackendFiles.write(queued, to: service.staged)
         wait(for: [read], timeout: 30)
         XCTAssertEqual(try? Data(contentsOf: service.staged), queued)
+    }
+
+    func testLeftoverRemovalRequiresTheExactListedName() throws {
+        let service = try Fixture(home, "leftover-name").service
+        _ = try service.backup()
+        let recovery = service.transactions.appendingPathComponent(".rollback-" + saveNonce())
+        try FileManager.default.createDirectory(at: recovery, withIntermediateDirectories: true)
+        let copy = recovery.appendingPathComponent("Slot1.json")
+        try Data("recovery".utf8).write(to: copy)
+        expect("save_not_found", "host.save.error.notFound") {
+            _ = try service.manage(.deleteLeftover(name: recovery.lastPathComponent))
+        }
+        let capture = service.snapshots.appendingPathComponent(".snapshot-caf\u{e9}")
+        try FileManager.default.createDirectory(at: capture, withIntermediateDirectories: false)
+        let listed = try XCTUnwrap(service.leftovers().first?.url.lastPathComponent)
+        let composed = listed.precomposedStringWithCanonicalMapping
+        let alternative = composed.utf8.elementsEqual(listed.utf8)
+            ? listed.decomposedStringWithCanonicalMapping : composed
+        XCTAssertEqual(listed, alternative)
+        XCTAssertFalse(listed.utf8.elementsEqual(alternative.utf8))
+        expect("save_not_found", "host.save.error.notFound") {
+            _ = try service.manage(.deleteLeftover(name: alternative))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: capture.path))
+        _ = try service.manage(.deleteLeftover(name: listed))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: capture.path))
+        XCTAssertEqual(try Data(contentsOf: copy), Data("recovery".utf8))
     }
 
     func testInterruptedCapturesAreListedAndOnlyDeletedByHand() throws {

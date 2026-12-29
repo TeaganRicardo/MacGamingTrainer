@@ -413,11 +413,8 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             localization: localization,
             theme: theme
         ) {
-            self.saveManager.refresh()
             let editor = self.backupEditor(localization: localization, theme: theme)
-            return TrainerToolWindowContent(canClose: { !self.saveManager.busy }) {
-                TrainerSaveManagerView(model: self.saveManager, managedBackupEditor: editor)
-            }
+            return self.saveManager.windowContent(managedBackupEditor: editor)
         }
     }
 

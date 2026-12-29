@@ -295,6 +295,9 @@ package extension TrainerRecoverableSaveDocument {
                 case .reply(let reply):
                     unknown = reply.success ? reply.result.flatMap { TrainerSaveRecoveryReceipt($0, plan: plan) } == nil
                         : reply.failure?.outcomeUnknown == true
+                    if reply.success && !unknown {
+                        repairState.saveManager?.refreshAfterEditorWrite(lifecycle: prepared.lifecycle)
+                    }
                 case .failure(let failure): unknown = failure.outcomeUnknown
                 }
                 repairState.settle(confirmation, outcomeUnknown: unknown)

@@ -128,7 +128,6 @@ for raw in sys.stdin:
             result['pendingRestore']=None
             failed_replacement=False
     elif command == 'core.save.backup':
-        time.sleep(0.55)
         if params.get('name') == 'receipt-only':
             result={'operation': {'id': 'committed-backup', 'name': 'receipt-only', 'valid':True}, 'stateRefreshFailed': True}
         elif params.get('name') == 'provider-invalid':
@@ -294,6 +293,8 @@ for raw in sys.stdin:
 
 RENAME_WORKER = r'''
 import argparse, json, sys
+from pathlib import Path
+listings = 0
 p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
 for raw in sys.stdin:
     req=json.loads(raw)
@@ -304,7 +305,11 @@ for raw in sys.stdin:
                                      "game": {"id": args.game}}}), flush=True)
         continue
     command=req.get('command','')
+    if command in ('core.save.rename', 'core.save.protect'):
+        with Path(__file__).with_suffix('.writes').open('a') as log:
+            print(command, file=log)
     if command == 'core.save.list':
+        listings += 1
         name='old'
     elif command == 'core.save.rename':
         name=req.get('params',{}).get('name','')
@@ -313,9 +318,15 @@ for raw in sys.stdin:
     result={'snapshots':[{
         'id':'snap','name':name,'createdAt':'2026-09-20T15:00:00',
         'fileCount':1,'nameDetails':[],'hot':False,'path':'/tmp/snap',
-        'valid':True,'error':''
+        'valid':True,'error':'','origin':'automaticPreEdit','protected':True,'retentionEligible':True
     }],'pendingRestore':None}
-    if command == 'core.save.rename':
+    if listings == 2:
+        result={'stateRefreshFailed':True}
+    if command == 'core.save.protect':
+        result['operation']={'id':'snap', 'protected':req['params']['protected']}
+        if 'snapshots' in result:
+            result['snapshots'][0]['protected']=req['params']['protected']
+    elif command == 'core.save.rename':
         result['operation']={'id':'snap', 'name':name}
     elif command == 'core.save.apply_staged':
         result['operation']={'applied':False}

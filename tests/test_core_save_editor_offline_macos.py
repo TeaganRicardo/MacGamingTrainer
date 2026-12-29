@@ -32,6 +32,8 @@ attempts = 0
 translated_reviews = 0
 recovery_attempts = 0
 recovery_previews = 0
+backups = ["auto-old", "manual"]
+recovery_reads = 0
 damaged = {"rootId": "main", "relativePath": "Damaged.json"}
 
 
@@ -58,7 +60,20 @@ for line in sys.stdin:
         log.write(line)
     reply = {"type": "result", "id": request["id"], "gameID": "offline",
              "protocolVersion": 6, "moduleProtocolVersion": 1, "ok": True}
-    if command == "save_editor_inventory":
+    if command == "core.save.list":
+        result = {"snapshots": [{"id": key, "name": key, "valid": True} for key in backups],
+                  "pendingRestore": None, "pendingRestoreSnapshotIds": []}
+        if recovery_attempts == 1:
+            gate = Path(__file__).with_name("hold-manager-read")
+            recovery_reads += 1
+            if recovery_reads == 2:
+                result["snapshots"] = "incomplete"
+            elif recovery_reads == 1:
+                until = time.monotonic() + 6
+                while gate.exists() and time.monotonic() < until:
+                    time.sleep(0.005)
+                assert not gate.exists()
+    elif command == "save_editor_inventory":
         result = {"sources": slots, "targets": slots, "defaultSource": slots[0],
                   "recoveryTargets": [damaged], "sourceIssues": [dict(damaged, presentation="host.saveEditor.invalidResponse")]}
         if Path(__file__).with_name("unicode-inventory").exists():
@@ -145,9 +160,11 @@ for line in sys.stdin:
             reply.update(ok=False, error={"code": "rollback_failed", "recoveryPath": path,
                                           "presentation": "host.save.error.rollbackFailed", "arguments": [path]})
         else:
+            # Successful editing creates a checkpoint and can retire an older automatic backup.
+            backups = ["auto-edit", "manual"]
             original, draft, baseline = draft, None, "verified"
             result = {"workspaceId": params["workspaceId"], "baselineGeneration": baseline, "applied": True, "verified": True,
-                      "installedSHA256": "b" * 64, "target": target}
+                      "installedSHA256": "b" * 64, "target": target, "previousSnapshotId": "auto-edit"}
     elif command == "save_editor_preview_recovery":
         selection = dict(slots[0], kind="currentFile")
         if "snapshotId" in params:
@@ -164,6 +181,8 @@ for line in sys.stdin:
         assert set(params) == {"confirmationId", "language"}
         assert params["confirmationId"] == f"recovery-{recovery_previews}"
         recovery_attempts += 1
+        if recovery_attempts == 1:
+            backups.insert(0, "pre-recovery")
         result = {"recovered": True, "verified": 1 if recovery_attempts == 3 else True,
                   "source": dict(slots[0], kind="currentFile"),
                   "target": damaged, "sourceSHA256": "a" * 64, "targetSHA256": "b" * 64,
@@ -242,4 +261,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert [r["params"]["confirmationId"] for r in recovery if r["command"] == confirm] == [
         "recovery-3", "recovery-4", "recovery-5",
     ]
+    # A visible Manager observes a successful edit and a recovery. Negative
+    # replies and writes after closing it must not schedule extra listings.
+    apply, listing = "save_editor_apply", "core.save.list"
+    assert [r["command"] for r in commands if r["command"] in (apply, listing, confirm)] == [
+        listing, apply, apply, apply, listing, listing, confirm, listing, listing, listing, confirm, confirm,
+    ]
+    assert not any(r["command"] == "core.save.restore" for r in commands)
     print("core_save_editor_offline_macos_ok")

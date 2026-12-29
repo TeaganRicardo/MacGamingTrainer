@@ -1,5 +1,6 @@
 @testable import TrainerCore
 
+import AppKit
 import Foundation
 import TrainerCore
 
@@ -18,6 +19,8 @@ private func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Boo
 }
 
 enum BatchDeleteJourney {
+    private typealias Fields = [String: Any]
+
     @MainActor
     static func run(_ args: [String]) throws {
         if args.count != 3 { fail("expected python + worker") }
@@ -100,7 +103,6 @@ enum BatchDeleteJourney {
     /// Exercise the real Host transport, including both receipt projections.
     @MainActor
     private static func checkReceipts(_ model: TrainerSaveManagerModel, session: TrainerBackendSession, worker: URL) throws {
-        typealias Fields = [String: Any]
         let fixture = worker.deletingPathExtension().appendingPathExtension("result")
         let log = worker.deletingPathExtension().appendingPathExtension("attempts")
         let id = "caf\u{e9}", other = "cafe\u{301}"
@@ -201,12 +203,13 @@ enum BatchDeleteJourney {
             ("delete", ["id": other, "deleted": true], nil),
             ("delete", ["id": id, "deleted": 1], nil),
         ]
+        let pending: Fields = ["snapshotId": id, "preserveCurrent": true, "canRetryWhileRunning": true]
         for (command, operation, expectedNotice) in receipts {
-            try list()
+            try list(command == "apply" ? ["pendingRestore": pending] : [:])
             try respond(["operation": operation])
             switch command {
             case "restore": model.restore(id: id, preserveCurrent: true)
-            case "apply": model.applyStagedIfPossible(snapshotID: id)
+            case "apply": model.retryStaged(reviewID: model.pendingReviewID)
             default: model.delete(ids: [id])
             }
             if !model.busy { fail("did not exercise the receipt for \(operation)") }
@@ -246,6 +249,82 @@ enum BatchDeleteJourney {
         if !model.unconfirmedWrites.isEmpty || model.notice != "host.save.notice.deletedOne" ||
             model.observationWarning != "host.save.warning.refreshFailed" || model.canDelete(id) {
             fail("invalid optional inventory erased a confirmed operation or permitted another deletion")
+        }
+        try checkQueue(model, respond: respond, list: list, log: log)
+    }
+
+    @MainActor
+    private static func checkQueue(
+        _ model: TrainerSaveManagerModel, respond: (Fields) throws -> Void,
+        list: (Fields) throws -> Void, log: URL
+    ) throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        app.finishLaunching()
+        enableNativeAccessibility()
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
+        localization.language = .en
+        func queued(_ id: String) -> Fields {
+            ["snapshots": [["id": id, "name": id, "valid": true]],
+             "pendingRestore": ["snapshotId": id, "preserveCurrent": true, "canRetryWhileRunning": true],
+             "pendingRestoreSnapshotIds": [id]]
+        }
+        try Data().write(to: log)
+        try respond(queued("first"))
+        let windows = TrainerToolWindowStore()
+        let window = windows.open(id: "manager", title: "Manager", localization: localization, theme: .standard) {
+            model.windowContent()
+        }
+        defer { window.close() }
+        let root = window.contentView!
+        func button(_ key: String) -> NativeAccessibilityControl? {
+            namedNativeControl(root, role: "AXButton", name: localization.localized(key))
+        }
+        func waitForQueue(_ id: String) {
+            let name = localization.localized("host.save.pendingRetry", arguments: [id])
+            guard waitUntil(2, {
+                root.layoutSubtreeIfNeeded()
+                return !model.busy && namedNativeControl(root, role: "AXStaticText", name: name) != nil
+                    && button("host.save.retryRestore")?.enabled == true && button("host.cancel")?.enabled == true
+            }) else { fail("missing controls for queued backup \(id)") }
+        }
+        waitForQueue("first")
+        let firstRetry = button("host.save.retryRestore")!, firstCancel = button("host.cancel")!
+        let firstReview = model.pendingReviewID
+        try list(queued("next"))
+        waitForQueue("next")
+        _ = firstRetry.press()
+        _ = firstCancel.press()
+        model.retryStaged(reviewID: firstReview)
+        model.cancelStaged(reviewID: firstReview)
+        if model.busy { fail("old controls acted on the replacement restore") }
+
+        var noChange = queued("next")
+        noChange["operation"] = ["applied": false]
+        try respond(noChange)
+        guard button("host.save.retryRestore")?.press() == true, waitUntil(2, { !model.busy }) else {
+            fail("current Retry did not finish")
+        }
+        waitForQueue("next")
+        let cancel = button("host.cancel")!
+        try list(["pendingRestore": ["indeterminate": true]])
+        guard waitUntil(2, { button("host.clearStatus")?.enabled == true }) else { fail("interruption not actionable") }
+        _ = cancel.press()
+        if model.busy { fail("a retired Cancel cleared an interruption") }
+        try respond(["operation": ["cancelled": false]])
+        guard button("host.clearStatus")?.press() == true, waitUntil(2, { !model.busy }),
+              model.notice.isEmpty, model.unconfirmedWrites.isEmpty else { fail("cancel no-op announced a write") }
+
+        try list(queued("final"))
+        waitForQueue("final")
+        let retry = button("host.save.retryRestore")!
+        try list(["snapshots": "unreadable"])
+        guard waitUntil(2, { button("host.save.retryRestore")?.enabled == false && button("host.cancel")?.enabled == false })
+        else { fail("failed listing left queue actions enabled") }
+        _ = retry.press()
+        let attempts = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        if model.busy || attempts != ["core.save.apply_staged next", "core.save.cancel_staged None"] {
+            fail("unexpected queued writes: \(attempts)")
         }
     }
 }

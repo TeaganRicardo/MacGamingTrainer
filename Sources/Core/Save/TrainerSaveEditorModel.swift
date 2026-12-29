@@ -1067,6 +1067,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
               let workspaceID, let target = confirmedTarget else { return }
         let drafts = textDrafts
         let manager = saveManager
+        let lifecycle = client.backendLifecycleID
         let writeID = UUID()
         let targetID = target.id
         var params: [String: Any] = ["language": language.rawValue, "expectedTarget": target.identity]
@@ -1092,6 +1093,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 case .reply(let reply):
                     unknown = reply.success ? Self.verifiedApplyReceipt(reply.result, workspace: workspaceID, targetID: targetID, baseline: baseline) == nil
                         : reply.failure?.outcomeUnknown == true
+                    if reply.success && !unknown { manager?.refreshAfterEditorWrite(lifecycle: lifecycle) }
                 case .failure(let failure): unknown = failure.outcomeUnknown
                 }
                 if unknown { manager?.recordUnconfirmedWrite(id: writeID, operation: "host.saveEditor.applyChanges") }

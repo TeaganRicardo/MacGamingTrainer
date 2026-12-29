@@ -197,9 +197,7 @@ extension CoreSaveService {
         guard id.wholeMatch(of: #/snap-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}/#) != nil else {
             throw SaveFailure.request("Invalid snapshot ID.")
         }
-        guard let root = try inventory().first(where: { $0.lastPathComponent == id }) else {
-            throw SaveFailure.missing("Snapshot does not exist.")
-        }
+        let root = try inventoryFolder(id)
         do {
             let metadata = try BackendFiles.json(SaveDirectory(root: root).read("manifest.json"))
             return try SaveSnapshot(directory: root, gameID: gameID, metadata: metadata)

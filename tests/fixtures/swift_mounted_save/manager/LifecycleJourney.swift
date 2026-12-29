@@ -151,6 +151,7 @@ enum LifecycleJourney {
             id: "test", displayName: "Test", targetProcessName: "", targetBundleIdentifier: "",
             expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5, supportsSaveManagement: true
         )
+        var initialRequests: [String] = []
         var dispatchedDeletes = 0
         var dispatchedApplyStaged = 0
         try session.start(
@@ -159,6 +160,10 @@ enum LifecycleJourney {
             applyPayload: { _ in },
             resetGameState: {},
             log: { message in
+                if initialRequests.count < 2 {
+                    if message.hasPrefix("request core.save.list ·") { initialRequests.append("list") }
+                    if message.hasPrefix("request core.save.backup ·") { initialRequests.append("backup") }
+                }
                 if message.hasPrefix("request core.save.delete ·") { dispatchedDeletes += 1 }
                 if message.hasPrefix("request core.save.apply_staged ·") { dispatchedApplyStaged += 1 }
             }
@@ -167,9 +172,20 @@ enum LifecycleJourney {
         model.refresh()
         model.backup()
         if !model.busy { fail("concurrent Save requests did not enter busy state") }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.25))
-        if !model.busy { fail("busy cleared while a concurrent Save request was still pending") }
-        if !waitUntil(2.0, { !model.busy }) { fail("concurrent Save requests did not finish") }
+        // Observe every published transition, including a transient idle
+        // between replies that a timed sample of a cold Worker could miss.
+        var idleBeforeBackup = false
+        let initialActivity = model.$busy.sink { busy in
+            if !busy && model.notice != "host.save.notice.created" { idleBeforeBackup = true }
+        }
+        guard waitUntil(8.0, { !model.busy }) else {
+            fail("concurrent Save requests did not finish: \(initialRequests)")
+        }
+        initialActivity.cancel()
+        guard initialRequests == ["list", "backup"], !idleBeforeBackup,
+              model.notice == "host.save.notice.created" else {
+            fail("busy cleared before the queued backup was confirmed: \(initialRequests), \(model.notice)")
+        }
         let rawRecoveryPath = args[3]
         // Resolved recovery URLs have Foundation's canonical spelling. Error
         // arguments retain the original path received from the backend.
@@ -216,7 +232,10 @@ enum LifecycleJourney {
         if !waitUntil(2.0, { !model.busy }) || !policySaved || model.retention?.maxCount != 2 || model.retention?.maxBytes != 1048576 {
             fail("Save policy commit did not refresh acknowledged values")
         }
-        model.protect(id: "auto-fixture", protected: true)
+        guard let automatic = model.snapshots.first(where: { $0.id == "auto-fixture" }) else {
+            fail("observed automatic backup missing")
+        }
+        model.protect(automatic, protected: true)
         if !waitUntil(2.0, { !model.busy }) || model.snapshots.first?.protected != true || model.storageUsage?.protectedBytes != 4321 {
             fail("protecting an automatic snapshot did not refresh inventory/usage")
         }
@@ -273,7 +292,7 @@ enum LifecycleJourney {
 
         model.delete(ids: ["a", "b", "restore-source"])
         if model.busy || dispatchedDeletes != 0 { fail("a partial restore inventory allowed batch deletion") }
-        model.cancelStaged()
+        model.cancelStaged(reviewID: model.pendingReviewID)
         if !waitUntil(2.0, { !model.busy && model.pendingRestore == nil }) {
             fail("explicit recovery did not clear the indeterminate restore")
         }
@@ -337,7 +356,7 @@ enum LifecycleJourney {
             model.pendingRestore?.canRetryWhileRunning != true {
             fail("queued restore did not expose the hot retry: \(model.notice)")
         }
-        model.applyStagedIfPossible(snapshotID: "queued-restore")
+        model.retryStaged(reviewID: model.pendingReviewID)
         if !waitUntil(2.0, { !model.busy }) || model.notice != "host.save.notice.pendingApplied" || model.pendingRestore != nil {
             fail("manual retry did not finish and clear the pending restore: \(model.notice)")
         }
@@ -353,7 +372,7 @@ enum LifecycleJourney {
         if !waitUntil(2.0, { !model.busy && model.pendingRestore?.canRetryWhileRunning == true }) {
             fail("restore did not expose the queued rollback fixture")
         }
-        model.applyStagedIfPossible(snapshotID: "rollback-retry")
+        model.retryStaged(reviewID: model.pendingReviewID)
         if !waitUntil(2.0, { !model.busy }) || model.error != "host.save.error.restoreFailed" ||
             model.pendingRestore?.indeterminate != true || model.pendingRestore?.canRetryWhileRunning != false {
             fail("manual retry did not expose the indeterminate restore: \(model.error)")

@@ -88,6 +88,9 @@ struct TrainerSaveSnapshotPresentation: Equatable {
 
 package struct TrainerSaveSnapshot: Identifiable, Equatable {
     package let id: String
+    // Folder names are exact Worker keys. Swift String equality also equates
+    // canonical Unicode spellings and could retarget a tracking row menu.
+    let byteID: Data
     let name: String
     let createdAt: String
     let fileCount: Int
@@ -103,15 +106,28 @@ package struct TrainerSaveSnapshot: Identifiable, Equatable {
     let valid: Bool
     let newerSchemaVersion: String?
     let error: String
+    // A native confirmation belongs to one listing. The same backup ID
+    // and visible metadata can reappear after an intervening removal.
+    private(set) var observationID: UUID?
 
     init?(row: [String: Any]) { self.init(.legacy(row)) }
 
-    init?(wire: BackendFields) { self.init(.wire(wire)) }
+    init?(wire: BackendFields, observationID: UUID? = nil) {
+        self.init(.wire(wire))
+        self.observationID = observationID
+    }
+
+    func hasSameContents(as previous: Self) -> Bool {
+        var prior = previous
+        prior.observationID = observationID
+        return self == prior
+    }
 
     private init?(_ row: SaveObservationRow) {
         guard let id = row.string("id"),
               let name = row.string("name") else { return nil }
         self.id = id
+        self.byteID = Data(id.utf8)
         self.name = name
         self.createdAt = row.string("createdAt") ?? ""
         self.fileCount = row.integer("fileCount") ?? 0
@@ -202,11 +218,13 @@ struct TrainerSaveRetention: Equatable {
 }
 
 struct TrainerSaveLeftover: Identifiable, Equatable {
+    // An interrupted operation can reuse a filename. Retire its old
+    // controls and confirmation whenever the Worker replaces the listing.
+    let id = UUID()
     let name: String
     let kind: String
     let path: String
     let storageBytes: Int?
-    var id: String { name }
 
     init?(wire: BackendFields) {
         let row = SaveObservationRow.wire(wire)

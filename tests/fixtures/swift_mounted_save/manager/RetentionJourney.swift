@@ -565,7 +565,7 @@ enum RetentionJourney {
             }!
         }
         let changed = openDeletion()
-        model.rename(id: intended, name: "Changed during confirmation")
+        model.rename(model.snapshots.first { $0.id == intended }!, name: "Changed during confirmation")
         wait("rename did not reach confirmation") {
             !model.busy && model.snapshots.contains { $0.id == intended && $0.name == "Changed during confirmation" }
         }
@@ -594,10 +594,81 @@ enum RetentionJourney {
         check(hasText(host, localization.presentation("host.save.notice.deletedMany", arguments: ["2"])),
               "notice banner did not render formatted noticeArguments")
 
-        func fixture(_ command: String) {
+        func fixture(_ command: String, params: [String: Any] = [:]) {
             var done = false
-            session.send(command, operation: command, announceSuccess: false, completion: { done = $0 })
+            session.send(command, params: params, operation: command, announceSuccess: false, completion: { done = $0 })
             wait("\(command) did not complete") { done }
+        }
+        // Re-read while the native alert still holds the original item.
+        // A missing inventory does not prove that a capture is still idle.
+        func observe(_ result: [String: Any]) {
+            fixture("fixture.next_listing", params: result)
+            model.refresh()
+            wait("inventory observation did not complete") { !model.busy }
+            pump()
+        }
+        // A backup can disappear and reappear with the same displayed
+        // metadata while a native Restore or Delete confirmation is open.
+        let returned: [String: Any] = ["snapshots": [["id": "snap-returned", "name": "Returned", "valid": true]]]
+        observe(returned)
+        let originalBackup = model.snapshots[0]
+        let restoreCount = requests("core.save.restore", log: log).count
+        let returnedSheet = openRestore()
+        let restoreAction = namedNativeControl(returnedSheet, role: "AXButton", name: localization.localized("host.restore"))!
+        observe(["snapshots": []])
+        observe(returned)
+        _ = restoreAction.press()
+        check(!model.busy && !model.isCurrent(originalBackup) && model.canRestore(model.snapshots[0]) &&
+              requests("core.save.restore", log: log).count == restoreCount,
+              "a retired review restored a reappearing backup")
+        press(returnedSheet, title: localization.localized("host.cancel"))
+        wait("retired Restore did not close") { window.attachedSheet == nil }
+        let returnedSelection = nativeAccessibilityControls(host).first { $0.identifier == selectionPrefix + "snap-returned" }
+        check(returnedSelection?.press() == true, "could not select the newly listed backup")
+        pump()
+        let deleteCount = requests("core.save.delete", log: log).count
+        let deleteAction = openDeletion()
+        observe(["snapshots": []])
+        observe(returned)
+        deleteAction.performClick(nil)
+        wait("retired deletion alert did not dismiss") { window.attachedSheet == nil }
+        check(!model.busy && requests("core.save.delete", log: log).count == deleteCount,
+              "a retired review deleted a reappearing backup")
+
+        func capture(_ name: String) -> [String: Any] {
+            ["kind": "interruptedCapture", "name": name, "path": "/fixture/" + name, "storageBytes": 10]
+        }
+        let name = ".snapshot-caf\u{e9}"
+        let item = capture(name), decomposed = capture(name.decomposedStringWithCanonicalMapping)
+        let listing: [String: Any] = ["snapshots": [], "leftovers": [item]]
+        let replacements: [(String, [String: Any], Bool)] = [
+            ("omitted", ["snapshots": []], false),
+            ("failed", ["snapshots": [], "leftovers": [item], "stateRefreshFailed": true], false),
+            ("malformed", ["snapshots": [], "leftovers": "unreadable"], false),
+            ("duplicate", ["snapshots": [], "leftovers": [item, ["name": name]]], false),
+            ("Unicode twins", ["snapshots": [], "leftovers": [item, decomposed]], false),
+            ("different spelling", ["snapshots": [], "leftovers": [decomposed]], true),
+            ("reused name", listing, true),
+        ]
+        for (scenario, replacement, eligible) in replacements {
+            observe(listing)
+            let original = model.leftovers.first!
+            let remove = namedNativeControl(host, role: "AXButton", name: localization.localized("host.delete"))!
+            check(remove.enabled && remove.press(), "missing current leftover action")
+            wait("missing original leftover alert") { window.attachedSheet?.contentView != nil }
+            let alert = alertButtons(window.attachedSheet!.contentView!).first {
+                $0.title == localization.localized("host.deletePermanently")
+            }!
+            observe(replacement)
+            alert.performClick(nil)
+            wait("stale \(scenario) alert did not close") { window.attachedSheet == nil }
+            _ = remove.press()
+            pump()
+            model.deleteLeftover(original)
+            check(!model.busy && window.attachedSheet == nil && requests("core.save.delete_leftover", log: log).isEmpty,
+                  "retired \(scenario) action removed a leftover or started a fresh review")
+            check(model.leftovers.filter(model.canDeleteLeftover).count == (eligible ? 1 : 0),
+                  "wrong leftover eligibility after \(scenario)")
         }
         // Leftovers are named, sized and removed one at a time by the player.
         fixture("fixture.seed_leftovers")
@@ -645,6 +716,39 @@ enum RetentionJourney {
             check(!laterMenu.contains(localization.localized(title)), "\(title) was offered for a later version's backup")
         }
         fixture("fixture.clear_later_version")
+        model.refresh()
+        wait("later backup did not leave the Manager") { !model.busy && model.snapshots.isEmpty && model.pendingRestore == nil }
+
+        // AppKit keeps a menu alive while it tracks the user's choice.
+        // SwiftUI may rebind that same NSMenuItem to a replacement row.
+        let automatic: [String: Any] = ["id": "snap-caf\u{e9}", "name": "Reviewed", "valid": true,
+                                        "origin": "automaticPreEdit", "protected": true, "retentionEligible": true]
+        func revised(_ key: String, _ value: String) -> [String: Any] {
+            ["snapshots": [automatic.merging([key: value]) { _, new in new }]]
+        }
+        let changes: [(String, [String: Any])] = [
+            ("renamed", revised("name", "Replacement")),
+            ("Unicode", revised("id", "snap-cafe\u{301}")),
+            ("failed", ["snapshots": [automatic], "stateRefreshFailed": true]),
+            ("newer", revised("newerSchemaVersion", "2")),
+        ]
+        for (reason, change) in changes {
+            observe(["snapshots": [automatic]])
+            let before = requests("core.save.protect", log: log).count
+            openBackupMenu { menu in
+                let title = localization.localized("host.save.allowAutomaticCleanup")
+                guard let action = menu.items.first(where: { $0.title == title }), action.isEnabled else {
+                    check(false, "missing cleanup action before \(reason) refresh: \(menu.items.map(\.title))"); return
+                }
+                observe(change)
+                if let index = menu.items.firstIndex(where: { $0 === action }), action.isEnabled {
+                    menu.performActionForItem(at: index)
+                }
+            }
+            pump()
+            check(!model.busy && requests("core.save.protect", log: log).count == before,
+                  "a stale menu item released protection after the \(reason) observation")
+        }
 
         window.close()
 
