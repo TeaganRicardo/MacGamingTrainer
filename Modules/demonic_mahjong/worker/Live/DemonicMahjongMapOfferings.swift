@@ -5,11 +5,13 @@ enum DemonicMahjongMapOfferings {
         let owner: String
         let version: Int32
         let owned: [[Int32]]
+        let removable: [Int]
         let eligible: [[Int32]]?
         let canAdd: Bool
         static func validItem(_ row:[Int32])->Bool { row.count==2 && row[0]>0 && row[1]>=0 }
         var consistent: Bool {
             DemonicMahjongMatch.validOwner(owner) && owned.count<=512 && owned.allSatisfy(Self.validItem) &&
+                Set(removable).count == removable.count && removable.allSatisfy { owned.indices.contains($0) } &&
                 (eligible.map { $0.count<=1024 && $0.allSatisfy(Self.validItem) && Set($0).count==$0.count } ?? true)
         }
         var binding: BackendFields {
@@ -77,7 +79,7 @@ enum DemonicMahjongMapOfferings {
         }
         func admits(_ status:Status?)->Bool {
             guard valid,let status,status.consistent,status.owner==owner,status.version==version,status.owned==owned else {return false}
-            if operation == .add && !status.canAdd {return false}
+            if operation == .add ? !status.canAdd : !status.removable.contains(index) {return false}
             return newId==0 || status.eligible?.contains([newId,newLevel])==true
         }
         func confirms(_ status:Status?)->Bool {
@@ -108,7 +110,12 @@ enum DemonicMahjongMapOfferings {
                         catalog:DemonicMahjongSavedInventory.Catalog) {
         let unavailable=WorkbenchState.Text("demonicMahjong.issue.matchUnavailable")
         guard state.connected,let status,status.consistent else {
-            state.controls["acquireOfferingChoice"] = .init(issue:unavailable,choices:[])
+            let available = catalog.offeringLevels.keys.sorted().flatMap { id -> [WorkbenchState.Choice] in
+                (catalog.offeringLevels[id] ?? []).enumerated().compactMap { level,term in
+                    names[term].flatMap{DemonicMahjongInventory.browseChoice(id:"\(id):\(level)",names:$0)}
+                }
+            }
+            state.controls["acquireOfferingChoice"] = .init(issue:available.isEmpty ? unavailable:nil,choices:available)
             state.controls["acquireOffering"] = .init(issue:unavailable)
             state.controls["replaceOffering"] = .init(issue:unavailable)
             state.controls["offeringReplacement"] = .init(issue:unavailable)
@@ -123,22 +130,24 @@ enum DemonicMahjongMapOfferings {
             return ["en":"\(index+1) · \(en)","zh-CN":"\(index+1) · \(zh)"]
         }
         let rows:[WorkbenchState.Choice]=status.owned.indices.compactMap { index in
-            labels(status.owned[index],index:index).map{.init(id:status.subject(index),names:$0)}
+            labels(status.owned[index],index:index).map{DemonicMahjongInventory.catalogChoice(id:status.subject(index),names:$0)}
         }
         let choices:[WorkbenchState.Choice]=(status.eligible ?? []).compactMap { row in
-            labels(row).map{.init(id:"\(row[0]):\(row[1])",names:$0)}
+            labels(row).map{DemonicMahjongInventory.catalogChoice(id:"\(row[0]):\(row[1])",names:$0)}
         }
         let binding=status.binding
         state.controls["offeringInstance"] = .init(issue:rows.isEmpty ? unavailable:nil,choices:rows,
             selected:rows.first.map{.string($0.id)},selectionOwner:binding)
-        let removeBinding=writable && !rows.isEmpty ? binding:nil
+        let removable = Set(status.removable.map(status.subject))
+        let removeSubjects = rows.map(\.id).filter(removable.contains)
+        let removeBinding=writable && !removeSubjects.isEmpty ? binding:nil
         state.controls["removeOffering"] = .init(issue:removeBinding==nil ? unavailable:nil,binding:removeBinding,
-            allowedSubjects:removeBinding==nil ? []:rows.map(\.id))
+            allowedSubjects:removeBinding==nil ? []:removeSubjects)
         var variants=[String:WorkbenchState.InputVariant](), subjects=[String]()
         let known=Set(rows.map(\.id))
         for index in status.owned.indices {
             let subject=status.subject(index),row=status.owned[index]
-            guard known.contains(subject) else {continue}
+            guard known.contains(subject),removable.contains(subject) else {continue}
             let options=choices.filter{$0.id != "\(row[0]):\(row[1])"}
             variants[subject] = .init(selected:options.first.map{.string($0.id)},choices:options,issue:options.isEmpty ? unavailable:nil)
             if !options.isEmpty {subjects.append(subject)}

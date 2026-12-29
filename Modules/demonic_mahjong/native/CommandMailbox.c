@@ -45,9 +45,16 @@ static void mahjong_rendezvous_queued(uint32_t peer_pid) {
 #define MGT_MAILBOX_HAS_CONTROL 1
 #define MGT_MAILBOX_DISCARDS_OBSERVATIONS 1
 #define MGT_MAILBOX_RETAINS_RECEIPT 1
+#define MGT_MAILBOX_RETAINS_REFUSALS 1
 typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MailboxConsumer.h"
 #include "MahjongManaged.h"
+#include "MahjongDeferredClaim.h"
+static bool mahjongEffectLeaseCurrent(void) {
+    uint64_t epoch=atomic_load_explicit(&mahjong_watch.activeEpoch,memory_order_acquire);
+    if(!deferredEffectLeaseAllows(active_lease.slot,process_tainted,epoch,false))return false;
+    return !mgtLeaseLost(&mahjong_watch);
+}
 #include "MahjongMatch.h"
 #include "MahjongTiles.h"
 #include "MahjongNextDraw.h"
@@ -75,7 +82,6 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongMapOfferings.h"
 #include "MahjongMapSpirits.h"
 #include "MahjongMapSpiritReplace.h"
-#include "MahjongDeferredClaim.h"
 #include "MahjongOfferingGuard.h"
 #include "MahjongSpeedHook.h"
 #include "MahjongProgression.h"
@@ -86,11 +92,9 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongCollectionDiscovery.h"
 #include "MahjongTalentProgression.h"
 #include "MahjongDifficulty.h"
+#include "MahjongRestorePreferences.h"
 
-enum { INVALID_PACKET = -10, OBSERVATION_FAILED = -11, MUTATION_REFUSED = -20, MUTATION_UNCONFIRMED = -21, MUTATION_UNFINISHED = -22 };
-static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
-    return status == INVALID_PACKET || status == OBSERVATION_FAILED || status == MUTATION_REFUSED;
-}
+#include "MahjongMailboxPolicy.h"
 static int mgtMailboxIsReady(void) {
     return atomic_load_explicit(&mahjong_unity_started, memory_order_acquire);
 }
@@ -361,7 +365,54 @@ static void startSpiritReplacement(MailboxLease *lease,const MGTMailboxRequest *
     dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,6*NSEC_PER_SEC),
         dispatch_get_main_queue(),(void*)(uintptr_t)epoch,spiritReplacementDeadline);
 }
+// All lines are parsed and checked for duplicate semantic preferences before
+// applying any setting. The final report is one authenticated terminal receipt.
+static void restorePreferences(MailboxLease *lease,const MGTMailboxRequest *request,uint64_t started) {
+    RestoreLine lines[RESTORE_LIMIT];RestoreEntry entries[RESTORE_LIMIT];
+    size_t count=0;uint32_t seen=0;
+    if(!splitRestoreLines(request,lines,&count))goto invalid;
+    for(size_t i=0;i<count;++i){
+        if(!parseRestoreEntry(&lines[i],&entries[i]))goto invalid;
+        if(!admitRestoreKey(&seen,entries[i].key))goto invalid;
+    }
+    static char reply[MGT_MAILBOX_RESULT_CAPACITY];
+    int length=snprintf(reply,sizeof(reply),"{\"command\":\"restore_preferences\",\"entries\":[");
+    bool confirmed=true;
+    for(size_t i=0;i<count;++i){
+        // Stop after an ambiguous sub-write; never replay following settings
+        // while the actual state of this action is not known.
+        RestoreResult result={0};
+        if(confirmed&&mahjongEffectLeaseCurrent())result=executeRestoreEntry(&entries[i]);
+        if(result.started&&!result.confirmed)confirmed=false;
+        if(i)reply[length++]=',';
+        int n=formatRestoreResult(reply+length,sizeof(reply)-(size_t)length,&lines[i],result);
+        if(n<0||(size_t)n>=sizeof(reply)-(size_t)length)goto unconfirmed;
+        length+=n;
+    }
+    const char tail[]="],\"status\":";
+    memcpy(reply+length,tail,sizeof(tail)-1);length+=sizeof(tail)-1;
+    int n=formatStatus(reply+length,sizeof(reply)-(size_t)length-1,true);
+    if(n<=0||(size_t)n>=sizeof(reply)-(size_t)length-1)goto unconfirmed;
+    length+=n;reply[length++]='}';
+    finishRequest(lease,request,confirmed?MGT_MAILBOX_SUCCESS:MGT_MAILBOX_ERROR,
+        confirmed?0:MUTATION_UNCONFIRMED,reply,(size_t)length,started);
+    return;
+invalid:
+    {
+        const char error[]="invalid";
+        finishRequest(lease,request,MGT_MAILBOX_ERROR,INVALID_PACKET,error,sizeof(error)-1,started);
+        return;
+    }
+unconfirmed:
+    {
+        const char error[]="mutation_readback";
+        finishRequest(lease,request,MGT_MAILBOX_ERROR,MUTATION_UNCONFIRMED,error,sizeof(error)-1,started);
+    }
+}
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
+    if(request->length>=sizeof(RESTORE_PREFIX)-1&&!memcmp(request->source,RESTORE_PREFIX,sizeof(RESTORE_PREFIX)-1)){
+        restorePreferences(lease,request,started);return;
+    }
     if (request->length == 6 && memcmp(request->source, "status", 6) == 0) {
         static char reply[MGT_MAILBOX_RESULT_CAPACITY - 4096];
         int length = formatStatus(reply, sizeof(reply), true);

@@ -37,6 +37,12 @@ def check(worker: Path, manifest: Path):
         {"id": "after", "command": "status"},
         {"id": "speedDeferred", "command": "set_game_speed", "params": {"value": 1.75}},
         {"id": "speedStatus", "command": "status"},
+        {"id": "healthDeferred", "command": "set_match_guard", "params": {"vital": "health", "enabled": True}},
+        {"id": "goldDeferred", "command": "gold_multiplier", "params": {"value": 2}},
+        {"id": "offeringDeferred", "command": "keep_offerings", "params": {"enabled": True}},
+        {"id": "scoreDeferred", "command": "set_score_effect", "params": {"effect": "ordinary", "value": 1.5}},
+        {"id": "staleBound", "command": "set_match_guard", "params": {"vital": "soul", "enabled": True, "guardOwner": "a" * 32}},
+        {"id": "ownerBound", "command": "set_score_effect", "params": {"effect": "base", "value": 100}},
         {"id": "profileSave", "command": "save_profile", "params": {"name": "Fixture Speed", "shortcuts": shortcuts}},
         {"id": "profileList", "command": "list_profiles"},
         {"id": "speedDetach", "command": "local_disconnect"},
@@ -54,7 +60,12 @@ def check(worker: Path, manifest: Path):
         replies = worker_exchange(worker, manifest, home, requests)
         root = home / "Library/Application Support/MacGamingTrainer/demonic_mahjong/profiles"
         records = [json.loads(file.read_text()) for file in root.glob("*.json")]
-        assert len(records) == 1 and records[0]["settings"] == {"speedPoints": 175}, records
+        assert len(records) == 1, records
+        saved = records[0]["settings"]
+        assert saved == {"speedPoints": 175, "infiniteHealth": True, "infiniteSoul": False,
+            "infiniteGold": False, "keepOfferings": True, "freeMetaPurchases": False,
+            "infiniteAltarRerolls": False, "opponentNoScore": False, "coinMultiplierPoints": 200,
+            "finalScorePoints": 100, "ordinaryScorePoints": 150, "independentScorePoints": 100}, saved
         assert records[0]["shortcuts"] == shortcuts, records
     assert [reply["id"] for reply in replies] == [req["id"] for req in requests]
     results = {reply["id"]: reply for reply in replies}
@@ -87,7 +98,10 @@ def check(worker: Path, manifest: Path):
     for control_id, reading in before["controls"].items():
         assert reading.get("issue", {}).get("key") != "demonicMahjong.issue.planned", control_id
         assert reading.get("binding") is None and reading.get("active") is not True, control_id
-        assert not reading.get("choices") or control_id == "gameSpeed", control_id
+        # Read-only known static catalog inputs may browse real names, but
+        # their action cannot acquire physical ownership when detached.
+        if reading.get("choices"):
+            assert control_id in {"gameSpeed", "addHandTileChoice", "addDeckTileChoice", "acquireRelicChoice", "acquireOfferingChoice"}, control_id
     if sys.platform == "linux":
         assert results["unidentified"]["error"]["code"] == "target_unidentified", results["unidentified"]
         assert results["absent"]["error"]["code"] == "not_ready", results["absent"]
@@ -108,6 +122,21 @@ def check(worker: Path, manifest: Path):
         assert speed["value"] == value and speed["readback"]["kind"] == "configured", speed
         assert "value" not in speed["readback"] or speed["readback"]["value"] is None
     assert results["invalidRestore"]["error"]["code"] == "invalid_request"
+    assert results["staleBound"]["ok"] is False
+    assert results["ownerBound"]["error"]["code"] == "invalid_request"
+    for step in ("scoreDeferred", "speedDetach", "profileLoad"):
+        reply = results[step]["result"]["workbench"]
+        assert reply["settings"] == saved, (step, reply["settings"])
+        for control in ("infiniteHealth", "keepOfferings"):
+            assert reply["controls"][control]["value"] is True
+            assert reply["controls"][control].get("active") is not True and not reply["controls"][control].get("binding")
+        for control, actual in (("coinMultiplier", 2), ("scoreMultiplier", 1.5)):
+            item = reply["controls"][control]
+            assert item["value"] == actual and item["readback"]["kind"] == "configured" and item["readback"].get("value") is None
+    for step in ("speedRestored", "speedCleared", "speedAfter"):
+        reply = results[step]["result"]["workbench"]
+        assert reply["settings"]["infiniteHealth"] is False and reply["settings"]["keepOfferings"] is False
+        assert reply["settings"]["coinMultiplierPoints"] == 100 and reply["settings"]["ordinaryScorePoints"] == 100
     for id in ("profileSave", "profileList", "profileLoad"):
         assert [row["name"] for row in results[id]["result"]["profiles"]] == ["Fixture Speed"], results[id]
     assert results["profileLoad"]["result"]["shortcuts"] == shortcuts

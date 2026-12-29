@@ -28,7 +28,8 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         let editors = workbench.editors.flatMap(\.inputs).filter { $0.kind == .choice }.map(\.id)
         journey.require(editors.allSatisfy { model.state?.choices($0).isEmpty != false },
                         "detached editor retained review examples rather than actual catalog choices")
-        for row in workbench.rows where row.id != "gameSpeed" {
+        let configurable = Set(effects.filter { $0 != "oneHealthChallenge" } + ["gameSpeed"])
+        for row in workbench.rows where !configurable.contains(row.id) {
             journey.require(model.state?.controls[row.id]?.binding == nil && model.unavailableReason(row) != nil,
                             "detached action acquired an owner: " + row.id)
         }
@@ -42,17 +43,23 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
             value("gameSpeed")?.number == 1.5 && model.state?.controls["gameSpeed"]?.readback?.value == nil
         }
         journey.require(!model.connected, "offline speed intent connected the game")
+        journey.press("trainer.toggle.infiniteHealth")
+        settled("ordinary guard is configured only when detached") {
+            value("infiniteHealth") == .bool(true) && model.state?.controls["infiniteHealth"]?.active != true &&
+                model.state?.controls["infiniteHealth"]?.binding == nil
+        }
         var saved = false
         model.saveProfile("Mahjong mounted speed") { saved = $0 }
         settled("actual detached preference saved") { saved }
         model.disableAll()
-        settled("Disable All clears detached speed") { value("gameSpeed")?.number == 1 }
+        settled("Disable All clears detached preferences") { value("gameSpeed")?.number == 1 && value("infiniteHealth") == .bool(false) }
         model.loadProfile("Mahjong mounted speed")
         settled("restored preference remains deferred") {
-            value("gameSpeed")?.number == 1.5 && model.state?.controls["gameSpeed"]?.readback?.value == nil
+            value("gameSpeed")?.number == 1.5 && model.state?.controls["gameSpeed"]?.readback?.value == nil &&
+                value("infiniteHealth") == .bool(true) && model.state?.controls["infiniteHealth"]?.active != true
         }
         model.disableAll()
-        settled("neutral speed before quit") { value("gameSpeed")?.number == 1 }
+        settled("neutral preferences before quit") { value("gameSpeed")?.number == 1 && value("infiniteHealth") == .bool(false) }
 
         // Same generic Core compound cards, not a second module-drawn UI.
         journey.checkEditorLayouts(model, state: "detached", lines: [

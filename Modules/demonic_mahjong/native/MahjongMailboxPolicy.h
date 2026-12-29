@@ -1,0 +1,8 @@
+#ifndef MGT_MAHJONG_MAILBOX_POLICY_H
+#define MGT_MAHJONG_MAILBOX_POLICY_H
+#include <stdint.h>
+enum { INVALID_PACKET=-10, OBSERVATION_FAILED=-11, MUTATION_REFUSED=-20, MUTATION_UNCONFIRMED=-21, MUTATION_UNFINISHED=-22 };
+static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
+    return status==INVALID_PACKET||status==OBSERVATION_FAILED||status==MUTATION_REFUSED;
+}
+#endif

@@ -163,11 +163,11 @@ static const uint8_t eventOriginal[][16]={
     {0xf5,0x03,0x00,0xaa,0x60,0x1a,0x40,0xf9,0x20,0x0b,0x00,0xb4,0x21,0x03,0x40,0xf9}
 };
 __attribute__((used,noinline)) static int32_t eventRoll(Object *controller,int32_t stock,int32_t total){
-    if(!eventInstalled[0]||!eventInstalled[1]||eventState!=EVENT_ARMED||!eventRootAdmitted||!pthread_main_np())return stock;
+    if(!eventInstalled[0]||!eventInstalled[1]||eventState!=EVENT_ARMED||!eventRootAdmitted||!pthread_main_np()||!mahjongEffectLeaseCurrent())return stock;
     EventChoiceSnapshot snapshot;EventChoiceRow *row;int32_t forced;
     if(!readEventChoices(&snapshot,false)||snapshot.controller!=controller||
         !eventSameIntent(&snapshot,&row)||snapshot.total!=total||
-        !eventThreshold(row->prefix,row->weight,total,&forced)){
+        !eventThreshold(row->prefix,row->weight,total,&forced)||!mahjongEffectLeaseCurrent()){
         eventState=EVENT_EXPIRED;return stock;
     }
     eventBeforeCount=snapshot.count;eventRootAdmitted=false;
@@ -189,7 +189,7 @@ __attribute__((used,naked,noinline)) static Object *eventRootOriginal(Object *gl
 }
 __attribute__((used,noinline)) static Object *eventRoot(Object *global,const Method *method){
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
-    bool armed=caller==eventImage+0x37d14b4&&pthread_main_np()&&eventState==EVENT_ARMED;
+    bool armed=caller==eventImage+0x37d14b4&&pthread_main_np()&&eventState==EVENT_ARMED&&mahjongEffectLeaseCurrent();
     eventRootAdmitted=armed;
     Object *result=eventRootOriginal(global,method);
     eventRootAdmitted=false;

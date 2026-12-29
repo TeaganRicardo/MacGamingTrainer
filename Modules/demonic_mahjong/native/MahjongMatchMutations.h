@@ -215,11 +215,12 @@ static MatchOutcome executeMatchForceWin(MatchForceWinRequest request,int32_t *a
     MahjongMatchObservation before;MatchOwners owners;
     *hasActual=false;
     if(!matchAPI.forceWin||!matchAPI.decimalCompare||strcmp(scoreBinding.token,request.owner)||
-       !observeMatchOwner(&before,&owners)||!sameScoreBinding(owners.score)||
-       !forceWinScoreAdmissible(before.playerScore))return MATCH_NOT_STARTED;
+       !observeMatchOwner(&before,&owners)||!sameScoreBinding(owners.score))return MATCH_NOT_STARTED;
     // The game's DebugForceWin adds one player point, neutralizes the AI
     // total, and enters its ordinary settlement. A negative trainer score
     // must first become zero so this action cannot produce a losing result.
+    // Native AddPlayerScore catches OverflowException and saturates at
+    // Decimal.MaxValue, preserving the normal winning path at the maximum.
     if(before.playerScore.value[0]=='-') {
         MatchScoreRequest prep={.side="player",.player=true,.requested=0};
         memcpy(prep.owner,request.owner,sizeof(prep.owner));

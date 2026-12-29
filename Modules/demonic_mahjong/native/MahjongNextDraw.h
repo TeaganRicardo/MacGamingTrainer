@@ -38,7 +38,7 @@ __attribute__((used,naked,noinline)) static Object *nextDrawOriginal(Object *dec
 __attribute__((used,noinline)) static Object *nextDrawHook(Object *deck,int32_t count,const Method *method) {
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
     if(!nextDrawInstalled||nextDrawState!=NEXT_ARMED||!pthread_main_np()||caller<nextDrawImage||
-        !nextDrawPlayerCaller(caller-nextDrawImage)||count<=0)
+        !nextDrawPlayerCaller(caller-nextDrawImage)||count<=0||!mahjongEffectLeaseCurrent())
         return nextDrawOriginal(deck,count,method);
     TileZone before={0},reordered={0},after={0};
     if(!readTileZone(TILE_DECK,&before)||!sameRunBinding(&nextDrawRun,before.owner)||deck!=before.owner.refs[2]) {
@@ -52,7 +52,7 @@ __attribute__((used,noinline)) static Object *nextDrawHook(Object *deck,int32_t 
             selected=nativeLegalReadyIndex(&before);
         disposeTileZone(&hand);
     } else selected=nextDrawIndex(&before,nextDrawTarget);
-    if(selected<0||count>before.count) {
+    if(selected<0||count>before.count||!mahjongEffectLeaseCurrent()) {
         finishNextDraw(NEXT_EXPIRED);disposeTileZone(&before);
         return nextDrawOriginal(deck,count,method);
     }

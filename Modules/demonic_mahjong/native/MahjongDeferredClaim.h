@@ -19,4 +19,10 @@ static bool deferredClaimMayContinue(const MahjongDeferredClaim *claim,
                                      MGTMailboxSlot *active,uint64_t hi,uint64_t lo,uint64_t epoch) {
     return deferredClaimMatches(claim,active,hi,lo,epoch)&&mgt_mailbox_flags(active)==0;
 }
+// Game-event admission: no effect can start after the authenticated lease
+// closes or its owner watch is lost. The caller checks the current producer
+// at the event boundary; this is never polled while idle.
+static bool deferredEffectLeaseAllows(const MGTMailboxSlot *slot,bool tainted,uint64_t watchEpoch,bool watchLost) {
+    return slot&&!tainted&&watchEpoch&&!watchLost&&mgt_mailbox_flags(slot)==0;
+}
 #endif

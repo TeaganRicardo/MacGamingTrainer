@@ -247,9 +247,9 @@ static bool bindRunOwner(MatchBinding *binding,MatchOwner owner) {
 static void clearDrawBinding(void) { clearMatchBinding(&drawBinding); }
 static void clearScoreBinding(void) { clearMatchBinding(&scoreBinding); }
 static void clearWinBinding(void) { clearMatchBinding(&winBinding); }
-static bool sameWinBinding(MatchWinOwner owner) { return sameMatchBinding(&winBinding, owner); }
-static bool sameDrawBinding(MatchDrawOwner owner) { return sameMatchBinding(&drawBinding, owner); }
-static bool sameScoreBinding(MatchScoreOwner owner) { return sameMatchBinding(&scoreBinding, owner); }
+static bool sameWinBinding(MatchWinOwner owner) { return sameRunBinding(&winBinding, owner); }
+static bool sameDrawBinding(MatchDrawOwner owner) { return sameRunBinding(&drawBinding, owner); }
+static bool sameScoreBinding(MatchScoreOwner owner) { return sameRunBinding(&scoreBinding, owner); }
 static uint64_t matchSaveSeed(int32_t battle, int32_t slot) {
     return ((uint64_t)(uint32_t)battle<<32) | (uint32_t)slot;
 }
@@ -357,26 +357,20 @@ static bool observeMatchOwner(MahjongMatchObservation *out, MatchOwners *owners)
     }
     return true;
 }
-// DebugForceWin first neutralizes the opponent, then adds exactly one
-// Decimal point to the player. Avoid the known partial write when the score
-// has already saturated at Decimal.MaxValue through ordinary scoring.
-static bool forceWinScoreAdmissible(MatchDecimal player) {
-    return player.present && strcmp(player.value,"79228162514264337593543950335")!=0;
-}
 static bool observeMatch(MahjongMatchObservation *out) {
     MatchOwners owners;
     bool ok = observeMatchOwner(out, &owners);
-    if (ok && matchAPI.addDraws && owners.draw.count && bindMatchOwner(&drawBinding, owners.draw))
+    if (ok && matchAPI.addDraws && owners.draw.count && bindRunOwner(&drawBinding, owners.draw))
         memcpy(out->drawOwner, drawBinding.token, sizeof(out->drawOwner));
     else
         clearDrawBinding();
     if (ok && matchAPI.addPlayerScore && matchAPI.setOpponentScore && matchAPI.decimalFromInt64 &&
-        matchAPI.decimalSubtract && owners.score.count && bindMatchOwner(&scoreBinding, owners.score))
+        matchAPI.decimalSubtract && owners.score.count && bindRunOwner(&scoreBinding, owners.score))
         memcpy(out->scoreOwner, scoreBinding.token, sizeof(out->scoreOwner));
     else
         clearScoreBinding();
-    out->canForceWin = out->scoreOwner[0] && matchAPI.forceWin && matchAPI.decimalCompare && forceWinScoreAdmissible(out->playerScore);
-    if (ok && matchAPI.changeWinSlots && owners.win.count && bindMatchOwner(&winBinding, owners.win))
+    out->canForceWin = out->scoreOwner[0] && matchAPI.forceWin && matchAPI.decimalCompare;
+    if (ok && matchAPI.changeWinSlots && owners.win.count && bindRunOwner(&winBinding, owners.win))
         memcpy(out->winOwner, winBinding.token, sizeof(out->winOwner));
     else
         clearWinBinding();

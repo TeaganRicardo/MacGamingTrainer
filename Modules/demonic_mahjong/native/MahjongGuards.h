@@ -96,7 +96,7 @@ static MatchOutcome executeGuard(GuardRequest request,int32_t *actual,bool *hasA
     MapGuardValue map;
     if(!strcmp(vital->token,request.owner)&&readVitals(&before)){
         subject=request.kind==GUARD_HEALTH?before.healthOwner:before.soulOwner;
-        useMatch=subject.count&&sameMatchBinding(vital,subject);
+        useMatch=subject.count&&sameRunBinding(vital,subject);
     }
     if(!useMatch&&
         (strcmp(mapGuardBinding[request.kind].token,request.owner)||!readMapGuardValue(request.kind,&map)||

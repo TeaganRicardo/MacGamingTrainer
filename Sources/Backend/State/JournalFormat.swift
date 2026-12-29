@@ -26,6 +26,11 @@ enum JournalFormat: RecoveryCodec, Sendable {
         }
     }
 
+    var supportsDurableRefusals: Bool {
+        if case .availableReceipts = self { return true }
+        return false
+    }
+
     /// The previous version this format still reads.
     private var migratedVersion: Int? {
         switch self {
@@ -69,7 +74,7 @@ enum JournalFormat: RecoveryCodec, Sendable {
             } else {
                 let receipt = document["receipt"] as? [String: Any]
                 guard receipt != nil || document["receipt"] is NSNull,
-                      let outcome = (document["outcome"] as? String).flatMap(RecoveryOutcome.init) else {
+                      let outcome = (document["outcome"] as? String).flatMap(RecoveryOutcome.init), outcome != .refused else {
                     throw BackendStorageError.malformed
                 }
                 var requestID = receipt?["requestId"] as? String
@@ -119,8 +124,12 @@ enum JournalFormat: RecoveryCodec, Sendable {
                     }
                     ownedMailbox = key
                 } else { ownedMailbox = nil }
-                return .init(id: id, method: method, requestID: requestID,
-                             outcome: outcome, receipt: row["receipt"] as? [String: Any], ownedMailbox: ownedMailbox)
+                let entry = RecoveryDocument.Entry(id: id, method: method, requestID: requestID,
+                    outcome: outcome, receipt: row["receipt"] as? [String: Any], ownedMailbox: ownedMailbox)
+                guard outcome != .refused || (allowsProofContext && withMailbox && entry.refusalStatus != nil) else {
+                    throw BackendStorageError.malformed
+                }
+                return entry
             }
         }
         return RecoveryDocument(lifetime: lifetime, requests: rows)

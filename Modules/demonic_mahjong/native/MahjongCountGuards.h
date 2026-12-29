@@ -27,7 +27,7 @@ static MatchOwner readCountGuard(CountGuardKind kind,MahjongMatchObservation *ma
 static bool countGuardSame(CountGuardKind kind,MatchOwner owner){
     MatchBinding *binding=&countGuardOwner[kind];
     if(!binding->token[0]||!owner.count)return false;
-    if(sameMatchBinding(binding,owner))return true;
+    if(sameRunBinding(binding,owner))return true;
     clearCountGuard(kind);return false;
 }
 __attribute__((used,naked,noinline)) static void drawGuardOriginal(Object *counter,int32_t delta,uint8_t effect,const Method *method){
@@ -134,10 +134,10 @@ static MatchOutcome executeCountGuard(CountGuardRequest req,int32_t *actual,bool
     if(!req.requested){clearCountGuard(req.kind);*actual=0;*hasActual=true;return MATCH_CONFIRMED;}
     MatchBinding *binding=req.kind==COUNT_DRAW?&drawBinding:&winBinding;
     MahjongMatchObservation match;MatchOwner owner=readCountGuard(req.kind,&match);
-    if(strcmp(binding->token,req.owner)||!sameMatchBinding(binding,owner)||!installCountGuard(req.kind))
+    if(strcmp(binding->token,req.owner)||!sameRunBinding(binding,owner)||!installCountGuard(req.kind))
         return MATCH_NOT_STARTED;
     owner=readCountGuard(req.kind,&match);
-    if(!sameMatchBinding(binding,owner)||!bindMatchOwner(&countGuardOwner[req.kind],owner))return MATCH_NOT_STARTED;
+    if(!sameRunBinding(binding,owner)||!bindRunOwner(&countGuardOwner[req.kind],owner))return MATCH_NOT_STARTED;
     *actual=1;*hasActual=true;return MATCH_CONFIRMED;
 }
 static void formatCountGuards(char text[512]){
@@ -146,7 +146,7 @@ static void formatCountGuards(char text[512]){
         CountGuardKind kind=(CountGuardKind)i;
         MatchBinding *binding=kind==COUNT_DRAW?&drawBinding:&winBinding;
         MahjongMatchObservation match;MatchOwner owner=readCountGuard(kind,&match);
-        bool available=countGuardAvailable(kind)&&sameMatchBinding(binding,owner);
+        bool available=countGuardAvailable(kind)&&sameRunBinding(binding,owner);
         bool same=countGuardSame(kind,owner);
         if(!owner.count&&match.owner==OWNER_ABSENT)clearCountGuard(kind);
         if(match.roundEndedKnown&&match.roundEnded)clearCountGuard(kind);

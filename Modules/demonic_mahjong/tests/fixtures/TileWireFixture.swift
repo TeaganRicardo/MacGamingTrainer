@@ -202,6 +202,124 @@ enum TileWireFixture {
                   page.controls["replaceDeckTile"]?.allowedSubjects?.count == 2 &&
                   page.controls["addDeckTile"]?.binding?["tileVersion"] == .integer(7),
                   "actual physical choices and scoped bindings")
+        try catalogBrowse()
+        try preferences()
         print("demonic_mahjong_tile_wire_ok")
+    }
+
+    private static func catalogBrowse() throws {
+        let term="Offering/Individual/1_00d433c943a00554fb9c061bff62a072/Name"
+        let relic="Relic/Individual/1_39d00f5e0bea4e1479105b27e80d1685/Name"
+        let names=[term:["en":"Tribute lv.2","zh-CN":"祭品 Lv.2"],relic:["en":"Bamboo Basket","zh-CN":"竹餐篮"]]
+        var state=WorkbenchState(connected:false,controls:[:])
+        DemonicMahjongTiles.project(&state,status:nil,writable:false)
+        DemonicMahjongMapRelics.project(&state,status:nil,writable:false,names:names,idTerms:["1":relic])
+        DemonicMahjongMapOfferings.project(&state,status:nil,writable:false,names:names,
+            catalog:.init(capacity:[:],offeringLevels:["1":[term]]))
+        for (input, action, count) in [("addHandTileChoice","addHandTile",34),
+                ("addDeckTileChoice","addDeckTile",34),("acquireRelicChoice","acquireRelic",1),
+                ("acquireOfferingChoice","acquireOffering",1)] {
+            let choices=state.controls[input]?.choices ?? []
+            try check(choices.count==count && choices.allSatisfy{$0.id.hasPrefix("catalog:") && $0.enabled==false && $0.browsable==true} &&
+                state.controls[input]?.selected==nil && state.controls[action]?.binding==nil && state.controls[action]?.issue != nil,
+                "detached catalog labels cannot authorize a native mutation")
+        }
+        let tribute=state.controls["acquireOfferingChoice"]?.choices?.first
+        try check(tribute?.names?["en"]=="Tribute" && tribute?.names?["zh-CN"]=="祭品" && tribute?.detail?.count==2,
+                  "exact same level is muted detail in both languages")
+        let divergent=DemonicMahjongInventory.catalogChoice(id:"x",names:["en":"Name lv.1","zh-CN":"名称 lv.2"])
+        try check(divergent.names?["en"]=="Name lv.1" && divergent.detail==nil,
+                  "do not invent a level when actual localization disagrees")
+    }
+
+    private static func preferences() throws {
+        let healthOwner = "33333333333333333333333333333333"
+        let goldOwner = "44444444444444444444444444444444"
+        let otherOwner = "55555555555555555555555555555555"
+        func bytes(_ value:[String:Any]) throws -> Data { try JSONSerialization.data(withJSONObject:value) }
+        func raw(health:Bool = false,gold:Int = 100,speed:Double = 1.0,ownerAvailable:Bool = true,changedOwner:Bool = false) -> [String:Any] {
+            ["command":"status","runtimeReady":true,"managerObservation":"present","managerInstance":7,
+             "globalObservation":"absent","saveObservation":"absent","hasSaver":false,"currencyWritable":false,
+             "healthGuardOwner":ownerAvailable ? (changedOwner ? otherOwner:healthOwner) as Any:NSNull(),
+             "healthGuardAvailable":ownerAvailable,"healthGuardEnabled":health,"healthGuard":ownerAvailable ? health as Any:NSNull(),
+             "goldMultiplierOwner":ownerAvailable ? goldOwner as Any:NSNull(),"goldMultiplierAvailable":ownerAvailable,
+             "goldMultiplierPoints":gold,"goldMultiplierActive":ownerAvailable ? (gold != 100) as Any:NSNull(),
+             "speedAvailable":true,"speed":speed]
+        }
+        func decode(_ value:[String:Any]) throws -> DemonicMahjongNativeStatus {
+            try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(value))
+        }
+        let defaultSettings = DemonicMahjongSettings()
+        let settings = defaultSettings
+            .applying(.init(key:.speedPoints,points:175))
+            .applying(.init(key:.infiniteHealth,points:1))
+            .applying(.init(key:.coinMultiplierPoints,points:150))
+        let restored = try DemonicMahjongSettings(fields:settings.fields)
+        try check(restored == settings && restored.speedPoints == 175,"full reusable preference round trip")
+        let legacy = try DemonicMahjongSettings(fields:["speedPoints":.integer(125)])
+        try check(legacy.speedPoints == 125 && legacy.value(.infiniteHealth) == 0,"earlier speed-only settings migrate defaults")
+        try check(settings.fields["nextDrawOwner"]==nil && settings.fields["baseScoreTarget"]==nil &&
+                  settings.fields["oneHealthChallenge"]==nil,"no owner-bound values, challenge or one-shot persisted")
+        let offline = try DemonicMahjongSettings.delta(command:"set_match_guard",fields:["vital":.string("health"),"enabled":.bool(true)])
+        let fixed = try DemonicMahjongSettings.delta(command:"set_score_effect",fields:["effect":.string("base"),"value":.integer(800)])
+        try check(offline == .init(key:.infiniteHealth,points:1) && fixed==nil,"offline stable setting accepted, fixed targets excluded")
+        let initial = try decode(raw())
+        let plan = try settings.restorationPlan(status:initial)
+        try check(plan.count == 3 && plan.first?.0.key == .speedPoints && !settings.isSatisfied(status:initial),
+                  "serial restore uses exactly known available domains")
+        let inconsistent = try decode(raw().merging(["healthGuardOwner":"unknown"]) { _,new in new })
+        let unaffected = try settings.restorationPlan(status:inconsistent)
+        try check(unaffected.map{ $0.0.key } == [.speedPoints,.coinMultiplierPoints],
+                  "one inconsistent native domain cannot suppress unrelated preference restoration")
+        let ownerless = try decode(raw(ownerAvailable:false))
+        let available = try settings.restorationPlan(status:ownerless)
+        try check(available.count == 1 && available.first?.0.key == .speedPoints && !settings.isSatisfied(status:ownerless),
+                  "unavailable current owner remains pending; old identity is never reconstructed")
+        guard let aggregate = try DemonicMahjongRestorePreferences.mutation(plan:plan) else { throw Failure(message:"aggregate preference packet") }
+        let sources = String(decoding:aggregate.packet,as:UTF8.self).split(separator:"\n").map(String.init)
+        try check(sources == ["restore_preferences:","speed:175","match_guard:\(healthOwner):health:1","gold_multiplier:\(goldOwner):150"],
+                  "one aggregate native command carries exact current owners")
+        try check(aggregate.admits(initial) && !aggregate.admits(try decode(raw(changedOwner:true))),"stale aggregate owner refused before send")
+        try check(DemonicMahjongSettings.recoveryDelta(mutation:plan[1].1) == .init(key:.infiniteHealth,points:1) &&
+                  DemonicMahjongRestorePreferences.recoveredSettings(context:aggregate.proofContext)==nil,
+                  "reconnect aggregate is not a new accepted setting")
+        guard let explicitProfile=try DemonicMahjongRestorePreferences.mutation(plan:plan,acceptedSettings:settings) else {
+            throw Failure(message:"explicit profile recovery context")
+        }
+        try check(DemonicMahjongRestorePreferences.recoveredSettings(context:explicitProfile.proofContext)==settings,
+                  "explicit profile snapshot includes all reusable preferences, never native owners")
+        let receiptEntries:[[String:Any]] = [
+            ["source":sources[1],"outcome":"confirmed","receipt":["command":"speed","owner":"process","requested":175,"actual":175]],
+            ["source":sources[2],"outcome":"confirmed","receipt":["command":"match_guard","owner":healthOwner,"vital":"health","requested":1,"actual":1]],
+            ["source":sources[3],"outcome":"confirmed","receipt":["command":"gold_multiplier","owner":goldOwner,"requested":150,"actual":150]]]
+        let receipt:[String:Any] = ["command":"restore_preferences","entries":receiptEntries,"status":raw(health:true,gold:150,speed:1.75)]
+        guard let proved = aggregate.decode(try bytes(receipt)) else { throw Failure(message:"exact aggregate preference receipt") }
+        try check(settings.isSatisfied(status:proved.status),"all native settings confirmed")
+        try check(DemonicMahjongRestorePreferences.recoveryExpectation(aggregate.proofContext)?.decode(try bytes(receipt)) != nil,
+                  "exact retained aggregate owner proof")
+        var partial = receiptEntries
+        partial[1] = ["source":sources[2],"outcome":"not_started"]
+        let partialReceipt:[String:Any] = ["command":"restore_preferences","entries":partial,"status":raw(gold:150,speed:1.75)]
+        guard let partialProof = aggregate.decode(try bytes(partialReceipt)) else { throw Failure(message:"definite no-start aggregate member") }
+        try check(!settings.isSatisfied(status:partialProof.status),"definite refusal retains pending preference, not success")
+        partial[1] = ["source":sources[2],"outcome":"unconfirmed"]
+        try check(aggregate.decode(try bytes(["command":"restore_preferences","entries":partial,"status":raw(gold:150,speed:1.75)])) == nil,
+                  "unconfirmed aggregate sub-write cannot be successful")
+        try check(aggregate.decode(try bytes(receipt.merging(["status":raw(health:true,gold:150,speed:1.75,changedOwner:true)]){_,new in new})) == nil,
+                  "wrong final native owner is not exact proof")
+        var page = WorkbenchState(connected:false,controls:[:])
+        settings.project(&page,status:nil,writable:false)
+        try check(page.controls["infiniteHealth"]?.value == .bool(true) && page.controls["infiniteHealth"]?.active == nil &&
+                  page.controls["gameSpeed"]?.value == BackendValue(number:1.75) && page.controls["gameSpeed"]?.readback?.value == nil,
+                  "detached saved preference has no effect proof")
+        page = WorkbenchState(connected:true,controls:[:])
+        DemonicMahjongGuards.project(&page,status:initial,writable:true)
+        DemonicMahjongGoldMultiplier.project(&page,status:initial,writable:true)
+        DemonicMahjongSpeed.project(&page,status:initial,writable:true,desiredPoints:settings.speedPoints)
+        settings.project(&page,status:initial,writable:true)
+        try check(page.controls["infiniteHealth"]?.value == .bool(true) && page.controls["infiniteHealth"]?.active != true &&
+                  page.controls["gameSpeed"]?.value == BackendValue(number:1.75) &&
+                  page.controls["gameSpeed"]?.readback?.value == BackendValue(number:1),
+                  "connected pending configuration is distinct from actual engine coefficient")
     }
 }

@@ -145,6 +145,27 @@ static struct {
     uint32_t length;
 } completed_receipt;
 
+/* A module that durably settles a no-start refusal before ACK can retain
+ * the game's exact terminal error for replacement recovery. Never infer this
+ * witness from mutable producer status or an EXECUTING/unknown slot. */
+static int mgtMailboxRetirableRefusal(const MailboxLease *lease) {
+#if defined(MGT_MAILBOX_RETAINS_REFUSALS)
+    MGTMailboxSlot *slot=lease->slot;
+    return slot && completed_receipt.sequence!=0
+        && completed_receipt.generation_hi==lease->hi && completed_receipt.generation_lo==lease->lo
+        && completed_receipt.outcome==MGT_MAILBOX_ERROR
+        && mgtMailboxStatusProvesUnevaluated(completed_receipt.status)
+        && completed_receipt.length>0 && completed_receipt.length<=MGT_MAILBOX_RESULT_CAPACITY
+        && mgt_mailbox_validate(slot,lease->hi,lease->lo)==MGT_MAILBOX_OK
+        && mgt_mailbox_state(slot)==MGT_MAILBOX_COMPLETE
+        && slot->sequence==completed_receipt.sequence
+        && atomic_load_explicit(&slot->highest_sequence,memory_order_acquire)==completed_receipt.sequence;
+#else
+    (void)lease;
+    return 0;
+#endif
+}
+
 /* Transport completion means this sequence cannot run again. It does not
  * prove a requested business effect. The replacement Worker verifies that
  * effect, or records a module-authorized terminal unconfirmed outcome, before
@@ -187,6 +208,8 @@ static int mgtMailboxRetainReceipt(const MGTMailboxSlot *slot, uint64_t sequence
     atomic_store_explicit(&receipt_pending, 1, memory_order_release);
     return 1;
 }
+#else
+static int mgtMailboxRetirableRefusal(const MailboxLease *lease) {(void)lease;return 0;}
 #endif
 
 #if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
@@ -319,7 +342,8 @@ static int canRetireLease(char *output, size_t capacity) {
     if (slot == NULL) return 0;
     if (mgt_mailbox_validate(slot, active_lease.hi, active_lease.lo) != MGT_MAILBOX_OK
         || ((mgt_mailbox_flags(slot) & MGT_MAILBOX_POISONED_FLAG)
-            && !mgtMailboxRetirableObservation(&active_lease))) {
+            && !mgtMailboxRetirableObservation(&active_lease)
+            && !mgtMailboxRetirableRefusal(&active_lease))) {
         process_tainted = 1;
         return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The previous mailbox lease is invalid or poisoned");
     }
@@ -343,11 +367,18 @@ static int canRetireLease(char *output, size_t capacity) {
             && slot->queue_ns == 0 && slot->execution_ns == 0;
 #if defined(MGT_MAILBOX_RETAINS_RECEIPT)
         int game_completed = completed_receipt.sequence == sequence && sequence != 0
+            && atomic_load_explicit(&slot->highest_sequence, memory_order_acquire) == sequence
             && completed_receipt.generation_hi == active_lease.hi
             && completed_receipt.generation_lo == active_lease.lo;
         if (game_completed) {
+#if defined(MGT_MAILBOX_RETAINS_REFUSALS)
+            // Exact native refusals are a recoverable business verdict, not
+            // an erased ticket when the previous Worker died before journal.
+            int never_evaluated=0;
+#else
             int never_evaluated = completed_receipt.outcome == MGT_MAILBOX_ERROR
                 && mgtMailboxStatusProvesUnevaluated(completed_receipt.status);
+#endif
             if (never_evaluated || mgtMailboxRetainReceipt(slot, sequence)) {
                 mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
                 return 0;
@@ -510,7 +541,7 @@ static void finishRequestImpl(MailboxLease *lease, const MGTMailboxRequest *requ
 #endif
     if (completed != MGT_MAILBOX_OK ||
         ((mgt_mailbox_flags(lease->slot) & MGT_MAILBOX_POISONED_FLAG)
-         && !mgtMailboxRetirableObservation(lease))) {
+         && !mgtMailboxRetirableObservation(lease) && !mgtMailboxRetirableRefusal(lease))) {
         process_tainted = 1;
         mgt_mailbox_poison(lease->slot, lease->hi, lease->lo);
     }
@@ -551,7 +582,7 @@ __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
     MGTMailboxSlot *slot = lease->slot;
     if (slot == NULL || in_pump || installing) return;
     uint32_t flags = mgt_mailbox_flags(slot);
-    if ((flags & MGT_MAILBOX_POISONED_FLAG) && !mgtMailboxRetirableObservation(lease))
+    if ((flags & MGT_MAILBOX_POISONED_FLAG) && !mgtMailboxRetirableObservation(lease) && !mgtMailboxRetirableRefusal(lease))
         process_tainted = 1;
     if (flags != 0 || process_tainted) return;
     mgt_mailbox_tick(slot, mgt_mailbox_monotonic_ns());

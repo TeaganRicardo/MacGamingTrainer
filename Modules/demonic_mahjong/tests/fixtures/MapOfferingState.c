@@ -14,6 +14,8 @@ typedef struct {Object base;uint8_t element[16];} OneTuple;
 static Object tupleBox={.klass=&tuple};
 static OneTuple tupleStorage={.base={.klass=&tupleArray}};
 static unsigned barrierWrites;
+static Field dirtyField={offsetof(Object,value)};
+static void readDirty(Object *o,Field *f,void *value){assert(f==&dirtyField);memcpy(value,(uint8_t*)o+f->offset,1);}
 static int32_t valueSize(Class *c,uint32_t *alignment){assert(c==&tuple);*alignment=8;return 16;}
 static Object *box(Class *c,void *value){assert(c==&tuple);memcpy(tupleBox.value,value,16);return &tupleBox;}
 static void *unbox(Object *o){assert(o==&tupleBox);return o->value;}
@@ -32,6 +34,10 @@ int main(void) {
     managed.array_object_header_size=header;managed.gc_wbarrier_set_field=barrier;
     mapOfferingAPI.tuple=&tuple;mapOfferingAPI.tupleArray=&tupleArray;
     mapOfferingAPI.tupleDisplay=&tupleDisplay;mapOfferingAPI.tupleIndex=&tupleIndex;
+    // Dirty merged cache must not call the canonical getter, even for a saved item.
+    Object global={0};global.value[0]=1;
+    managed.field_get_value=readDirty;stockItemsAPI.dirty=&dirtyField;
+    assert(!ownedOfferingDisplay(&global,15,0));
     Object prefab={.klass=&display};
     Object *actual=offeringRemoveTuple(&prefab,1);
     assert(actual==&tupleStorage.base&&barrierWrites==1);
@@ -40,8 +46,8 @@ int main(void) {
     assert(selected==&prefab&&index==1);
     tupleIndex.offset++;assert(!offeringRemoveTuple(&prefab,1)&&barrierWrites==1);tupleIndex.offset--;
     Object a={0},b={0},c={0},d={0};
-    MapOfferingItem old[]={{&a,15,0},{&b,15,0},{&c,22,1}};
-    MapOfferingItem after[]={{&a,15,0},{&c,22,1},{&d,19,2}};
+    MapOfferingItem old[]={{&a,15,0,true},{&b,15,0,true},{&c,22,1,true}};
+    MapOfferingItem after[]={{&a,15,0,true},{&c,22,1,true},{&d,19,2,true}};
     MapOfferingObservation before={.owned=old,.count=3,.version=37},next={.owned=after,.count=3,.version=40};
     assert(offeringExactlyChanged(before,next,1,19,2));
     assert(!offeringExactlyChanged(before,next,0,19,2));assert(!offeringExactlyChanged(before,next,1,19,1));

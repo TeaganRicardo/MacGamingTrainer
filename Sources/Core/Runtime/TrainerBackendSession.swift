@@ -946,6 +946,7 @@ package final class TrainerBackendSession {
                  let exact = reply.success && (result?["requestId"] as? String)?.utf8.elementsEqual(requestID.utf8) == true
                  let proven = exact && result?["settled"] as? Bool == true
                  let releasedUnconfirmed = exact && result?["releasedUnconfirmed"] as? Bool == true
+                 let releasedNotStarted = exact && result?["releasedNotStarted"] as? Bool == true
                  let sameFence = self.untrustedTargetLifetimeID == lockedTargetLifetimeID
                      && self.targetLifetimeID == lockedTargetLifetimeID
                      && self.unknownOutcomeRequestID?.utf8.elementsEqual(requestID.utf8) == true
@@ -953,15 +954,15 @@ package final class TrainerBackendSession {
                      self.configuration?.log("Outcome recovery for request \(requestID) ended after the target changed.")
                      return
                  }
-                 if proven || releasedUnconfirmed {
+                 if [proven, releasedUnconfirmed, releasedNotStarted].filter({ $0 }).count == 1 {
                      if releasedUnconfirmed, let uncertain = self.uncertainFailure, self.completedUncertainty == nil {
                          self.completedUncertainty = uncertain
                      }
                      self.untrustedTargetLifetimeID = nil
                      self.unknownOutcomeRequestID = nil
                      self.uncertainFailure = nil
-                     if releasedUnconfirmed {
-                         self.completedUncertaintyIDs.insert(Data(requestID.utf8))
+                     if releasedUnconfirmed { self.completedUncertaintyIDs.insert(Data(requestID.utf8)) }
+                     if releasedUnconfirmed || releasedNotStarted {
                          self.outcomeRevision &+= 1
                          self.invalidateTargetObservation()
                      }
@@ -972,7 +973,9 @@ package final class TrainerBackendSession {
                      }
                      self.configuration?.log(proven
                          ? "Outcome recovery proved request \(requestID); the route is available."
-                         : "Outcome recovery released the completed request \(requestID); its effect remains unconfirmed.")
+                         : releasedNotStarted
+                            ? "Outcome recovery proved request \(requestID) did not start; the route is available."
+                            : "Outcome recovery released the completed request \(requestID); its effect remains unconfirmed.")
                      if proven { self.configuration?.outcomeRecovered?() }
                      return
                  }

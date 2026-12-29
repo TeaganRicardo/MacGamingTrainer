@@ -59,7 +59,7 @@ static InventoryOutcome executeRemoveSpirit(RemoveSpiritRequest request) {
     MahjongInventoryObservation before = {0};
     MatchOwner owner;
     bool ready = observeInventoryOwner(&before, true, &owner) && owner.count &&
-        sameMatchBinding(&inventorySpiritBinding, owner);
+        sameRunBinding(&inventorySpiritBinding, owner);
     InventoryItems selected = before.spiritItems;
     int32_t index = -1;
     if (ready && selected.present && selected.version == request.version && selected.count == request.beforeCount) {
@@ -94,7 +94,7 @@ static InventoryOutcome executeRemoveSpirit(RemoveSpiritRequest request) {
     MahjongInventoryObservation after = {0};
     MatchOwner next;
     bool confirmed = observeInventoryOwner(&after, true, &next) && next.count &&
-        sameMatchBinding(&inventorySpiritBinding, next) &&
+        sameRunBinding(&inventorySpiritBinding, next) &&
         inventoryExactlyRemoved(selected, after.spiritItems, index);
     disposeInventory(&before);
     disposeInventory(&after);

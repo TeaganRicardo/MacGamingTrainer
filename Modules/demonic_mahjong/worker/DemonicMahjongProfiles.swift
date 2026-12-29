@@ -1,6 +1,6 @@
 import Foundation
 
-/// Only the acknowledged process-speed preference belongs to a preset.
+/// Only reusable acknowledged preferences belong to a preset.
 /// Native save/scene/physical item ownership, armed one-shot selections and
 /// current effect readbacks never become a reusable profile payload.
 struct DemonicMahjongProfiles {
@@ -9,24 +9,23 @@ struct DemonicMahjongProfiles {
     init(dataDirectory: URL) {
         store = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...1,
                              payloadKey: "settings", gameID: WorkerConfiguration.identity.gameID) { payload, _ in
-            ["speedPoints": try Self.speedPoints(payload)]
+            try Self.settings(payload).fields.mapValues(\.foundation)
         }
     }
 
-    private static func speedPoints(_ payload: [String: Any]) throws -> Int {
-        guard Set(payload.keys) == ["speedPoints"], let points = BackendFiles.integer(payload["speedPoints"]),
-              (25...300).contains(points) else { throw BackendStorageError.invalidPayload }
-        return points
+    private static func settings(_ payload: [String: Any]) throws -> DemonicMahjongSettings {
+        do { return try DemonicMahjongSettings(fields: payload.mapValues(BackendValue.init)) }
+        catch { throw BackendStorageError.invalidPayload }
     }
 
-    func run(_ action: ProfileCommandAction, params: [String: Any], currentPoints: Int)
-        throws -> (result: [String: Any], loadedPoints: Int?) {
-        var loaded: Int?
+    func run(_ action: ProfileCommandAction, params: [String: Any], current: DemonicMahjongSettings)
+        throws -> (result: [String: Any], loaded: DemonicMahjongSettings?) {
+        var loaded: DemonicMahjongSettings?
         let result = try ProfileCommands.run(action: action, params: params, store: store,
             errors: Self.errors, repairingCorruptJSON: true,
-            savePayload: { ["speedPoints": currentPoints] }, loadResult: { record in
+            savePayload: { current.fields.mapValues(\.foundation) }, loadResult: { record in
                 guard let payload = record["settings"] as? [String: Any] else { throw BackendStorageError.invalidPayload }
-                loaded = try Self.speedPoints(payload)
+                loaded = try Self.settings(payload)
                 return ["profiles": try store.list(), "shortcuts": record["shortcuts"] ?? [:]]
             })
         return (result, loaded)

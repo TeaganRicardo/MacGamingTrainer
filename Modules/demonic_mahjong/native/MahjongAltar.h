@@ -111,7 +111,7 @@ __attribute__((used,naked,noinline)) static void altarOriginalCall(Object *self,
 __attribute__((used,noinline)) static void altarGuardCall(Object *self,const Method *method){
     AltarObservation before;
     if(altarAPI.installed&&altarGuard.token[0]&&pthread_main_np()&&readAltar(&before)&&
-        before.event.refs[5]==self&&before.normalButton&&altarSameGuard(before.event)){
+        before.event.refs[5]==self&&before.normalButton&&altarSameGuard(before.event)&&mahjongEffectLeaseCurrent()){
         // The native callback invokes this generator, decrements allowance
         // and hides itself at zero. Preserve the native generator unchanged.
         if(!altarReroll(before))clearAltarGuard();

@@ -101,6 +101,33 @@ enum DemonicMahjongInventory {
 
     typealias NameTerms = [String: [String: String]]
 
+    /// Exact in-game names can include a trailing level in their localization
+    /// term. Only strip it when both languages agree on that concrete level;
+    /// Core shows the resulting detail muted beside the name.
+    static func catalogChoice(id:String,names:[String:String],detail:[WorkbenchState.Text]=[],
+                              browse:Bool=false) -> WorkbenchState.Choice {
+        func split(_ label:String?) -> (String,Int)? {
+            guard let label,let range=label.range(of:#"(?i)\s+lv\.\s*[0-9]+$"#,options:.regularExpression),
+                  let level=Int(label[range].filter(\.isNumber)) else{return nil}
+            return (String(label[..<range.lowerBound]),level)
+        }
+        var labels=names,details=detail
+        if let en=split(names["en"]),let zh=split(names["zh-CN"]),en.1==zh.1 {
+            labels=["en":en.0,"zh-CN":zh.0]
+            details.insert(.init("demonicMahjong.choice.level",arguments:[String(en.1)]),at:0)
+        }
+        return .init(id:id,names:labels,detail:details.isEmpty ? nil:details,
+            enabled:browse ? false:nil,browsable:browse ? true:nil)
+    }
+
+    /// Build-static catalog labels can be browsed without a current game
+    /// owner. Their IDs cannot be sent as any native acquisition selection.
+    static func browseChoice(id:String,names:[String:String]) -> WorkbenchState.Choice? {
+        guard let en=names["en"],let zh=names["zh-CN"],!en.isEmpty,!zh.isEmpty else {return nil}
+        return catalogChoice(id:"catalog:"+id,names:["en":en,"zh-CN":zh],
+            detail:[.init("demonicMahjong.issue.catalogBrowse")],browse:true)
+    }
+
     private static func displayNames(_ item: Item, category: String, index: Int,
                                      catalog: NameTerms) -> [String: String]? {
         guard let term = item.nameTerm, term.hasPrefix("\(category)/Individual/\(item.id)_"),
@@ -128,7 +155,7 @@ enum DemonicMahjongInventory {
                 let selection = current.spiritOwner.map { "\($0):\(list.version):\(item.instance):\(item.id):\(count)" }
                     ?? "observed:\(item.instance)"
                 guard let labels = displayNames(item, category: "LingYong", index: index, catalog: names) else { continue }
-                choices.append(.init(id: selection, names: labels))
+                choices.append(catalogChoice(id:selection,names:labels))
                 if writable, current.spiritOwner != nil { allowed.append(selection) }
             }
         }
@@ -149,7 +176,7 @@ enum DemonicMahjongInventory {
         ] {
             let observed: [WorkbenchState.Choice] = rows?.items.enumerated().compactMap { index, item in
                 displayNames(item, category: category, index: index, catalog: names).map {
-                    .init(id: String(item.instance), names: $0)
+                    catalogChoice(id:String(item.instance),names:$0)
                 }
             } ?? []
             state.controls[input] = .init(issue: observed.isEmpty ? unavailable : nil, choices: observed,

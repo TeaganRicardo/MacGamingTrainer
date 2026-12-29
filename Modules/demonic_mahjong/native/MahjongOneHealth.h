@@ -100,8 +100,8 @@ static bool currentChallengeOwner(ChallengeOwner *out,bool bind) {
     VitalObservation match;
     if(readVitals(&match)&&match.healthOwner.count&&match.maxHealth.present&&
         match.savedMaxHealth.present&&match.maxHealth.value==match.savedMaxHealth.value&&challengeMatchAvailable()){
-        if(bind&&!bindMatchOwner(&healthBinding,match.healthOwner))return false;
-        if(!sameMatchBinding(&healthBinding,match.healthOwner))return false;
+        if(bind&&!bindRunOwner(&healthBinding,match.healthOwner))return false;
+        if(!sameRunBinding(&healthBinding,match.healthOwner))return false;
         match.healthOwner.seed=run.seed;
         *out=(ChallengeOwner){&healthBinding,match.maxHealth.value,true,match.healthOwner};return true;
     }

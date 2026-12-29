@@ -4,7 +4,7 @@ import Foundation
 /// value locks, challenge caps, one-shot arrangements and physical edits.
 /// This value never stores a save, run, slot, catalog generation or owner ID.
 struct DemonicMahjongSettings: Equatable {
-    enum Key: String, CaseIterable {
+    enum Key: String, CaseIterable, Codable {
         case speedPoints, infiniteHealth, infiniteSoul, infiniteGold, keepOfferings
         case freeMetaPurchases, infiniteAltarRerolls, opponentNoScore
         case coinMultiplierPoints, finalScorePoints, ordinaryScorePoints, independentScorePoints
@@ -59,7 +59,7 @@ struct DemonicMahjongSettings: Equatable {
             if let vital { return vital.consistent(status) ? vital.enabled(status).map { $0 ? 1 : 0 } : nil }
             if let scoped { return scoped.consistent(status) ? scoped.enabled(status).map { $0 ? 1 : 0 } : nil }
             if let score { return score.consistent(status) ? score.points(status) : nil }
-            if self == .coinMultiplierPoints { return status.goldMultiplierPoints.flatMap { valid($0) ? $0 : nil } }
+            if self == .coinMultiplierPoints { return DemonicMahjongGoldMultiplier.consistent(status) ? status.goldMultiplierPoints : nil }
             guard let speed = status.speed, let points = Int(exactly:(speed * 100).rounded()),
                   valid(points), Double(points) / 100 == speed else { return nil }
             return points
@@ -73,7 +73,7 @@ struct DemonicMahjongSettings: Equatable {
         }
     }
 
-    struct Delta: Equatable {
+    struct Delta: Equatable, Codable {
         let key: Key
         let points: Int
         var fields: BackendFields { [key.rawValue: key.boolean ? .bool(points == 1) : .integer(Int64(points))] }
@@ -165,6 +165,33 @@ struct DemonicMahjongSettings: Equatable {
         return .init(key:key, points:points)
     }
 
+    /// Called only after the journal has settled an exact retained native
+    /// receipt. Its validated packet identifies the reusable preference, not
+    /// any historical owner to reuse. Owner-specific effects return nil.
+    static func recoveryDelta(mutation: DemonicMahjongMutation) -> Delta? {
+        let parts = String(decoding:mutation.packet,as:UTF8.self).split(separator:":",omittingEmptySubsequences:false).map(String.init)
+        guard let last = parts.last, let points = Int(last), String(points) == last else { return nil }
+        let key: Key?
+        switch mutation.method {
+        case "set_game_speed":
+            key = parts.count == 2 && parts[0] == "speed" ? .speedPoints : nil
+        case "set_match_guard":
+            key = parts.count == 4 && parts[0] == "match_guard" ?
+                Key.allCases.first { $0.vital?.rawValue == parts[2] } : nil
+        case "keep_offerings", "free_meta", "gold_guard", "altar_guard":
+            key = parts.count == 3 && parts[0] == mutation.method ?
+                Key.allCases.first { $0.scoped?.rawValue == parts[0] } : nil
+        case "set_score_effect":
+            key = parts.count == 4 && parts[0] == "score_effect" ?
+                Key.allCases.first { $0.score?.rawValue == parts[2] } : nil
+        case "gold_multiplier":
+            key = parts.count == 3 && parts[0] == "gold_multiplier" ? .coinMultiplierPoints : nil
+        default: return nil
+        }
+        guard let key, key.valid(points) else { return nil }
+        return .init(key:key,points:points)
+    }
+
     /// Fresh, exact action admission for restoring a previously accepted
     /// preference. Never stages a value lock, one-shot or challenge cap.
     static func restorationMutation(_ delta: Delta, status: DemonicMahjongNativeStatus) throws -> DemonicMahjongMutation? {
@@ -174,21 +201,21 @@ struct DemonicMahjongSettings: Equatable {
         let mutation: DemonicMahjongMutation
         if let vital = key.vital {
             let owner = neutral ? releaseOwner : vital.owner(status)
-            guard let owner else { return nil }
+            guard vital.consistent(status),let owner,neutral || owner != releaseOwner else { return nil }
             mutation = try DemonicMahjongGuards.Request(["vital":.string(vital.rawValue),"guardOwner":.string(owner),"enabled":.bool(!neutral)]).mutation()
         } else if let kind = key.scoped {
             let owner = neutral ? releaseOwner : kind.owner(status)
-            guard let owner else { return nil }
+            guard kind.consistent(status),let owner,neutral || owner != releaseOwner else { return nil }
             mutation = try DemonicMahjongScopedToggle.Request(kind:kind,params:[kind.bindingKey:.string(owner),"enabled":.bool(!neutral)]).mutation()
         } else if let kind = key.score {
             let owner = neutral ? releaseOwner : status.scoreEffectOwner
-            guard let owner else { return nil }
+            guard kind.consistent(status),let owner,neutral || owner != releaseOwner else { return nil }
             let fields: BackendFields = ["effect":.string(kind.rawValue),"scoreEffectOwner":.string(owner),
                 key.boolean ? "enabled" : "value":key.boolean ? .bool(!neutral) : BackendValue(number:Double(points)/100)]
             mutation = try DemonicMahjongScoreEffects.Request(fields).mutation()
         } else if key == .coinMultiplierPoints {
             let owner = neutral ? releaseOwner : status.goldMultiplierOwner
-            guard let owner else { return nil }
+            guard DemonicMahjongGoldMultiplier.consistent(status),let owner,neutral || owner != releaseOwner else { return nil }
             mutation = try DemonicMahjongGoldMultiplier.Request(["goldMultiplierOwner":.string(owner),"value":BackendValue(number:Double(points)/100)]).mutation()
         } else {
             mutation = try DemonicMahjongSpeed.Request(points:points).mutation()

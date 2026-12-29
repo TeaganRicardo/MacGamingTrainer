@@ -164,10 +164,10 @@ static void observeVitals(MahjongMatchObservation *match) {
     match->health = v.health; match->maxHealth = v.maxHealth;
     match->soul = v.soul; match->maxSoul = v.maxSoul;
     if (vitalAPI.changeHP && vitalAPI.changeHPMax && vitalAPI.saveHPMax && v.healthOwner.count &&
-        bindMatchOwner(&healthBinding, v.healthOwner))
+        bindRunOwner(&healthBinding, v.healthOwner))
         memcpy(match->healthOwner, healthBinding.token, sizeof(match->healthOwner));
     else clearMatchBinding(&healthBinding);
-    if (vitalAPI.addSoul && vitalAPI.setSoulMax && v.soulOwner.count && bindMatchOwner(&soulBinding, v.soulOwner))
+    if (vitalAPI.addSoul && vitalAPI.setSoulMax && v.soulOwner.count && bindRunOwner(&soulBinding, v.soulOwner))
         memcpy(match->soulOwner, soulBinding.token, sizeof(match->soulOwner));
     else clearMatchBinding(&soulBinding);
 }
@@ -216,7 +216,7 @@ static MatchOutcome executeVital(VitalRequest request, int32_t *actual, bool *ha
     if (!binding->token[0] || strcmp(binding->token,request.owner) || !readVitals(&before))
         return MATCH_NOT_STARTED;
     MatchOwner owner = health ? before.healthOwner : before.soulOwner;
-    if (!sameMatchBinding(binding,owner)) return MATCH_NOT_STARTED;
+    if (!sameRunBinding(binding,owner)) return MATCH_NOT_STARTED;
     Object *subject=owner.refs[3],*ignored;
     int32_t value=request.requested;
     bool invoked=false;
@@ -235,12 +235,12 @@ static MatchOutcome executeVital(VitalRequest request, int32_t *actual, bool *ha
         // Preserve game semantics when a reduced cap is below current HP.
         VitalObservation mid;
         if(invoked && before.health.value>value) {
-            invoked = readVitals(&mid) && sameMatchBinding(binding,mid.healthOwner) &&
+            invoked = readVitals(&mid) && sameRunBinding(binding,mid.healthOwner) &&
                 callChecked(vitalAPI.changeHP,subject,(void *[]){&value},&ignored);
         }
         if(invoked) {
             // The normal run's max HP is also stored on the exact current Saver.
-            invoked = readVitals(&mid) && sameMatchBinding(binding,mid.healthOwner) &&
+            invoked = readVitals(&mid) && sameRunBinding(binding,mid.healthOwner) &&
                 callChecked(vitalAPI.saveHPMax,owner.refs[5],(void *[]){&value},&ignored);
         }
         break;
@@ -263,7 +263,7 @@ static MatchOutcome executeVital(VitalRequest request, int32_t *actual, bool *ha
     }
     VitalObservation after;
     bool confirmedOtherFields=true;
-    if(readVitals(&after) && sameMatchBinding(binding,health?after.healthOwner:after.soulOwner)) {
+    if(readVitals(&after) && sameRunBinding(binding,health?after.healthOwner:after.soulOwner)) {
         MatchInt result={0};
         switch(request.kind) {
         case VITAL_HEALTH: result=after.health;confirmedOtherFields=after.maxHealth.value==before.maxHealth.value;break;

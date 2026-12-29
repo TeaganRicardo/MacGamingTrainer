@@ -115,7 +115,7 @@ final class RuntimeTargetSession<Settings, Observation> {
     }
 
     enum OnlineReceipt {
-        case confirmed([String: Any]), unconfirmed([String: Any]?)
+        case confirmed([String: Any]), unconfirmed([String: Any]?), refused(Int32)
     }
 
     /// The adapter proves the business result and supplies the original ticket's
@@ -130,6 +130,11 @@ final class RuntimeTargetSession<Settings, Observation> {
             try transaction.acknowledgeConfirmed(release)
             try requireOnline(transaction, for: owner)
             try transaction.retireConfirmedAfterAck()
+        case .refused(let status):
+            try transaction.recordRefusal(status: status)
+            try transaction.acknowledgeRefused(release)
+            try requireOnline(transaction, for: owner)
+            try transaction.retireRefusedAfterAck()
         case .unconfirmed(let evidence):
             try transaction.recordUnconfirmed(evidence)
             try transaction.acknowledgeUnconfirmed(release)

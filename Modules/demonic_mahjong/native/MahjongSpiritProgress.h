@@ -55,7 +55,7 @@ typedef struct {
 } SpiritProgressRow;
 
 static bool readSpiritProgress(MatchOwner owner,InventoryItems items,int32_t index,SpiritProgressRow *row) {
-    if(owner.count!=8||!sameMatchBinding(&inventorySpiritBinding,owner)||!items.present||
+    if(owner.count!=8||!sameRunBinding(&inventorySpiritBinding,owner)||!items.present||
        index<0||index>=items.count)return false;
     Object *list=owner.refs[4],*array;
     InventoryList binding=inventoryAPI.spiritDisplays;
@@ -102,7 +102,7 @@ static bool readSpiritProgress(MatchOwner owner,InventoryItems items,int32_t ind
         break;
     }
     if(row->kind!=SPIRIT_GROWTH&&(row->charge<0||row->charge>row->maximum))return false;
-    return sameMatchBinding(&inventorySpiritBinding,owner)&&
+    return sameRunBinding(&inventorySpiritBinding,owner)&&
         matchCurrentField(display,inventoryAPI.spiritItem.payloadField,inventoryAPI.spiritItem.payload,row->payload);
 }
 static uint32_t spiritGrowthBits(float value){uint32_t bits;memcpy(&bits,&value,sizeof(bits));return bits;}
@@ -111,7 +111,7 @@ static int formatSpiritProgress(const MahjongInventoryObservation *inventory,cha
     MatchOwner owner={.count=inventorySpiritBinding.count,.seed=inventorySpiritBinding.seed};
     if(!inventory->spiritOwner[0]||!inventory->spiritItems.present||owner.count!=8)return snprintf(text,capacity,"null");
     for(size_t i=0;i<owner.count;++i)owner.refs[i]=managed.gchandle_get_target(inventorySpiritBinding.refs[i]);
-    if(!sameMatchBinding(&inventorySpiritBinding,owner))return snprintf(text,capacity,"null");
+    if(!sameRunBinding(&inventorySpiritBinding,owner))return snprintf(text,capacity,"null");
     size_t used=0;int n;bool first=true;
 #define SP_APPEND(...) do {n=snprintf(text+used,capacity-used,__VA_ARGS__);if(n<0||(size_t)n>=capacity-used)return snprintf(text,capacity,"null");used+=(size_t)n;}while(0)
     SP_APPEND("{\"owner\":\"%s\",\"version\":%d,\"rows\":[",inventory->spiritOwner,inventory->spiritItems.version);
@@ -155,7 +155,7 @@ static bool parseSpiritProgress(const MGTMailboxRequest *packet,SpiritProgressRe
 static int32_t spiritProgressIndex(SpiritProgressRequest request,MahjongInventoryObservation o,MatchOwner owner) {
     InventoryItems items=o.spiritItems;
     RemoveSpiritRequest p=request.physical;
-    if(!sameMatchBinding(&inventorySpiritBinding,owner)||!items.present||items.version!=p.version||items.count!=p.beforeCount)return -1;
+    if(!sameRunBinding(&inventorySpiritBinding,owner)||!items.present||items.version!=p.version||items.count!=p.beforeCount)return -1;
     for(int32_t i=0;i<items.count;++i)if(items.items[i].instance==p.instance&&items.items[i].id==p.id)return i;
     return -1;
 }

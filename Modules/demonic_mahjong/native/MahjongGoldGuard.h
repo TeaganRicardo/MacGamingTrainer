@@ -18,7 +18,7 @@ __attribute__((used,naked,noinline)) static void goldModifyOriginal(Object *subj
 __attribute__((used,noinline)) static void goldModifyHook(Object *subject,Object *value,Object *record,const Method *method) {
     // Retain the stock purchase/record/Saver/value-change path. GDC's own
     // ModifyCoins(0) instead returns before its transaction callbacks.
-    if(pthread_main_np()&&goldGuardInstalled)value=goldGuardArgument(subject,value);
+    if(pthread_main_np()&&goldGuardInstalled&&goldGuardRun.token[0]&&mahjongEffectLeaseCurrent())value=goldGuardArgument(subject,value);
     goldModifyOriginal(subject,value,record,method);
 }
 static void bindGoldGuardImage(uintptr_t image){goldGuardImage=image;}

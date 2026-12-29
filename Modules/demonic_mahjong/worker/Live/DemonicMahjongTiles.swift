@@ -313,20 +313,22 @@ enum DemonicMahjongTiles {
                 let removeAllowed = admitted && zone?.removeHandAvailable == true ? choices.map(\.id) : []
                 state.controls["removeHandTile"] = .init(issue: removeAllowed.isEmpty ? unavailable : nil,
                     binding: removeAllowed.isEmpty ? nil : ownerBinding, allowedSubjects: removeAllowed)
-                let addChoices = zone?.faces.map { WorkbenchState.Choice(id: String($0), names: name($0)) } ?? []
+                let addChoices = zone?.faces.map { WorkbenchState.Choice(id: String($0), names: name($0)) } ??
+                    (Int32(1)...34).compactMap { DemonicMahjongInventory.browseChoice(id:String($0),names:name($0)) }
                 let addReady = admitted && zone?.addHandAvailable == true && !addChoices.isEmpty
                 var addBinding = ownerBinding
                 if let zone { addBinding?["tileVersion"] = .integer(Int64(zone.version)) }
                 state.controls["addHandTileChoice"] = .init(issue: addChoices.isEmpty ? unavailable : nil, choices: addChoices,
-                    selected: addChoices.first.map { .string($0.id) })
+                    selected: zone == nil ? nil : addChoices.first.map { .string($0.id) })
                 state.controls["addHandTile"] = .init(issue: addReady ? nil : unavailable, binding: addReady ? addBinding : nil)
             } else {
-                let addChoices = zone?.faces.map { WorkbenchState.Choice(id: String($0), names: name($0)) } ?? []
+                let addChoices = zone?.faces.map { WorkbenchState.Choice(id: String($0), names: name($0)) } ??
+                    (Int32(1)...34).compactMap { DemonicMahjongInventory.browseChoice(id:String($0),names:name($0)) }
                 let addReady = admitted && zone.map { $0.rows.count < 512 } == true && !addChoices.isEmpty
                 var addBinding = ownerBinding
                 if let zone { addBinding?["tileVersion"] = .integer(Int64(zone.version)) }
                 state.controls["addDeckTileChoice"] = .init(issue: addChoices.isEmpty ? unavailable : nil, choices: addChoices,
-                    selected: addChoices.first.map { .string($0.id) })
+                    selected: zone == nil ? nil : addChoices.first.map { .string($0.id) })
                 state.controls["addDeckTile"] = .init(issue: addReady ? nil : unavailable, binding: addReady ? addBinding : nil)
             }
         }

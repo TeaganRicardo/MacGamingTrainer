@@ -277,6 +277,40 @@ private func checkConfirmedRecoveryWithoutRetainedReceipt(_ directory: URL) thro
     check(try replacement.confirmedRecoveryRequestID(for: lifetime) == nil, "terminal-unconfirmed history is not a confirmed recovery request")
 }
 
+/// A lost terminal refusal never becomes gameplay success or an unknown
+/// mutation. Its exact retained key survives loss both before and after ACK.
+private func checkRefusedRecovery(_ directory: URL) throws {
+    let path = directory.appendingPathComponent("refused-before-ack.json")
+    let codec = JournalFormat.availableReceipts(version: 3, previous: .ownedMailboxReceipts(version: 2))
+    let original = RuntimeRecoveryJournal(path: path, codec: codec)
+    let lifetime = ProcessLifetime(pid: 20, identity: "same-process")
+    let key = OwnedMailboxReceiptKey(generationHigh: 1, generationLow: 2, sequence: 1, requestID: "refused")!
+    let reserved = try original.beginOnline(lifetime, method: "set", requestID: key.requestID, receiptKey: key)
+    try reserved.recordRefusal(status: -20)
+    let replacement = RuntimeRecoveryJournal(path: path, codec: codec)
+    check(try replacement.confirmedRecoveryRequestID(for: lifetime) == key.requestID,
+          "replacement can name the refused action even after ACK")
+    check(try replacement.ownedMailboxRow(lifetime, requestID: key.requestID)?.refusalStatus == -20,
+          "refusal status remains exact, not a successful effect")
+    check(try replacement.lifecycle(bound: lifetime, verifiedReady: true, inFlight: nil).phase == .blocked,
+          "known refusal still awaits its ticket release")
+    check(try !replacement.settleOwnedMailbox(lifetime, key: key, receipt: ["actual": 19], release: {}),
+          "known refusal cannot be converted into gameplay success")
+    check(try !replacement.settleRefusedOwnedMailbox(lifetime, key: key, status: -10, release: {}),
+          "different refusal status cannot release the original ticket")
+    try reserved.acknowledgeRefused {}
+    check(try replacement.settleRefusedOwnedMailbox(lifetime, key: key, status: -20, release: {}),
+          "replacement safely retires exact recorded refusal after ACK")
+    try replacement.requireClear(lifetime)
+    let next = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 1, requestID: "lost-before-record")!
+    _ = try replacement.beginOnline(lifetime, method: "set", requestID: next.requestID, receiptKey: next)
+    var releases = 0
+    check(try replacement.settleRefusedOwnedMailbox(lifetime, key: next, status: -20) { releases += 1 },
+          "authenticated refusal retained before recording is settled")
+    check(releases == 1, "only its one exact ticket is released")
+    try replacement.requireClear(lifetime)
+}
+
 /// A game folder without an application bundle, in any Steam library.
 private func checkInstalledFile(_ home: URL) throws {
     let files = FileManager.default
@@ -444,6 +478,7 @@ enum WorkerGameTargetTest {
         try checkInstalledFile(home)
         try checkOnlineSession(home)
         try checkConfirmedRecoveryWithoutRetainedReceipt(home)
+        try checkRefusedRecovery(home)
         let uniqueHome = home.appendingPathComponent("unique")
         try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)
         try checkUniqueInstall(uniqueHome)

@@ -67,21 +67,21 @@ static bool parseCorpsePoison(const MGTMailboxRequest *request,CorpsePoisonReque
 static MatchOutcome executeCorpsePoison(CorpsePoisonRequest req,int32_t *actual,bool *hasActual){
     *hasActual=false;MatchOwner before,after;int32_t count;
     if(strcmp(corpseBinding.token,req.owner)||!readCorpsePoison(&before,&count)||
-        !sameMatchBinding(&corpseBinding,before))return MATCH_NOT_STARTED;
+        !sameRunBinding(&corpseBinding,before))return MATCH_NOT_STARTED;
     if(!count){*actual=0;*hasActual=true;return MATCH_CONFIRMED;}
     Object *ignored;
     // Vanilla ClearAll clears real effect counts. Vanilla Refresh recomputes
     // the actual aggregate _count, presentation and callbacks.
     if(!callChecked(corpseAPI.clear,before.refs[4],NULL,&ignored))return MATCH_UNCONFIRMED;
-    if(!readCorpsePoison(&after,&count)||!sameMatchBinding(&corpseBinding,after))return MATCH_UNCONFIRMED;
+    if(!readCorpsePoison(&after,&count)||!sameRunBinding(&corpseBinding,after))return MATCH_UNCONFIRMED;
     bool invoked=callChecked(corpseAPI.refresh,after.refs[4],NULL,&ignored);
-    *hasActual=readCorpsePoison(&after,actual)&&sameMatchBinding(&corpseBinding,after);
+    *hasActual=readCorpsePoison(&after,actual)&&sameRunBinding(&corpseBinding,after);
     return invoked&&*hasActual&&!*actual?MATCH_CONFIRMED:MATCH_UNCONFIRMED;
 }
 static int formatCorpsePoison(char *text,size_t capacity){
     MatchOwner owner;int32_t count;
     bool present=readCorpsePoison(&owner,&count);
-    if(!present||!bindMatchOwner(&corpseBinding,owner)){
+    if(!present||!bindRunOwner(&corpseBinding,owner)){
         clearCorpseBinding();return snprintf(text,capacity,"null");
     }
     return snprintf(text,capacity,"{\"owner\":\"%s\",\"count\":%d}",corpseBinding.token,count);

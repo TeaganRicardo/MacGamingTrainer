@@ -157,8 +157,11 @@ static Object *invoke(const Method *method, void *owner, void **args, Exception 
         assert(owner);
         ++forcedWins;
         Object *scene = owner, *board = scene->refs[2];
-        setFakeDecimal(board->decimals[0],fakeDecimal(board->decimals[0]->ints)+1);
+        // Exact stock DebugForceWin first neutralizes AI. AddPlayerScore
+        // catches positive overflow and constructs Decimal.MaxValue.
         setFakeDecimal(board->decimals[1],0);
+        __int128 value=fakeDecimal(board->decimals[0]->ints),max=(((__int128)1)<<96)-1;
+        setFakeDecimal(board->decimals[0],value<max?value+1:max);
         scene->flag=1;return NULL;
     }
     if (method->id == 11) {
@@ -613,6 +616,14 @@ int main(void) {
     assert(executeMatchScore(staleScore,&staleDecimal)==MATCH_NOT_STARTED);
     assert(executeMatchWinSlots(staleWin,&staleActual,&staleHas)==MATCH_NOT_STARTED);
     assert(observeMatch(&r)&&strcmp(r.drawOwner,oldDrawSave)&&strcmp(r.scoreOwner,oldScoreSave)&&strcmp(r.winOwner,oldWinSave));
+    // ClearSaverOnNewGame can reuse identical seed, scene and saved objects.
+    // All displayed run-specific match capabilities must nevertheless rotate.
+    strcpy(oldDrawSave,r.drawOwner);strcpy(oldScoreSave,r.scoreOwner);strcpy(oldWinSave,r.winOwner);
+    noteNativeNewRun();
+    MatchOwners epochOwners;MahjongMatchObservation epochReport;
+    assert(observeMatchOwner(&epochReport,&epochOwners)&&!sameDrawBinding(epochOwners.draw)&&
+           !sameScoreBinding(epochOwners.score)&&!sameWinBinding(epochOwners.win));
+    assert(observeMatch(&r)&&strcmp(r.drawOwner,oldDrawSave)&&strcmp(r.scoreOwner,oldScoreSave)&&strcmp(r.winOwner,oldWinSave));
     char original[33];
     strcpy(original, r.drawOwner);
     assert(observeMatch(&r) && !strcmp(r.drawOwner, original));
@@ -715,23 +726,25 @@ int main(void) {
     hp.unityID = 0; // Unity's destroyed-object state, not merely a retained reference.
     assert(observeMatch(&r) && !r.health.present && r.soul.present);
     hp.unityID = 1;
-    // DebugForceWin neutralizes AI before adding one player point. At
-    // Decimal.MaxValue this would partially mutate then throw.
-    setFakeDecimal(&score,(((__int128)1)<<96)-1);
-    setFakeDecimal(&opposingScore,37);
-    assert(observeMatch(&r)&&!r.canForceWin&&strlen(r.scoreOwner)==32);
+    // Stock AddPlayerScore catches positive Decimal overflow and saturates.
+    // AutoWin must remain available at the real maximum and settle once.
+    __int128 saturatedValue=(((__int128)1)<<96)-1;
+    setFakeDecimal(&score,saturatedValue);setFakeDecimal(&opposingScore,37);
+    assert(observeMatch(&r)&&r.canForceWin&&strlen(r.scoreOwner)==32);
     MatchForceWinRequest saturated;
     strcpy(saturated.owner,r.scoreOwner);
-    assert(executeMatchForceWin(saturated,&actual,&hasActual)==MATCH_NOT_STARTED&&!hasActual&&
-           !forcedWins&&!scene.flag&&fakeDecimal(opposingScore.ints)==37);
+    assert(executeMatchForceWin(saturated,&actual,&hasActual)==MATCH_CONFIRMED&&hasActual&&actual==1&&
+           forcedWins==1&&scene.flag&&fakeDecimal(score.ints)==saturatedValue&&fakeDecimal(opposingScore.ints)==0);
+    assert(executeMatchForceWin(saturated,&actual,&hasActual)==MATCH_NOT_STARTED&&!hasActual&&forcedWins==1);
+    scene.flag=0;scene.ints[3]++;
     setFakeDecimal(&score,-5);
     assert(observeMatch(&r) && r.canForceWin && strlen(r.scoreOwner)==32);
     MatchForceWinRequest forceRequest;
     snprintf(wire,sizeof(wire),"match_force_win:%s",r.scoreOwner);packet.length=strlen(wire);
     assert(parseMatchForceWin(&packet,&forceRequest));
     assert(executeMatchForceWin(forceRequest,&actual,&hasActual)==MATCH_CONFIRMED&&hasActual&&actual==1);
-    assert(forcedWins==1&&scene.flag&&fakeDecimal(score.ints)==1&&fakeDecimal(opposingScore.ints)==0);
-    assert(executeMatchForceWin(forceRequest,&actual,&hasActual)==MATCH_NOT_STARTED&&!hasActual&&forcedWins==1);
+    assert(forcedWins==2&&scene.flag&&fakeDecimal(score.ints)==1&&fakeDecimal(opposingScore.ints)==0);
+    assert(executeMatchForceWin(forceRequest,&actual,&hasActual)==MATCH_NOT_STARTED&&!hasActual&&forcedWins==2);
     assert(observeMatch(&r)&&r.roundEnded&&!r.canForceWin&&!r.scoreOwner[0]);
     scene.flag=0;scene.ints[3]++;
     changeRootOnRead = &int0;

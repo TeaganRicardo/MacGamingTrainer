@@ -43,7 +43,7 @@ enum RecoveryFailure: Error, Equatable {
 enum RecoveryOutcome: String {
     /// unknown: the dispatch has not been retired; unconfirmed: a verified
     /// terminal result with an unresolved business effect, not an in-flight write.
-    case unknown, confirmed, unconfirmed
+    case unknown, confirmed, unconfirmed, refused
 }
 
 /// The native owner binds an exact request byte sequence to a sequence in
@@ -173,7 +173,7 @@ struct RuntimeLifecycle: Equatable {
         case (false, _, _): phase = .detached
         case (_, _, .receipt(.unknown, _)): phase = .blocked
         case (_, true, _): phase = .inFlight
-        case (_, _, .receipt(.confirmed, _)), (_, _, .journalWithoutReceipt): phase = .blocked
+        case (_, _, .receipt(.confirmed, _)), (_, _, .receipt(.refused, _)), (_, _, .journalWithoutReceipt): phase = .blocked
         default: phase = verifiedReady ? .ready : .waitingForObservation
         }
         return .init(phase: phase, recovery: recovery)
@@ -196,6 +196,11 @@ struct RecoveryDocument {
         var receipt: [String: Any]?
         var ownedMailbox: OwnedMailboxReceiptKey?
 
+        var refusalStatus: Int32? {
+            guard outcome == .refused, let receipt, Set(receipt.keys) == ["status"] else { return nil }
+            return BackendFiles.integer(receipt["status"]).flatMap(Int32.init(exactly:))
+        }
+
         var payload: [String: Any] {
             ["method": method, "requestId": requestID as Any, "outcome": outcome.rawValue, "receipt": receipt as Any]
         }
@@ -207,12 +212,14 @@ struct RecoveryDocument {
 protocol RecoveryCodec {
     var exclusive: Bool { get }
     var supportsOwnedMailbox: Bool { get }
+    var supportsDurableRefusals: Bool { get }
     func decode(_ document: [String: Any]) throws -> RecoveryDocument
     func encode(_ document: RecoveryDocument) -> [String: Any]
 }
 
 extension RecoveryCodec {
     var supportsOwnedMailbox: Bool { false }
+    var supportsDurableRefusals: Bool { false }
 }
 
 /// A durable receipt is never a replay queue. A request is unknown before
@@ -260,7 +267,7 @@ final class RuntimeRecoveryJournal {
         guard let document else { return }
         guard lifetime.same(document.lifetime) else { throw RecoveryFailure.lifetime }
         if document.requests.contains(where: { $0.outcome == .unknown }) { throw RecoveryFailure.unknown }
-        if !allowConfirmed && (document.requests.isEmpty || document.requests.contains(where: { $0.outcome == .confirmed })) {
+        if !allowConfirmed && (document.requests.isEmpty || document.requests.contains(where: { $0.outcome == .confirmed || $0.outcome == .refused })) {
             throw RecoveryFailure.confirmed
         }
         // A record of a retired, unconfirmed effect is evidence, not a reservation.
@@ -348,6 +355,7 @@ final class RuntimeRecoveryJournal {
         let row = document.requests[index]
         guard row.outcome != .unknown || row.receipt == nil,
               row.outcome != .confirmed || row.receipt != nil,
+              row.outcome != .refused || row.refusalStatus != nil,
               let key = row.ownedMailbox,
               row.requestID?.utf8.elementsEqual(requestID.utf8) == true,
               key.requestID.utf8.elementsEqual(requestID.utf8) else { return nil }
@@ -364,7 +372,7 @@ final class RuntimeRecoveryJournal {
         let request: RecoveryRequest? = try locked {
             guard codec.supportsOwnedMailbox, var document = try read(),
                   let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
-                  document.requests[index].ownedMailbox == key else { return nil }
+                  document.requests[index].ownedMailbox == key, document.requests[index].outcome != .refused else { return nil }
             document.requests[index].outcome = .confirmed
             document.requests[index].receipt = receipt
             let request = RecoveryRequest(lifetime: document.lifetime, entry: document.requests[index])
@@ -377,6 +385,28 @@ final class RuntimeRecoveryJournal {
         return true
     }
 
+    /// Durably distinguish an exact native refusal from a successful effect
+    /// or an ambiguous mutation. Keep the proof until the original ticket is
+    /// released; a replacement Worker can retire the same known refusal.
+    func settleRefusedOwnedMailbox(_ lifetime: ProcessLifetime, key: OwnedMailboxReceiptKey,
+                                   status: Int32, release: () throws -> Void) throws -> Bool {
+        let request: RecoveryRequest? = try locked {
+            guard codec.supportsDurableRefusals, var document = try read(),
+                  let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
+                  let owned = document.requests[index].ownedMailbox, owned == key,
+                  document.requests[index].outcome == .unknown || document.requests[index].refusalStatus == status else { return nil }
+            document.requests[index].outcome = .refused
+            document.requests[index].receipt = ["status": status]
+            let request = RecoveryRequest(lifetime: document.lifetime, entry: document.requests[index])
+            try write(document, owner: request.dispatchID)
+            return request
+        }
+        guard let request else { return false }
+        try release()
+        guard try finish(request, expectedOutcome: .refused, expectedReceipt: Self.receiptProof(["status": status])) else { throw RecoveryFailure.lifetime }
+        return true
+    }
+
     /// Release an authenticated terminal mailbox result whose business
     /// outcome is not proven. Persist the original unresolved record before
     /// permitting the native slot to run another command.
@@ -386,7 +416,7 @@ final class RuntimeRecoveryJournal {
             guard codec.supportsOwnedMailbox, !codec.exclusive, var document = try read(),
                   let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
                   document.requests[index].ownedMailbox == key,
-                  document.requests[index].outcome != .confirmed else { return false }
+                  document.requests[index].outcome != .confirmed, document.requests[index].outcome != .refused else { return false }
             document.requests[index].outcome = .unconfirmed
             try write(document)
             return true
@@ -464,6 +494,7 @@ final class RuntimeRecoveryJournal {
         try locked {
             guard var document = try read() else { return }
             try check(document, lifetime, true)
+            guard !document.requests.contains(where: { $0.outcome == .refused }) else { throw RecoveryFailure.confirmed }
             guard document.requests.contains(where: { $0.outcome == .confirmed }) else { return }
             document.requests.removeAll { $0.outcome == .confirmed }
             try write(document)
@@ -512,12 +543,12 @@ final class RuntimeRecoveryJournal {
     }
 
     /// A Worker can die after its native ACK but before retiring the durable
-    /// confirmed row. A new healthy lease has no retained receipt in that
+    /// confirmed or refused row. A new healthy lease has no retained receipt in that
     /// case. Only this exact same-lifetime keyed confirmation is recoverable;
     /// acknowledged terminal-unconfirmed history is not a route blocker.
     func confirmedRecoveryRequestID(for lifetime: ProcessLifetime) throws -> String? {
         guard codec.supportsOwnedMailbox, let document = try read(), lifetime.same(document.lifetime) else { return nil }
-        let confirmed = document.requests.filter { $0.outcome == .confirmed }
+        let confirmed = document.requests.filter { $0.outcome == .confirmed || $0.outcome == .refused }
         guard confirmed.count == 1, let id = confirmed.first?.requestID,
               Self.ownedMailboxRow(in: document, lifetime, requestID: id) != nil else { return nil }
         return id
@@ -552,7 +583,7 @@ final class RuntimeRecoveryJournal {
         let rows = document.requests
         if target == .verifiedReplacement { return (document.lifetime, target, nil, rows.isEmpty) }
         let unknown = rows.indices.first { $0 != active && rows[$0].outcome == .unknown }
-        let confirmed = rows.indices.last(where: { $0 != active && rows[$0].outcome == .confirmed })
+        let confirmed = rows.indices.last(where: { $0 != active && (rows[$0].outcome == .confirmed || rows[$0].outcome == .refused) })
         let index = unknown ?? confirmed ?? rows.indices.last(where: { $0 != active })
         return (document.lifetime, target, index.map { rows[$0] }, rows.isEmpty)
     }
@@ -587,7 +618,7 @@ final class RuntimeRecoveryJournal {
 /// physical ACK of the exact transport ticket. This object sends nothing:
 /// losing it cannot withdraw a reservation or retry a mutation.
 final class OnlineMailboxTransaction {
-    private enum Phase { case reserved, confirmed, unconfirmed, acknowledged, spent }
+    private enum Phase { case reserved, confirmed, refused, unconfirmed, acknowledged, spent }
     private let journal: RuntimeRecoveryJournal
     private let request: RecoveryRequest
     private var receiptProof: Data?
@@ -613,6 +644,21 @@ final class OnlineMailboxTransaction {
     func recordConfirmation(_ receipt: [String: Any]) throws {
         try transition(from: .reserved, to: .confirmed, expecting: .unknown,
                        outcome: .confirmed, receipt: receipt)
+    }
+
+    /// A game-authenticated no-start receipt is known, not successful.
+    func recordRefusal(status: Int32) throws {
+        guard journal.codec.supportsDurableRefusals, request.entry.ownedMailbox != nil else { throw RecoveryFailure.lifetime }
+        try transition(from: .reserved, to: .refused, expecting: .unknown,
+                       outcome: .refused, receipt: ["status": status])
+    }
+
+    func acknowledgeRefused(_ acknowledge: () throws -> Void) throws {
+        try release(from: .refused, to: .acknowledged, expecting: .refused, acknowledge)
+    }
+
+    func retireRefusedAfterAck() throws {
+        try transition(from: .acknowledged, to: .spent, expecting: .refused)
     }
 
     /// Native completion does not prove the requested effect. Persist its

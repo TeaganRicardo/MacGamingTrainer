@@ -3,7 +3,7 @@ import Foundation
 enum DemonicMahjongGoldMultiplier {
     private static let releaseOwner = String(repeating: "0", count: 32)
 
-    private static func consistent(_ status: DemonicMahjongNativeStatus) -> Bool {
+    static func consistent(_ status: DemonicMahjongNativeStatus) -> Bool {
         guard let points = status.goldMultiplierPoints, (50...500).contains(points),
               let available = status.goldMultiplierAvailable else { return false }
         if available {

@@ -25,7 +25,7 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi,lo; } MailboxLease;
 static MailboxLease active_lease;
 static _Atomic int process_tainted;
 static int in_pump;
-static int mahjong_watch;
+static struct { atomic_uint_fast64_t activeEpoch; } mahjong_watch;
 static atomic_bool mahjong_unity_started;
 extern void mahjong_request_update(void);
 extern int pthread_main_np(void);

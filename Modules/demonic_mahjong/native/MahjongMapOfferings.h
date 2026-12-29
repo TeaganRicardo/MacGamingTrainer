@@ -65,7 +65,7 @@ static void bindMapOfferings(const Image *game,const Image *core) {
         mapOfferingAPI.pool&&mapOfferingAPI.getDisplay&&mapOfferingAPI.add&&mapOfferingAPI.canAdd&&mapOfferingAPI.remove&&
         checkArray==mapOfferingAPI.itemArray;
 }
-typedef struct {Object *object;int32_t id,level;} MapOfferingItem;
+typedef struct {Object *object;int32_t id,level;bool removable;} MapOfferingItem;
 typedef struct {Object *payload,*display;int32_t id,level;} MapOfferingChoice;
 typedef struct {
     MatchOwner owner;int32_t count,version,catalogCount;
@@ -106,6 +106,25 @@ static bool visitOfferingStock(Object *display,void *context) {
     }
     return true;
 }
+// A saved ID+level is not sufficient authority to remove its native item.
+static Object *ownedOfferingDisplay(Object *global,int32_t id,int32_t level) {
+    uint8_t dirty;managed.field_get_value(global,stockItemsAPI.dirty,&dirty);
+    if(dirty||level<0)return NULL;
+    Object *display,*payloads,*payload;int32_t instance;
+    if(!callChecked(mapOfferingAPI.getDisplay,global,(void *[]){&id},&display)||
+        unityIdentity(display,mapOfferingAPI.display,&instance)!=OWNER_PRESENT||
+        !objectField(display,mapOfferingAPI.payloads,mapOfferingAPI.payloadArray,&payloads)||!payloads||
+        (uint32_t)level>=managed.array_length(payloads)||
+        managed.array_get_byte_length(payloads)!=(uint64_t)managed.array_length(payloads)*sizeof(Object*))return NULL;
+    memcpy(&payload,(unsigned char*)payloads+managed.array_object_header_size()+(size_t)level*sizeof(Object*),sizeof(payload));
+    if(!isObject(payload,mapOfferingAPI.payload))return NULL;
+    int32_t actualID,actualLevel;
+    managed.field_get_value(payload,mapOfferingAPI.payloadID,&actualID);
+    managed.field_get_value(payload,mapOfferingAPI.payloadLevel,&actualLevel);
+    managed.field_get_value(global,stockItemsAPI.dirty,&dirty);
+    return !dirty&&actualID==id&&actualLevel==level&&
+        matchCurrentField(display,mapOfferingAPI.payloads,mapOfferingAPI.payloadArray,payloads)?display:NULL;
+}
 static bool readMapOfferings(MapOfferingObservation *r,bool catalog) {
     *r=(MapOfferingObservation){0};
     MahjongMapOwner map;Object *list,*array,*pending;int32_t seed;
@@ -127,6 +146,8 @@ static bool readMapOfferings(MapOfferingObservation *r,bool catalog) {
         r->catalogKnown=r->catalog&&visitStockPool(map,mapOfferingAPI.pool,visitOfferingStock,r);
         if(!r->catalogKnown){free(r->catalog);r->catalog=NULL;r->catalogCount=0;}
         EconomyReading cap;Object *wrapper;r->canAdd=economyRead(map,ECONOMY_OFFERING,&cap,&wrapper)&&r->count<cap.value;
+        for(int32_t i=0;i<r->count;++i)
+            r->owned[i].removable=ownedOfferingDisplay(map.global,r->owned[i].id,r->owned[i].level)!=NULL;
     }
     if(!mapInventoryPhase()||!sameMapOwner(map)||!mapRelicListStill(list,mapOfferingAPI.owned,array,r->count,r->version)||
         !matchCurrentField(map.saver,mapOfferingAPI.savedList,mapOfferingAPI.owned.type,list)){disposeMapOfferings(r);return false;}
@@ -200,24 +221,8 @@ static MatchOutcome executeMapOffering(MapOfferingRequest req) {
     if(ready&&req.newId>0)array=singleStockItemArray(mapOfferingAPI.itemArray,offeringChoice(&before,req.newId,req.newLevel));
     if(req.newId>0&&!array)ready=false;
     if(ready&&req.index>=0) {
-        uint8_t dirty;managed.field_get_value(before.global,stockItemsAPI.dirty,&dirty);
-        int32_t instance;
-        ready=!dirty&&callChecked(mapOfferingAPI.getDisplay,before.global,(void *[]){&req.oldId},&display)&&
-            unityIdentity(display,mapOfferingAPI.display,&instance)==OWNER_PRESENT;
-        if(ready) {
-            Object *payloads,*payload=NULL;
-            ready=objectField(display,mapOfferingAPI.payloads,mapOfferingAPI.payloadArray,&payloads)&&payloads&&
-                (uint32_t)req.oldLevel<managed.array_length(payloads)&&
-                managed.array_get_byte_length(payloads)==(uint64_t)managed.array_length(payloads)*sizeof(Object*);
-            if(ready)memcpy(&payload,(unsigned char*)payloads+managed.array_object_header_size()+(size_t)req.oldLevel*sizeof(Object*),sizeof(payload));
-            int32_t id=0,level=-1;
-            if(ready&&isObject(payload,mapOfferingAPI.payload)){
-                managed.field_get_value(payload,mapOfferingAPI.payloadID,&id);
-                managed.field_get_value(payload,mapOfferingAPI.payloadLevel,&level);
-            }
-            ready=ready&&id==req.oldId&&level==req.oldLevel;
-        }
-        if(ready)tuple=offeringRemoveTuple(display,req.index);
+        display=ownedOfferingDisplay(before.global,req.oldId,req.oldLevel);
+        if(display)tuple=offeringRemoveTuple(display,req.index);
         ready=ready&&tuple;
     }
     if(ready&&req.index<0)ready=before.canAdd&&offeringAdmits(before.global,array);
@@ -245,6 +250,11 @@ static int formatMapOfferings(char *text,size_t capacity) {
     if(n<0||(size_t)n>=capacity)goto overflow;
     size_t used=(size_t)n;
     for(int32_t i=0;i<r.count;++i){n=snprintf(text+used,capacity-used,"%s[%d,%d]",i?",":"",r.owned[i].id,r.owned[i].level);if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;}
+    n=snprintf(text+used,capacity-used,"],\"removable\":[");if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;
+    bool first=true;
+    for(int32_t i=0;i<r.count;++i)if(r.owned[i].removable){
+        n=snprintf(text+used,capacity-used,"%s%d",first?"":",",i);if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;first=false;
+    }
     n=snprintf(text+used,capacity-used,"],\"eligible\":%s",r.catalogKnown?"[":"null");if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;
     if(r.catalogKnown){for(int32_t i=0;i<r.catalogCount;++i){n=snprintf(text+used,capacity-used,"%s[%d,%d]",i?",":"",r.catalog[i].id,r.catalog[i].level);if(n<0||(size_t)n>=capacity-used)goto overflow;used+=(size_t)n;}if(used+1>=capacity)goto overflow;text[used++]=']';}
     n=snprintf(text+used,capacity-used,",\"canAdd\":%s}",r.canAdd?"true":"false");

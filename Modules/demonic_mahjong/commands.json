@@ -365,7 +365,7 @@
   },
   {
     "name": "load_profile",
-    "timeoutSeconds": 8,
+    "timeoutSeconds": 12,
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
@@ -409,7 +409,7 @@
     "name": "set_match_guard",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
+    "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },
   {
@@ -423,14 +423,14 @@
     "name": "set_score_effect",
     "timeoutSeconds": 6,
     "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
+    "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },
   {
     "name": "keep_offerings",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
+    "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },
   {
@@ -521,7 +521,7 @@
     "name": "free_meta",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
+    "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },
   {
@@ -535,14 +535,14 @@
     "name": "gold_guard",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
+    "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },
   {
     "name": "gold_multiplier",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
+    "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },
   {
@@ -570,7 +570,7 @@
     "name": "altar_guard",
     "timeoutSeconds": 6,
     "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
+    "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },
   {

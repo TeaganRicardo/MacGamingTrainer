@@ -85,6 +85,8 @@ final class WorkerRouter {
             result = .init(requestId: requestID, settled: try adapter.recoverOutcome(requestID: requestID))
         } catch is RecoveredUnconfirmedOutcome {
             result = .init(requestId: requestID, settled: false, releasedUnconfirmed: true)
+        } catch is RecoveredNotStartedOutcome {
+            result = .init(requestId: requestID, settled: false, releasedNotStarted: true)
         }
         return TypedWorkerReply(body: result, target: .independent)
     }

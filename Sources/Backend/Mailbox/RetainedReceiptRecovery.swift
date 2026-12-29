@@ -34,6 +34,7 @@ extension RuntimeRecoveryJournal {
         _ owner: ProcessLifetime, requestID: String, now: () -> ContinuousClock.Instant = { .now },
         acquire: (ContinuousClock.Instant) throws -> (any RetainedReceiptLease)?,
         mayReleaseUnconfirmed: (_ row: RecoveryDocument.Entry, _ receipt: MailboxRetainedReceipt) -> Bool = { _, _ in false },
+        provesNotStarted: (_ row: RecoveryDocument.Entry, _ receipt: MailboxRetainedReceipt) -> Bool = { _, _ in false },
         prove: (_ row: RecoveryDocument.Entry, _ receipt: MailboxRetainedReceipt) -> [String: Any]?
     ) throws -> Bool {
         let deadline = now().advanced(by: .seconds(BackendOutcomeRecovery.workerDeadline))
@@ -45,6 +46,10 @@ extension RuntimeRecoveryJournal {
         // retained receipt proves that the transport is released, not that
         // an unconfirmed game effect has succeeded.
         if !lease.receiptPending {
+            if let status = row.refusalStatus,
+               try settleRefusedOwnedMailbox(owner, key: key, status: status, release: {}) {
+                throw RecoveredNotStartedOutcome()
+            }
             if row.outcome == .unconfirmed { throw RecoveredUnconfirmedOutcome() }
             if row.outcome == .confirmed, let receipt = row.receipt {
                 return try settleOwnedMailbox(owner, key: key, receipt: receipt, release: {})
@@ -61,7 +66,14 @@ extension RuntimeRecoveryJournal {
            try settleOwnedMailbox(owner, key: key, receipt: recorded, release: {
                try Self.accept(key.retained, on: lease, until: deadline, now: now)
            }) { return true }
-        if row.outcome == .confirmed {
+        if complete, receipt.outcome == MGT_MAILBOX_ERROR.rawValue,
+           row.refusalStatus == receipt.status || row.outcome == .unknown && provesNotStarted(row, receipt),
+           try settleRefusedOwnedMailbox(owner, key: key, status: receipt.status, release: {
+               try Self.accept(key.retained, on: lease, until: deadline, now: now)
+           }) {
+            throw RecoveredNotStartedOutcome()
+        }
+        if row.outcome == .confirmed || row.outcome == .refused {
             try Self.unsettled { try lease.resolveRetained(key.retained, accept: false) }
             return false
         }

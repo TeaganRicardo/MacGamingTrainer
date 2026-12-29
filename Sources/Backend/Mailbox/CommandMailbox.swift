@@ -33,6 +33,14 @@ struct MailboxUnconfirmed: Error {
     let sequence: UInt64
 }
 
+/// An authenticated terminal no-start reply, whose journal must be settled
+/// before the exact ticket is acknowledged. Opt-in for owned receipt ledgers.
+struct MailboxRefusal: Error {
+    let ticket: MailboxTicket
+    let status: Int32
+    let failure: any Error
+}
+
 enum MailboxErrorVerdict {
     case refusal(any Error)
     case unknown(String)
@@ -185,7 +193,7 @@ final class CommandMailbox {
     /// keeps waiting for that request's own receipt, measured from
     /// publication. Pass only what the caller's own caller still allows.
     func execute(timeout: TimeInterval, claimedTimeout: TimeInterval? = nil,
-                 classifyError: (Int32, String) -> MailboxErrorVerdict,
+                 deferRefusalACK: Bool = false, classifyError: (Int32, String) -> MailboxErrorVerdict,
                  packet: (UInt64) throws -> Data) throws -> MailboxCommandReply {
         let slot = try current()
         guard sequence < .max else { throw MailboxFailure.restartRequired }
@@ -259,11 +267,14 @@ final class CommandMailbox {
                                        queueNS: receipt.queue_ns, executionNS: receipt.execution_ns)
         case MGT_MAILBOX_CANCELLED.rawValue where receipt.status == 0 && receipt.length == 0
             && receipt.queue_ns == 0 && receipt.execution_ns == 0:
+            let failure = MailboxFailure.notStarted(targetLost: targetLost)
+            if deferRefusalACK { throw MailboxRefusal(ticket: ticket, status: 0, failure: failure) }
             try acknowledge(ticket)
-            throw MailboxFailure.notStarted(targetLost: targetLost)
+            throw failure
         case MGT_MAILBOX_ERROR.rawValue where receipt.status != 0:
             switch classifyError(receipt.status, text) {
             case .refusal(let error):
+                if deferRefusalACK { throw MailboxRefusal(ticket: ticket, status: receipt.status, failure: error) }
                 try acknowledge(ticket)
                 throw error
             case .unknown(let detail): throw MailboxUnconfirmed(ticket: ticket, detail: detail, sequence: sequence)

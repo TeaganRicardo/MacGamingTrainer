@@ -186,7 +186,7 @@ __attribute__((used,naked,noinline)) static Object *stockRarityOriginal(Object *
         "adrp x16,_mahjong_shop_rarity_resume@PAGE\nldr x16,[x16,_mahjong_shop_rarity_resume@PAGEOFF]\nbr x16\n");
 }
 __attribute__((used,noinline)) static Object *stockDrawHook(Object *shop,Object *goods,Object *exclusive,const Method *method){
-    if(!pthread_main_np()||!active_lease.slot||process_tainted)return stockDrawOriginal(shop,goods,exclusive,method);
+    if(!pthread_main_np()||!mahjongEffectLeaseCurrent())return stockDrawOriginal(shop,goods,exclusive,method);
     Object *previous=stockGenerating;stockGenerating=NULL;
     MatchOwner owner;int32_t count;
     if(shopStockAPI.installed[0]&&shopStockAPI.installed[1]&&
@@ -205,7 +205,7 @@ __attribute__((used,noinline)) static Object *stockDrawHook(Object *shop,Object 
 __attribute__((used,noinline)) static Object *stockRarityHook(Object *pool,Object *weights,Object *random,const Method *method){
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
     Object *stock=stockRarityOriginal(pool,weights,random,method);
-    if(caller!=shopStockAPI.image+0x3d97710||!pthread_main_np()||!active_lease.slot||!stockGenerating)return stock;
+    if(caller!=shopStockAPI.image+0x3d97710||!pthread_main_np()||!stockGenerating||!mahjongEffectLeaseCurrent())return stock;
     MatchOwner owner;int32_t count;
     if(!stockEventOwner(&owner,&count)||owner.refs[5]!=stockGenerating||
         !sameRunBinding(&stockPoolOwner,owner)||count!=stockPoolCount)return stock;
@@ -237,7 +237,7 @@ __attribute__((used,noinline)) static Object *stockRarityHook(Object *pool,Objec
     if(selecting)stockNameTerm(stock,original,originalTerm);
     bool originalMatches=selecting&&sameStock(original,stockIntent)&&stockTermMatches(stockIntentTerm,originalTerm);
     if(complete&&selecting&&desired&&(!ambiguous||originalMatches)&&
-        stockEventOwner(&again,&after)&&after==count&&sameRunBinding(&stockIntentOwner,again)){
+        stockEventOwner(&again,&after)&&after==count&&sameRunBinding(&stockIntentOwner,again)&&mahjongEffectLeaseCurrent()){
         stockReturned=true;
         return originalMatches?stock:desired;
     }

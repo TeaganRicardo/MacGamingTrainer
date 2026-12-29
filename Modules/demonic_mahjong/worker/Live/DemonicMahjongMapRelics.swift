@@ -115,7 +115,11 @@ enum DemonicMahjongMapRelics {
                         names: DemonicMahjongInventory.NameTerms, idTerms: IDTerms) {
         let unavailable = WorkbenchState.Text("demonicMahjong.issue.matchUnavailable")
         guard state.connected, let status, status.consistent else {
-            state.controls["acquireRelicChoice"] = .init(issue: unavailable, choices: [])
+            let catalog = idTerms.keys.sorted().compactMap { id -> WorkbenchState.Choice? in
+                guard let term=idTerms[id],let labels=names[term] else{return nil}
+                return DemonicMahjongInventory.browseChoice(id:id,names:labels)
+            }
+            state.controls["acquireRelicChoice"] = .init(issue:catalog.isEmpty ? unavailable:nil,choices:catalog)
             state.controls["acquireRelic"] = .init(issue: unavailable)
             state.controls["replaceRelic"] = .init(issue: unavailable)
             state.controls["relicReplacement"] = .init(issue: unavailable)

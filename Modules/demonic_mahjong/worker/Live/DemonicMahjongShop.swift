@@ -66,7 +66,7 @@ enum DemonicMahjongShop {
             return domainLabel+" #"+String(id)
         }
         func choice(id choiceID:String?=nil,term:String?,names:DemonicMahjongInventory.NameTerms)->WorkbenchState.Choice {
-            .init(id:choiceID ?? key,names:["en":label(language:"en",term:term,names:names),
+            DemonicMahjongInventory.catalogChoice(id:choiceID ?? key,names:["en":label(language:"en",term:term,names:names),
                 "zh-CN":label(language:"zh-CN",term:term,names:names)],
                 detail:[.init("demonicMahjong.shop.stockRarity",arguments:[String(rarity)])])
         }

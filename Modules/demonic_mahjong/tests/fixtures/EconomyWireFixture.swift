@@ -145,16 +145,20 @@ enum EconomyWireFixture {
             "real ordered relic selection and filtered replacement alternatives")
         print("demonic_mahjong_gold_multiplier_wire_ok")
         let offerings: [String: Any] = ["owner": owner, "version": 2,
-            "owned": [[100,0],[100,1],[101,0]], "eligible": [[100,0],[100,1],[100,2],[102,0]], "canAdd": true]
+            "owned": [[100,0],[100,1],[101,0]], "removable": [0,1,2], "eligible": [[100,0],[100,1],[100,2],[102,0]], "canAdd": true]
         let offeringNative = native(economy).merging(["mapOfferings": offerings]) { _,new in new }
         let offeringStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(offeringNative))
         let provided = offeringStatus.mapOfferings!.binding
+        let missingAuthority = offerings.merging(["removable": [0,2]]) { _,new in new }
+        let unavailableOffering = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,
+            from: bytes(offeringNative.merging(["mapOfferings":missingAuthority]) { _,new in new }))
         let offeringEdit = try DemonicMahjongMapOfferings.Request(provided.merging([
             "operation":.string("replace"), "instance":.string("2:1:100:1"), "replacement":.string("100:2")
         ]){_,new in new}).mutation()
         try check(offeringEdit.admits(offeringStatus) &&
             String(decoding: offeringEdit.packet, as: UTF8.self) == "map_offering:\(owner):2:1:100:1:100:2:3",
             "exact physical same-catalog offering level and list occurrence")
+        try check(!offeringEdit.admits(unavailableOffering), "same saved item without current canonical native display is not removable")
         let offered = offerings.merging(["version":3,"owned":[[100,0],[101,0],[100,2]]]){_,new in new}
         let offeringReceipt:[String:Any] = ["command":"map_offering","owner":owner,"selection":"2:1:100:1:100:2:3",
             "requested":100,"actual":100,"status":offeringNative.merging(["mapOfferings":offered]){_,new in new}]
@@ -174,6 +178,14 @@ enum EconomyWireFixture {
             page.controls["offeringReplacement"]?.variants?["2:1:100:1"]?.choices?.map(\.id) == ["100:0","100:2","102:0"],
             "Core physical offering choices preserve distinct zero-based payload levels")
         print("demonic_mahjong_map_offering_wire_ok")
+        // Same saved inventory remains visible. Only exact native removable
+        // occurrences can receive a removal or replacement action binding.
+        DemonicMahjongMapOfferings.project(&page,status:unavailableOffering.mapOfferings,writable:true,
+            names:offeringNames,catalog:offeringCatalog)
+        try check(page.controls["offeringInstance"]?.choices?.count == 3 &&
+            page.controls["removeOffering"]?.allowedSubjects?.contains("2:1:100:1") == false &&
+            page.controls["replaceOffering"]?.allowedSubjects?.contains("2:1:100:1") == false,
+            "missing canonical item withholds both mutations without hiding saved inventory")
         let spirits: [String: Any] = ["owner":owner,"version":4,"owned":[100],"ownedTerms":[0],"eligible":[[101,0],[102,1]],"canAdd":true]
         let spiritNative = native(economy).merging(["mapSpirits":spirits]) { _,new in new }
         let spiritStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(spiritNative))

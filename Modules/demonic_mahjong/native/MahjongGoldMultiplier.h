@@ -18,7 +18,7 @@ __attribute__((used,naked,noinline)) static float goldMultiplierOriginal(Object 
 __attribute__((used,noinline)) static float goldMultiplierHook(Object *global,int32_t kind,const Method *method) {
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
     float stock=goldMultiplierOriginal(global,kind,method);
-    if(!goldMultiplierInstalled||!goldMultiplierRun.token[0]||!pthread_main_np()||caller<goldMultiplierImage)return stock;
+    if(!goldMultiplierInstalled||!goldMultiplierRun.token[0]||!pthread_main_np()||caller<goldMultiplierImage||!mahjongEffectLeaseCurrent())return stock;
     return goldMultiplierValue(caller-goldMultiplierImage,global,kind,stock);
 }
 static void bindGoldMultiplierImage(uintptr_t image){goldMultiplierImage=image;}

@@ -154,11 +154,11 @@ enum DemonicMahjongMapSpirits {
             return ["en":en,"zh-CN":zh]
         }
         let choices: [WorkbenchState.Choice]=(status.eligible ?? []).compactMap { row in
-            labels(row[1]).map { .init(id:"\(row[0]):\(row[1])",names:$0) }
+            labels(row[1]).map { DemonicMahjongInventory.catalogChoice(id:"\(row[0]):\(row[1])",names:$0) }
         }
         let rows: [WorkbenchState.Choice] = status.ownedTerms?.enumerated().compactMap { index,term in
             labels(term).map { localized in
-                .init(id:status.subject(index),names:localized.mapValues{"\(index+1) · \($0)"})
+                DemonicMahjongInventory.catalogChoice(id:status.subject(index),names:localized.mapValues{"\(index+1) · \($0)"})
             }
         } ?? []
         state.controls["spiritInstance"] = .init(issue:rows.isEmpty ? unavailable:nil,choices:rows,

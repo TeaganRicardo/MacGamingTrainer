@@ -392,7 +392,7 @@ static bool observeInventoryOwner(MahjongInventoryObservation *out, bool include
 static bool observeInventory(MahjongInventoryObservation *out, bool includeRows) {
     MatchOwner owner;
     bool observed = observeInventoryOwner(out, includeRows, &owner);
-    if (observed && owner.count && bindMatchOwner(&inventorySpiritBinding, owner))
+    if (observed && owner.count && bindRunOwner(&inventorySpiritBinding, owner))
         memcpy(out->spiritOwner, inventorySpiritBinding.token, sizeof(out->spiritOwner));
     else clearInventoryBinding();
     return observed;
