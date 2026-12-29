@@ -255,6 +255,62 @@ private func concurrentInstallAndRemove(_ packs: URL) throws {
     guard installed == ["2.0.0"] else { fail("Removing the old item did not leave the concurrent update") }
 }
 
+private func reviewedInstall(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-update-" + UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = TrainerPackStore(directory: directory)
+    let first = directory.appendingPathComponent("a"), last = directory.appendingPathComponent("b")
+    let v1 = packs.appendingPathComponent("v1"), v2 = packs.appendingPathComponent("v2")
+    try files.copyItem(at: v2, to: first)
+    try files.copyItem(at: v1, to: last)
+    let before = try store.items().map(\.removalTarget)
+    for source in [first, last] {
+        try store.install(from: source)
+        guard try store.items().map(\.removalTarget) == before else {
+            fail("Dropping an installed copy overwrote its neighbour")
+        }
+    }
+    let replacement = directory.appendingPathComponent(".other")
+    try files.copyItem(at: last, to: replacement)
+    let swapping = TrainerPackStore(directory: directory) { url in
+        if url.deletingLastPathComponent().lastPathComponent == "b",
+           FileManager.default.fileExists(atPath: replacement.path) {
+            _ = try FileManager.default.replaceItemAt(last, withItemAt: replacement)
+        }
+        return try Data(contentsOf: url)
+    }
+    try swapping.install(from: last)
+    guard !files.fileExists(atPath: replacement.path), try store.items().first?.removalTarget == before.first else {
+        fail("A replacement of the dropped item overwrote its neighbour")
+    }
+    try files.removeItem(at: last)
+
+    // Swap in an identical directory during discovery, then during the
+    // final verification. The replacement never authorized this update.
+    for phase in [1, 2] {
+        let copy = directory.appendingPathComponent(".replacement")
+        try files.copyItem(at: first, to: copy)
+        let reads = Mutex(0)
+        let changing = TrainerPackStore(directory: directory) { url in
+            if url.deletingLastPathComponent().lastPathComponent == "a",
+               reads.withLock({ $0 += 1; return $0 }) == phase {
+                _ = try FileManager.default.replaceItemAt(first, withItemAt: copy)
+            }
+            return try Data(contentsOf: url)
+        }
+        guard (try? changing.install(from: v1)) == nil, !files.fileExists(atPath: copy.path),
+              try store.items().first?.result.get().manifest.packVersion == "2.0.0" else {
+            fail("Update overwrote a new owner during read \(phase)")
+        }
+    }
+    try store.install(from: v1)
+    guard try store.items().first?.result.get().manifest.packVersion == "1.0.0" else {
+        fail("A fresh installation could not update the stable owner")
+    }
+}
+
 private func reviewedBatchRemoval(_ packs: URL) throws {
     let files = FileManager.default
     let directory = files.temporaryDirectory.appendingPathComponent("pack-removal-" + UUID().uuidString)
@@ -758,6 +814,7 @@ private func verifyPendingModule(_ app: Journey, update: String? = nil, hold: St
 private func coldStart(_ packs: URL) throws {
     try launchListing(packs)
     try concurrentInstallAndRemove(packs)
+    try reviewedInstall(packs)
     try reviewedBatchRemoval(packs)
     try damagedOwnerAlias(packs)
     try opaqueActiveRecord(packs)

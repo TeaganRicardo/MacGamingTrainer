@@ -243,6 +243,14 @@ package struct TrainerPackStore: Sendable {
         guard !isArchive(source) else { throw Archive() }
         let offered = try candidate(at: source, item: source.lastPathComponent)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A drop from the installed list must never overwrite a neighbour.
+        // Compare parent directories so an alias or a simultaneous change
+        // to the dropped item cannot turn it into an external update.
+        if !source.lastPathComponent.hasPrefix("."),
+           let parent = try look(at: source.deletingLastPathComponent().resolvingSymlinksInPath()),
+           let device = parent.device, let file = parent.file,
+           let root = try look(at: directory.resolvingSymlinksInPath()),
+           root.device == device, root.file == file { return }
         let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
@@ -276,8 +284,8 @@ package struct TrainerPackStore: Sendable {
             let destination = directory.appendingPathComponent(name, isDirectory: true)
             // The player dropped the installed item onto its own App.
             guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }
-            if let expected = listed.first(where: { $0.name.utf8.elementsEqual(name.utf8) }), let current = try item(name) {
-                guard sameItem(expected, current), try hasName(name, at: destination) else { throw Replaced() }
+            if let expected = listed.first(where: { $0.name.utf8.elementsEqual(name.utf8) }) {
+                guard try verifiedURL(expected) != nil else { throw Replaced() }
                 _ = try files.replaceItemAt(destination, withItemAt: incoming)
             } else {
                 // For a previously free name never replace a node that
@@ -297,17 +305,17 @@ package struct TrainerPackStore: Sendable {
     func remove(_ listed: [Item]) throws {
         guard !listed.isEmpty else { return }
         try withItemMutation {
-            let present = listed.count == 1 ? listed : try listed.filter { try removalURL($0) != nil }
+            let present = listed.count == 1 ? listed : try listed.filter { try verifiedURL($0) != nil }
             for target in present {
-                if let url = try removalURL(target) { try files.removeItem(at: url) }
+                if let url = try verifiedURL(target) { try files.removeItem(at: url) }
             }
         }
     }
 
-    private func removalURL(_ listed: Item) throws -> URL? {
+    private func verifiedURL(_ listed: Item) throws -> URL? {
         let url = directory.appendingPathComponent(listed.name, isDirectory: true)
         guard let current = try item(listed.name) else {
-            // A missing copy is already removed. A file or link at its old
+            // A missing copy can only satisfy removal. A file or link at its old
             // path is a replacement even if it is no longer a listed Pack.
             guard try look(at: url) == nil else { throw Replaced() }
             return nil
