@@ -5,8 +5,10 @@ import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import textwrap
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,6 +53,117 @@ def check_runners(work: Path) -> None:
                 assert f"{platform}_checks_ok" in result.stdout
                 count = 0 if case == "empty" else 1
                 assert f"executed {count} of {count} scheduled" in result.stdout
+    _check_native_driver(work)
+
+
+def _check_native_driver(work: Path) -> None:
+    source = work / "native-driver"
+    tools = source / "Tools"
+    support = tools / "BuildSupport"
+    support.mkdir(parents=True)
+    driver = tools / "verify_native_products.sh"
+    shutil.copy2(ROOT / "Tools" / driver.name, driver)
+    (support / "run.sh").write_text("echo /usr/bin/true\n")
+    block = 'echo "$$" > "$RUNNER_TEMP/$role.pid"\nexec sleep 20\n'
+    (tools / "run_macos_checks.sh").write_text(
+        'echo "$2" >> "$RUNNER_TEMP/scopes"\n'
+        'case "$DRIVER_CASE" in\n'
+        '  scopes-failed) exit 3 ;;\n'
+        '  interrupted) exit 130 ;;\n'
+        '  cancel-*) role=runner ;;\n'
+        '  *) exit 0 ;;\n'
+        'esac\n' + block
+    )
+    (tools / "prepare_release_artifact.sh").write_text(
+        'case "$DRIVER_CASE" in\n'
+        '  pack-failed) exit 5 ;;\n'
+        '  cancel-pack) role=producer ;;\n'
+        '  *) echo "MGT_ARTIFACT_RESULT simulated"; exit 0 ;;\n'
+        'esac\n' + block
+    )
+    build = source / "build.sh"
+    build.write_text("#!/bin/bash\nrole=producer\n" + block)
+    build.chmod(0o755)
+    # Stop just after real registration, before the driver's git command returns.
+    real_git = shutil.which("git")
+    assert real_git
+    wrapper = work / "git"
+    wrapper.write_text(
+        '#!/bin/bash\nset -e\n"$REAL_GIT" "$@"\n'
+        '[[ "$DRIVER_CASE" == cancel-register-app && "$1" == worktree && "$2" == add ]] || exit 0\n'
+        'role=producer\n' + block
+    )
+    wrapper.chmod(0o755)
+    env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    for args in (
+        ["init", "-q"], ["add", "."],
+        ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+         "commit", "--no-gpg-sign", "-qm", "fixture"],
+    ):
+        subprocess.run(["git", *args], cwd=source, env=env, check=True, timeout=10)
+
+    def environment(job: Path) -> dict[str, str]:
+        job.mkdir()
+        app = job.name.endswith("-app")
+        return dict(env, HOME=str(job), TMPDIR=str(job), RUNNER_TEMP=str(job), DRIVER_CASE=job.name,
+                    GITHUB_ENV=str(job / "env"), REAL_GIT=real_git, PATH=str(work) + os.pathsep + os.environ["PATH"],
+                    GITHUB_STEP_SUMMARY=str(job / "summary"), MAC_JOB=json.dumps({"app": app}),
+                    PACKS_JSON='[]' if app else '["toy"]', LANE_SCOPES='["alpha","beta"]')
+
+    for case, expected in (("passed", 0), ("scopes-failed", 1), ("pack-failed", 1), ("interrupted", 130)):
+        job = work / case
+        result = subprocess.run(["bash", driver], env=environment(job), capture_output=True, text=True, timeout=10)
+        assert result.returncode == expected, (case, result)
+        scopes = ["alpha"] if case == "interrupted" else ["alpha", "beta"]
+        assert (job / "scopes").read_text().splitlines() == scopes
+        if case in ("passed", "scopes-failed"):
+            assert (job / "pack-candidates.receipts").read_text() == "MGT_ARTIFACT_RESULT simulated\n"
+        if case == "scopes-failed":
+            assert (job / "summary").read_text().count("(failure)") == 2
+
+    for case, sig in (("cancel-pack", signal.SIGINT), ("cancel-app", signal.SIGTERM),
+                      ("cancel-register-app", signal.SIGINT)):
+        job = work / case
+        markers = [job / "producer.pid", job / "runner.pid"]
+        proc = subprocess.Popen(["bash", driver], env=environment(job), start_new_session=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            deadline = time.monotonic() + 8
+            while not all(path.exists() and path.stat().st_size for path in markers):
+                assert proc.poll() is None and time.monotonic() < deadline, case
+                time.sleep(0.01)
+            if sig == signal.SIGINT:
+                os.killpg(proc.pid, sig)
+            else:
+                proc.send_signal(sig)
+            # Both blockers inherit the pipe. EOF proves neither was abandoned.
+            output, _ = proc.communicate(timeout=5)
+            assert proc.returncode == 128 + sig, (case, proc.returncode, output)
+            assert (job / "scopes").read_text().splitlines() == ["alpha"]
+            assert not (job / "core-only").exists()
+        finally:
+            for path in markers:
+                if path.exists() and path.stat().st_size:
+                    pid = int(path.read_text())
+                    try:
+                        if os.getsid(pid) == proc.pid:
+                            os.killpg(os.getpgid(pid), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=5)
+    listing = subprocess.check_output(["git", "worktree", "list", "--porcelain"],
+                                      cwd=source, env=env, text=True, timeout=10)
+    assert sum(line.startswith("worktree ") for line in listing.splitlines()) == 1, listing
+
+    job = work / "occupied-app"
+    config = environment(job)
+    existing = job / "core-only"
+    subprocess.run(["git", "worktree", "add", "-q", "--detach", existing, "HEAD"],
+                   cwd=source, env=env, check=True, timeout=10)
+    result = subprocess.run(["bash", driver], env=config, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 1 and (existing / ".git").is_file(), result
 
 
 def check_required_gates() -> None:
