@@ -60,7 +60,7 @@ extension Router {
             let analysis = try index.macosImpacts(base: base, candidates: candidates)
             let extra = index.testConsumerScopes(inputs.filter { !analysis.excluded.contains($0) }, macos: macos)
             let uses = analysis.unknown == nil
-                ? index.sharedImpacts(shared) : (nil, nil)
+                ? index.sharedImpacts(shared, macos: macos) : (nil, nil)
             return RoutingFacts(excluded: analysis.excluded.sorted(), extraScopes: analysis.extra.union(extra).sorted(),
                                 macosUncertainty: analysis.unknown, sharedScopes: uses.0?.sorted(),
                                 sharedUncertainty: uses.1, scopeError: nil)
@@ -98,7 +98,7 @@ final class SourceIndex {
     init(router: Router) throws {
         self.router = router
         let rows = try router.git("ls-tree", "-r", "-z", "--full-tree", "HEAD").split(separator: "\0")
-        let keys: [(String, String)] = try rows.compactMap { row in
+        let keys: [(path: String, object: String, regular: Bool)] = try rows.compactMap { row in
             let parts = row.split(separator: "\t", maxSplits: 1)
             guard parts.count == 2 else { throw RoutingFailure("malformed git tree") }
             let fields = parts[0].split(separator: " ")
@@ -107,13 +107,13 @@ final class SourceIndex {
             guard fields[1] == "blob" else { throw RoutingFailure("\(fields[1]) at \(path) cannot be searched") }
             // Markdown cannot load test inputs; no need to inflate its blobs.
             if path.hasSuffix(".md") { return nil }
-            return (path, String(fields[2]))
+            return (path, String(fields[2]), fields[0] == "100644" || fields[0] == "100755")
         }
-        let request = Data(keys.map { $0.1 + "\n" }.joined().utf8)
+        let request = Data(keys.map { $0.object + "\n" }.joined().utf8)
         let data = try router.command(["git", "cat-file", "--batch"], input: request)
         var offset = data.startIndex
         var entries: [Entry] = []
-        for (path, object) in keys {
+        for (path, object, regular) in keys {
             guard offset < data.endIndex, let end = data[offset...].firstIndex(of: 10) else {
                 throw RoutingFailure("missing git blob at \(path)")
             }
@@ -139,7 +139,8 @@ final class SourceIndex {
             let python = inspect && path.hasSuffix(".py") && (text.contains("tests") || router.testEntrypoint(path))
                 ? PythonFacts(text) : nil
             let directories = !inspect ? [] : path.hasSuffix(".py") ? (python?.directories ?? []) : Self.nonPythonDirectories(text)
-            let platform = router.testEntrypoint(path) ? (python?.platform ?? "both") : "both"
+            // A symlink blob contains a path, not the target's platform declaration.
+            let platform = regular && router.testEntrypoint(path) ? (python?.platform ?? "both") : "both"
             entries.append(.init(path: path, folded: text.lowercased(), directories: directories, platform: platform))
         }
         guard offset == data.endIndex else { throw RoutingFailure("unexpected git batch content") }
@@ -212,7 +213,7 @@ final class SourceIndex {
         return scopes
     }
 
-    func sharedImpacts(_ paths: [String]) -> (Set<String>?, String?) {
+    func sharedImpacts(_ paths: [String], macos: Bool) -> (Set<String>?, String?) {
         guard !paths.isEmpty else { return (nil, nil) }
         var scopes: Set<String> = ["core"], pending = paths, seen = Set<String>()
         while let path = pending.popLast() {
@@ -227,8 +228,12 @@ final class SourceIndex {
                     entry.directories.contains(where: { path.hasPrefix($0 + "/") }) else { continue }
                 if let owner = router.owner(entry.path) { scopes.insert(owner) }
                 else if entry.path.hasPrefix("tests/") {
-                    if Router.coreTest(entry.path) { scopes.insert(Router.testOwner(entry.path)) }
-                    else { pending.append(entry.path) }
+                    // Core already runs for a shared input. A portable shared
+                    // test can still export helpers to a Mac or module test.
+                    let owner = Router.testOwner(entry.path)
+                    if Router.coreTest(entry.path), !macos || owner == "core" || entry.platform != "linux" {
+                        scopes.insert(owner)
+                    } else { pending.append(entry.path) }
                 } else { return (nil, "\(entry.path) refers to \(path)") }
             }
         }

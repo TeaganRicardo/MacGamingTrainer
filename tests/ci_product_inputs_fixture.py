@@ -98,3 +98,49 @@ def check_product_inputs(root: Path, planned, fixture_repository) -> None:
     current = commit()
     result = planned(root, base, "--artifacts")
     assert not result["app"] and result["packs"] == ["alpha", "beta"], (current, result)
+
+    # A portable inventory checks every source in tests/. The offline runner
+    # imports swift_build from that folder and reads its own Swift fixture.
+    mac = "# mgt-test: macos\n"
+    write("tests/test_launch.py", mac + 'cases = ROOT / "tests/core_journeys"\n')
+    write("tests/test_tool_inventory.py", 'cases = list((ROOT / "tests").rglob("*"))\n')
+    runner = Path(__file__).with_name("test_tool_offline_xctest_runner.py")
+    write("tests/" + runner.name, runner.read_text())
+    write("tests/swift_build.py", "value = 1\n")
+    write("tests/core_journeys/Launch.swift", "enum Launch {}\n")
+    write("tests/indirect.py", "from test_tool_inventory import cases\n")
+    write("Modules/alpha/tests/test_cases.py", mac + "from indirect import cases\n")
+    base = commit()
+
+    def journey_change(version, expected):
+        write("Sources/Core/UI/Slider.swift", f"enum Slider {{ case v{version} }}")
+        write("tests/core_journeys/Launch.swift", f"enum Launch {{ case v{version} }}")
+        commit()
+        plan = planned(root, base, "--verify-plan")
+        assert plan["portable"]["scopes"] == ["core", "@tool"], plan
+        assert plan["mac"]["scopes"] == expected, plan
+        assert plan["mac"]["app"] and not plan["mac"]["packs"], plan
+        assert plan["mac"]["compatibility"] == "representative", plan
+
+    journey_change(1, ["core", "alpha"])
+    write("tests/test_tool_checks.py", mac + "from indirect import cases\n")
+    base = commit()
+    journey_change(2, ["core", "@tool", "alpha"])
+    write("tests/test_tool_checks.py", mac + 'cases = list((ROOT / "tests").rglob("*"))\n')
+    base = commit()
+    journey_change(3, ["core", "@tool", "alpha"])
+    write("tests/test_tool_checks.py", mac + "pass\n")
+    base = commit()
+    write("tests/swift_build.py", "value = 2\n")
+    commit()
+    plan = planned(root, base, "--verify-plan")
+    assert "@tool" in plan["mac"]["scopes"], plan
+    write("tests/mac_consumer.py", mac + "from test_tool_inventory import cases\n")
+    link = root / "tests/test_tool_alias.py"
+    link.symlink_to("mac_consumer.py")
+    base = commit()
+    journey_change(4, ["core", "@tool", "alpha"])
+    link.unlink()
+    write("Tools/another_runner.py", "from test_tool_inventory import cases\n")
+    base = commit()
+    journey_change(5, ["core", "@tool", "alpha", "beta"])

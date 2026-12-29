@@ -23,7 +23,7 @@ def verify_compiler_process_group(folder: Path) -> None:
     fake.chmod(0o755)
     command = [sys.executable, "-c", "from swift_build import compile_swift; import sys; "
                "compile_swift(sys.argv[1:3], cwd=sys.argv[3])", fake, output, cwd]
-    with subprocess.Popen(command, cwd=ROOT / "tests", start_new_session=True,
+    with subprocess.Popen(command, cwd=Path(__file__).resolve().parent, start_new_session=True,
                           env=dict(os.environ, MGT_FIXTURE_ENV_PROBE="spaces = 中文")) as process:
         assert process.wait(timeout=15) == 0
         group, directory, forwarded = output.read_text().splitlines()
