@@ -1043,6 +1043,31 @@ private func changes(_ app: Journey, game: String) throws {
         fail("a new edit replayed or hid the earlier uncertain effect")
     }
 
+    // A Worker can finish the write but fail to confirm its effect. Its own
+    // receipt retires this observation before the shortcut sees the result.
+    let beforeSpeed = available.backendStatus.outcomeRevision
+    var sounds: [TrainerHotkeyFeedback] = [], steps: [Bool] = []
+    available.model.performShortcut("increaseGameSpeed", play: { sounds.append($0) }, receipt: { steps.append($0) })
+    app.wait("the unconfirmed speed receipt and read-only reconciliation") {
+        !steps.isEmpty && !available.backendStatus.busy && app.value("speed")?.number == 1.1
+    }
+    guard steps == [false], sounds == [.unconfirmed], count("fixture_speed_unknown") == 1,
+          available.backendStatus.outcomeRevision == beforeSpeed &+ 1, !available.backendStatus.requiresTargetRestart,
+          available.model.services.feedback.notice?.text.key != "host.hotkeys.speedTarget" else {
+        fail("unconfirmed speed write lost its feedback, claimed success, or repeated: \(sounds), \(steps)")
+    }
+
+    // A refusal about a different operation is still a rejection of this tap.
+    let beforeRefusal = available.backendStatus.outcomeRevision
+    available.model.performShortcut("addGold", play: { sounds.append($0) })
+    app.wait("the shortcut refused due to an earlier action") {
+        available.backendStatus.outcomeRevision != beforeRefusal && !available.backendStatus.busy
+    }
+    guard sounds == [.unconfirmed, .rejected], count("fixture_shortcut_refused") == 1,
+          app.value("gold") == .integer(18) else {
+        fail("an earlier outcome was attributed to a new shortcut: \(sounds)")
+    }
+
     // An unrelated one-shot unknown must not discard the known durable
     // settings just because its first fresh observation loses the Worker.
     let beforeOneShot = available.session.lifecycleID

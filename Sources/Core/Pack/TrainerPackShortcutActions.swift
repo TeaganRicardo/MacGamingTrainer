@@ -49,15 +49,27 @@ extension TrainerPackModel {
         let expectedToggle: Bool?
         if case .row(let row) = entry.target, row.kind == .toggle { expectedToggle = !togglePresentation(row).enabled }
         else { expectedToggle = nil }
-        var confirmed: WorkbenchState.ShortcutFeedback?, retired = false, unknownOutcome = false
+        var confirmed: WorkbenchState.ShortcutFeedback?, retired = false
+        var failureSound: TrainerHotkeyFeedback?
         let failed: (BackendFailure) -> Void = { [weak self] failure in
             guard let self, owner == self.services.targetObservation else { return }
-            unknownOutcome = WorkbenchState.ShortcutFeedback.isUnconfirmed(failure)
+            failureSound = WorkbenchState.ShortcutFeedback.isUnconfirmed(failure) ? .unconfirmed : .rejected
         }
         let received: (BackendReply) -> Void = { [weak self] reply in
-            guard let self, owner == self.services.targetObservation,
-                  self.services.session.acceptsCurrentReply(reply) else { retired = true; return }
-            if let failure = reply.failure { failed(failure) }
+            guard let self, owner == self.services.targetObservation else { retired = true; return }
+            // The session can retire this request's own observation before
+            // delivering its failure. Keep only the sound for the same target.
+            if reply.retiredByOutcome, let failure = reply.failure {
+                if let pid = reply.processTargetIdentifier,
+                   !owner.isRunning || (owner.processIdentifier.map(Int.init) ?? pid) != pid {
+                    retired = true
+                    return
+                }
+                failed(failure)
+                return
+            }
+            guard self.services.session.acceptsCurrentReply(reply) else { retired = true; return }
+            if let failure = reply.failure { failed(failure); return }
             guard self.acceptsWorkbenchReceipt(reply) else { return }
             let report = reply.result?[WorkbenchState.payloadKey] as? [String: Any]
             confirmed = WorkbenchState.ShortcutFeedback.confirm(report,
@@ -67,7 +79,7 @@ extension TrainerPackModel {
         let feedback: (Bool) -> Void = { [weak self] success in
             guard let self, !retired, owner == self.services.targetObservation else { return }
             let sound: TrainerHotkeyFeedback
-            if !success { sound = unknownOutcome ? .unconfirmed : .rejected }
+            if !success { sound = failureSound ?? .rejected }
             else {
                 switch confirmed ?? .unconfirmed {
                 case .completed: sound = .completed
@@ -90,7 +102,7 @@ extension TrainerPackModel {
             var reportedSpeed: Double?, unreadable = false
             let receiveSpeed: (BackendReply) -> Void = { [weak self] reply in
                 received(reply)
-                guard let self, !retired else { return }
+                guard let self, !retired, reply.success else { return }
                 guard self.controlGeneration(row.id) == generation else {
                     // A report that cannot be read takes the controls with it. The game may have changed its speed.
                     unreadable = self.state == nil
@@ -107,7 +119,7 @@ extension TrainerPackModel {
             set(row, to: target, generation: generation, reply: receiveSpeed, failed: failed) { [weak self] success in
                 guard let self, !retired, owner == self.services.targetObservation,
                       self.controlGeneration(row.id) == generation else {
-                    if unknownOutcome { feedback(false) } else if unreadable { feedback(success) }
+                    if failureSound != nil { feedback(false) } else if unreadable { feedback(success) }
                     receipt?(false)
                     return
                 }
