@@ -694,6 +694,23 @@ elif MODE == "verified":
         "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled\n"
     ), registered
     assert selected(root, "macos", "unbundled") == []
+    core = root / "tests/test_core_numeric.py"
+    core.write_text("# mgt-test: macos core.numeric native_core_ok\n")
+    subprocess.run(["git", "-C", root, "add", str(core)], check=True)
+
+    def inventory():
+        return discover(root, "macos", "--scope", "all", "--native-numeric-coverage")
+
+    full = inventory()
+    assert full.returncode == 0 and full.stdout == (
+        "tests/test_core_numeric.py\tcore.numeric\tnative_core_ok\n" + registered.stdout
+    ), full
+    nested = module / "nested/module.json"
+    nested.parent.mkdir()
+    nested.write_text('{"id":"nested"}')
+    misplaced = inventory()
+    assert misplaced.returncode == 2 and "directly below Modules" in misplaced.stderr, misplaced
+    nested.unlink()
     extra = owner.with_name("OtherPackParity.swift")
     extra.write_text("fixture\n")
     subprocess.run(["git", "-C", root, "add", str(extra)], check=True)
@@ -755,7 +772,9 @@ def main():
         scopes_root.mkdir()
         check_scopes(scopes_root, rows, command_binary)
     assert check_scoped_bindings(ROOT, "core") == ["reference_fixture"]
-    with tempfile.TemporaryDirectory(prefix="mgt-native-numeric-gate-") as temporary:
+    # Darwin's /tmp alias exercises both spellings of the same checkout.
+    with tempfile.TemporaryDirectory(prefix="mgt-native-numeric-gate-",
+                                     dir="/tmp" if sys.platform == "darwin" else None) as temporary:
         check_native_execution(Path(temporary).resolve())
     print("numeric declarations: portable scopes passed; native numeric gate requires actual journey completion")
 
