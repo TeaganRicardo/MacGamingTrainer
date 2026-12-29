@@ -8,6 +8,13 @@
     "pureObservation": true
   },
   {
+    "name": "launch",
+    "timeoutSeconds": 15,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
     "name": "planned",
     "timeoutSeconds": 6.0,
     "requiresTrustedTarget": false,
