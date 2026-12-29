@@ -1133,8 +1133,8 @@ private func checkOutcomeRecovery(args: [String]) throws {
     let afterRefused = trusted("after-known-no-start")
     if !afterRefused.started || !afterRefused.ok { fail("known refusal blocked subsequent trusted work") }
 
-    // Ambiguous or weakly typed dispositions cannot release the fence.
-    for modeName in ["contradictory", "integer", "incomplete"] {
+    // Even an exact request ID needs a typed disposition and independent scope.
+    for modeName in ["contradictory", "integer", "incomplete", "missing-scope", "wrong-scope"] {
         try Data(modeName.utf8).write(to: mode)
         lose(modeName, recovery: "did not prove")
         fenced(modeName)
