@@ -44,6 +44,11 @@ enum RecoveryOutcome: String {
     /// unknown: the dispatch has not been retired; unconfirmed: a verified
     /// terminal result with an unresolved business effect, not an in-flight write.
     case unknown, confirmed, unconfirmed
+    /// Bounded historical evidence after exact ACK/known no-start. Neither
+    /// owns the live route: only an exact lost Host request may consult it.
+    case settled, settledRefusal
+
+    var historical: Bool { self == .settled || self == .settledRefusal }
 }
 
 /// The native owner binds an exact request byte sequence to a sequence in
@@ -207,12 +212,14 @@ struct RecoveryDocument {
 protocol RecoveryCodec {
     var exclusive: Bool { get }
     var supportsOwnedMailbox: Bool { get }
+    var retainsAcknowledgedReceipts: Bool { get }
     func decode(_ document: [String: Any]) throws -> RecoveryDocument
     func encode(_ document: RecoveryDocument) -> [String: Any]
 }
 
 extension RecoveryCodec {
     var supportsOwnedMailbox: Bool { false }
+    var retainsAcknowledgedReceipts: Bool { false }
 }
 
 /// A durable receipt is never a replay queue. A request is unknown before
@@ -316,6 +323,10 @@ final class RuntimeRecoveryJournal {
                 $0.requestID?.utf8.elementsEqual(requestID.utf8) == true
             }) == true { throw RecoveryFailure.unknown }
             var document = previous ?? RecoveryDocument(lifetime: lifetime, requests: [])
+            // A later native reservation proves the prior Host operation no
+            // longer owns this route. Keep at most the last settled receipt;
+            // do not prune it until the exact new reservation is written.
+            document.requests.removeAll { $0.outcome.historical }
             let id = codec.exclusive ? method : UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
             let entry = RecoveryDocument.Entry(id: id, method: method, requestID: requestID,
                                                outcome: .unknown, ownedMailbox: ownedMailbox)
@@ -347,7 +358,8 @@ final class RuntimeRecoveryJournal {
               unknown.isEmpty || unknown.first == index else { return nil }
         let row = document.requests[index]
         guard row.outcome != .unknown || row.receipt == nil,
-              row.outcome != .confirmed || row.receipt != nil,
+              (row.outcome != .confirmed && row.outcome != .settled) || row.receipt != nil,
+              row.outcome != .settledRefusal || row.receipt == nil,
               let key = row.ownedMailbox,
               row.requestID?.utf8.elementsEqual(requestID.utf8) == true,
               key.requestID.utf8.elementsEqual(requestID.utf8) else { return nil }
@@ -364,7 +376,8 @@ final class RuntimeRecoveryJournal {
         let request: RecoveryRequest? = try locked {
             guard codec.supportsOwnedMailbox, var document = try read(),
                   let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
-                  document.requests[index].ownedMailbox == key else { return nil }
+                  document.requests[index].ownedMailbox == key,
+                  !document.requests[index].outcome.historical else { return nil }
             document.requests[index].outcome = .confirmed
             document.requests[index].receipt = receipt
             let request = RecoveryRequest(lifetime: document.lifetime, entry: document.requests[index])
@@ -373,7 +386,9 @@ final class RuntimeRecoveryJournal {
         }
         guard let request else { return false }
         try release()
-        guard try finish(request) else { throw RecoveryFailure.lifetime }
+        guard try retireAcknowledged(request, expecting: .confirmed, expectedReceipt: Self.receiptProof(receipt)) else {
+            throw RecoveryFailure.lifetime
+        }
         return true
     }
 
@@ -386,7 +401,8 @@ final class RuntimeRecoveryJournal {
             guard codec.supportsOwnedMailbox, !codec.exclusive, var document = try read(),
                   let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
                   document.requests[index].ownedMailbox == key,
-                  document.requests[index].outcome != .confirmed else { return false }
+                  document.requests[index].outcome != .confirmed,
+                  !document.requests[index].outcome.historical else { return false }
             document.requests[index].outcome = .unconfirmed
             try write(document)
             return true
@@ -456,6 +472,39 @@ final class RuntimeRecoveryJournal {
         }
     }
 
+    /// Do not lose an exact known result in the last window between native
+    /// ACK and delivery to the Host. This is an opt-in journal version and
+    /// only keyed, fully settled single submissions become historical rows.
+    fileprivate func retireAcknowledged(_ request: RecoveryRequest, expecting expected: RecoveryOutcome,
+                                         expectedReceipt: Data?) throws -> Bool {
+        guard expected == .confirmed || expected == .unknown else { return false }
+        guard codec.retainsAcknowledgedReceipts, request.entry.ownedMailbox != nil else {
+            return try finish(request, expectedOutcome: expected, expectedReceipt: expectedReceipt)
+        }
+        return try locked {
+            guard let (original, index) = try ownedRow(request, expecting: expected, receiptProof: expectedReceipt),
+                  (expected == .confirmed) == (original.requests[index].receipt != nil) else { return false }
+            var document = original
+            document.requests[index].outcome = expected == .confirmed ? .settled : .settledRefusal
+            let id = document.requests[index].id
+            document.requests.removeAll { $0.id != id && $0.outcome.historical }
+            try write(document, owner: request.dispatchID)
+            return true
+        }
+    }
+
+    /// Check the exact already-ACKed historical row again after acquiring a
+    /// verified same-lifetime replacement lease. It authorizes no native send.
+    func matchesAcknowledged(_ lifetime: ProcessLifetime, key: OwnedMailboxReceiptKey,
+                             outcome: RecoveryOutcome, receipt: [String: Any]?) throws -> Bool {
+        guard codec.retainsAcknowledgedReceipts, outcome.historical else { return false }
+        return try locked {
+            guard let document = try read(), let index = Self.ownedMailboxRow(in: document, lifetime, requestID: key.requestID),
+                  document.requests[index].ownedMailbox == key, document.requests[index].outcome == outcome else { return false }
+            return try Self.receiptProof(document.requests[index].receipt) == Self.receiptProof(receipt)
+        }
+    }
+
     func requireClear(_ lifetime: ProcessLifetime) throws {
         try check(read(), lifetime, false)
     }
@@ -519,7 +568,7 @@ final class RuntimeRecoveryJournal {
         let pending = document.requests.filter { $0.outcome == .unknown }
         if !pending.isEmpty { return pending.count == 1 ? pending[0].requestID : nil }
         // A newer unkeyed completion cannot use an older record's key.
-        guard let latest = document.requests.last, latest.ownedMailbox != nil else { return nil }
+        guard let latest = document.requests.last(where: { !$0.outcome.historical }), latest.ownedMailbox != nil else { return nil }
         return latest.requestID
     }
 
@@ -538,10 +587,11 @@ final class RuntimeRecoveryJournal {
         }
         let target = RuntimeLifecycle.ObservedTarget(observing, relativeTo: document.lifetime)
         let rows = document.requests
+        if !rows.isEmpty && rows.allSatisfy({ $0.outcome.historical }) { return nil }
         if target == .verifiedReplacement { return (document.lifetime, target, nil, rows.isEmpty) }
         let unknown = rows.indices.first { $0 != active && rows[$0].outcome == .unknown }
         let confirmed = rows.indices.last(where: { $0 != active && rows[$0].outcome == .confirmed })
-        let index = unknown ?? confirmed ?? rows.indices.last(where: { $0 != active })
+        let index = unknown ?? confirmed ?? rows.indices.last(where: { $0 != active && !rows[$0].outcome.historical })
         return (document.lifetime, target, index.map { rows[$0] }, rows.isEmpty)
     }
 
@@ -594,7 +644,7 @@ final class OnlineMailboxTransaction {
     /// Only an authenticated pre-execution refusal or cancellation permits
     /// withdrawal. An ambiguous transport error must leave the row unknown.
     func withdrawNotStarted() throws {
-        try transition(from: .reserved, to: .spent, expecting: .unknown)
+        try retire(from: .reserved, expecting: .unknown)
     }
 
     /// Record a proved business receipt before releasing its transport.
@@ -620,7 +670,7 @@ final class OnlineMailboxTransaction {
     /// Kept separate for callers whose post-ACK owner/readback checks can
     /// still fail. Intermediate transport page releases are not final ACKs.
     func retireConfirmedAfterAck() throws {
-        try transition(from: .acknowledged, to: .spent, expecting: .confirmed)
+        try retire(from: .acknowledged, expecting: .confirmed)
     }
 
     /// Only an explicitly ticketless-capable control may retire an accepted,
@@ -634,6 +684,14 @@ final class OnlineMailboxTransaction {
     /// effect remains in the journal even when the physical ACK succeeds.
     func acknowledgeUnconfirmed(_ acknowledge: () throws -> Void) throws {
         try release(from: .unconfirmed, to: .spent, expecting: .unconfirmed, acknowledge)
+    }
+
+    private func retire(from prior: Phase, expecting expected: RecoveryOutcome) throws {
+        guard phase == prior else { throw RecoveryFailure.lifetime }
+        phase = .spent
+        guard try journal.retireAcknowledged(request, expecting: expected, expectedReceipt: receiptProof) else {
+            throw RecoveryFailure.lifetime
+        }
     }
 
     private func transition(from prior: Phase, to next: Phase, expecting expected: RecoveryOutcome,
@@ -691,8 +749,9 @@ extension RuntimeRecoveryJournal {
         if !pending.isEmpty {
             return .init(requestID: pending.count == 1 ? pending[0].requestID : nil, completedUnconfirmed: false)
         }
-        guard let requestID, document.requests.allSatisfy({ $0.outcome == .unconfirmed }),
-              let original = document.requests.first(where: { $0.requestID?.utf8.elementsEqual(requestID.utf8) == true })
+        let unsettled = document.requests.filter { !$0.outcome.historical }
+        guard let requestID, unsettled.allSatisfy({ $0.outcome == .unconfirmed }),
+              let original = unsettled.first(where: { $0.requestID?.utf8.elementsEqual(requestID.utf8) == true })
         else { return nil }
         return .init(requestID: original.requestID, completedUnconfirmed: true)
     }

@@ -172,6 +172,74 @@ private func checkOnlineSession(_ directory: URL) throws {
           "stale completion cannot write, ACK or replay on a replacement binding")
 }
 
+/// Lose a Worker after the exact physical ACK and durable retirement but
+/// before its Host reply. A replacement may prove only that recent outcome.
+private func checkAcknowledgedHistory(_ directory: URL) throws {
+    let path = directory.appendingPathComponent("acknowledged-history.json")
+    let old = JournalFormat.availableReceipts(version: 3, previous: .ownedMailboxReceipts(version: 2))
+    let format = JournalFormat.availableReceipts(version: 4, previous: old, retainAcknowledged: true)
+    let lifetime = ProcessLifetime(pid: 20, identity: "same-process")
+    let first = OwnedMailboxReceiptKey(generationHigh: 1, generationLow: 2, sequence: 3, requestID: "before-reply")!
+    let original = RuntimeRecoveryJournal(path: path, codec: format)
+    let tx = try original.beginOnline(lifetime, method: "set", requestID: first.requestID, receiptKey: first)
+    try tx.recordConfirmation(["actual": 19])
+    try tx.acknowledgeConfirmed {
+        check(try original.ownedMailboxRow(lifetime, requestID: first.requestID)?.outcome == .confirmed,
+              "confirmed proof must exist before native ACK")
+    }
+    try tx.retireConfirmedAfterAck()
+    let replacement = RuntimeRecoveryJournal(path: path, codec: format)
+    let row = try replacement.ownedMailboxRow(lifetime, requestID: first.requestID)!
+    check(row.outcome == .settled && row.receipt?["actual"] as? Int == 19,
+          "post-retirement Worker loss retains exact historical effect proof")
+    try replacement.requireClear(lifetime)
+    check(try replacement.describe(observing: lifetime) == nil &&
+          replacement.unresolvedRequestID(for: lifetime) == nil && replacement.recoveryRequestID(for: lifetime) == nil,
+          "settled history is not a current route reservation or uncertainty")
+    check(try replacement.lifecycle(bound: lifetime, verifiedReady: true, inFlight: nil).phase == .ready,
+          "unrelated new native work remains available")
+    check(try replacement.matchesAcknowledged(lifetime, key: first, outcome: .settled, receipt: row.receipt),
+          "replacement recognizes exact historical proof")
+    check(try !replacement.matchesAcknowledged(.init(pid: 20, identity: "another"), key: first, outcome: .settled, receipt: row.receipt),
+          "reused PID cannot borrow historical proof")
+    let wrong = OwnedMailboxReceiptKey(generationHigh: 1, generationLow: 2, sequence: 4, requestID: first.requestID)!
+    check(try !replacement.matchesAcknowledged(lifetime, key: wrong, outcome: .settled, receipt: row.receipt) &&
+          !replacement.matchesAcknowledged(lifetime, key: first, outcome: .settled, receipt: ["actual": 20]),
+          "wrong sequence or altered proof cannot settle")
+    check(try replacement.ownedMailboxRow(lifetime, requestID: "other") == nil,
+          "wrong original Host ID cannot use historical result")
+    do { _ = try replacement.beginOnline(lifetime, method: "set", requestID: first.requestID, receiptKey: first); fatalError("replayed original") }
+    catch RecoveryFailure.unknown {}
+    // The next unique reservation retires the previous history, not the
+    // original outcome's game effect or other terminal-unconfirmed evidence.
+    let second = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 1, requestID: "known-refusal")!
+    let refused = try replacement.beginOnline(lifetime, method: "set", requestID: second.requestID, receiptKey: second)
+    check(try replacement.ownedMailboxRow(lifetime, requestID: first.requestID) == nil,
+          "bounded history pruned by new reservation")
+    try refused.withdrawNotStarted()
+    check(try replacement.matchesAcknowledged(lifetime, key: second, outcome: .settledRefusal, receipt: nil),
+          "known no-start retains its own disposition without a success proof")
+    check(try !replacement.matchesAcknowledged(lifetime, key: second, outcome: .settled, receipt: [:]) &&
+          !replacement.settleOwnedMailbox(lifetime, key: second, receipt: ["actual": 19], release: {}),
+          "refusal cannot be promoted to successful gameplay")
+    try replacement.requireClear(lifetime)
+    let third = OwnedMailboxReceiptKey(generationHigh: 3, generationLow: 4, sequence: 2, requestID: "genuine-unknown")!
+    _ = try replacement.beginOnline(lifetime, method: "set", requestID: third.requestID, receiptKey: third)
+    check(try !replacement.matchesAcknowledged(lifetime, key: third, outcome: .settled, receipt: [:]),
+          "a reservation alone is never historical success")
+    do { try replacement.requireClear(lifetime); fatalError("unknown route was cleared") } catch RecoveryFailure.unknown {}
+
+    let migration = directory.appendingPathComponent("acknowledged-legacy.json")
+    let legacy = RuntimeRecoveryJournal(path: migration, codec: old)
+    let oldTx = try legacy.beginOnline(lifetime, method: "set", requestID: first.requestID, receiptKey: first)
+    try oldTx.recordConfirmation(["actual": 19]); try oldTx.acknowledgeConfirmed {}; try oldTx.retireConfirmedAfterAck()
+    check(try legacy.read() == nil, "existing Pack opt-out behavior unchanged")
+    _ = try legacy.beginOnline(lifetime, method: "set", requestID: second.requestID, receiptKey: second)
+    let upgraded = RuntimeRecoveryJournal(path: migration, codec: format)
+    check(try upgraded.ownedMailboxRow(lifetime, requestID: second.requestID)?.outcome == .unknown,
+          "older pending journals remain pending under version migration")
+}
+
 /// A game folder without an application bundle, in any Steam library.
 private func checkInstalledFile(_ home: URL) throws {
     let files = FileManager.default
@@ -335,6 +403,7 @@ enum WorkerGameTargetTest {
         #endif
         try checkInstalledFile(home)
         try checkOnlineSession(home)
+        try checkAcknowledgedHistory(home)
         let uniqueHome = home.appendingPathComponent("unique")
         try FileManager.default.createDirectory(at: uniqueHome, withIntermediateDirectories: true)
         try checkUniqueInstall(uniqueHome)

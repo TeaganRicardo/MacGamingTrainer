@@ -236,6 +236,47 @@ private func recovered(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journa
     }
 }
 
+/// The producer dies only after its ACK and durable retirement, not while
+/// the game holds an unresolved native ticket. The replacement must prove
+/// the exact historical result without sending another native mutation.
+private func recoveredAcknowledged(_ mode: String, peer: MailboxEndpoint, pid: pid_t, journal path: URL) throws {
+    let owner = ProcessLifetime(pid: pid, identity: "birth-A")
+    let journal = RuntimeRecoveryJournal(path: path, codec: JournalFormat.availableReceipts(version: 2,
+        previous: .availableReceipts(version: 1, previous: .receipts(version: 0)), retainAcknowledged: true))
+    let refused = mode.contains("refused")
+    if mode.hasSuffix("loss") {
+        let box = try CommandMailbox(peer)
+        let key = OwnedMailboxReceiptKey(box.nextReceiptKey, requestID: "lost", lifetime: owner)!
+        let tx = try journal.beginOnline(owner, method: "edit", requestID: key.requestID, receiptKey: key)
+        if refused {
+            do { _ = try execute(box, "refuse"); throw Failure.check(#line) }
+            catch Failure.refused { try tx.withdrawNotStarted() }
+        } else {
+            let actual = try execute(box, "mutation")
+            try require(actual.text == "1")
+            try tx.recordConfirmation(["actual": 1]); try tx.acknowledgeConfirmed { try box.acknowledge(actual.ticket) }
+            try tx.retireConfirmedAfterAck()
+        }
+        _exit(0) // No JSONL reply has been delivered.
+    }
+    let acquire: (ContinuousClock.Instant) throws -> (any RetainedReceiptLease)? = { _ in try peer.recoveryLease() }
+    try require(try !journal.recoverOutcome(owner, requestID: "other", acquire: acquire) { _, _ in nil })
+    try require(try peer.ping()?.receiptPending == false && peer.ping()?.tainted == false)
+    if refused {
+        do { _ = try journal.recoverOutcome(owner, requestID: "lost", acquire: acquire) { _, _ in nil }; throw Failure.check(#line) }
+        catch is RecoveredNotStartedOutcome {}
+    } else {
+        try require(try journal.recoverOutcome(owner, requestID: "lost", acquire: acquire) { _, _ in nil })
+    }
+    try journal.requireClear(owner)
+    let box = try CommandMailbox(peer)
+    let before = try execute(box, "count")
+    try require(before.text == (refused ? "0" : "1")); try box.acknowledge(before.ticket)
+    let after = try execute(box, "mutation")
+    try require(after.text == (refused ? "1" : "2")); try box.acknowledge(after.ticket)
+    try box.close()
+}
+
 /// A lease that answers as scripted: each call throws the next failure, or
 /// succeeds when there is none.
 private final class ScriptedLease: RetainedReceiptLease {
@@ -424,6 +465,10 @@ final class SelectedWorkerAdapter: WorkerAdapter {
         }
         if mode == "recovery_rules" {
             try checkRecoveryRules(in: URL(fileURLWithPath: params["journal"] as! String).deletingLastPathComponent())
+            return WorkerReply([:])
+        }
+        if mode.hasPrefix("recover_acknowledged_") {
+            try recoveredAcknowledged(mode, peer: peer, pid: pid, journal: URL(fileURLWithPath: params["journal"] as! String))
             return WorkerReply([:])
         }
         if mode.hasPrefix("recover_terminal_") {

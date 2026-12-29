@@ -1124,6 +1124,15 @@ private func checkOutcomeRecovery(args: [String]) throws {
     let afterProven = trusted("after-proven")
     if !afterProven.started || !afterProven.ok { fail("trusted work stayed blocked after a proven receipt") }
 
+    // A recovered native refusal clears the exact route without asserting
+    // gameplay success, recording ambiguity, or replaying the original action.
+    try Data("not-started".utf8).write(to: mode)
+    lose("known-no-start", recovery: "did not start")
+    guard !session.currentStatus.requiresTargetRestart, session.currentStatus.unresolvedOutcome == nil,
+          session.currentStatus.errorCode == nil else { fail("a proven no-start remained an unknown mutation") }
+    let afterRefused = trusted("after-known-no-start")
+    if !afterRefused.started || !afterRefused.ok { fail("known refusal blocked subsequent trusted work") }
+
     // A settled reply for another request ID, or no proof, keeps the fence.
     try Data("other-request".utf8).write(to: mode)
     lose("other", recovery: "did not prove")
