@@ -81,6 +81,8 @@ for line in sys.stdin:
             result["recoveryTargets"].append({"rootId": "main", "relativePath": "cassé.json"})
         if Path(__file__).with_name("omit-default").exists():
             del result["defaultSource"]
+        if params.get("snapshotId") == "source-backup":
+            result["defaultSource"] = None
         if Path(__file__).with_name("repaired").exists():
             result.update(recoveryTargets=[], sourceIssues=[])
         fault = Path(__file__).with_name("bad-inventory")
@@ -283,7 +285,12 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     ]
     # Only the open Editors re-read on Manager acknowledgment, once each.
     manager = max(i for i, r in enumerate(commands) if r["command"] == listing)
-    refreshes = [r["params"].get("snapshotId", "live") for r in commands[manager:] if r["command"] == "save_editor_inventory"]
+    closed = max(i for i, r in enumerate(commands) if r["command"] == "save_editor_close")
+    refreshes = [r["params"].get("snapshotId", "live") for r in commands[manager:closed]
+                 if r["command"] == "save_editor_inventory"]
     assert sorted(refreshes) == ["live", "source-backup"], refreshes
+    assert [(r["command"], r["params"].get("snapshotId")) for r in commands[closed + 1:]] == [
+        ("save_editor_inventory", "source-backup"),
+    ]
     assert not any(r["command"] == "core.save.restore" for r in commands)
     print("core_save_editor_offline_macos_ok")

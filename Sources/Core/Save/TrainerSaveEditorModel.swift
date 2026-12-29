@@ -177,7 +177,9 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
     package var recoveryInventoryFailure: TrainerTextToken? {
         guard !busy, recoveryInventoryLifecycle != client.backendLifecycleID else { return nil }
-        return failures["inventory"] ?? failures["workspace"] ?? TrainerTextToken(key: "host.save.error.incomplete")
+        if let failure = failures["inventory"] ?? failures["workspace"] { return failure }
+        guard recoveryInventoryLifecycle != nil else { return TrainerTextToken(key: "host.save.error.incomplete") }
+        return TrainerTextToken(key: client.session.isRunning ? "host.save.warning.workerChanged" : "host.save.error.backendUnavailable")
     }
     private var recoveryInventoryLifecycle: UUID?
     package func refreshRecoveryInventory() { refreshInventory() }

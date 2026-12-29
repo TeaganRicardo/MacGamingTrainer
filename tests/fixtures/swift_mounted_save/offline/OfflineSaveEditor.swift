@@ -730,6 +730,41 @@ import SwiftUI
         wait("Review dismissed") { other.attachedSheet == nil }
         other.performClose(nil)
         wait("Reopened workspace released") { reopened.workspaceID == nil && !session.currentStatus.busy }
+
+        // With no default source, Recovery is available before a document
+        // opens. The mounted controls must still follow the Worker lifetime.
+        try FileManager.default.removeItem(at: refused)
+        let picker = windows.open(id: "backup", title: "Editor", localization: localization, theme: .standard) {
+            backup.windowContent()
+        }
+        let backupRoot = picker.contentView!
+        wait("Recovery without an open document") {
+            backupRoot.layoutSubtreeIfNeeded()
+            return backup.workspaceID == nil && !backup.busy && !backup.recoveryTargets.isEmpty
+                && namedNativeControl(backupRoot, role: "AXButton", name: recoveryTitle)?.enabled == true
+        }
+        precondition(namedNativeControl(backupRoot, role: "AXButton", name: recoveryTitle)?.press() == true)
+        wait("Backup recovery sheet") { picker.attachedSheet?.contentView != nil }
+        let selection = picker.attachedSheet!.contentView!
+        let previewName = localization.localized("host.saveEditor.recovery.preview")
+        backup.selectRepairSource("main/Slot1.json")
+        backup.selectRepairTarget("main/Damaged.json")
+        wait("Backup Preview enabled") {
+            selection.layoutSubtreeIfNeeded()
+            return namedNativeControl(selection, role: "AXButton", name: previewName)?.enabled == true
+        }
+        let oldPreview = namedNativeControl(selection, role: "AXButton", name: previewName)!
         session.stop()
+        wait("Worker exit withdraws Preview without a document") {
+            selection.layoutSubtreeIfNeeded()
+            return !backup.canPreviewRepair && backup.recoveryInventoryFailure?.key == "host.save.error.backendUnavailable"
+                && namedNativeControl(selection, role: "AXButton", name: previewName)?.enabled != true
+                && namedNativeControl(selection, role: "AXButton", name: refresh)?.enabled == true
+        }
+        _ = oldPreview.press()
+        precondition(!backup.busy && backup.repairPlan == nil)
+        FixtureSheetGesture.parentClick.send(toSheetOf: picker)
+        wait("Close backup sheet") { picker.attachedSheet == nil }
+        picker.performClose(nil)
     }
 }
