@@ -36,8 +36,11 @@ source_fingerprint() {
 fingerprint() {
     local source_key="$1" compiler sdk sdk_build frontend
     if [[ "$platform" == Darwin ]]; then
-        compiler="$(xcrun --find swiftc)" || return
         sdk="$(xcrun --sdk macosx --show-sdk-path)" || return
+        # Match compile.sh before resolving the compiler. build.sh exports
+        # this SDK explicitly while a direct invocation can leave it unset.
+        local -x SDKROOT="$sdk"
+        compiler="$(xcrun --find swiftc)" || return
         sdk_build="$(xcrun --sdk macosx --show-sdk-build-version)" || return
     else
         compiler="$(command -v swiftc)" || return

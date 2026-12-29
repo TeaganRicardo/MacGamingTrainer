@@ -104,8 +104,8 @@ def check_product_inputs(root: Path, planned, fixture_repository) -> None:
     mac = "# mgt-test: macos\n"
     write("tests/test_launch.py", mac + 'cases = ROOT / "tests/core_journeys"\n')
     write("tests/test_tool_inventory.py", 'cases = list((ROOT / "tests").rglob("*"))\n')
-    runner = Path(__file__).with_name("test_tool_offline_xctest_runner.py")
-    write("tests/" + runner.name, runner.read_text())
+    runner = "tests/test_tool_offline_xctest_runner.py"
+    write(runner, (Path(__file__).resolve().parents[1] / runner).read_text())
     write("tests/swift_build.py", "value = 1\n")
     write("tests/core_journeys/Launch.swift", "enum Launch {}\n")
     write("tests/indirect.py", "from test_tool_inventory import cases\n")

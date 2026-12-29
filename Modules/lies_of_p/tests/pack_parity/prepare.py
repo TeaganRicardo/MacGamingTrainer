@@ -10,10 +10,10 @@ SOURCE = "SaveData-1_Character_1.sav"
 SIBLING = "SaveData-1_Character_2.sav"
 
 
-def members(module: Path, *, edited: bool):
+def members(*, edited: bool):
     # Reuse the independently authored fixture writer; never read real saves
     # or derive the expected bytes from the product codec.
-    fixtures = module / "tests" / "fixtures"
+    fixtures = Path(__file__).resolve().parents[1] / "fixtures"
     if str(fixtures) not in sys.path:
         sys.path.insert(0, str(fixtures))
     from lies_of_p_save import character
@@ -33,7 +33,7 @@ def prepare(*, home: Path, module: Path, pack: Path) -> None:
         assert (pack / name).read_bytes() == (module / "data" / name).read_bytes(), name
     saves = home / ROOT
     saves.mkdir(parents=True)
-    for name, content in members(module, edited=False).items():
+    for name, content in members(edited=False).items():
         (saves / name).write_bytes(content)
 
     # Test-only transport replaces the game, not the Worker or Core view.
@@ -59,7 +59,7 @@ def prepare(*, home: Path, module: Path, pack: Path) -> None:
 
 def verify(*, home: Path, module: Path, pack: Path) -> None:
     saves = home / ROOT
-    expected = members(module, edited=True)
+    expected = members(edited=True)
     assert {p.name for p in saves.iterdir()} == set(expected), "physical member inventory changed"
     for name, content in expected.items():
         assert (saves / name).read_bytes() == content, f"unexpected mounted Save bytes: {name}"

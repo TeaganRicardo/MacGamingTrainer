@@ -2,8 +2,21 @@
 import Foundation
 
 enum WorkerConfiguration {
-    static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("module.json")
+    static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1])
     static let identity = BackendProtocolExpectation(gameID: "hades2", hostProtocolVersion: 1, moduleProtocolVersion: 1)
+}
+
+// The raw corpus passes its directory and the source probe passes a manifest,
+// fixture directory and digest. Each invocation owns one process and Save tree.
+switch CommandLine.arguments.count {
+case 2:
+    try saveDocument()
+    exit(0)
+case 4:
+    try installedSourceHashes()
+    exit(0)
+default:
+    precondition(CommandLine.arguments.count == 5 && CommandLine.arguments.last == "--selection")
 }
 
 let home = WorkerConfiguration.manifestURL.deletingLastPathComponent()
@@ -43,7 +56,8 @@ func contents() throws -> [String: Data] {
 }
 let baseline = try contents()
 let initial = try run("inventory")
-precondition(names(initial, "sources") == ["Profile1.sav", "Profile1_Temp.sav"])
+let sources = names(initial, "sources")
+precondition(sources == ["Profile1.sav", "Profile1_Temp.sav"], "Unexpected Hades II Save sources \(sources.sorted())")
 precondition(names(initial, "targets").contains("Profile2.sav"))
 precondition(!names(initial, "targets").contains("Profile99.sav"))
 precondition(initial["defaultSource"] is NSNull, "a corrupt source was offered as the default")

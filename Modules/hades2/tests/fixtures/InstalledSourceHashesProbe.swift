@@ -1,17 +1,12 @@
 import Foundation
 
-// The probe supplies only the selected path and manifest. It never discovers a
-// process or selects the user's installed game.
+#if HADES2_SOURCE_HASHES_ONLY
+// The portable authority check needs only the selected path and manifest.
 enum WorkerConfiguration {
     static var manifestURL: URL { URL(fileURLWithPath: CommandLine.arguments[1]) }
 }
 
-struct Hades2InstalledText {
-    #if NATIVE_SAVE_PROJECTION
-    func index(language: String) -> Hades2TextIndex { Hades2TextIndex(language: language, sources: []) }
-    func locationName(_ id: String, _ language: String) -> String? { nil }
-    #endif
-}
+struct Hades2InstalledText {}
 
 enum Hades2Installation {
     case selected(bundle: URL, text: Hades2InstalledText)
@@ -21,7 +16,6 @@ enum Hades2Installation {
     }
 }
 
-#if !NATIVE_SAVE_PROJECTION
 typealias SaveObject = [String: Any]
 enum Hades2SaveCodec { static let maxInteger = 9_007_199_254_740_991 }
 #endif
@@ -115,18 +109,18 @@ func installedSourceHashes() throws {
             try Hades2SaveSources(game: game, reference: reference).reward(for: "QuestCatchFish")
         }
     }
-    #if NATIVE_SAVE_PROJECTION
+    #if !HADES2_SOURCE_HASHES_ONLY
     try checkSaveProjection(manifest: manifest, base: base, game: game, noReset: noReset, staged: staged, valid: valid)
     #endif
     print("hades2_installed_source_hashes_ok")
 }
 
-#if NATIVE_SAVE_PROJECTION
+#if !HADES2_SOURCE_HASHES_ONLY
 private func checkSaveProjection(manifest: SaveObject, base: URL, game: URL, noReset: URL,
                                  staged: URL, valid: URL) throws {
     let original = try Data(contentsOf: base.appendingPathComponent("source.sav"))
     func make(_ path: URL) -> Hades2SaveCodec {
-        Hades2SaveCodec(installation: .selected(bundle: path, text: Hades2InstalledText()), manifest: manifest)
+        Hades2SaveCodec(installation: .selected(bundle: path, text: Hades2InstalledText(game: path)), manifest: manifest)
     }
     let codec = make(game)
     let document = try codec.decode(original).file

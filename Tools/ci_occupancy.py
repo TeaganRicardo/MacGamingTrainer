@@ -2,7 +2,7 @@
 """Read-only Actions occupancy ledger for #1770/#2334 (not a CI gate)."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 import json
 import subprocess
@@ -66,19 +66,26 @@ def collect(repo, window, run_ids):
             path = f"actions/runs/{run['id']}/attempts/{number}/jobs"
             pages = api(repo, path, per_page=100)
             attempts.append(complete_entries(pages, "jobs", f"jobs for run {run['id']}, attempt {number}"))
-        records.append({"run": run, "attempts": attempts})
+        # Retain the validated job counts so a truncated capture cannot lose
+        # part of a failed attempt when replayed without the original pages.
+        records.append({"run": run, "attempts": attempts, "attemptJobCounts": [len(jobs) for jobs in attempts]})
     return records
 
 
 def summarize(records, window=None):
     buckets = defaultdict(lambda: defaultdict(float))
+    heads = defaultdict(Counter)
+    main_pushes_only = True
     observations = []
     generations = set()
     ids = set()
     for record in records:
         run = record["run"]
-        if run["status"] != "completed" or len(record["attempts"]) != run["run_attempt"]:
+        attempts = record["attempts"]
+        if run["status"] != "completed" or not attempts or len(attempts) != run["run_attempt"]:
             raise ValueError(f"run {run['id']} is incomplete")
+        if "attemptJobCounts" in record and record["attemptJobCounts"] != [len(jobs) for jobs in attempts]:
+            raise ValueError(f"incomplete jobs in run {run['id']}")
         workflow = workflow_file(run)
         if workflow not in WORKFLOWS or run["id"] in ids:
             raise ValueError(f"unknown workflow or duplicate run {run['id']}")
@@ -87,15 +94,29 @@ def summarize(records, window=None):
         generations.add("verify" if unified else "legacy")
         platform = "mixed" if unified else "linux" if workflow == "linux-contracts.yml" else "macos"
         event = run["event"]
+        if event in BASELINE_EVENTS:
+            heads[workflow][event, run["head_sha"]] += 1
+        if event == "push" and run.get("head_branch", "main") != "main":
+            main_pushes_only = False
         bucket = buckets[(workflow, event)]
         bucket["runs"] += 1
         seen = set()
         occupied = []
         used = coordination = cancelled = retried = 0
-        for attempt_number, jobs in enumerate(record["attempts"], start=1):
+        for attempt_number, jobs in enumerate(attempts, start=1):
+            if len({job["id"] for job in jobs}) != len(jobs):
+                raise ValueError(f"duplicate jobs in run {run['id']}, attempt {attempt_number}")
             for job in jobs:
+                if (job.get("run_id", run["id"]) != run["id"]
+                        or job.get("run_attempt", attempt_number) != attempt_number
+                        or job.get("status", "completed") != "completed"):
+                    raise ValueError(f"inconsistent job {job['id']} in run {run['id']}, attempt {attempt_number}")
+                raw_steps = job.get("steps") or []
                 # An unassigned/cancelled-before-start job did no runner work.
                 if not job.get("runner_id"):
+                    if job["conclusion"] == "success" or job.get("runner_name") or any(
+                            s.get("started_at") and s.get("conclusion") != "skipped" for s in raw_steps):
+                        raise ValueError(f"executed job {job['id']} has no runner ID")
                     continue
                 if not job.get("started_at") or not job.get("completed_at"):
                     raise ValueError(f"assigned job {job['id']} has incomplete timing")
@@ -111,8 +132,12 @@ def summarize(records, window=None):
                 if duration < 0:
                     raise ValueError(f"job {job['id']} has invalid timing")
                 steps = {}
-                for step in job.get("steps", []):
-                    if step["conclusion"] == "skipped" or not step.get("started_at") or not step.get("completed_at"):
+                timing_complete = bool(raw_steps)
+                for step in raw_steps:
+                    if step["conclusion"] == "skipped":
+                        continue
+                    if not step.get("started_at") or not step.get("completed_at"):
+                        timing_complete = False
                         continue
                     seconds = (instant(step["completed_at"]) - instant(step["started_at"])).total_seconds()
                     if seconds < 0:
@@ -124,6 +149,8 @@ def summarize(records, window=None):
                                  "runner": job.get("runner_name"), "labels": job.get("labels", []),
                                  "conclusion": job["conclusion"], "seconds": duration, "steps": steps,
                                  "coordination": job["name"] in COORDINATION})
+                if not timing_complete:
+                    occupied[-1]["stepTimingComplete"] = False
                 if job["name"] in COORDINATION:
                     coordination += duration
                     continue
@@ -144,15 +171,12 @@ def summarize(records, window=None):
                              "coordinationSeconds": coordination, "occupiedSeconds": used + coordination,
                              "cancelledJobSeconds": cancelled, "retriedSeconds": retried, "jobs": occupied,
                              "wallSeconds": (instant(run["updated_at"]) - instant(run["created_at"])).total_seconds()})
-    # A partial cohort cannot establish a matched event mix. Explicit run IDs
-    # are useful for matched routes; only windows with both baseline event types
-    # for all active workflows get a normalized estimate.
-    active = {workflow for workflow, event in buckets if event in BASELINE_EVENTS}
-    # Never average partial old workflows into the new all-in-one denominator.
+    # A matched window needs both event types and the same heads (including
+    # repeat builds) for every active workflow of a single generation.
     required = {VERIFY} if generations == {"verify"} else {VERIFY, "linux-contracts.yml"}
-    complete = bool(window) and len(generations) == 1 and required <= active and all(
-        (workflow, event) in buckets for workflow in active for event in BASELINE_EVENTS
-    )
+    complete = (bool(window) and main_pushes_only and len(generations) == 1 and required <= heads.keys()
+                and all((VERIFY, event) in buckets for event in BASELINE_EVENTS)
+                and all(events == heads[VERIFY] for events in heads.values()))
     normalized = sum(bucket["substantiveSeconds"] / bucket["runs"] * BASELINE_EVENTS[event] / 60
                      for (workflow, event), bucket in buckets.items() if event in BASELINE_EVENTS) if complete else None
     return {
@@ -165,6 +189,13 @@ def summarize(records, window=None):
                    for (workflow, event), bucket in sorted(buckets.items())],
         "observations": observations,
     }
+
+
+def summarize_capture(cohort):
+    records = cohort["records"]
+    if "runIds" in cohort and cohort["runIds"] != sorted(r["run"]["id"] for r in records):
+        raise ValueError("inconsistent runs in Actions capture")
+    return summarize(records, cohort["window"])
 
 
 def main():
@@ -180,11 +211,13 @@ def main():
         with open(args.input) as file:
             cohort = json.load(file)
     else:
-        cohort = {"window": args.window, "records": collect(args.repo, args.window, args.runs)}
+        records = collect(args.repo, args.window, args.runs)
+        cohort = {"window": args.window, "records": records, "runIds": sorted(r["run"]["id"] for r in records)}
+    report = summarize_capture(cohort)
     if args.capture:
         with open(args.capture, "w") as file:
             json.dump(cohort, file, indent=2)
-    print(json.dumps(summarize(cohort["records"], cohort["window"]), indent=2))
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -22,12 +22,18 @@ from swift_build import ROOT, build_probe
 
 
 class PackRootResolutionTests(unittest.TestCase):
+    overlap_release = False
+    release: Future[subprocess.CompletedProcess[str]] | None = None
+
     @classmethod
     def setUpClass(cls) -> None:
         scratch = tempfile.TemporaryDirectory(prefix="mgt-pack-harnesses-")
         cls.addClassCleanup(scratch.cleanup)
         products = Path(scratch.name)
         cls.build_tool = compile_build_tool(products / "mgt-build-tool")
+        cls.declared_source = products / "reference_pack"
+        cls.candidates = products / "candidates"
+        cls.release = None
         fixtures = ROOT / "tests/fixtures/swift"
         journeys = ROOT / "tests/core_journeys"
         # Link Core once. Every launch still owns its process, home and pack root.
@@ -373,16 +379,67 @@ class PackRootResolutionTests(unittest.TestCase):
             # Cold discovery uses only the original Workers. Build the
             # independent same-version replacement while the target is still
             # absent, then finish both before "changes" can launch the game.
-            with ThreadPoolExecutor(2) as pool:
+            with ThreadPoolExecutor(3) as pool:
                 startup = pool.submit(journey, "startup")
                 build("dev-same")
                 self.assertNotEqual((packs / "v1/worker/reference_pack-worker").read_bytes(),
                                     (packs / "dev-same/worker/reference_pack-worker").read_bytes())
                 run("verify-pack", packs / "dev-same")
-                for name, done in (startup.result(), *pool.map(journey, ("changes", "recovery"))):
+                first = startup.result()
+                # The four lifecycle Workers have finished compiling. Build the
+                # independent signed candidate while the two journeys run.
+                if self.overlap_release:
+                    type(self).release = pool.submit(self.prepare_declared_release)
+                for name, done in (first, *pool.map(journey, ("changes", "recovery"))):
                     with self.subTest(journey=name):
                         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
                         self.assertIn(f"pack_{name}_journey_ok", done.stdout)
+
+    @classmethod
+    def prepare_declared_release(cls) -> subprocess.CompletedProcess[str]:
+        # A genuine, unregistered pack is built from a temporary copy of
+        # the public starter. Add the shared editor fixture to exercise
+        # a valid layout that has a required subject and owner on later rows.
+        source = cls.declared_source
+        shutil.copytree(ROOT / "ContractFixtures/reference_pack", source)
+        from fixtures.pack_choice_editor import declaration, worker_instrument
+        editor = declaration()
+        editor["editor"]["layout"]["rows"] = [
+            ["editMode"], ["editSource"], ["editSubject", "editorAcquire", "editorRemove"],
+        ]
+        for action, command in zip(editor["editor"]["actions"], ["editor_acquire", "editor_remove"]):
+            action["action"]["command"] = command
+        workbench = source / "workbench.json"
+        workbench_plan = json.loads(workbench.read_text())
+        workbench_plan["sections"][1]["groups"].append(editor)
+        # A declared reset is a secondary action on the actual mounted
+        # percent card, not a test-only primary button.
+        power = next(metric for metric in workbench_plan["sections"][0]["groups"][0]["metrics"]
+                     if metric["id"] == "power")
+        power["resetTitle"] = "referencePack.resetPower"
+        for language, title in (("en", "Restore {0} to Default"), ("zh-CN", "恢复{0}默认值")):
+            strings = source / f"reference_pack.{language}.json"
+            table = json.loads(strings.read_text())
+            table["entries"]["referencePack.resetPower"] = title
+            strings.write_text(json.dumps(table, ensure_ascii=False))
+        workbench.write_text(json.dumps(workbench_plan))
+        commands = source / "commands.json"
+        command_plan = json.loads(commands.read_text())
+        action_command = next(entry for entry in command_plan if entry["name"] == "set_value")
+        command_plan.extend(dict(action_command, name=name) for name in
+                            ["editor_acquire", "editor_remove", "editor_advance", "editor_narrow"])
+        commands.write_text(json.dumps(command_plan))
+        worker = source / "worker/ReferencePackWorker.swift"
+        worker.write_text(worker_instrument(worker.read_text()))
+        # Exercise the actual independently built and extracted candidate
+        # rather than a second compilation just to verify delivery.
+        env = {**os.environ, "MGT_BUILD_TOOL": str(cls.build_tool)}
+        # The standalone route, unlike build.sh, cannot assume its
+        # caller has exported the correct linker SDK environment.
+        env.pop("SDKROOT", None)
+        return subprocess.run(["bash", str(ROOT / "Tools/prepare_release_artifact.sh"),
+                               "pack", str(source), str(cls.candidates)], cwd=ROOT, env=env,
+                              check=False, capture_output=True, text=True)
 
     def test_core_opens_shows_and_drives_a_declared_pack(self) -> None:
         with tempfile.TemporaryDirectory(prefix="mgt-declared-pack-") as td:
@@ -392,50 +449,8 @@ class PackRootResolutionTests(unittest.TestCase):
             modules = home / "Library/Application Support/MacGamingTrainer/Modules"
             pack = modules / "reference"
 
-            # A genuine, unregistered pack is built from a temporary copy of
-            # the public starter. Add the shared editor fixture to exercise
-            # a valid layout that has a required subject and owner on later rows.
-            source = tmp / "reference_pack"
-            shutil.copytree(ROOT / "ContractFixtures/reference_pack", source)
-            from fixtures.pack_choice_editor import declaration, worker_instrument
-            editor = declaration()
-            editor["editor"]["layout"]["rows"] = [
-                ["editMode"], ["editSource"], ["editSubject", "editorAcquire", "editorRemove"],
-            ]
-            for action, command in zip(editor["editor"]["actions"], ["editor_acquire", "editor_remove"]):
-                action["action"]["command"] = command
-            workbench = source / "workbench.json"
-            workbench_plan = json.loads(workbench.read_text())
-            workbench_plan["sections"][1]["groups"].append(editor)
-            # A declared reset is a secondary action on the actual mounted
-            # percent card, not a test-only primary button.
-            power = next(metric for metric in workbench_plan["sections"][0]["groups"][0]["metrics"]
-                         if metric["id"] == "power")
-            power["resetTitle"] = "referencePack.resetPower"
-            for language, title in (("en", "Restore {0} to Default"), ("zh-CN", "恢复{0}默认值")):
-                strings = source / f"reference_pack.{language}.json"
-                table = json.loads(strings.read_text())
-                table["entries"]["referencePack.resetPower"] = title
-                strings.write_text(json.dumps(table, ensure_ascii=False))
-            workbench.write_text(json.dumps(workbench_plan))
-            commands = source / "commands.json"
-            command_plan = json.loads(commands.read_text())
-            action_command = next(entry for entry in command_plan if entry["name"] == "set_value")
-            command_plan.extend(dict(action_command, name=name) for name in
-                                ["editor_acquire", "editor_remove", "editor_advance", "editor_narrow"])
-            commands.write_text(json.dumps(command_plan))
-            worker = source / "worker/ReferencePackWorker.swift"
-            worker.write_text(worker_instrument(worker.read_text()))
-            # Exercise the actual independently built and extracted candidate
-            # rather than a second compilation just to verify delivery.
-            candidates = tmp / "candidates"
-            env = {**os.environ, "MGT_BUILD_TOOL": str(build_tool)}
-            # The standalone route, unlike build.sh, cannot assume its
-            # caller has exported the correct linker SDK environment.
-            env.pop("SDKROOT", None)
-            prepared = subprocess.run(["bash", str(ROOT / "Tools/prepare_release_artifact.sh"),
-                                       "pack", str(source), str(candidates)], cwd=ROOT, env=env,
-                                      check=False, capture_output=True, text=True)
+            source, candidates = self.declared_source, self.candidates
+            prepared = self.release.result() if self.release is not None else self.prepare_declared_release()
             self.assertEqual(prepared.returncode, 0,
                              f"Release candidate wrapper failed ({prepared.returncode})\n"
                              f"stdout:\n{prepared.stdout}\nstderr:\n{prepared.stderr}")
@@ -512,4 +527,11 @@ class PackRootResolutionTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    loader = unittest.TestLoader()
+    if len(sys.argv) == 1:
+        # Full CI run only. A selected unittest (-k or a method name) builds
+        # just the fixtures it needs, without depending on another test.
+        PackRootResolutionTests.overlap_release = True
+        declared = PackRootResolutionTests.test_core_opens_shows_and_drives_a_declared_pack.__name__
+        loader.sortTestMethodsUsing = lambda left, right: (left == declared) - (right == declared)
+    unittest.main(verbosity=2, testLoader=loader)

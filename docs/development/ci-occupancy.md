@@ -11,15 +11,27 @@ establish the eventual main revision or its release artifact.
 
 Run the planner from a committed checkout. It reads Git trees, so an edit
 that exists only in the working directory will be absent from the diff.
+The Linux planning step uses the runner's Python standard library and the
+compiled Swift discovery tool to check the full checkout before emitting a
+plan. It compares tracked Python sources, platform declarations, numeric
+completion markers and owner assignments against the index. Test additions
+and deletions therefore run their owning suites without also selecting the
+portable tooling suite for an inventory check.
 
 ```sh
-bash Tools/ci_scope.sh --base "$(git merge-base origin/main HEAD)" --verify-plan
+bash Tools/ci_scope.sh --check-inventory --base "$(git merge-base origin/main HEAD)" --verify-plan
 bash Tools/run_linux_checks.sh --scope @sdk
 bash Tools/run_macos_checks.sh --scope core --overlap-offline
 ```
 
 Both runners accept `all` or one owner. Keep a shared assertion with its
 owner and exercise the game-specific behavior through the Pack.
+
+The macOS runner runs tests serially by default. CI uses `--overlap-offline`
+to run one [listed headless test](../../Tools/run_macos_checks.sh) at a time
+alongside the foreground tests. Each background test gets a private `HOME`
+and `TMPDIR`. Required native numeric journeys stay in the foreground and
+must report their completion marker. A failure in either slot fails the scope.
 
 | Scope | Behavior and inputs |
 | --- | --- |
@@ -83,11 +95,15 @@ python3 Tools/ci_occupancy.py --window 'START..END' --capture cohort.json
 python3 Tools/ci_occupancy.py --input cohort.json
 ```
 
-Use an authenticated, read-only GitHub CLI session. The ledger checks the job
-count for each attempt and counts carried-forward jobs once by name, runner,
-start and end. It includes executed portions of failures, cancellations and
+Use an authenticated, read-only GitHub CLI session. New captures retain
+the run IDs and each attempt's job count to detect dropped runs and jobs.
+Older captures without these fields can still be replayed, with no independent
+check for missing entries. Replay checks run and attempt IDs and counts
+carried-forward jobs once by name, runner, start and end. It includes executed portions of failures, cancellations and
 reruns. `occupiedSeconds` includes product work, planning, runner selection
 and aggregate gates. Use `substantiveSeconds` for the historical comparison.
+When step timings are missing, the job still counts in full and reports
+`stepTimingComplete: false`.
 
 Each assigned job reports `pickupSeconds` from job creation to runner start.
 Missing or out-of-order timestamps yield `null`. Filter out those entries
@@ -103,6 +119,7 @@ Use completed job timings to measure savings.
 
 For the historical mix, capture a closed window with both pushes and PRs.
 The ledger normalizes the mean substantive time for each event to 30 main
-pushes and 54 PRs. Select a window entirely before or after the Verify cutover.
+pushes and 54 PRs. Legacy workflows must cover the same commits the same
+number of times per event. Select a window entirely before or after the Verify cutover.
 The ledger omits this estimate for mixed generations, partial cohorts and
 explicit run IDs. Record manual runs separately.
