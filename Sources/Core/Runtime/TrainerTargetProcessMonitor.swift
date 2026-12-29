@@ -198,6 +198,11 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         let output = Pipe()
         probe.standardOutput = output
         probe.standardError = FileHandle.nullDevice
+        // Explicit presence checks must return one uninterrupted snapshot.
+        // Process.waitUntilExit() spins the caller's run loop, allowing a
+        // later workspace event to publish before this older result.
+        let didExit = DispatchSemaphore(value: 0)
+        probe.terminationHandler = { _ in didExit.signal() }
 
         do {
             try probe.run()
@@ -206,7 +211,7 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         }
 
         let data = output.fileHandleForReading.readDataToEndOfFile()
-        probe.waitUntilExit()
+        didExit.wait()
         guard probe.terminationStatus == 0,
               let text = String(data: data, encoding: .utf8) else {
             return []

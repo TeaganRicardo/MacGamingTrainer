@@ -651,6 +651,15 @@ struct Runner {
                 executablePathSuffix: LifecycleModuleSpec.suffix
             )
             check(!monitor.isRunning, "parallel fixture was discovered as this run's target")
+
+            // A pending UI callback must not run inside an explicit snapshot.
+            // It could replace a context before the caller has checked its result.
+            @MainActor final class Delivery { var happened = false }
+            let delivery = Delivery()
+            RunLoop.main.perform { MainActor.assumeIsolated { delivery.happened = true } }
+            monitor.refresh()
+            check(!delivery.happened, "presence lookup re-entered the main run loop")
+            waitUntil(message: "normal UI delivery after the presence lookup") { delivery.happened }
         }
 
         // Keep a live launcher before exec so launch readiness proves the
@@ -1007,8 +1016,13 @@ struct Runner {
             defer { context.session.stop() }
             func holdRequest() -> URL {
                 let release = workerURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
-                context.session.send("wait", params: ["release": release.path], operation: "hold", announceSuccess: false)
+                var dispatched = false
+                context.session.send("wait", params: ["release": release.path], operation: "hold", announceSuccess: false,
+                                     started: { dispatched = true })
                 check(context.backendStatus.busy && !context.canTerminate, "shared request did not block quit")
+                // Busy includes a request waiting for the worker greeting.
+                // This case needs an in-flight reply before discovery.
+                waitUntil(message: "held request was dispatched") { dispatched }
                 return release
             }
             let discoveryRequest = holdRequest()
