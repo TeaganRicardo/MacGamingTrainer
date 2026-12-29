@@ -660,6 +660,39 @@ struct Runner {
             monitor.refresh()
             check(!delivery.happened, "presence lookup re-entered the main run loop")
             waitUntil(message: "normal UI delivery after the presence lookup") { delivery.happened }
+
+            let own = try spawnTargetProcess(at: targetURL)
+            defer { terminateTarget(own) }
+            guard let first = monitor.refreshForDisplay(), first == monitor.refreshForDisplay() else {
+                fail("repeated appearance did not share the display lookup")
+            }
+            check(!monitor.isRunning, "appearance blocked until the target lookup finished")
+            waitUntil(message: "display lookup found only this fixture") {
+                monitor.targetObservation.runningProcessIdentifiers == [own.processIdentifier]
+            }
+            check(monitor.launchGeneration == 0 && monitor.activationGeneration == 0,
+                  "display discovery fabricated an event")
+
+            let explicit = monitor.refreshForDisplay()
+            monitor.refresh()
+            check(explicit?.isCancelled == true, "an unchanged explicit snapshot did not supersede the display lookup")
+            guard let older = monitor.refreshForDisplay() else { fail("missing deferred lookup") }
+            postWorkspace(NSWorkspace.didLaunchApplicationNotification, pid: 41023)
+            let finished = Delivery()
+            Task { await older.value; finished.happened = true }
+            waitUntil(message: "superseded display task settled") { finished.happened }
+            check(older.isCancelled && monitor.targetObservation.processIdentifier == 41023
+                  && monitor.targetObservation.runningProcessIdentifiers == [own.processIdentifier, 41023]
+                  && monitor.launchGeneration == 1,
+                  "a stale display lookup overwrote the definitive launch")
+
+            var retired: TrainerTargetProcessMonitor? = TrainerTargetProcessMonitor(
+                processName: LifecycleModuleSpec.processName, bundleIdentifier: LifecycleModuleSpec.bundleID,
+                executablePathSuffix: LifecycleModuleSpec.suffix
+            )
+            let discarded = retired?.refreshForDisplay()
+            retired = nil
+            waitUntil(message: "retiring a page monitor cancelled its display lookup") { discarded?.isCancelled == true }
         }
 
         // Keep a live launcher before exec so launch readiness proves the

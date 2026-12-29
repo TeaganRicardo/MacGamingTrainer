@@ -51,6 +51,7 @@ final class TrainerTargetProcessMonitor: ObservableObject {
     private let workspace: NSWorkspace
     private let snapshot: (() -> TrainerTargetObservation)?
     private var observers: [NSObjectProtocol] = []
+    private var displayRefresh: Task<Void, Never>?
 
     init(processName: String, bundleIdentifier: String, executablePathSuffix: String = "", workspace: NSWorkspace = .shared) {
         self.processName = processName
@@ -131,6 +132,7 @@ final class TrainerTargetProcessMonitor: ObservableObject {
     }
 
     isolated deinit {
+        displayRefresh?.cancel()
         let center = workspace.notificationCenter
         observers.forEach(center.removeObserver)
     }
@@ -144,6 +146,27 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         }
     }
 
+    /// Repeated page appearances can share this lookup. Launch, save and
+    /// activation decisions still take a fresh synchronous snapshot.
+    @discardableResult
+    func refreshForDisplay() -> Task<Void, Never>? {
+        guard snapshot == nil, needsProcessLookup else { refresh(); return nil }
+        if let displayRefresh, !displayRefresh.isCancelled { return displayRefresh }
+        let task = Task { [weak self, processName] in
+            guard !Task.isCancelled else { return }
+            let candidates = await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: Self.processIdentifiers(named: processName))
+                }
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.displayRefresh = nil
+            self.publishCurrentPresence(candidates: candidates)
+        }
+        displayRefresh = task
+        return task
+    }
+
     private func publishPresence(_ application: NSRunningApplication?) {
         guard let application else {
             publishCurrentPresence()
@@ -154,8 +177,8 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         publishPresence(processIdentifier: application.processIdentifier, runningProcessIdentifiers: running)
     }
 
-    private func publishCurrentPresence() {
-        let currentPIDs = currentTargetProcessIdentifiers()
+    private func publishCurrentPresence(candidates: [pid_t]? = nil) {
+        let currentPIDs = currentTargetProcessIdentifiers(candidates: candidates)
         publishPresence(processIdentifier: currentPIDs.first, runningProcessIdentifiers: Set(currentPIDs))
     }
 
@@ -170,13 +193,20 @@ final class TrainerTargetProcessMonitor: ObservableObject {
         targetObservation = next
     }
 
-    private func currentTargetProcessIdentifiers() -> [pid_t] {
+    private func currentTargetProcessIdentifiers(candidates: [pid_t]? = nil) -> [pid_t] {
+        // Every explicit refresh and workspace event supersedes an earlier
+        // appearance lookup, even if it publishes the same observation.
+        displayRefresh?.cancel()
+        displayRefresh = nil
         var seen = Set<pid_t>()
         var identifiers: [pid_t] = []
         for application in currentRunningApplications() where seen.insert(application.processIdentifier).inserted {
             identifiers.append(application.processIdentifier)
         }
-        for pid in currentMatchingProcessIdentifiers() where seen.insert(pid).inserted {
+        guard needsProcessLookup else { return identifiers }
+        for pid in candidates ?? Self.processIdentifiers(named: processName) where !seen.contains(pid) {
+            guard let path = TrainerTargetExecutable.path(for: pid), matchesExecutablePath(path) else { continue }
+            seen.insert(pid)
             identifiers.append(pid)
         }
         return identifiers
@@ -185,13 +215,12 @@ final class TrainerTargetProcessMonitor: ObservableObject {
     /// Some targets may start without an NSRunningApplication record. Restrict
     /// candidates by process name, then verify their kernel executable path against
     /// the declared suffix; a same-named unrelated process must never match.
-    private func currentMatchingProcessIdentifiers() -> [pid_t] {
-        guard !processName.isEmpty,
-              !executablePathSuffix.isEmpty,
-              URL(fileURLWithPath: executablePathSuffix).lastPathComponent == processName else {
-            return []
-        }
+    private var needsProcessLookup: Bool {
+        !processName.isEmpty && !executablePathSuffix.isEmpty
+            && URL(fileURLWithPath: executablePathSuffix).lastPathComponent == processName
+    }
 
+    nonisolated private static func processIdentifiers(named processName: String) -> [pid_t] {
         let probe = Process()
         probe.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
         probe.arguments = ["-x", processName]
@@ -217,15 +246,7 @@ final class TrainerTargetProcessMonitor: ObservableObject {
             return []
         }
 
-        return text.split(whereSeparator: { $0.isNewline }).compactMap { line in
-            guard let value = Int32(String(line)) else { return nil }
-            let pid = pid_t(value)
-            guard let path = TrainerTargetExecutable.path(for: pid),
-                  matchesExecutablePath(path) else {
-                return nil
-            }
-            return pid
-        }
+        return text.split(whereSeparator: { $0.isNewline }).compactMap { pid_t($0) }
     }
 
     private func matchesExecutablePath(_ path: String) -> Bool {
