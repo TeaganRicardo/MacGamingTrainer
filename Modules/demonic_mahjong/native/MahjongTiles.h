@@ -5,7 +5,7 @@
 #include "MailboxProtocol.h"
 #include <errno.h>
 
-enum { TILE_HAND, TILE_DECK, TILE_ZONE_COUNT, TILE_FACE_COUNT=34, TILE_MAX_ROWS=512 };
+enum { TILE_HAND, TILE_DECK, TILE_ZONE_COUNT, TILE_FACE_COUNT=34, TILE_MAX_ROWS=512, TILE_MAX_ATTACHMENTS=64 };
 typedef struct {
     Class *type;
     Field *reference,*size,*version;
@@ -14,20 +14,28 @@ typedef struct {
 typedef struct {
     Object *physical,*payload;
     int32_t instance,face;
+    Object *variant,*spirit;
+    int32_t variantID,spiritID;
 } TileRow;
+typedef struct { Object *payload; int32_t id,type; } TileAttachment;
 typedef struct {
-    bool present,writable,replaceAvailable;
+    bool present,writable,replaceAvailable,attachmentsAvailable;
     int32_t version,count;
     MatchOwner owner;
     TileRow *rows;
     Object *catalog[TILE_FACE_COUNT+1];
+    TileAttachment attachments[TILE_MAX_ATTACHMENTS];
+    int32_t attachmentCount;
 } TileZone;
 typedef struct { TileZone rows[TILE_ZONE_COUNT]; } MahjongTileObservation;
 static struct {
     Class *deck,*display,*payload,*catalog,*face;
+    Class *attachment,*attachmentCatalog,*playerBind;
     Field *sceneDeck,*playerDeck,*handDeck,*handPlayer,*deckCatalog,*handCatalog,*swapDeck,*swapPlayer,*swapFetching;
     Field *faceField,*suit,*number,*wind,*dragon,*displayPayload,*displayPlayer,*playable,*pendingHu,*pendingSplit;
+    Field *playerBindings,*handBindings,*attachmentList,*attachmentType,*attachmentID,*displayVariant,*displaySpirit;
     const Method *catalogCount,*catalogItem,*replaceHand,*removeDeck,*addDeck;
+    const Method *attachmentCount,*attachmentItem,*bindAttachment,*refreshVariant,*refreshSpirit;
     TileList list[TILE_ZONE_COUNT];
     MatchBinding binding[TILE_ZONE_COUNT];
 } tileAPI;
@@ -92,6 +100,23 @@ static void bindTiles(const Image *game,const Image *core) {
     tileAPI.replaceHand=signature(matchAPI.hand,"ChangeBindPayload",false,empty,2,(Class *[]){tileAPI.display,tileAPI.face});
     tileAPI.removeDeck=signature(tileAPI.deck,"RemoveAndGet",false,tileAPI.payload,1,(Class *[]){api.integer});
     tileAPI.addDeck=signature(tileAPI.deck,"InsertBackEnd",false,empty,1,(Class *[]){tileAPI.payload});
+    tileAPI.attachment=managed.class_from_name(game,"MaJiang.DataConstruct.BaoLingPai","BaoLingPayload");
+    tileAPI.attachmentCatalog=managed.class_from_name(game,"MaJiang.DataConstruct.BaoLingPai","BaoLingPayloadList");
+    tileAPI.playerBind=managed.class_from_name(game,"MaJiang.PlayMaJiang.Player","PlayerPaiMianBind");
+    if(!tileAPI.attachment||!tileAPI.attachmentCatalog||!tileAPI.playerBind)return;
+    tileAPI.playerBindings=typedField(matchAPI.player,"_playerPaiMianBind",tileAPI.playerBind,false);
+    tileAPI.handBindings=typedField(matchAPI.hand,"_playerPaiMianBind",tileAPI.playerBind,false);
+    tileAPI.attachmentList=typedField(tileAPI.playerBind,"_baoLingPrefabList",tileAPI.attachmentCatalog,false);
+    tileAPI.attachmentType=tileEnumField(tileAPI.attachment,"baoLingType");
+    tileAPI.attachmentID=tileEnumField(tileAPI.attachment,"id");
+    tileAPI.displayVariant=typedField(tileAPI.display,"<BaoPaiPayload>k__BackingField",tileAPI.attachment,false);
+    tileAPI.displaySpirit=typedField(tileAPI.display,"<PaiLingPayload>k__BackingField",tileAPI.attachment,false);
+    tileAPI.attachmentCount=getter(tileAPI.attachmentCatalog,"get_Count",false,api.integer);
+    tileAPI.attachmentItem=signature(tileAPI.attachmentCatalog,"get_Item",false,tileAPI.attachment,1,(Class *[]){api.integer});
+    tileAPI.bindAttachment=signature(tileAPI.display,"BindBaoPaiPaiLing",false,empty,3,
+        (Class *[]){tileAPI.attachment,tileAPI.attachment,api.integer});
+    tileAPI.refreshVariant=getter(tileAPI.display,"RefreshBaoAppearance",false,empty);
+    tileAPI.refreshSpirit=getter(tileAPI.display,"RefreshLingAppearance",false,empty);
 }
 static void clearTileBinding(void) {
     for(size_t i=0;i<TILE_ZONE_COUNT;++i)clearMatchBinding(&tileAPI.binding[i]);
@@ -138,6 +163,46 @@ static bool readTileCatalog(Object *catalog,Object *out[TILE_FACE_COUNT+1]) {
     }
     return true;
 }
+static bool tileAttachmentInfo(Object *payload,int32_t *id,int32_t *type) {
+    if(!payload){*id=0;*type=0;return true;}
+    if(!isObject(payload,tileAPI.attachment)||!tileAPI.attachmentID||!tileAPI.attachmentType)return false;
+    managed.field_get_value(payload,tileAPI.attachmentID,id);
+    managed.field_get_value(payload,tileAPI.attachmentType,type);
+    return *id>=0&&*type>=0&&*type<=2;
+}
+static bool tileAttachmentRoot(Object *player,Object *hand,Object **binding,Object **catalog) {
+    return tileAPI.bindAttachment&&tileAPI.refreshVariant&&tileAPI.refreshSpirit&&
+        tileAPI.displayVariant&&tileAPI.displaySpirit&&
+        objectField(player,tileAPI.playerBindings,tileAPI.playerBind,binding)&&*binding&&
+        matchCurrentField(hand,tileAPI.handBindings,tileAPI.playerBind,*binding)&&
+        objectField(*binding,tileAPI.attachmentList,tileAPI.attachmentCatalog,catalog)&&*catalog;
+}
+static bool readTileAttachmentCatalog(Object *catalog,TileZone *zone) {
+    int32_t count;
+    if(!readInt(tileAPI.attachmentCount,catalog,&count)||count<0||count>TILE_MAX_ATTACHMENTS)return false;
+    for(int32_t i=0;i<count;++i) {
+        TileAttachment row={0};
+        if(!callChecked(tileAPI.attachmentItem,catalog,(void *[]){&i},&row.payload)||
+           !tileAttachmentInfo(row.payload,&row.id,&row.type))return false;
+        if(!row.id)continue;
+        for(int32_t j=0;j<zone->attachmentCount;++j)
+            if(zone->attachments[j].id==row.id)return false;
+        zone->attachments[zone->attachmentCount++]=row;
+    }
+    return zone->attachmentCount>0;
+}
+static bool readTileAttachmentRow(TileRow *row) {
+    int32_t type;
+    return objectField(row->physical,tileAPI.displayVariant,tileAPI.attachment,&row->variant)&&
+        tileAttachmentInfo(row->variant,&row->variantID,&type)&&(!row->variant||type==0)&&
+        objectField(row->physical,tileAPI.displaySpirit,tileAPI.attachment,&row->spirit)&&
+        tileAttachmentInfo(row->spirit,&row->spiritID,&type)&&(!row->spirit||type!=0);
+}
+static const TileAttachment *tileFindAttachment(const TileZone *zone,int32_t id,bool spirit) {
+    for(int32_t i=0;i<zone->attachmentCount;++i)
+        if(zone->attachments[i].id==id&&(zone->attachments[i].type!=0)==spirit)return &zone->attachments[i];
+    return NULL;
+}
 static bool tileReadRoot(Object **scene,Object **player,Object **hand,Object **deck,Object **catalog,int32_t *seed) {
     int32_t id=0;
     Object *other;
@@ -167,6 +232,9 @@ static bool readTileZone(unsigned kind,TileZone *zone) {
     if(kind>=TILE_ZONE_COUNT||!currentNativeSave(&manager,&saver,&gameSaver,&slot)||
         !tileReadRoot(&scene,&player,&hand,&deck,&catalog,&seed))return false;
     Object *container=kind==TILE_HAND?hand:deck;
+    Object *attachmentBinding=NULL,*attachmentCatalog=NULL;
+    bool attachments=kind==TILE_HAND&&tileAttachmentRoot(player,hand,&attachmentBinding,&attachmentCatalog)&&
+        readTileAttachmentCatalog(attachmentCatalog,zone);
     TileList binding=tileAPI.list[kind];
     if(!binding.reference||!binding.size||!binding.version||!binding.item||!binding.count||
         !objectField(container,binding.reference,binding.type,&list)||!list||
@@ -185,6 +253,7 @@ static bool readTileZone(unsigned kind,TileZone *zone) {
                 !tileFlag(r->physical,tileAPI.displayPlayer,true)||
                 !objectField(r->physical,tileAPI.displayPayload,tileAPI.payload,&r->payload)||!r->payload)goto invalid;
             for(int32_t j=0;j<i;++j)if(zone->rows[j].instance==r->instance)goto invalid;
+            if(attachments&&!readTileAttachmentRow(r))attachments=false;
         } else r->payload=r->physical;
         if(!isObject(r->payload,tileAPI.payload))goto invalid;
         // Nonstandard faces remain opaque physical rows in the sequence.
@@ -199,9 +268,22 @@ static bool readTileZone(unsigned kind,TileZone *zone) {
         matchReadInt(list,binding.size).value!=count.value||matchReadInt(list,binding.version).value!=version.value)goto invalid;
     zone->owner=(MatchOwner){{scene,player,container,list,catalog,manager,saver,gameSaver},8,
         ((uint64_t)(uint32_t)seed<<32)|(uint32_t)slot};
+    if(attachments) {
+        Object *bindingNow=NULL,*catalogNowAttachment=NULL;
+        if(!tileAttachmentRoot(player,hand,&bindingNow,&catalogNowAttachment)||
+           bindingNow!=attachmentBinding||catalogNowAttachment!=attachmentCatalog)goto invalid;
+        zone->owner.refs[8]=attachmentBinding;zone->owner.refs[9]=attachmentCatalog;zone->owner.count=10;
+    } else {
+        zone->attachmentCount=0;
+        for(int32_t i=0;i<zone->count;++i) {
+            zone->rows[i].variant=zone->rows[i].spirit=NULL;
+            zone->rows[i].variantID=zone->rows[i].spiritID=0;
+        }
+    }
     zone->writable=kind==TILE_HAND?tileAPI.replaceHand&&tileHandReady(hand):
         tileAPI.removeDeck&&tileAPI.addDeck&&tileDeckReady(player,deck,hand);
     zone->replaceAvailable=zone->writable&&(kind==TILE_HAND||binding.setItem!=NULL);
+    zone->attachmentsAvailable=attachments&&zone->writable;
     zone->present=true;return true;
 invalid:
     disposeTileZone(zone);return false;
@@ -227,12 +309,23 @@ static int formatTileZone(unsigned kind,TileZone *z,char *text,size_t capacity) 
         if(n<0||(size_t)n>=capacity-used)return -1;
         used+=(size_t)n;first=false;
     }
-    n=snprintf(text+used,capacity-used,"],\"rows\":[");
+    n=snprintf(text+used,capacity-used,"],\"attachmentsAvailable\":%s,\"variants\":[",z->attachmentsAvailable?"true":"false");
     if(n<0||(size_t)n>=capacity-used)return -1;
     used+=(size_t)n;
+    for(unsigned k=0;k<2;++k) {
+        bool initial=true;
+        for(int32_t i=0;i<z->attachmentCount;++i)if((z->attachments[i].type!=0)==(k!=0)) {
+            n=snprintf(text+used,capacity-used,"%s%d",initial?"":",",z->attachments[i].id);
+            if(n<0||(size_t)n>=capacity-used)return -1;
+            used+=(size_t)n;initial=false;
+        }
+        n=snprintf(text+used,capacity-used,k==0?"],\"spirits\":[":"],\"rows\":[");
+        if(n<0||(size_t)n>=capacity-used)return -1;
+        used+=(size_t)n;
+    }
     for(int32_t i=0;i<z->count;++i) {
-        n=snprintf(text+used,capacity-used,"%s{\"instance\":%d,\"face\":%d}",i?",":"",
-            z->rows[i].instance,z->rows[i].face);
+        n=snprintf(text+used,capacity-used,"%s{\"instance\":%d,\"face\":%d,\"variant\":%d,\"spirit\":%d}",i?",":"",
+            z->rows[i].instance,z->rows[i].face,z->rows[i].variantID,z->rows[i].spiritID);
         if(n<0||(size_t)n>=capacity-used)return -1;
         used+=(size_t)n;
     }
@@ -254,7 +347,9 @@ static void disposeTiles(MahjongTileObservation *out) {
     for(size_t i=0;i<TILE_ZONE_COUNT;++i)disposeTileZone(&out->rows[i]);
 }
 
-typedef enum { TILE_REPLACE_HAND, TILE_REMOVE_DECK, TILE_ADD_DECK, TILE_REPLACE_DECK } TileOperation;
+typedef enum { TILE_REPLACE_HAND, TILE_REMOVE_DECK, TILE_ADD_DECK, TILE_REPLACE_DECK, TILE_HAND_SPIRIT, TILE_HAND_VARIANT } TileOperation;
+static bool handTileOperation(TileOperation op) { return op==TILE_REPLACE_HAND||op==TILE_HAND_SPIRIT||op==TILE_HAND_VARIANT; }
+static bool attachmentTileOperation(TileOperation op) { return op==TILE_HAND_SPIRIT||op==TILE_HAND_VARIANT; }
 typedef enum { TILE_NOT_STARTED, TILE_CONFIRMED, TILE_UNCONFIRMED } TileOutcome;
 typedef struct {
     TileOperation operation;
@@ -264,14 +359,14 @@ typedef struct {
 } TileRequest;
 
 static bool parseTile(const MGTMailboxRequest *request,TileRequest *r) {
-    static const char *const commands[]={"replace_hand_tile","remove_deck_tile","add_deck_tile","replace_deck_tile"};
+    static const char *const commands[]={"replace_hand_tile","remove_deck_tile","add_deck_tile","replace_deck_tile","set_hand_tile_spirit","set_hand_tile_variant"};
     char text[128];if(request->length>=sizeof(text))return false;
     memcpy(text,request->source,request->length);text[request->length]=0;
     if(strlen(text)!=request->length)return false;
     char *owner=strchr(text,':');if(!owner||strlen(owner)<34)return false;
     *owner++=0;
-    int kind=0;while(kind<4&&strcmp(text,commands[kind]))++kind;
-    if(kind==4||owner[32]!=':')return false;
+    int kind=0;while(kind<6&&strcmp(text,commands[kind]))++kind;
+    if(kind==6||owner[32]!=':')return false;
     for(size_t i=0;i<32;++i)if(!((owner[i]>='0'&&owner[i]<='9')||(owner[i]>='a'&&owner[i]<='f')))return false;
     memcpy(r->owner,owner,32);r->owner[32]=0;
     r->operation=(TileOperation)kind;r->command=commands[kind];
@@ -287,13 +382,29 @@ static bool parseTile(const MGTMailboxRequest *request,TileRequest *r) {
     }
     return (kind==TILE_ADD_DECK?r->index==-1&&r->instance==0&&r->face==0:
         r->index>=0&&r->index<TILE_MAX_ROWS&&r->face>=1&&r->face<=TILE_FACE_COUNT&&
-            (kind==TILE_REPLACE_HAND?r->instance!=0:r->instance==0))&&
-        (kind==TILE_REMOVE_DECK?r->target==0:r->target>=1&&r->target<=TILE_FACE_COUNT);
+            (handTileOperation(r->operation)?r->instance!=0:r->instance==0))&&
+        (kind==TILE_REMOVE_DECK?r->target==0:attachmentTileOperation(r->operation)?r->target>=0:
+            r->target>=1&&r->target<=TILE_FACE_COUNT);
 }
 static bool sameTileRow(TileRow a,TileRow b) {
-    return a.physical==b.physical&&a.payload==b.payload&&a.face==b.face&&a.instance==b.instance;
+    return a.physical==b.physical&&a.payload==b.payload&&a.face==b.face&&a.instance==b.instance&&
+        a.variant==b.variant&&a.spirit==b.spirit&&a.variantID==b.variantID&&a.spiritID==b.spiritID;
 }
 static bool tileMutationProved(TileRequest req,const TileZone *before,const TileZone *after) {
+    if(attachmentTileOperation(req.operation)) {
+        if(!before->attachmentsAvailable||after->count!=before->count||after->version!=before->version)return false;
+        for(int32_t i=0;i<before->count;++i) {
+            TileRow expected=before->rows[i];
+            if(i==req.index) {
+                const TileAttachment *target=req.target?tileFindAttachment(before,req.target,req.operation==TILE_HAND_SPIRIT):NULL;
+                if(req.target&&!target)return false;
+                if(req.operation==TILE_HAND_SPIRIT){expected.spirit=target?target->payload:NULL;expected.spiritID=req.target;}
+                else {expected.variant=target?target->payload:NULL;expected.variantID=req.target;}
+            }
+            if(!sameTileRow(expected,after->rows[i]))return false;
+        }
+        return true;
+    }
     if(req.operation==TILE_REPLACE_HAND) {
         if(after->count!=before->count)return false;
         for(int32_t i=0;i<before->count;++i) {
@@ -325,7 +436,7 @@ static bool tileMutationProved(TileRequest req,const TileZone *before,const Tile
 }
 static TileOutcome executeTile(TileRequest request,int32_t *actual,bool *hasActual) {
     *hasActual=false;
-    unsigned kind=request.operation==TILE_REPLACE_HAND?TILE_HAND:TILE_DECK;
+    unsigned kind=handTileOperation(request.operation)?TILE_HAND:TILE_DECK;
     MatchBinding *binding=&tileAPI.binding[kind];
     if(strcmp(binding->token,request.owner))return TILE_NOT_STARTED;
     TileZone before={0},after={0};
@@ -335,9 +446,23 @@ static TileOutcome executeTile(TileRequest request,int32_t *actual,bool *hasActu
             before.rows[request.index].face!=request.face)goto refused;
     } else if(before.count>=TILE_MAX_ROWS)goto refused;
     Object *selected=request.operation==TILE_ADD_DECK?NULL:before.rows[request.index].physical,
-        *container=before.owner.refs[2],*target=request.target?before.catalog[request.target]:NULL,*returned;
+        *container=before.owner.refs[2],*target=!attachmentTileOperation(request.operation)&&request.target?
+        before.catalog[request.target]:NULL,*returned;
     bool called=false;
-    if(request.operation==TILE_REPLACE_HAND) {
+    if(attachmentTileOperation(request.operation)) {
+        bool spirit=request.operation==TILE_HAND_SPIRIT;
+        const TileAttachment *att=request.target?tileFindAttachment(&before,request.target,spirit):NULL;
+        if(!before.attachmentsAvailable||(request.target&&!att))goto refused;
+        TileRow row=before.rows[request.index];
+        Object *desired=att?att->payload:NULL;
+        if((spirit?row.spirit:row.variant)==desired) {
+            *actual=request.target;*hasActual=true;disposeTileZone(&before);return TILE_CONFIRMED;
+        }
+        int32_t layer=0; // installed BindBaoPaiPaiLing does not use its layer input
+        called=callChecked(tileAPI.bindAttachment,selected,(void *[]){spirit?row.variant:desired,
+            spirit?desired:row.spirit,&layer},&returned)&&
+            callChecked(spirit?tileAPI.refreshSpirit:tileAPI.refreshVariant,selected,NULL,&returned);
+    } else if(request.operation==TILE_REPLACE_HAND) {
         if(!tileAPI.replaceHand||!target||!tileHandReady(container))goto refused;
         Object *box=managed.field_get_value_object(tileAPI.faceField,target);
         void *face=isObject(box,tileAPI.face)?managed.object_unbox(box):NULL;

@@ -242,18 +242,37 @@ enum MatchWireFixture {
         try check(releaseChallenge.decode(try data(releasedChallenge)) != nil,"release authority verifies disabled state and actual native receipt")
         let recoveredChallenge = try DemonicMahjongChallenge.recover(method:challenge.method,proofContext:challenge.proofContext)
         try check(recoveredChallenge?.decode(try data(challengeReceipt)) != nil,"retained challenge owner and historical cap proof")
+        let countStatus = native(match).merging(["drawGuardAvailable":true,"drawGuardEnabled":false,"drawGuard":false,"drawGuardOwner":drawOwner,
+            "winGuardAvailable":true,"winGuardEnabled":false,"winGuard":false,"winGuardOwner":winOwner]){_,new in new}
+        let keepDraw=try DemonicMahjongCountGuards.Request(["counter":.string("draws"),
+            "countGuardOwner":.string(drawOwner),"locked":.bool(true)]).mutation()
+        let drawEnabled=countStatus.merging(["drawGuardEnabled":true,"drawGuard":true]){_,new in new}
+        let keepDrawReceipt:[String:Any]=["command":"match_count_guard","owner":drawOwner,"counter":"draws","requested":1,"actual":1,"status":drawEnabled]
+        try check(keepDraw.decode(try data(keepDrawReceipt)) != nil,"actual independent draw allowance lock")
+        let wrongDraw=drawEnabled.merging(["drawGuardOwner":replacement]){_,new in new}
+        try check(keepDraw.decode(try data(keepDrawReceipt.merging(["status":wrongDraw]){_,new in new})) == nil,"stale draw guard owner refused")
+        let keepWin=try DemonicMahjongCountGuards.Request(["counter":.string("wins"),
+            "countGuardOwner":.string(winOwner),"locked":.bool(true)]).mutation()
+        let winEnabled=countStatus.merging(["winGuardEnabled":true,"winGuard":true]){_,new in new}
+        let keepWinReceipt:[String:Any]=["command":"match_count_guard","owner":winOwner,"counter":"wins","requested":1,"actual":1,"status":winEnabled]
+        try check(keepWin.decode(try data(keepWinReceipt)) != nil,"winning-slot replenishment is independent from draw lock")
+        let releaseDraw=try DemonicMahjongCountGuards.Request(["counter":.string("draws"),
+            "countGuardOwner":.string(neutral),"locked":.bool(false)]).mutation()
+        let dormantDraw=countStatus.merging(["match":NSNull(),"drawGuardAvailable":false,"drawGuardOwner":NSNull(),"drawGuard":NSNull(),"winGuardAvailable":false,"winGuardOwner":NSNull(),"winGuard":NSNull()]){_,new in new}
+        let releaseDrawReceipt:[String:Any]=["command":"match_count_guard","owner":neutral,"counter":"draws","requested":0,"actual":0,"status":dormantDraw]
+        try check(releaseDraw.decode(try data(releaseDrawReceipt)) != nil,"absent match permits exact local lock release")
         try EconomyWireFixture.run()
         try TileWireFixture.run()
         try KeepOfferingsWireFixture.run()
 
         let clear = try DemonicMahjongClearEffects.mutation(resetSpeedPreference: true)
-        let clearStatus = disabled.merging(["speed":1,"speedAvailable":true,"finalScorePoints":100,"finalScoreActive":NSNull(), "finalScoreAvailable":false, "opponentScoreGuardEnabled":false,"opponentScoreGuard":NSNull(),"opponentScoreGuardAvailable":false,"baseScoreTarget":NSNull(),"fanCountTarget":NSNull(),"ordinaryScorePoints":100,"independentScorePoints":100,"keepOfferingEnabled":false,"keepOffering":NSNull(),"freeMetaEnabled":false,"freeMeta":NSNull(),"oneHealthEnabled":false,"oneHealth":NSNull()]) { _,new in new }
+        let clearStatus = disabled.merging(["speed":1,"speedAvailable":true,"finalScorePoints":100,"finalScoreActive":NSNull(), "finalScoreAvailable":false, "opponentScoreGuardEnabled":false,"opponentScoreGuard":NSNull(),"opponentScoreGuardAvailable":false,"baseScoreTarget":NSNull(),"fanCountTarget":NSNull(),"ordinaryScorePoints":100,"independentScorePoints":100,"keepOfferingEnabled":false,"keepOffering":NSNull(),"freeMetaEnabled":false,"freeMeta":NSNull(),"oneHealthEnabled":false,"oneHealth":NSNull(),"drawGuardEnabled":false,"drawGuard":NSNull(),"winGuardEnabled":false,"winGuard":NSNull(),"goldGuardEnabled":false,"goldGuard":NSNull(),"goldMultiplierPoints":100,"goldMultiplierActive":NSNull()]) { _,new in new }
         let clearReceipt: [String: Any] = ["command":"clear_effects","owner":"process","requested":1,"actual":1,"status":clearStatus]
         try check(clear.decode(try data(clearReceipt)) != nil, "clear effects confirms both guards retired and stock speed")
         let unavailableSpeed = clearStatus.merging(["speed":NSNull(),"speedAvailable":false]) { _,new in new }
         try check(clear.decode(try data(clearReceipt.merging(["status":unavailableSpeed]){_,new in new})) != nil,
             "no usable speed owner does not block confirmed local clear")
-        for bad: [String:Any] in [["speed":2],["healthGuard":true],["soulGuardEnabled":true],["keepOfferingEnabled":true],["freeMetaEnabled":true],["oneHealthEnabled":true],["finalScorePoints":175],["opponentScoreGuardEnabled":true],["baseScoreTarget":0],["fanCountTarget":7],["ordinaryScorePoints":125],["independentScorePoints":200]] {
+        for bad: [String:Any] in [["speed":2],["healthGuard":true],["soulGuardEnabled":true],["keepOfferingEnabled":true],["freeMetaEnabled":true],["oneHealthEnabled":true],["drawGuardEnabled":true],["winGuardEnabled":true],["goldGuardEnabled":true],["goldMultiplierPoints":175],["finalScorePoints":175],["opponentScoreGuardEnabled":true],["baseScoreTarget":0],["fanCountTarget":7],["ordinaryScorePoints":125],["independentScorePoints":200]] {
             let nested = clearStatus.merging(bad){_,new in new}
             try check(clear.decode(try data(clearReceipt.merging(["status":nested]){_,new in new})) == nil,
                 "clear cannot succeed on stale speed or active guard")

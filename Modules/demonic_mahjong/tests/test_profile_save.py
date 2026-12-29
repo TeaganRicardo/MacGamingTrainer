@@ -31,6 +31,7 @@ def run():
         MODULE / "worker/Live/DemonicMahjongRoles.swift",
         MODULE / "worker/Live/DemonicMahjongRoleUnlock.swift",
         MODULE / "worker/Live/DemonicMahjongCollectionDiscovery.swift",
+        MODULE / "worker/Live/DemonicMahjongEligibility.swift",
         MODULE / "worker/Live/DemonicMahjongInventory.swift",
         MODULE / "tests/fixtures/ProgressionWireFixture.swift",
         MODULE / "tests/fixtures/InventoryWireFixture.swift",

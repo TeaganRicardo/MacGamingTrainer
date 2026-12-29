@@ -34,11 +34,9 @@
     "demonicMahjong.control.drawsPerTurn": "Draws per Turn",
     "demonicMahjong.control.drawsPerTurn.help": "Set the base number of tiles for later draw turns; the game still applies bonuses and remaining-deck/draw limits.",
     "demonicMahjong.control.drawsRemaining": "Match Draws Remaining",
-    "demonicMahjong.control.drawsRemaining.help": "Edit the current match’s remaining draw allowance, if the game stores it independently of draws per turn.",
+    "demonicMahjong.control.drawsRemaining.help": "Edit the actual current match draw allowance. Lock prevents ordinary draw consumption while allowing grants and explicit edits.",
     "demonicMahjong.control.winSlots": "Win Slots",
-    "demonicMahjong.control.winSlots.help": "Adjust the total physical winning-hand slots in this match, preserving every slot already used.",
-    "demonicMahjong.control.skillUsesRemaining": "Skill Uses",
-    "demonicMahjong.control.skillUsesRemaining.help": "Edit the remaining uses of the current character’s skill if the skill has a separate limit.",
+    "demonicMahjong.control.winSlots.help": "Adjust total physical winning-hand slots, preserving every used slot. Lock grants one real unused slot after an ordinary winning slot is consumed.",
     "demonicMahjong.control.spiritSlots": "Figurine Slots",
     "demonicMahjong.control.spiritSlots.help": "Set the maximum number of equipped figurines.",
     "demonicMahjong.control.spiritStorageSlots": "Figurine Storage",
@@ -474,6 +472,13 @@
     "demonicMahjong.tileCollection.10032": "Mantra",
     "demonicMahjong.tileCollection.10036": "Horse Spirit",
     "demonicMahjong.tileCollection.10037": "Distraction",
-    "demonicMahjong.tileCollection.10038": "Vice"
+    "demonicMahjong.tileCollection.10038": "Vice",
+    "demonicMahjong.button.unlockSpiritAvailability": "Unlock Availability",
+    "demonicMahjong.button.unlockRelicAvailability": "Unlock Availability",
+    "demonicMahjong.control.unlockSpiritAvailability.help": "Permit the selected locally unlockable figurine to appear in its normal acquisition pool. Does not grant a run item or mark it discovered.",
+    "demonicMahjong.control.unlockRelicAvailability.help": "Permit the selected locally unlockable relic to appear in its normal acquisition pool. Does not grant a run item or mark it discovered.",
+    "demonicMahjong.control.unlockAllAvailability": "Unlock All Item Availability",
+    "demonicMahjong.control.unlockAllAvailability.help": "Unlock acquisition eligibility for all current locally unlockable figurines and relics. Unlicensed DLC and actual items are unchanged.",
+    "demonicMahjong.button.unlockAllAvailability": "Unlock"
   }
 }

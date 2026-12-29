@@ -251,6 +251,27 @@
     "requiresTargetOwnership": true
   },
   {
+    "name": "unlock_spirit_availability",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_relic_availability",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_all_availability",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
     "name": "set_game_speed",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
@@ -349,6 +370,20 @@
     "requiresTargetOwnership": true
   },
   {
+    "name": "set_hand_tile_spirit",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_hand_tile_variant",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
     "name": "replace_deck_tile",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
@@ -375,9 +410,30 @@
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,
     "requiresTargetOwnership": true
-   },
+  },
   {
     "name": "free_meta",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_count_guard",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+   },
+  {
+    "name": "gold_guard",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+   },
+  {
+    "name": "gold_multiplier",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,

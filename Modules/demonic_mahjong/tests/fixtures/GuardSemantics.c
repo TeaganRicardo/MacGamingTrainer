@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "MahjongGuardSemantics.h"
 #include "MahjongMetaGuardPolicy.h"
+#include "MahjongCountGuardPolicy.h"
 int main(void) {
     assert(guardHealthValue(true,false,4,3)==4);    // damage
     assert(guardHealthValue(true,false,4,0)==4);    // defeat cannot debit a live HP owner
@@ -33,5 +34,18 @@ int main(void) {
     assert(!metaPurchaseDebit(0x3da0830,4,-4)); // in-run premium shop is distinct
     assert(!metaPurchaseDebit(0x37ed824,4,-4)); // exchange conversion semantics not proved
     assert(!metaPurchaseDebit(0x12345678,4,-4)); // direct edit or unrelated caller
+    assert(drawGuardDelta(true,false,4,-1)==0);
+    assert(drawGuardDelta(true,false,4,3)==3);
+    assert(drawGuardDelta(false,false,4,-1)==-1);
+    assert(drawGuardDelta(true,true,4,-1)==-1);
+    assert(drawGuardDelta(true,false,0,-1)==-1);
+    assert(consumedOneHuSlot(6,2,6,3));
+    assert(!consumedOneHuSlot(6,2,6,2)); // no synthetic award
+    assert(!consumedOneHuSlot(6,2,7,3)); // already altered by native capacity event
+    assert(!consumedOneHuSlot(6,6,6,7)); // no physical slot was available
+    assert(!consumedOneHuSlot(6,2,6,4)); // ambiguous multiple consumption
+    assert(huSlotAppended(6,3,7,3));
+    assert(!huSlotAppended(6,3,7,4)); // old occupied history cannot be overwritten
+    assert(!huSlotAppended(6,3,8,3)); // exactly one new physical blank slot
     puts("mahjong_vital_guard_semantics_ok");
 }

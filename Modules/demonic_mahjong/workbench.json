@@ -151,7 +151,7 @@
               "tint": "currency",
               "edit": {
                 "action": {
-                  "command": "planned",
+                  "command": "gold_multiplier",
                   "valueParam": "value"
                 },
                 "percent": {
@@ -416,6 +416,16 @@
                   "maximum": 2147483647,
                   "whole": true
                 }
+              },
+              "lock": {
+                "id": "drawsRemainingLock",
+                "action": {
+                  "command": "set_match_count_guard",
+                  "params": {
+                    "counter": "draws"
+                  },
+                  "valueParam": "locked"
+                }
               }
             },
             {
@@ -433,22 +443,15 @@
                   "maximum": 99,
                   "whole": true
                 }
-              }
-            },
-            {
-              "id": "skillUsesRemaining",
-              "title": "demonicMahjong.control.skillUsesRemaining",
-              "help": "demonicMahjong.control.skillUsesRemaining.help",
-              "icon": "spark",
-              "edit": {
+              },
+              "lock": {
+                "id": "winSlotsLock",
                 "action": {
-                  "command": "planned",
-                  "valueParam": "value"
-                },
-                "count": {
-                  "minimum": 0,
-                  "maximum": 99,
-                  "whole": true
+                  "command": "set_match_count_guard",
+                  "params": {
+                    "counter": "wins"
+                  },
+                  "valueParam": "locked"
                 }
               }
             },
@@ -562,7 +565,7 @@
               "help": "demonicMahjong.control.infiniteGold.help",
               "icon": "coin",
               "action": {
-                "command": "planned",
+                "command": "gold_guard",
                 "valueParam": "enabled"
               },
               "shortcut": true
@@ -1120,7 +1123,7 @@
                 "button": "demonicMahjong.button.setHandTileSpirit",
                 "help": "demonicMahjong.control.setHandTileSpirit.help",
                 "action": {
-                  "command": "planned"
+                  "command": "set_hand_tile_spirit"
                 },
                 "inputIDs": [
                   "handTileInstance",
@@ -1136,7 +1139,7 @@
                 "button": "demonicMahjong.button.setHandTileVariant",
                 "help": "demonicMahjong.control.setHandTileVariant.help",
                 "action": {
-                  "command": "planned"
+                  "command": "set_hand_tile_variant"
                 },
                 "inputIDs": [
                   "handTileInstance",
@@ -1565,48 +1568,116 @@
           }
         },
         {
+          "kind": "editor",
+          "editor": {
+            "id": "spiritCollectionEditor",
+            "title": "demonicMahjong.control.unlockSpiritCollection",
+            "icon": "book",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "unlockSpiritCollectionChoice",
+                "title": "demonicMahjong.input.unlockSpiritCollectionChoice",
+                "param": "id",
+                "retainChoice": true
+              }
+            ],
+            "actions": [
+              {
+                "id": "unlockSpiritCollection",
+                "button": "demonicMahjong.button.unlockSpiritCollection",
+                "help": "demonicMahjong.control.unlockSpiritCollection.help",
+                "action": {
+                  "command": "discover_spirit_collection"
+                },
+                "inputIDs": [
+                  "unlockSpiritCollectionChoice"
+                ],
+                "subject": "unlockSpiritCollectionChoice"
+              },
+              {
+                "id": "unlockSpiritAvailability",
+                "button": "demonicMahjong.button.unlockSpiritAvailability",
+                "help": "demonicMahjong.control.unlockSpiritAvailability.help",
+                "action": {
+                  "command": "unlock_spirit_availability"
+                },
+                "inputIDs": [
+                  "unlockSpiritCollectionChoice"
+                ],
+                "subject": "unlockSpiritCollectionChoice"
+              }
+            ],
+            "layout": {
+              "header": [
+                "unlockSpiritCollectionChoice"
+              ],
+              "rows": [
+                [
+                  "unlockSpiritCollection",
+                  "unlockSpiritAvailability"
+                ]
+              ]
+            }
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "relicCollectionEditor",
+            "title": "demonicMahjong.control.unlockRelicCollection",
+            "icon": "book",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "unlockRelicCollectionChoice",
+                "title": "demonicMahjong.input.unlockRelicCollectionChoice",
+                "param": "id",
+                "retainChoice": true
+              }
+            ],
+            "actions": [
+              {
+                "id": "unlockRelicCollection",
+                "button": "demonicMahjong.button.unlockRelicCollection",
+                "help": "demonicMahjong.control.unlockRelicCollection.help",
+                "action": {
+                  "command": "discover_relic_collection"
+                },
+                "inputIDs": [
+                  "unlockRelicCollectionChoice"
+                ],
+                "subject": "unlockRelicCollectionChoice"
+              },
+              {
+                "id": "unlockRelicAvailability",
+                "button": "demonicMahjong.button.unlockRelicAvailability",
+                "help": "demonicMahjong.control.unlockRelicAvailability.help",
+                "action": {
+                  "command": "unlock_relic_availability"
+                },
+                "inputIDs": [
+                  "unlockRelicCollectionChoice"
+                ],
+                "subject": "unlockRelicCollectionChoice"
+              }
+            ],
+            "layout": {
+              "header": [
+                "unlockRelicCollectionChoice"
+              ],
+              "rows": [
+                [
+                  "unlockRelicCollection",
+                  "unlockRelicAvailability"
+                ]
+              ]
+            }
+          }
+        },
+        {
           "kind": "rows",
           "rows": [
-            {
-              "kind": "action",
-              "id": "unlockSpiritCollection",
-              "title": "demonicMahjong.control.unlockSpiritCollection",
-              "help": "demonicMahjong.control.unlockSpiritCollection.help",
-              "icon": "book",
-              "button": "demonicMahjong.button.unlockSpiritCollection",
-              "action": {
-                "command": "discover_spirit_collection"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "unlockSpiritCollectionChoice",
-                  "title": "demonicMahjong.input.unlockSpiritCollectionChoice",
-                  "param": "id",
-                  "retainChoice": true
-                }
-              ]
-            },
-            {
-              "kind": "action",
-              "id": "unlockRelicCollection",
-              "title": "demonicMahjong.control.unlockRelicCollection",
-              "help": "demonicMahjong.control.unlockRelicCollection.help",
-              "icon": "book",
-              "button": "demonicMahjong.button.unlockRelicCollection",
-              "action": {
-                "command": "discover_relic_collection"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "unlockRelicCollectionChoice",
-                  "title": "demonicMahjong.input.unlockRelicCollectionChoice",
-                  "param": "id",
-                  "retainChoice": true
-                }
-              ]
-            },
             {
               "kind": "action",
               "id": "unlockOfferingCollection",
@@ -1722,6 +1793,17 @@
               "button": "demonicMahjong.button.unlockAllCollections",
               "action": {
                 "command": "discover_all_collections"
+              }
+            },
+            {
+              "kind": "action",
+              "id": "unlockAllAvailability",
+              "title": "demonicMahjong.control.unlockAllAvailability",
+              "help": "demonicMahjong.control.unlockAllAvailability.help",
+              "icon": "unlock",
+              "button": "demonicMahjong.button.unlockAllAvailability",
+              "action": {
+                "command": "unlock_all_availability"
               }
             },
             {

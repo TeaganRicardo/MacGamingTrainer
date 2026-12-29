@@ -94,11 +94,6 @@
         "key": "demonicMahjong.issue.planned"
       }
     },
-    "skillUsesRemaining": {
-      "issue": {
-        "key": "demonicMahjong.issue.planned"
-      }
-    },
     "spiritSlots": {
       "issue": {
         "key": "demonicMahjong.issue.planned"
@@ -1306,6 +1301,18 @@
       }
     },
     "fanCountLock": {
+      "value": false,
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "drawsRemainingLock": {
+      "value": false,
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "winSlotsLock": {
       "value": false,
       "issue": {
         "key": "demonicMahjong.issue.planned"

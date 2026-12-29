@@ -34,11 +34,9 @@
     "demonicMahjong.control.drawsPerTurn": "每回合摸牌数",
     "demonicMahjong.control.drawsPerTurn.help": "设置后续摸牌回合的基础牌数。实际摸牌仍受加成、剩余摸牌数和牌库限制。",
     "demonicMahjong.control.drawsRemaining": "当局剩余摸牌数",
-    "demonicMahjong.control.drawsRemaining.help": "若原生独立保存，调整当前对局剩余摸牌数，与每回合摸牌数分开。",
+    "demonicMahjong.control.drawsRemaining.help": "修改当前对局实际剩余摸牌数。锁定阻止正常摸牌消耗，保留原生增加及手动修改。",
     "demonicMahjong.control.winSlots": "和牌槽位",
-    "demonicMahjong.control.winSlots.help": "调整本局物理和牌槽位总数，保留已消耗的槽位。",
-    "demonicMahjong.control.skillUsesRemaining": "剩余技能次数",
-    "demonicMahjong.control.skillUsesRemaining.help": "若存在独立次数限制，设置当前角色技能剩余次数。",
+    "demonicMahjong.control.winSlots.help": "调整对局实际和牌槽位总数，保留所有已用槽位。锁定在正常和牌消耗槽位后新增一个未使用的真实槽位。",
     "demonicMahjong.control.spiritSlots": "灵俑槽位",
     "demonicMahjong.control.spiritSlots.help": "调整已装备灵俑槽位上限。",
     "demonicMahjong.control.spiritStorageSlots": "灵俑仓库槽位",
@@ -474,6 +472,13 @@
     "demonicMahjong.tileCollection.10032": "真言牌",
     "demonicMahjong.tileCollection.10036": "马灵",
     "demonicMahjong.tileCollection.10037": "杂念",
-    "demonicMahjong.tileCollection.10038": "恶念"
+    "demonicMahjong.tileCollection.10038": "恶念",
+    "demonicMahjong.button.unlockSpiritAvailability": "开放取得",
+    "demonicMahjong.button.unlockRelicAvailability": "开放取得",
+    "demonicMahjong.control.unlockSpiritAvailability.help": "开放所选可本地解锁灵俑的正常取得资格，不直接生成局内灵俑，也不标记图鉴已发现。",
+    "demonicMahjong.control.unlockRelicAvailability.help": "开放所选可本地解锁遗物的正常取得资格，不直接生成局内遗物，也不标记图鉴已发现。",
+    "demonicMahjong.control.unlockAllAvailability": "开放全部物品取得资格",
+    "demonicMahjong.control.unlockAllAvailability.help": "开放当前所有可本地解锁的灵俑与遗物的正常取得资格。不改变未启用的 DLC 或实际持有物。",
+    "demonicMahjong.button.unlockAllAvailability": "开放"
   }
 }

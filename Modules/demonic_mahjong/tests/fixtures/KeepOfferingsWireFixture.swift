@@ -74,6 +74,22 @@ enum KeepOfferingsWireFixture {
         try check(DemonicMahjongScopedToggle.Request.recoveryExpectation(method: "keep_offerings", context: metaEdit.proofContext) == nil,
                   "historical request context cannot switch consumption domains")
         print("demonic_mahjong_keep_offering_wire_ok")
+        let gold = available.merging(["goldGuardOwner": owner,
+            "goldGuardAvailable": true, "goldGuardEnabled": false, "goldGuard": false]) { _, new in new }
+        let goldStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(gold))
+        let goldEdit = try DemonicMahjongScopedToggle.Request(kind: .infiniteGold,
+            params: ["goldOwner": .string(owner), "enabled": .bool(true)]).mutation()
+        try check(goldEdit.admits(goldStatus) && String(decoding: goldEdit.packet, as: UTF8.self) == "gold_guard:\(owner):1",
+                  "exact native map coin debit scope")
+        let goldActive = gold.merging(["goldGuardEnabled": true, "goldGuard": true]) { _, new in new }
+        let goldReceipt: [String: Any] = ["command": "gold_guard", "owner": owner, "requested": 1,
+                                          "actual": 1, "status": goldActive]
+        try check(goldEdit.decode(try bytes(goldReceipt)) != nil && metaEdit.decode(try bytes(goldReceipt)) == nil,
+                  "gold and profile cost guards have separate receipts and owners")
+        let goldStale = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,
+            from: bytes(gold.merging(["goldGuardOwner": replacement]) { _, new in new }))
+        try check(!goldEdit.admits(goldStale), "old run owner cannot activate a new run's debit hook")
         print("demonic_mahjong_free_meta_wire_ok")
+        print("demonic_mahjong_gold_guard_wire_ok")
     }
 }

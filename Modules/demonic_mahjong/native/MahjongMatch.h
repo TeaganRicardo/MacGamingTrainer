@@ -179,7 +179,7 @@ static bool matchCurrentField(Object *owner, Field *field, Class *type, Object *
     Object *now;
     return objectField(owner, field, type, &now) && now == expected;
 }
-enum { MATCH_OWNER_MAX_REFS = 8 };
+enum { MATCH_OWNER_MAX_REFS = 10 };
 typedef struct {
     Object *refs[MATCH_OWNER_MAX_REFS]; // only for this synchronous main-thread command
     size_t count;

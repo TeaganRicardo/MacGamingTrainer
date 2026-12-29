@@ -22,6 +22,14 @@ enum DemonicMahjongCollectionDiscovery {
     struct Catalog: Codable {
         let catalog, discovered: [Int32]
         let terms: [String:String]
+        let eligibility: DemonicMahjongPatterns.Status?
+        init(catalog: [Int32], discovered: [Int32], terms: [String:String], eligibility: DemonicMahjongPatterns.Status? = nil) {
+            self.catalog=catalog;self.discovered=discovered;self.terms=terms;self.eligibility=eligibility
+        }
+        var eligibilityCatalog: DemonicMahjongPatterns.Status? {
+            guard let eligibility,eligibility.consistent,Set(eligibility.catalog).isSubset(of:Set(catalog)) else{return nil}
+            return eligibility
+        }
         var consistent: Bool {
             DemonicMahjongPatterns.Status(catalog: catalog, unlocked: discovered).consistent &&
                 terms.keys.allSatisfy { key in Int32(key).map { catalog.contains($0) && String($0) == key } ?? false }
@@ -122,7 +130,8 @@ enum DemonicMahjongCollectionDiscovery {
                 return .init(id:String(id),names:translations)
             }
             state.controls[domain.action+"Choice"] = .init(choices:choices,selected:.string(choices[0].id),selectionOwner:binding)
-            state.controls[domain.action] = .init(issue:writable ? nil : unavailable,binding:writable ? binding : nil)
+            let subjects = domain == .spirit || domain == .relic ? (writable ? choices.map(\.id) : []) : nil
+            state.controls[domain.action] = .init(issue:writable ? nil : unavailable,binding:writable ? binding : nil,allowedSubjects:subjects)
         }
         let bulk: BackendFields?=writable && groups.count==Domain.allCases.count ? currentOwner.map {
             ["profileOwner":.string($0),"collectionCatalog":.string(groups.joined(separator:";"))]

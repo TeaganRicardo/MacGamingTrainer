@@ -61,6 +61,26 @@ enum TileWireFixture {
         let stale = zone(deckOwner, version: 8, rows: [["instance": 0, "face": 12], ["instance": 0, "face": 12]])
         let changed = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(status(hand: h, deck: stale)))
         try check(!remove.admits(changed) && !added.admits(changed), "wall generation retires old commands")
+        let attachmentHand = h.merging(["attachmentsAvailable": true, "variants": [1], "spirits": [10014],
+            "rows": [["instance": 17, "face": 1, "variant": 1, "spirit": 0],
+                     ["instance": 23, "face": 1, "variant": 0, "spirit": 0]]]) { _,new in new }
+        let attachmentStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(status(hand: attachmentHand, deck: d)))
+        let spiritEdit = try DemonicMahjongTiles.Request(command: "set_hand_tile_spirit",
+            fields: ["tileOwner": .string(owner), "tile": .string("\(owner):4:0:17:1"), "spirit": .string("10014")]).mutation()
+        try check(spiritEdit.admits(attachmentStatus), "native spirit catalog and exact physical owner")
+        let wrongType = try DemonicMahjongTiles.Request(command: "set_hand_tile_variant",
+            fields: ["tileOwner": .string(owner), "tile": .string("\(owner):4:0:17:1"), "variant": .string("10014")]).mutation()
+        try check(!wrongType.admits(attachmentStatus), "spirit is not a Bao variant")
+        let spiritAfter = attachmentHand.merging(["rows": [["instance": 17, "face": 1, "variant": 1, "spirit": 10014],
+            ["instance": 23, "face": 1, "variant": 0, "spirit": 0]]]) { _,new in new }
+        let spiritReceipt: [String: Any] = ["command":"set_hand_tile_spirit", "owner":owner, "selection":"4:0:17:1:10014",
+            "requested":10014,"actual":10014,"status":status(hand:spiritAfter,deck:d)]
+        try check(spiritEdit.decode(try bytes(spiritReceipt)) != nil, "exact selected hand spirit proof")
+        var attachmentPage = WorkbenchState(connected: true, controls: [:])
+        DemonicMahjongTiles.project(&attachmentPage, status: attachmentStatus.tiles, writable: true)
+        try check(attachmentPage.controls["setHandTileSpirit"]?.allowedSubjects?.count == 2 &&
+                  attachmentPage.controls["handTileVariant"]?.variants?.count == 2,
+                  "independent native attachment editors")
         var page = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongTiles.project(&page, status: native.tiles, writable: true)
         try check(page.controls["handTileInstance"]?.choices?.count == 2 &&

@@ -20,8 +20,8 @@ int main(void) {
     // Same catalog payload can occur twice in the wall, but version/index is
     // an exact occurrence, not an instruction to remove all matching faces.
     Object *a=(Object *)(uintptr_t)1,*b=(Object *)(uintptr_t)2,*c=(Object *)(uintptr_t)3;
-    TileRow beforeRows[]={{a,a,0,1},{b,b,0,12},{b,b,0,12},{c,c,0,34}};
-    TileRow afterRows[]={{a,a,0,1},{b,b,0,12},{c,c,0,34}};
+    TileRow beforeRows[]={{.physical=a,.payload=a,.instance=0,.face=1},{.physical=b,.payload=b,.instance=0,.face=12},{.physical=b,.payload=b,.instance=0,.face=12},{.physical=c,.payload=c,.instance=0,.face=34}};
+    TileRow afterRows[]={{.physical=a,.payload=a,.instance=0,.face=1},{.physical=b,.payload=b,.instance=0,.face=12},{.physical=c,.payload=c,.instance=0,.face=34}};
     TileZone before={.present=true,.version=7,.rows=beforeRows,.count=4};
     TileZone after={.present=true,.version=8,.rows=afterRows,.count=3};
     assert(tileMutationProved(req,&before,&after));
@@ -30,20 +30,20 @@ int main(void) {
     snprintf(wire,sizeof(wire),"add_deck_tile:%s:8:-1:0:0:34",owner);
     assert(parse(wire,&req)&&req.operation==TILE_ADD_DECK&&req.target==34);
     before=after;before.catalog[34]=c;
-    TileRow added[]={{a,a,0,1},{b,b,0,12},{c,c,0,34},{c,c,0,34}};
+    TileRow added[]={{.physical=a,.payload=a,.instance=0,.face=1},{.physical=b,.payload=b,.instance=0,.face=12},{.physical=c,.payload=c,.instance=0,.face=34},{.physical=c,.payload=c,.instance=0,.face=34}};
     TileZone next={.present=true,.version=9,.rows=added,.count=4};
     assert(tileMutationProved(req,&before,&next));
     next.rows[0].payload=c;assert(!tileMutationProved(req,&before,&next));
     snprintf(wire,sizeof(wire),"replace_deck_tile:%s:8:1:0:12:34",owner);
     assert(parse(wire,&req)&&req.operation==TILE_REPLACE_DECK);
-    TileRow replaced[]={{a,a,0,1},{c,c,0,34},{c,c,0,34}};
+    TileRow replaced[]={{.physical=a,.payload=a,.instance=0,.face=1},{.physical=c,.payload=c,.instance=0,.face=34},{.physical=c,.payload=c,.instance=0,.face=34}};
     next=(TileZone){.present=true,.version=9,.rows=replaced,.count=3};
     assert(tileMutationProved(req,&before,&next));
     next.rows[0].physical=c;assert(!tileMutationProved(req,&before,&next));
     snprintf(wire,sizeof(wire),"replace_hand_tile:%s:9:0:123:1:34",owner);
     assert(parse(wire,&req)&&req.operation==TILE_REPLACE_HAND);
-    TileRow hands[]={{a,a,123,1},{b,b,456,12}};
-    TileRow edited[]={{a,c,123,34},{b,b,456,12}};
+    TileRow hands[]={{.physical=a,.payload=a,.instance=123,.face=1},{.physical=b,.payload=b,.instance=456,.face=12}};
+    TileRow edited[]={{.physical=a,.payload=c,.instance=123,.face=34},{.physical=b,.payload=b,.instance=456,.face=12}};
     before=(TileZone){.present=true,.version=9,.rows=hands,.count=2};
     after=(TileZone){.present=true,.version=9,.rows=edited,.count=2};
     assert(tileMutationProved(req,&before,&after));
@@ -53,5 +53,14 @@ int main(void) {
     assert(executeTile(req,&actual,&has)==TILE_NOT_STARTED&&!has);
     assert(!parse("remove_deck_tile:0123456789abcdef0123456789abcdef:7:-1:0:12:0",&req));
     assert(!parse("add_deck_tile:0123456789abcdef0123456789abcdef:7:-1:0:0:35",&req));
+    snprintf(wire,sizeof(wire),"set_hand_tile_spirit:%s:4:0:123:1:10014",owner);
+    assert(parse(wire,&req)&&req.operation==TILE_HAND_SPIRIT&&req.target==10014);
+    before.rows=hands;before.count=2;before.version=4;before.attachmentsAvailable=true;
+    before.attachmentCount=1;before.attachments[0]=(TileAttachment){c,10014,1};
+    TileRow attached[]={hands[0],hands[1]};attached[0].spirit=c;attached[0].spiritID=10014;
+    after=before;after.rows=attached;
+    assert(tileMutationProved(req,&before,&after));
+    attached[1].variant=c;attached[1].variantID=1;
+    assert(!tileMutationProved(req,&before,&after));
     puts("demonic_mahjong_tile_state_ok");
 }

@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <stddef.h>
 #include <stdio.h>
-#include "MahjongEconomy.h"
+#include "MahjongGoldMultiplierOwner.h"
 
 struct Il2CppClass { int id; };
 struct Il2CppType { Class *type; };
@@ -111,6 +111,44 @@ int main(void){
     Object mgr={.klass=&unity,.id=1,.refs={&saved,&slot}};
     Object map={.klass=&unity,.id=2,.refs={&dict,&data},.ints={0,3}};
     manager=&mgr;global=&map;save=&saved;
+    MatchOwner authority,run;
+    assert(readGoldGuardOwner(&authority,&run)&&authority.refs[5]==&coins);
+    assert(bindMatchOwner(&goldGuardRun,run)&&bindMatchOwner(&goldGuardAuthority,authority));
+    Object debit={.klass=&single,.nums={-35}},gain={.klass=&single,.nums={35}};
+    Object otherCoins=coins;
+    assert(goldGuardArgument(&coins,&debit)->nums[0]==0&&debit.nums[0]==-35);
+    assert(goldGuardArgument(&coins,&gain)==&gain);
+    assert(goldGuardArgument(&otherCoins,&debit)==&debit);
+    assert(goldGuardArgument(&slots,&debit)==&debit);
+    global=NULL;
+    assert(goldGuardArgument(&coins,&debit)==&debit&&goldGuardRun.token[0]);
+    global=&map;
+    dict.refs[0]=&otherCoins;
+    assert(goldGuardArgument(&coins,&debit)==&debit);
+    assert(goldGuardArgument(&otherCoins,&debit)->nums[0]==0); // new map wrapper, same run
+    dict.refs[0]=&coins;
+    saved.ints[2]++;
+    assert(goldGuardArgument(&coins,&debit)==&debit&&!goldGuardRun.token[0]); // never carry into another run
+    saved.ints[2]--;
+    assert(readGoldGuardOwner(&authority,&run)&&bindMatchOwner(&goldGuardRun,run));
+    saved.active=0;
+    assert(goldGuardArgument(&coins,&debit)==&debit&&!goldGuardRun.token[0]);
+    saved.active=1;
+    clearGoldGuardBinding();
+    assert(readGoldGuardOwner(&authority,&run)&&bindMatchOwner(&goldMultiplierRun,run));
+    goldMultiplierPoints=150;
+    assert(goldMultiplierValue(0x3a1f7f0,&map,100,2)==3);
+    assert(goldMultiplierValue(0x3a1fd30,&map,101,2)==3);
+    assert(goldMultiplierValue(0x3a1f7f0,&map,0,2)==2);
+    assert(goldMultiplierValue(0x3a1f7f0,&map,100,-1)==-1);
+    assert(goldMultiplierValue(0x3a1f7f0,&map,100,0)==0);
+    assert(goldMultiplierValue(0x39e2948,&map,100,2)==2); // match intermediate, never double scale
+    Object staleMap=map;
+    assert(goldMultiplierValue(0x3a1fd30,&staleMap,101,2)==2);
+    saved.ints[2]++;
+    assert(goldMultiplierValue(0x3a1f7f0,&map,100,2)==2&&goldMultiplierPoints==100);
+    saved.ints[2]--;
+
     MahjongEconomyObservation r;observeEconomy(&r);
     assert(r.row[ECONOMY_COINS].present&&r.row[ECONOMY_COINS].value==100);
     assert(r.row[ECONOMY_SPIRIT].present&&r.row[ECONOMY_SPIRIT].value==4&&r.row[ECONOMY_SPIRIT].minimum==3&&r.row[ECONOMY_SPIRIT].maximum==7);

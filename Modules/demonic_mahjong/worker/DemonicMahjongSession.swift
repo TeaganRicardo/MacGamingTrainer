@@ -35,6 +35,9 @@ struct DemonicMahjongNativeStatus: Decodable {
     let healthGuardAvailable, healthGuardEnabled, healthGuard: Bool?
     let soulGuardAvailable, soulGuardEnabled, soulGuard: Bool?
     let healthGuardOwner, soulGuardOwner: String?
+    let drawGuardOwner, winGuardOwner: String?
+    let drawGuardAvailable, drawGuardEnabled, drawGuard: Bool?
+    let winGuardAvailable, winGuardEnabled, winGuard: Bool?
     let scoreEffectOwner: String?
     let finalScoreAvailable: Bool?
     let finalScorePoints: Int?
@@ -47,6 +50,14 @@ struct DemonicMahjongNativeStatus: Decodable {
     let keepOfferingAvailable, keepOfferingEnabled, keepOffering: Bool?
     let freeMetaOwner: String?
     let freeMetaAvailable, freeMetaEnabled, freeMeta: Bool?
+    let goldGuardOwner: String?
+    let goldGuardAvailable, goldGuardEnabled, goldGuard: Bool?
+    let goldMultiplierOwner: String?
+    let goldMultiplierAvailable, goldMultiplierActive: Bool?
+    let goldMultiplierPoints: Int?
+    let shopOwner: String?
+    let shopRefreshCount: Int32?
+    let shopRefreshAvailable: Bool?
     let oneHealthOwner: String?
     let oneHealthAvailable, oneHealthEnabled, oneHealth: Bool?
 
@@ -398,6 +409,12 @@ final class DemonicMahjongSession {
                       action.method == row.method else { return nil }
                 return action
             }
+            if row.method == "unlock_spirit_availability" || row.method == "unlock_relic_availability" ||
+                row.method == "unlock_all_availability" {
+                guard let action = DemonicMahjongEligibility.Request.recoveryExpectation(context),
+                      action.method == row.method else { return nil }
+                return action
+            }
             if row.method.hasPrefix("discover_") {
                 guard let action = DemonicMahjongCollectionDiscovery.Request.recoveryExpectation(context),
                       action.method == row.method else { return nil }
@@ -422,11 +439,17 @@ final class DemonicMahjongSession {
             if row.method == "set_one_health" {
                 return try? DemonicMahjongChallenge.recover(method: row.method, proofContext: context)
             }
-            if row.method == "keep_offerings" || row.method == "free_meta" {
+            if row.method == "gold_multiplier" {
+                return try? DemonicMahjongGoldMultiplier.Request.recoveryExpectation(context)
+            }
+            if row.method == "keep_offerings" || row.method == "free_meta" || row.method == "gold_guard" {
                 return try? DemonicMahjongScopedToggle.Request.recoveryExpectation(method: row.method, context: context)
             }
             if row.method == "set_score_effect" || row.method == "set_score_lock" {
                 return try? DemonicMahjongScoreEffects.recover(method: row.method, proofContext: context)
+            }
+            if row.method == "set_match_count_guard" {
+                return try? DemonicMahjongCountGuards.recover(method: row.method, proofContext: context)
             }
             if row.method == "set_match_guard" {
                 return try? DemonicMahjongGuards.recover(method: row.method, proofContext: context)
@@ -554,9 +577,12 @@ final class DemonicMahjongSession {
         // Local-only release remains available even if readback fails.
         if speedMayBeOwned || runtime.observed?.healthGuardEnabled == true ||
             runtime.observed?.soulGuardEnabled == true ||
+            runtime.observed?.drawGuardEnabled == true || runtime.observed?.winGuardEnabled == true ||
             runtime.observed?.opponentScoreGuardEnabled == true ||
             runtime.observed?.keepOfferingEnabled == true ||
             runtime.observed?.freeMetaEnabled == true ||
+            runtime.observed?.goldGuardEnabled == true ||
+            runtime.observed?.goldMultiplierPoints.map({ $0 != 100 }) == true ||
             runtime.observed?.oneHealthEnabled == true ||
             runtime.observed?.finalScorePoints.map({ $0 != 100 }) == true ||
             runtime.observed?.ordinaryScorePoints.map({ $0 != 100 }) == true ||

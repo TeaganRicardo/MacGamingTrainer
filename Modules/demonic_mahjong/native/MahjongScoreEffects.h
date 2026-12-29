@@ -3,9 +3,8 @@
 #include "MahjongMatchMutations.h"
 #include "MahjongGuardOwners.h"
 #include "MailboxPinnedEntry.h"
+#include "MahjongScoreMath.h"
 
-typedef struct { uint32_t flags, high, low, middle; } ScoreDecimal;
-_Static_assert(sizeof(ScoreDecimal)==16,"Decimal register ABI");
 typedef enum { SCORE_FINAL, SCORE_OPPONENT, SCORE_BASE, SCORE_FAN, SCORE_ORDINARY, SCORE_INDEPENDENT, SCORE_EFFECT_COUNT } ScoreEffectKind;
 typedef enum { SCORE_ADD_PLAYER, SCORE_ENQUEUE_PLAYER, SCORE_ADD_AI, SCORE_PARTS, SCORE_ENTRY_COUNT } ScoreEntry;
 static struct {
@@ -18,12 +17,6 @@ static struct {
     int64_t points[SCORE_EFFECT_COUNT];
     MatchBinding save[SCORE_EFFECT_COUNT];
 } scoreEffects={.points={100,0,-1,-1,100,100}};
-static bool scorePositive(ScoreDecimal number) {
-    return !(number.flags & UINT32_C(0x80000000)) && (number.high || number.middle || number.low);
-}
-static bool scoreValid(ScoreDecimal number) {
-    return !(number.flags&UINT32_C(0x7f00ffff)) && ((number.flags>>16)&255)<=28;
-}
 static bool bindScoreEffectAPI(void) {
     if(scoreEffects.ready)return true;
     Class *decimal=matchAPI.decimal;
@@ -46,7 +39,6 @@ static bool bindScoreEffectAPI(void) {
         signature(matchAPI.scoreboard,"AddAIScore",false,empty,1,(Class *[]){decimal})&&matchAPI.addPlayerScore;
     return scoreEffects.ready;
 }
-typedef enum { SCORE_CALC_FAILED, SCORE_CALC_OK, SCORE_CALC_OVERFLOW } ScoreCalculation;
 static ScoreCalculation scoreCalculate(const Method *method,ScoreDecimal a,ScoreDecimal b,ScoreDecimal *result) {
     Exception *exception=NULL;
     Object *box=managed.runtime_invoke(method,NULL,(void *[]){&a,&b},&exception);
@@ -56,7 +48,16 @@ static ScoreCalculation scoreCalculate(const Method *method,ScoreDecimal a,Score
     if(!value)return SCORE_CALC_FAILED;
     memcpy(result,value,sizeof(*result));return scoreValid(*result)?SCORE_CALC_OK:SCORE_CALC_FAILED;
 }
-static const ScoreDecimal scoreMax={0,UINT32_MAX,UINT32_MAX,UINT32_MAX};
+static ScoreCalculation scoreMathAdd(ScoreDecimal a,ScoreDecimal b,ScoreDecimal *out) {
+    return scoreCalculate(scoreEffects.add,a,b,out);
+}
+static ScoreCalculation scoreMathSubtract(ScoreDecimal a,ScoreDecimal b,ScoreDecimal *out) {
+    return scoreCalculate(matchAPI.decimalSubtract,a,b,out);
+}
+static ScoreCalculation scoreMathMultiply(ScoreDecimal a,ScoreDecimal b,ScoreDecimal *out) {
+    return scoreCalculate(scoreEffects.multiply,a,b,out);
+}
+static const ScoreMath scoreMath={scoreMathAdd,scoreMathSubtract,scoreMathMultiply};
 static const int64_t scoreNeutral[]={100,0,-1,-1,100,100};
 static void clearScoreEffect(ScoreEffectKind kind) {
     clearMatchBinding(&scoreEffects.save[kind]);scoreEffects.points[kind]=scoreNeutral[kind];
@@ -83,7 +84,7 @@ static bool scoreSubject(ScoreEffectKind kind,Object *board) {
 }
 static ScoreCalculation scoreScale(ScoreDecimal delta,ScoreDecimal *scaled) {
     if(!scorePositive(delta)||scoreEffects.points[SCORE_FINAL]==100){*scaled=delta;return SCORE_CALC_OK;}
-    ScoreDecimal factor={2u<<16,0,(uint32_t)scoreEffects.points[SCORE_FINAL],0};
+    ScoreDecimal factor=scoreFactor(scoreEffects.points[SCORE_FINAL]);
     return scoreCalculate(scoreEffects.multiply,delta,factor,scaled);
 }
 
@@ -152,8 +153,6 @@ __attribute__((used,noinline)) static void scoreAIEntry(Object *board,ScoreDecim
 // indirect-result x8. Installed callers consume base, total fan (buff plus
 // raw fan), independent, raw fan in exactly this order. Native legal hand
 // detection and buff information are left untouched.
-typedef struct { ScoreDecimal base, fan, independent, rawFan; } ScoreParts;
-_Static_assert(sizeof(ScoreParts)==64,"scoring tuple ABI");
 static struct {Class *statistics;Field *instance,*pipelineStatistics;bool ready;} scorePartsAPI;
 static bool bindScorePartsAPI(void) {
     if(scorePartsAPI.ready)return true;
@@ -207,15 +206,6 @@ static bool scorePartsCurrent(void) {
     return scorePartsAPI.ready&&staticObject(scorePartsAPI.statistics,scorePartsAPI.instance,scorePartsAPI.statistics,&statistics)&&
         statistics&&scorePartsBoard(statistics);
 }
-static ScoreDecimal scoreWhole(int64_t value) {
-    uint64_t exact=(uint64_t)value;
-    return (ScoreDecimal){0,0,(uint32_t)exact,(uint32_t)(exact>>32)};
-}
-static ScoreDecimal scoreApplyFactor(ScoreDecimal current,int64_t points) {
-    ScoreDecimal factor={2u<<16,0,(uint32_t)points,0},changed;
-    ScoreCalculation result=scoreCalculate(scoreEffects.multiply,current,factor,&changed);
-    return result==SCORE_CALC_OK?changed:result==SCORE_CALC_OVERFLOW&&scorePositive(current)?scoreMax:current;
-}
 __attribute__((used)) static uintptr_t mahjong_score_parts_resume;
 __attribute__((used,naked,noinline)) static ScoreParts scorePartsOriginal(Object *statistics,Object *patterns,Object *basePayload,
     Object *fanPayload,Object *independentPayload,const Method *method) {
@@ -229,19 +219,11 @@ __attribute__((used,noinline)) static ScoreParts scorePartsEntry(Object *statist
     if((caller!=scoreEffects.image+0x39faa6c&&caller!=scoreEffects.image+0x39febb0)||!pthread_main_np())return result;
     Object *board=scorePartsBoard(statistics);
     if(!board)return result;
-    if(scoreSubject(SCORE_BASE,board))result.base=scoreWhole(scoreEffects.points[SCORE_BASE]);
-    if(scoreSubject(SCORE_FAN,board)){
-        // Preserve the native additive fan buff; replace only the raw
-        // hand fan contribution used by scoring, not the legal hand list.
-        ScoreDecimal buff,requested=scoreWhole(scoreEffects.points[SCORE_FAN]),total;
-        if(scoreCalculate(matchAPI.decimalSubtract,result.fan,result.rawFan,&buff)==SCORE_CALC_OK&&
-            scoreCalculate(scoreEffects.add,buff,requested,&total)==SCORE_CALC_OK){
-            result.rawFan=requested;result.fan=total;
-        }
-    }
-    if(scoreSubject(SCORE_ORDINARY,board))result.fan=scoreApplyFactor(result.fan,scoreEffects.points[SCORE_ORDINARY]);
-    if(scoreSubject(SCORE_INDEPENDENT,board))result.independent=scoreApplyFactor(result.independent,scoreEffects.points[SCORE_INDEPENDENT]);
-    return result;
+    return scoreTransformParts(scoreMath,result,
+        scoreSubject(SCORE_BASE,board)?scoreEffects.points[SCORE_BASE]:-1,
+        scoreSubject(SCORE_FAN,board)?scoreEffects.points[SCORE_FAN]:-1,
+        scoreSubject(SCORE_ORDINARY,board)?scoreEffects.points[SCORE_ORDINARY]:100,
+        scoreSubject(SCORE_INDEPENDENT,board)?scoreEffects.points[SCORE_INDEPENDENT]:100);
 }
 static const uintptr_t scoreWrappers[]={(uintptr_t)scorePlayerEntry,(uintptr_t)scoreEnqueueEntry,(uintptr_t)scoreAIEntry,(uintptr_t)scorePartsEntry};
 static uintptr_t *const scoreResumes[]={&mahjong_score_player_resume,&mahjong_score_enqueue_resume,&mahjong_score_ai_resume,&mahjong_score_parts_resume};

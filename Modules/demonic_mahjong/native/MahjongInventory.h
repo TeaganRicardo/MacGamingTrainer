@@ -378,11 +378,14 @@ static bool observeInventoryOwner(MahjongInventoryObservation *out, bool include
     if (inventoryAPI.destroySpirit && spirit && out->spiritCount.present && spiritList) {
         Object *pipeline = matchChild(scene, inventoryAPI.scenePipeline, inventoryAPI.pipeline, NULL);
         MatchInt seed = matchReadInt(scene, matchAPI.battleSeed);
+        Object *manager,*saver,*gameSaver; int32_t slot;
         if (pipeline && seed.present &&
             matchCurrentField(player, inventoryAPI.playerPipeline, inventoryAPI.pipeline, pipeline) &&
             matchCurrentField(pipeline, inventoryAPI.pipelinePlayer, matchAPI.player, player) &&
-            matchCurrentField(pipeline, inventoryAPI.pipelineSpirit, inventoryAPI.spirit, spirit))
-            *spiritOwner = (MatchOwner){{scene, player, pipeline, spirit, spiritList}, 5, seed.value};
+            matchCurrentField(pipeline, inventoryAPI.pipelineSpirit, inventoryAPI.spirit, spirit) &&
+            currentNativeSave(&manager,&saver,&gameSaver,&slot))
+            *spiritOwner = (MatchOwner){{scene, player, pipeline, spirit, spiritList, manager, saver, gameSaver}, 8,
+                matchSaveSeed(seed.value,slot)};
     }
     return true;
 }

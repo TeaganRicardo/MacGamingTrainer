@@ -13,7 +13,7 @@ from build_swift_worker import worker_inputs, FLAGS
 
 with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
     base = Path(directory)
-    for name in ("MatchObservation", "VitalsState", "SpeedState", "GuardSemantics", "EconomyState", "TileState"):
+    for name in ("MatchObservation", "VitalsState", "SpeedState", "GuardSemantics", "EconomyState", "TileState", "ScoreMath"):
         binary = base / name
         subprocess.run([
             os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",

@@ -70,6 +70,48 @@ enum EconomyWireFixture {
         DemonicMahjongEconomy.project(&page, status: status.economy, writable: false)
         try check(page.controls["coins"]?.binding == nil && page.controls["coins"]?.issue != nil,
                   "observation does not grant mutation after loss of write authority")
+        let multiplierStatusFields = native(economy).merging([
+            "goldMultiplierOwner": owner, "goldMultiplierAvailable": true,
+            "goldMultiplierPoints": 100, "goldMultiplierActive": false
+        ]) { _, new in new }
+        let multiplierStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,
+            from: bytes(multiplierStatusFields))
+        let multiplier = try DemonicMahjongGoldMultiplier.Request([
+            "goldMultiplierOwner": .string(owner), "value": .real(1.75)
+        ]).mutation()
+        try check(multiplier.admits(multiplierStatus) &&
+                  String(decoding: multiplier.packet, as: UTF8.self) == "gold_multiplier:\(owner):175",
+                  "exact positive native coin factor")
+        let activeMultiplier = multiplierStatusFields.merging([
+            "goldMultiplierPoints": 175, "goldMultiplierActive": true
+        ]) { _, new in new }
+        let factorReceipt: [String: Any] = ["command": "gold_multiplier", "owner": owner,
+            "requested": 175, "actual": 175, "status": activeMultiplier]
+        try check(multiplier.decode(try bytes(factorReceipt)) != nil,
+                  "actual native coin multiplier receipt")
+        try check(multiplier.decode(try bytes(factorReceipt.merging(["status": multiplierStatusFields]) { _, new in new })) == nil,
+                  "requested factor is not an active actual readback")
+        let stale = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,
+            from: bytes(multiplierStatusFields.merging(["goldMultiplierOwner": other]) { _, new in new }))
+        try check(!multiplier.admits(stale), "different physical owner cannot receive old factor")
+        let neutral = String(repeating: "0", count: 32)
+        let dormant = activeMultiplier.merging(["goldMultiplierAvailable": false,
+              "goldMultiplierActive": NSNull(), "goldMultiplierOwner": NSNull()]) { _, new in new }
+        let dormantStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(dormant))
+        DemonicMahjongGoldMultiplier.project(&page, status: dormantStatus, writable: true)
+        try check(page.controls["coinMultiplier"]?.value == .real(1.75) &&
+            page.controls["coinMultiplier"]?.readback?.value == nil &&
+            page.controls["coinMultiplier"]?.binding == ["goldMultiplierOwner": .string(neutral)],
+            "dormant multiplier intent has a neutral release binding, never actual readback")
+        let neutralize = try DemonicMahjongGoldMultiplier.Request([
+            "goldMultiplierOwner": .string(neutral), "value": .integer(1)
+        ]).mutation()
+        let cleared = dormant.merging(["goldMultiplierPoints": 100]) { _, new in new }
+        let releaseReceipt: [String: Any] = ["command": "gold_multiplier", "owner": neutral,
+            "requested": 100, "actual": 100, "status": cleared]
+        try check(neutralize.admits(dormantStatus) && neutralize.decode(try bytes(releaseReceipt)) != nil,
+                  "exact neutral release can clear old same-run intent without current map")
         print("demonic_mahjong_map_economy_wire_ok")
+        print("demonic_mahjong_gold_multiplier_wire_ok")
     }
 }

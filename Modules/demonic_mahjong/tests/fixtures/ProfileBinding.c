@@ -9,6 +9,7 @@
 #include "MahjongRoleLevels.h"
 #include "MahjongRoleUnlock.h"
 #include "MahjongCollectionDiscovery.h"
+#include "MahjongTalentProgression.h"
 
 static Object *targets[64];
 static uintptr_t nextHandle = 1;
@@ -43,6 +44,10 @@ static bool parseDiscoveryText(const char *text,DiscoveryRequest *request){
 static bool parseEligibilityText(const char *text,EligibilityRequest *request){
     MGTMailboxRequest packet={1,(const unsigned char*)text,strlen(text)};
     return parseEligibility(&packet,request);
+}
+static bool parseTalentText(const char *text,TalentRequest *request){
+    MGTMailboxRequest packet={1,(const unsigned char*)text,strlen(text)};
+    return parseTalent(&packet,request);
 }
 int main(void) {
     managed.gchandle_new_weakref = weakRef;
@@ -159,6 +164,19 @@ int main(void) {
     snprintf(text,sizeof(text),"eligibility:%s:1:2:1,18,35",profileBinding.token);assert(!parseEligibilityText(text,&availability));
     snprintf(text,sizeof(text),"eligibility:%s:2:0:1,2;4",original);assert(parseEligibilityText(text,&availability));
     assert(executeEligibility(availability,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
+    TalentRequest talent;
+    snprintf(text,sizeof(text),"talent:%s:200:4:0:10,200,240",profileBinding.token);
+    assert(parseTalentText(text,&talent)&&talent.id==200&&talent.target==4&&!talent.unlock);
+    TalentRow row={.id=200,.level=1,.maximum=4,.cost=200,.prices={200,400,1000,1500}};
+    assert(talentCost(row,0)==0&&talentCost(row,4)==3100&&talentCost(row,5)==-1);
+    TalentStatus talents={.count=3,.rows={{.id=10},row,{.id=240}}};
+    assert(talentRowIndex(talent,&talents)==1);
+    talents.rows[2].id=250;assert(talentRowIndex(talent,&talents)<0);
+    snprintf(text,sizeof(text),"talent:%s:500:1:0:10,200,500",profileBinding.token);assert(!parseTalentText(text,&talent));
+    snprintf(text,sizeof(text),"talent:%s:200:2:1:10,200",profileBinding.token);assert(!parseTalentText(text,&talent));
+    snprintf(text,sizeof(text),"talent:%s:200:1:1:10,200",profileBinding.token);assert(parseTalentText(text,&talent)&&talent.unlock);
+    snprintf(text,sizeof(text),"talent:%s:200:1:1:10,200",original);assert(parseTalentText(text,&talent));
+    assert(executeTalent(talent,&actual,&hasActual)==CURRENCY_NOT_STARTED&&!hasActual);
     clearProfileBinding();
     assert(!profileBinding.token[0]);
     puts("mahjong_profile_binding_ok");

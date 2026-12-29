@@ -45,4 +45,14 @@ static bool goldGuardSubject(Object *subject) {
     return goldGuardSameRun()&&subject&&
         readGoldGuardOwner(&owner,&run)&&owner.refs[5]==subject&&sameMatchBinding(&goldGuardRun,run);
 }
+static Object *goldGuardArgument(Object *subject,Object *value) {
+    if(!goldGuardRun.token[0]||!subject||!value||
+        managed.object_get_class(subject)!=economyAPI.field[ECONOMY_COINS].wrapper||
+        managed.object_get_class(value)!=economyAPI.single)return value;
+    float *delta=managed.object_unbox(value);
+    if(!delta||!isfinite(*delta)||*delta>=0||!goldGuardSubject(subject))return value;
+    float zero=0;
+    Object *replacement=managed.value_box(economyAPI.single,&zero);
+    return replacement?replacement:value;
+}
 #endif

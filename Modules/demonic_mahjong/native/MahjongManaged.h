@@ -123,6 +123,7 @@ static const Method *getter(Class *owner, const char *name, bool isStatic, Class
     return signature(owner, name, isStatic, result, 0, NULL);
 }
 static Field *typedField(Class *owner, const char *name, Class *expected, bool isStatic) {
+    if (!owner || !expected) return NULL;
     Field *field = managed.class_get_field_from_name(owner, name);
     const uint32_t staticAttribute = UINT32_C(0x0010);
     return field && exactType(managed.field_get_type(field), expected) &&

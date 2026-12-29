@@ -472,6 +472,15 @@ static void testRemoveSpirit(void) {
     pipeline.refs[0] = &spirit;
     assert(executeRemoveSpirit(request) == INVENTORY_NOT_STARTED && inventoryMutations == 0);
     pipeline.refs[0] = &player;
+    // The physical scene/list may linger across a profile switch. The
+    // earlier owner token must reject even though those objects did not move.
+    savedSlot.ints[0]++;
+    assert(executeRemoveSpirit(request) == INVENTORY_NOT_STARTED && inventoryMutations == 0);
+    savedSlot.ints[0]--;
+    Object replacementSaver=saver;
+    manager.refs[0]=&replacementSaver;
+    assert(executeRemoveSpirit(request) == INVENTORY_NOT_STARTED && inventoryMutations == 0);
+    manager.refs[0]=&saver;
     assert(executeRemoveSpirit(request) == INVENTORY_CONFIRMED && inventoryMutations == 1);
     assert(a.unityID == 0 && b.unityID == -32 && array.items[0] == &b && list.ints[0] == 1);
     assert(executeRemoveSpirit(request) == INVENTORY_NOT_STARTED && inventoryMutations == 1);

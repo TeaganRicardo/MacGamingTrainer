@@ -18,16 +18,7 @@ __attribute__((used,naked,noinline)) static void goldModifyOriginal(Object *subj
 __attribute__((used,noinline)) static void goldModifyHook(Object *subject,Object *value,Object *record,const Method *method) {
     // Retain the stock purchase/record/Saver/value-change path. GDC's own
     // ModifyCoins(0) instead returns before its transaction callbacks.
-    if(pthread_main_np()&&goldGuardInstalled&&goldGuardRun.token[0]&&subject&&value&&
-        managed.object_get_class(subject)==economyAPI.field[ECONOMY_COINS].wrapper&&
-        managed.object_get_class(value)==economyAPI.single) {
-        float *delta=managed.object_unbox(value);
-        if(delta&&isfinite(*delta)&&*delta<0&&goldGuardSubject(subject)) {
-            float zero=0;
-            Object *replacement=managed.value_box(economyAPI.single,&zero);
-            if(replacement)value=replacement;
-        }
-    }
+    if(pthread_main_np()&&goldGuardInstalled)value=goldGuardArgument(subject,value);
     goldModifyOriginal(subject,value,record,method);
 }
 static void bindGoldGuardImage(uintptr_t image){goldGuardImage=image;}

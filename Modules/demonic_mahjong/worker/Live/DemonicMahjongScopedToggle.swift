@@ -1,6 +1,6 @@
 import Foundation
 
-/// Two separately owned native consumption guards use the same exact toggle
+/// Separately owned native consumption guards use the same exact toggle
 /// receipt shape. Their owner domains and native release are never pooled.
 enum DemonicMahjongScopedToggle {
     private static let releaseOwner = String(repeating: "0", count: 32)
@@ -8,22 +8,51 @@ enum DemonicMahjongScopedToggle {
     enum Kind: String, Codable, CaseIterable {
         case keepOfferings = "keep_offerings"
         case freeMeta = "free_meta"
+        case infiniteGold = "gold_guard"
 
-        var control: String { self == .keepOfferings ? "keepOfferings" : "freeMetaPurchases" }
-        var bindingKey: String { self == .keepOfferings ? "offeringOwner" : "profileOwner" }
-        var unavailable: String { self == .keepOfferings ? "demonicMahjong.issue.matchUnavailable" : "demonicMahjong.issue.profileUnavailable" }
+        var control: String {
+            switch self {
+            case .keepOfferings: "keepOfferings"
+            case .freeMeta: "freeMetaPurchases"
+            case .infiniteGold: "infiniteGold"
+            }
+        }
+        var bindingKey: String {
+            switch self {
+            case .keepOfferings: "offeringOwner"
+            case .freeMeta: "profileOwner"
+            case .infiniteGold: "goldOwner"
+            }
+        }
+        var unavailable: String { self == .freeMeta ? "demonicMahjong.issue.profileUnavailable" : "demonicMahjong.issue.matchUnavailable" }
 
         func owner(_ status: DemonicMahjongNativeStatus) -> String? {
-            self == .keepOfferings ? status.keepOfferingOwner : status.freeMetaOwner
+            switch self {
+            case .keepOfferings: status.keepOfferingOwner
+            case .freeMeta: status.freeMetaOwner
+            case .infiniteGold: status.goldGuardOwner
+            }
         }
         func available(_ status: DemonicMahjongNativeStatus) -> Bool? {
-            self == .keepOfferings ? status.keepOfferingAvailable : status.freeMetaAvailable
+            switch self {
+            case .keepOfferings: status.keepOfferingAvailable
+            case .freeMeta: status.freeMetaAvailable
+            case .infiniteGold: status.goldGuardAvailable
+            }
         }
         func enabled(_ status: DemonicMahjongNativeStatus) -> Bool? {
-            self == .keepOfferings ? status.keepOfferingEnabled : status.freeMetaEnabled
+            switch self {
+            case .keepOfferings: status.keepOfferingEnabled
+            case .freeMeta: status.freeMetaEnabled
+            case .infiniteGold: status.goldGuardEnabled
+            }
         }
         func active(_ status: DemonicMahjongNativeStatus) -> Bool? {
-            self == .keepOfferings ? status.keepOffering : status.freeMeta
+            switch self {
+            case .keepOfferings: status.keepOffering
+            case .freeMeta: status.freeMeta
+            case .infiniteGold: status.goldGuard
+            }
         }
         func consistent(_ status: DemonicMahjongNativeStatus) -> Bool {
             guard let enabled = enabled(status), let available = available(status) else { return false }
