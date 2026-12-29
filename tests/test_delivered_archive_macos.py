@@ -36,7 +36,8 @@ def verify_real_core_only_build(root, build_tool):
                PYTHONDONTWRITEBYTECODE="1")
     candidates = root / "core-candidates"
     prepared = subprocess.run(["bash", "Tools/prepare_release_artifact.sh", "core", str(candidates)],
-                              cwd=source, env=env, check=True, capture_output=True, text=True)
+                              cwd=source, env=env, capture_output=True, text=True)
+    assert prepared.returncode == 0, (prepared.stdout, prepared.stderr)
     receipt_line = next(line for line in prepared.stdout.splitlines() if line.startswith("MGT_ARTIFACT_RESULT "))
     print(receipt_line)
     receipt = json.loads(receipt_line.removeprefix("MGT_ARTIFACT_RESULT "))
@@ -113,6 +114,24 @@ def verify_core_archive(root, build_tool, source, native_zip):
     data["FixtureSignatureTamper"] = True
     info.write_bytes(plistlib.dumps(data))
     refuses(damaged, sdk, "codesign")
+
+    # The directory-only entry point must enforce the same sealed Core App
+    # and per-slice entitlement policy even when it never writes a ZIP.
+    def direct(directory, reason=None):
+        result = subprocess.run([sys.executable, source / "Tools/verify_module_build.py", "core-only",
+                                 "--dist-dir", str(directory)], cwd=source, env=env, capture_output=True, text=True)
+        if reason is None:
+            assert result.returncode == 0, result.stderr
+        else:
+            assert result.returncode == 2 and reason in result.stderr, (result.stdout, result.stderr)
+
+    direct(dist)
+    direct(damaged, "signature verification")
+    entitlements = root / "extra.plist"
+    entitlements.write_bytes(plistlib.dumps({"com.example.fixture": True}))
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", "--entitlements",
+                    str(entitlements), str(copy)], check=True)
+    direct(damaged, "must not have entitlements")
     assert hashlib.sha256(native_zip.read_bytes()).hexdigest() == expected_digest
     print("core_only_build_and_archive_ok")
 

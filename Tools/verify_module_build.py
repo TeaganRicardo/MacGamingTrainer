@@ -185,6 +185,24 @@ def _verify_executable_build_version(executable, manifest, linked_sdk, label='Ma
         print(f'{label} ({architecture}): minimum macOS {minimum}, linked SDK {sdk}')
 
 
+def _verify_core_host(app, executable, architectures):
+    # Check the bundle seal, then inspect the main code in each declared slice.
+    actual = subprocess.check_output(['xcrun', 'lipo', '-archs', str(executable)], text=True).split()
+    if not architectures or set(actual) != set(architectures):
+        raise ValueError(f'Core-only Host architectures differ from selection: {actual} != {architectures}')
+    result = subprocess.run(['codesign', '--verify', '--strict', '--all-architectures', str(app)],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(f'Core-only App failed signature verification: {app}\n{result.stderr.strip()}')
+    for arch in architectures:
+        details = subprocess.run(
+            ['codesign', '--display', '--architecture', arch, '--entitlements', '-', '--xml', str(app)],
+            capture_output=True, check=True,
+        )
+        if details.stdout.strip() and plistlib.loads(details.stdout) != {}:
+            raise ValueError(f'Core-only Host must not have entitlements: {arch}')
+
+
 def _verify_worker_signature(worker, manifest, module):
     result = subprocess.run(['codesign', '--verify', '--strict', '--all-architectures', str(worker)],
                             capture_output=True, text=True)
@@ -359,6 +377,8 @@ def verify_module_build(game_id, dist_dir, *, linked_sdk=None, swift_worker=None
     if not executable.is_file() or executable.is_symlink():
         raise ValueError(f'Expected packaged executable is missing or unsafe: {executable}')
     _verify_swift_only_host_layout(app, executable)
+    if manifest.selection_id == 'core-only':
+        _verify_core_host(app, executable, manifest.architectures)
     if require_python_free:
         _verify_no_python_payload(app)
     if require_lldb_free:
