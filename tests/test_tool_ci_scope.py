@@ -635,6 +635,23 @@ def check_declared_module_scopes(root: Path) -> None:
         assert [scope for row in plan["macos_jobs"] for scope in row["scopes"]] == [owner], plan
         base = current
 
+    # A shared entrypoint can export helpers too. Follow both direct and
+    # transitive imports, including cycles, without building a signed Pack.
+    source = "tests/test_tool_contract.py"
+    write(source, "# mgt-test: both\nvalue = 1\n")
+    write("Modules/product/tests/test_product_model.py", "# mgt-test: both\nfrom test_tool_contract import value\n")
+    write("tests/shared.py", "import another\nfrom test_tool_contract import value\n")
+    write("tests/another.py", "import shared\n")
+    write("Modules/tool/tests/test_worker.py", "from shared import value\n")
+    write("tests/stage5_pack_parity.py", 'owners = list((module / "tests" / "pack_parity").glob("*Parity.swift"))\n')
+    base = commit()
+    write(source, "# mgt-test: both\nvalue = 2\n")
+    commit()
+    plan = planned(root, base, "--verify-plan", discovery=discovery)
+    assert plan["portable"]["scopes"] == ["@tool", "product", "tool"], plan
+    assert plan["mac"]["scopes"] == ["@tool", "product"], plan
+    assert not plan["mac"]["packs"] and not plan["mac"]["app"], plan
+
 
 def check_shared_inputs(root: Path) -> None:
     HEADER = "from pathlib import Path\nimport sys\nROOT = Path(__file__).resolve().parents[3]\n"
@@ -701,6 +718,9 @@ def check_shared_inputs(root: Path) -> None:
     snippets = (
         ('label = f"{result.testsRun} tests"\n', "core"),
         ('path = f"{ROOT}/tests"\n', "core beta"),
+        ('path = ROOT / "tests" / "kit"\n', "core"),
+        ('path = ROOT / "tests" / selected\n', "core beta"),
+        ('path = (ROOT / "tests" / "kit").parent\n', "core beta"),
         ('folder = PREFIX + ROOT / "Modules"\npath = folder / "tests"\n', "core beta"),
         ('folder = ROOT / "Modules" / selected["id"]\npath = folder / "tests"\n', "core"),
     )

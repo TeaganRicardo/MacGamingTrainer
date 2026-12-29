@@ -54,7 +54,19 @@ struct PythonFacts {
                        i == 2 || Self.expressionBoundary(tokens[i - 3], at: token.depth) { continue }
                     if Self.pathHasDirectory(tokens[..<(i - 1)], level: token.depth) { continue }
                 }
-                used.insert(directory)
+                // A known child limits the directory dependency. For example,
+                // (module / "tests" / "pack_parity").glob(...) does not scan
+                // every top-level Python test. Keep dynamic paths conservative.
+                if i + 2 < tokens.count, tokens[i + 1].symbol == "/", tokens[i + 1].depth == token.depth,
+                   let child = tokens[i + 2].literal, child.range(of: #"\A[A-Za-z0-9_-]+\z"#, options: .regularExpression) != nil,
+                   i + 3 == tokens.count || [")", "]", ",", "/"].contains(tokens[i + 3].symbol),
+                   !tokens.dropFirst(i + 3).contains(where: {
+                       ["parent", "parents", "with_name"].contains($0.name) || $0.literal?.contains("..") == true
+                   }) {
+                    used.insert(directory + "/" + child)
+                } else {
+                    used.insert(directory)
+                }
             }
         }
         directories = used

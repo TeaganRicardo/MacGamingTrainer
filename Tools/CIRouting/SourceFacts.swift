@@ -50,16 +50,17 @@ extension Router {
         // A Core App-only input no longer selects all module tests. Still
         // trace any mixed shared fixture to its actual consuming modules.
         let relevant = paths.filter { !nativePreviewOnlyPath($0) && !coreAppInput($0) && !compatibilityOnlyInput($0) && !reverseCompatibilityInput($0) }
-        let shared = relevant.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) }
-        let owned = relevant.filter { owner($0) != nil && testInput($0) && mountedOwners($0).isEmpty }
-        guard shared || !candidates.isEmpty || !owned.isEmpty else { return .empty }
+        let shared = relevant.filter { $0.hasPrefix("tests/") && !Self.coreTest($0) }
+        // Top-level tests are importable by other owners just like Pack tests.
+        // Their own owner is selected by classify; follow the other consumers here.
+        let inputs = relevant.filter { testInput($0) && mountedOwners($0).isEmpty }
+        guard !candidates.isEmpty || !inputs.isEmpty || !shared.isEmpty else { return .empty }
         do {
             let index = try sourceIndex.get()
             let analysis = try index.macosImpacts(base: base, candidates: candidates)
-            let remaining = relevant.filter { !analysis.excluded.contains($0) }
-            let extra = index.ownedConsumers(owned.filter { !analysis.excluded.contains($0) }, macos: macos)
+            let extra = index.testConsumerScopes(inputs.filter { !analysis.excluded.contains($0) }, macos: macos)
             let uses = analysis.unknown == nil
-                ? index.sharedImpacts(remaining.filter { $0.hasPrefix("tests/") && !Self.coreTest($0) }) : (nil, nil)
+                ? index.sharedImpacts(shared) : (nil, nil)
             return RoutingFacts(excluded: analysis.excluded.sorted(), extraScopes: analysis.extra.union(extra).sorted(),
                                 macosUncertainty: analysis.unknown, sharedScopes: uses.0?.sorted(),
                                 sharedUncertainty: uses.1, scopeError: nil)
@@ -186,7 +187,7 @@ final class SourceIndex {
         return result
     }
 
-    func ownedConsumers(_ paths: [String], macos: Bool) -> Set<String> {
+    func testConsumerScopes(_ paths: [String], macos: Bool) -> Set<String> {
         var pending = paths, seen = Set<String>(), scopes = Set<String>()
         while let path = pending.popLast() {
             guard seen.insert(path).inserted, router.mountedOwners(path).isEmpty else { continue }
