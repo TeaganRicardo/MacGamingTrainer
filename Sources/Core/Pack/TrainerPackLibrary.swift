@@ -236,16 +236,7 @@ package final class TrainerPackLibrary: ObservableObject {
     /// The usable item of each game. The highest version wins; a tie keeps the one in use.
     private var candidates: [String: TrainerPackStore.Candidate] {
         Dictionary(grouping: items.compactMap(\.candidate), by: \.manifest.id).compactMapValues { offered in
-            offered.max { first, second in
-                let order = first.manifest.packVersion.compare(second.manifest.packVersion, options: .numeric)
-                if order != .orderedSame { return order == .orderedAscending }
-                let current = active[first.manifest.id]
-                func rank(_ offer: TrainerPackStore.Candidate) -> Int {
-                    guard let current, offer.fingerprint == current.fingerprint else { return 0 }
-                    return offer.item.utf8.elementsEqual(current.item.utf8) ? 2 : 1
-                }
-                return rank(first) < rank(second)
-            }
+            offered.max { $0.ranksBelow($1, current: active[$0.manifest.id]) }
         }
     }
 

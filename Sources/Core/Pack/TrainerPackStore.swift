@@ -45,6 +45,20 @@ package struct TrainerPackStore: Sendable {
         func isSameContent(as other: Candidate) -> Bool {
             fingerprint == other.fingerprint && manifest == other.manifest
         }
+
+        /// Install into the same item that the Host would open. For equal
+        /// versions keep the active folder, even across a same-version
+        /// update. If it was renamed, follow the content already in use.
+        func ranksBelow(_ other: Candidate, current: Version?) -> Bool {
+            let order = manifest.packVersion.compare(other.manifest.packVersion, options: .numeric)
+            if order != .orderedSame { return order == .orderedAscending }
+            guard let current else { return false }
+            func rank(_ offer: Candidate) -> Int {
+                if offer.item.utf8.elementsEqual(current.item.utf8) { return 2 }
+                return offer.fingerprint == current.fingerprint ? 1 : 0
+            }
+            return rank(self) < rank(other)
+        }
     }
 
     /// Core's own verified copy of one version.
@@ -258,9 +272,11 @@ package struct TrainerPackStore: Sendable {
             // The player may have renamed items, so a name does not say which game it holds.
             let listed = try items()
             let id = offered.manifest.id
-            let ownerMatch = listed.first { (try? $0.result.get().manifest.id) == id }?.name
+            let matches = listed.compactMap { try? $0.result.get() }.filter { $0.manifest.id == id }
+            let current = matches.count == 1 ? nil : lastActive(id: id)?.version
+            let ownerMatch = matches.max { $0.ranksBelow($1, current: current) }?.item
             var damagedOwner: String?
-            if ownerMatch == nil, let recorded = lastActive(id: id)?.version.item,
+            if ownerMatch == nil, let recorded = current?.item,
                let item = listed.first(where: { $0.name.utf8.elementsEqual(recorded.utf8) }),
                case .failure = item.result {
                 let path = directory.appendingPathComponent(recorded).path

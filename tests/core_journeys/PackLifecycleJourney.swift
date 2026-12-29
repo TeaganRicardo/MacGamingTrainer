@@ -309,6 +309,14 @@ private func reviewedInstall(_ packs: URL) throws {
     guard try store.items().first?.result.get().manifest.packVersion == "1.0.0" else {
         fail("A fresh installation could not update the stable owner")
     }
+    let older = try store.items().first!.removalTarget
+    try files.copyItem(at: v2, to: last)
+    try store.install(from: packs.appendingPathComponent("redeclared"))
+    let updated = try store.items()
+    guard updated.first?.removalTarget == older,
+          try updated.last?.result.get().manifest.packVersion == "2.0.1" else {
+        fail("Update replaced the first copy instead of the highest version")
+    }
 }
 
 private func reviewedBatchRemoval(_ packs: URL) throws {
@@ -1045,6 +1053,12 @@ private func changes(_ app: Journey, game: String) throws {
     let originalSettings = try? Data(contentsOf: app.settings)
     app.toggleEnabled()
     app.wait("the running same-version development owner") { original.model.connected }
+    // An identical spare sorts before the active item. It must neither be
+    // overwritten by the drop nor take over after the update.
+    let spare = app.library.store.directory.appendingPathComponent("backup.mgtpack")
+    try FileManager.default.copyItem(at: app.pack("v1"), to: spare)
+    app.wait("both development copies") { app.row(spare.lastPathComponent) != nil }
+    let spareRow = app.row(spare.lastPathComponent)!
     app.install("dev-same")
     app.wait("the same-version update waits for the connected owner") {
         app.status() == .updating(version: "1.0.0", hold: .connected)
@@ -1058,6 +1072,11 @@ private func changes(_ app: Journey, game: String) throws {
             app.recorded("1.0.0") && fingerprint() != originalFingerprint && app.value("gifts") == .integer(0)
     }
     guard let developmentFingerprint = fingerprint() else { fail("No accepted development content") }
+    guard app.row(spare.lastPathComponent) == spareRow else { fail("Development update replaced the spare") }
+    app.library.remove(spareRow)
+    app.wait("only the spare was removed") {
+        app.row(spare.lastPathComponent) == nil && app.status() == .installed && fingerprint() == developmentFingerprint
+    }
     app.addGold()
     app.wait("the actual replacement Worker receipt") { app.value("gifts") == .integer(2) }
     app.install("dev-broken")
