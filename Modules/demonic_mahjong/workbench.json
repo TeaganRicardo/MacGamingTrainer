@@ -317,7 +317,7 @@
               "style": "percent",
               "edit": {
                 "action": {
-                  "command": "set_score_effect",
+                  "command": "set_score_preference",
                   "valueParam": "value",
                   "params": {
                     "effect": "ordinary"
@@ -341,7 +341,7 @@
               "style": "percent",
               "edit": {
                 "action": {
-                  "command": "set_score_effect",
+                  "command": "set_score_preference",
                   "valueParam": "value",
                   "params": {
                     "effect": "independent"
@@ -365,7 +365,7 @@
               "style": "percent",
               "edit": {
                 "action": {
-                  "command": "set_score_effect",
+                  "command": "set_score_preference",
                   "valueParam": "value",
                   "params": {
                     "effect": "final"
@@ -653,7 +653,7 @@
               "help": "demonicMahjong.control.opponentNoScore.help",
               "icon": "enemyBurst",
               "action": {
-                "command": "set_score_effect",
+                "command": "set_score_preference",
                 "valueParam": "enabled",
                 "params": {
                   "effect": "opponent"

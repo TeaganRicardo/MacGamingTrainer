@@ -22,6 +22,15 @@ int main(void) {
     const char escaped[]=RESTORE_PREFIX "speed:150\"";
     packet.source=(const unsigned char*)escaped;packet.length=sizeof(escaped)-1;
     assert(!splitRestoreLines(&packet,lines,&count));
+    // Even after an actual first suboperation, elapsed queue + execution
+    // time prohibits another late hook installation; final receipt can
+    // still describe the completed prefix and not-started remainder.
+    uint64_t submitted=UINT64_C(10000000000);
+    assert(restoreMayStart(submitted,submitted));
+    assert(restoreMayStart(submitted,submitted+UINT64_C(3999999999)));
+    assert(!restoreMayStart(submitted,submitted+UINT64_C(4000000000)));
+    assert(!restoreMayStart(submitted,submitted+UINT64_C(8000000000)));
+    assert(!restoreMayStart(0,submitted)&&!restoreMayStart(submitted,submitted-1));
     uint32_t seen=0;
     for(unsigned key=0;key<RESTORE_LIMIT;++key)assert(admitRestoreKey(&seen,key));
     assert(!admitRestoreKey(&seen,0)&&!admitRestoreKey(&seen,RESTORE_LIMIT));

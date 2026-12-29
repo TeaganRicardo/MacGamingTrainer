@@ -15,7 +15,7 @@ __attribute__((used,noinline)) static bool mahjongShouldKeepOffering(Object *con
     MatchOwner owner;
     return pthread_main_np()&&offeringGuardInstalled&&offeringGuardSameSave()&&
         readOfferingGuardOwner(&owner,false)&&owner.refs[2]==container&&offeringGuardContains(owner,display)&&
-        offeringGuardSameSave();
+        offeringGuardSameSave()&&mahjongEffectLeaseCurrent();
 }
 // Exact mid-function block entered only by the ordinary (not skill) branch
 // after the native effect and use-detail UI have completed. x19/x20 are the
@@ -73,8 +73,8 @@ static MatchOutcome executeOfferingGuard(OfferingGuardRequest request,int32_t *a
     if(!request.requested){clearOfferingGuard();*actual=0;*hasActual=true;return MATCH_CONFIRMED;}
     MatchOwner owner,save,after;
     if(strcmp(offeringGuardAuthority.token,request.owner)||!readOfferingGuardOwner(&owner,true)||
-        !sameMatchBinding(&offeringGuardAuthority,owner)||!guardCurrentSave(&save)||!installOfferingGuard()||
-        !readOfferingGuardOwner(&after,true)||!sameMatchBinding(&offeringGuardAuthority,after)||
+        !sameRunBinding(&offeringGuardAuthority,owner)||!guardCurrentSave(&save)||!installOfferingGuard()||
+        !readOfferingGuardOwner(&after,true)||!sameRunBinding(&offeringGuardAuthority,after)||
         !bindMatchOwner(&offeringGuardSave,save)||!offeringGuardSameSave())return MATCH_NOT_STARTED;
     *actual=1;*hasActual=true;return MATCH_CONFIRMED;
 }
@@ -82,7 +82,7 @@ static void formatOfferingGuard(char text[256]){
     bool same=offeringGuardSameSave(),enabled=offeringGuardSave.token[0]!=0;
     MatchOwner owner;
     bool available=offeringGuardAvailable()&&readOfferingGuardOwner(&owner,true)&&
-        bindMatchOwner(&offeringGuardAuthority,owner);
+        bindRunOwner(&offeringGuardAuthority,owner);
     if(!available)clearOfferingGuardBinding();
     const char *active=available&&(!enabled||same)?(enabled&&offeringGuardInstalled?"true":"false"):"null";
     char token[36]="null";

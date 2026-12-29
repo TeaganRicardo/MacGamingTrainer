@@ -55,6 +55,16 @@ struct DemonicMahjongSettings: Equatable {
             default: nil
             }
         }
+        // Even an inconsistent optional owner can report a non-neutral
+        // configured effect. It is not authority to write, but it must not
+        // be mistaken for positive proof that a requested release is done.
+        fileprivate func reportedPoints(_ status: DemonicMahjongNativeStatus) -> Int? {
+            if let vital { return vital.enabled(status).map { $0 ? 1 : 0 } }
+            if let scoped { return scoped.enabled(status).map { $0 ? 1 : 0 } }
+            if let score { return score.points(status) }
+            if self == .coinMultiplierPoints { return status.goldMultiplierPoints }
+            return status.speed.flatMap { Int(exactly: ($0 * 100).rounded()) }
+        }
         fileprivate func nativePoints(_ status: DemonicMahjongNativeStatus) -> Int? {
             if let vital { return vital.consistent(status) ? vital.enabled(status).map { $0 ? 1 : 0 } : nil }
             if let scoped { return scoped.consistent(status) ? scoped.enabled(status).map { $0 ? 1 : 0 } : nil }
@@ -134,11 +144,11 @@ struct DemonicMahjongSettings: Equatable {
             key = found; ownerKey = kind.bindingKey; selector = nil
         case "gold_multiplier":
             key = .coinMultiplierPoints; ownerKey = "goldMultiplierOwner"; selector = nil
-        case "set_score_effect":
-            guard case .string(let effect) = fields["effect"], let kind = DemonicMahjongScoreEffects.Kind(rawValue:effect) else {
-                throw WorkerFailure.invalid("Invalid score effect.")
+        case "set_score_preference":
+            guard case .string(let effect) = fields["effect"], let kind = DemonicMahjongScoreEffects.Kind(rawValue:effect),
+                  let found = Key.allCases.first(where: { $0.score == kind }) else {
+                throw WorkerFailure.invalid("Invalid reusable score preference.")
             }
-            guard let found = Key.allCases.first(where: { $0.score == kind }) else { return nil } // base/fan are owner-bound
             key = found; ownerKey = "scoreEffectOwner"; selector = "effect"
         default: return nil
         }
@@ -225,7 +235,10 @@ struct DemonicMahjongSettings: Equatable {
 
     private func satisfied(_ key: Key, status: DemonicMahjongNativeStatus) -> Bool {
         let desired = value(key), actual = key.nativePoints(status)
-        if desired == key.neutral { return (actual == nil || actual == desired) && key.nativeActive(status) != true }
+        if desired == key.neutral {
+            let reported = key.reportedPoints(status)
+            return (reported == nil || reported == desired) && key.nativeActive(status) != true
+        }
         return actual == desired && key.nativeActive(status) == true
     }
 

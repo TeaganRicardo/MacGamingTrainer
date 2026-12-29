@@ -27,6 +27,12 @@ static bool splitRestoreLines(const MGTMailboxRequest *request, RestoreLine line
     }
     return true;
 }
+// The Swift aggregate packet window is 8s. An HP/Soul suboperation may
+// install three distinct hooks (one second each); reserve another second
+// for the common status/receipt. Queue latency counts from submission.
+static bool restoreMayStart(uint64_t submitted,uint64_t now){
+    return submitted&&now>=submitted&&now-submitted<UINT64_C(4000000000);
+}
 static bool admitRestoreKey(uint32_t *seen,unsigned key){
     if(key>=RESTORE_LIMIT)return false;
     uint32_t bit=UINT32_C(1)<<key;

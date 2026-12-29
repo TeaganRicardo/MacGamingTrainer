@@ -16,7 +16,8 @@ static float hookedSpeedGet(void) {
     return pthread_main_np() ? gameSpeedGet(&speedState) : speedState.get();
 }
 static void hookedSpeedSet(float stock) {
-    if (pthread_main_np()) gameSpeedSet(&speedState, stock);
+    if (pthread_main_np()) gameSpeedSetForLease(&speedState, stock,
+        (speedState.points==100&&!speedState.owned&&!speedState.resetPending)||mahjongEffectLeaseCurrent());
     else speedState.set(stock);
 }
 static bool sameSpeedEngine(void *getter, void *setter) {

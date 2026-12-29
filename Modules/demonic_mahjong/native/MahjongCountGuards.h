@@ -39,7 +39,7 @@ __attribute__((used,noinline)) static void drawGuardUpdate(Object *counter,int32
         countGuardOwner[COUNT_DRAW].token[0]&&pthread_main_np()){
         MahjongMatchObservation match;
         MatchOwner owner=readCountGuard(COUNT_DRAW,&match);
-        if(owner.count&&owner.refs[4]==counter&&match.drawsLeft.present&&countGuardSame(COUNT_DRAW,owner))
+        if(owner.count&&owner.refs[4]==counter&&match.drawsLeft.present&&countGuardSame(COUNT_DRAW,owner)&&mahjongEffectLeaseCurrent())
             delta=drawGuardDelta(true,false,match.drawsLeft.value,delta);
     }
     drawGuardOriginal(counter,delta,effect,method);
@@ -52,7 +52,7 @@ __attribute__((used,noinline)) static Object *huGuardConsume(Object *slots,Objec
     MahjongMatchObservation before={0};MatchOwner owner={0};
     bool preserve=false;
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
-    if(caller==countGuardImage+0x39d9710&&countGuardInstalled[COUNT_HU]&&countGuardOwner[COUNT_HU].token[0]&&!huAppendInFlight&&pthread_main_np()){
+    if(caller==countGuardImage+0x39d9710&&countGuardInstalled[COUNT_HU]&&countGuardOwner[COUNT_HU].token[0]&&!huAppendInFlight&&pthread_main_np()&&mahjongEffectLeaseCurrent()){
         owner=readCountGuard(COUNT_HU,&before);
         preserve=owner.count&&owner.refs[3]==slots&&before.winSlots.present&&before.huSlotCursor.present&&
             before.winSlots.value>before.huSlotCursor.value&&countGuardSame(COUNT_HU,owner);
@@ -75,6 +75,7 @@ __attribute__((used,noinline)) static Object *huGuardConsume(Object *slots,Objec
             clearCountGuard(COUNT_HU);
             return tween;
         }
+        if(!mahjongEffectLeaseCurrent())return tween;
         int32_t one=1;Object *ignored;
         huAppendInFlight=true;
         bool invoked=callChecked(matchAPI.changeWinSlots,slots,(void *[]){&one},&ignored);

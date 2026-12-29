@@ -47,7 +47,7 @@ struct WorkbenchState: Codable, Equatable {
         return (.completed, value)
     }
 
-    enum ShortcutFeedback: String {
+    enum ShortcutFeedback: String, Codable {
         case completed, enabled, disabled, deferred, unconfirmed
 
         static func isUnconfirmed(_ failure: BackendFailure) -> Bool {
@@ -410,6 +410,7 @@ struct WorkbenchState: Codable, Equatable {
     var sessionIssues: [String: Text]?
     var currentIssues: [CurrentIssue]?
     var notice: ReceiptNotice?
+    var shortcutFeedback: ShortcutFeedback? = nil
     /// The Worker is not done connecting: the game is not ready, or settings wait
     /// to be applied to it. Core sends `session.connect` again when that may have changed.
     var waiting: Bool?

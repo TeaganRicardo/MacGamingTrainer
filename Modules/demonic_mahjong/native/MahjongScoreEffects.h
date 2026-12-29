@@ -111,7 +111,9 @@ __attribute__((used,naked,noinline)) static void scoreAIOriginal(Object *board,S
 __attribute__((used,noinline)) static void scorePlayerEntry(Object *board,ScoreDecimal delta,const Method *method) {
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
     // Only Heatwave's normal scoring callback, not the debug/explicit edit path.
-    if(caller==scoreEffects.image+0x3a00610&&pthread_main_np()&&scoreSubject(SCORE_FINAL,board)&&scorePositive(delta)){
+    ScoreDecimal stock=delta;bool candidate=false;
+    if(caller==scoreEffects.image+0x3a00610&&pthread_main_np()&&scoreSubject(SCORE_FINAL,board)&&scorePositive(delta)&&mahjongEffectLeaseCurrent()){
+        candidate=true;
         ScoreDecimal scaled,current,target;
         managed.field_get_value(board,matchAPI.boardPlayer,&current);
         ScoreCalculation result=scoreScale(delta,&scaled);
@@ -122,13 +124,13 @@ __attribute__((used,noinline)) static void scorePlayerEntry(Object *board,ScoreD
         if(result==SCORE_CALC_OVERFLOW&&scoreCalculate(matchAPI.decimalSubtract,scoreMax,current,&target)==SCORE_CALC_OK)
             delta=target;
     }
-    scorePlayerOriginal(board,delta,method);
+    scorePlayerOriginal(board,!candidate||mahjongEffectLeaseCurrent()?delta:stock,method);
 }
 __attribute__((used,noinline)) static void scoreEnqueueEntry(Object *board,Object *animation,const Method *method) {
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
     // Ordinary OnHu builds one new target animation. Other callers multiply
     // cumulative score (relics/buffs), so they must retain native behavior.
-    if(caller==scoreEffects.image+0x39fbc44&&pthread_main_np()&&scoreSubject(SCORE_FINAL,board)&&isObject(animation,scoreEffects.animation)){
+    if(caller==scoreEffects.image+0x39fbc44&&pthread_main_np()&&scoreSubject(SCORE_FINAL,board)&&isObject(animation,scoreEffects.animation)&&mahjongEffectLeaseCurrent()){
         ScoreDecimal current,target,delta,scaled,total;
         managed.field_get_value(board,matchAPI.boardPlayer,&current);
         managed.field_get_value(animation,scoreEffects.target,&target);
@@ -136,7 +138,7 @@ __attribute__((used,noinline)) static void scoreEnqueueEntry(Object *board,Objec
             ScoreCalculation result=scoreScale(delta,&scaled);
             if(result==SCORE_CALC_OK)result=scoreCalculate(scoreEffects.add,current,scaled,&total);
             if(result==SCORE_CALC_OVERFLOW)total=scoreMax;
-            if(result!=SCORE_CALC_FAILED)managed.field_set_value(animation,scoreEffects.target,&total);
+            if(result!=SCORE_CALC_FAILED&&mahjongEffectLeaseCurrent())managed.field_set_value(animation,scoreEffects.target,&total);
         }
     }
     scoreEnqueueOriginal(board,animation,method);
@@ -146,7 +148,7 @@ __attribute__((used,noinline)) static void scoreAIEntry(Object *board,ScoreDecim
     // AIRoundStatistics.AddScore tail-calls the original. Only these two
     // real AI score events are suppressed, never negatives or explicit edits.
     if((caller==scoreEffects.image+0x3c29558||caller==scoreEffects.image+0x3c29d74)&&pthread_main_np()&&
-        scoreSubject(SCORE_OPPONENT,board)&&scorePositive(delta))delta=(ScoreDecimal){0};
+        scoreSubject(SCORE_OPPONENT,board)&&scorePositive(delta)&&mahjongEffectLeaseCurrent())delta=(ScoreDecimal){0};
     scoreAIOriginal(board,delta,method);
 }
 // GetTotalScore returns four System.Decimal values through ARM64's
@@ -216,14 +218,18 @@ __attribute__((used,noinline)) static ScoreParts scorePartsEntry(Object *statist
     Object *fanPayload,Object *independentPayload,const Method *method) {
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
     ScoreParts result=scorePartsOriginal(statistics,patterns,basePayload,fanPayload,independentPayload,method);
-    if((caller!=scoreEffects.image+0x39faa6c&&caller!=scoreEffects.image+0x39febb0)||!pthread_main_np())return result;
+    if((caller!=scoreEffects.image+0x39faa6c&&caller!=scoreEffects.image+0x39febb0)||!pthread_main_np()||
+        (!scoreEffects.save[SCORE_BASE].token[0]&&!scoreEffects.save[SCORE_FAN].token[0]&&
+         !scoreEffects.save[SCORE_ORDINARY].token[0]&&!scoreEffects.save[SCORE_INDEPENDENT].token[0])||
+        !mahjongEffectLeaseCurrent())return result;
     Object *board=scorePartsBoard(statistics);
     if(!board)return result;
-    return scoreTransformParts(scoreMath,result,
+    ScoreParts adjusted=scoreTransformParts(scoreMath,result,
         scoreSubject(SCORE_BASE,board)?scoreEffects.points[SCORE_BASE]:-1,
         scoreSubject(SCORE_FAN,board)?scoreEffects.points[SCORE_FAN]:-1,
         scoreSubject(SCORE_ORDINARY,board)?scoreEffects.points[SCORE_ORDINARY]:100,
         scoreSubject(SCORE_INDEPENDENT,board)?scoreEffects.points[SCORE_INDEPENDENT]:100);
+    return mahjongEffectLeaseCurrent()?adjusted:result;
 }
 static const uintptr_t scoreWrappers[]={(uintptr_t)scorePlayerEntry,(uintptr_t)scoreEnqueueEntry,(uintptr_t)scoreAIEntry,(uintptr_t)scorePartsEntry};
 static uintptr_t *const scoreResumes[]={&mahjong_score_player_resume,&mahjong_score_enqueue_resume,&mahjong_score_ai_resume,&mahjong_score_parts_resume};

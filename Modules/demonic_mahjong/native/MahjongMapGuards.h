@@ -26,16 +26,17 @@ __attribute__((used,naked,noinline)) static void mapGuardModifyOriginal(Object *
 static bool mapGuardFullyInstalled(void){return mapGuardInstalled[0]&&mapGuardInstalled[1];}
 static bool mapGuardArgument(Object *subject,Object **argument,bool delta) {
     if(!pthread_main_np()||!mapGuardFullyInstalled()||!subject||!*argument||
-        (!guards[GUARD_HEALTH].save.token[0]&&!guards[GUARD_SOUL].save.token[0]&&!oneHealth.save.token[0]))return true;
+        (!guards[GUARD_HEALTH].save.token[0]&&!guards[GUARD_SOUL].save.token[0]&&!oneHealth.save.token[0])||
+        !mahjongEffectLeaseCurrent())return true;
     Class *type=managed.object_get_class(subject);
     if(type==mapGuardAPI.cap[GUARD_HEALTH]&&!oneHealth.bypass&&challengeSameSave()&&
         managed.object_get_class(*argument)==api.integer){
         MapGuardValue cap;
-        if(readMapGuardValue(GUARD_HEALTH,&cap)&&cap.owner.refs[3]==subject&&challengeSameSave()){
+        if(readMapGuardValue(GUARD_HEALTH,&cap)&&cap.owner.refs[3]==subject&&challengeSameSave()&&mahjongEffectLeaseCurrent()){
             int32_t held=delta?1-cap.cap:1;
             if(delta&&held==0)return false;
             Object *replacement=managed.value_box(api.integer,&held);
-            if(replacement)*argument=replacement;
+            if(replacement&&mahjongEffectLeaseCurrent())*argument=replacement;
         }
         return true;
     }
@@ -49,13 +50,13 @@ static bool mapGuardArgument(Object *subject,Object **argument,bool delta) {
     if(!raw)return true;
     memcpy(&proposed,raw,sizeof(proposed));
     MapGuardValue v;
-    if(!mapGuardSubject(kind,subject,&v))return true;
+    if(!mapGuardSubject(kind,subject,&v)||!mahjongEffectLeaseCurrent())return true;
     int32_t adjusted=guardMapValue(kind==GUARD_HEALTH,true,v.value,v.cap,proposed,delta);
     if(adjusted==proposed)return true;
     if((delta&&adjusted==0)||(!delta&&adjusted==v.value))
         return false; // no debit or false cost record, leave actual balance alone
     Object *replacement=managed.value_box(api.integer,&adjusted);
-    if(replacement)*argument=replacement;
+    if(replacement&&mahjongEffectLeaseCurrent())*argument=replacement;
     return true;
 }
 __attribute__((used,noinline)) static void mapGuardSetEntry(Object *owner,Object *value,Object *record,const Method *method) {

@@ -46,6 +46,13 @@ static void gameSpeedSet(MahjongSpeed *speed, float stock) {
     speed->owned = validSpeedStock(speed->readback);
     speed->resetPending = false;
 }
+static void gameSpeedSetForLease(MahjongSpeed *speed,float stock,bool liveLease) {
+    if(!liveLease){
+        speed->points=100;
+        if(validSpeedStock(stock))speed->stock=stock;
+    }
+    gameSpeedSet(speed,stock);
+}
 static bool actualSpeed(MahjongSpeed *speed, int32_t *points) {
     float raw = speed->get();
     if (!validSpeedStock(raw) || speed->resetPending) return false;

@@ -46,10 +46,12 @@ final class DemonicMahjongWorker: WorkerAdapter {
 
     private func reply(_ observation: DemonicMahjongSession.Observation,
                        tileReplacement: WorkbenchState.Control.SelectionReplacement? = nil,
-                       notice: WorkbenchState.ReceiptNotice? = nil) -> TypedWorkerReply<WorkbenchReport> {
+                       notice: WorkbenchState.ReceiptNotice? = nil,
+                       shortcutFeedback: WorkbenchState.ShortcutFeedback? = nil) -> TypedWorkerReply<WorkbenchReport> {
         let (state, native, scope) = observation
         var observed = WorkbenchState(connected: false, controls: [:])
         observed.notice = notice
+        observed.shortcutFeedback = shortcutFeedback
         observed.connected = native?.runtimeReady == true
         observed.status = .init("demonicMahjong.status." + (observed.connected ? "connected" : state.rawValue))
         observed.gameVersion = state == .verified ? target.version : nil
@@ -155,7 +157,9 @@ final class DemonicMahjongWorker: WorkerAdapter {
         if let delta = try DemonicMahjongSettings.delta(command: command.rawValue, fields: request.params) {
             let deadline = request.replyDeadline(timeout: command.timeout)
             if command == .setGameSpeed {
-                return reply(try session.setSpeed(.init(points: delta.points), requestID: request.id, until: deadline))
+                let actual = try session.setSpeed(.init(points: delta.points), requestID: request.id, until: deadline)
+                let effective = actual.1?.runtimeReady == true && actual.1?.speed == Double(delta.points) / 100
+                return reply(actual, shortcutFeedback: effective ? nil : .deferred)
             }
             // Ownerless requests configure durable preferences; a live bound
             // request remains subject to its original provider's exact owner.
@@ -166,13 +170,14 @@ final class DemonicMahjongWorker: WorkerAdapter {
             case .keepOfferings, .freeMeta, .goldGuard, .altarGuard:
                 let kind = DemonicMahjongScopedToggle.Kind(rawValue: command.rawValue)!
                 action = request.params[kind.bindingKey] != nil ? try DemonicMahjongScopedToggle.Request(kind: kind, params: request.params).mutation() : nil
-            case .setScoreEffect:
+            case .setScorePreference:
                 action = request.params["scoreEffectOwner"] != nil ? try DemonicMahjongScoreEffects.Request(request.params).mutation() : nil
             case .goldMultiplier:
                 action = request.params["goldMultiplierOwner"] != nil ? try DemonicMahjongGoldMultiplier.Request(request.params).mutation() : nil
             default: throw WorkerFailure.invalid("Invalid trainer setting")
             }
-            return reply(try session.setPreference(delta, action: action, requestID: request.id, until: deadline))
+            return reply(try session.setPreference(delta, action: action, requestID: request.id, until: deadline),
+                shortcutFeedback: action == nil ? .deferred : nil)
         }
         switch command {
         case .status: return reply(try session.status())
@@ -186,11 +191,11 @@ final class DemonicMahjongWorker: WorkerAdapter {
         case .prepare, .restore:
             try target.prepare(restore: request.command == SelectedWorkerCommand.restore.rawValue)
             session.close()
-            return reply((target.discover().0, nil, .observation))
+            return reply((target.independentStatus(), nil, .observation))
         case .disconnect, .quit:
             try session.disconnect(requestID: request.id, until: request.replyDeadline(timeout: command.timeout),
                                    resetDesired: command == .quit)
-            return reply((target.discover().0, nil, .observation))
+            return reply((target.independentStatus(), nil, .observation))
         case .localDisconnect, .localDisableAll, .localQuit:
             return reply(session.localCleanup(resetDesired: command != .localDisconnect))
         case .restoreSettings:
@@ -261,6 +266,9 @@ final class DemonicMahjongWorker: WorkerAdapter {
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
         case .setScoreEffect:
+            guard case .string(let kind) = request.params["effect"], kind == "base" || kind == "fan" else {
+                throw WorkerFailure.invalid("Owner-bound score target required")
+            }
             let edit = try DemonicMahjongScoreEffects.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))

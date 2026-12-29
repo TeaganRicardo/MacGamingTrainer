@@ -117,6 +117,6 @@ enum DemonicMahjongRestorePreferences {
                     }
                 }
                 return .init(status:status,proof:["command":"restore_preferences","entries":proved])
-            },packetTimeout:8)
+            },persistentSpeedTarget:entries.first { $0.delta.key == .speedPoints }?.delta.points,packetTimeout:8)
     }
 }

@@ -382,7 +382,9 @@ static void restorePreferences(MailboxLease *lease,const MGTMailboxRequest *requ
         // Stop after an ambiguous sub-write; never replay following settings
         // while the actual state of this action is not known.
         RestoreResult result={0};
-        if(confirmed&&mahjongEffectLeaseCurrent())result=executeRestoreEntry(&entries[i]);
+        if(confirmed&&mahjongEffectLeaseCurrent()&&
+            restoreMayStart(lease->slot->submitted_ns,mgt_mailbox_monotonic_ns()))
+            result=executeRestoreEntry(&entries[i]);
         if(result.started&&!result.confirmed)confirmed=false;
         if(i)reply[length++]=',';
         int n=formatRestoreResult(reply+length,sizeof(reply)-(size_t)length,&lines[i],result);

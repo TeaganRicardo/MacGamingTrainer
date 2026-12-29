@@ -120,6 +120,9 @@ final class DemonicMahjongSession {
     private let journal: RuntimeRecoveryJournal
     private let runtime: RuntimeTargetSession<DemonicMahjongSettings, DemonicMahjongNativeStatus>
     private var explicitSettingsKeys: Set<DemonicMahjongSettings.Key> = []
+    // One readiness edge per exact owner/operand. A refused packet is not
+    // periodically replayed; a new owner or explicit preference is new work.
+    private var attemptedSettings: [DemonicMahjongSettings.Key: Data] = [:]
     private(set) var refusalObservation: Observation?
 
     func resetErrorObservation() { refusalObservation = nil }
@@ -148,7 +151,8 @@ final class DemonicMahjongSession {
 
     func hasRestorableSettings(_ status: DemonicMahjongNativeStatus?) -> Bool {
         guard pendingSettings, mutationReady, let status else { return false }
-        return (try? !runtime.desired.restorationPlan(status: status).isEmpty) == true
+        guard let plan = try? runtime.desired.restorationPlan(status: status) else { return false }
+        return plan.contains { attemptedSettings[$0.0.key] != $0.1.packet }
     }
 
     var mutationReady: Bool {
@@ -168,12 +172,15 @@ final class DemonicMahjongSession {
             return try read(connected)
         }
         #endif
-        return (target.discover().0, nil, .observation)
+        return (try target.discover().0, nil, .observation)
     }
 
     func connect(until deadline: ContinuousClock.Instant) throws -> Observation {
         #if canImport(Darwin) && arch(arm64)
-        let (status, found) = target.discover()
+        let discovery: (DemonicMahjongTarget.Status, BackendTarget?)
+        do { discovery = try target.discover() }
+        catch { close(); throw error }
+        let (status, found) = discovery
         guard let found else {
             close()
             throw WorkerFailure("not_ready", "demonicMahjong.status." + status.rawValue)
@@ -295,6 +302,13 @@ final class DemonicMahjongSession {
             if !runtime.pending && !runtime.desired.isSatisfied(status: status) {
                 runtime.stage(runtime.desired)
             }
+            // An unavailable or satisfied preference retires that attempt.
+            // If exactly the same owner later becomes newly eligible it is
+            // a new readiness edge, not an idle retry.
+            if let plan = try? runtime.desired.restorationPlan(status: status) {
+                let actionable = Set(plan.map { $0.0.key })
+                attemptedSettings = attemptedSettings.filter { actionable.contains($0.key) }
+            }
         } catch {
             // A valid read is still an observation if its separate mutation
             // journal is unavailable. Do not grant a write from that read.
@@ -336,10 +350,10 @@ final class DemonicMahjongSession {
         if ContinuousClock.now.advanced(by: .seconds(2)) < deadline,
            let actual = try? read(owner) {
             refusalObservation = actual
-        } else if let native = runtime.observed, target.current(owner) {
-            // No new write permission or fake fresh read when the deadline
-            // cannot accommodate the pure observation.
-            refusalObservation = (.verified, native, .process(Int(owner.lifetime.pid)))
+        } else if target.current(owner) {
+            // No current native observation: the report must not present old
+            // effective readings as fresh just because bindings were withheld.
+            refusalObservation = (.verified, nil, .observation)
         }
     }
     #endif
@@ -459,7 +473,7 @@ final class DemonicMahjongSession {
     func recoverOutcome(requestID: String) throws -> Bool {
         #if canImport(Darwin)
         guard connected == nil, mailbox == nil, runtime.binding == nil,
-              let found = target.discover().1 else { return false }
+              let found = try target.discover().1 else { return false }
         let helper = WorkerConfiguration.manifestURL.deletingLastPathComponent()
             .appendingPathComponent("native/libMGTDemonicMahjong.dylib")
         let endpoint = try MailboxEndpoint.forTarget(found, tag: "mahjong", game: target.uuid,
@@ -578,19 +592,21 @@ final class DemonicMahjongSession {
         #endif
     }
 
-    private func independentIntent() -> Observation { (target.discover().0, nil, .independent) }
+    private func independentIntent() -> Observation { (target.independentStatus(), nil, .independent) }
 
     func restoreSettings(_ fields: BackendFields) throws -> Observation {
         #if canImport(Darwin)
         guard connected == nil, mailbox == nil else { throw WorkerFailure.invalid("Cannot restore settings into a live lease.") }
         #endif
         runtime.stage(try DemonicMahjongSettings(fields: fields))
+        attemptedSettings.removeAll()
         return independentIntent()
     }
 
     private func stage(_ settings: DemonicMahjongSettings, explicit keys: Set<DemonicMahjongSettings.Key>) {
         runtime.stage(settings)
         explicitSettingsKeys.formUnion(keys)
+        for key in keys { attemptedSettings[key] = nil }
         #if canImport(Darwin)
         if let owner = runtime.binding, let native = runtime.observed, mutationReady,
            settings.isSatisfied(status: native) {
@@ -648,13 +664,16 @@ final class DemonicMahjongSession {
         guard runtime.pending, mutationReady, let owner = runtime.binding,
               let native = observation.1, native.runtimeReady else { return observation }
         let desired = runtime.desired
-        let plan = try desired.restorationPlan(status: native)
+        let plan = try desired.restorationPlan(status: native).filter {
+            attemptedSettings[$0.0.key] != $0.1.packet
+        }
         if desired.isSatisfied(status: native) {
             try runtime.restoreIfReady(owner) { _ in }
             return observation
         }
         guard let action = try DemonicMahjongRestorePreferences.mutation(plan: plan),
               ContinuousClock.now.advanced(by: .seconds(action.packetTimeout)) < deadline else { return observation }
+        for (delta, mutation) in plan { attemptedSettings[delta.key] = mutation.packet }
         let result = try mutate(action, requestID: requestID, until: deadline)
         if let status = result.1, desired.isSatisfied(status: status) {
             try runtime.restoreIfReady(owner) { _ in }
@@ -675,6 +694,12 @@ final class DemonicMahjongSession {
             if let action = try DemonicMahjongRestorePreferences.mutation(plan: plan, acceptedSettings: settings) {
                 let result = try mutate(action, requestID: requestID, until: deadline)
                 stage(settings, explicit: Set(DemonicMahjongSettings.Key.allCases))
+                if let actual = result.1 {
+                    let remaining = Set(try settings.restorationPlan(status: actual).map { $0.0.key })
+                    for (delta, mutation) in plan where remaining.contains(delta.key) {
+                        attemptedSettings[delta.key] = mutation.packet
+                    }
+                }
                 return result
             }
         }
@@ -741,6 +766,7 @@ final class DemonicMahjongSession {
     private func release() throws {
         #if canImport(Darwin)
         let old = mailbox
+        attemptedSettings.removeAll()
         refusalObservation = nil
         mailbox = nil
         connected = nil

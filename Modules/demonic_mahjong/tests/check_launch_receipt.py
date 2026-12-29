@@ -40,7 +40,7 @@ def check(worker: Path, manifest: Path):
         {"id": "healthDeferred", "command": "set_match_guard", "params": {"vital": "health", "enabled": True}},
         {"id": "goldDeferred", "command": "gold_multiplier", "params": {"value": 2}},
         {"id": "offeringDeferred", "command": "keep_offerings", "params": {"enabled": True}},
-        {"id": "scoreDeferred", "command": "set_score_effect", "params": {"effect": "ordinary", "value": 1.5}},
+        {"id": "scoreDeferred", "command": "set_score_preference", "params": {"effect": "ordinary", "value": 1.5}},
         {"id": "staleBound", "command": "set_match_guard", "params": {"vital": "soul", "enabled": True, "guardOwner": "a" * 32}},
         {"id": "ownerBound", "command": "set_score_effect", "params": {"effect": "base", "value": 100}},
         {"id": "profileSave", "command": "save_profile", "params": {"name": "Fixture Speed", "shortcuts": shortcuts}},
@@ -121,6 +121,8 @@ def check(worker: Path, manifest: Path):
         speed = reply["controls"]["gameSpeed"]
         assert speed["value"] == value and speed["readback"]["kind"] == "configured", speed
         assert "value" not in speed["readback"] or speed["readback"]["value"] is None
+    for step in ("speedDeferred", "healthDeferred", "goldDeferred", "offeringDeferred", "scoreDeferred"):
+        assert results[step]["result"]["workbench"]["shortcutFeedback"] == "deferred", step
     assert results["invalidRestore"]["error"]["code"] == "invalid_request"
     assert results["staleBound"]["ok"] is False
     assert results["ownerBound"]["error"]["code"] == "invalid_request"

@@ -37,7 +37,7 @@ __attribute__((used,noinline)) static void metaUpdate(Object *handle,int32_t tok
     if(metaGuardInstalled&&metaGuardProfile.token[0]&&pthread_main_np()&&caller>=metaGuardImage&&
         metaPurchaseDebit(caller-metaGuardImage,token,delta)){
         MatchOwner owner;Object *current;
-        if(readMetaOwner(&owner,&current)&&current==handle&&metaSameProfile(owner))delta=0;
+        if(readMetaOwner(&owner,&current)&&current==handle&&metaSameProfile(owner)&&mahjongEffectLeaseCurrent())delta=0;
     }
     // Preserve the stock zero-delta update, native balance callbacks, caller's
     // accumulation/save flags and actual purchase effect. No generated grant.

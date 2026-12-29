@@ -423,6 +423,13 @@
     "name": "set_score_effect",
     "timeoutSeconds": 6,
     "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_score_preference",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
     "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },

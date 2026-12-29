@@ -220,7 +220,7 @@ final class DemonicMahjongTarget {
         #endif
     }
 
-    func discover() -> (Status, BackendTarget?) {
+    func discover() throws -> (Status, BackendTarget?) {
         #if canImport(Darwin)
         do {
             if let target = try locate() { return (.verified, target) }
@@ -229,6 +229,8 @@ final class DemonicMahjongTarget {
             return (.unsupported, nil)
         } catch BuildFailure.incompatible {
             return (.incompatible, nil)
+        } catch let failure as BackendTargetError {
+            throw failure // Preserve the shared exact target/refusal explanation.
         } catch {
             return (.unknown, nil)
         }
@@ -236,4 +238,9 @@ final class DemonicMahjongTarget {
         return (.unknown, nil)
         #endif
     }
+
+    // An already accepted independent setting/release does not require
+    // choosing a game process. Its incidental availability cannot reclassify
+    // the acknowledged local result as a failed mutation.
+    func independentStatus() -> Status { (try? discover().0) ?? .unknown }
 }

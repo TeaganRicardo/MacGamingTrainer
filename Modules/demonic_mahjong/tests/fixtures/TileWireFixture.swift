@@ -262,7 +262,13 @@ enum TileWireFixture {
                   settings.fields["oneHealthChallenge"]==nil,"no owner-bound values, challenge or one-shot persisted")
         let offline = try DemonicMahjongSettings.delta(command:"set_match_guard",fields:["vital":.string("health"),"enabled":.bool(true)])
         let fixed = try DemonicMahjongSettings.delta(command:"set_score_effect",fields:["effect":.string("base"),"value":.integer(800)])
-        try check(offline == .init(key:.infiniteHealth,points:1) && fixed==nil,"offline stable setting accepted, fixed targets excluded")
+        let factor = try DemonicMahjongSettings.delta(command:"set_score_preference",fields:["effect":.string("final"),"value":BackendValue(number:1.5)])
+        try check(offline == .init(key:.infiniteHealth,points:1) && fixed==nil && factor == .init(key:.finalScorePoints,points:150),
+                  "offline stable settings accepted, fixed targets excluded")
+        do {
+            _ = try DemonicMahjongSettings.delta(command:"set_score_preference",fields:["effect":.string("base"),"value":.integer(800)])
+            throw Failure(message:"fixed target incorrectly admitted as reusable preference")
+        } catch is WorkerFailure {}
         let initial = try decode(raw())
         let plan = try settings.restorationPlan(status:initial)
         try check(plan.count == 3 && plan.first?.0.key == .speedPoints && !settings.isSatisfied(status:initial),
@@ -271,11 +277,25 @@ enum TileWireFixture {
         let unaffected = try settings.restorationPlan(status:inconsistent)
         try check(unaffected.map{ $0.0.key } == [.speedPoints,.coinMultiplierPoints],
                   "one inconsistent native domain cannot suppress unrelated preference restoration")
+        let inconsistentHeld = try decode(raw(health:true).merging([
+            "healthGuardOwner":"unknown","healthGuard":NSNull()
+        ]) { _,new in new })
+        try check(!defaultSettings.isSatisfied(status:inconsistentHeld),
+                  "inconsistent owner with observed held effect is not positively neutral")
+        try check(try defaultSettings.restorationPlan(status:inconsistentHeld).isEmpty,
+                  "pending release cannot authorize a write through an inconsistent owner")
+        let consistentHeld = try decode(raw(health:true,ownerAvailable:false))
+        let releasePlan = try defaultSettings.restorationPlan(status:consistentHeld)
+        try check(releasePlan.count == 1 && releasePlan.first?.0 == .init(key:.infiniteHealth,points:0),
+                  "release waits for consistent readback, not a new active owner")
         let ownerless = try decode(raw(ownerAvailable:false))
         let available = try settings.restorationPlan(status:ownerless)
         try check(available.count == 1 && available.first?.0.key == .speedPoints && !settings.isSatisfied(status:ownerless),
                   "unavailable current owner remains pending; old identity is never reconstructed")
         guard let aggregate = try DemonicMahjongRestorePreferences.mutation(plan:plan) else { throw Failure(message:"aggregate preference packet") }
+        try check(aggregate.persistentSpeedTarget == 175 &&
+                  DemonicMahjongRestorePreferences.recoveryExpectation(aggregate.proofContext)?.persistentSpeedTarget == 175,
+                  "aggregate tracks possible native speed ownership before ACK")
         let sources = String(decoding:aggregate.packet,as:UTF8.self).split(separator:"\n").map(String.init)
         try check(sources == ["restore_preferences:","speed:175","match_guard:\(healthOwner):health:1","gold_multiplier:\(goldOwner):150"],
                   "one aggregate native command carries exact current owners")

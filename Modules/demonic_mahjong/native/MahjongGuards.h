@@ -27,13 +27,13 @@ __attribute__((used,noinline)) static void guardHPEntry(Object *subject,int32_t 
     if (pthread_main_np() && guards[GUARD_HEALTH].save.token[0] && !guardBypass[GUARD_HEALTH] &&
         guardSubject(GUARD_HEALTH,subject)) {
         MatchInt before=matchReadInt(subject,matchAPI.hpValue);
-        if (before.present) value=guardHealthValue(true,false,before.value,value);
+        if (before.present&&mahjongEffectLeaseCurrent()) value=guardHealthValue(true,false,before.value,value);
     }
     guardHPOriginal(subject,value,method);
 }
 __attribute__((used,noinline)) static int32_t guardSoulEntry(Object *subject,int32_t delta,const Method *method) {
     if (delta<0 && pthread_main_np() && guards[GUARD_SOUL].save.token[0] && !guardBypass[GUARD_SOUL] &&
-        guardSubject(GUARD_SOUL,subject)) delta=guardSoulDelta(true,false,delta);
+        guardSubject(GUARD_SOUL,subject)&&mahjongEffectLeaseCurrent()) delta=guardSoulDelta(true,false,delta);
     // Native zero delta returns the real unchanged balance, not a fake success.
     return guardSoulOriginal(subject,delta,method);
 }

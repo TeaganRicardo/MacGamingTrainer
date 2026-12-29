@@ -13,7 +13,7 @@ __attribute__((used,naked,noinline)) static void challengeOriginal(Object *subje
         "adrp x16, _mahjong_challenge_resume@PAGE\nldr x16,[x16,_mahjong_challenge_resume@PAGEOFF]\nbr x16\n");
 }
 __attribute__((used,noinline)) static void challengeHook(Object *subject,int32_t value,const Method *method) {
-    if(pthread_main_np()&&challengeMatchSubject(subject))value=1;
+    if(pthread_main_np()&&challengeMatchSubject(subject)&&mahjongEffectLeaseCurrent())value=1;
     challengeOriginal(subject,value,method);
 }
 __attribute__((used,naked,noinline)) static void challengeInitOriginal(Object *pipeline,Object *callback,const Method *method) {
@@ -33,6 +33,7 @@ __attribute__((used,noinline)) static void challengeInitHook(Object *pipeline,Ob
     MatchInt cap=matchReadInt(hp,matchAPI.hpMax),saved=matchReadInt(saver,vitalAPI.savedMaxHealth);
     if(!cap.present||cap.value!=1||!saved.present||saved.value==1)return;
     int32_t one=1;Object *ignored;
+    if(!mahjongEffectLeaseCurrent())return;
     (void)callChecked(vitalAPI.saveHPMax,saver,(void *[]){&one},&ignored);
 }
 static uintptr_t challengeWrapper(size_t i){return i==0?(uintptr_t)challengeHook:(uintptr_t)challengeInitHook;}

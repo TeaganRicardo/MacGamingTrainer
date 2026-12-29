@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "MahjongSpeed.h"
+#include "MahjongDeferredClaim.h"
 static float engine;
 static float clamp;
 static bool ignoreSet;
@@ -60,6 +61,22 @@ int main(void) {
     assert(changeSpeed(&speed,125,&actual,&hasActual)==SPEED_CONFIRMED && engine==3.75f);
     gameSpeedSet(&speed,0);
     assert(neutralSpeed(&speed) && engine==0 && actualSpeed(&speed,&actual) && actual==100);
+    // Actual active slot closes before asynchronous owner cleanup. A stock
+    // setter must not reapply the old factor; even a failed stock write keeps
+    // the new stock target for the independent neutral cleanup.
+    static MGTMailboxSlot slot;
+    assert(mgt_mailbox_init(&slot,10,20,123,124)==MGT_MAILBOX_OK);
+    engine=2;clamp=0;
+    assert(changeSpeed(&speed,150,&actual,&hasActual)==SPEED_CONFIRMED&&engine==3);
+    assert(mgt_mailbox_close(&slot,10,20)==MGT_MAILBOX_OK);
+    gameSpeedSetForLease(&speed,4,deferredEffectLeaseAllows(&slot,false,1,false));
+    assert(engine==4&&actualSpeed(&speed,&actual)&&actual==100);
+    assert(changeSpeed(&speed,150,&actual,&hasActual)==SPEED_CONFIRMED&&engine==6);
+    ignoreSet=true;
+    gameSpeedSetForLease(&speed,5,deferredEffectLeaseAllows(&slot,false,1,false));
+    assert(engine==6&&speed.resetPending&&!actualSpeed(&speed,&actual));
+    ignoreSet=false;
+    assert(neutralSpeed(&speed)&&engine==5&&actualSpeed(&speed,&actual)&&actual==100);
     assert(parseSpeed(&(MGTMailboxRequest){.source=(const unsigned char*)"speed:25",.length=8},&actual) && actual==25);
     MGTMailboxRequest req=packet("speed:300");
     assert(parseSpeed(&req,&actual) && actual==300);
