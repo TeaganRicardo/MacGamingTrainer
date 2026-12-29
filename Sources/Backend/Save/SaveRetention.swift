@@ -127,6 +127,8 @@ extension CoreSaveService {
                 manifest["retentionEligible"] = true
             }
             let policy = policy()
+            let owner = try ownRestore()
+            defer { _ = flock(owner.fd, LOCK_UN) }
             let staged = try stagedState()
             let rows = try snapshotRows().filter(eligible)
             let sizes = rows.compactMap { $0["storageBytes"] as? Int }
@@ -154,6 +156,8 @@ extension CoreSaveService {
                     bytes -= row["storageBytes"] as! Int
                 }
             }
+        } catch let failure as SaveFailure where failure.code == "save_busy" {
+            retentionWarning = "recovery_pending"
         } catch {
             retentionWarning = "cleanup_failed"
             NSLog("Save backup maintenance failed: %@", SaveFailure.diagnostic(for: error))

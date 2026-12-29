@@ -163,7 +163,9 @@ for line in sys.stdin:
         assert params["source"] == source, params
         if command == "export_workshop":
             assert params["changes"] == {"shopPrices": 0.8} and params["destination"] == str(home), params
-            result = {"sourcePath": source, "folder": str(home / "export"), "changed": {"shopPrices": 1}}
+            output = home / "export"
+            output.mkdir(exist_ok=True)
+            result = {"sourcePath": source, "folder": str(output), "changed": {"shopPrices": 1}}
         elif "preview" in params:
             assert params["preview"] == {"shopPrices": 0.8}, params
             result = {"sourcePath": source, "changed": {"shopPrices": 1},

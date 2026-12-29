@@ -172,7 +172,7 @@ Profiles, diagnostics and the Save Editor use the same names, parameters and rep
 | `catalog` with `{source, preview}` | `{sourcePath, changed, examples}`. By rule ID, `changed` holds the number of places the rule changes and `examples` one `{before, after}` pair of strings |
 | `export` with `{source, destination, changes}` | `{sourcePath, folder, changed}`, with `changed` as above |
 
-`preview` and `changes` map rule IDs to new values. Core refuses a reply whose `sourcePath` is not exactly the requested one.
+`preview` and `changes` map rule IDs to new values. Core refuses a reply whose `sourcePath` is not exactly the requested one. Return `folder` as an absolute path to an existing directory at or inside the selected destination. Core resolves symbolic links before showing the receipt and checks the location again before revealing it in Finder.
 
 ### Shortcuts
 

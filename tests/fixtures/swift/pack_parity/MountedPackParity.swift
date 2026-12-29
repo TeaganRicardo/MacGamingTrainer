@@ -456,11 +456,11 @@ extension MountedPackParity {
         }
         pressSaveControl("host.done", in: sheetRoot)
         wait("invalid JSON cannot stage a physical table") {
-            save.failures[appendable.id] != nil && tool.attachedSheet === sheet && save.review.count == 0
+            save.failures[.entry(appendable.byteID)] != nil && tool.attachedSheet === sheet && save.review.count == 0
         }
         pressSaveControl("host.cancel", in: sheetRoot)
         wait("native Cancel discards invalid draft") {
-            tool.attachedSheet == nil && !save.hasUnsavedDrafts && !save.busy && save.failures[appendable.id] == nil
+            tool.attachedSheet == nil && !save.hasUnsavedDrafts && !save.busy && save.failures[.entry(appendable.byteID)] == nil
         }
     }
 
