@@ -1,0 +1,49 @@
+# mgt-test: both
+"""Schema-shaped fixtures only: exact profile ownership and Core Save receipt."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+MODULE = Path(__file__).resolve().parents[1]
+ROOT = MODULE.parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+from swiftpm_offline_fixture import build_offline_fixture
+
+
+def run():
+    backend = ROOT / "Sources/Backend"
+    state = backend / "State"
+    runtime = ROOT / "Sources/Core/Runtime"
+    sources = [
+        *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable")),
+        ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
+        backend / "WorkerAdapter.swift", backend / "WorkerSave.swift",
+        *(state / f"{name}.swift" for name in ("BackendFiles", "AtomicFilePublication", "BackendTargetProbe",
+                                               "RuntimeRecovery", "SteamBundleInstall", "WorkerLifecycle")),
+        *sorted((backend / "Save").glob("*.swift")),
+        MODULE / "worker/Save/DemonicMahjongSaveCodec.swift",
+        MODULE / "tests/fixtures/SaveProfileFixture.swift",
+    ]
+    flags = []
+    if sys.platform == "linux":
+        sources.append(state / "LinuxSHA256.swift")
+        flags = ["-I", ROOT / "Native/LinuxWorker"]
+    with tempfile.TemporaryDirectory(prefix="mgt-demonic-save-") as temp:
+        base = Path(temp)
+        binary = base / "save-fixture"
+        build_offline_fixture("demonic_mahjong_save", modules=[], private=True, flags=flags,
+                              output=binary, harness_sources=sources)
+        env = dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps(
+            [str(p) for p in MODULE.glob("demonic_mahjong.*.json")]))
+        result = subprocess.run([binary, base, MODULE / "module.json"], env=env,
+                                capture_output=True, text=True, timeout=40)
+        print(result.stdout, end="")
+        assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
+        assert "demonic_mahjong_profile_save_ok" in result.stdout
+
+
+if __name__ == "__main__":
+    run()

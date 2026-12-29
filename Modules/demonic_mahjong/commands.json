@@ -20,5 +20,122 @@
     "requiresTrustedTarget": false,
     "supportsOfflineIntent": false,
     "requiresTargetOwnership": false
+  },
+  {
+    "name": "connect",
+    "timeoutSeconds": 20,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "disconnect",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "local_disconnect",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_inventory",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_open",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_target",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_query",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_detail",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_stage",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_unstage",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_review",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_cancel",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_apply",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_close",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "prepare",
+    "timeoutSeconds": 30,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "restore",
+    "timeoutSeconds": 30,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
   }
 ]

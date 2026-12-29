@@ -1,46 +1,75 @@
-"""Check an already-built pack's launch command without opening Steam."""
+"""Check launch, local release and identity on an assembled Worker without opening Steam."""
 import json
 from pathlib import Path
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+MODULE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(MODULE.parents[1] / "tests"))
 from portable_worker_fixture import worker_exchange
 
 
-def check(pack: Path):
-    manifest = pack / "pack.json"
+def check(worker: Path, manifest: Path):
     spec = json.loads(manifest.read_text())
-    module = json.loads((Path(__file__).resolve().parents[1] / "module.json").read_text())
+    module = json.loads((MODULE / "module.json").read_text())
     assert spec["targetApplication"] == module["targetApplication"]
     for key in ("steamBuildID", "uuid", "architecture", "originalExecutableSHA256", "buildVersion"):
         assert spec["supportedBuild"][key] == module["supportedBuild"][key]
-    source = json.loads((pack / "demonic_mahjong.installed_source_hashes.json").read_text())
+    source = json.loads((manifest.parent / "demonic_mahjong.installed_source_hashes.json").read_text())
     assert source["target"]["gameVersion"] == spec["supportedBuild"]["buildVersion"]
     assert source["target"]["steamBuild"] == spec["supportedBuild"]["steamBuildID"]
-    worker = pack / spec["worker"]["path"]
-    # No valid launch on macOS: never open Steam during a contract check.
+    # Never open Steam or attach during a fixture contract check.
     requests = [
         {"id": "before", "command": "status"},
         {"id": "rejected", "command": "launch", "params": {"url": "other"}},
     ]
     if sys.platform == "linux":
-        # A Linux process scan cannot establish the real macOS target.
-        requests.append({"id": "unidentified", "command": "launch"})
-    requests.append({"id": "after", "command": "status"})
+        requests.extend([
+            {"id": "unidentified", "command": "launch"},
+            {"id": "absent", "command": "connect"},
+            {"id": "maintenance", "command": "prepare"},
+        ])
+    requests.extend([
+        {"id": "local", "command": "local_disconnect"},
+        {"id": "after", "command": "status"},
+    ])
     with TemporaryDirectory() as temp:
         replies = worker_exchange(worker, manifest, Path(temp), requests)
     assert [reply["id"] for reply in replies] == [req["id"] for req in requests]
-    assert replies[1]["error"]["code"] == "invalid_request", replies[1]
-    if sys.platform == "linux":
-        assert replies[2]["error"]["code"] == "target_unidentified", replies[2]
-    before = replies[0]["result"]["workbench"]
+    results = {reply["id"]: reply for reply in replies}
+    assert results["rejected"]["error"]["code"] == "invalid_request", results["rejected"]
+    before = results["before"]["result"]["workbench"]
     assert before["connected"] is False
     if sys.platform == "linux":
+        assert results["unidentified"]["error"]["code"] == "target_unidentified", results["unidentified"]
+        assert results["absent"]["error"]["code"] == "not_ready", results["absent"]
+        assert results["maintenance"]["error"]["code"] == "not_ready", results["maintenance"]
         assert before["status"]["key"] == "demonicMahjong.status.unknown"
         assert "gameVersion" not in before
-    assert replies[-1]["result"]["workbench"] == before
+    assert results["local"]["result"]["workbench"]["connected"] is False
+    assert results["after"]["result"]["workbench"] == before
+
+
+def check_source(worker: Path):
+    # A source fixture intentionally omits the native helper. This tests the
+    # portable Worker and real wire protocol, never a Mac package or attach.
+    module = json.loads((MODULE / "module.json").read_text())
+    with TemporaryDirectory() as temp:
+        staged = Path(temp)
+        shutil.copyfile(MODULE / "module.json", staged / "module.json")
+        for resource in module["appResources"]:
+            src = resource["source"]
+            if src.startswith("@supportedBuild/"):
+                src = module["supportedBuild"]["referenceDirectory"] + "/" + src.split("/", 1)[1]
+            shutil.copyfile(MODULE / src, staged / resource["destination"])
+        check(worker, staged / "module.json")
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve())
+    if sys.argv[1:2] == ["--source-worker"]:
+        check_source(Path(sys.argv[2]).resolve())
+    else:
+        pack = Path(sys.argv[1]).resolve()
+        manifest = pack / "pack.json"
+        check(pack / json.loads(manifest.read_text())["worker"]["path"], manifest)

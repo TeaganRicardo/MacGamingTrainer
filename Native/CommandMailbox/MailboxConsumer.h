@@ -63,6 +63,30 @@ static int in_pump;
 static int installing;
 static _Atomic int process_tainted = 0;
 
+#if defined(MGT_MAILBOX_DISCARDS_OBSERVATIONS)
+/* Only the game can record that an exact terminal command was a pure
+ * observation. No producer-controlled outcome or command bytes authorize
+ * discarding a mutation receipt. The witness is erased on every new claim. */
+static struct {
+    uint64_t hi, lo, sequence;
+} observation_receipt;
+#endif
+
+static int mgtMailboxRetirableObservation(const MailboxLease *lease) {
+#if defined(MGT_MAILBOX_DISCARDS_OBSERVATIONS)
+    MGTMailboxSlot *slot = lease->slot;
+    return slot && observation_receipt.sequence != 0
+        && observation_receipt.hi == lease->hi && observation_receipt.lo == lease->lo
+        && mgt_mailbox_validate(slot, lease->hi, lease->lo) == MGT_MAILBOX_OK
+        && mgt_mailbox_state(slot) == MGT_MAILBOX_COMPLETE
+        && slot->sequence == observation_receipt.sequence
+        && atomic_load_explicit(&slot->highest_sequence, memory_order_acquire) == observation_receipt.sequence;
+#else
+    (void)lease;
+    return 0;
+#endif
+}
+
 #if defined(MGT_MAILBOX_RETAINS_RECEIPT)
 #if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && !defined(MGT_MAILBOX_HAS_CONTROL)
 /* Without control the only producer identity is the slot's own producer_pid,
@@ -294,7 +318,8 @@ static int canRetireLease(char *output, size_t capacity) {
         return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The game's previous command outcome is unknown");
     if (slot == NULL) return 0;
     if (mgt_mailbox_validate(slot, active_lease.hi, active_lease.lo) != MGT_MAILBOX_OK
-        || (mgt_mailbox_flags(slot) & MGT_MAILBOX_POISONED_FLAG)) {
+        || ((mgt_mailbox_flags(slot) & MGT_MAILBOX_POISONED_FLAG)
+            && !mgtMailboxRetirableObservation(&active_lease))) {
         process_tainted = 1;
         return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The previous mailbox lease is invalid or poisoned");
     }
@@ -304,6 +329,10 @@ static int canRetireLease(char *output, size_t capacity) {
     if (!(control & MGT_MAILBOX_CLOSED_FLAG) && producerAlive(slot->producer_pid))
         return failure(output, capacity, INSTALL_FAILURE, "Another live producer owns this mailbox");
     uint32_t state = control & MGT_MAILBOX_STATE_MASK;
+    if (state == MGT_MAILBOX_COMPLETE && mgtMailboxRetirableObservation(&active_lease)) {
+        mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
+        return 0;
+    }
     if (state == MGT_MAILBOX_COMPLETE) {
         /* Cancellation is the one terminal receipt written by the producer.
          * It must have its canonical never-claimed shape. If the game itself
@@ -451,9 +480,9 @@ __attribute__((unused)) static int mgtMailboxRefuseUnresolvableInstall(char *out
     return 0;
 }
 
-static void finishRequest(MailboxLease *lease, const MGTMailboxRequest *request,
-                          uint32_t outcome, int status, const char *result,
-                          size_t length, uint64_t started) {
+static void finishRequestImpl(MailboxLease *lease, const MGTMailboxRequest *request,
+                              uint32_t outcome, int status, const char *result,
+                              size_t length, uint64_t started, int pure_observation) {
     if (outcome == MGT_MAILBOX_UNKNOWN) process_tainted = 1;
     int completed = mgt_mailbox_complete(lease->slot, lease->hi, lease->lo,
         request->sequence, outcome, status, result, length, mgt_mailbox_monotonic_ns() - started);
@@ -468,12 +497,40 @@ static void finishRequest(MailboxLease *lease, const MGTMailboxRequest *request,
         completed_receipt.length = (uint32_t)length;
     }
 #endif
-    if (completed != MGT_MAILBOX_OK || (mgt_mailbox_flags(lease->slot) & MGT_MAILBOX_POISONED_FLAG)) {
+#if defined(MGT_MAILBOX_DISCARDS_OBSERVATIONS)
+    if (completed == MGT_MAILBOX_OK && pure_observation &&
+        ((outcome == MGT_MAILBOX_SUCCESS && status == 0) ||
+         (outcome == MGT_MAILBOX_ERROR && status != 0))) {
+        observation_receipt.hi = lease->hi;
+        observation_receipt.lo = lease->lo;
+        observation_receipt.sequence = request->sequence;
+    }
+#else
+    (void)pure_observation;
+#endif
+    if (completed != MGT_MAILBOX_OK ||
+        ((mgt_mailbox_flags(lease->slot) & MGT_MAILBOX_POISONED_FLAG)
+         && !mgtMailboxRetirableObservation(lease))) {
         process_tainted = 1;
         mgt_mailbox_poison(lease->slot, lease->hi, lease->lo);
     }
     mgtMailboxSignalWake();
 }
+
+static void finishRequest(MailboxLease *lease, const MGTMailboxRequest *request,
+                          uint32_t outcome, int status, const char *result,
+                          size_t length, uint64_t started) {
+    finishRequestImpl(lease, request, outcome, status, result, length, started, 0);
+}
+#if defined(MGT_MAILBOX_DISCARDS_OBSERVATIONS)
+/* An explicit, game-owned observation completion, never a mutation receipt.
+ * A lost consumer acknowledgment may retire this specific terminal sequence. */
+static void finishObservation(MailboxLease *lease, const MGTMailboxRequest *request,
+                              uint32_t outcome, int status, const char *result,
+                              size_t length, uint64_t started) {
+    finishRequestImpl(lease, request, outcome, status, result, length, started, 1);
+}
+#endif
 
 /* Called once per game frame from the module's update hook. */
 __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
@@ -494,7 +551,8 @@ __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
     MGTMailboxSlot *slot = lease->slot;
     if (slot == NULL || in_pump || installing) return;
     uint32_t flags = mgt_mailbox_flags(slot);
-    if (flags & MGT_MAILBOX_POISONED_FLAG) process_tainted = 1;
+    if ((flags & MGT_MAILBOX_POISONED_FLAG) && !mgtMailboxRetirableObservation(lease))
+        process_tainted = 1;
     if (flags != 0 || process_tainted) return;
     mgt_mailbox_tick(slot, mgt_mailbox_monotonic_ns());
     /* Empty frames perform no payload access, allocation, I/O or process query. */
@@ -525,6 +583,9 @@ __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
         }
         return;
     }
+#if defined(MGT_MAILBOX_DISCARDS_OBSERVATIONS)
+    memset(&observation_receipt, 0, sizeof(observation_receipt));
+#endif
     /* The successful claim records this boundary. Reuse it rather than
      * sampling a later start that would leave native work unattributed. */
     uint64_t started = slot->submitted_ns + slot->queue_ns;

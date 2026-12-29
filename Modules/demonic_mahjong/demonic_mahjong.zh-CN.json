@@ -215,6 +215,16 @@
     "demonicMahjong.status.unknown": "无法确认游戏进程。",
     "demonicMahjong.status.unsupported": "目前仅已确认 Apple 芯片原生游戏版本用于开发。",
     "demonicMahjong.status.incompatible": "运行的游戏与已记录版本不一致。",
-    "demonicMahjong.status.verified": "已找到记录的游戏版本，游戏连接尚未实现。"
+    "demonicMahjong.status.verified": "已确认游戏版本，可连接读取当前运行状态。",
+    "demonicMahjong.status.connected": "游戏已连接。",
+    "demonicMahjong.status.signatureRequired": "当前游戏签名不支持连接。",
+    "demonicMahjong.saveEditor.progression": "局外货币",
+    "demonicMahjong.saveEditor.currencyWarning": "仅编辑所选 Steam 存档，不修改运行中的游戏；重新加载该存档后使用新数值。",
+    "demonicMahjong.status.maintenanceUnavailable": "签名操作需要匹配的游戏版本且游戏已停止。",
+    "demonicMahjong.manage.prepare": "准备连接签名",
+    "demonicMahjong.manage.prepareHelp": "备份游戏原始可执行文件，然后重新签名以便修改器连接。存档不会被修改。",
+    "demonicMahjong.manage.restore": "恢复游戏文件",
+    "demonicMahjong.manage.restoreHelp": "恢复原始游戏可执行文件；保留现有存档和备份。",
+    "demonicMahjong.status.notInstalled": "未找到游戏安装。"
   }
 }

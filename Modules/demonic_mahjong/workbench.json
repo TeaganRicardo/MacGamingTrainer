@@ -3,7 +3,20 @@
   "session": {
     "refresh": {
       "command": "status"
-    }
+    },
+    "connect": {
+      "command": "connect"
+    },
+    "disconnect": {
+      "command": "disconnect"
+    },
+    "launch": {
+      "command": "launch"
+    },
+    "localDisconnect": {
+      "command": "local_disconnect"
+    },
+    "observedReadiness": true
   },
   "sections": [
     {
@@ -769,22 +782,16 @@
               "rows": [
                 [
                   "spiritReplacement",
-                  "replaceSpirit"
+                  "replaceSpirit",
+                  "removeSpirit"
                 ],
                 [
                   "spiritLevelInput",
-                  "setSpiritLevel"
-                ],
-                [
+                  "setSpiritLevel",
                   "spiritGrowthInput",
-                  "setSpiritGrowth"
-                ],
-                [
+                  "setSpiritGrowth",
                   "spiritChargeInput",
                   "setSpiritCharge"
-                ],
-                [
-                  "removeSpirit"
                 ]
               ]
             }
@@ -871,9 +878,7 @@
               "rows": [
                 [
                   "relicReplacement",
-                  "replaceRelic"
-                ],
-                [
+                  "replaceRelic",
                   "removeRelic"
                 ]
               ]
@@ -961,9 +966,7 @@
               "rows": [
                 [
                   "offeringReplacement",
-                  "replaceOffering"
-                ],
-                [
+                  "replaceOffering",
                   "removeOffering"
                 ]
               ]
@@ -1082,18 +1085,14 @@
               "rows": [
                 [
                   "handTileKind",
-                  "replaceHandTile"
+                  "replaceHandTile",
+                  "removeHandTile"
                 ],
                 [
                   "handTileSpirit",
-                  "setHandTileSpirit"
-                ],
-                [
+                  "setHandTileSpirit",
                   "handTileVariant",
                   "setHandTileVariant"
-                ],
-                [
-                  "removeHandTile"
                 ]
               ]
             }
@@ -1228,18 +1227,14 @@
               "rows": [
                 [
                   "deckTileKind",
-                  "replaceDeckTile"
+                  "replaceDeckTile",
+                  "removeDeckTile"
                 ],
                 [
                   "deckTileSpirit",
-                  "setDeckTileSpirit"
-                ],
-                [
+                  "setDeckTileSpirit",
                   "deckTileVariant",
                   "setDeckTileVariant"
-                ],
-                [
-                  "removeDeckTile"
                 ]
               ]
             }
@@ -1404,13 +1399,9 @@
               "rows": [
                 [
                   "characterLevel",
-                  "setCharacterLevel"
-                ],
-                [
+                  "setCharacterLevel",
                   "activeSkillLevel",
-                  "setActiveSkillLevel"
-                ],
-                [
+                  "setActiveSkillLevel",
                   "passiveSkillLevel",
                   "setPassiveSkillLevel"
                 ]
@@ -1480,9 +1471,7 @@
               "rows": [
                 [
                   "talentLevel",
-                  "setTalentLevel"
-                ],
-                [
+                  "setTalentLevel",
                   "unlockTalent"
                 ]
               ]
@@ -1670,5 +1659,32 @@
         }
       ]
     }
-  ]
+  ],
+  "management": {
+    "saveEditor": {
+      "icons": {
+        "progression": "chart"
+      }
+    },
+    "maintenance": [
+      {
+        "id": "prepare",
+        "title": "demonicMahjong.manage.prepare",
+        "icon": "hammer",
+        "action": {
+          "command": "prepare"
+        },
+        "confirm": "demonicMahjong.manage.prepareHelp"
+      },
+      {
+        "id": "restore",
+        "title": "demonicMahjong.manage.restore",
+        "icon": "undo",
+        "action": {
+          "command": "restore"
+        },
+        "confirm": "demonicMahjong.manage.restoreHelp"
+      }
+    ]
+  }
 }

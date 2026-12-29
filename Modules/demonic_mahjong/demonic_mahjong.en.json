@@ -215,6 +215,16 @@
     "demonicMahjong.status.unknown": "Could not identify the game process.",
     "demonicMahjong.status.unsupported": "Only the native Apple Silicon game build has been identified for development.",
     "demonicMahjong.status.incompatible": "The running game does not match the recorded build.",
-    "demonicMahjong.status.verified": "Recorded game build found. Gameplay connection is not implemented yet."
+    "demonicMahjong.status.verified": "Verified game build found. Connect to read the current runtime.",
+    "demonicMahjong.status.connected": "Game connected.",
+    "demonicMahjong.status.signatureRequired": "The game cannot be attached with its current signature.",
+    "demonicMahjong.saveEditor.progression": "Profile Currency",
+    "demonicMahjong.saveEditor.currencyWarning": "Edits the selected Steam save, not the running game. Reload that save to use its new balance.",
+    "demonicMahjong.status.maintenanceUnavailable": "This signature operation requires a matching stopped game installation.",
+    "demonicMahjong.manage.prepare": "Prepare Connection Signature",
+    "demonicMahjong.manage.prepareHelp": "Back up the original game executable and re-sign it to allow the trainer to connect. Your saves are not changed.",
+    "demonicMahjong.manage.restore": "Restore Game Files",
+    "demonicMahjong.manage.restoreHelp": "Restore the original game executable. Your saves and backups stay in place.",
+    "demonicMahjong.status.notInstalled": "Game installation not found."
   }
 }
