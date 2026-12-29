@@ -79,7 +79,7 @@ private enum HostSaveProbeBridge {
     nonisolated(unsafe) static var moduleSaveActionCalls = 0
 }
 
-private struct HostUnsupportedSaveModule: TrainerGameModule {
+private struct HostUnsupportedSaveModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "host-no-save", displayName: "Host No Save",
         targetProcessName: "MGTNoSuchTarget", targetBundleIdentifier: "",
@@ -105,7 +105,7 @@ private struct HostUnsupportedSaveModule: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
-private struct HostSupportedSaveModule: TrainerGameModule {
+private struct HostSupportedSaveModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "host-save", displayName: "Host Save",
         targetProcessName: "MGTNoSuchTarget", targetBundleIdentifier: "",
@@ -162,16 +162,41 @@ enum RetentionJourney {
         window.orderFront(nil)
         pump()
         host.layoutSubtreeIfNeeded()
-        press(host, title: localization.localized("host.save.retention.title"))
-        wait("Automatic Backups did not open its native sheet") { window.attachedSheet != nil }
+        func openPolicy() -> NSView {
+            press(host, title: localization.localized("host.save.retention.title"))
+            wait("Automatic Backups did not open its native sheet") { window.attachedSheet?.contentView != nil }
+            let view = window.attachedSheet!.contentView!
+            wait("retention editor did not mount") { fields(in: view).filter { $0.isEditable }.count == 2 }
+            return view
+        }
+        let saveTitle = localization.localized("host.save.retention.save")
+        let observed = model.retention
+        for gesture in [FixtureSheetGesture.returnKey, .escape, .parentClick] {
+            let draft = openPolicy()
+            let count = fields(in: draft).first { $0.placeholderString == localization.localized("host.save.retention.count") }!
+            edit(count, in: window.attachedSheet!, text: "3", submit: false)
+            check(count.currentEditor() != nil, "missing active policy editor")
+            gesture.send(toSheetOf: window)
+            wait("editing policy did not close on \(gesture)") { window.attachedSheet == nil }
+            check(!model.busy && model.retention == observed && requests("core.save.set_retention", log: log).isEmpty,
+                  "\(gesture) saved a policy draft")
+        }
+        let abandonedPolicy = openPolicy()
+        let abandonedCount = fields(in: abandonedPolicy).first { $0.placeholderString == localization.localized("host.save.retention.count") }!
+        edit(abandonedCount, in: window.attachedSheet!, text: "3", submit: true)
+        let abandonedSave = namedNativeControl(abandonedPolicy, role: "AXButton", name: saveTitle)!
+        check(abandonedSave.enabled, "policy draft could not be saved")
+        press(abandonedPolicy, title: localization.localized("host.done"))
+        wait("abandoned policy did not close") { window.attachedSheet == nil }
+        let sheetContent = openPolicy()
+        _ = abandonedSave.press()
+        check(!model.busy && requests("core.save.set_retention", log: log).isEmpty,
+              "a retired Save Policy button changed the current policy")
         let sheet = window.attachedSheet!
-        let sheetContent = sheet.contentView!
-        wait("retention sheet did not mount both native number fields") { fields(in: sheetContent).filter { $0.isEditable }.count == 2 }
         let count = fields(in: sheetContent).first { $0.placeholderString == localization.localized("host.save.retention.count") }!
         let bytes = fields(in: sheetContent).first { $0.placeholderString == localization.localized("host.save.retention.bytes") }!
         check(count.stringValue == "20" && bytes.stringValue == "256", "initial policy did not render")
         edit(count, in: sheet, text: "0", submit: true)
-        let saveTitle = localization.localized("host.save.retention.save")
         let saveButton = namedNativeControl(sheetContent, role: "AXButton", name: saveTitle)
         check(saveButton?.enabled == false,
               "invalid count left the actual Save Policy button enabled")
@@ -212,6 +237,47 @@ enum RetentionJourney {
               "native Save dispatched unexpected policy values")
         wait("acknowledged policy feedback was not presented") {
             hasText(host, localization.localized("host.save.notice.retentionSaved"))
+        }
+
+        // Worker policies are exact bytes, including partial MiB. Changing
+        // only copies must not round a valid budget up or disable Save.
+        let partialMiB = 1_048_577
+        let largestBudget = 9_007_199_254_740_991
+        for original in [partialMiB, largestBudget] {
+            let initialBytes = original == partialMiB ? 4 * 1024 * 1024 : original
+            model.configureRetention(maxCount: 4, maxBytes: initialBytes)
+            wait("byte policy not observed") { !model.busy && model.retention?.maxBytes == initialBytes }
+            let policy = openPolicy()
+            let policyWindow = window.attachedSheet!
+            let copies = fields(in: policy).first { $0.placeholderString == localization.localized("host.save.retention.count") }!
+            let budget = fields(in: policy).first { $0.placeholderString == localization.localized("host.save.retention.bytes") }!
+            check(budget.stringValue == (original == partialMiB ? "4" : "8589934592"), "incorrect displayed MiB")
+            if original == partialMiB {
+                edit(budget, in: policyWindow, text: "3", submit: false)
+                model.configureRetention(maxCount: 4, maxBytes: partialMiB)
+                wait("new byte budget not observed") { !model.busy && model.retention?.maxBytes == partialMiB }
+                check(budget.currentEditor()?.string == "3", "refresh replaced the focused budget draft")
+                budget.currentEditor()?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+                wait("Escape did not restore the latest budget") { budget.stringValue == "2" }
+            }
+            edit(copies, in: policyWindow, text: "7", submit: true)
+            press(policy, title: saveTitle)
+            wait("count-only change was not saved") {
+                !model.busy && window.attachedSheet == nil && model.retention?.maxCount == 7
+            }
+            check(model.retention?.maxBytes == original, "count-only edit rounded the observed bytes")
+        }
+        let explicitPolicy = openPolicy()
+        let explicitBudget = fields(in: explicitPolicy).first { $0.placeholderString == localization.localized("host.save.retention.bytes") }!
+        for invalid in ["0", "-1", String(Int.max), String(UInt64.max)] {
+            edit(explicitBudget, in: window.attachedSheet!, text: invalid, submit: true)
+            check(namedNativeControl(explicitPolicy, role: "AXButton", name: saveTitle)?.enabled == false,
+                  "invalid MiB limit left Save enabled")
+        }
+        edit(explicitBudget, in: window.attachedSheet!, text: "3", submit: true)
+        press(explicitPolicy, title: saveTitle)
+        wait("explicit whole MiB edit did not reach the Worker") {
+            !model.busy && window.attachedSheet == nil && model.retention?.maxBytes == 3 * 1024 * 1024
         }
 
         // Exercise the actual popup and NSMenuItem target/action. The timer
@@ -275,6 +341,17 @@ enum RetentionJourney {
               protectionParams[1]["protected"] as? Bool == false,
               "native protection actions did not dispatch their explicit intent")
 
+        func openRestore() -> NSView {
+            press(host, title: localization.localized("host.restore"))
+            wait("Restore confirmation sheet did not open") { window.attachedSheet?.contentView != nil }
+            let view = window.attachedSheet!.contentView!
+            wait("Preserve Current checkbox did not mount in restore confirmation sheet") {
+                namedNativeControl(view, role: "AXCheckBox", name: localization.localized("host.save.preserveCurrent")) != nil
+            }
+            return view
+        }
+        let interruptedReview = openRestore()
+        let interruptedAction = namedNativeControl(interruptedReview, role: "AXButton", name: localization.localized("host.restore"))!
         var interrupted = false
         session.send("fixture.interrupted_restore", operation: "fixture interruption", announceSuccess: false,
                      completion: { interrupted = $0 })
@@ -283,6 +360,13 @@ enum RetentionJourney {
         wait("malformed restore claim hid the complete inventory") {
             !model.busy && model.pendingRestore?.indeterminate == true && !model.snapshots.isEmpty
         }
+        wait("another interrupted restore left the review actionable") {
+            namedNativeControl(interruptedReview, role: "AXButton", name: localization.localized("host.restore"))?.enabled == false
+        }
+        _ = interruptedAction.press()
+        check(!model.busy && requests("core.save.restore", log: log).isEmpty, "an invalidated Restore sent a request")
+        FixtureSheetGesture.escape.send(toSheetOf: window)
+        wait("interrupted review did not close") { window.attachedSheet == nil }
         check(model.pendingRestore?.snapshotID == nil && model.error.isEmpty,
               "unavailable restore intent was required to display recovery state")
         check(hasText(host, localization.localized("host.save.pendingIndeterminate")),
@@ -383,14 +467,20 @@ enum RetentionJourney {
         check(hasText(host, localization.localized("host.save.hotBackup")),
               "Live Backup pill badge missing on hot snapshot")
 
-        press(host, title: localization.localized("host.restore"))
-        wait("Restore confirmation sheet did not open") { window.attachedSheet != nil }
-        let restoreSheet = window.attachedSheet!
-        let restoreSheetContent = restoreSheet.contentView!
-        wait("Preserve Current checkbox did not mount in restore confirmation sheet") {
-            namedNativeControl(restoreSheetContent, role: "AXCheckBox",
-                             name: localization.localized("host.save.preserveCurrent")) != nil
-        }
+        let cancelledRestore = openRestore()
+        let oldRestore = namedNativeControl(cancelledRestore, role: "AXButton", name: localization.localized("host.restore"))!
+        let oldPreserve = namedNativeControl(cancelledRestore, role: "AXCheckBox", name: localization.localized("host.save.preserveCurrent"))!
+        FixtureSheetGesture.returnKey.send(toSheetOf: window)
+        wait("Restore cancellation did not close") { window.attachedSheet == nil }
+        _ = oldRestore.press()
+        press(openRestore(), title: localization.localized("host.cancel"))
+        wait("Restore Cancel button did not close") { window.attachedSheet == nil }
+        check(!model.busy, "cancelled Restore dispatched a write")
+        let restoreSheetContent = openRestore()
+        _ = oldPreserve.press()
+        _ = oldRestore.press()
+        check(!model.busy && requests("core.save.restore", log: log).isEmpty,
+              "a retired Restore submitted the new review")
         check(hasText(restoreSheetContent, localization.localized("host.save.preserveCurrentQueued")),
               "restore sheet did not say that a queued restore always keeps the current save")
         press(restoreSheetContent, title: localization.localized("host.restore"))
@@ -426,12 +516,76 @@ enum RetentionJourney {
         check(namedNativeControl(host, role: "AXButton", name: localization.localized("host.show"))?.enabled == true,
               "Show button missing or disabled for recovery copies")
 
-        model.restore(id: "snap-20261107-000000-00000000", preserveCurrent: true)
-        wait("missing snapshot restore did not surface error") {
-            !model.busy && model.error == "host.save.error.notFound"
+        // Simulate a backup disappearing after the Manager observed it.
+        for command in ["core.save.restore", "core.save.delete"] {
+            model.backup(name: "Vanishing backup")
+            wait("temporary backup missing") { !model.busy && model.snapshots.count == 3 }
+            let vanishing = model.snapshots.first { $0.name == "Vanishing backup" }!
+            var removed = false
+            session.send("core.save.delete", params: ["snapshotId": vanishing.id],
+                         operation: "remove fixture", announceSuccess: false, requiresTrustedTarget: false,
+                         completion: { removed = $0 })
+            wait("fixture deletion did not succeed") { removed }
+            let writes = requests(command, log: log).count
+            let reads = requests("core.save.list", log: log).count
+            if command == "core.save.restore" {
+                model.restore(id: vanishing.id, preserveCurrent: true)
+            } else {
+                model.delete(ids: [vanishing.id])
+            }
+            wait("missing snapshot did not surface error for \(command)") {
+                !model.busy && model.error == "host.save.error.notFound"
+            }
+            check(hasText(host, localization.presentation("host.save.error.notFound")),
+                  "error banner did not render localized Save error")
+            check(model.snapshots.count == 2 && !model.canDelete(vanishing.id) && !model.canRestore(vanishing),
+                  "a vanished backup remained eligible after \(command) failed")
+            check(requests(command, log: log).count == writes + 1 &&
+                  requests("core.save.list", log: log).count == reads + 1 && model.unconfirmedWrites.isEmpty,
+                  "a definite \(command) failure should trigger one read and no replay")
         }
-        check(hasText(host, localization.presentation("host.save.error.notFound")),
-              "error banner did not render localized Save error")
+        let priorDeletions = requests("core.save.delete", log: log).count
+
+        // Hold one immutable deletion decision even if assistive technology
+        // can still deliver events to the manager behind the native alert.
+        model.backup(name: "Removal fixture")
+        wait("third backup missing") { !model.busy && model.snapshots.count == 3 }
+        pump()
+        let selectionPrefix = "trainer.save.select."
+        let choices = nativeAccessibilityControls(host).filter { $0.identifier?.hasPrefix(selectionPrefix) == true && $0.enabled }
+        check(choices.count >= 2, "backup selection controls missing")
+        let intended = String(choices[0].identifier!.dropFirst(selectionPrefix.count))
+        check(choices[0].press(), "first backup not selected")
+        pump()
+        func openDeletion() -> NSButton {
+            press(host, title: localization.localized("host.deleteSelected"))
+            wait("backup deletion confirmation missing") { window.attachedSheet?.contentView != nil }
+            return alertButtons(window.attachedSheet!.contentView!).first {
+                $0.title == localization.localized("host.deletePermanently")
+            }!
+        }
+        let changed = openDeletion()
+        model.rename(model.snapshots.first { $0.id == intended }!, name: "Changed during confirmation")
+        wait("rename did not reach confirmation") {
+            !model.busy && model.snapshots.contains { $0.id == intended && $0.name == "Changed during confirmation" }
+        }
+        changed.performClick(nil)
+        wait("stale deletion alert did not dismiss") { window.attachedSheet == nil && !model.busy }
+        check(requests("core.save.delete", log: log).count == priorDeletions && model.snapshots.count == 3,
+              "confirmation deleted a backup changed since the review")
+        let approved = openDeletion()
+        let alternate = nativeAccessibilityControls(host).first {
+            $0.identifier?.hasPrefix(selectionPrefix) == true && $0.identifier != selectionPrefix + intended
+        }
+        _ = alternate?.press()
+        pump()
+        _ = namedNativeControl(host, role: "AXButton", name: localization.localized("host.deleteSelected"))?.press()
+        pump()
+        approved.performClick(nil)
+        wait("approved deletion did not finish") { !model.busy && window.attachedSheet == nil }
+        let deletions = Array(requests("core.save.delete", log: log).dropFirst(priorDeletions))
+        check(deletions.count == 1 && (deletions[0]["params"] as? [String: Any])?["snapshotId"] as? String == intended
+              && model.snapshots.count == 2, "a background selection retargeted an open confirmation")
 
         model.delete(ids: Set(model.snapshots.map(\.id)))
         wait("batch delete notice did not render") {
@@ -440,10 +594,81 @@ enum RetentionJourney {
         check(hasText(host, localization.presentation("host.save.notice.deletedMany", arguments: ["2"])),
               "notice banner did not render formatted noticeArguments")
 
-        func fixture(_ command: String) {
+        func fixture(_ command: String, params: [String: Any] = [:]) {
             var done = false
-            session.send(command, operation: command, announceSuccess: false, completion: { done = $0 })
+            session.send(command, params: params, operation: command, announceSuccess: false, completion: { done = $0 })
             wait("\(command) did not complete") { done }
+        }
+        // Re-read while the native alert still holds the original item.
+        // A missing inventory does not prove that a capture is still idle.
+        func observe(_ result: [String: Any]) {
+            fixture("fixture.next_listing", params: result)
+            model.refresh()
+            wait("inventory observation did not complete") { !model.busy }
+            pump()
+        }
+        // A backup can disappear and reappear with the same displayed
+        // metadata while a native Restore or Delete confirmation is open.
+        let returned: [String: Any] = ["snapshots": [["id": "snap-returned", "name": "Returned", "valid": true]]]
+        observe(returned)
+        let originalBackup = model.snapshots[0]
+        let restoreCount = requests("core.save.restore", log: log).count
+        let returnedSheet = openRestore()
+        let restoreAction = namedNativeControl(returnedSheet, role: "AXButton", name: localization.localized("host.restore"))!
+        observe(["snapshots": []])
+        observe(returned)
+        _ = restoreAction.press()
+        check(!model.busy && !model.isCurrent(originalBackup) && model.canRestore(model.snapshots[0]) &&
+              requests("core.save.restore", log: log).count == restoreCount,
+              "a retired review restored a reappearing backup")
+        press(returnedSheet, title: localization.localized("host.cancel"))
+        wait("retired Restore did not close") { window.attachedSheet == nil }
+        let returnedSelection = nativeAccessibilityControls(host).first { $0.identifier == selectionPrefix + "snap-returned" }
+        check(returnedSelection?.press() == true, "could not select the newly listed backup")
+        pump()
+        let deleteCount = requests("core.save.delete", log: log).count
+        let deleteAction = openDeletion()
+        observe(["snapshots": []])
+        observe(returned)
+        deleteAction.performClick(nil)
+        wait("retired deletion alert did not dismiss") { window.attachedSheet == nil }
+        check(!model.busy && requests("core.save.delete", log: log).count == deleteCount,
+              "a retired review deleted a reappearing backup")
+
+        func capture(_ name: String) -> [String: Any] {
+            ["kind": "interruptedCapture", "name": name, "path": "/fixture/" + name, "storageBytes": 10]
+        }
+        let name = ".snapshot-caf\u{e9}"
+        let item = capture(name), decomposed = capture(name.decomposedStringWithCanonicalMapping)
+        let listing: [String: Any] = ["snapshots": [], "leftovers": [item]]
+        let replacements: [(String, [String: Any], Bool)] = [
+            ("omitted", ["snapshots": []], false),
+            ("failed", ["snapshots": [], "leftovers": [item], "stateRefreshFailed": true], false),
+            ("malformed", ["snapshots": [], "leftovers": "unreadable"], false),
+            ("duplicate", ["snapshots": [], "leftovers": [item, ["name": name]]], false),
+            ("Unicode twins", ["snapshots": [], "leftovers": [item, decomposed]], false),
+            ("different spelling", ["snapshots": [], "leftovers": [decomposed]], true),
+            ("reused name", listing, true),
+        ]
+        for (scenario, replacement, eligible) in replacements {
+            observe(listing)
+            let original = model.leftovers.first!
+            let remove = namedNativeControl(host, role: "AXButton", name: localization.localized("host.delete"))!
+            check(remove.enabled && remove.press(), "missing current leftover action")
+            wait("missing original leftover alert") { window.attachedSheet?.contentView != nil }
+            let alert = alertButtons(window.attachedSheet!.contentView!).first {
+                $0.title == localization.localized("host.deletePermanently")
+            }!
+            observe(replacement)
+            alert.performClick(nil)
+            wait("stale \(scenario) alert did not close") { window.attachedSheet == nil }
+            _ = remove.press()
+            pump()
+            model.deleteLeftover(original)
+            check(!model.busy && window.attachedSheet == nil && requests("core.save.delete_leftover", log: log).isEmpty,
+                  "retired \(scenario) action removed a leftover or started a fresh review")
+            check(model.leftovers.filter(model.canDeleteLeftover).count == (eligible ? 1 : 0),
+                  "wrong leftover eligibility after \(scenario)")
         }
         // Leftovers are named, sized and removed one at a time by the player.
         fixture("fixture.seed_leftovers")
@@ -491,6 +716,39 @@ enum RetentionJourney {
             check(!laterMenu.contains(localization.localized(title)), "\(title) was offered for a later version's backup")
         }
         fixture("fixture.clear_later_version")
+        model.refresh()
+        wait("later backup did not leave the Manager") { !model.busy && model.snapshots.isEmpty && model.pendingRestore == nil }
+
+        // AppKit keeps a menu alive while it tracks the user's choice.
+        // SwiftUI may rebind that same NSMenuItem to a replacement row.
+        let automatic: [String: Any] = ["id": "snap-caf\u{e9}", "name": "Reviewed", "valid": true,
+                                        "origin": "automaticPreEdit", "protected": true, "retentionEligible": true]
+        func revised(_ key: String, _ value: String) -> [String: Any] {
+            ["snapshots": [automatic.merging([key: value]) { _, new in new }]]
+        }
+        let changes: [(String, [String: Any])] = [
+            ("renamed", revised("name", "Replacement")),
+            ("Unicode", revised("id", "snap-cafe\u{301}")),
+            ("failed", ["snapshots": [automatic], "stateRefreshFailed": true]),
+            ("newer", revised("newerSchemaVersion", "2")),
+        ]
+        for (reason, change) in changes {
+            observe(["snapshots": [automatic]])
+            let before = requests("core.save.protect", log: log).count
+            openBackupMenu { menu in
+                let title = localization.localized("host.save.allowAutomaticCleanup")
+                guard let action = menu.items.first(where: { $0.title == title }), action.isEnabled else {
+                    check(false, "missing cleanup action before \(reason) refresh: \(menu.items.map(\.title))"); return
+                }
+                observe(change)
+                if let index = menu.items.firstIndex(where: { $0 === action }), action.isEnabled {
+                    menu.performActionForItem(at: index)
+                }
+            }
+            pump()
+            check(!model.busy && requests("core.save.protect", log: log).count == before,
+                  "a stale menu item released protection after the \(reason) observation")
+        }
 
         window.close()
 

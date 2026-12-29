@@ -51,6 +51,102 @@ func hasAXText(_ text: String, in root: Any) -> Bool {
     }
 }
 
+@MainActor
+private func verifyDiagnosticControls() {
+    final class Report: ObservableObject {
+        @Published var checks: [TrainerDiagnosticEntry] = []
+        @Published var busy = false
+        @Published var canRefresh = true
+        @Published var canExport = false
+        @Published var error = ""
+        @Published var visible = true
+        var events: [String] = []
+    }
+    struct Panel: View {
+        @ObservedObject var report: Report
+        @EnvironmentObject var localization: TrainerLocalizationStore
+        var body: some View {
+            if report.visible {
+                TrainerDiagnosticsView(
+                    labels: .init(localization: localization, explanation: "Fixture explanation"),
+                    checks: report.checks, busy: report.busy,
+                    canRefresh: report.canRefresh, canExport: report.canExport, error: report.error,
+                    actions: .init(refresh: { report.events.append("refresh") },
+                                   export: { report.events.append("export") },
+                                   dismiss: { report.events.append("dismiss") })
+                )
+            }
+        }
+    }
+    let report = Report()
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(report: report).environmentObject(strings))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 730, height: 520),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    let rerun = "host.diagnostics.rerun", export = "host.diagnostics.export", done = "host.done"
+    func button(_ key: String) -> NativeAccessibilityControl? {
+        namedNativeControl(host, role: "AXButton", name: strings.localized(key))
+    }
+    func ready(_ refresh: Bool, _ share: Bool, _ close: Bool) -> Bool {
+        button(rerun)?.enabled == refresh && button(export)?.enabled == share && button(done)?.enabled == close
+    }
+    waitWindow(host, message: "empty diagnostics can be run") {
+        ready(true, false, true) && hasAXText("0/0", in: host)
+            && hasAXText(strings.localized("host.diagnostics.empty"), in: host)
+    }
+    check(button(rerun)?.press() == true, "missing Diagnostics refresh")
+    report.busy = true
+    report.canExport = true
+    waitWindow(host, message: "busy diagnostics disable all actions") {
+        ready(false, false, false) && !hasAXText(strings.localized("host.diagnostics.empty"), in: host)
+    }
+    _ = button(export)?.press()
+    _ = button(rerun)?.press()
+    _ = button(done)?.press()
+    check(report.events == ["refresh"], "disabled Diagnostics actions fired")
+    func entry(_ id: String, _ status: TrainerDiagnosticStatus, _ detail: String) -> TrainerDiagnosticEntry {
+        .init(id: id, name: "Check " + id, detail: detail, status: status, replacesNativeDetailOnChange: true)
+    }
+    report.checks = [entry("A", .passed, "First result"), entry("B", .warning, "Check settings"),
+                     entry("C", .failed, "Unavailable"), entry("D", .unknown, "No sample")]
+    report.busy = false
+    report.canRefresh = false
+    report.error = "Fixture warning"
+    waitWindow(host, message: "diagnostics distinguish passed checks and expose the result") {
+        ready(false, true, true) && hasAXText("1/4", in: host) && hasAXText("First result", in: host)
+            && hasAXText("Fixture warning", in: host)
+    }
+    check(button(export)?.press() == true, "missing Diagnostics export")
+    strings.language = .zhCN
+    report.checks = [entry("A", .passed, "Second result"), entry("B", .passed, "Corrected")]
+    report.error = ""
+    report.canRefresh = true
+    waitWindow(host, message: "localized actions and same-ID diagnostics refresh") {
+        ready(true, true, true) && hasAXText("2/2", in: host) && hasAXText("Second result", in: host)
+            && !hasAXText("First result", in: host) && !hasAXText("Fixture warning", in: host)
+    }
+    // Dismissal can leave native controls alive until the sheet closes.
+    // Their callbacks must belong to the retired presentation only.
+    let stale = [button(rerun), button(export), button(done)]
+    check(button(done)?.press() == true, "missing Diagnostics Done")
+    for control in stale { _ = control?.press() }
+    waitWindow(host, message: "retired diagnostics controls") {
+        button(rerun)?.enabled == false && button(export)?.enabled == false
+    }
+    check(report.events == ["refresh", "export", "dismiss"], "retired diagnostics dispatched another action")
+    report.visible = false
+    waitWindow(host, message: "diagnostics removed") { button(done) == nil }
+    report.visible = true
+    waitWindow(host, message: "diagnostics reopened") { ready(true, true, true) }
+    for control in stale { _ = control?.press() }
+    check(button(rerun)?.press() == true && report.events == ["refresh", "export", "dismiss", "refresh"],
+          "old controls reached the reopened report or new actions did not work")
+}
+
 // These are shared Core ownership mechanisms; no fixture game or Worker is required.
 @MainActor
 private func verifyNavigationAndSaveReplyOwnership() {
@@ -252,7 +348,7 @@ enum LifecycleModuleSpec {
     static let fakeAppURL = URL(fileURLWithPath: "/synthetic/\(suffix)")
 }
 
-enum LifecycleStubModule: TrainerGameModule {
+enum LifecycleStubModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "lifecycle_stub",
         displayName: "Lifecycle Stub",
@@ -306,7 +402,7 @@ enum LifecycleStubModule: TrainerGameModule {
     }
 }
 
-enum DefaultBehaviorStubModule: TrainerGameModule {
+enum DefaultBehaviorStubModule: FixtureWorkbench {
     static let descriptor = LifecycleStubModule.descriptor
     static let presentation = LifecycleStubModule.presentation
     static func makeModel(services: TrainerModuleServices) -> DefaultBehaviorStubModel { DefaultBehaviorStubModel() }
@@ -380,6 +476,144 @@ private func drainMainQueue() {
     while !drained {
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
     }
+}
+
+@MainActor
+private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
+    // Partial-load warnings remain discoverable even when there is no row to hover.
+    let warning = localization.localized("host.hotkeys.layoutUnavailable")
+    var calls: [String] = []
+    var exportReply: ((String?, Bool) -> Void)?
+    func sheet(_ entries: [TrainerProfileEntry] = []) -> some View {
+        TrainerProfileManagerView(
+            labels: TrainerProfileManagerLabels(localization: localization, explanation: "Instructions"),
+            entries: entries, busy: false, enabled: true, warning: warning,
+            actions: TrainerProfileManagerActions(
+                refresh: {}, save: { name, done in calls.append("save " + name); done(true) },
+                load: { calls.append("load " + $0) }, delete: { calls.append("delete " + $0) },
+                manageNewer: { action, id, _, done in
+                    calls.append(action.rawValue + " " + id)
+                    if action == .export { exportReply = done } else { done(nil, false) }
+                },
+                dismiss: {}
+            )
+        ).environmentObject(localization).trainerTheme(.standard)
+    }
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: sheet())
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "partial profile-load warning") { hasAXText(warning, in: host) }
+    guard localization.language == .en else { return }
+
+    func button(_ key: String, in root: Any? = nil) -> NativeAccessibilityControl {
+        guard let control = namedNativeControl(root ?? host, role: "AXButton", name: localization.localized(key)),
+              control.enabled else { fail("Missing enabled profile control: \(key)") }
+        return control
+    }
+    func show(_ entry: TrainerProfileEntry, additional: [TrainerProfileEntry] = []) {
+        host.rootView = sheet([entry] + additional)
+        waitWindow(host, message: "profile row \(entry.title)") {
+            nativeAccessibilityControls(host).contains {
+                $0.role == "AXPopUpButton" && $0.valueText?.hasPrefix(entry.title) == true
+            }
+        }
+        drainMainQueue()
+    }
+    func question(_ entry: TrainerProfileEntry) -> NSWindow {
+        _ = button("host.delete").press()
+        waitUntil(message: "profile confirmation for \(entry.name)") {
+            window.attachedSheet.map { hasAXText(entry.name, in: $0) } ?? false
+        }
+        return window.attachedSheet!
+    }
+    func editName(_ name: String) {
+        func field(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap { field(in: $0) }.first
+        }
+        guard let field = field(in: host) else { fail("Missing profile name field") }
+        field.delegate?.controlTextDidBeginEditing?(.init(name: NSControl.textDidBeginEditingNotification, object: field))
+        field.stringValue = name
+        field.delegate?.controlTextDidChange?(.init(name: NSControl.textDidChangeNotification, object: field))
+        field.delegate?.controlTextDidEndEditing?(.init(name: NSControl.textDidEndEditingNotification, object: field))
+        drainMainQueue()
+    }
+
+    show(.init(id: "slot", name: "Original", updatedAt: "1"))
+    let oldDelete = button("host.delete"), oldLoad = button("host.profile.load")
+    show(.init(id: "slot", name: "Replacement", updatedAt: "2"))
+    _ = oldDelete.press()
+    _ = oldLoad.press()
+    drainMainQueue()
+    check(calls.isEmpty, "A retained profile control targeted a different record")
+    _ = button("host.profile.load").press()
+    waitUntil(message: "current profile load") { calls == ["load Replacement"] }
+
+    let first = TrainerProfileEntry(id: "slot", name: "Future", updatedAt: "3", newerPayloadVersion: "8")
+    let second = TrainerProfileEntry(id: "slot", name: "Future", updatedAt: "4", newerPayloadVersion: "8")
+    show(first)
+    let oldExport = button("host.profile.exportOriginal")
+    _ = oldExport.press()
+    waitUntil(message: "current profile export request") { exportReply != nil }
+    check(calls.popLast() == "export slot", "Export did not use the selected newer profile")
+    let obsolete = button("host.delete", in: question(first))
+    show(second)
+    waitUntil(message: "retiring obsolete profile confirmation") { window.attachedSheet == nil }
+    _ = oldExport.press()
+    _ = obsolete.press()
+    exportReply?(nil, true) // A current reply without bytes would display an error.
+    exportReply = nil
+    drainMainQueue()
+    check(calls == ["load Replacement"] && !hasAXText(localization.localized("host.profile.exportFailed"), in: host),
+          "An obsolete profile action survived a same-ID update")
+
+    let stale = button("host.delete")
+    window.contentView = nil
+    drainMainQueue()
+    window.contentView = host
+    waitWindow(host, message: "reopened profile sheet") {
+        namedNativeControl(host, role: "AXButton", name: localization.localized("host.delete"))?.enabled == true
+    }
+    drainMainQueue()
+    _ = stale.press()
+    drainMainQueue()
+    check(window.attachedSheet == nil, "A previous presentation opened a delete dialog")
+    _ = button("host.cancel", in: question(second)).press()
+    waitUntil(message: "cancel newer profile deletion") { window.attachedSheet == nil }
+    _ = button("host.delete", in: question(second)).press()
+    waitUntil(message: "confirm current newer profile deletion once") {
+        window.attachedSheet == nil && calls == ["load Replacement", "delete slot"]
+    }
+
+    editName("First")
+    let oldCopy = button("host.profile.saveCopy"), oldSave = button("host.profile.save")
+    editName("Second")
+    _ = oldCopy.press()
+    _ = oldSave.press()
+    drainMainQueue()
+    check(calls.count == 2, "A retained button saved to a changed destination")
+
+    // Legacy profiles without explicit IDs can differ only by their UTF-8 spelling.
+    let newerDelete = button("host.delete")
+    let composed = "Caf\u{e9}", decomposed = "Cafe\u{301}"
+    show(.init(id: composed, name: composed, updatedAt: "5"),
+         additional: [.init(id: decomposed, name: decomposed, updatedAt: "6")])
+    _ = newerDelete.press()
+    drainMainQueue()
+    check(calls.count == 2, "A newer-profile button deleted an ordinary profile without confirmation")
+    editName(decomposed)
+    _ = button("host.profile.save").press()
+    waitWindow(host, message: "exact saved profile selection") {
+        hasAXText(decomposed + " · 6", in: host)
+    }
+    _ = button("host.profile.load").press()
+    waitUntil(message: "load exact saved profile") { calls.count == 4 }
+    check(calls[2].utf8.elementsEqual(("save " + decomposed).utf8)
+          && calls[3].utf8.elementsEqual(("load " + decomposed).utf8), "Saved and loaded profile names diverged")
 }
 
 @MainActor
@@ -516,7 +750,7 @@ struct Runner {
         check(localization.localized("host.shortcutSettings") != "host.shortcutSettings",
               "Host.strings table did not load beside test executable")
 
-        func makeContext<Module: TrainerGameModule>(
+        func makeContext<Module: FixtureWorkbench>(
             _ module: Module.Type,
             model: Module.Model,
             localization: TrainerLocalizationStore? = nil,
@@ -1367,6 +1601,7 @@ struct Runner {
 
         // 7. TrainerManagementAction.Common, TrainerManagementCatalog & rendered TrainerManagementGroups (en & zh-CN).
         recordPhase("7.management-catalog-views")
+        verifyDiagnosticControls()
         do {
             let expectedKeys: [(TrainerManagementAction.Common, String)] = [
                 (.refreshStatus, "host.refreshStatus"),
@@ -1801,35 +2036,7 @@ struct Runner {
                 readOnlyWindow.close()
                 pump(0.05)
 
-                // A partially compatible load must stay discoverable while the
-                // profile list is empty, when there is no row to hover.
-                let profileWarning = localization.localized("host.hotkeys.layoutUnavailable")
-                let profileWindow = NSWindow(
-                    contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
-                    styleMask: [.titled], backing: .buffered, defer: false
-                )
-                profileWindow.isReleasedWhenClosed = false
-                let profileHost = NSHostingView(rootView:
-                    TrainerProfileManagerView(
-                        labels: TrainerProfileManagerLabels(
-                            title: "Profiles", explanation: "Instructions", name: "Name",
-                            picker: "Profile", save: "Save", load: "Load", empty: "Empty"
-                        ),
-                        entries: [], busy: false, enabled: true, warning: profileWarning,
-                        actions: TrainerProfileManagerActions(
-                            refresh: {}, save: { _, _ in }, load: { _ in }, delete: { _ in }, dismiss: {}
-                        )
-                    )
-                    .environmentObject(localization)
-                    .trainerTheme(.standard)
-                )
-                profileWindow.contentView = profileHost
-                profileWindow.orderBack(nil)
-                waitWindow(profileHost, message: "partial profile-load warning in \(language)") {
-                    hasAXText(profileWarning, in: profileHost)
-                }
-                profileWindow.contentView = nil
-                profileWindow.close()
+                verifyProfileManager(localization)
                 pump(0.05)
             }
         }

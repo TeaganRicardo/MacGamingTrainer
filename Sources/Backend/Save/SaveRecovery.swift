@@ -70,7 +70,11 @@ extension CoreSaveService {
     }
 
     func deleteLeftover(_ name: String) throws -> SaveObject {
-        guard let item = try leftovers().first(where: { $0.url.lastPathComponent == name }) else {
+        // Canonically equivalent spellings can name different directory
+        // entries. Require one unambiguous match with the exact listed bytes.
+        let matches = try leftovers().filter { $0.url.lastPathComponent == name }
+        guard matches.count == 1, let item = matches.first,
+              item.url.lastPathComponent.utf8.elementsEqual(name.utf8) else {
             throw SaveFailure.missing("Leftover does not exist.")
         }
         let path = item.url.savePhysicalPath

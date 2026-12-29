@@ -29,7 +29,11 @@ target = slots[0]
 workspace, baseline = "editor", "original"
 original, draft = 12, None
 attempts = 0
+translated_reviews = 0
 recovery_attempts = 0
+recovery_previews = 0
+backups = ["auto-old", "manual"]
+recovery_reads = 0
 damaged = {"rootId": "main", "relativePath": "Damaged.json"}
 
 
@@ -39,7 +43,7 @@ def review():
          "operation": "set", "valueType": "integer", "value": draft, "effects": []},
     ]
     return {"baselineGeneration": baseline, "actions": actions,
-            "count": len(actions), "effectCount": len(actions)}
+            "count": len(actions), "effectCount": sum(len(action["effects"]) for action in actions)}
 
 
 for line in sys.stdin:
@@ -56,9 +60,25 @@ for line in sys.stdin:
         log.write(line)
     reply = {"type": "result", "id": request["id"], "gameID": "offline",
              "protocolVersion": 6, "moduleProtocolVersion": 1, "ok": True}
-    if command == "save_editor_inventory":
+    if command == "core.save.list":
+        result = {"snapshots": [{"id": key, "name": key, "valid": True} for key in backups],
+                  "pendingRestore": None, "pendingRestoreSnapshotIds": []}
+        if recovery_attempts == 1:
+            gate = Path(__file__).with_name("hold-manager-read")
+            recovery_reads += 1
+            if recovery_reads == 2:
+                result["snapshots"] = "incomplete"
+            elif recovery_reads == 1:
+                until = time.monotonic() + 6
+                while gate.exists() and time.monotonic() < until:
+                    time.sleep(0.005)
+                assert not gate.exists()
+    elif command == "save_editor_inventory":
         result = {"sources": slots, "targets": slots, "defaultSource": slots[0],
                   "recoveryTargets": [damaged], "sourceIssues": [dict(damaged, presentation="host.saveEditor.invalidResponse")]}
+        if Path(__file__).with_name("unicode-inventory").exists():
+            result["sources"] = slots + [{"rootId": "main", "relativePath": "café.json"}]
+            result["recoveryTargets"].append({"rootId": "main", "relativePath": "cassé.json"})
         if Path(__file__).with_name("omit-default").exists():
             del result["defaultSource"]
     elif command in ("save_editor_open", "save_editor_target"):
@@ -97,12 +117,38 @@ for line in sys.stdin:
                "name": name, "englishName": name, "group": "Group", "groupId": "group",
                "owner": "Owner", "ownerId": "owner", "valueType": "integer", "value": original,
                "displayValue": str(original), "editable": True, "operations": ["set"], "choices": []}
-        result = {"baselineGeneration": baseline, "rows": [row], "total": 1,
+        note = dict(row, id="evidence", name="Evidence", englishName="Evidence", valueType="string",
+                    value="Read-only", displayValue="Read-only", editable=False, operations=[], hasDetail=True)
+        payload = dict(row, id="payload", name="Payload", englishName="Payload", valueType="json",
+                       value={"level": 3}, displayValue='{"level":3}')
+        result = {"baselineGeneration": baseline, "rows": [row, note, payload], "total": 3,
                   "offset": 0, "limit": params["limit"]}
+    elif command == "save_editor_detail":
+        result = {"row": {"evidence": note, "payload": payload}[params["entryId"]]}
     elif command == "save_editor_stage":
         assert params["entryId"] == "amount" and params["operation"] == "set"
         draft = params["value"]
         result = review()
+    elif command == "save_editor_review":
+        result = review()
+        if params["language"] == "zh-CN":
+            translated_reviews += 1
+            if translated_reviews == 1:
+                gate = Path(__file__).with_name("hold-review")
+                until = time.monotonic() + 6
+                while gate.exists() and time.monotonic() < until:
+                    time.sleep(0.01)
+                assert not gate.exists()
+                result["baselineGeneration"] = "wrong"
+            elif translated_reviews == 2:
+                result["actions"] = []  # Count still promises one reviewed edit.
+            elif translated_reviews == 3:
+                result["actions"] *= 2
+                result["count"] = 2  # Duplicated entry identity.
+            elif translated_reviews == 4:
+                result["effectCount"] = 1  # No corresponding effect.
+            else:
+                result["actions"][0]["name"] = "数量"
     elif command == "save_editor_apply":
         assert params["expectedTarget"] == target, params
         attempts += 1
@@ -114,22 +160,33 @@ for line in sys.stdin:
             reply.update(ok=False, error={"code": "rollback_failed", "recoveryPath": path,
                                           "presentation": "host.save.error.rollbackFailed", "arguments": [path]})
         else:
+            # Successful editing creates a checkpoint and can retire an older automatic backup.
+            backups = ["auto-edit", "manual"]
             original, draft, baseline = draft, None, "verified"
             result = {"workspaceId": params["workspaceId"], "baselineGeneration": baseline, "applied": True, "verified": True,
-                      "installedSHA256": "b" * 64, "target": target}
+                      "installedSHA256": "b" * 64, "target": target, "previousSnapshotId": "auto-edit"}
     elif command == "save_editor_preview_recovery":
-        assert set(params) == {"source", "target", "language"}
+        selection = dict(slots[0], kind="currentFile")
+        if "snapshotId" in params:
+            assert params["snapshotId"] == "source-backup"
+            selection.update(kind="managedBackup", snapshotId=params["snapshotId"])
+        assert set(params) - {"snapshotId"} == {"source", "target", "language"}
         assert params["source"] == slots[0] and params["target"] == damaged
-        result = {"confirmationId": f"recovery-{recovery_attempts}",
-                  "source": dict(slots[0], kind="currentFile"), "target": damaged,
+        recovery_previews += 1
+        # Reuse an opaque value across two previews of the same files.
+        result = {"confirmationId": f"recovery-{max(2, recovery_previews)}",
+                  "source": selection, "target": damaged,
                   "sourceSHA256": "a" * 64, "targetSHA256": "b" * 64}
     elif command == "save_editor_confirm_recovery":
         assert set(params) == {"confirmationId", "language"}
-        assert params["confirmationId"] == f"recovery-{recovery_attempts}"
+        assert params["confirmationId"] == f"recovery-{recovery_previews}"
         recovery_attempts += 1
-        result = {"recovered": True, "verified": True, "source": dict(slots[0], kind="currentFile"),
+        if recovery_attempts == 1:
+            backups.insert(0, "pre-recovery")
+        result = {"recovered": True, "verified": 1 if recovery_attempts == 3 else True,
+                  "source": dict(slots[0], kind="currentFile"),
                   "target": damaged, "sourceSHA256": "a" * 64, "targetSHA256": "b" * 64,
-                  "installedSHA256": "a" * 64 if recovery_attempts == 1 else "c" * 64,
+                  "installedSHA256": "a" * 64 if recovery_attempts != 2 else "c" * 64,
                   "previousSnapshotId": "pre-recovery"}
     elif command in ("hello", "save_editor_close"):
         result = {}
@@ -151,6 +208,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     owner.mkdir()
     owner_peer = owner / "peer.py"
     owner_peer.write_text(PEER)
+    (owner / "unicode-inventory").touch()
     launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(owner_peer), "--ownership"],
         journey="native.core_save_editor_ownership", provisional=True, check=True, cwd=owner,
@@ -161,28 +219,53 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert [r["command"] for r in commands if r["command"] in {
         "save_editor_target", "save_editor_stage", "save_editor_apply", "save_editor_close",
     }] == ["save_editor_target", "save_editor_target", "save_editor_stage"] + ["save_editor_target"] * 8 + ["save_editor_close"]
+    previews = [r for r in commands if r["command"] == "save_editor_preview_recovery"]
+    assert [r["params"].get("snapshotId") for r in previews] == [None, "source-backup"]
+    assert not any(r["command"] == "save_editor_confirm_recovery" for r in commands)
     print("core_save_editor_ownership_macos_ok", flush=True)
-    shutil.copytree(ROOT / "Resources/Localization/en.lproj", base / "en.lproj")
+    for locale in ("en", "zh-CN"):
+        shutil.copytree(ROOT / f"Resources/Localization/{locale}.lproj", base / f"{locale}.lproj")
     launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(peer)],
         journey="native.core_save_editor_offline", provisional=True, check=True, cwd=base,
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
     )
     commands = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
+    # Only the original window and the new one for unresolved recovery may open.
+    reads = [r["params"]["source"]["relativePath"] for r in commands if r["command"] == "save_editor_open"]
+    assert reads == ["Slot1.json", "Slot1.json"], reads
+    details = [r["params"]["entryId"] for r in commands if r["command"] == "save_editor_detail"]
+    assert details == ["evidence", "payload"], details
     mutations = [(r["command"], r["params"]) for r in commands
                  if r["command"] in ("save_editor_stage", "save_editor_target", "save_editor_apply")]
     assert all(p["workspaceId"] == "editor" and p["baselineGeneration"] == "original" for _, p in mutations)
     # Two failed attempts and one explicit success, never a second write to the blocked target.
     assert [(name, p.get("value", p.get("target", {}).get("relativePath"))) for name, p in mutations] == [
+        ("save_editor_stage", 41),
         ("save_editor_stage", 46), ("save_editor_apply", None), ("save_editor_target", "Slot2.json"),
         ("save_editor_apply", None), ("save_editor_stage", 58), ("save_editor_target", "Slot1.json"),
         ("save_editor_apply", None),
     ]
+    reviews = [r["params"]["language"] for r in commands if r["command"] == "save_editor_review"]
+    assert reviews == ["zh-CN"] * 5 + ["en"], reviews
+    assert [p["language"] for name, p in mutations if name == "save_editor_apply"] == ["zh-CN", "en", "en"]
+    assert not any(r["command"] in {"save_editor_cancel", "save_editor_unstage"} for r in commands)
     first_apply = next(i for i, r in enumerate(commands) if r["command"] == "save_editor_apply")
     pending = commands[first_apply - 1]
     assert pending["command"] == "save_editor_query" and pending["params"]["query"] == "old"
     assert [r["params"]["workspaceId"] for r in commands if r["command"] == "save_editor_close"] == ["editor", "editor"]
     recovery = [r for r in commands if r["command"].startswith("save_editor_") and r["command"].endswith("_recovery")]
-    assert [r["command"] for r in recovery] == ["save_editor_preview_recovery", "save_editor_confirm_recovery"] * 2
-    assert [r["params"]["confirmationId"] for r in recovery if r["command"] == "save_editor_confirm_recovery"] == ["recovery-0", "recovery-1"]
+    preview, confirm = "save_editor_preview_recovery", "save_editor_confirm_recovery"
+    assert [r["command"] for r in recovery] == [preview, preview, preview, confirm, preview, confirm, preview, confirm]
+    # Neither Change Selection nor Cancel can leave an actionable approval behind.
+    assert [r["params"]["confirmationId"] for r in recovery if r["command"] == confirm] == [
+        "recovery-3", "recovery-4", "recovery-5",
+    ]
+    # A visible Manager observes a successful edit and a recovery. Negative
+    # replies and writes after closing it must not schedule extra listings.
+    apply, listing = "save_editor_apply", "core.save.list"
+    assert [r["command"] for r in commands if r["command"] in (apply, listing, confirm)] == [
+        listing, apply, apply, apply, listing, listing, confirm, listing, listing, listing, confirm, confirm,
+    ]
+    assert not any(r["command"] == "core.save.restore" for r in commands)
     print("core_save_editor_offline_macos_ok")

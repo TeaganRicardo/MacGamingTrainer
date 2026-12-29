@@ -39,6 +39,7 @@ package struct TrainerPackStore: Sendable {
         let manifest: GamePackManifest
         /// Names the exact content: two builds may carry the same `packVersion`.
         let fingerprint: String
+        let manifestDigest: String
         let source: URL
 
         func isSameContent(as other: Candidate) -> Bool {
@@ -96,10 +97,22 @@ package struct TrainerPackStore: Sendable {
         let name: String
         let trace: Trace
         let result: Result<Candidate, Problem>
+
+        /// A new directory can have the same contents. An in-place update
+        /// can have the same directory and a different verified manifest.
+        struct RemovalTarget: Hashable {
+            let name: Data
+            let trace: Trace
+            let manifestDigest: String?
+        }
+
+        var removalTarget: RemovalTarget {
+            RemovalTarget(name: Data(name.utf8), trace: trace, manifestDigest: (try? result.get())?.manifestDigest)
+        }
     }
 
     /// Tells an unusable item from another one that took its place.
-    struct Trace: Equatable, Sendable {
+    struct Trace: Hashable, Sendable {
         let kind: String?
         let device: UInt64?
         let file: UInt64?
@@ -215,7 +228,8 @@ package struct TrainerPackStore: Sendable {
         guard manifest.capabilities.workbench != nil else {
             throw GamePackValidationError.invalidField("Pack does not declare a workbench.")
         }
-        return Candidate(item: item, manifest: manifest, fingerprint: String(digest.prefix(Self.fingerprintLength)), source: source)
+        return Candidate(item: item, manifest: manifest, fingerprint: String(digest.prefix(Self.fingerprintLength)),
+                         manifestDigest: digest, source: source)
     }
 
     /// Put a pack from anywhere into the folder, replacing the same game's item.
@@ -273,7 +287,7 @@ package struct TrainerPackStore: Sendable {
     func remove(_ listed: Item) throws {
         try withItemMutation {
             guard let current = try item(listed.name) else { return }
-            guard sameItem(listed, current) else { throw Replaced() }
+            guard listed.removalTarget == current.removalTarget, sameItem(listed, current) else { throw Replaced() }
             try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
         }
     }

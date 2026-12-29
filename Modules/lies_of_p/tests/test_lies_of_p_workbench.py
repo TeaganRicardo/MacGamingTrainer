@@ -33,7 +33,8 @@ def build(base: Path) -> Path:
     spec.pop("nativeLibraries")
     # This fake transport can run on either CI host. Keep the real product's
     # declared arm64 platform intact; only the isolated mock has host arch.
-    spec["buildRequirements"]["architectures"] = [platform.machine()]
+    host = platform.machine()
+    spec["buildRequirements"]["architectures"] = ["arm64" if host == "aarch64" else host]
     spec["hostCapabilities"].pop("sidebarIconResource")
     spec["appResources"] = [f for f in spec["appResources"] if f["destination"] != "SidebarIcon.icns"]
     (source / "module.json").write_text(json.dumps(spec))

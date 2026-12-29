@@ -20,18 +20,34 @@ package final class TrainerPackLibrary: ObservableObject {
 
     package struct Row: Identifiable, Equatable {
         package let id: String
-        package let gameID: String?
+        package var gameID: String? { removal.gameID }
         package let name: String
         package let version: String?
         package let status: Status
         /// Technical detail for the tooltip and the log.
         package let detail: String?
+
+        // A game row removes every copy, while a refused item removes only
+        // itself. Neither the display name nor the version identifies that set.
+        struct Removal: Hashable {
+            let gameID: String?
+            let targets: [TrainerPackStore.Item.RemovalTarget]
+        }
+        let removal: Removal
     }
 
     @Published package private(set) var rows: [Row] = []
     /// Why the last drop or removal did not work.
     @Published package var notice: TrainerTextToken?
-    @Published package var isPresented = false
+    // AppKit can retain the old sheet's controls beyond dismissal, even while
+    // a new one is visible. Retire their actions when the binding changes.
+    private(set) var sheetLifetime = TrainerSheetLifetime()
+    @Published package var isPresented = false {
+        didSet {
+            if isPresented { sheetLifetime.appear() }
+            else { sheetLifetime.invalidate() }
+        }
+    }
 
     let store: TrainerPackStore
     private let application: TrainerApplicationCoordinator
@@ -146,6 +162,14 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     package func remove(_ row: Row) {
+        guard rows.contains(row) else { return }
+        let listed = items.filter { item in
+            guard let id = row.gameID else { return item.name.utf8.elementsEqual(row.id.utf8) }
+            return belongs(item, to: id, named: active[id]?.item)
+        }
+        // Folder observations can advance before reconciliation publishes
+        // the next rows. Never substitute the newly listed items here.
+        guard listed.map(\.removalTarget) == row.removal.targets else { return }
         lastRequest += 1
         let request = lastRequest
         // The name may stand for another pack by now.
@@ -153,10 +177,6 @@ package final class TrainerPackLibrary: ObservableObject {
             notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
             scan()
             return
-        }
-        let listed = items.filter { item in
-            guard let id = row.gameID else { return item.name == row.id }
-            return belongs(item, to: id, named: active[id]?.item)
         }
         let store = store
         notice = nil
@@ -209,7 +229,9 @@ package final class TrainerPackLibrary: ObservableObject {
 
     /// Whether an item is this game's. An unusable one no longer says whose it is, so its name has to do.
     private func belongs(_ item: TrainerPackStore.Item, to id: String, named name: String?) -> Bool {
-        item.candidate.map { $0.manifest.id == id } ?? (item.name == name)
+        if let candidate = item.candidate { return candidate.manifest.id == id }
+        guard let name else { return false }
+        return item.name.utf8.elementsEqual(name.utf8)
     }
 
     /// The usable item of each game. The highest version wins; a tie keeps the one in use.
@@ -543,6 +565,7 @@ package final class TrainerPackLibrary: ObservableObject {
         let candidates = candidates
         var next: [Row] = active.keys.sorted().map { id in
             let current = active[id]!
+            let listed = items.filter { belongs($0, to: id, named: current.item) }
             var status = Status.installed
             var detail: String?
             if trials[id]?.phase == .starting { status = .starting }
@@ -551,28 +574,29 @@ package final class TrainerPackLibrary: ObservableObject {
                 else if offered.fingerprint != current.fingerprint {
                     status = .updating(version: offered.manifest.packVersion, hold: hold(id, current, offered))
                 }
-            } else if let item = items.first(where: { belongs($0, to: id, named: current.item) }) {
+            } else if let item = listed.first {
                 if case .failure(let problem) = item.result {
                     status = .refused(problem.token(item.name))
                     detail = problem.description
                     logOnce(item.name, problem)
                 }
             } else { status = .removing(hold: hold(id, current, nil)) }
-            return Row(id: id, gameID: id, name: current.manifest.displayName, version: current.manifest.packVersion,
-                       status: status, detail: detail)
+            return Row(id: id, name: current.manifest.displayName, version: current.manifest.packVersion,
+                       status: status, detail: detail, removal: .init(gameID: id, targets: listed.map(\.removalTarget)))
         }
         for item in items where !active.contains(where: { belongs(item, to: $0.key, named: $0.value.item) && $0.value.item == item.name }) {
+            let removal = Row.Removal(gameID: nil, targets: [item.removalTarget])
             switch item.result {
             case .failure(let problem):
-                next.append(Row(id: item.name, gameID: nil, name: item.name, version: nil,
-                                status: .refused(problem.token(item.name)), detail: problem.description))
+                next.append(Row(id: item.name, name: item.name, version: nil,
+                                status: .refused(problem.token(item.name)), detail: problem.description, removal: removal))
                 logOnce(item.name, problem)
             case .success(let candidate):
                 let reason = candidates[candidate.manifest.id]?.item == item.name ? reason(candidate)
                     : TrainerTextToken(key: "host.modules.refused.otherCopy")
                 guard let reason else { continue }
-                next.append(Row(id: item.name, gameID: nil, name: candidate.manifest.displayName,
-                                version: candidate.manifest.packVersion, status: .refused(reason), detail: item.name))
+                next.append(Row(id: item.name, name: candidate.manifest.displayName,
+                                version: candidate.manifest.packVersion, status: .refused(reason), detail: item.name, removal: removal))
             }
         }
         if rows != next { rows = next }

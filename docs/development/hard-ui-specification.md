@@ -86,7 +86,7 @@ Choose from [`TrainerSemanticIcon`](../../Sources/Core/UI/TrainerSemanticIcon.sw
 
 ## Changing Core's views
 
-A change here reaches every game. Look at it in the App in English and Chinese, at the narrowest window, with a wide shortcut assigned. Many past layout defects passed the tests. [`DeclaredPackJourney`](../../tests/fixtures/swift/DeclaredPackJourney.swift) checks the geometry and lock slots of metric cards. The [release checklist](release-checklist.md) lists what to try in a release build.
+A change here reaches every game. Look at it in the App in English and Chinese, at the narrowest window, with a wide shortcut assigned. Many past layout defects passed the tests. [`DeclaredPackJourney`](../../tests/core_journeys/DeclaredPackJourney.swift) checks the geometry and lock slots of metric cards. The [release checklist](release-checklist.md) lists what to try in a release build.
 
 ### Looks the owner chose
 

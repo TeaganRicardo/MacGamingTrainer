@@ -176,8 +176,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     # Its isolated interpreter cannot resolve the retired Python framing code.
     independent = root / "exchange"
     independent.mkdir()
-    for name in ("portable_worker_fixture.py", "macos_fixture_policy.py"):
-        shutil.copy2(ROOT / "tests" / name, independent)
+    shutil.copy2(ROOT / "tests/portable_worker_fixture.py", independent)
+    shutil.copy2(ROOT / "tests/macos_fixture_policy.py", independent)
     shutil.copy2(ROOT / "tests/fixtures/reference_fixture/worker_exchange_probe.py", independent)
     # The copied launcher owns the native watchdog inside this Python child.
     subprocess.run(

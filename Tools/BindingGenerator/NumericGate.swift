@@ -4,9 +4,9 @@ import Foundation
 enum NumericGate {
     private static let components: Set<String> = [
         "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",
-        "TrainerPercentageSettingRow", "TrainerVitalMetricCard", "TrainerAmountMetricCard",
+        "TrainerPercentageSettingRow", "TrainerVitalMetricCard",
         "TrainerCounterMetricCard", "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
-        "TrainerCheatMultiplierCard", "TrainerCheatMultiplierRow",
+        "TrainerFeatureMultiplierRow",
     ]
     private static let node = try! NSRegularExpression(pattern:
         #"^\((?:[a-z_]+=)?(?:unresolved_(?:decl_ref|dot|member)_expr|type_(?:un)?qualified_ident) [^\n]*?\b(?:name|field|id)="([^"]+)""#)

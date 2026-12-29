@@ -25,6 +25,10 @@ private let waitBudget: TimeInterval = 4.0
 enum RenameCompletionJourney {
     @MainActor
     static func run(_ args: [String]) throws {
+        guard let first = TrainerSaveSnapshot(row: ["id": "caf\u{e9}", "name": "same"]),
+              let other = TrainerSaveSnapshot(row: ["id": "cafe\u{301}", "name": "same"]),
+              first != other else { fail("distinct Worker keys shared a backup row") }
+
         let process = BackendProcess(
             executableURL: URL(fileURLWithPath: args[1]),
             argumentsPrefix: ["-u"],
@@ -49,7 +53,8 @@ enum RenameCompletionJourney {
         }
 
         var callbackName: String?
-        model.rename(id: "snap", name: "new") { _ in
+        let original = model.snapshots[0]
+        model.rename(original, name: "new") { _ in
             callbackName = model.snapshots.first?.name
         }
         guard waitUntil(waitBudget, { callbackName != nil && !model.busy }) else {
@@ -58,6 +63,34 @@ enum RenameCompletionJourney {
         if callbackName != "new" {
             fail("rename completion ran before updated snapshot was visible: \(callbackName ?? "nil")")
         }
+        let renamed = model.snapshots[0]
+        model.protect(original, protected: false)
+        if model.busy { fail("superseded backup menu changed protection") }
+        // Old rows can still be visible after losing the listing. In
+        // particular, an old menu must not opt a backup into cleanup.
+        model.refresh()
+        guard waitUntil(waitBudget, { !model.busy && model.snapshots.first?.name == "new" }) else {
+            fail("expected the stale backup to remain visible")
+        }
+        var refused: Bool?
+        model.rename(renamed, name: "stale") { refused = $0 }
+        guard waitUntil(waitBudget, { !model.busy && refused != nil }) else { fail("stale rename lost completion") }
+        model.protect(renamed, protected: false)
+        guard waitUntil(waitBudget, { !model.busy }) else { fail("protection did not settle") }
+        let log = URL(fileURLWithPath: args[2]).deletingPathExtension().appendingPathExtension("writes")
+        let writes = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        if refused != false || writes != ["core.save.rename"] {
+            fail("stale backup controls wrote after a failed observation: \(writes)")
+        }
+        model.refresh()
+        guard waitUntil(waitBudget, { !model.busy && model.snapshots.first?.name == "old" }) else {
+            fail("fresh backup inventory missing")
+        }
+        let observed = model.snapshots[0]
+        model.protect(observed, protected: false)
+        guard waitUntil(waitBudget, { !model.busy && model.notice == "host.save.notice.protectionSaved" }) else {
+            fail("fresh backup could not change protection")
+        }
         session.stop()
         _ = waitUntil(waitBudget) { !session.isStarted }
 
@@ -65,7 +98,7 @@ enum RenameCompletionJourney {
         // worker exits. The completion must still fire with failure so the
         // View can discard its optimistic pendingRenameNames entry.
         var stoppedCompletion: Bool?
-        model.rename(id: "snap", name: "offline") { success in
+        model.rename(observed, name: "offline") { success in
             stoppedCompletion = success
         }
         guard waitUntil(0.2, { stoppedCompletion != nil }) else {

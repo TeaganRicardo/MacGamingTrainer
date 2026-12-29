@@ -413,11 +413,8 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             localization: localization,
             theme: theme
         ) {
-            self.saveManager.refresh()
             let editor = self.backupEditor(localization: localization, theme: theme)
-            return TrainerToolWindowContent(canClose: { !self.saveManager.busy }) {
-                TrainerSaveManagerView(model: self.saveManager, managedBackupEditor: editor)
-            }
+            return self.saveManager.windowContent(managedBackupEditor: editor)
         }
     }
 
@@ -700,33 +697,6 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     }
 }
 
-extension TrainerGameContext where Module: TrainerGameModule {
-    package convenience init() {
-        self.init(session: TrainerBackendSession(bundledFor: Module.descriptor, acquireTargetOwnership: {
-            try TrainerTargetOwnership.acquire(for: Module.descriptor)
-        }), startsBackendOnDemand: true)
-    }
-
-    package convenience init(localization: TrainerLocalizationStore) {
-        self.init()
-        registerPresentation(localization)
-    }
-
-    convenience init(
-        session: TrainerBackendSession,
-        backendScriptURL: URL? = nil,
-        logSink: TrainerLogSink? = nil,
-        targetMonitor: TrainerTargetProcessMonitor? = nil,
-        localization: TrainerLocalizationStore? = nil,
-        startsBackendOnDemand: Bool = false,
-        makeModel: ((TrainerModuleServices) -> Module.Model)? = nil
-    ) {
-        self.init(identity: TrainerGameIdentity(Module.self), session: session, backendScriptURL: backendScriptURL,
-                  logSink: logSink, targetMonitor: targetMonitor, localization: localization,
-                  startsBackendOnDemand: startsBackendOnDemand, makeModel: makeModel ?? Module.makeModel)
-    }
-}
-
 /// The unknown-outcome lock of a context that has left, with the last game
 /// process it had seen when the lock began.
 struct TrainerRestartLock {
@@ -860,14 +830,9 @@ package struct TrainerModuleVersion {
     let version: String
     let presentationKeyPrefix: String
     let makeContext: () -> AnyTrainerGameContext
+}
 
-    package init<Module: TrainerGameModule>(_ version: String, makeContext: @escaping @MainActor () -> TrainerGameContext<Module>) {
-        id = Module.descriptor.id
-        self.version = version
-        presentationKeyPrefix = Module.presentationKeyPrefix
-        self.makeContext = { AnyTrainerGameContext(makeContext(), version: version) }
-    }
-
+extension TrainerModuleVersion {
     /// A pack is read and checked before this; only opening it is left.
     init(_ pack: TrainerGamePack, defaults: UserDefaults, shortcutStorageAllowed: Bool = true, allowShortcutPersistence: Bool = true) {
         id = pack.identity.descriptor.id

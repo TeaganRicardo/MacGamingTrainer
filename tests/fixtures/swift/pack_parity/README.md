@@ -12,6 +12,13 @@ released Workers, edits available detached settings through native controls,
 checks fresh scoped replies, retains distinct page/Worker identities and
 retires every Worker. No current game owner assertion code is compiled.
 
+A pin can set `fourColumnSectionEn760` to the section whose expanded dashboard
+must keep four columns in English at 760 points. The same co-install run
+measures the first two rows of that section's expandable grid, using the
+released Pack's controls and translations. This opt-in keeps adaptive wrapping
+available to other dashboards. Each selected tag gets one layout check,
+even when it appears in multiple cohorts.
+
 ```sh
 # CI provides a read-only GH_TOKEN to download the immutable release assets.
 python3 tests/stage5_pack_parity.py --compatibility representative --verifier "$verifier"

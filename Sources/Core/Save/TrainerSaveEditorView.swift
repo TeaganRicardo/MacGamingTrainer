@@ -4,6 +4,7 @@ import SwiftUI
 package struct TrainerSaveEditorView: View {
     @StateObject private var model: TrainerSaveEditorModel
     @State private var showingRecovery = false
+    @State private var recoveryLifetime = UUID()
     @State private var retiredDraftsExpanded = false
     private let titleKey: String
     private let domainIcons: [String: TrainerSemanticIcon]
@@ -107,23 +108,18 @@ package struct TrainerSaveEditorView: View {
                 model.selectedSourceID = loadedSourceID
                 return
             }
-            if model.hasUnsavedDrafts { model.confirmingRead = true } else { model.openSelection() }
+            model.requestRead()
         }
-        .confirmationDialog(text("host.saveEditor.readConfirm"), isPresented: $model.confirmingRead) {
-            Button(text("host.saveEditor.read"), role: .destructive, action: model.openSelection)
-            Button(text("host.cancel"), role: .cancel) { model.selectedSourceID = loadedSourceID }
+        .confirmationDialog(text("host.saveEditor.readConfirm"), isPresented: .constant(model.confirmingRead),
+                            presenting: model.readQuestion) { question in
+            Button(text("host.saveEditor.read"), role: .destructive) { model.resolveRead(question.id, discard: true) }
+            Button(text("host.cancel"), role: .cancel) { model.resolveRead(question.id, discard: false) }
         }
-        .sheet(isPresented: $showingRecovery, onDismiss: {
-            model.resetRepairPlan()
-            if model.repairReceipt != nil { model.refreshInventory() }
-        }) {
-            TrainerSaveRecoveryView(model: model)
-                .background(closeConfirmation(presented: model.confirmingClose))
-        }
+        .background(recoveryPresenter)
         .sheet(item: Binding(
             get: { model.editingRow },
-            set: { next in
-                if next == nil, let current = model.editingRow {
+            set: { [detailID = model.detailID] next in
+                if next == nil, model.detailID == detailID, let current = model.editingRow {
                     model.discardDraft(current, workspace: model.workspaceID)
                 }
             }
@@ -133,11 +129,36 @@ package struct TrainerSaveEditorView: View {
                     .id(model.detailID)
                     .background(closeConfirmation(presented: model.confirmingClose))
             } else {
-                TrainerSaveEvidenceSheet(row: row, dismiss: model.dismissDetail)
-                    .background(closeConfirmation(presented: model.confirmingClose))
+                TrainerSaveEvidenceSheet(row: row) { [detailID = model.detailID] in
+                    guard detailID == model.detailID else { return }
+                    model.dismissDetail()
+                }
+                .background(closeConfirmation(presented: model.confirmingClose))
             }
         }
         .background(closeConfirmation(presented: model.confirmingClose && model.editingRow == nil && !showingRecovery))
+    }
+
+    // A rapid reopen can otherwise enqueue two native sheets while AppKit
+    // retires the first presenter. Replace just the presenter, keeping the
+    // editor, its draft and keyboard focus alive.
+    private var recoveryPresenter: some View {
+        let lifetime = recoveryLifetime
+        let presented = Binding(
+            get: { showingRecovery && lifetime == recoveryLifetime },
+            set: { if lifetime == recoveryLifetime { showingRecovery = $0 } }
+        )
+        return Color.clear.frame(width: 0, height: 0)
+            .sheet(isPresented: presented, onDismiss: {
+                guard lifetime == recoveryLifetime else { return }
+                recoveryLifetime = UUID()
+                model.resetRepairPlan()
+                if model.repairReceipt != nil { model.refreshInventory() }
+            }) {
+                TrainerSaveRecoveryView(model: model, showingRecovery: presented)
+                    .background(closeConfirmation(presented: model.confirmingClose))
+            }
+            .id(lifetime)
     }
 
     private func closeConfirmation(presented: Bool) -> some View {
@@ -164,7 +185,7 @@ package struct TrainerSaveEditorView: View {
     private func requestCurrentSourceRead() {
         guard !model.busy, !loadedSourceID.isEmpty else { return }
         model.selectedSourceID = loadedSourceID
-        if model.hasUnsavedDrafts { model.confirmingRead = true } else { model.openSelection() }
+        model.requestRead()
     }
 
     private var headerBar: some View {
@@ -243,6 +264,7 @@ package struct TrainerSaveEditorView: View {
         } trailing: {
             Button {
                 model.query(offset: model.offset)
+                if !model.hasCurrentReview { model.refreshReview() }
             } label: {
                 TrainerGlyph(.refresh)
             }
@@ -384,16 +406,27 @@ package struct TrainerSaveEditorView: View {
 
     private var changes: some View {
         let baseline = model.review.baselineGeneration
+        let identity = model.reviewIdentity
+        let accepts = {
+            model.hasCurrentReview && model.language == localization.language && identity == model.reviewIdentity
+        }
         return VStack(alignment: .leading, spacing: theme.controlPadding) {
             TrainerSaveEditorReviewHeader(
                 title: text("host.saveEditor.review") + " (\(model.review.count))",
                 discardTitle: text("host.saveEditor.discardPrompt.discard"),
-                discardEnabled: !model.busy && model.canEditRows,
+                discardEnabled: accepts() && !model.busy && model.canEditRows,
                 applyTitle: text("host.saveEditor.applyChanges"),
-                applyEnabled: model.canApply,
-                onDiscard: { model.cancel(baseline: baseline) },
-                onApply: { model.apply(baseline: baseline) }
+                applyEnabled: accepts() && model.canApply,
+                onDiscard: {
+                    guard accepts() else { return }
+                    model.cancel(baseline: baseline)
+                },
+                onApply: {
+                    guard accepts() else { return }
+                    model.apply(baseline: baseline)
+                }
             )
+            .id(identity)
             if let error = model.review.validationError {
                 TrainerInlineNotice(color: theme.warning) {
                     Text(localization.string(error.presentation, arguments: error.arguments))
@@ -412,14 +445,16 @@ package struct TrainerSaveEditorView: View {
                                     Text(action.name).font(.subheadline.weight(.semibold))
                                     Spacer()
                                     Button {
+                                        guard accepts() else { return }
                                         model.unstage(action.id, baseline: baseline)
                                     } label: {
                                         TrainerGlyph(.trash)
                                     }
                                     .buttonStyle(.borderless)
+                                    .id(identity)
                                     .help(text("host.saveEditor.remove"))
                                     .accessibilityIdentifier("saveEditor.remove." + action.id)
-                                    .disabled(!model.canEditEntry(action.id, baseline: baseline))
+                                    .disabled(!accepts() || !model.canEditEntry(action.id, baseline: baseline))
                                 }
                                 Text(action.before + " → " + action.after)
                                     .font(.caption.monospacedDigit())

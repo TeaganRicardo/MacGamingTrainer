@@ -22,6 +22,7 @@ final class RetentionWorker: WorkerAdapter {
     private var policy: URL { service.saveRoot.appendingPathComponent("automatic-backup-policy.json") }
     private let target: RetentionTarget
     private let trace: FileHandle
+    private var nextListing: [String: Any]?
 
     init(dataDirectory: URL) throws {
         let workspace = WorkerConfiguration.manifestURL.deletingLastPathComponent()
@@ -65,6 +66,11 @@ final class RetentionWorker: WorkerAdapter {
             try Data("incomplete".utf8).write(to: capture.appendingPathComponent("Profile1.sav"))
             try writeSaveJSON(["snapshotId": "snap-20260101-000000-00000000", "preserveCurrent": true, "stagedAt": "now"],
                               at: service.staged)
+        case "fixture.next_listing":
+            nextListing = params
+        case "core.save.list" where nextListing != nil:
+            defer { nextListing = nil }
+            return WorkerReply(nextListing!)
         case "fixture.seed_later_version":
             // What a later version may leave in the same data folder.
             let backup = try service.backup()

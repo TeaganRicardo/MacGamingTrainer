@@ -5,7 +5,7 @@ import XCTest
 final class ModuleResourceTests: XCTestCase {
     private func withResources(_ run: (URL) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let alpha = root.appendingPathComponent("Modules/alpha")
+        let alpha = root.appendingPathComponent("Resources/Modules/alpha")
         try FileManager.default.createDirectory(at: alpha, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try Data(#"{"entries":{}}"#.utf8).write(to: root.appendingPathComponent("flat_only.json"))
@@ -23,7 +23,7 @@ final class ModuleResourceTests: XCTestCase {
     func testResourcesStayWithinTheirModuleNamespace() throws {
         try withResources { root in
             func resource(_ id: String, _ path: String) -> URL? {
-                TrainerModuleResources.url(moduleID: id, relativePath: path, extraRoots: [root], environment: [:])
+                GamePackLocation.bundled(moduleID: id, contentsURL: root).resourceURL(relativePath: path)
             }
 
             XCTAssertNotNil(resource("alpha", "alpha.en.json"))
@@ -31,6 +31,13 @@ final class ModuleResourceTests: XCTestCase {
             XCTAssertNil(resource("alpha", "../b.json"))
             XCTAssertNil(resource("alpha", "flat_only.json"))
             XCTAssertNil(resource("beta", "alpha.en.json"))
+            let folder = root.appendingPathComponent("Resources/Modules/alpha")
+            let directory = folder.appendingPathComponent("folder.json")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            XCTAssertNil(resource("alpha", "folder.json"))
+            let link = folder.appendingPathComponent("alias.json")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder.appendingPathComponent("alpha.en.json"))
+            XCTAssertNil(resource("alpha", "alias.json"))
         }
     }
 
@@ -69,6 +76,23 @@ final class ModuleResourceTests: XCTestCase {
         }
     }
 
+    func testStringTableChecksVersionSpellingIndependentlyOfOtherNumbers() throws {
+        let valid = #"{"extra":[0,1.0,2],"schemaVersion":1,"entries":{"zero":"0","one":"\u0031"}}"#
+        XCTAssertEqual(try TrainerJSON.moduleStringEntries(Data(valid.utf8)), ["zero": "0", "one": "1"])
+
+        let unsupported = #"{"extra":1,"schemaVersion":1e0,"entries":{}}"#
+        XCTAssertThrowsError(try TrainerJSON.moduleStringEntries(Data(unsupported.utf8))) { error in
+            guard case TrainerJSON.ModuleStringTableError.unsupportedVersion = error else {
+                return XCTFail("Lost the unsupported version diagnostic: \(error)")
+            }
+        }
+        for invalid in [#"{"extra":{"x":1,"\u0078":2},"entries":{}}"#,
+                        #"{"extra":[1,],"entries":{}}"#,
+                        #"{"schemaVersion":1,"entries":{"zero":0}}"#] {
+            XCTAssertThrowsError(try TrainerJSON.moduleStringEntries(Data(invalid.utf8)))
+        }
+    }
+
     func testStringTableSchemaRejectsMalformedEntries() {
         for payload in [#"{"schemaVersion":1}"#, #"{"schemaVersion":1,"entries":null}"#,
                         #"{"schemaVersion":1,"entries":[]}"#, #"{"schemaVersion":1,"entries":{"key":1}}"#,
@@ -80,10 +104,10 @@ final class ModuleResourceTests: XCTestCase {
 
     func testUnsupportedTableDoesNotLoadOrDisableOtherLanguages() throws {
         try withResources { root in
-            let path = root.appendingPathComponent("Modules/alpha/alpha.en.json")
+            let path = root.appendingPathComponent("Resources/Modules/alpha/alpha.en.json")
             let newer = Data(#"{"schemaVersion":2,"entries":{"alpha.title":"Unsupported title"}}"#.utf8)
             try newer.write(to: path)
-            let table = TrainerModuleStringTable(moduleID: "alpha", extraRoots: [root], environment: [:])
+            let table = TrainerModuleStringTable(packLocation: .bundled(moduleID: "alpha", contentsURL: root))
             XCTAssertEqual(table.string("alpha.title", language: .en), "alpha.title")
             XCTAssertEqual(table.string("alpha.title", language: .zhCN), "标题")
             XCTAssertFalse(table.hasKey("alpha.title"))
@@ -123,7 +147,7 @@ final class ModuleResourceTests: XCTestCase {
     func testStringTablesResolveArgumentsWithoutReinterpretingPlaceholders() throws {
         try withResources { root in
             let table = TrainerModuleStringTable(
-                moduleID: "alpha", extraRoots: [root], environment: [:],
+                packLocation: .bundled(moduleID: "alpha", contentsURL: root),
                 transform: { text, language in
                     text.replacingOccurrences(of: "{term:greeting}", with: language == .en ? "Hello" : "你好")
                 }

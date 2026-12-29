@@ -60,6 +60,32 @@ func enableNativeAccessibility() {
     NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
 }
 
+/// Dispatch only to the fixture's attached AppKit sheet or its blocked
+/// parent. No foreground activation or system-wide input is needed.
+enum FixtureSheetGesture {
+    case returnKey, escape, parentClick
+
+    @MainActor func send(toSheetOf parent: NSWindow) {
+        guard let sheet = parent.attachedSheet, sheet.isVisible else { fatalError("Missing native sheet") }
+        let target = self == .parentClick ? parent : sheet
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        let event: NSEvent?
+        switch self {
+        case .returnKey, .escape:
+            let value = self == .escape ? "\u{1b}" : "\r"
+            event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: timestamp,
+                                     windowNumber: target.windowNumber, context: nil, characters: value,
+                                     charactersIgnoringModifiers: value, isARepeat: false, keyCode: self == .escape ? 53 : 36)
+        case .parentClick:
+            event = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 10, y: 10), modifierFlags: [],
+                                       timestamp: timestamp, windowNumber: target.windowNumber, context: nil,
+                                       eventNumber: 1, clickCount: 1, pressure: 1)
+        }
+        guard let event, event.window === target else { fatalError("Lost fixture input target") }
+        NSApp.sendEvent(event)
+    }
+}
+
 /// A fixture can assert control behavior only while its window and input
 /// episode remain owned. Unexpected input produces a nonpassing attempt.
 @MainActor

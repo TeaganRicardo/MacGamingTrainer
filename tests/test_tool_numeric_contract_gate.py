@@ -373,7 +373,7 @@ let title = "6 × 4"
     # must still be reviewed. No new TrainerPercentField is authored below.
     newline = chr(10)
     existing_line = 'let countEditor = TrainerCore.TrainerNumberField()' + newline
-    for renderer in ("TrainerCheatMultiplierCard", "TrainerCheatMultiplierRow"):
+    for renderer in ("TrainerMultiplierMetricCard", "TrainerFeatureMultiplierRow"):
         authored.write_text(existing_line + newline.join((
             f'let multiplier = TrainerCore.{renderer}(field: Existing.percentField)',
             f'let label = "{renderer}(150%)" // not a second editor',
@@ -455,7 +455,7 @@ let title = "6 × 4"
         custom.write_text(source + "\n")
         result = linux_runner("unbundled")
         assert result.returncode == 1 and "Custom.swift: TrainerNumberField: expected" in result.stderr, result
-    for renderer in ("TrainerCheatMultiplierCard", "TrainerCheatMultiplierRow"):
+    for renderer in ("TrainerMultiplierMetricCard", "TrainerFeatureMultiplierRow"):
         custom.write_text(f"let editor = {renderer}(field: Existing.percentField)" + newline, encoding="utf-8")
         result = linux_runner("unbundled")
         assert result.returncode == 1 and f"Custom.swift: {renderer}: expected" in result.stderr, result

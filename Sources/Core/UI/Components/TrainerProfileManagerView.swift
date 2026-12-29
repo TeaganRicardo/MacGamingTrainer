@@ -87,7 +87,13 @@ package struct TrainerProfileManagerView: View {
 
     @State private var selection = TrainerProfileSelection()
     @State private var lifetime = TrainerSheetLifetime()
-    @State private var newerToDelete: TrainerProfileEntry?
+    private struct Deletion {
+        let id = UUID()
+        let entry: TrainerProfileEntry
+    }
+
+    @State private var rowID = UUID()
+    @State private var newerToDelete: Deletion?
     @State private var exportError = false
 
     let labels: TrainerProfileManagerLabels
@@ -119,9 +125,15 @@ package struct TrainerProfileManagerView: View {
     private var canUseSelection: Bool { canAct && selectedEntry != nil }
     private func can(_ command: BackendManagementCommand) -> Bool { canAct && issues[command] == nil }
     private var deletion: BackendManagementCommand { selectedEntry?.isNewer == true ? .manageNewerProfile : .deleteProfile }
+    private var canManageNewer: Bool { actions.manageNewer != nil && can(.manageNewerProfile) }
+    private var canDelete: Bool { selectedEntry?.isNewer == true ? canManageNewer : can(.deleteProfile) }
 
     package var body: some View {
         let presentationID = lifetime.id
+        let row = rowID
+        let draft = selection.draftID
+        let displayed = selectedEntry
+        let acceptsRow = { lifetime.accepts(presentationID) && rowID == row && selectedEntry == displayed }
         TrainerSheetScaffold(title: labels.title, icon: TrainerSemanticIcon.Tool.profiles, width: 620, minimumWidth: 360) {
             TrainerLoadingIndicator()
                 .opacity(busy || selection.saving ? 1 : 0)
@@ -141,11 +153,13 @@ package struct TrainerProfileManagerView: View {
                 TrainerPrimaryActionButton(title: labels.save,
                     enabled: can(.saveProfile) && !selection.trimmedName.isEmpty,
                     widthRole: .sheet) {
-                    guard lifetime.accepts(presentationID), can(.saveProfile), let request = selection.beginSave() else { return }
+                    guard lifetime.accepts(presentationID), can(.saveProfile),
+                          let request = selection.beginSave(for: draft) else { return }
                     actions.save(request.name) { succeeded in
                         selection.completeSave(request, succeeded: succeeded)
                     }
                 }
+                .id(draft)
                 .help(issues[.saveProfile] ?? labels.explanation)
             }
             Divider()
@@ -156,52 +170,55 @@ package struct TrainerProfileManagerView: View {
                     TrainerEmptyState(text: labels.empty).transition(.opacity)
                 } else {
                     Picker(labels.picker, selection: $selection.selectedID) {
-                        ForEach(entries) { entry in Text(profileTitle(entry)).tag(entry.id) }
+                        ForEach(entries, id: \.pickerID) { entry in Text(profileTitle(entry)).tag(entry.pickerID) }
                     }
                     .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
                     HStack(spacing: theme.compactControlSpacing) {
                         TrainerPrimaryActionButton(title: labels.load,
                             enabled: canUseSelection && loadEnabled && can(.loadProfile) && selectedEntry?.isNewer == false,
                             widthRole: .sheet) {
-                            guard lifetime.accepts(presentationID), canUseSelection, loadEnabled, can(.loadProfile),
-                                  let selectedEntry, !selectedEntry.isNewer else { return }
-                            actions.load(selectedEntry.name)
+                            guard acceptsRow(), loadEnabled, can(.loadProfile), let displayed, !displayed.isNewer else { return }
+                            actions.load(displayed.name)
                         }
                         .help(loadHelp)
                         Button(role: .destructive) {
-                            guard lifetime.accepts(presentationID), can(deletion), let selectedEntry else { return }
-                            if selectedEntry.isNewer { newerToDelete = selectedEntry }
-                            else { actions.delete(selectedEntry.name) }
+                            guard acceptsRow(), canDelete, let displayed else { return }
+                            if displayed.isNewer { newerToDelete = Deletion(entry: displayed) }
+                            else { actions.delete(displayed.name) }
                         } label: {
                             Label(localization.localized("host.delete"), trainerIcon: .trash)
                         }
-                        .disabled(!canUseSelection || !can(deletion))
+                        .disabled(!canUseSelection || !canDelete)
                         .help(issues[deletion] ?? "")
                         Spacer()
                     }
-                    if let entry = selectedEntry, entry.isNewer, let manage = actions.manageNewer {
+                    .id(row)
+                    if let entry = displayed, entry.isNewer, let manage = actions.manageNewer {
                         HStack(spacing: theme.compactControlSpacing) {
                             Button(localization.localized("host.profile.exportOriginal")) {
-                                guard lifetime.accepts(presentationID), can(.manageNewerProfile) else { return }
+                                guard acceptsRow(), canManageNewer else { return }
                                 exportError = false
                                 manage(.export, entry.id, nil) { encoded, success in
-                                    guard lifetime.accepts(presentationID), success else { return }
-                                    exportOriginal(encoded, entry: entry)
+                                    guard acceptsRow(), success else { return }
+                                    exportOriginal(encoded, entry: entry, acceptsRow: acceptsRow)
                                 }
                             }
                             .disabled(!can(.manageNewerProfile))
                             .help(issues[.manageNewerProfile] ?? newerExplanation)
                             Button(localization.localized("host.profile.saveCopy")) {
-                                guard lifetime.accepts(presentationID), can(.manageNewerProfile),
-                                      let request = selection.beginSave() else { return }
+                                guard acceptsRow(), canManageNewer,
+                                      !entry.name.utf8.elementsEqual(selection.trimmedName.utf8),
+                                      let request = selection.beginSave(for: draft) else { return }
                                 manage(.copy, entry.id, request.name) { _, success in
                                     selection.completeSave(request, succeeded: success)
                                 }
                             }
+                            .id(draft)
                             .disabled(!can(.manageNewerProfile) || selection.trimmedName.isEmpty
                                       || entry.name.utf8.elementsEqual(selection.trimmedName.utf8))
                             .help(issues[.manageNewerProfile] ?? localization.localized("host.profile.copyHelp"))
                         }
+                        .id(row)
                     }
                     if selectedEntry?.isNewer == true {
                         Text(newerExplanation)
@@ -225,32 +242,45 @@ package struct TrainerProfileManagerView: View {
             HStack {
                 Spacer()
                 Button(localization.localized("host.done")) {
-                    guard lifetime.accepts(presentationID) else { return }
-                    dismiss()
+                    dismiss(presentationID)
                 }
                 .disabled(busy || selection.saving)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .trainerSheetDoneGestures(enabled: lifetime.accepts(presentationID) && !busy && !selection.saving) {
-            dismiss()
+            dismiss(presentationID)
         }
         .onChange(of: entries, initial: true) { _, _ in reconcileSelection() }
         .onChange(of: selection.savedNameToSelect) { _, _ in reconcileSelection() }
-        .onAppear { lifetime.appear() }
-        .onDisappear { lifetime.invalidate(); selection.invalidateSave() }
-        .confirmationDialog(localization.localized("host.profile.deleteNewer"), isPresented: Binding(
-            get: { newerToDelete != nil }, set: { if !$0 { newerToDelete = nil } }
-        ), titleVisibility: .visible, presenting: newerToDelete) { entry in
-            Button(localization.localized("host.delete"), role: .destructive) {
-                guard lifetime.accepts(presentationID), can(.manageNewerProfile),
-                      entries.contains(where: { $0.id == entry.id && $0.isNewer }) else { return }
-                actions.manageNewer?(.delete, entry.id, nil) { _, _ in }
-            }
-            Button(localization.localized("host.cancel"), role: .cancel) {}
-        } message: { entry in
-            Text(entry.name)
+        // Replace native buttons and retire retained callbacks even if the
+        // next inventory reuses a profile ID, or a removed row reappears.
+        .onChange(of: selectedEntry) {
+            rowID = UUID()
+            newerToDelete = nil
+            exportError = false
         }
+        .onChange(of: canManageNewer) { if !canManageNewer { newerToDelete = nil } }
+        // SwiftUI can dismiss the dialog before invoking a button. Each
+        // button resolves only the specific question that created it.
+        .confirmationDialog(localization.localized("host.profile.deleteNewer"),
+                             isPresented: .constant(newerToDelete != nil),
+                             titleVisibility: .visible, presenting: newerToDelete) { question in
+            Button(localization.localized("host.delete"), role: .destructive) {
+                guard lifetime.accepts(presentationID), newerToDelete?.id == question.id else { return }
+                newerToDelete = nil
+                guard canManageNewer, selectedEntry == question.entry else { return }
+                actions.manageNewer?(.delete, question.entry.id, nil) { _, _ in }
+            }
+            Button(localization.localized("host.cancel"), role: .cancel) {
+                if newerToDelete?.id == question.id { newerToDelete = nil }
+            }
+        } message: { question in
+            Text(question.entry.name)
+        }
+        .id(presentationID)
+        .onAppear { lifetime.appear() }
+        .onDisappear { invalidate() }
     }
 
     private func profileTitle(_ entry: TrainerProfileEntry) -> String {
@@ -263,13 +293,13 @@ package struct TrainerProfileManagerView: View {
         return entry.title
     }
 
-    private func exportOriginal(_ encoded: String?, entry: TrainerProfileEntry) {
+    private func exportOriginal(_ encoded: String?, entry: TrainerProfileEntry, acceptsRow: @escaping () -> Bool) {
         guard let encoded, let bytes = Data(base64Encoded: encoded) else { exportError = true; return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = entry.name.replacingOccurrences(of: ":", with: "-") + ".json"
         panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
+            guard acceptsRow(), response == .OK, let url = panel.url else { return }
             do { try bytes.write(to: url, options: .atomic) }
             catch { exportError = true }
         }
@@ -279,9 +309,16 @@ package struct TrainerProfileManagerView: View {
         selection.reconcile(entries)
     }
 
-    private func dismiss() {
+    private func invalidate() {
         lifetime.invalidate()
+        newerToDelete = nil
+        exportError = false
         selection.invalidateSave()
+    }
+
+    private func dismiss(_ presentationID: UUID) {
+        guard lifetime.accepts(presentationID), !busy, !selection.saving else { return }
+        invalidate()
         actions.dismiss()
     }
 }

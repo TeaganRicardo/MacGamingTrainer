@@ -1,20 +1,39 @@
 import SwiftUI
 
 struct TrainerSaveRetentionSettings: View {
+    private static let bytesPerMiB = 1024 * 1024
+
     @ObservedObject var model: TrainerSaveManagerModel
-    let onClose: () -> Void
+    @Binding var isPresented: Bool
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var count = ""
     @State private var mebibytes = ""
+    @State private var displayedBudget = ""
     @State private var editing: Set<String> = []
     // Inventory refresh must not resign a focused native editor and its draft.
     @State private var saving = false
 
     private var values: (Int, Int)? {
-        guard let count = Int(count), (1...10000).contains(count),
-              let mib = Int(mebibytes), (1...8_589_934_591).contains(mib) else { return nil }
-        return (count, mib * 1024 * 1024)
+        guard let count = Int(count), (1...10000).contains(count) else { return nil }
+        let limits = TrainerSaveManagerModel.retentionByteRange
+        // Whole MiB are a display unit. A count-only edit or Escape must
+        // preserve the exact observed byte budget, including a partial MiB.
+        if mebibytes == displayedBudget {
+            guard let bytes = model.retention?.maxBytes, limits.contains(bytes) else { return nil }
+            return (count, bytes)
+        }
+        guard let mib = Int(mebibytes), (1...(limits.upperBound / Self.bytesPerMiB)).contains(mib) else { return nil }
+        return (count, mib * Self.bytesPerMiB)
+    }
+
+    private var canSave: Bool {
+        isPresented && !model.busy && !saving && values != nil && model.retention?.writtenByNewerVersion == false
+    }
+
+    private func onClose() {
+        guard !model.busy, !saving else { return }
+        isPresented = false
     }
 
     private var floorHelp: String {
@@ -68,12 +87,12 @@ struct TrainerSaveRetentionSettings: View {
                     .disabled(model.busy || saving)
                     .keyboardShortcut(.defaultAction)
                 Spacer()
-                TrainerPrimaryActionButton(title: localization.localized("host.save.retention.save"), enabled: !model.busy && values != nil, widthRole: .sheet) {
-                    guard let values else { return }
+                TrainerPrimaryActionButton(title: localization.localized("host.save.retention.save"), enabled: canSave, widthRole: .sheet) {
+                    guard canSave, let values else { return }
                     saving = true
                     model.configureRetention(maxCount: values.0, maxBytes: values.1) { success in
                         saving = false
-                        if success { onClose() }
+                        if success { isPresented = false }
                     }
                 }
                 .help(invalidHelp ?? "")
@@ -87,11 +106,20 @@ struct TrainerSaveRetentionSettings: View {
 
     private func setEditing(_ field: String, _ active: Bool) {
         if active { editing.insert(field) } else { editing.remove(field) }
+        if field == "bytes", !active, mebibytes == displayedBudget, let policy = model.retention {
+            showBudget(policy.maxBytes)
+        }
+    }
+
+    private func showBudget(_ bytes: Int) {
+        // Positive byte counts can extend to Int.max in a future observation.
+        displayedBudget = String(1 + (bytes - 1) / Self.bytesPerMiB)
+        mebibytes = displayedBudget
     }
 
     private func refreshDrafts() {
         guard let policy = model.retention else { return }
         if !editing.contains("count") { count = String(policy.maxCount) }
-        if !editing.contains("bytes") { mebibytes = String(max(1, (policy.maxBytes + 1024 * 1024 - 1) / (1024 * 1024))) }
+        if !editing.contains("bytes") { showBudget(policy.maxBytes) }
     }
 }

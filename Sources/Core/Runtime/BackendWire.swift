@@ -793,6 +793,10 @@ struct BackendSaveReply: Codable {
     var folder: String?
     var operation: BackendFields?
 
+    // Keep the receipt and legacy omissions usable. Invalid inventory
+    // metadata must not be mistaken for an absent optional field.
+    private(set) var malformedInventoryMetadata = false
+
     init() {}
 
     init(from decoder: Decoder) throws {
@@ -803,11 +807,15 @@ struct BackendSaveReply: Codable {
         retention = try? fields.decode(BackendFields.self, forKey: .retention)
         storageUsage = try? fields.decode(BackendFields.self, forKey: .storageUsage)
         pendingRestore = try? fields.decode(BackendValue.self, forKey: .pendingRestore)
-        pendingRestoreSnapshotIds = try? fields.decode([String].self, forKey: .pendingRestoreSnapshotIds)
+        do {
+            pendingRestoreSnapshotIds = try fields.decodeIfPresent([String].self, forKey: .pendingRestoreSnapshotIds)
+        } catch { malformedInventoryMetadata = true }
         recoveryPaths = try? fields.decode([String].self, forKey: .recoveryPaths)
         leftovers = try? fields.decode([BackendFields].self, forKey: .leftovers)
         namingWarning = try? fields.decode(String.self, forKey: .namingWarning)
-        stateRefreshFailed = try? fields.decode(Bool.self, forKey: .stateRefreshFailed)
+        do {
+            stateRefreshFailed = try fields.decodeIfPresent(Bool.self, forKey: .stateRefreshFailed)
+        } catch { malformedInventoryMetadata = true }
         folder = try? fields.decode(String.self, forKey: .folder)
         operation = try? fields.decode(BackendFields.self, forKey: .operation)
     }

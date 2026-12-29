@@ -71,7 +71,7 @@ private func verifyMetricReflow() {
     check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
 }
 
-private enum ProbeModule<Page: PageProbeID>: TrainerGameModule {
+private enum ProbeModule<Page: PageProbeID>: FixtureWorkbench {
     static var descriptor: GameModuleDescriptor {
         GameModuleDescriptor(id: Page.id, displayName: Page.id, targetProcessName: Page.id,
             targetBundleIdentifier: "test." + Page.id,
