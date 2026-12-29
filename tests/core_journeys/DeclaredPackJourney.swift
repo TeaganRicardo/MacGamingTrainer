@@ -547,6 +547,23 @@ struct DeclaredPackJourney {
         let base = received!
         var payload = base.result!, report = payload[WorkbenchState.payloadKey] as! [String: Any]
         var fields = report["controls"] as! [String: [String: Any]]
+        // A Worker refusal can leave the last speed visible. A press must
+        // stop polling even if the text field still belongs to this owner.
+        guard let entry = model.shortcuts.entries.first(where: { $0.action.rawValue == "increaseGameSpeed" }),
+              let hold = model.held(entry), let generation = hold.owner(), hold.ready() else {
+            fail("the initial speed reading did not admit a held shortcut")
+        }
+        var disabled = report, controls = fields
+        controls["speed"]?["issue"] = ["key": "host.status.restartRequired"]
+        disabled["controls"] = controls
+        model.applyBackendPayload([WorkbenchState.payloadKey: disabled])
+        guard !hold.ready(), hold.owner() == nil, model.controlGeneration("speed") == generation,
+              model.number("speed") != nil else {
+            fail("a refused speed control kept a hold alive or retired the field")
+        }
+        model.applyBackendPayload(payload)
+        guard hold.ready(), hold.owner() == generation else { fail("a fresh speed press stayed disabled after recovery") }
+
         fields["health"]?.removeValue(forKey: "value")
         report["controls"] = fields
         payload[WorkbenchState.payloadKey] = report
