@@ -10651,7 +10651,7 @@ if __MacGamingTrainerV1 == nil then
           -- Native potion use consumes one room-limited use, then performs
           -- healing, bonuses and reactions. Omit only the use/charge debit.
           UpdateTraitNumber(trait)
-          SpellReloadStarted(user, weaponData)
+          SpellReloadStarted(owner, weaponData)
           local manaRestore = GetTotalHeroTraitValue("PotionManaRestored")
           if manaRestore > 0 then ManaDelta(manaRestore) end
           if HasHeroTraitValue("PotionExCast") then thread(PotionExCast) end
