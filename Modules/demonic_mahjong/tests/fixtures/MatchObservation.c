@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include "MailboxProtocol.h"
 #include "MahjongInventory.h"
+#include "MahjongInventoryMutations.h"
 #include "MahjongMatchMutations.h"
 
 struct Il2CppClass { int id; };
@@ -18,9 +19,12 @@ struct Il2CppObject {
 struct FieldInfo { size_t offset, size; };
 struct MethodInfo { int id; };
 
-static Class unityClass = {1}, intClass = {2}, boolClass = {3}, decimalClass = {4};
-static Method isAlive = {1}, instanceID = {2}, addDraws = {3};
-static int mutations;
+static Class unityClass = {1}, intClass = {2}, boolClass = {3}, decimalClass = {4}, matchListClass = {6};
+static Method isAlive = {1}, instanceID = {2}, addDraws = {3}, addScore = {4}, setScore = {5}, fromInt64 = {6}, subtract = {7}, changeWinSlots = {8}, destroySpirit = {9};
+static int mutations, inventoryMutations;
+static Object *destroyFixtureList;
+static Object **destroyFixtureItems;
+static bool raiseAfterDestroy;
 static bool raiseAfterDraw, replaceAfterDraw;
 static Field staticRoot;
 static Object *currentRoot;
@@ -42,7 +46,7 @@ static Field decimal1 = {offsetof(Object, decimals[1]), sizeof(Object *)};
 static Field *changeRootOnRead, *replaceReferenceOnRead;
 static Object **referenceToReplace, *replacementReference;
 static Object boxedBool = {.klass = &boolClass}, boxedInt = {.klass = &intClass};
-static Object *weakTargets[64];
+static Object *weakTargets[256];
 static uintptr_t nextWeak = 1;
 static uintptr_t weakRef(Object *object, bool resurrection) {
     assert(object && !resurrection && nextWeak < sizeof(weakTargets)/sizeof(*weakTargets));
@@ -68,6 +72,20 @@ static Object *boxedField(Field *field, Object *owner) {
     readField(owner, field, &value);
     return value;
 }
+static Object decimalTarget = {.klass = &decimalClass}, decimalDelta = {.klass = &decimalClass};
+static __int128 fakeDecimal(const int32_t *fields) {
+    assert(((uint32_t)fields[0] & 0xff0000) == 0);
+    unsigned __int128 value = ((unsigned __int128)(uint32_t)fields[1] << 64) |
+        ((uint64_t)(uint32_t)fields[3] << 32) | (uint32_t)fields[2];
+    return (uint32_t)fields[0] >> 31 ? -(__int128)value : (__int128)value;
+}
+static void setFakeDecimal(Object *box, __int128 value) {
+    unsigned __int128 magnitude = value < 0 ? -value : value;
+    box->ints[0] = value < 0 ? (int32_t)UINT32_C(0x80000000) : 0;
+    box->ints[1] = (int32_t)(magnitude >> 64);
+    box->ints[2] = (int32_t)magnitude;
+    box->ints[3] = (int32_t)(magnitude >> 32);
+}
 static Object *invoke(const Method *method, void *owner, void **args, Exception **exception) {
     *exception = NULL;
     if (method->id == 1) {
@@ -83,12 +101,54 @@ static Object *invoke(const Method *method, void *owner, void **args, Exception 
         if (replaceAfterDraw) currentRoot = NULL;
         return NULL;
     }
+    if (method->id == 4 || method->id == 5) {
+        assert(owner && args);
+        Object *board = owner, *box = board->decimals[method->id == 4 ? 0 : 1];
+        __int128 value = fakeDecimal(args[0]);
+        if (method->id == 4) value += fakeDecimal(box->ints);
+        setFakeDecimal(box, value);
+        return NULL;
+    }
+    if (method->id == 6) {
+        assert(!owner);
+        setFakeDecimal(&decimalTarget, *(int64_t *)args[0]);
+        return &decimalTarget;
+    }
+    if (method->id == 7) {
+        assert(!owner);
+        setFakeDecimal(&decimalDelta, fakeDecimal(args[0]) - fakeDecimal(args[1]));
+        return &decimalDelta;
+    }
+    if (method->id == 8) {
+        assert(owner && args);
+        Object *hu = owner;
+        hu->refs[0]->ints[0] += *(int32_t *)args[0];
+        return NULL;
+    }
+    if (method->id == 9) {
+        assert(owner && args && destroyFixtureList && destroyFixtureItems);
+        Object *target = args[0];
+        int32_t count = destroyFixtureList->ints[0], index = -1;
+        for (int32_t i = 0; i < count; ++i)
+            if (destroyFixtureItems[i] == target) index = i;
+        assert(index >= 0);
+        ++inventoryMutations;
+        memmove(destroyFixtureItems + index, destroyFixtureItems + index + 1,
+                (size_t)(count - index - 1) * sizeof(Object *));
+        destroyFixtureItems[count - 1] = NULL;
+        --destroyFixtureList->ints[0];
+        ++destroyFixtureList->ints[1];
+        target->unityID = 0;
+        if (raiseAfterDestroy) *exception = (Exception *)owner;
+        return NULL;
+    }
     assert(method->id == 2 && owner);
     boxedInt.ints[0] = ((Object *)owner)->unityID;
     return &boxedInt;
 }
 static void *unbox(Object *box) {
     if (box->klass == &boolClass) return &box->flag;
+    if (box->klass == &decimalClass) return box->ints;
     assert(box->klass == &intClass);
     return box->ints;
 }
@@ -122,6 +182,10 @@ static void mockBindings(void) {
     matchAPI.roundEnded = &flagField;
     matchAPI.battleSeed = &int3;
     matchAPI.addDraws = &addDraws;
+    matchAPI.addPlayerScore = &addScore;
+    matchAPI.setOpponentScore = &setScore;
+    matchAPI.decimalFromInt64 = &fromInt64;
+    matchAPI.decimalSubtract = &subtract;
     matchAPI.playerHP = &playerField;
     matchAPI.playerSoul = &soulField;
     matchAPI.playerHand = &handField;
@@ -138,6 +202,11 @@ static void mockBindings(void) {
     matchAPI.drawsTotal = &int1;
     matchAPI.fetchNumber = &int0;
     matchAPI.huCursor = &int0;
+    matchAPI.swapHu = &soulField;
+    matchAPI.huList = &playerField;
+    matchAPI.huListType = &matchListClass;
+    matchAPI.huListSize = &int0;
+    matchAPI.changeWinSlots = &changeWinSlots;
     matchAPI.decimalFlags = &int0;
     matchAPI.decimalHigh = &int1;
     matchAPI.decimalLow = &int2;
@@ -282,6 +351,83 @@ static void testInventory(void) {
     puts("demonic_mahjong_inventory_observation_ok");
 }
 
+static const uint16_t mockTerm[] = {
+    'L','i','n','g','Y','o','n','g','/','I','n','d','i','v','i','d','u','a','l','/','1','0','0','_','t','e','s','t','/','N','a','m','e'
+};
+static int32_t mockStringLength(Object *value) { (void)value; return sizeof(mockTerm)/sizeof(*mockTerm); }
+static const uint16_t *mockStringChars(Object *value) { (void)value; return mockTerm; }
+static void testInventoryNameTerm(void) {
+    Class localized = {41}, string = {42};
+    inventoryAPI.localizedString = &localized;
+    inventoryAPI.string = &string;
+    inventoryAPI.termValue = &playerField;
+    managed.string_length = mockStringLength;
+    managed.string_chars = mockStringChars;
+    Object term = {.klass = &string};
+    Object localizedBox = {.klass = &localized, .refs = {&term}};
+    Object payload = {.klass = &unityClass, .refs = {&localizedBox}};
+    char output[96] = {0};
+    inventoryNameTerm(&payload,&playerField,output);
+    assert(!strcmp(output,"LingYong/Individual/100_test/Name"));
+    payload.refs[0] = &term; output[0] = 0;
+    inventoryNameTerm(&payload,&playerField,output);
+    assert(!output[0]); // a different field type cannot confer a label
+    puts("demonic_mahjong_inventory_name_term_ok");
+}
+
+static void testRemoveSpirit(void) {
+    Class listClass = {5}, arrayClass = {6};
+    inventoryAPI.pipeline = &unityClass;
+    inventoryAPI.scenePipeline = inventoryAPI.playerPipeline = &swapField;
+    inventoryAPI.pipelinePlayer = &playerField;
+    inventoryAPI.pipelineSpirit = &soulField;
+    inventoryAPI.destroySpirit = &destroySpirit;
+    inventoryAPI.spiritDisplays = (InventoryList){.type = &listClass, .reference = &soulField, .size = &int0,
+        .version = &int1, .items = &handField, .array = &arrayClass, .element = &unityClass};
+    inventoryAPI.spiritItem = (InventoryDisplay){.type = &unityClass, .id = &int0, .level = &int1};
+    Object a = {.klass = &unityClass, .unityID = -31, .ints = {100, 2}};
+    Object b = {.klass = &unityClass, .unityID = -32, .ints = {100, 1}};
+    MockInventoryArray array = {.base = {.klass = &arrayClass, .ints = {3}}, .items = {&a, &b, NULL}};
+    Object list = {.klass = &listClass, .refs = {NULL, NULL, &array.base}, .ints = {2, -7}};
+    Object spirit = {.klass = &unityClass, .unityID = -12, .refs = {NULL, &list}, .ints = {0,4}};
+    Object player = {.klass = &unityClass, .unityID = -22, .refs = {&spirit}};
+    Object pipeline = {.klass = &unityClass, .unityID = -23, .refs = {&player, &spirit}};
+    player.refs[3] = &pipeline;
+    Object scene = {.klass = &unityClass, .unityID = -42, .refs = {&player, NULL, NULL, &pipeline}, .ints = {0,0,0,9}};
+    currentRoot = &scene;
+    destroyFixtureList = &list;
+    destroyFixtureItems = array.items;
+    MahjongInventoryObservation r;
+    assert(observeInventory(&r,true) && r.spiritItems.present && strlen(r.spiritOwner) == 32);
+    char wire[112];
+    snprintf(wire,sizeof(wire),"remove_spirit:%s:-7:-31:100:2",r.spiritOwner);
+    MGTMailboxRequest packet = {1,(const unsigned char *)wire,strlen(wire)};
+    RemoveSpiritRequest request;
+    assert(parseRemoveSpirit(&packet,&request) && request.instance == -31);
+    disposeInventory(&r);
+    RemoveSpiritRequest stale = request;
+    stale.version++;
+    assert(executeRemoveSpirit(stale) == INVENTORY_NOT_STARTED && inventoryMutations == 0);
+    stale = request; stale.id++;
+    assert(executeRemoveSpirit(stale) == INVENTORY_NOT_STARTED && inventoryMutations == 0);
+    pipeline.refs[0] = &spirit;
+    assert(executeRemoveSpirit(request) == INVENTORY_NOT_STARTED && inventoryMutations == 0);
+    pipeline.refs[0] = &player;
+    assert(executeRemoveSpirit(request) == INVENTORY_CONFIRMED && inventoryMutations == 1);
+    assert(a.unityID == 0 && b.unityID == -32 && array.items[0] == &b && list.ints[0] == 1);
+    assert(executeRemoveSpirit(request) == INVENTORY_NOT_STARTED && inventoryMutations == 1);
+    assert(observeInventory(&r,true) && r.spiritItems.present && r.spiritItems.count == 1);
+    snprintf(wire,sizeof(wire),"remove_spirit:%s:-6:-32:100:1",r.spiritOwner);
+    packet.length = strlen(wire);
+    assert(parseRemoveSpirit(&packet,&request));
+    disposeInventory(&r);
+    raiseAfterDestroy = true;
+    assert(executeRemoveSpirit(request) == INVENTORY_UNCONFIRMED && inventoryMutations == 2);
+    raiseAfterDestroy = false;
+    clearInventoryBinding();
+    puts("demonic_mahjong_remove_owned_spirit_ok");
+}
+
 int main(void) {
     mockBindings();
     testExactDecimals();
@@ -289,16 +435,18 @@ int main(void) {
     assert(observeMatch(&r) && r.owner == OWNER_ABSENT && !r.playerScore.present);
     Object score = {.klass = &decimalClass, .ints = {0, 0, 1, 0x200000}}; // 2^53 + 1
     Object statScore = {.klass = &decimalClass, .ints = {0x10000, 0, 123, 0}};
+    Object opposingScore = {.klass = &decimalClass, .ints = {0x10000, 0, 321, 0}};
     Object hp = {.klass = &unityClass, .unityID = 1, .ints = {4, 6}};
     Object soul = {.klass = &unityClass, .unityID = 2, .ints = {9, 10}};
     Object hand = {.klass = &unityClass, .unityID = 3, .ints = {2}};
     Object draws = {.klass = &unityClass, .unityID = 4, .ints = {7, 20}};
     Object otherDraws = {.klass = &unityClass, .unityID = 5, .ints = {1, 3}};
-    Object swap = {.klass = &unityClass, .unityID = 6, .refs = {&draws}, .ints = {3}};
-    Object hu = {.klass = &unityClass, .unityID = 7, .ints = {1}};
+    Object huList = {.klass = &matchListClass, .ints = {4}};
+    Object hu = {.klass = &unityClass, .unityID = 7, .refs = {&huList}, .ints = {1}};
+    Object swap = {.klass = &unityClass, .unityID = 6, .refs = {&draws,&hu}, .ints = {3}};
     Object player = {.klass = &unityClass, .unityID = 8, .refs = {&hp, &soul, &hand, &swap, &hu}};
     Object stats = {.klass = &unityClass, .unityID = 9, .refs = {&draws}, .ints = {2}, .decimals = {&statScore, &statScore}};
-    Object board = {.klass = &unityClass, .unityID = 10, .decimals = {&score, &statScore}};
+    Object board = {.klass = &unityClass, .unityID = 10, .decimals = {&score, &opposingScore}};
     Object scene = {.klass = &unityClass, .unityID = 11, .refs = {&player, &stats, &board}, .ints = {0,0,0,123}};
     currentRoot = &scene;
     assert(observeMatch(&r) && r.owner == OWNER_PRESENT && r.sceneInstance == 11);
@@ -306,6 +454,8 @@ int main(void) {
     assert(r.health.value == 4 && r.maxHealth.value == 6 && r.soul.value == 9 && r.maxSoul.value == 10);
     assert(r.openingSwapsLeft.value == 2 && r.drawsLeft.value == 7 && r.drawsTotal.value == 20);
     assert(r.fetchNumber.value == 3 && r.huSlotCursor.value == 1);
+    assert(r.winSlots.present && r.winSlots.value == 4 && r.winsRemaining.value == 3);
+    assert(strlen(r.winOwner) == 32);
     assert(!strcmp(r.playerScore.value, "9007199254740993"));
     assert(!strcmp(r.statisticsPlayerScore.value, "12.3"));
     assert(strlen(r.drawOwner) == 32);
@@ -327,6 +477,48 @@ int main(void) {
     assert(formatMatch(&r, json, sizeof(json)) > 0);
     assert(strstr(json, "\"playerScore\":\"9007199254740993\""));
     assert(strstr(json, "\"statisticsPlayerScore\":\"12.3\""));
+    char winWire[64]; MatchWinRequest winRequest;
+    snprintf(winWire,sizeof(winWire),"match_win_slots:%s:6",r.winOwner);
+    MGTMailboxRequest winPacket = {1,(const unsigned char *)winWire,strlen(winWire)};
+    int32_t winActual; bool hasWin;
+    assert(parseMatchWinSlots(&winPacket,&winRequest));
+    assert(executeMatchWinSlots(winRequest,&winActual,&hasWin) == MATCH_CONFIRMED && hasWin && winActual == 6);
+    assert(observeMatch(&r) && r.winSlots.value == 6 && r.winsRemaining.value == 5 && r.huSlotCursor.value == 1);
+    winRequest.requested = 0; // would remove an already-used slot
+    assert(executeMatchWinSlots(winRequest,&winActual,&hasWin) == MATCH_NOT_STARTED && !hasWin);
+    assert(huList.ints[0] == 6);
+    winRequest.requested = 1; // only unused slots may be removed
+    assert(executeMatchWinSlots(winRequest,&winActual,&hasWin) == MATCH_CONFIRMED && hasWin && winActual == 1);
+    assert(observeMatch(&r) && r.winsRemaining.value == 0 && r.huSlotCursor.value == 1);
+    Object replacementSlots = huList;
+    hu.refs[0] = &replacementSlots;
+    winRequest.requested = 4;
+    assert(executeMatchWinSlots(winRequest,&winActual,&hasWin) == MATCH_NOT_STARTED);
+    hu.refs[0] = &huList;
+    assert(observeMatch(&r));
+    assert(strlen(r.scoreOwner) == 32 && strcmp(r.drawOwner,r.scoreOwner));
+    char scoreWire[80]; MatchScoreRequest scoreRequest;
+    snprintf(scoreWire, sizeof(scoreWire), "match_score:%s:player:123456789012345", r.scoreOwner);
+    MGTMailboxRequest scorePacket = {1, (const unsigned char *)scoreWire, strlen(scoreWire)};
+    MatchDecimal actualScore;
+    assert(parseMatchScore(&scorePacket,&scoreRequest));
+    assert(executeMatchScore(scoreRequest,&actualScore) == MATCH_CONFIRMED);
+    assert(actualScore.present && !strcmp(actualScore.value,"123456789012345"));
+    assert(observeMatch(&r) && !strcmp(r.statisticsPlayerScore.value,"12.3") &&
+           !strcmp(r.opponentScore.value,"32.1"));
+    snprintf(scoreWire, sizeof(scoreWire), "match_score:%s:opponent:123", r.scoreOwner);
+    scorePacket.length = strlen(scoreWire);
+    assert(parseMatchScore(&scorePacket,&scoreRequest));
+    assert(executeMatchScore(scoreRequest,&actualScore) == MATCH_CONFIRMED);
+    assert(actualScore.present && !strcmp(actualScore.value,"123"));
+    assert(observeMatch(&r) && !strcmp(r.playerScore.value,"123456789012345"));
+    char oldScoreOwner[33]; strcpy(oldScoreOwner,r.scoreOwner);
+    Object replacementBoard = board; // same Unity ID but different managed object.
+    scene.refs[2] = &replacementBoard;
+    assert(executeMatchScore(scoreRequest,&actualScore) == MATCH_NOT_STARTED && !actualScore.present);
+    assert(observeMatch(&r) && strcmp(r.scoreOwner,oldScoreOwner));
+    scene.refs[2] = &board;
+    assert(observeMatch(&r) && strcmp(r.scoreOwner,oldScoreOwner));
     char wire[64];
     MatchDrawRequest request;
     snprintf(wire, sizeof(wire), "match_draws_left:%s:8", r.drawOwner);
@@ -376,5 +568,7 @@ int main(void) {
     puts("demonic_mahjong_match_observation_ok");
     testInventory();
     testInventoryItems();
+    testRemoveSpirit();
+    testInventoryNameTerm();
     return 0;
 }

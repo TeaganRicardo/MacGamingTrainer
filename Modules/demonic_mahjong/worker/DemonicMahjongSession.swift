@@ -23,6 +23,8 @@ struct DemonicMahjongNativeStatus: Decodable {
     let currencyWritable: Bool
     let match: DemonicMahjongMatch.Status?
     let inventory: DemonicMahjongInventory.Status?
+    let speed: Double?
+    let speedAvailable: Bool?
 
     var consistent: Bool {
         command == "status" &&
@@ -30,12 +32,15 @@ struct DemonicMahjongNativeStatus: Decodable {
             (globalObservation == .present) == (globalInstance != nil) &&
             (saveObservation == .present) == hasSaver &&
             hasSaver == (saveSlot != nil) &&
-            (!hasSaver || managerObservation == .present) &&
-            (currencies == nil || hasSaver) &&
+            (!hasSaver || managerObservation == .present)
+    }
+
+    // A race in one optional domain must not erase otherwise valid
+    // transport/scene observations or turn unrelated controls unavailable.
+    var profileConsistent: Bool {
+        (currencies == nil || hasSaver) &&
             (profileOwner.map { hasSaver && currencies != nil && DemonicMahjongProgression.validToken($0) } ?? true) &&
-            (!currencyWritable || profileOwner != nil) &&
-            (match?.consistent ?? true) &&
-            (inventory?.consistent ?? true)
+            (!currencyWritable || profileOwner != nil)
     }
 }
 
@@ -53,6 +58,7 @@ struct DemonicMahjongMutation {
     let definiteRefusals: [Int32: WorkerFailure]
     let admits: (DemonicMahjongNativeStatus) -> Bool
     let decode: (Data) -> Receipt?
+    var persistentSpeedTarget: Int? = nil
 }
 
 /// A serial Worker owns one authenticated mailbox lease. Connect can install a
@@ -60,7 +66,7 @@ struct DemonicMahjongMutation {
 final class DemonicMahjongSession {
     private let target: DemonicMahjongTarget
     private let journal: RuntimeRecoveryJournal
-    private let runtime: RuntimeTargetSession<Bool, DemonicMahjongNativeStatus>
+    private let runtime: RuntimeTargetSession<Int, DemonicMahjongNativeStatus>
     private static let unavailable = WorkerFailure("not_ready", "host.backend.error.operationFailed")
     private static let observationFailure = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
     private static let restart = WorkerFailure("restart_required", "host.backend.error.sessionRestartRequired")
@@ -69,6 +75,7 @@ final class DemonicMahjongSession {
     private var mailbox: CommandMailbox?
     private var residentSeen: ProcessLifetime?
     private var freshObservation = false
+    private var speedMayBeOwned = false
     #endif
 
     init(target: DemonicMahjongTarget, dataDirectory: URL) {
@@ -76,8 +83,11 @@ final class DemonicMahjongSession {
         let journal = RuntimeRecoveryJournal(path: dataDirectory.appendingPathComponent("runtime-recovery.json"),
                                              codec: JournalFormat.availableReceipts(version: 2, previous: .receipts(version: 1)))
         self.journal = journal
-        runtime = RuntimeTargetSession(journal: journal, desired: false)
+        runtime = RuntimeTargetSession(journal: journal, desired: 100)
     }
+
+    var desiredSpeed: Int { runtime.desired }
+    var pendingSpeed: Bool { runtime.pending && runtime.desired != 100 }
 
     var mutationReady: Bool {
         #if canImport(Darwin)
@@ -111,7 +121,7 @@ final class DemonicMahjongSession {
         }
         close()
         let lifetime = found.lifetime
-        let owner: RuntimeTargetSession<Bool, DemonicMahjongNativeStatus>.Binding
+        let owner: RuntimeTargetSession<Int, DemonicMahjongNativeStatus>.Binding
         do { owner = try runtime.bind(found) }
         catch { throw Self.restart }
         var installed = false
@@ -201,8 +211,11 @@ final class DemonicMahjongSession {
     }
 
     #if canImport(Darwin)
-    private func updateObservation(_ status: DemonicMahjongNativeStatus, binding: RuntimeTargetSession<Bool, DemonicMahjongNativeStatus>.Binding) {
+    private func updateObservation(_ status: DemonicMahjongNativeStatus, binding: RuntimeTargetSession<Int, DemonicMahjongNativeStatus>.Binding) {
         freshObservation = false
+        if let value = status.speed, value.isFinite {
+            speedMayBeOwned = value != 1
+        }
         do {
             try runtime.observe(status, for: binding, verifiedReady: status.runtimeReady)
             freshObservation = true
@@ -281,12 +294,14 @@ final class DemonicMahjongSession {
             }
             return unknown.asCompletedUnconfirmed
         }
+        let previousSpeedOwnership = speedMayBeOwned
         let reply: MailboxCommandReply
         do {
             // The durable reservation precedes publish; a late Host request
             // or replaced process here is proven not sent and withdrawn.
             guard ContinuousClock.now.advanced(by: .seconds(packetTimeout)) < deadline,
                   target.current(owner) else { throw Self.unavailable }
+            if let speed = mutation.persistentSpeedTarget, speed != 100 { speedMayBeOwned = true }
             reply = try mailbox.execute(timeout: packetTimeout, classifyError: { code, reason in
                 if code == -10 { return .refusal(WorkerFailure.invalid("Invalid native operation")) }
                 if let refusal = mutation.definiteRefusals[code] { return .refusal(refusal) }
@@ -309,6 +324,7 @@ final class DemonicMahjongSession {
             }
             do { try runtime.withdrawOnline(reservation, for: binding) }
             catch { throw uncertain() }
+            speedMayBeOwned = previousSpeedOwnership
             if mailbox.tainted || mailbox.receiptPending || !target.current(owner) { close() }
             throw refusal
         }
@@ -343,6 +359,12 @@ final class DemonicMahjongSession {
             if row.method == "set_profile_currency" {
                 return DemonicMahjongProgression.CurrencyRequest.recoveryExpectation(context)
             }
+            if row.method == "remove_spirit" {
+                return DemonicMahjongInventory.RemoveSpiritRequest.recoveryExpectation(context)
+            }
+            if row.method == "set_game_speed" {
+                return DemonicMahjongSpeed.Request.recoveryExpectation(context)
+            }
             return try? DemonicMahjongMatch.recover(method: row.method, proofContext: context)
         }
         return try journal.recoverOutcome(found.lifetime, requestID: requestID, acquire: { _ in
@@ -360,17 +382,118 @@ final class DemonicMahjongSession {
         #endif
     }
 
-    func disconnect() throws {
+    private func independentIntent() -> Observation { (target.discover().0, nil, .independent) }
+
+    func restoreSettings(_ fields: BackendFields) throws -> Observation {
+        #if canImport(Darwin)
+        guard connected == nil, mailbox == nil else { throw WorkerFailure.invalid("Cannot restore settings into a live lease.") }
+        #endif
+        guard Set(fields.keys) == ["speedPoints"], let raw = fields["speedPoints"]?.number,
+              let points = Int(exactly: raw), (25...300).contains(points) else {
+            throw WorkerFailure.invalid("Invalid restored game speed setting.")
+        }
+        runtime.stage(points)
+        return independentIntent()
+    }
+
+    /// A setting may be accepted while detached or genuinely unavailable.
+    /// Its receipt is independent/configured, never an effective coefficient.
+    func setSpeed(_ request: DemonicMahjongSpeed.Request, requestID: String,
+                  until deadline: ContinuousClock.Instant) throws -> Observation {
+        let action = try request.mutation()
+        #if canImport(Darwin)
+        if mutationReady, let native = runtime.observed, action.admits(native), let owner = runtime.binding {
+            let reply = try mutate(action, requestID: requestID, until: deadline)
+            runtime.stage(request.points)
+            try runtime.restoreIfReady(owner) { _ in } // This exact intent already has a native receipt.
+            return reply
+        }
+        #endif
+        runtime.stage(request.points)
+        return independentIntent()
+    }
+
+    /// Connect, and only Connect, restores the previously acknowledged intent.
+    /// A pure status never installs effects or advances a pending setting.
+    func applyPendingSpeed(after observation: Observation, requestID: String,
+                           until deadline: ContinuousClock.Instant) throws -> Observation {
+        #if canImport(Darwin)
+        guard runtime.pending, mutationReady, let owner = runtime.binding,
+              let native = observation.1, native.runtimeReady else { return observation }
+        var result = observation
+        let request = DemonicMahjongSpeed.Request(points: runtime.desired)
+        if native.speed == Double(request.points) / 100 {
+            try runtime.restoreIfReady(owner) { _ in }
+            return result
+        }
+        let action = try request.mutation()
+        guard action.admits(native), ContinuousClock.now.advanced(by: .seconds(2)) < deadline else {
+            return observation // Intent remains pending; no speculative application.
+        }
+        try runtime.restoreIfReady(owner) { _ in
+            result = try mutate(action, requestID: requestID, until: deadline)
+        }
+        return result
+        #else
+        return observation
+        #endif
+    }
+
+    private func resetOwnedSpeed(requestID: String, until deadline: ContinuousClock.Instant) throws -> Observation {
+        #if canImport(Darwin)
+        if speedMayBeOwned || runtime.observed?.speedAvailable == true {
+            return try mutate(DemonicMahjongSpeed.Request.neutral.mutation(), requestID: requestID, until: deadline)
+        }
+        #endif
+        return try status()
+    }
+
+    func disableAll(requestID: String, until deadline: ContinuousClock.Instant) throws -> Observation {
+        runtime.stage(100)
+        #if canImport(Darwin)
+        if connected != nil {
+            let result = try resetOwnedSpeed(requestID: requestID, until: deadline)
+            if let owner = runtime.binding, result.1?.speed == 1 {
+                try runtime.restoreIfReady(owner) { _ in }
+            }
+            return result
+        }
+        #endif
+        return independentIntent()
+    }
+
+    func disconnect(requestID: String, until deadline: ContinuousClock.Instant, resetDesired: Bool) throws {
+        if resetDesired { runtime.stage(100) }
+        #if canImport(Darwin)
+        // A normal disconnect confirms the restoration of owned speed.
+        // Local-only release remains available even if that readback fails;
+        // native lease loss restores its own stock value independently.
+        if speedMayBeOwned {
+            do { _ = try resetOwnedSpeed(requestID: requestID, until: deadline) }
+            catch { close(); throw error }
+        }
+        #endif
+        try release()
+    }
+
+    private func release() throws {
         #if canImport(Darwin)
         let old = mailbox
         mailbox = nil
         connected = nil
         freshObservation = false
+        speedMayBeOwned = false
         runtime.detach()
         do { try old?.close() }
         catch { throw Self.observationFailure }
         #endif
     }
 
-    func close() { try? disconnect() }
+    func localCleanup(resetDesired: Bool) -> Observation {
+        if resetDesired { runtime.stage(100) }
+        close()
+        return independentIntent()
+    }
+
+    func close() { try? release() }
 }

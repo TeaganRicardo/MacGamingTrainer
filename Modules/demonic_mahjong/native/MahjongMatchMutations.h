@@ -35,10 +35,10 @@ static bool parseMatchDrawsLeft(const MGTMailboxRequest *request, MatchDrawReque
 
 static MatchOutcome executeMatchDrawsLeft(MatchDrawRequest request, int32_t *actual, bool *hasActual) {
     MahjongMatchObservation before;
-    MatchDrawOwner owner;
+    MatchOwners owners;
     *hasActual = false;
     if (!matchAPI.addDraws || strcmp(drawBinding.token, request.owner) ||
-        !observeMatchOwner(&before, &owner) || !sameDrawBinding(owner) ||
+        !observeMatchOwner(&before, &owners) || !sameDrawBinding(owners.draw) ||
         !before.drawsLeft.present || before.drawsLeft.value < 0 || !before.drawsTotal.present)
         return MATCH_NOT_STARTED;
     int32_t delta = request.requested - before.drawsLeft.value;
@@ -52,14 +52,140 @@ static MatchOutcome executeMatchDrawsLeft(MatchDrawRequest request, int32_t *act
     // It does not edit the distinct total-count field.
     uint8_t needEffect = 0;
     Object *ignored;
-    bool invoked = callChecked(matchAPI.addDraws, owner.refs[4],
+    bool invoked = callChecked(matchAPI.addDraws, owners.draw.refs[4],
         (void *[]){&delta, &needEffect}, &ignored);
     MahjongMatchObservation after;
-    MatchDrawOwner next;
-    *hasActual = observeMatchOwner(&after, &next) && sameDrawBinding(next) && after.drawsLeft.present;
+    MatchOwners next;
+    *hasActual = observeMatchOwner(&after, &next) && sameDrawBinding(next.draw) && after.drawsLeft.present;
     if (*hasActual) *actual = after.drawsLeft.value;
     return invoked && *hasActual && *actual == request.requested &&
         after.drawsTotal.present && after.drawsTotal.value == before.drawsTotal.value ?
         MATCH_CONFIRMED : MATCH_UNCONFIRMED;
+}
+typedef struct {
+    char owner[33];
+    const char *side;
+    bool player;
+    int64_t requested;
+} MatchScoreRequest;
+static bool parseMatchScore(const MGTMailboxRequest *request, MatchScoreRequest *out) {
+    const unsigned char prefix[] = "match_score:";
+    size_t offset = sizeof(prefix)-1;
+    if (request->length < offset + 41 || request->length >= 80 ||
+        memcmp(request->source, prefix, offset)) return false;
+    char text[80];
+    memcpy(text, request->source, request->length);
+    text[request->length] = 0;
+    if (strlen(text) != request->length) return false;
+    char *owner = text + offset, *side = owner + 33;
+    if (owner[32] != ':') return false;
+    for (size_t i = 0; i < 32; ++i)
+        if (!((owner[i] >= '0' && owner[i] <= '9') || (owner[i] >= 'a' && owner[i] <= 'f'))) return false;
+    memcpy(out->owner, owner, 32);
+    out->owner[32] = 0;
+    char *amount = strchr(side, ':');
+    if (!amount || !amount[1]) return false;
+    *amount++ = 0;
+    if (!strcmp(side, "player")) { out->side = "player"; out->player = true; }
+    else if (!strcmp(side, "opponent")) { out->side = "opponent"; out->player = false; }
+    else return false;
+    for (char *p = amount; *p; ++p)
+        if (*p < '0' || *p > '9') return false;
+    errno = 0;
+    char *end;
+    long long value = strtoll(amount, &end, 10);
+    if (errno || *end || value < 0 || value > INT64_C(1000000000000000)) return false;
+    out->requested = value;
+    return true;
+}
+static bool matchScoreEquals(MatchDecimal reading, int64_t expected) {
+    if (!reading.present) return false;
+    char target[24];
+    int n = snprintf(target, sizeof(target), "%" PRId64, expected);
+    if (n <= 0 || strncmp(reading.value, target, (size_t)n)) return false;
+    const char *tail = reading.value + n;
+    if (!*tail) return true;
+    if (*tail++ != '.') return false;
+    while (*tail == '0') ++tail;
+    return !*tail;
+}
+static void *matchDecimalValue(Object *box) {
+    return isObject(box, matchAPI.decimal) ? managed.object_unbox(box) : NULL;
+}
+static MatchOutcome executeMatchScore(MatchScoreRequest request, MatchDecimal *actual) {
+    MahjongMatchObservation before;
+    MatchOwners owners;
+    *actual = (MatchDecimal){0};
+    if (!matchAPI.addPlayerScore || !matchAPI.setOpponentScore || !matchAPI.decimalFromInt64 ||
+        !matchAPI.decimalSubtract || strcmp(scoreBinding.token, request.owner) ||
+        !observeMatchOwner(&before, &owners) || !sameScoreBinding(owners.score))
+        return MATCH_NOT_STARTED;
+    MatchDecimal current = request.player ? before.playerScore : before.opponentScore;
+    if (matchScoreEquals(current, request.requested)) {
+        *actual = current;
+        return MATCH_CONFIRMED;
+    }
+    Object *targetBox, *deltaBox;
+    if (!callChecked(matchAPI.decimalFromInt64, NULL, (void *[]){&request.requested}, &targetBox))
+        return MATCH_NOT_STARTED;
+    void *target = matchDecimalValue(targetBox);
+    if (!target) return MATCH_NOT_STARTED;
+    void *argument = target;
+    Object *board = owners.score.refs[3];
+    if (request.player) {
+        // The game's AddPlayerScore expects a Decimal delta, not a target.
+        Object *currentBox = managed.field_get_value_object(matchAPI.boardPlayer, board);
+        void *currentValue = matchDecimalValue(currentBox);
+        if (!currentValue || !callChecked(matchAPI.decimalSubtract, NULL, (void *[]){target, currentValue}, &deltaBox) ||
+            !(argument = matchDecimalValue(deltaBox))) return MATCH_NOT_STARTED;
+    }
+    Object *ignored;
+    bool invoked = callChecked(request.player ? matchAPI.addPlayerScore : matchAPI.setOpponentScore,
+        board, (void *[]){argument}, &ignored);
+    MahjongMatchObservation after;
+    MatchOwners next;
+    if (observeMatchOwner(&after, &next) && sameScoreBinding(next.score))
+        *actual = request.player ? after.playerScore : after.opponentScore;
+    return invoked && matchScoreEquals(*actual, request.requested) ? MATCH_CONFIRMED : MATCH_UNCONFIRMED;
+}
+typedef MatchDrawRequest MatchWinRequest;
+static bool parseMatchWinSlots(const MGTMailboxRequest *request, MatchWinRequest *out) {
+    const unsigned char prefix[] = "match_win_slots:";
+    size_t offset = sizeof(prefix)-1;
+    if (request->length < offset + 34 || request->length > offset + 35 ||
+        memcmp(request->source, prefix, offset)) return false;
+    char text[64];
+    memcpy(text, request->source, request->length);
+    text[request->length] = 0;
+    if (strlen(text) != request->length) return false;
+    char *owner = text + offset, *amount = owner + 33;
+    if (owner[32] != ':') return false;
+    for (size_t i = 0; i < 32; ++i)
+        if (!((owner[i] >= '0' && owner[i] <= '9') || (owner[i] >= 'a' && owner[i] <= 'f'))) return false;
+    memcpy(out->owner, owner, 32);
+    out->owner[32] = 0;
+    for (char *p = amount; *p; ++p)
+        if (*p < '0' || *p > '9') return false;
+    out->requested = atoi(amount);
+    return true;
+}
+static MatchOutcome executeMatchWinSlots(MatchWinRequest request, int32_t *actual, bool *hasActual) {
+    MahjongMatchObservation before;
+    MatchOwners owners;
+    *hasActual = false;
+    if (!matchAPI.changeWinSlots || strcmp(winBinding.token, request.owner) ||
+        !observeMatchOwner(&before, &owners) || !sameWinBinding(owners.win) ||
+        !before.winSlots.present || request.requested < before.huSlotCursor.value)
+        return MATCH_NOT_STARTED;
+    int32_t delta = request.requested - before.winSlots.value;
+    if (!delta) { *actual = before.winSlots.value; *hasActual = true; return MATCH_CONFIRMED; }
+    Object *ignored;
+    bool invoked = callChecked(matchAPI.changeWinSlots, owners.win.refs[3], (void *[]){&delta}, &ignored);
+    MahjongMatchObservation after;
+    MatchOwners next;
+    *hasActual = observeMatchOwner(&after, &next) && sameWinBinding(next.win) && after.winSlots.present;
+    if (*hasActual) *actual = after.winSlots.value;
+    return invoked && *hasActual && *actual == request.requested &&
+        before.huSlotCursor.value == after.huSlotCursor.value ? MATCH_CONFIRMED : MATCH_UNCONFIRMED;
 }
 #endif

@@ -24,6 +24,7 @@ private func refuses(_ label: String, _ action: () throws -> Void) throws {
 @main struct Fixture {
     static func main() throws {
         try ProgressionWireFixture.run()
+        try InventoryWireFixture.run()
         let base = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let home = base.appendingPathComponent("home")
         let storage = base.appendingPathComponent("storage")
@@ -34,9 +35,13 @@ private func refuses(_ label: String, _ action: () throws -> Void) throws {
         let second = SaveKey(rootID: "steam", relativePath: "10001/3444020/remote/Slot1.json")
         let anotherAccount = SaveKey(rootID: "steam", relativePath: "10002/3444020/remote/Slot0.json")
         let wrongName = SaveKey(rootID: "steam", relativePath: "10001/3444020/remote/Slot0backup.json")
-        let original = Data(#"{"Version":9,"AccountGameData":{"currency":{"cashTokenCount":9,"pullTokenCount":1,"fragmentCount":4,"lowTokenCount":25,"premiumTokenCount":17},"achievements":[]},"TalentList":[{"Level":2}],"CharacterData":[],"Coin":102,"StatisticsMaxTotalScore":10000000000000000037,"Opaque":"lowTokenCount:25 中文"}"#.utf8)
-        let changed = Data(String(decoding: original, as: UTF8.self)
-            .replacingOccurrences(of: #""lowTokenCount":25"#, with: #""lowTokenCount":503"#).utf8)
+        let roleA = #"{"CharacterID":101,"level":1,"activeSkillLevel":1,"passiveSkillLevel":1,"relicPoolEnable":false,"exclusiveRelicPoolEnable":false,"highestDifficulty":0,"skinID":-1}"#
+        let roleB = #"{"CharacterID":202,"level":4,"activeSkillLevel":2,"passiveSkillLevel":2,"relicPoolEnable":true,"exclusiveRelicPoolEnable":false,"highestDifficulty":3,"skinID":-1}"#
+        let roleAUp = #"{"CharacterID":101,"level":7,"activeSkillLevel":2,"passiveSkillLevel":3,"relicPoolEnable":true,"exclusiveRelicPoolEnable":true,"highestDifficulty":0,"skinID":-1}"#
+        let originalText = #"{"Version":9,"AccountGameData":{"currency":{"cashTokenCount":9,"pullTokenCount":1,"fragmentCount":4,"lowTokenCount":25,"premiumTokenCount":17},"achievements":{"ownedRoleSet":[\#(roleA),\#(roleB)],"unlockedFanXinSet":[]}},"TalentList":[{"Level":2}],"CharacterData":[],"Coin":102,"StatisticsMaxTotalScore":10000000000000000037,"Opaque":"lowTokenCount:25 中文"}"#
+        let original = Data(originalText.utf8)
+        let changedText = originalText.replacingOccurrences(of: #""lowTokenCount":25"#, with: #""lowTokenCount":503"#)
+        let changed = Data(changedText.utf8)
         for key in [first, second, anotherAccount, wrongName] {
             let url = root.appendingPathComponent(key.relativePath)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -95,6 +100,7 @@ private func refuses(_ label: String, _ action: () throws -> Void) throws {
         try refuses("paid token mutation") { _ = try stage(own, "cashTokenCount", 100) }
         try refuses("negative profile amount") { _ = try stage(own, "merit", -1) }
         try refuses("boolean as number") { _ = try stage(own, "merit", true) }
+        try refuses("outside Int32 representation") { _ = try stage(own, "merit", Int64(Int32.max) + 1) }
         _ = try stage(own, "merit", 503)
         try refuses("apply against wrong owner") { _ = try apply(own, second) }
         _ = try target(own, first)
@@ -113,8 +119,74 @@ private func refuses(_ label: String, _ action: () throws -> Void) throws {
         let fresh = try open()
         _ = try target(fresh, first)
         _ = try stage(fresh, "essence", 999)
+        let essenceReceipt = try apply(fresh, first)
+        try check(essenceReceipt["verified"] as? Bool == true, "second currency persisted")
+        let bothText = changedText.replacingOccurrences(of: #""premiumTokenCount":17"#, with: #""premiumTokenCount":999"#)
+        let both = Data(bothText.utf8)
+        try verify(first, both)
+        try verify(second, original)
+        try verify(anotherAccount, original)
+
+        let roleWorkspace = try open()
+        _ = try target(roleWorkspace, first)
+        let rolePage = try call("query", with(roleWorkspace, ["domain": "characters", "language": "zh-CN"]))
+        let roleRows = rolePage["rows"] as! [SaveObject]
+        try check(roleRows.count == 6 && Set(roleRows.compactMap { $0["ownerId"] as? String }) == ["role:101", "role:202"],
+                  "only exact persisted owned roles")
+        try refuses("unknown role cannot be created") { _ = try stage(roleWorkspace, "role:999:level", 7) }
+        try refuses("character cap exceeded") { _ = try stage(roleWorkspace, "role:101:level", 8) }
+        try refuses("skill cap exceeded") { _ = try stage(roleWorkspace, "role:101:activeSkillLevel", 4) }
+        let levelReview = try stage(roleWorkspace, "role:101:level", 7)
+        try check(levelReview["effectCount"] as? Int == 4, "level skip reviews all four milestones")
+        let overrideReview = try stage(roleWorkspace, "role:101:activeSkillLevel", 2)
+        try check(overrideReview["effectCount"] as? Int == 3 && overrideReview["count"] as? Int == 2,
+                  "explicit independent skill overrides level milestone without hidden duplicate effect")
+        let roleReceipt = try apply(roleWorkspace, first)
+        try check(roleReceipt["verified"] as? Bool == true && roleReceipt["runtimeReloaded"] as? Bool == false, "role disk receipt")
+        let up = Data(bothText.replacingOccurrences(of: roleA, with: roleAUp).utf8)
+        try verify(first, up)
+        try verify(second, original)
+        try verify(anotherAccount, original)
+        let lower = try open()
+        _ = try target(lower, first)
+        _ = try stage(lower, "role:101:level", 1)
+        _ = try apply(lower, first)
+        try verify(first, both)
+        let duplicate = Data(originalText.replacingOccurrences(of: roleB, with: roleA).utf8)
+        let duplicateDocument = try codec.decode(duplicate)
+        try check(codec.rows(duplicateDocument, language: "en").count == 2, "ambiguous role IDs never disable separate currencies")
+
+        let talentA = #"{"type":200,"Level":1,"tokenCost":200,"needShowUnlock":true}"#
+        let talentB = #"{"type":500,"Level":1,"tokenCost":0,"needShowUnlock":false}"#
+        let talentC = #"{"type":240,"Level":1,"tokenCost":12,"needShowUnlock":false}"#
+        let talentText = bothText.replacingOccurrences(of: #"{"Level":2}"#, with: #"\#(talentA),\#(talentB),\#(talentC)"#)
+        try Data(talentText.utf8).write(to: root.appendingPathComponent(first.relativePath))
+        let talents = try open()
+        _ = try target(talents, first)
+        let talentPage = try call("query", with(talents, ["domain": "talents", "language": "zh-CN"]))
+        let talentRows = talentPage["rows"] as! [SaveObject]
+        try check(talentRows.count == 1 && talentRows[0]["id"] as? String == "talent:200:level", "only ordinary consistent talent rows")
+        try check(talentRows[0]["owner"] as? String == "初始金币", "installed talent display name")
+        try refuses("special exchange is not ordinary talent") { _ = try stage(talents, "talent:500:level", 1) }
+        try refuses("talent native max exceeded") { _ = try stage(talents, "talent:200:level", 5) }
+        let talentReview = try stage(talents, "talent:200:level", 4)
+        try check(talentReview["effectCount"] as? Int == 1, "cumulative token cost reviewed")
+        let talentReceipt = try apply(talents, first)
+        try check(talentReceipt["verified"] as? Bool == true && talentReceipt["runtimeReloaded"] as? Bool == false, "talent disk receipt")
+        let talentUp = #"{"type":200,"Level":4,"tokenCost":3100,"needShowUnlock":true}"#
+        try verify(first, Data(talentText.replacingOccurrences(of: talentA, with: talentUp).utf8))
+        try verify(second, original)
+        let talentLower = try open()
+        _ = try target(talentLower, first)
+        _ = try stage(talentLower, "talent:200:level", 1)
+        _ = try apply(talentLower, first)
+        try verify(first, Data(talentText.utf8))
+
+        let stale = try open()
+        _ = try target(stale, first)
+        _ = try stage(stale, "role:101:level", 3)
         try original.write(to: root.appendingPathComponent(first.relativePath))
-        try refuses("stale same-path baseline") { _ = try apply(fresh, first) }
+        try refuses("stale same-path baseline") { _ = try apply(stale, first) }
         try verify(first, original)
         print("demonic_mahjong_profile_save_ok")
     }

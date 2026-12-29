@@ -26,6 +26,8 @@ static struct {
     uint32_t (*class_get_rank)(const Class *);
     const char *(*class_get_name)(Class *);
     const char *(*class_get_namespace)(Class *);
+    int32_t (*string_length)(Object *);
+    const uint16_t *(*string_chars)(Object *);
     uint32_t (*array_length)(Object *);
     uint32_t (*array_get_byte_length)(Object *);
     int32_t (*array_element_size)(const Class *);
@@ -76,6 +78,7 @@ static bool resolveManaged(void *image) {
     BIND(domain_get); BIND(domain_get_assemblies); BIND(assembly_get_image); BIND(image_get_name);
     BIND(get_corlib); BIND(class_from_name); BIND(class_get_methods); BIND(class_from_type);
     BIND(class_get_element_class); BIND(class_get_rank); BIND(class_get_name); BIND(class_get_namespace);
+    BIND(string_length); BIND(string_chars);
     BIND(array_length); BIND(array_get_byte_length); BIND(array_element_size); BIND(array_object_header_size);
     BIND(type_is_byref); BIND(class_is_inited); BIND(class_is_valuetype); BIND(method_get_name); BIND(method_get_flags); BIND(method_is_generic);
     BIND(method_get_param_count); BIND(method_get_param); BIND(method_get_return_type);

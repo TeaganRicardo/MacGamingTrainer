@@ -7,13 +7,17 @@ final class DemonicMahjongWorker: WorkerAdapter {
     private let target: DemonicMahjongTarget
     private let session: DemonicMahjongSession
     private let saves: WorkerSave<DemonicMahjongSaveCodec>
+    private let itemNames: DemonicMahjongInventory.NameTerms
 
     init(dataDirectory: URL) throws {
         let manifestURL = WorkerConfiguration.manifestURL
         target = try DemonicMahjongTarget(manifestURL: manifestURL, dataDirectory: dataDirectory)
         session = DemonicMahjongSession(target: target, dataDirectory: dataDirectory)
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: DemonicMahjongSaveCodec(), provider: DemonicMahjongSaveProvider())
-        let resource = manifestURL.deletingLastPathComponent()
+        let root = manifestURL.deletingLastPathComponent()
+        itemNames = try JSONDecoder().decode(DemonicMahjongInventory.NameTerms.self,
+            from: Data(contentsOf: root.appendingPathComponent("demonic_mahjong.item_name_terms.json")))
+        let resource = root
             .appendingPathComponent("planned-state.json")
         page = try JSONDecoder().decode(WorkbenchState.self, from: Data(contentsOf: resource))
     }
@@ -40,10 +44,16 @@ final class DemonicMahjongWorker: WorkerAdapter {
             issues["launch"] = .init("demonicMahjong.status.notInstalled")
         }
         observed.sessionIssues = issues.isEmpty ? nil : issues
-        DemonicMahjongProgression.project(&observed, owner: native?.profileOwner,
-            balances: native?.currencies, writable: native?.currencyWritable == true && session.mutationReady)
+        let profile = native.flatMap { $0.profileConsistent ? $0 : nil }
+        DemonicMahjongProgression.project(&observed, owner: profile?.profileOwner,
+            balances: profile?.currencies, writable: profile?.currencyWritable == true && session.mutationReady)
         DemonicMahjongMatch.project(&observed, status: native?.match, writable: session.mutationReady)
-        DemonicMahjongInventory.project(&observed, status: native?.inventory)
+        DemonicMahjongInventory.project(&observed, status: native?.inventory,
+            writable: session.mutationReady, names: itemNames)
+        DemonicMahjongSpeed.project(&observed, status: native, writable: session.mutationReady,
+                                    desiredPoints: session.desiredSpeed)
+        observed.settings = ["speedPoints": .integer(Int64(session.desiredSpeed))]
+        if observed.connected && session.pendingSpeed && native?.speedAvailable == true { observed.waiting = true }
         let availability = state == .absent ? target.maintenanceAvailability() : (prepare: false, restore: false)
         for (id, enabled) in [("prepare", availability.prepare), ("restore", availability.restore)] {
             observed.controls[id] = .init(issue: enabled ? nil : .init("demonicMahjong.status.maintenanceUnavailable"))
@@ -58,28 +68,38 @@ final class DemonicMahjongWorker: WorkerAdapter {
         if request.command.hasPrefix("save_editor_"), SelectedWorkerCommand(rawValue: request.command) != nil {
             return WorkerReply(try saves.dispatch(request.command, params: request.moduleParameters())).wireResponse
         }
-        guard request.params.isEmpty ||
-              [SelectedWorkerCommand.planned.rawValue, SelectedWorkerCommand.setProfileCurrency.rawValue,
-               SelectedWorkerCommand.setDrawsRemaining.rawValue].contains(request.command) else {
-            throw WorkerFailure.invalid("Unsupported command parameters")
+        guard let command = SelectedWorkerCommand(rawValue: request.command) else {
+            throw WorkerFailure.invalid("Unknown command")
         }
-        switch SelectedWorkerCommand(rawValue: request.command) {
+        switch command {
+        case .status, .launch, .connect, .disconnect, .localDisconnect, .prepare, .restore,
+             .disableAll, .localDisableAll, .quit, .localQuit:
+            guard request.params.isEmpty else { throw WorkerFailure.invalid("Unsupported command parameters") }
+        default: break // Mutations validate their own exact operands.
+        }
+        switch command {
         case .status: return reply(try session.status())
         case .launch:
             try target.launch()
             return reply((.unknown, nil, .observation))
         case .connect:
-            return reply(try session.connect(until: request.replyDeadline(timeout: SelectedWorkerCommand.connect.timeout)))
+            let deadline = request.replyDeadline(timeout: command.timeout)
+            let observation = try session.connect(until: deadline)
+            return reply(try session.applyPendingSpeed(after: observation, requestID: request.id, until: deadline))
         case .prepare, .restore:
             try target.prepare(restore: request.command == SelectedWorkerCommand.restore.rawValue)
             session.close()
             return reply((target.discover().0, nil, .observation))
-        case .disconnect:
-            try session.disconnect()
+        case .disconnect, .quit:
+            try session.disconnect(requestID: request.id, until: request.replyDeadline(timeout: command.timeout),
+                                   resetDesired: command == .quit)
             return reply((target.discover().0, nil, .observation))
-        case .localDisconnect:
-            session.close()
-            return reply((.unknown, nil, .independent))
+        case .localDisconnect, .localDisableAll, .localQuit:
+            return reply(session.localCleanup(resetDesired: command != .localDisconnect))
+        case .restoreSettings:
+            return reply(try session.restoreSettings(request.params))
+        case .disableAll:
+            return reply(try session.disableAll(requestID: request.id, until: request.replyDeadline(timeout: command.timeout)))
         case .setProfileCurrency:
             let edit = try DemonicMahjongProgression.CurrencyRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -88,6 +108,26 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongMatch.DrawRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: SelectedWorkerCommand.setDrawsRemaining.timeout)))
+        case .setMatchScore:
+            let edit = try DemonicMahjongMatch.ScoreRequest(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: SelectedWorkerCommand.setMatchScore.timeout)))
+        case .setMatchWinSlots:
+            let edit = try DemonicMahjongMatch.WinRequest(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: SelectedWorkerCommand.setMatchWinSlots.timeout)))
+        case .setMatchVital:
+            let edit = try DemonicMahjongMatch.VitalRequest(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .removeSpirit:
+            let edit = try DemonicMahjongInventory.RemoveSpiritRequest(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: SelectedWorkerCommand.removeSpirit.timeout)))
+        case .setGameSpeed:
+            let edit = try DemonicMahjongSpeed.Request(request.params)
+            return reply(try session.setSpeed(edit, requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
         case .planned: throw WorkerFailure("not_implemented", "demonicMahjong.issue.planned")
         default: throw WorkerFailure.invalid("Unknown command")
         }

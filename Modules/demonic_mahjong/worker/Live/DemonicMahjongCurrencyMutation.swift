@@ -44,14 +44,14 @@ extension DemonicMahjongProgression.CurrencyRequest {
                 -20: WorkerFailure("stale_action", "demonicMahjong.issue.profileUnavailable"),
             ],
             admits: { status in
-                status.runtimeReady && status.currencyWritable &&
+                status.runtimeReady && status.profileConsistent && status.currencyWritable &&
                 status.profileOwner?.utf8.elementsEqual(owner.utf8) == true &&
                 status.currencies?[currency.field] != nil
             },
             decode: { data in
                 guard let receipt = try? JSONDecoder().decode(NativeReceipt.self, from: data),
                       let actual = receipt.actual, let status = receipt.status, status.consistent,
-                      status.runtimeReady,
+                      status.runtimeReady, status.profileConsistent,
                       confirms(command: receipt.command, echoedCurrency: receipt.currency, owner: receipt.owner,
                                requested: receipt.requested, actual: actual,
                                statusOwner: status.profileOwner, balances: status.currencies) else { return nil }

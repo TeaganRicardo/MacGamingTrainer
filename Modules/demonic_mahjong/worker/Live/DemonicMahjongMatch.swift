@@ -19,6 +19,12 @@ enum DemonicMahjongMatch {
         let fetchNumber: Int32?
         let huSlotCursor: Int32?
         let drawOwner: String?
+        let scoreOwner: String?
+        let winOwner: String?
+        let healthOwner: String?
+        let soulOwner: String?
+        let winSlots: Int32?
+        let winsRemaining: Int32?
         // The installed game uses System.Decimal (96-bit), not Double.
         let playerScore: String?
         let opponentScore: String?
@@ -30,7 +36,20 @@ enum DemonicMahjongMatch {
                 (ownerObservation == .present) == (roundEnded != nil) &&
                 (drawOwner.map { validOwner($0) && ownerObservation == .present &&
                     roundEnded == false && playerInstance != nil && statisticsInstance != nil &&
-                    drawsLeft != nil && drawsTotal != nil } ?? true)
+                    drawsLeft != nil && drawsTotal != nil } ?? true) &&
+                (scoreOwner.map { validOwner($0) && ownerObservation == .present &&
+                    roundEnded == false && playerInstance != nil && statisticsInstance != nil &&
+                    scoreboardInstance != nil && playerScore != nil && opponentScore != nil } ?? true) &&
+                (winSlots == nil) == (winsRemaining == nil) &&
+                (winSlots.map { total in
+                    huSlotCursor.map { used in used >= 0 && total >= used && winsRemaining == total - used } ?? false
+                } ?? true) &&
+                (winOwner.map { validOwner($0) && ownerObservation == .present && roundEnded == false &&
+                    playerInstance != nil && winSlots != nil && winsRemaining != nil } ?? true) &&
+                (healthOwner.map { validOwner($0) && ownerObservation == .present && roundEnded == false &&
+                    playerInstance != nil && health != nil && maxHealth != nil } ?? true) &&
+                (soulOwner.map { validOwner($0) && ownerObservation == .present && roundEnded == false &&
+                    playerInstance != nil && soul != nil && maxSoul != nil } ?? true)
         }
     }
 
@@ -85,6 +104,210 @@ enum DemonicMahjongMatch {
         }
     }
 
+    struct WinRequest: Codable {
+        let owner: String
+        let value: Int32
+
+        init(_ params: BackendFields) throws {
+            guard Set(params.keys) == ["winOwner", "value"],
+                  case .string(let owner) = params["winOwner"], validOwner(owner),
+                  let raw = params["value"]?.number, let value = Int32(exactly: raw),
+                  (0...99).contains(value) else { throw WorkerFailure.invalid("Invalid winning-slot capacity.") }
+            self.owner = owner
+            self.value = value
+        }
+
+        private func admits(_ status: DemonicMahjongNativeStatus) -> Bool {
+            guard status.runtimeReady, let match = status.match, match.consistent,
+                  match.winOwner == owner, match.roundEnded == false,
+                  let used = match.huSlotCursor, value >= used else { return false }
+            return true
+        }
+
+        private struct NativeReceipt: Decodable {
+            let command, owner: String
+            let requested: Int32
+            let actual: Int32?
+            let status: DemonicMahjongNativeStatus
+        }
+
+        private func decode(_ data: Data) -> DemonicMahjongMutation.Receipt? {
+            guard let receipt = try? JSONDecoder().decode(NativeReceipt.self, from: data),
+                  receipt.command == "match_win_slots", receipt.owner == owner,
+                  receipt.requested == value, receipt.actual == value,
+                  receipt.status.consistent, admits(receipt.status),
+                  receipt.status.match?.winSlots == value else { return nil }
+            return .init(status: receipt.status, proof: [
+                "command": receipt.command, "owner": owner, "requested": value, "actual": value
+            ])
+        }
+
+        func mutation() throws -> DemonicMahjongMutation {
+            guard validOwner(owner), (0...99).contains(value) else {
+                throw WorkerFailure.invalid("Invalid winning-slot receipt identity.")
+            }
+            return .init(method: "set_match_win_slots",
+                packet: Data("match_win_slots:\(owner):\(value)".utf8),
+                proofContext: try JSONEncoder().encode(self),
+                definiteRefusals: [-20: WorkerFailure("stale_action", "demonicMahjong.issue.matchUnavailable")],
+                admits: admits, decode: decode)
+        }
+    }
+
+    enum Vital: String, Codable, CaseIterable {
+        case health, maxHealth, soul, maxSoul
+
+        var isHealth: Bool { self == .health || self == .maxHealth }
+        var isMaximum: Bool { self == .maxHealth || self == .maxSoul }
+        func reading(_ status: Status) -> Int32? {
+            switch self {
+            case .health: status.health
+            case .maxHealth: status.maxHealth
+            case .soul: status.soul
+            case .maxSoul: status.maxSoul
+            }
+        }
+        func maximum(_ status: Status) -> Int32? { isHealth ? status.maxHealth : status.maxSoul }
+        func owner(_ status: Status) -> String? { isHealth ? status.healthOwner : status.soulOwner }
+        func accepts(_ amount: Int32) -> Bool {
+            amount >= (isMaximum ? 1 : 0) && (self != .maxHealth || amount <= 99)
+        }
+    }
+
+    struct VitalRequest: Codable {
+        let vital: Vital
+        let owner: String
+        let value: Int32
+
+        init(_ params: BackendFields) throws {
+            guard Set(params.keys) == ["vital", "vitalOwner", "value"],
+                  case .string(let id) = params["vital"], let vital = Vital(rawValue: id),
+                  case .string(let owner) = params["vitalOwner"], validOwner(owner),
+                  let raw = params["value"]?.number, let value = Int32(exactly: raw),
+                  vital.accepts(value) else { throw WorkerFailure.invalid("Invalid vital edit.") }
+            self.vital = vital
+            self.owner = owner
+            self.value = value
+        }
+
+        private func admits(_ status: DemonicMahjongNativeStatus) -> Bool {
+            guard status.runtimeReady, let match = status.match, match.consistent,
+                  vital.owner(match) == owner, match.roundEnded == false, vital.reading(match) != nil,
+                  let cap = vital.maximum(match), vital.isMaximum || value <= cap else { return false }
+            return true
+        }
+
+        private struct NativeReceipt: Decodable {
+            let command, owner: String
+            let vital: Vital
+            let requested: Int32
+            let actual: Int32?
+            let status: DemonicMahjongNativeStatus
+        }
+
+        private func decode(_ data: Data) -> DemonicMahjongMutation.Receipt? {
+            guard let receipt = try? JSONDecoder().decode(NativeReceipt.self, from: data),
+                  receipt.command == "match_vital", receipt.owner == owner, receipt.vital == vital,
+                  receipt.requested == value, receipt.actual == value,
+                  receipt.status.consistent, admits(receipt.status), let match = receipt.status.match,
+                  vital.reading(match) == value else { return nil }
+            if vital == .maxHealth && (match.health.map { $0 <= value } != true) { return nil }
+            return .init(status: receipt.status, proof: [
+                "command": receipt.command, "owner": owner, "vital": vital.rawValue,
+                "requested": value, "actual": value
+            ])
+        }
+
+        func mutation() throws -> DemonicMahjongMutation {
+            guard validOwner(owner), vital.accepts(value) else {
+                throw WorkerFailure.invalid("Invalid vital receipt identity.")
+            }
+            return .init(method: "set_match_vital",
+                packet: Data("match_vital:\(owner):\(vital.rawValue):\(value)".utf8),
+                proofContext: try JSONEncoder().encode(self),
+                definiteRefusals: [-20: WorkerFailure("stale_action", "demonicMahjong.issue.matchUnavailable")],
+                admits: admits, decode: decode)
+        }
+    }
+
+    enum ScoreSide: String, Codable, CaseIterable {
+        case player, opponent
+
+        var control: String { self == .player ? "playerScore" : "opponentScore" }
+        func reading(_ status: Status) -> String? { self == .player ? status.playerScore : status.opponentScore }
+    }
+
+    private static let scoreMaximum: Int64 = 1_000_000_000_000_000
+
+    struct ScoreRequest: Codable {
+        let side: ScoreSide
+        let owner: String
+        let value: Int64
+
+        init(_ params: BackendFields) throws {
+            guard Set(params.keys) == ["scoreOwner", "side", "value"],
+                  case .string(let side) = params["side"], let side = ScoreSide(rawValue: side),
+                  case .string(let owner) = params["scoreOwner"], validOwner(owner),
+                  let raw = params["value"]?.number, let value = Int64(exactly: raw),
+                  (0...scoreMaximum).contains(value) else {
+                throw WorkerFailure.invalid("Invalid score edit.")
+            }
+            self.side = side
+            self.owner = owner
+            self.value = value
+        }
+
+        private var valid: Bool { validOwner(owner) && (0...scoreMaximum).contains(value) }
+        private var packet: Data { Data("match_score:\(owner):\(side.rawValue):\(value)".utf8) }
+
+        private func admits(_ status: DemonicMahjongNativeStatus) -> Bool {
+            guard status.runtimeReady, let match = status.match, match.consistent,
+                  match.scoreOwner == owner, match.roundEnded == false,
+                  side.reading(match) != nil else { return false }
+            return true
+        }
+
+        private struct NativeReceipt: Decodable {
+            let command, owner: String
+            let side: ScoreSide
+            let requested: Int64
+            let actual: String?
+            let status: DemonicMahjongNativeStatus
+        }
+
+        private func decode(_ data: Data) -> DemonicMahjongMutation.Receipt? {
+            guard let receipt = try? JSONDecoder().decode(NativeReceipt.self, from: data),
+                  receipt.command == "match_score", receipt.owner == owner, receipt.side == side,
+                  receipt.requested == value, receipt.status.consistent, admits(receipt.status),
+                  let actual = receipt.actual, integerScore(actual) == .integer(value),
+                  let current = receipt.status.match.flatMap(side.reading),
+                  integerScore(current) == .integer(value) else { return nil }
+            return .init(status: receipt.status, proof: [
+                "command": receipt.command, "owner": owner, "side": side.rawValue,
+                "requested": value, "actual": actual
+            ])
+        }
+
+        func mutation() throws -> DemonicMahjongMutation {
+            guard valid else { throw WorkerFailure.invalid("Invalid score receipt identity.") }
+            return .init(method: "set_match_score", packet: packet,
+                proofContext: try JSONEncoder().encode(self),
+                definiteRefusals: [-20: WorkerFailure("stale_action", "demonicMahjong.issue.matchUnavailable")],
+                admits: admits, decode: decode)
+        }
+    }
+
+    /// Preserve integral Decimal values without passing through binary floating
+    /// point. Non-integral or out-of-representation readings remain exact text.
+    static func integerScore(_ value: String) -> BackendValue? {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...2).contains(parts.count), let whole = parts.first, !whole.isEmpty,
+              parts.count == 1 || (!parts[1].isEmpty && parts[1].allSatisfy { $0 == "0" }) else { return nil }
+        if let number = Int64(whole) { return .integer(number) }
+        if let number = UInt64(whole) { return .unsigned(number) }
+        return nil
+    }
+
     static func validOwner(_ token: String) -> Bool {
         token.utf8.count == 32 && token.utf8.allSatisfy {
             (48...57).contains($0) || (97...102).contains($0)
@@ -92,16 +315,55 @@ enum DemonicMahjongMatch {
     }
 
     static func recover(method: String, proofContext: Data) throws -> DemonicMahjongMutation? {
-        guard method == "set_draws_remaining" else { return nil }
-        return try JSONDecoder().decode(DrawRequest.self, from: proofContext).mutation()
+        switch method {
+        case "set_draws_remaining": return try JSONDecoder().decode(DrawRequest.self, from: proofContext).mutation()
+        case "set_match_score": return try JSONDecoder().decode(ScoreRequest.self, from: proofContext).mutation()
+        case "set_match_win_slots": return try JSONDecoder().decode(WinRequest.self, from: proofContext).mutation()
+        case "set_match_vital": return try JSONDecoder().decode(VitalRequest.self, from: proofContext).mutation()
+        default: return nil
+        }
     }
 
     static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool) {
+        let status = status.flatMap { $0.consistent ? $0 : nil }
+        for vital in Vital.allCases {
+            let reading = state.connected ? status.flatMap(vital.reading).map { BackendValue.integer(Int64($0)) } : nil
+            let cap = state.connected ? status.flatMap(vital.maximum).map { BackendValue.integer(Int64($0)) } : nil
+            let owner = status.flatMap(vital.owner)
+            let admitted = writable && status?.roundEnded == false && reading != nil && cap != nil && owner.map(validOwner) == true
+            state.controls[vital.rawValue] = .init(value: reading,
+                issue: admitted ? nil : .init("demonicMahjong.issue.matchUnavailable"),
+                binding: admitted ? ["vitalOwner": .string(owner!)] : nil,
+                maximum: vital.isMaximum ? nil : cap,
+                ceiling: vital.isMaximum ? nil : cap)
+        }
         let current = state.connected ? status?.drawsLeft.flatMap { $0 >= 0 ? BackendValue.integer(Int64($0)) : nil } : nil
         let binding: BackendFields? = status?.drawOwner.flatMap { validOwner($0) ? ["drawOwner": .string($0)] : nil }
         let admitted = writable && status?.roundEnded == false && current != nil && binding != nil
         state.controls["drawsRemaining"] = .init(value: current,
             issue: admitted ? nil : .init("demonicMahjong.issue.matchUnavailable"),
             binding: admitted ? binding : nil)
+        let winTotal = state.connected ? status?.winSlots.map { BackendValue.integer(Int64($0)) } : nil
+        let winRemaining = state.connected ? status?.winsRemaining : nil
+        let winBinding: BackendFields? = status?.winOwner.flatMap { validOwner($0) ? ["winOwner": .string($0)] : nil }
+        let winReady = writable && status?.roundEnded == false && winTotal != nil && winBinding != nil
+        state.controls["winSlots"] = .init(value: winTotal,
+            issue: winReady ? nil : .init("demonicMahjong.issue.matchUnavailable"),
+            binding: winReady ? winBinding : nil,
+            minimum: winTotal == nil ? nil : status?.huSlotCursor.map { .integer(Int64($0)) },
+            detail: winRemaining.map { .init("demonicMahjong.win.remaining", arguments: [String($0)]) })
+        let scoreBinding: BackendFields? = status?.scoreOwner.flatMap {
+            validOwner($0) ? ["scoreOwner": .string($0)] : nil
+        }
+        for side in ScoreSide.allCases {
+            let reading = state.connected ? status.flatMap(side.reading) : nil
+            let score = reading.flatMap(integerScore)
+            let scoreReady = writable && status?.roundEnded == false && score != nil && scoreBinding != nil
+            let precision = reading != nil && score == nil
+            state.controls[side.control] = .init(value: score,
+                issue: scoreReady ? nil : .init(precision ? "demonicMahjong.issue.scorePrecision" : "demonicMahjong.issue.matchUnavailable"),
+                binding: scoreReady ? scoreBinding : nil,
+                detail: precision ? .init("demonicMahjong.score.reading", arguments: [reading!]) : nil)
+        }
     }
 }

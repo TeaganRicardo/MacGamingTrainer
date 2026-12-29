@@ -52,6 +52,10 @@
     {
       "source": "@supportedBuild/installed_source_hashes.json",
       "destination": "demonic_mahjong.installed_source_hashes.json"
+    },
+    {
+      "source": "@supportedBuild/item_name_terms.json",
+      "destination": "demonic_mahjong.item_name_terms.json"
     }
   ],
   "supportedBuild": {

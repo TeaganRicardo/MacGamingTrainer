@@ -1,18 +1,46 @@
-"""Portable typed match observation fixture; no game process or Mac required."""
+# mgt-test: both
+"""Native match ownership and exact Worker wire-provider fixture."""
 from pathlib import Path
 import os
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
-with TemporaryDirectory() as directory:
-    binary = Path(directory) / "match"
+sys.path.insert(0, str(ROOT / "Tools"))
+from build_swift_worker import worker_inputs, FLAGS
+
+with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
+    base = Path(directory)
+    for name in ("MatchObservation", "VitalsState", "SpeedState"):
+        binary = base / name
+        subprocess.run([
+            os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+            "-Wno-unused-function", "-I", str(MODULE / "native"),
+            "-I", str(ROOT / "Native" / "CommandMailbox"),
+            str(MODULE / "tests" / "fixtures" / (name + ".c")),
+            "-o", str(binary),
+        ], check=True)
+        subprocess.run([str(binary)], check=True)
+
+    # Same source and generated binding as the product; only replace its
+    # standard stdin entry point with a focused receipt test executable.
+    sources, binding = worker_inputs("demonic_mahjong")
+    sources = [p for p in sources if p.name != "WorkerMain.swift"]
+    generated = base / "WorkerBinding.swift"
+    generated.write_text(binding)
+    main = base / "MatchFixtureMain.swift"
+    main.write_text(
+        "import Foundation\n"
+        "@main struct MatchFixtureMain { static func main() throws { try MatchWireFixture.run() } }\n"
+    )
+    fixture = base / "wire-match"
+    compiler = os.environ.get("SWIFTC", "swiftc")
     subprocess.run([
-        os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-        "-Wno-unused-function", "-I", str(MODULE / "native"),
-        "-I", str(ROOT / "Native" / "CommandMailbox"),
-        str(MODULE / "tests" / "fixtures" / "MatchObservation.c"),
-        "-o", str(binary),
+        compiler, *FLAGS, "-module-name", "MGTMatchWireFixture", "-j", "2",
+        *map(str, sources), str(generated),
+        str(MODULE / "tests" / "fixtures" / "MatchWireFixture.swift"), str(main),
+        "-o", str(fixture),
     ], check=True)
-    subprocess.run([str(binary)], check=True)
+    subprocess.run([str(fixture), str(MODULE / "module.json")], check=True)

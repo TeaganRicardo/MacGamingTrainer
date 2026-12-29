@@ -5,6 +5,7 @@
 #include "MailboxProtocol.h"
 #include "MahjongManaged.h"
 #include "MahjongProgression.h"
+#include "MahjongPatternUnlock.h"
 
 static Object *targets[64];
 static uintptr_t nextHandle = 1;
@@ -19,6 +20,10 @@ static void freeHandle(uintptr_t h) { assert(h < nextHandle); targets[h] = NULL;
 static bool parse(const char *text, CurrencyRequest *request) {
     MGTMailboxRequest packet = {1, (const unsigned char *)text, strlen(text)};
     return parseCurrency(&packet, request);
+}
+static bool parsePattern(const char *text, PatternRequest *request) {
+    MGTMailboxRequest packet = {1, (const unsigned char *)text, strlen(text)};
+    return parsePatternUnlock(&packet, request);
 }
 int main(void) {
     managed.gchandle_new_weakref = weakRef;
@@ -56,6 +61,32 @@ int main(void) {
     assert(parse(text, &request));
     int32_t actual = -1; bool hasActual = false;
     assert(executeCurrency(request, &actual, &hasActual) == CURRENCY_NOT_STARTED && !hasActual);
+    PatternRequest pattern;
+    snprintf(text, sizeof(text), "pattern:%s:0:1,2,140", profileBinding.token);
+    assert(parsePattern(text, &pattern) && pattern.requested == 0 && pattern.count == 3);
+    PatternCatalog c = {.count=3,.ids={1,2,140},.unlocked={true,true,false}};
+    assert(patternMatches(pattern,c) && !patternsConfirmed(pattern,c));
+    c.unlocked[2]=true;
+    assert(patternsConfirmed(pattern,c));
+    c.ids[2]=139;
+    assert(!patternMatches(pattern,c) && !patternsConfirmed(pattern,c));
+    snprintf(text, sizeof(text), "pattern:%s:2:1,2,140", profileBinding.token);
+    assert(parsePattern(text, &pattern));
+    c.ids[2]=140; c.unlocked[2]=false;
+    assert(patternsConfirmed(pattern,c));
+    snprintf(text, sizeof(text), "pattern:%s:3:1,2,140", profileBinding.token);
+    assert(!parsePattern(text, &pattern));
+    snprintf(text, sizeof(text), "pattern:%s:0:1,1", profileBinding.token);
+    assert(!parsePattern(text, &pattern));
+    snprintf(text, sizeof(text), "pattern:%s:0:1,02", profileBinding.token);
+    assert(!parsePattern(text, &pattern));
+    snprintf(text, sizeof(text), "pattern:%s:0:1,2147483648", profileBinding.token);
+    assert(!parsePattern(text, &pattern));
+    snprintf(text, sizeof(text), "pattern:%s:0:1,", profileBinding.token);
+    assert(!parsePattern(text, &pattern));
+    snprintf(text, sizeof(text), "pattern:%s:0:1,2", original);
+    assert(parsePattern(text, &pattern));
+    assert(executePatternUnlock(pattern, &actual, &hasActual) == CURRENCY_NOT_STARTED && !hasActual);
     clearProfileBinding();
     assert(!profileBinding.token[0]);
     puts("mahjong_profile_binding_ok");

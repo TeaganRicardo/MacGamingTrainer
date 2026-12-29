@@ -7,6 +7,7 @@ enum DemonicMahjongInventory {
         let instance: Int32
         let id: Int32
         let level: Int32?
+        let nameTerm: String?
     }
 
     struct Items: Decodable {
@@ -15,7 +16,7 @@ enum DemonicMahjongInventory {
 
         func consistent(count: Int32?) -> Bool {
             count == Int32(exactly: items.count) &&
-                items.allSatisfy { $0.instance != 0 && ($0.level.map { $0 >= 0 } ?? true) } &&
+                items.allSatisfy { $0.instance != 0 } &&
                 Set(items.map(\.instance)).count == items.count
         }
     }
@@ -27,6 +28,7 @@ enum DemonicMahjongInventory {
         let spiritContainerInstance, relicContainerInstance, offeringContainerInstance: Int32?
         let spiritSlots, savedSpiritSlots, offeringSlots, spiritStorageSlots: Int32?
         let spiritCount, relicCount, offeringCount: Int32?
+        let spiritOwner: String?
         let spiritItems, relicItems, offeringItems: Items?
 
         var consistent: Bool {
@@ -43,21 +45,98 @@ enum DemonicMahjongInventory {
                 ((spiritSlots == nil && spiritCount == nil) || spiritContainerInstance != nil) &&
                 (relicCount == nil || relicContainerInstance != nil) &&
                 (offeringCount == nil || offeringContainerInstance != nil) &&
+                (spiritOwner.map { token in
+                    DemonicMahjongProgression.validToken(token) && spiritContainerInstance != nil && spiritCount != nil
+                } ?? true) &&
                 (spiritItems?.consistent(count: spiritCount) ?? true) &&
                 (relicItems?.consistent(count: relicCount) ?? true) &&
                 (offeringItems?.consistent(count: offeringCount) ?? true)
         }
     }
 
-    static func project(_ state: inout WorkbenchState, status: Status?) {
-        guard state.connected, let status, status.consistent, status.ownerObservation == .present else { return }
+    struct RemoveSpiritRequest {
+        let owner: String
+        let version, instance, id, beforeCount: Int32
+
+        init(_ params: BackendFields) throws {
+            guard Set(params.keys) == ["instance", "spiritOwner"],
+                  case .string(let token) = params["instance"], case .string(let owner) = params["spiritOwner"] else {
+                throw WorkerFailure.invalid("Invalid owned figurine selection")
+            }
+            let parts = token.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 5, DemonicMahjongProgression.validToken(owner), parts[0] == owner,
+                  let version = Int32(parts[1]), let instance = Int32(parts[2]), instance != 0,
+                  let id = Int32(parts[3]), let beforeCount = Int32(parts[4]), beforeCount > 0 else {
+                throw WorkerFailure.invalid("Invalid owned figurine selection")
+            }
+            self.owner = String(parts[0])
+            self.version = version
+            self.instance = instance
+            self.id = id
+            self.beforeCount = beforeCount
+            guard token == selectionToken else { throw WorkerFailure.invalid("Invalid figurine selection encoding") }
+        }
+
+        var selection: String { "\(version):\(instance):\(id):\(beforeCount)" }
+        var selectionToken: String { "\(owner):\(selection)" }
+        var packet: String { "remove_spirit:\(selectionToken)" }
+
+        func admits(_ status: Status?) -> Bool {
+            guard let status, status.consistent, status.ownerObservation == .present,
+                  status.spiritOwner == owner, status.spiritCount == beforeCount,
+                  let rows = status.spiritItems, rows.version == version else { return false }
+            return rows.items.contains { $0.instance == instance && $0.id == id }
+        }
+        func confirms(command: String, echoedOwner: String, echoedSelection: String,
+                      requested: Int32, actual: Int32?, status: Status?) -> Bool {
+            guard command == "remove_spirit", echoedOwner == owner, echoedSelection == selection,
+                  requested == instance, actual == instance,
+                  let status, status.consistent, status.ownerObservation == .present,
+                  status.spiritOwner == owner, status.spiritCount == beforeCount - 1 else { return false }
+            // Compact receipts may not carry rows; native has checked the exact
+            // post-action list and all retained physical identities.
+            return status.spiritItems.map { $0.version != version && !$0.items.contains { $0.instance == instance } } ?? true
+        }
+    }
+
+    typealias NameTerms = [String: [String: String]]
+
+    static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool = false,
+                        names: NameTerms = [:]) {
+        let current = state.connected && status?.consistent == true && status?.ownerObservation == .present ? status : nil
         // Capacity observations remain read-only until a native operation
         // changes both gameplay capacity and the correct current saved owner.
-        for (id, value) in [("spiritSlots", status.spiritSlots),
-                            ("offeringSlots", status.offeringSlots),
-                            ("spiritStorageSlots", status.spiritStorageSlots)] {
-            guard let value else { continue }
-            state.controls[id] = .init(value: .integer(Int64(value)), issue: .init("demonicMahjong.issue.planned"))
+        for (id, value) in [("spiritSlots", current?.spiritSlots),
+                            ("offeringSlots", current?.offeringSlots),
+                            ("spiritStorageSlots", current?.spiritStorageSlots)] {
+            state.controls[id] = .init(value: value.map { .integer(Int64($0)) }, issue: .init("demonicMahjong.issue.planned"))
+        }
+        // Only exact real payload names can authorize a management choice.
+        // The same native catalog ID at two physical slots remains two choices.
+        var choices: [WorkbenchState.Choice] = []
+        var allowed: [String] = []
+        if let current, let owner = current.spiritOwner, let list = current.spiritItems,
+           let count = current.spiritCount {
+            for (index, item) in list.items.enumerated() {
+                let selection = "\(owner):\(list.version):\(item.instance):\(item.id):\(count)"
+                guard let term = item.nameTerm, term.hasPrefix("LingYong/Individual/\(item.id)_"),
+                      let translation = names[term], let en = translation["en"], let zh = translation["zh-CN"] else { continue }
+                choices.append(.init(id: selection, names: ["en": "\(index + 1) · \(en)", "zh-CN": "\(index + 1) · \(zh)"]))
+                if writable { allowed.append(selection) }
+            }
+        }
+        let unavailable = WorkbenchState.Text("demonicMahjong.issue.matchUnavailable")
+        if !choices.isEmpty {
+            state.controls["spiritInstance"] = .init(choices: choices, selected: .string(choices[0].id))
+        } else {
+            state.controls["spiritInstance"] = .init(issue: unavailable, choices: [])
+        }
+        let bound = allowed.isEmpty ? nil : current?.spiritOwner.map { ["spiritOwner": BackendValue.string($0)] }
+        state.controls["removeSpirit"] = .init(issue: allowed.isEmpty ? unavailable : nil, binding: bound, allowedSubjects: allowed)
+        // Remove the planned preview variants for the other operations yet to
+        // be implemented; they cannot own a real live physical choice.
+        for id in ["spiritReplacement", "spiritLevelInput", "spiritGrowthInput", "spiritChargeInput"] {
+            state.controls[id] = .init(issue: .init("demonicMahjong.issue.planned"))
         }
     }
 }

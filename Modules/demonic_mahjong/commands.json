@@ -151,5 +151,75 @@
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,
     "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_score",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_win_slots",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "remove_spirit",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_game_speed",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "disable_all",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "local_disable_all",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "quit",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "local_quit",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "restore_settings",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_vital",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
   }
 ]

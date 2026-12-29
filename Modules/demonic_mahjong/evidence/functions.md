@@ -37,7 +37,7 @@
 | `drawsPerTurn` | [Game mechanics](#sources) | add | 设置每回合可摸的牌数。 Native bounds and exact semantics pending. | open — confirmed per-turn draw allocation distinct from remaining allowance |
 | `drawsRemaining` | [Game mechanics](#sources) | add | 若原生独立保存，调整当前对局剩余摸牌数，与每回合摸牌数分开。 Native bounds and exact semantics pending. | open — remaining match draw allowance vs initial per-turn allocation; exact scope/units/owner open |
 | `winSlots` | [Game mechanics](#sources) | add | 设置本局和牌槽位数。 Native bounds and exact semantics pending. | open — native win-slot allocator and cap |
-| `winsRemaining` | [Game mechanics](#sources) | add | 若原生独立保存，调整当前剩余和牌次数。 Native bounds and exact semantics pending. | open — confirm separate continuing count instead of alias of win slots |
+| `winsRemaining` | [Game mechanics](#sources) | merge into `winSlots` | 游戏实际剩余次数作为同一和牌槽位控件的读取信息。 | Installed method proof: remaining = physical slot list size − used cursor; no independent setter. |
 | `skillUsesRemaining` | [Game mechanics](#sources) | add | 若存在独立次数限制，设置当前角色技能剩余次数。 Native bounds and exact semantics pending. | open — skill use gate separate from soul cost and character-specific constraints |
 | `spiritSlots` | [Game mechanics](#sources) | add | 调整已装备灵俑槽位上限。 Native bounds and exact semantics pending. | open — run-specific spirit equip capacity and native allocator |
 | `spiritStorageSlots` | [Game mechanics](#sources) | add | 若仓库独立存在，调整灵俑仓库容量。 Native bounds and exact semantics pending. | open — verify figurine storage model and difference from equipped capacity |

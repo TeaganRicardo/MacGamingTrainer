@@ -26,7 +26,9 @@ def run():
         *sorted((backend / "Save").glob("*.swift")),
         MODULE / "worker/Save/DemonicMahjongSaveCodec.swift",
         MODULE / "worker/Live/DemonicMahjongProgression.swift",
+        MODULE / "worker/Live/DemonicMahjongInventory.swift",
         MODULE / "tests/fixtures/ProgressionWireFixture.swift",
+        MODULE / "tests/fixtures/InventoryWireFixture.swift",
         MODULE / "tests/fixtures/SaveProfileFixture.swift",
     ]
     flags = []

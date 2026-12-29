@@ -33,6 +33,13 @@ def check(worker: Path, manifest: Path):
     requests.extend([
         {"id": "local", "command": "local_disconnect"},
         {"id": "after", "command": "status"},
+        {"id": "speedDeferred", "command": "set_game_speed", "params": {"value": 1.75}},
+        {"id": "speedStatus", "command": "status"},
+        {"id": "speedDetach", "command": "local_disconnect"},
+        {"id": "speedRestored", "command": "restore_settings", "params": {"speedPoints": 125}},
+        {"id": "invalidRestore", "command": "restore_settings", "params": {"speedPoints": 301}},
+        {"id": "speedCleared", "command": "local_disable_all"},
+        {"id": "speedAfter", "command": "status"},
     ])
     with TemporaryDirectory() as temp:
         replies = worker_exchange(worker, manifest, Path(temp), requests)
@@ -49,6 +56,18 @@ def check(worker: Path, manifest: Path):
         assert "gameVersion" not in before
     assert results["local"]["result"]["workbench"]["connected"] is False
     assert results["after"]["result"]["workbench"] == before
+    # An offline intent and a restored Core setting are acknowledged but not
+    # effective gameplay readback, including after detached status/release.
+    for key, value in [("speedDeferred", 1.75), ("speedStatus", 1.75),
+                       ("speedDetach", 1.75), ("speedRestored", 1.25),
+                       ("speedCleared", 1), ("speedAfter", 1)]:
+        reply = results[key]["result"]["workbench"]
+        assert reply["connected"] is False
+        assert reply["settings"]["speedPoints"] == int(value * 100)
+        speed = reply["controls"]["gameSpeed"]
+        assert speed["value"] == value and speed["readback"]["kind"] == "configured", speed
+        assert "value" not in speed["readback"] or speed["readback"]["value"] is None
+    assert results["invalidRestore"]["error"]["code"] == "invalid_request"
 
 
 def check_source(worker: Path):

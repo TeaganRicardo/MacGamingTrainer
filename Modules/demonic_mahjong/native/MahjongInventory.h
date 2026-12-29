@@ -7,6 +7,7 @@
 typedef struct {
     int32_t instance, id;
     MatchInt level;
+    char nameTerm[96];
 } InventoryItem;
 typedef struct {
     bool present;
@@ -22,6 +23,7 @@ typedef struct {
     MatchInt playerInstance, spiritContainerInstance, relicContainerInstance, offeringContainerInstance;
     MatchInt spiritSlots, savedSpiritSlots, offeringSlots, spiritStorageSlots, spiritCount, relicCount, offeringCount;
     InventoryItems spiritItems, relicItems, offeringItems;
+    char spiritOwner[33];
 } MahjongInventoryObservation;
 
 typedef struct {
@@ -31,19 +33,24 @@ typedef struct {
 
 typedef struct {
     Class *type, *payload, *idType;
-    Field *payloadField, *id, *level, *playerFlag, *containerField;
+    Field *payloadField, *id, *level, *playerFlag, *containerField, *nameTerm;
     bool levelOnPayload;
 } InventoryDisplay;
 
 static struct {
     bool ready;
-    Class *spirit, *relic, *offering;
+    Class *spirit, *relic, *offering, *pipeline, *localizedString, *string;
+    Field *termValue;
+    const Method *destroySpirit;
+    Field *scenePipeline, *playerPipeline, *pipelinePlayer, *pipelineSpirit;
     Field *playerSpirit, *sceneRelic, *sceneOffering, *playerOffering;
     Field *relicSpirit, *offeringPlayer, *spiritSlotCount;
     Field *savedSpiritSlots, *savedOfferingSlots, *savedStorageSlots;
     InventoryList spiritDisplays, relicDisplays, offeringDisplays;
     InventoryDisplay spiritItem, relicItem, offeringItem;
 } inventoryAPI;
+static MatchBinding inventorySpiritBinding;
+static void clearInventoryBinding(void) { clearMatchBinding(&inventorySpiritBinding); }
 
 // The installed Count methods are ordinary reads of _displays._size.
 // Resolve both fields through runtime metadata instead of their image offsets.
@@ -68,7 +75,6 @@ static InventoryList bindInventoryList(Class *owner, Class *element) {
 }
 
 static bool bindInventory(const Image *game, const Image *core) {
-    (void)core;
     inventoryAPI.ready = false;
     if (!matchAPI.ready) return false;
     inventoryAPI.spirit = managed.class_from_name(game, "MaJiang.PlayMaJiang.Player.PlayerXiaoChouPai", "PlayerXiaoChouPaiContainer");
@@ -115,9 +121,35 @@ static bool bindInventory(const Image *game, const Image *core) {
         o->id = typedField(o->payload, "displayId", o->idType, false);
         o->level = typedField(o->type, "displayLevel", api.integer, false);
     }
+    size_t assemblyCount;
+    const Assembly **assemblies = managed.domain_get_assemblies(managed.domain_get(), &assemblyCount);
+    for (size_t i = 0; i < assemblyCount; ++i) {
+        const Image *image = managed.assembly_get_image(assemblies[i]);
+        const char *name = image ? managed.image_get_name(image) : NULL;
+        if (name && !strcmp(name, "com.inter-illusion.i2.dll"))
+            inventoryAPI.localizedString = managed.class_from_name(image, "I2.Loc", "LocalizedString");
+    }
+    inventoryAPI.string = managed.class_from_name(core, "System", "String");
+    if (inventoryAPI.localizedString && managed.class_is_valuetype(inventoryAPI.localizedString)) {
+        inventoryAPI.termValue = typedField(inventoryAPI.localizedString, "mTerm", inventoryAPI.string, false);
+        if (inventoryAPI.termValue) {
+            if (s->payload) s->nameTerm = typedField(s->payload, "displayNameTerm", inventoryAPI.localizedString, false);
+            if (r->type) r->nameTerm = typedField(r->type, "displayNameTerm", inventoryAPI.localizedString, false);
+            if (o->payload) o->nameTerm = typedField(o->payload, "displayNameTerm", inventoryAPI.localizedString, false);
+        }
+    }
     inventoryAPI.spiritDisplays = bindInventoryList(inventoryAPI.spirit, s->type);
     inventoryAPI.relicDisplays = bindInventoryList(inventoryAPI.relic, r->type);
     inventoryAPI.offeringDisplays = bindInventoryList(inventoryAPI.offering, o->type);
+    inventoryAPI.pipeline = managed.class_from_name(game, "MaJiang.PlayMaJiang.Player", "PlayerPipeline");
+    Class *voidClass = managed.class_from_name(core, "System", "Void");
+    if (inventoryAPI.pipeline && managed.class_is_assignable_from(api.unityObject, inventoryAPI.pipeline) && s->type) {
+        inventoryAPI.scenePipeline = typedField(matchAPI.scene, "playerPipeline", inventoryAPI.pipeline, false);
+        inventoryAPI.playerPipeline = typedField(matchAPI.player, "<PlayerPipeline>k__BackingField", inventoryAPI.pipeline, false);
+        inventoryAPI.pipelinePlayer = typedField(inventoryAPI.pipeline, "_playerManager", matchAPI.player, false);
+        inventoryAPI.pipelineSpirit = typedField(inventoryAPI.pipeline, "_playerXiaoChouPaiContainer", inventoryAPI.spirit, false);
+        inventoryAPI.destroySpirit = signature(inventoryAPI.pipeline, "XiaoChouPaiDestroy", false, voidClass, 1, (Class *[]){s->type});
+    }
     inventoryAPI.ready = inventoryAPI.playerSpirit && inventoryAPI.sceneRelic &&
         inventoryAPI.sceneOffering && inventoryAPI.playerOffering && inventoryAPI.relicSpirit && inventoryAPI.offeringPlayer;
     return inventoryAPI.ready;
@@ -145,6 +177,29 @@ static void disposeInventory(MahjongInventoryObservation *observation) {
     disposeInventoryItems(&observation->offeringItems);
 }
 
+static void inventoryNameTerm(Object *payload, Field *field, char out[96]) {
+    if (!field || !inventoryAPI.termValue || !managed.string_length || !managed.string_chars) return;
+    Object *boxed = managed.field_get_value_object(field, payload);
+    Object *term;
+    if (!isObject(boxed, inventoryAPI.localizedString) ||
+        !objectField(boxed, inventoryAPI.termValue, inventoryAPI.string, &term) || !term) return;
+    int32_t count = managed.string_length(term);
+    const uint16_t *chars = managed.string_chars(term);
+    if (!chars || count <= 0 || count >= 96) return;
+    // A name term is an ASCII resource key, not translated user text.
+    // Only the key grammar is serialized, never a quoted or arbitrary string.
+    for (int32_t i = 0; i < count; ++i) {
+        uint16_t c = chars[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '/' || c == '_')) {
+            out[0] = 0;
+            return;
+        }
+        out[i] = (char)c;
+    }
+    out[count] = 0;
+}
+
 static bool inventoryItem(Object *display, InventoryDisplay binding, Object *container, Class *containerType,
                           InventoryItem *item) {
     if (!binding.id || !binding.type ||
@@ -159,6 +214,8 @@ static bool inventoryItem(Object *display, InventoryDisplay binding, Object *con
     if (binding.payload && (!objectField(display, binding.payloadField, binding.payload, &payload) || !payload)) return false;
     managed.field_get_value(payload, binding.id, &item->id);
     item->level = matchReadInt(binding.levelOnPayload ? payload : display, binding.level);
+    memset(item->nameTerm, 0, sizeof(item->nameTerm));
+    inventoryNameTerm(payload, binding.nameTerm, item->nameTerm);
     return !binding.payload || matchCurrentField(display, binding.payloadField, binding.payload, payload);
 }
 
@@ -232,7 +289,8 @@ static void observeSavedInventorySlots(MahjongInventoryObservation *out) {
     if (storage.present && storage.value >= 0) out->spiritStorageSlots = storage;
 }
 
-static bool observeInventory(MahjongInventoryObservation *out, bool includeRows) {
+static bool observeInventoryOwner(MahjongInventoryObservation *out, bool includeRows, MatchOwner *spiritOwner) {
+    *spiritOwner = (MatchOwner){0};
     *out = (MahjongInventoryObservation){0};
     if (!inventoryAPI.ready || !managed.thread_current()) return false;
     Object *scene;
@@ -317,7 +375,24 @@ static bool observeInventory(MahjongInventoryObservation *out, bool includeRows)
     if (!out->offeringCount.present || (out->offeringItems.present &&
         matchReadInt(offeringList, inventoryAPI.offeringDisplays.version).value != out->offeringItems.version))
         disposeInventoryItems(&out->offeringItems);
+    if (inventoryAPI.destroySpirit && spirit && out->spiritCount.present && spiritList) {
+        Object *pipeline = matchChild(scene, inventoryAPI.scenePipeline, inventoryAPI.pipeline, NULL);
+        MatchInt seed = matchReadInt(scene, matchAPI.battleSeed);
+        if (pipeline && seed.present &&
+            matchCurrentField(player, inventoryAPI.playerPipeline, inventoryAPI.pipeline, pipeline) &&
+            matchCurrentField(pipeline, inventoryAPI.pipelinePlayer, matchAPI.player, player) &&
+            matchCurrentField(pipeline, inventoryAPI.pipelineSpirit, inventoryAPI.spirit, spirit))
+            *spiritOwner = (MatchOwner){{scene, player, pipeline, spirit, spiritList}, 5, seed.value};
+    }
     return true;
+}
+static bool observeInventory(MahjongInventoryObservation *out, bool includeRows) {
+    MatchOwner owner;
+    bool observed = observeInventoryOwner(out, includeRows, &owner);
+    if (observed && owner.count && bindMatchOwner(&inventorySpiritBinding, owner))
+        memcpy(out->spiritOwner, inventorySpiritBinding.token, sizeof(out->spiritOwner));
+    else clearInventoryBinding();
+    return observed;
 }
 
 static int formatInventoryItems(InventoryItems values, char *text, size_t capacity) {
@@ -328,9 +403,10 @@ static int formatInventoryItems(InventoryItems values, char *text, size_t capaci
     size_t used = (size_t)n;
     for (int32_t i = 0; i < values.count; ++i) {
         InventoryItem item = values.items[i];
-        char level[24];
-        n = snprintf(text + used, capacity - used, "%s{\"instance\":%d,\"id\":%d,\"level\":%s}",
-                     i ? "," : "", item.instance, item.id, matchJSONInt(item.level, level));
+        char level[24], name[100] = "null";
+        if (item.nameTerm[0]) snprintf(name, sizeof(name), "\"%s\"", item.nameTerm);
+        n = snprintf(text + used, capacity - used, "%s{\"instance\":%d,\"id\":%d,\"level\":%s,\"nameTerm\":%s}",
+                     i ? "," : "", item.instance, item.id, matchJSONInt(item.level, level), name);
         if (n < 0 || (size_t)n >= capacity - used) return snprintf(text, capacity, "%s", unavailable);
         used += (size_t)n;
     }
@@ -340,12 +416,13 @@ static int formatInventoryItems(InventoryItems values, char *text, size_t capaci
 }
 
 static int formatInventory(const MahjongInventoryObservation *r, char *text, size_t capacity) {
-    char i[12][24];
+    char i[12][24], spiritOwner[36] = "null";
+    if (r->spiritOwner[0]) snprintf(spiritOwner, sizeof(spiritOwner), "\"%s\"", r->spiritOwner);
     int n = snprintf(text, capacity,
         "{\"ownerObservation\":\"%s\",\"sceneInstance\":%s,\"playerInstance\":%s,"
         "\"spiritContainerInstance\":%s,\"relicContainerInstance\":%s,\"offeringContainerInstance\":%s,"
         "\"spiritSlots\":%s,\"savedSpiritSlots\":%s,\"offeringSlots\":%s,\"spiritStorageSlots\":%s,"
-        "\"spiritCount\":%s,\"relicCount\":%s,\"offeringCount\":%s",
+        "\"spiritCount\":%s,\"relicCount\":%s,\"offeringCount\":%s,\"spiritOwner\":%s",
         ownerObservationName(r->owner),
         matchJSONInt((MatchInt){r->owner == OWNER_PRESENT, r->sceneInstance}, i[0]),
         matchJSONInt(r->playerInstance, i[1]), matchJSONInt(r->spiritContainerInstance, i[2]),
@@ -353,7 +430,7 @@ static int formatInventory(const MahjongInventoryObservation *r, char *text, siz
         matchJSONInt(r->spiritSlots, i[5]), matchJSONInt(r->savedSpiritSlots, i[6]),
         matchJSONInt(r->offeringSlots, i[7]), matchJSONInt(r->spiritStorageSlots, i[8]),
         matchJSONInt(r->spiritCount, i[9]), matchJSONInt(r->relicCount, i[10]),
-        matchJSONInt(r->offeringCount, i[11]));
+        matchJSONInt(r->offeringCount, i[11]), spiritOwner);
     if (n < 0 || (size_t)n >= capacity) return n;
     size_t used = (size_t)n;
     const char *keys[] = {"spiritItems", "relicItems", "offeringItems"};

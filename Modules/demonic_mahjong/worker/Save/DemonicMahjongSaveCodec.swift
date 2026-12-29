@@ -1,23 +1,15 @@
 import Foundation
 
-/// The Steam save editor is independent of the live effect path. Select an
-/// exact account/slot file, never the newest archive or another account's slot.
+/// The Steam save editor is independent of live effects and only edits an
+/// explicitly selected physical account/slot.
 struct DemonicMahjongSaveCodec: SaveEditorCodec {
     let requiresVersionedOpen = true
     let permitsRunningEdits = false
     let pinsTargetContents = true
 
-    private struct Currency {
-        let id: String
-        let field: String
-    }
-
-    private static let currencies = [
-        Currency(id: "merit", field: "lowTokenCount"),
-        Currency(id: "essence", field: "premiumTokenCount"),
-    ]
+    private static let currencies = ["merit": "lowTokenCount", "essence": "premiumTokenCount"]
     private static let format = 9
-    private static let bounds = 0...Int(Int32.max)
+    private static let currencyBounds = 0...Int(Int32.max)
     private let owner: SaveKey?
 
     init() { owner = nil }
@@ -44,10 +36,7 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
     }
 
     func sources(_ files: [SaveFile]) -> [SaveObject] {
-        files.filter { file in
-            guard acceptsTarget(file.key) else { return false }
-            return sourceProblem(file) == nil
-        }.map { file in
+        files.filter { acceptsTarget($0.key) && sourceProblem($0) == nil }.map { file in
             var row = file.key.identity
             row["label"] = file.key.relativePath
             return row
@@ -69,91 +58,256 @@ struct DemonicMahjongSaveCodec: SaveEditorCodec {
         return sourceProblem(file)
     }
 
-    struct Document {
-        struct Token {
-            let value: Int
-            let range: Range<Int>
+    enum RoleField: String, CaseIterable {
+        case level, activeSkillLevel, passiveSkillLevel, relicPoolEnable, exclusiveRelicPoolEnable
+        var bounds: ClosedRange<Int>? {
+            switch self {
+            case .level: 1...7
+            case .activeSkillLevel, .passiveSkillLevel: 1...3
+            default: nil
+            }
         }
-        let bytes: Data
-        let values: [String: Token]
-        var edits: [String: Int] = [:]
+    }
+
+    struct Role {
+        let id: Int
+        let fields: [RoleField: Int]
+        var owner: String { "role:\(id)" }
+        func entry(_ field: RoleField) -> String { owner + ":" + field.rawValue }
+    }
+
+    // Exact full-edition 0.2.75 payload price sequence, excluding the
+    // special repeatable exchange and figurine-ban catalogs.
+    private static let talentPrices: [Int: [Int]] = [
+        10: [500, 1000], 100: [500], 110: [500, 1000, 1500], 121: [200], 122: [400, 400, 400, 400],
+        130: [1500, 500, 1000, 1500], 150: [200, 500, 1000, 1500],
+        160: [500, 1000], 200: [200, 400, 1000, 1500], 210: [200, 400, 1000, 1500],
+        211: [200, 500, 1000, 1500], 212: [300, 1000], 220: [300, 1000, 1500],
+        230: [300, 1000, 1500, 2000], 240: [500, 8000], 250: [200, 500, 1000, 1500],
+        300: [800, 1500], 311: [1000, 1500], 320: [800, 1200],
+    ]
+
+    struct Talent {
+        let id: Int
+        let levelSlot: Int
+        let costSlot: Int
+        let prices: [Int]
+        var owner: String { "talent:\(id)" }
+        func cost(at level: Int) -> Int { prices.prefix(level).reduce(0, +) }
+    }
+
+    struct Document {
+        var storage: LosslessJSONScalars
+        let currencySlots: [String: Int]
+        let roles: [Role]
+        let talents: [Talent]
     }
 
     func decode(_ bytes: Data) throws -> Document {
-        let (index, offsets) = try TrainerJSON.indexEncodedNumbers(bytes, uniqueKeys: true)
-        func member(_ node: Int, _ name: String) -> Int? {
-            guard case .object(let children) = index.nodes[node] else { return nil }
-            return children[name]
+        let storage = try LosslessJSONScalars(bytes, requireUniqueFields: true)
+        func integer(_ record: SaveObject, _ key: String) -> (Int, Int)? {
+            guard let slot = record[key] as? Int, let value = BackendFiles.integer(storage[slot]) else { return nil }
+            return (slot, value)
         }
-        func token(_ node: Int, _ name: String) -> Document.Token? {
-            guard let child = member(node, name), case .number(let ordinal) = index.nodes[child] else { return nil }
-            let range = offsets[ordinal]
-            guard let value = Int(String(decoding: bytes[range], as: UTF8.self)) else { return nil }
-            return .init(value: value, range: range)
-        }
-        guard token(0, "Version")?.value == Self.format,
-              let account = member(0, "AccountGameData"), let currency = member(account, "currency") else {
+        guard let root = storage.root as? SaveObject, integer(root, "Version")?.1 == Self.format,
+              let account = root["AccountGameData"] as? SaveObject,
+              let currency = account["currency"] as? SaveObject else {
             throw SaveFailure.value("Unsupported Demonic Mahjong save format.")
         }
-        var readings = [String: Document.Token]()
-        for field in Self.currencies {
-            guard let reading = token(currency, field.field), Self.bounds.contains(reading.value) else {
+        var slots = [String: Int]()
+        for (id, key) in Self.currencies {
+            guard let (slot, value) = integer(currency, key), Self.currencyBounds.contains(value) else {
                 throw SaveFailure.value("Unsupported profile currency field.")
             }
-            readings[field.id] = reading
+            slots[id] = slot
         }
-        return Document(bytes: bytes, values: readings)
+        // Current owned roles live in the account's achievements record.
+        // The top-level CharacterData and collection arrays are not authority.
+        // An absent/unrecognized role collection never blocks currency edits.
+        func ownedRoles() -> [Role] {
+            guard let achievements = account["achievements"] as? SaveObject,
+                  let records = achievements["ownedRoleSet"] as? [SaveObject] else { return [] }
+            var roles = [Role](), seen = Set<Int>()
+            for record in records {
+                guard let (_, id) = integer(record, "CharacterID"), id > 0, id <= Int(Int32.max),
+                      seen.insert(id).inserted else { return [] }
+                var fields = [RoleField: Int]()
+                for field in RoleField.allCases {
+                    if let bounds = field.bounds {
+                        guard let (slot, value) = integer(record, field.rawValue), bounds.contains(value) else { return [] }
+                        fields[field] = slot
+                    } else {
+                        guard let slot = record[field.rawValue] as? Int, saveBool(storage[slot]) != nil else { return [] }
+                        fields[field] = slot
+                    }
+                }
+                roles.append(Role(id: id, fields: fields))
+            }
+            return roles
+        }
+        func savedTalents() -> [Talent] {
+            guard let records = root["TalentList"] as? [SaveObject] else { return [] }
+            var result = [Talent](), seen = Set<Int>()
+            for record in records {
+                guard let (_, id) = integer(record, "type"), let prices = Self.talentPrices[id] else { continue }
+                guard seen.insert(id).inserted else { return [] }
+                guard let (levelSlot, level) = integer(record, "Level"), (0...prices.count).contains(level),
+                      let (costSlot, cost) = integer(record, "tokenCost"), cost == prices.prefix(level).reduce(0, +),
+                      let flag = record["needShowUnlock"] as? Int, saveBool(storage[flag]) != nil else { continue }
+                result.append(Talent(id: id, levelSlot: levelSlot, costSlot: costSlot, prices: prices))
+            }
+            return result
+        }
+        return Document(storage: storage, currencySlots: slots, roles: ownedRoles(), talents: savedTalents())
     }
 
-    func encode(_ document: Document) throws -> Data {
-        // Keep every other byte, including unrelated large score tokens,
-        // strings, escaped text, account data, achievements and array order.
-        var result = document.bytes
-        let edits = document.edits.map { (document.values[$0.key]!.range, Data(String($0.value).utf8)) }
-        for (range, replacement) in edits.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) {
-            result.replaceSubrange(range, with: replacement)
+    func encode(_ document: Document) throws -> Data { document.storage.encoded() }
+
+    private struct Entry {
+        let id: String
+        let slot: Int
+        let bounds: ClosedRange<Int>
+        let role: Role?
+        let field: RoleField?
+        let talent: Talent?
+    }
+
+    private func entries(_ document: Document) -> [Entry] {
+        let currencies = ["merit", "essence"].map {
+            Entry(id: $0, slot: document.currencySlots[$0]!, bounds: Self.currencyBounds, role: nil, field: nil, talent: nil)
         }
-        return result
+        return currencies + document.roles.flatMap { role in
+            RoleField.allCases.compactMap { field in
+                guard let bounds = field.bounds else { return nil }
+                return Entry(id: role.entry(field), slot: role.fields[field]!, bounds: bounds, role: role, field: field, talent: nil)
+            }
+        } + document.talents.map {
+            Entry(id: $0.owner + ":level", slot: $0.levelSlot, bounds: 0...$0.prices.count,
+                  role: nil, field: nil, talent: $0)
+        }
     }
 
     func domains(_ document: Document, language: String) -> [SaveObject] {
-        [["id": "progression", "title": label("progression", language)]]
+        var domains = ["progression"]
+        if !document.roles.isEmpty { domains.append("characters") }
+        if !document.talents.isEmpty { domains.append("talents") }
+        return domains.map { ["id": $0, "title": label($0, language)] }
     }
 
     func rows(_ document: Document, language: String) -> [SaveObject] {
-        Self.currencies.map { field in
-            let id = field.id
-            let value = document.edits[id] ?? document.values[id]!.value
-            let title = label("progression", language)
+        entries(document).map { entry in
+            let value = BackendFiles.integer(document.storage[entry.slot])!
+            let domain = entry.talent != nil ? "talents" : entry.role == nil ? "progression" : "characters"
+            func name(_ language: String) -> String {
+                if entry.talent != nil { return label("talentLevel", language) }
+                if let field = entry.field { return label(field.rawValue, language) }
+                return BackendFiles.localizedText("demonicMahjong.control." + entry.id, language)
+            }
+            let title = label(domain, language)
+            let ownerName = entry.role.map { role in
+                BackendFiles.localizedTextIfPresent("demonicMahjong.saveEditor.role." + String(role.id), language)
+                    ?? label("characterID", language, [String(role.id)])
+            } ?? entry.talent.map { label("talent." + String($0.id), language) } ?? title
+            let warning = entry.talent != nil ? "talentWarning" : entry.field == .level ? "levelWarning"
+                : (entry.role == nil ? "currencyWarning" : "skillWarning")
             return [
-                "id": id, "name": currencyLabel(id, language), "englishName": currencyLabel(id, "en"),
-                "domain": "progression", "group": title, "groupId": "progression",
-                "owner": title, "ownerId": "profileCurrency", "valueType": "integer", "value": value,
-                "displayValue": String(value), "editable": true, "operations": ["set"],
-                "choices": [SaveObject](), "constraints": ["min": Self.bounds.lowerBound, "max": Self.bounds.upperBound, "integer": true],
-                "warning": label("currencyWarning", language), "hasChildren": false,
+                "id": entry.id, "name": name(language), "englishName": name("en"), "domain": domain,
+                "group": title, "groupId": domain, "owner": ownerName,
+                "ownerId": entry.role?.owner ?? entry.talent?.owner ?? "profileCurrency", "valueType": "integer", "value": value,
+                "displayValue": String(value), "editable": true, "operations": ["set"], "choices": [SaveObject](),
+                "constraints": ["min": entry.bounds.lowerBound, "max": entry.bounds.upperBound, "integer": true],
+                "warning": label(warning, language), "hasChildren": false,
             ]
         }
     }
 
+    private func replace(_ document: inout Document, _ slot: Int, _ value: NSNumber) {
+        if document.storage[slot] != value { document.storage.replace(slot, with: value) }
+    }
+
     func edit(_ draft: inout Document, entryID: String, operation: String, value: Any?) throws {
-        guard operation == "set", let original = draft.values[entryID],
-              let amount = BackendFiles.integer(value), Self.bounds.contains(amount) else {
-            throw SaveFailure.value("Unsupported profile currency edit.")
+        guard operation == "set", let entry = entries(draft).first(where: { $0.id == entryID }),
+              let amount = BackendFiles.integer(value), entry.bounds.contains(amount) else {
+            throw SaveFailure.value("Unsupported profile progression edit.")
         }
-        draft.edits[entryID] = amount == original.value ? nil : amount
+        if let role = entry.role, entry.field == .level {
+            let old = BackendFiles.integer(draft.storage[entry.slot])!
+            // CharacterLevelUp in this build applies only the milestone it
+            // reaches. Apply every crossed milestone, in either direction,
+            // rather than skipping intermediate unlocked pools/skills.
+            let milestones: [(Int, RoleField, NSNumber, NSNumber)] = [
+                (2, .relicPoolEnable, NSNumber(value: true), NSNumber(value: false)),
+                (3, .activeSkillLevel, NSNumber(value: 2), NSNumber(value: 1)),
+                (4, .passiveSkillLevel, NSNumber(value: 2), NSNumber(value: 1)),
+                (5, .exclusiveRelicPoolEnable, NSNumber(value: true), NSNumber(value: false)),
+                (6, .activeSkillLevel, NSNumber(value: 3), NSNumber(value: 2)),
+                (7, .passiveSkillLevel, NSNumber(value: 3), NSNumber(value: 2)),
+            ]
+            for (level, field, higher, lower) in amount >= old ? milestones : Array(milestones.reversed()) {
+                if old < level && level <= amount { replace(&draft, role.fields[field]!, higher) }
+                else if amount < level && level <= old { replace(&draft, role.fields[field]!, lower) }
+            }
+        }
+        if let talent = entry.talent {
+            // Existing native SaveTalentData(type,level,price) changes the
+            // level and cumulative tokenCost together, not the unlock-VFX flag.
+            replace(&draft, talent.costSlot, NSNumber(value: talent.cost(at: amount)))
+        }
+        replace(&draft, entry.slot, NSNumber(value: amount))
     }
 
-    private func currencyLabel(_ id: String, _ language: String) -> String {
-        BackendFiles.localizedText("demonicMahjong.control." + id, language)
+    var batchPlanner: SaveBatchPlanner<Document>? {
+        SaveBatchPlanner(snapshot: { $0 }) { baseline, inputs, _, language, _ in
+            let entries = Dictionary(uniqueKeysWithValues: self.entries(baseline).map { ($0.id, $0) })
+            guard inputs.allSatisfy({ entries[$0.edit.id] != nil }) else { throw SaveFailure.value("Unknown profile entry.") }
+            // Explicit skill edits override a level milestone in the same
+            // batch, independent of the order in which the user staged them.
+            let ordered = inputs.filter { entries[$0.edit.id]!.field == .level }
+                + inputs.filter { entries[$0.edit.id]!.field != .level }
+            var draft = baseline
+            var changed = Set<String>()
+            for input in ordered {
+                let entry = entries[input.edit.id]!
+                let old = draft.storage[entry.slot]
+                try edit(&draft, entryID: input.edit.id, operation: input.edit.operation, value: input.edit.value)
+                if old != draft.storage[entry.slot] { changed.insert(input.edit.id) }
+            }
+            let results = inputs.map { input -> SaveEditResult in
+                let entry = entries[input.edit.id]!
+                guard changed.contains(entry.id) else {
+                    return .init(edit: input.edit, after: nil, effects: [])
+                }
+                var effects = [SaveEditEffect]()
+                if let role = entry.role, entry.field == .level {
+                    for field in RoleField.allCases where field != .level && !changed.contains(role.entry(field)) {
+                        let slot = role.fields[field]!
+                        let old = baseline.storage[slot]!, new = draft.storage[slot]!
+                        if old != new {
+                            let before = field.bounds == nil ? String(old.boolValue) : old.stringValue
+                            let after = field.bounds == nil ? String(new.boolValue) : new.stringValue
+                            effects.append(.init(id: role.entry(field), name: label(field.rawValue, language), before: before, after: after))
+                        }
+                    }
+                }
+                if let talent = entry.talent {
+                    let before = baseline.storage[talent.costSlot]!.stringValue
+                    let after = draft.storage[talent.costSlot]!.stringValue
+                    if before != after {
+                        effects.append(.init(id: talent.owner + ":tokenCost", name: label("talentCost", language), before: before, after: after))
+                    }
+                }
+                return .init(edit: input.edit, after: draft.storage[entry.slot]!.stringValue, effects: effects)
+            }
+            return (draft, results)
+        }
     }
 
-    private func label(_ name: String, _ language: String) -> String {
-        BackendFiles.localizedText("demonicMahjong.saveEditor." + name, language)
+    private func label(_ name: String, _ language: String, _ arguments: [String] = []) -> String {
+        BackendFiles.localizedText("demonicMahjong.saveEditor." + name, language, arguments)
     }
 }
 
-/// The Save Manager and the editor use the same declared physical slot set.
+/// The Save Manager and editor use the same declared physical slot set.
 struct DemonicMahjongSaveProvider: SaveProvider {
     func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
         declared.map(\.key).filter(DemonicMahjongSaveCodec.isSlot)
