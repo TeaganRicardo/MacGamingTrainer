@@ -445,7 +445,10 @@ final class Hades2SnapshotReader {
             } catch let failure as WorkerFailure where failure.code == "lua_error" {
                 throw Hades2RuntimeErrorPresentation.present(command: command, failure: failure)
             }
-            let wire = try decodeSnapshot(raw, allowPages: spec.requestID == nil)
+            // Resource and reroll locks use the Host ID for deduplication but
+            // return plain observations. Only actions require a single-frame receipt.
+            let pagesAllowed = spec.requestID == nil || command == "lock_resource" || command == "lock_rerolls"
+            let wire = try decodeSnapshot(raw, allowPages: pagesAllowed)
             guard wire.count == 1, let handoff = wire["__trainerTraitTrayHandoff"] as? String else {
                 return try accept(wire, receiptSpec: spec)
             }

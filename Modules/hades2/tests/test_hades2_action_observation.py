@@ -247,16 +247,20 @@ emit("again", { effects = fixtureEffects, duplicate = duplicate.duplicate, outco
         self.assertEqual(out["again"], {"effects": 1, "duplicate": True, "outcome": "completed"})
 
     def test_oversized_non_action_mutations_page_the_original_observation(self):
-        for kind in ("direct", "batch"):
+        for kind in ("direct", "batch", "lock_resource", "lock_rerolls"):
             with self.subTest(kind=kind):
                 script = r"""
 local limit, generation = 262144, "generation"
 local call = { command = "set_vital", params = { vital = "health", field = "current", value = 81, includeCatalogs = false } }
 local reply
-if "KIND" == "direct" then
+if "KIND" == "batch" then
+  reply = M.observeBatch({ call }, false, generation, nil)
+elseif "KIND" == "direct" then
   reply = M.observe(call.command, call.params, generation, nil)
 else
-  reply = M.observeBatch({ call }, false, generation, nil)
+  ShowRerollUI = function() end
+  reply = M.observe("KIND", { resource = "MetaCurrency", locked = true, includeCatalogs = false,
+                              requestId = "lock" }, generation, nil)
 end
 reply.extra = string.rep('祝福🌙"\n', 30000)
 local expected = M.json(reply)
@@ -286,7 +290,13 @@ emit("meta", { identical = table.concat(bytes) == expected, repeatFinal = repeat
                 self.assertEqual(out["meta"]["current"], 54)
                 self.assertGreater(out["meta"]["count"], 1)
                 payload = "".join(page["__trainerStatusPage"] for page in out["pages"])
-                self.assertEqual(json.loads(payload)["health"], 81)
+                state = json.loads(payload)
+                if kind == "lock_resource":
+                    self.assertEqual(state["residentDesiredLocks"]["resourceLocks"]["MetaCurrency"], 100)
+                elif kind == "lock_rerolls":
+                    self.assertEqual(state["residentDesiredLocks"]["rerollsLock"], 10)
+                else:
+                    self.assertEqual(state["health"], 81)
                 self.assertEqual(len(payload.encode()), out["pages"][0]["totalBytes"])
 
     def test_unencodable_receipt_marks_terminal_action_unknown(self):

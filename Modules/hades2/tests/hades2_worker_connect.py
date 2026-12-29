@@ -262,6 +262,26 @@ def check_connect(root, run, directory):
 
     print("Hades II explicit disconnect: reset receipt, refusal, unknown fence and lost ACK checked")
 
+    def paged(key, body):
+        # A page ACK releases the bytes, never the pending business outcome.
+        encoded = json.dumps(dict(json.loads(body), padding="a" * 8200))
+        return [[key, json.dumps(dict(__trainerStatusPage=encoded[:4096], offset=0, totalBytes=len(encoded)))],
+                ack, ["page::4096", json.dumps(dict(__trainerStatusPage=encoded[4096:], offset=4096,
+                                                   totalBytes=len(encoded)))], ack]
+
+    # Both locks carry a Host request ID for deduplication. Their resident
+    # response is a plain observation, so it may need continuation pages.
+    for command, params in (("lock_resource", dict(resource="MetaCurrency", locked=True)),
+                            ("lock_rerolls", dict(locked=True))):
+        lock = dict(id="lock", command=command, params=params)
+        event = "mutate:" + command + ":first:1"
+        body = json.dumps(dict(row, health=64, __trainerObservation=dict(generation="first", revision=2, retained=[])))
+        joined, locked, repeated = journey("ready", [connect, lock, lock],
+            [first, ack, *paged(event, body)], [*acknowledged, event, "ack", "page::4096", "ack", "close"], reset=True)
+        assert joined["ok"] and locked["ok"] and locked == repeated, locked
+        assert locked["result"]["health"] == 64 and not journal.exists()
+    print("Hades II paged resource and reroll locks completed once and retired their journals")
+
     # The Pack sends one Quit command. The existing same-lifetime Worker
     # performs the durable reset, native cleanup and release, never an attach.
     # Connect first replays the saved setting in the same lease.
@@ -276,13 +296,6 @@ def check_connect(root, run, directory):
 
         join = [first, ack, ["replay:first:1:invincibility", completed("replay_preferences", 2)], ack]
         joining = [*acknowledged, "replay:first:1:invincibility", "ack"]
-        def paged(key, body):
-            # A page ACK releases the bytes, never the pending business outcome.
-            encoded = json.dumps(dict(json.loads(body), padding="a" * 8200))
-            return [[key, json.dumps(dict(__trainerStatusPage=encoded[:4096], offset=0, totalBytes=len(encoded)))],
-                    ack, ["page::4096", json.dumps(dict(__trainerStatusPage=encoded[4096:], offset=4096,
-                                                       totalBytes=len(encoded)))], ack]
-
         joined, finished = journey("ready", [connect, quit_request],
             [first, ack, *paged(*join[2]), owner, owner, owner,
              *paged("mutate:disable_all:first:2", completed("disable_all", 3)),
