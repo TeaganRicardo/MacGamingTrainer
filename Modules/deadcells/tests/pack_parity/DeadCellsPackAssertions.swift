@@ -164,7 +164,8 @@ enum DeadCellsPackAssertions {
         }
         transform.export(source, destination, transform.preview!.edits)
         wait("actual PAK export receipt") { !transform.busy && transform.receipt?.ruleCount == 1 }
-        guard let folder = transform.receipt?.folder, folder.deletingLastPathComponent().path == destination.path,
+        let expectedParent = destination.resolvingSymlinksInPath().standardizedFileURL
+        guard let folder = transform.receipt?.currentFolder, folder.deletingLastPathComponent().path == expectedParent.path,
               Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["res.pak", "settings.json"],
               try Data(contentsOf: source) == originalArchive else { fail("Workshop export was not the expected independent transaction") }
         context.toolWindows.closeAll()

@@ -210,10 +210,19 @@ import Foundation
         try value(3).write(to: extra)
         guard chmod(file.url.path, 0o640) == 0 else { throw savePOSIXError() }
         #if canImport(Darwin)
+        // An ordinary test user cannot put superuser or synthetic flags on
+        // an actual fixture. Exercise that input separately from the copy.
+        let ordinary = UInt32(UF_NODUMP | UF_HIDDEN)
+        let allowed = ordinary | UInt32(UF_OPAQUE | UF_TRACKED)
+        let restricted = UInt32(SF_ARCHIVED | SF_DATALESS | SF_RESTRICTED | SF_IMMUTABLE | SF_APPEND)
+            | UInt32(UF_DATAVAULT | UF_COMPRESSED | UF_IMMUTABLE | UF_APPEND)
+        try require(SaveDirectory.stagedFlags(allowed | restricted) == allowed, "non-transferable file flags")
+        guard chflags(file.url.path, ordinary) == 0 else { throw savePOSIXError() }
         let attribute = "com.macgamingtrainer.fixture"
         var tag: UInt32 = 0x12345678
         guard setxattr(file.url.path, attribute, &tag, 4, 0, 0) == 0 else { throw savePOSIXError() }
-        func checkTag() throws {
+        func checkMetadata() throws {
+            try require(try saveStat(file.url)!.st_flags & ordinary == ordinary, "ordinary file flags lost")
             var actual: UInt32 = 0
             guard getxattr(file.url.path, attribute, &actual, 4, 0, 0) == 4, actual == tag else {
                 throw SaveFailure.restore("binary metadata lost")
@@ -226,7 +235,7 @@ import Foundation
         _ = try service.configureRetention(["maxCount": 1, "maxBytes": 1_000_000])
         let first = try replace(11)
         #if canImport(Darwin)
-        try checkTag()
+        try checkMetadata()
         #endif
         let firstID = first["previousSnapshotId"] as! String
         try require(service.read(key, snapshotID: firstID) == value(1), "first checkpoint")
@@ -279,7 +288,7 @@ import Foundation
         try require(try Data(contentsOf: other) == value(2), "restore sibling")
         try require(service.recoveryFolders().isEmpty, "completed rollback residue")
         #if canImport(Darwin)
-        try checkTag()
+        try checkMetadata()
         #endif
         print("save-transaction-ok")
     }

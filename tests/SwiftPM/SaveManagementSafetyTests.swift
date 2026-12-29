@@ -109,6 +109,7 @@ final class SaveManagementSafetyTests: XCTestCase {
             let service = try stopped(f)
             XCTAssertEqual(try pending(service)?["newerSchemaVersion"] as? String, "2")
             XCTAssertEqual(try service.applyStaged(expected: nil)["applied"] as? Bool, false)
+            expect("newer_format", "host.save.error.stagedNewer") { _ = try service.manage(.delete(id: queued)) }
             expect("newer_format", "host.save.error.stagedNewer") { _ = try service.manage(.cancelStaged) }
             if name == "staged-restore.json" {
                 for worker in [service, f.service] {
@@ -143,6 +144,239 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try service.live(f.key).data(), f.value(7))
         XCTAssertEqual(try Data(contentsOf: claim), future)
         XCTAssertEqual(try f.rows().count, 1)
+    }
+
+    func testInterruptedClaimBlocksRestoreBeforeReplacingTheQueue() throws {
+        let f = try Fixture(home, "interrupted-claim", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        _ = try f.service.restore(backup.id, preserve: true)
+        let service = try stopped(f)
+        let queued = try Data(contentsOf: service.staged)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-interrupted.json")
+        for interrupted in [queued, Data("{".utf8)] {
+            // The worker died after claiming the restore, before publishing a rollback folder.
+            try interrupted.write(to: claim)
+            XCTAssertTrue(try service.recoveryFolders().isEmpty)
+            XCTAssertEqual(try pending(service)?["indeterminate"] as? Bool, true)
+            for worker in [service, f.service] {
+                expect("staged_indeterminate", "host.save.error.stagedIndeterminate") {
+                    _ = try worker.manage(.restore(id: backup.id, preserveCurrent: true))
+                }
+            }
+            XCTAssertEqual(try? Data(contentsOf: service.staged), queued)
+            XCTAssertEqual(try Data(contentsOf: claim), interrupted)
+            XCTAssertEqual(try service.live(f.key).data(), f.value(7))
+            XCTAssertEqual(try f.rows().count, 1)
+        }
+        _ = try service.manage(.cancelStaged)
+        XCTAssertNil(try pending(service))
+        _ = try service.restore(backup.id, preserve: true)
+        XCTAssertEqual(try service.live(f.key).data(), f.value(1))
+    }
+
+    func testCancellationChecksAllVersionsBeforeRemovingAnyMarker() throws {
+        let f = try Fixture(home, "cancel-preflight", hot: true)
+        let backup = try f.service.backup()
+        _ = try f.service.restore(backup.id, preserve: true)
+        let service = try stopped(f)
+        let queued = try Data(contentsOf: service.staged)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-interrupted.json")
+        let future = Data("{\"schemaVersion\":2,\"backup\":\"\(backup.id)\"}".utf8)
+        for (marker, intent) in [(queued, future), (future, queued)] {
+            try marker.write(to: service.staged)
+            try intent.write(to: claim)
+            expect("newer_format", "host.save.error.stagedNewer") { _ = try service.manage(.cancelStaged) }
+            XCTAssertEqual(try Data(contentsOf: service.staged), marker)
+            XCTAssertEqual(try Data(contentsOf: claim), intent)
+        }
+    }
+
+    #if canImport(Darwin)
+    func testInterruptedCancellationCannotReplaySupersededQueue() throws {
+        for freezeQueue in [true, false] {
+            let f = try Fixture(home, "interrupted-clear-\(freezeQueue)", hot: true)
+            let backup = try f.service.backup()
+            _ = try f.service.restore(backup.id, preserve: true)
+            let service = try stopped(f)
+            let queued = try Data(contentsOf: service.staged)
+            let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-interrupted.json")
+            try queued.write(to: claim)
+            try f.value(7).write(to: service.live(f.key).url)
+            let frozen = freezeQueue ? service.staged : claim
+            let flags = try XCTUnwrap(saveStat(frozen)).st_flags
+            do {
+                XCTAssertEqual(chflags(frozen.path, flags | UInt32(UF_IMMUTABLE)), 0)
+                defer { XCTAssertEqual(chflags(frozen.path, flags), 0) }
+                XCTAssertThrowsError(try service.manage(.cancelStaged))
+            }
+            let restarted = try stopped(f)
+            XCTAssertEqual(try? Data(contentsOf: claim), queued)
+            XCTAssertEqual(try? Data(contentsOf: restarted.staged), freezeQueue ? queued : nil)
+            XCTAssertEqual(try restarted.applyStaged(expected: nil)["indeterminate"] as? Bool, true)
+            XCTAssertEqual(try restarted.live(f.key).data(), f.value(7))
+            _ = try restarted.manage(.cancelStaged)
+            XCTAssertNil(try pending(restarted))
+        }
+    }
+    #endif
+
+    func testAnotherWorkerCannotClearALiveClaimOrStartASecondRestore() throws {
+        let f = try Fixture(home, "active-claim", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        _ = try f.service.restore(backup.id, preserve: true)
+        let peer = try stopped(f)
+        var checked = false
+        let owner = try stopped(f) {
+            if !checked, try self.pending(peer)?["indeterminate"] as? Bool == true {
+                checked = true
+                XCTAssertTrue(try peer.recoveryFolders().isEmpty)
+                self.expect("save_busy", "host.save.error.busy") { _ = try peer.manage(.cancelStaged) }
+                self.expect("save_busy", "host.save.error.busy") { _ = try peer.restore(backup.id, preserve: true) }
+                XCTAssertEqual(try peer.live(f.key).data(), f.value(7))
+            }
+            return false
+        }
+        XCTAssertEqual(try owner.applyStaged(expected: nil)["applied"] as? Bool, true)
+        XCTAssertTrue(checked)
+        XCTAssertNil(try pending(peer))
+        XCTAssertEqual(try peer.live(f.key).data(), f.value(1))
+        XCTAssertEqual(try f.rows().count, 2)
+    }
+
+    func testImmediateRestoreOwnsTheEmptyQueueUntilItSettles() throws {
+        let f = try Fixture(home, "active-immediate", hot: true)
+        let first = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        let second = try f.service.backup()
+        let peer = try stopped(f)
+        var checks = 0
+        let owner = try stopped(f) {
+            checks += 1
+            if checks == 2 {
+                self.expect("save_busy", "host.save.error.busy") { _ = try f.service.restore(second.id, preserve: true) }
+                self.expect("save_busy", "host.save.error.busy") { _ = try peer.manage(.delete(id: first.id)) }
+                XCTAssertNil(try self.pending(peer))
+            }
+            return false
+        }
+        _ = try owner.restore(first.id, preserve: true)
+        XCTAssertEqual(try peer.live(f.key).data(), f.value(1))
+        _ = try f.service.restore(second.id, preserve: true)
+        XCTAssertEqual(try pending(peer)?["snapshotId"] as? String, second.id)
+        XCTAssertEqual(try peer.applyStaged(expected: nil)["applied"] as? Bool, true)
+        XCTAssertEqual(try peer.live(f.key).data(), f.value(7))
+    }
+
+    func testRetentionCannotConsumeTheQueueDuringAnImmediateRestore() throws {
+        let f = try Fixture(home, "retention-immediate", hot: true)
+        try f.configure()
+        let first = try XCTUnwrap(f.replace(5)["previousSnapshotId"] as? String)
+        let second = try f.service.backup()
+        _ = try f.service.restore(first, preserve: true)
+        let original = try Data(contentsOf: f.service.staged)
+        var calls = 0
+        let owner = try stopped(f) {
+            calls += 1
+            if calls == 2 {
+                _ = try f.replace(7)
+                XCTAssertNotNil(try f.rows()[first])
+                return true
+            }
+            return false
+        }
+        expect("save_target_running", "host.save.error.targetRunning") {
+            _ = try owner.restore(second.id, preserve: true)
+        }
+        XCTAssertEqual(try pending(owner)?["snapshotId"] as? String, first)
+        XCTAssertEqual(try? Data(contentsOf: owner.staged), original)
+        XCTAssertEqual(try owner.live(f.key).data(), f.value(7))
+    }
+
+    func testBusyHotRestoreDoesNotOverwriteAnotherWorkersAcceptedQueue() throws {
+        final class Busy: SaveProvider {
+            var check: (() throws -> Void)?
+            func restoreBusy(files: [SaveFile]) throws -> Bool {
+                try check?()
+                return true
+            }
+        }
+        let f = try Fixture(home, "hot-fallback", hot: true)
+        let prior = try f.service.backup()
+        try f.value(5).write(to: f.service.live(f.key).url)
+        let replacement = try f.service.backup()
+        _ = try f.service.restore(prior.id, preserve: true)
+        let spec = SaveManagement(roots: f.service.spec.roots, hotBackup: true, restorePolicy: "hotPreferred", stagedRestore: true)
+        let busy = Busy()
+        let owner = try CoreSaveService(gameID: f.service.gameID, spec: spec, dataDirectory: f.service.dataDirectory,
+                                        home: f.home, provider: busy, running: { true })
+        var checked = false
+        busy.check = {
+            checked = true
+            self.expect("save_busy", "host.save.error.busy") { _ = try f.service.restore(prior.id, preserve: true) }
+        }
+        XCTAssertEqual(try owner.restore(replacement.id, preserve: true)["staged"] as? Bool, true)
+        XCTAssertTrue(checked)
+        XCTAssertEqual(try pending(owner)?["snapshotId"] as? String, replacement.id)
+        XCTAssertEqual(try pending(owner)?["indeterminate"] as? Bool, false)
+    }
+
+    func testImmediateCommitKeepsAReplacedMarkerEvenWithIdenticalBytes() throws {
+        let f = try Fixture(home, "replaced-queue", hot: true)
+        let first = try f.service.backup()
+        try f.value(5).write(to: f.service.live(f.key).url)
+        let second = try f.service.backup()
+        _ = try f.service.restore(first.id, preserve: true)
+        let original = try Data(contentsOf: f.service.staged)
+        var calls = 0
+        let owner = try stopped(f) {
+            calls += 1
+            // An older Worker may not know about restore ownership.
+            if calls == 2 { try BackendFiles.write(original, to: f.service.staged) }
+            return false
+        }
+        XCTAssertEqual(try owner.restore(second.id, preserve: true)["restored"] as? Bool, true)
+        XCTAssertEqual(try? Data(contentsOf: owner.staged), original)
+        XCTAssertEqual(try pending(owner)?["indeterminate"] as? Bool, false)
+    }
+
+    func testImmediateRollbackFailureFencesThePreviousQueue() throws {
+        let f = try Fixture(home, "rollback-immediate", hot: true)
+        let first = try f.service.backup()
+        let target = try f.service.live(f.key).url
+        try f.value(5).write(to: target)
+        let second = try f.service.backup()
+        try f.value(8).write(to: target)
+        _ = try f.service.restore(first.id, preserve: true)
+        let original = try Data(contentsOf: f.service.staged)
+        var changed = false
+        let owner = try stopped(f) {
+            // A new game save wins after the first file exchange. The
+            // uncheckpointed original cannot be silently discarded on undo.
+            if !changed, try Data(contentsOf: target) == f.value(5) {
+                changed = true
+                try f.value(99).write(to: target, options: .atomic)
+                return true
+            }
+            return false
+        }
+        expect("rollback_failed", "host.save.error.rollbackFailed") {
+            _ = try owner.restore(second.id, preserve: false)
+        }
+        let next = try stopped(f)
+        XCTAssertTrue(changed)
+        XCTAssertFalse(try next.recoveryFolders().isEmpty)
+        XCTAssertEqual(try? Data(contentsOf: next.staged), original)
+        let state = try next.stagedState()
+        XCTAssertEqual(state.pending?["indeterminate"] as? Bool, true)
+        XCTAssertEqual(state.pending?["snapshotId"] as? String, second.id)
+        XCTAssertEqual(state.ids, [first.id, second.id])
+        for id in [first.id, second.id] {
+            XCTAssertThrowsError(try next.manage(.delete(id: id)))
+        }
+        XCTAssertEqual(try next.applyStaged(expected: nil)["indeterminate"] as? Bool, true)
+        XCTAssertEqual(try Data(contentsOf: target), f.value(99))
     }
 
     func testFailedImmediateRestoreKeepsTheQueuedOne() throws {
@@ -225,6 +459,41 @@ final class SaveManagementSafetyTests: XCTestCase {
         let result = try f.service.manage(.restore(id: backup.id, preserveCurrent: false))["operation"] as? SaveObject
         XCTAssertTrue(result?["previousSnapshotId"] is NSNull)
         XCTAssertEqual(try f.rows().count, 1)
+    }
+
+    func testPartialRestoreInventoryCannotAuthorizeSnapshotDeletion() throws {
+        try XCTSkipIf(geteuid() == 0, "root ignores file permissions")
+        let f = try Fixture(home, "partial-restore-inventory", hot: true)
+        let queued = try f.service.backup()
+        let applying = try f.service.backup()
+        let previous = try f.service.backup()
+        _ = try f.service.restore(queued.id, preserve: true)
+        let service = try stopped(f)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-interrupted.json")
+        var intent = try BackendFiles.json(Data(contentsOf: service.staged))
+        intent["snapshotId"] = applying.id
+        intent["previousSnapshotId"] = previous.id
+        try JSONSerialization.data(withJSONObject: intent).write(to: claim)
+        for (unreadable, hidden) in [(service.staged, [queued.id]), (claim, [applying.id, previous.id])] {
+            let mode = try XCTUnwrap(saveStat(unreadable)).st_mode & 0o777
+            XCTAssertEqual(chmod(unreadable.path, 0), 0)
+            defer { _ = chmod(unreadable.path, mode) }
+            let state = try service.stagedState()
+            XCTAssertEqual(state.pending?["indeterminate"] as? Bool, true)
+            for id in hidden {
+                XCTAssertFalse(state.ids.contains(id))
+                expect("staged_indeterminate", "host.save.error.stagedIndeterminate") {
+                    _ = try service.manage(.delete(id: id))
+                }
+            }
+            expect("staged_unreadable", "host.save.error.stagedUnreadable") {
+                _ = try service.manage(.cancelStaged)
+            }
+            XCTAssertEqual(try f.rows().count, 3)
+        }
+        _ = try service.manage(.cancelStaged)
+        _ = try service.manage(.delete(id: queued.id))
+        XCTAssertEqual(try f.rows().count, 2)
     }
 
     func testUnreadableBackupKeepsTheQueuedRestore() throws {

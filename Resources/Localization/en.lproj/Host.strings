@@ -153,6 +153,7 @@
 "host.restore" = "Restore";
 "host.rename" = "Rename";
 "host.showInFinder" = "Show in Finder";
+"host.fileTransform.folderUnavailable" = "The exported folder is no longer available at this location.";
 "host.delete" = "Delete";
 "host.save.deleteSelectedTitle" = "Delete Selected Backups?";
 "host.save.deleteTitle" = "Delete Backup?";

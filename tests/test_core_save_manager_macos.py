@@ -27,6 +27,7 @@ policy={'maxCount':20,'maxBytes':268435456,'policyValid':True,'overBudget':False
 protected=False
 apply_staged_calls=0
 failed_replacement=False
+interruption_cleared=False
 for raw in sys.stdin:
     req=json.loads(raw)
     if req["command"] == "hello":
@@ -97,6 +98,8 @@ for raw in sys.stdin:
     recovery=pathlib.Path.home()/'Library/Application Support/MacGamingTrainer/test/transactions/.rollback-fixture'
     result={'snapshots': [], 'pendingRestore': {'indeterminate': True, 'indeterminateCount': 1},
             'pendingRestoreSnapshotIds': ['restore-source'], 'recoveryPaths': [str(recovery)]}
+    if interruption_cleared:
+        result['pendingRestore']={'snapshotId': 'restore-source', 'preserveCurrent': True}
     if command == 'core.save.set_retention':
         policy.update(params)
     if command == 'core.save.protect':
@@ -119,6 +122,9 @@ for raw in sys.stdin:
             result={'operation': {'id': 'committed-backup', 'name': 'receipt-only', 'valid':True}, 'stateRefreshFailed': True}
         elif params.get('name') == 'provider-invalid':
             result['namingWarning']='provider_invalid'
+    elif command == 'core.save.cancel_staged':
+        interruption_cleared=True
+        result.update(operation={'cancelled':True}, pendingRestore=None, pendingRestoreSnapshotIds=[])
     elif command == 'core.save.delete':
         snapshot_id=params.get('snapshotId')
         time.sleep(0.45 if snapshot_id == 'b' else 0.05)
@@ -231,6 +237,8 @@ for raw in sys.stdin:
         snapshot_id=params.get('snapshotId')
         time.sleep(0.05 if snapshot_id == 'a' else 0.45)
         result={'operation':{'deleted':True,'id':snapshot_id},'snapshots':[],'pendingRestore':None}
+        if snapshot_id == 'c':
+            result['pendingRestore']={'indeterminate':True, 'indeterminateCount':1}
     else:
         result={'snapshots':[],'pendingRestore':None}
         if command == 'core.save.apply_staged':

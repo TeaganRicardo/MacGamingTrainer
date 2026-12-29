@@ -83,6 +83,24 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let navigation: TrainerSaveEditorNavigation?
     }
 
+    /// Literal keys name editor operations. Worker entry IDs are opaque bytes,
+    /// even when they spell an operation name or normalize to another entry.
+    package enum FailureScope: Hashable, Comparable, ExpressibleByStringLiteral {
+        case operation(String)
+        case entry(Data)
+
+        package init(stringLiteral value: String) { self = .operation(value) }
+
+        package static func < (lhs: Self, rhs: Self) -> Bool {
+            switch (lhs, rhs) {
+            case let (.operation(a), .operation(b)): a < b
+            case let (.entry(a), .entry(b)): a.lexicographicallyPrecedes(b)
+            case (.operation, .entry): true
+            case (.entry, .operation): false
+            }
+        }
+    }
+
     @Published package private(set) var sources: [TrainerSaveEditorFile] = []
     @Published package private(set) var targets: [TrainerSaveEditorFile] = []
     @Published package var selectedSourceID = ""
@@ -118,7 +136,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     @Published private var readyGeneration: String?
     @Published private var activeEdits: Set<Data> = []
     @Published private var failedDrafts: Set<Data> = []
-    @Published package private(set) var failures: [String: TrainerTextToken] = [:]
+    @Published package private(set) var failures: [FailureScope: TrainerTextToken] = [:]
     @Published package private(set) var receipt: TrainerSaveEditorReceipt?
     @Published package private(set) var editingRow: TrainerSaveEditorRow?
     @Published package private(set) var detailID = UUID()
@@ -341,8 +359,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         client.owns(workspaceID: workspace, baseline: baseline) && canEditRows
     }
 
-    private func stale(_ scope: String) {
-        failures[scope] = TrainerTextToken(key: "host.saveEditor.staleBaseline")
+    private func stale(_ id: String) {
+        failures[.entry(Data(id.utf8))] = TrainerTextToken(key: "host.saveEditor.staleBaseline")
     }
 
     package func open(language: TrainerPresentationLanguage) {
@@ -706,7 +724,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             activeEdits.remove(draftKey(row.id, row.baselineGeneration))
             textDrafts.removeValue(forKey: row.byteID)
             draftOwners.removeValue(forKey: row.byteID)
-            failures.removeValue(forKey: row.id)
+            failures.removeValue(forKey: .entry(row.byteID))
             editRevision += 1
         }
         if editingRow?.byteID == row.byteID && editingRow?.baselineGeneration == row.baselineGeneration {
@@ -871,7 +889,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         perform(
             "stage",
             params: params,
-            scope: id,
+            scope: .entry(entry),
             explicitWorkspaceID: captured,
             sendBaseline: true,
             explicitBaseline: baseline,
@@ -887,7 +905,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             }
         ) { [weak self] result in
             guard let self else { return }
-            let acceptedReview = self.applyReview(result, scope: id)
+            let acceptedReview = self.applyReview(result, scope: .entry(entry))
             if self.draftOwners[entry] == owner {
                 self.draftOwners.removeValue(forKey: entry)
                 if acceptedReview {
@@ -908,10 +926,11 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         accepted: @escaping (Bool) -> Void = { _ in }
     ) {
         guard ownsMutation(workspaceID, baseline) else { return }
+        let entry = Data(id.utf8)
         perform(
             "unstage",
             params: ["entryId": id, "language": language.rawValue],
-            scope: id,
+            scope: .entry(entry),
             sendBaseline: true,
             explicitBaseline: baseline,
             lock: .entry(id),
@@ -919,13 +938,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             onFailed: { accepted(false) }
         ) { [weak self] result in
             guard let self else { return }
-            guard self.applyReview(result, scope: id) else {
+            guard self.applyReview(result, scope: .entry(entry)) else {
                 accepted(false)
                 return
             }
             self.failedDrafts.remove(self.draftKey(id, baseline))
-            self.textDrafts.removeValue(forKey: Data(id.utf8))
-            self.draftOwners.removeValue(forKey: Data(id.utf8))
+            self.textDrafts.removeValue(forKey: entry)
+            self.draftOwners.removeValue(forKey: entry)
             self.editRevision += 1
             self.query(offset: self.offset)
             accepted(true)
@@ -1107,10 +1126,10 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     private func invalid(_ row: TrainerSaveEditorRow, token: TrainerTextToken = .init(key: "host.saveEditor.invalidValue")) {
         failedDrafts.insert(draftKey(row.id, row.baselineGeneration))
-        failures[row.id] = token
+        failures[.entry(row.byteID)] = token
     }
 
-    private func applyReview(_ result: [String: Any], scope: String) -> Bool {
+    private func applyReview(_ result: [String: Any], scope: FailureScope) -> Bool {
         guard var decoded: TrainerSaveEditorReview = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReview.self, from: result),
               decoded.baselineGeneration == baselineGeneration else {
             failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
@@ -1124,7 +1143,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private func perform(
         _ suffix: String,
         params: [String: Any] = [:],
-        scope: String,
+        scope: FailureScope,
         bindsWorkspace: Bool = true,
         explicitWorkspaceID: String? = nil,
         sendBaseline: Bool = false,

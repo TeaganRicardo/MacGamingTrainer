@@ -18,6 +18,13 @@ package struct TrainerFileTransformPreview {
 package struct TrainerFileTransformReceipt {
     let folder: URL
     package let ruleCount: Int
+
+    /// Finder can be opened much later, after the directory has moved.
+    var currentFolder: URL? {
+        guard let current = TrainerSavePathValidator.validatedDirectoryURL(for: folder.path, under: folder),
+              current.path.utf8.elementsEqual(folder.path.utf8) else { return nil }
+        return current
+    }
 }
 
 extension TrainerPackModel {
@@ -94,13 +101,16 @@ package final class TrainerFileTransformWindowState {
     package func export(_ source: URL, _ folder: URL, _ changes: [String: TrainerFileTransformValue]) {
         guard !busy, catalog?.sourcePath.utf8.elementsEqual(source.path.utf8) == true else { return }
         receipt = nil
+        let destination = folder.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
         perform(.export(source, folder, changes.mapValues(\.payload)), fallback: tool.key("exportFailed")) { result in
             guard let echoed = result["sourcePath"] as? String, echoed.utf8.elementsEqual(source.path.utf8),
-                  let path = result["folder"] as? String, let changed = result["changed"] as? [String: Int] else {
+                  let path = result["folder"] as? String, path.hasPrefix("/"), !path.utf8.contains(0),
+                  destination.resolvingSymlinksInPath().standardizedFileURL.path.utf8.elementsEqual(destination.path.utf8),
+                  let output = TrainerSavePathValidator.validatedDirectoryURL(for: path, under: destination),
+                  let changed = result["changed"] as? [String: Int] else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            self.receipt = TrainerFileTransformReceipt(folder: URL(fileURLWithPath: path, isDirectory: true),
-                                                    ruleCount: changed.count)
+            self.receipt = TrainerFileTransformReceipt(folder: output, ruleCount: changed.count)
         }
     }
 

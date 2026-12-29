@@ -153,6 +153,7 @@
 "host.restore" = "恢复";
 "host.rename" = "重命名";
 "host.showInFinder" = "在 Finder 中显示";
+"host.fileTransform.folderUnavailable" = "在原位置找不到导出的文件夹。";
 "host.delete" = "删除";
 "host.save.deleteSelectedTitle" = "删除所选存档？";
 "host.save.deleteTitle" = "删除存档？";

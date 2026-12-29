@@ -155,7 +155,10 @@ struct TrainerPendingRestore: Equatable {
     let unreadable: Bool
     /// The restore is still queued, but its backup cannot be read or verified.
     let backupUnavailable: Bool
-    var needsAttention: Bool { indeterminate || unreadable || backupUnavailable || newerSchemaVersion != nil }
+    // A missing backup can be replaced by another choice. An unknown claim or
+    // an unreadable queue must be resolved before choosing another restore.
+    var blocksRestore: Bool { indeterminate || unreadable || newerSchemaVersion != nil }
+    var needsAttention: Bool { blocksRestore || backupUnavailable }
 
     init?(row: [String: Any]) { self.init(.legacy(row)) }
 

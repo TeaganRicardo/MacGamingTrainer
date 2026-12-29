@@ -366,12 +366,20 @@ final class ReferenceTests: XCTestCase {
         guard case .object(let pending) = reply.pendingRestore else { return XCTFail("Missing staged observation") }
         XCTAssertEqual(TrainerPendingRestore(wire: pending), TrainerPendingRestore(row: pending.mapValues(\.foundation)))
         XCTAssertEqual(TrainerPendingRestore(wire: pending)?.preserveCurrent, false)
+        XCTAssertEqual(TrainerPendingRestore(wire: pending)?.blocksRestore, false)
+        var unavailable = pending
+        unavailable["unavailable"] = .bool(true)
+        XCTAssertEqual(TrainerPendingRestore(wire: unavailable)?.needsAttention, true)
+        XCTAssertEqual(TrainerPendingRestore(wire: unavailable)?.blocksRestore, false)
         let uncertain: BackendFields = ["indeterminate": .bool(true), "canRetryWhileRunning": .bool(true)]
         XCTAssertEqual(TrainerPendingRestore(wire: uncertain)?.canRetryWhileRunning, false)
+        XCTAssertEqual(TrainerPendingRestore(wire: uncertain)?.blocksRestore, true)
         XCTAssertNil(TrainerPendingRestore(wire: [:]))
         // Neither names a backup, and both must still reach the player.
         XCTAssertEqual(TrainerPendingRestore(wire: ["newerSchemaVersion": .string("2")])?.newerSchemaVersion, "2")
         XCTAssertEqual(TrainerPendingRestore(wire: ["unreadable": .bool(true)])?.unreadable, true)
+        XCTAssertEqual(TrainerPendingRestore(wire: ["newerSchemaVersion": .string("2")])?.blocksRestore, true)
+        XCTAssertEqual(TrainerPendingRestore(wire: ["unreadable": .bool(true)])?.blocksRestore, true)
 
         let absent = try JSONDecoder().decode(BackendSaveReply.Read.self, from: Data(#"{"result":{}}"#.utf8)).result
         let cleared = try JSONDecoder().decode(BackendSaveReply.Read.self, from: Data(#"{"result":{"pendingRestore":null}}"#.utf8)).result
