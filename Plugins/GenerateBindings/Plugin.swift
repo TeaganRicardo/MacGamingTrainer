@@ -26,10 +26,7 @@ struct GenerateBindings: BuildToolPlugin {
             inputs = fm.enumerator(at: root.appendingPathComponent("Sources/Backend"), includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
         }
         var sources: [URL] = [], filenames: [String]
-        if target.name == "TrainerBackendCore" {
-            sources = [root.appendingPathComponent("Sources/Core/Runtime/TrainerJSON.swift")]
-            filenames = ["TrainerJSON.swift"]
-        } else if target.name == "TrainerApp" {
+        if target.name == "TrainerApp" {
             sources = games.map { root.appendingPathComponent("Modules/\($0)/module.json") }
             filenames = ["TrainerGameCatalog.generated.swift"]
         } else {

@@ -26,10 +26,15 @@ def main():
             ROOT / "Tools/BuildSupport/SupportedBuild.swift", ROOT / "Tools/BuildSupport/BuildManifest.swift",
             "-o", binary,
         ], check=True)
-        cases = [("TrainerBackendCore", ROOT / "Sources/Backend/State"), ("TrainerApp", ROOT / "Sources")]
+        cases = [("TrainerApp", ROOT / "Sources")]
         # No pack can be compiled into the App. Every independent Worker
         # must still match its source manifest and the Python generator.
         graph = json.loads(subprocess.check_output(["swift", "package", "--package-path", ROOT, "dump-package"], text=True))
+        storage = next(target for target in graph["targets"] if target["name"] == "TrainerBackendCore")
+        assert not storage.get("pluginUsages")
+        assert {(ROOT / storage["path"] / source).resolve(strict=True) for source in storage["sources"]} == {
+            ROOT / "Sources/Backend/State/BackendFiles.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
+        }
         products = {product["name"]: product["targets"] for product in graph["products"]}
         targets = {target["name"]: target["path"] for target in graph["targets"] if "path" in target}
         games = discover_module_ids(ROOT)

@@ -314,7 +314,6 @@ func generate(root: URL, name: String, target: URL, games: [String], scriptedFix
     if scriptedFixturePeer && (name == "TrainerApp" || name == "TrainerBackendCore" || target.lastPathComponent == "worker" || !games.isEmpty) {
         throw GenerationError("A scripted fixture peer requires a single frontend target")
     }
-    if name == "TrainerBackendCore" { return ["TrainerJSON.swift": try Data(contentsOf: root.appendingPathComponent("Sources/Core/Runtime/TrainerJSON.swift"))] }
     if name == "TrainerApp" {
         let m = try games.map { id in
             let module = try MGTBuildManifest.loadModule(root: root, id: id)
