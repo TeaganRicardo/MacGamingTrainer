@@ -780,4 +780,15 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("MGT_TEST_PLATFORM_TOOL"):
+        main()
+    else:
+        # Match CI when run standalone. Every synthetic checkout still invokes
+        # its own discovery wrapper and supplies its own root and Git index.
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory(prefix="mgt-numeric-discovery-") as temporary:
+            tool = Path(temporary).resolve() / "test-platform"
+            subprocess.run(["bash", ROOT / "Tools/test_platform.sh", "--compile", tool], check=True, timeout=90)
+            with patch.dict(os.environ, MGT_TEST_PLATFORM_TOOL=str(tool)):
+                main()
