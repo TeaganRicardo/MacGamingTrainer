@@ -28,8 +28,7 @@ sys.path[:0] = [str(HERE), str(ROOT / "Tools"), str(ROOT / "tests")]
 import test_hades2_direct_session_macos as direct  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 from manifest_contract import HOST_PROTOCOL_VERSION  # noqa: E402
-from swift_fixture_layout import main_actor_entrypoint, portable_runtime_core_module  # noqa: E402
-from swiftpm_offline_fixture import build_offline_fixture  # noqa: E402
+from swift_build import build_probe, main_actor_entrypoint  # noqa: E402
 
 DELAY_SECONDS = 2.5
 # Only this synthetic Host session uses a shorter deadline. It is still
@@ -145,8 +144,8 @@ def main() -> None:
         host = root / "host"
         source = root / "main.swift"
         source.write_text("import Foundation\n" + main_actor_entrypoint(HOST), encoding="utf-8")
-        build_offline_fixture(
-            "hades2_host_delivery_delay", modules=[portable_runtime_core_module(ROOT)],
+        build_probe(
+            "hades2_host_delivery_delay", core=True,
             harness_sources=[source], output=host,
         )
         relay = root / "relay.py"

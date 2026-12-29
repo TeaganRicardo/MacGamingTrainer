@@ -1,7 +1,7 @@
-name: Release
+name: Publish
 
 # Publish only the exact signed inner ZIPs accepted from a successful main
-# Build 2 macOS run. Core and each Pack have independent immutable tags.
+# Verify run. Core and each Pack have independent immutable tags.
 on:
   workflow_dispatch:
     inputs:
@@ -16,7 +16,7 @@ on:
         type: string
         required: false
       candidate_run:
-        description: Successful Build 2 macOS run ID for this exact main SHA
+        description: Successful Verify run ID for this exact main SHA
         type: string
         required: true
       tested_sha256:
@@ -53,7 +53,7 @@ jobs:
       - name: Verify tested candidates and publish
         run: bash Tools/publish_tested_release.sh
 
-      # The original Build 2 artifacts remain available too. On a failed
+      # The original Verify artifacts remain available too. On a failed
       # publication retain these exact versioned files for same-tag recovery.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()

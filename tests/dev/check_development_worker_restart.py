@@ -12,7 +12,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT)]
 
 from portable_worker_fixture import launch_worker_fixture  # noqa: E402
 from reference_module_project import MODULE_ID, create_swift_project  # noqa: E402
-from swift_fixture_layout import portable_runtime_core_module  # noqa: E402
+from swift_build import build_probe  # noqa: E402
 from Tools.manifest_contract import HOST_PROTOCOL_VERSION  # noqa: E402
 
 
@@ -85,11 +85,8 @@ def run(base: Path) -> None:
     candidate = source.read_text().replace('fields["revision"] = 1', 'fields["revision"] = 2')
     source.write_text(candidate.replace('["backend/synthetic/catalog.json"]', '["catalog.json"]'))
     host = base / "host"
-    subprocess.run([
-        "swiftc", "-parse-as-library", "-package-name", "MacGamingTrainer", "-D", "MGT_DEVELOPMENT_WORKER",
-        *portable_runtime_core_module().sources, ROOT / "Sources/Core/Runtime/DevelopmentWorker.swift",
-        ROOT / "tests/fixtures/swift/DevelopmentWorkerRestart.swift", "-o", host,
-    ], check=True)
+    build_probe("development_worker_restart", core_defines=["-D", "MGT_DEVELOPMENT_WORKER"],
+                harness_sources=[ROOT / "tests/fixtures/swift/DevelopmentWorkerRestart.swift"], output=host)
     home = base / "a"
     home.mkdir()
     (base / "b").mkdir()

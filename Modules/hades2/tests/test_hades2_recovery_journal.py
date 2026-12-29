@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from swiftpm_offline_fixture import OfflineExecutable, build_offline_executables
+from swift_build import build_probe
 
 
 def run() -> None:
@@ -25,9 +25,8 @@ def run() -> None:
             ROOT / "Modules/hades2/worker/Hades2RecoveryJournal.swift",
             ROOT / "Modules/hades2/tests/fixtures/RecoveryJournal.swift",
         ]
-        build_offline_executables("hades2_recovery_journal",
-                                  [OfflineExecutable(binary, sources, flags=("-parse-as-library", "-swift-version", "6"))],
-                                  swiftc=swiftc, timeout=180)
+        build_probe("hades2_recovery_journal", output=binary, harness_sources=sources,
+                    flags=("-parse-as-library", "-swift-version", "6"), swiftc=swiftc, timeout=180)
         cases = work / "cases"
         cases.mkdir()
         result = subprocess.run([binary, cases], timeout=30, capture_output=True, text=True)

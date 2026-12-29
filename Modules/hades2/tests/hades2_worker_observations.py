@@ -1,19 +1,4 @@
-# mgt-test: both
-"""Portable Worker observation, receipt parsing and official text-label contracts."""
-
-from hades2_test_resources import localization_files
-import json
-import os
-import sys
-import tempfile
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests"))
-from offline_xctest import run_offline_xctest
-from hades2_worker_text_label_fixture import prepare_text_label_fixture
-
-HARNESS = (Path(__file__).parent / "fixtures/Hades2WorkerObservationTests.swift").read_text(encoding="utf-8")
+"""Independent Worker generation, pagination and receipt counterexamples."""
 
 
 def observation(generation, revision, retained=(), **fields):
@@ -114,37 +99,3 @@ def fixtures():
         broken = pages.copy()
         broken[index] = dict(broken[index], **change)
         yield case(name, dict(pages=broken, limit=limit, expired=False), state=unicode, events=events, error=error)
-
-
-def main():
-    with tempfile.TemporaryDirectory(prefix="mgt-h2-observation-") as temporary:
-        directory = Path(temporary)
-        fixture = directory / "ObservationTests.swift"
-        fixture.write_text(HARNESS)
-        names, inputs, expected = zip(*fixtures())
-        corpus = directory / "observation.json"
-        corpus.write_text(json.dumps({"names": names, "inputs": inputs, "expected": expected}, ensure_ascii=False),
-                          encoding="utf-8")
-        label_corpus, label_sources = prepare_text_label_fixture(directory)
-        os.environ["MGT_WORKER_LOCALIZATION_FILES"] = json.dumps([str(path) for path in localization_files()])
-        worker = ROOT / "Modules/hades2/worker"
-        run_offline_xctest("hades2_worker_read_contracts",
-                           methods=["testSpeedReceiptDelta", "testObservationReceipts", "testTextLabels",
-                                    "testDeclaredNumericAndResourceOwnership", "testDeclaredAcquisitionEvidence",
-                                    "testDeclaredWorldAndTraitOwners", "testDeclaredExitTargetsKeepRoomMenusAndWarnings", "testDeclaredShortcutReceipt"],
-                           inputs={"CORPUS": corpus, "LABEL_CORPUS": label_corpus}, test_sources=[
-                               ROOT / "Sources/Backend/State/WorkerObservation.swift",
-                               ROOT / "Modules/hades2/worker/Hades2ResidentObservation.swift",
-                               worker / "Hades2PublishedState.swift", fixture, *label_sources,
-                               ROOT / "Sources/Core/Runtime/WorkbenchState.swift",
-                               ROOT / "Sources/Backend/State/BackendFiles.swift",
-                               *(worker / f"Hades2Pack{name}.swift" for name in ("Workbench", "Scenes", "Materials", "Acquisition")),
-                               Path(__file__).parent / "fixtures/Hades2PackProjectionTests.swift",
-                           ])
-        print(f"Hades II worker: {len(inputs)} independent read-only observations, catalogs and page cases passed")
-        print("hades2_speed_receipt_delta_ok")
-        print("Hades II Worker: seven label cleanups, three bilingual SJSON cases, and two error presentations passed")
-
-
-if __name__ == "__main__":
-    main()

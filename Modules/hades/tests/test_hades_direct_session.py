@@ -9,6 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).parent / "fixtures")]
 import build_swift_worker
+from fixture_worker_build import build_fixture_worker
 from hades_direct import prepare, run
 from macos_fixture_policy import launch_fixture
 
@@ -18,7 +19,7 @@ def main():
         root = Path(tmp).resolve()
         target, _ = prepare(root, process_name="mgt-h1-peer")
         worker, unavailable, variant = root / "worker", root / "unavailable", root / "variant"
-        build_swift_worker.build_worker("hades", worker, optimize=False, direct=True)
+        build_fixture_worker(ROOT, "hades", worker, optimize=False)
         # The same worker on a Mac without Rosetta's debugserver.
         source = (ROOT / "Sources/Backend/Direct/RosettaDebugserver.swift").read_text()
         installed = "/Library/Apple/usr/libexec/oah/debugserver"

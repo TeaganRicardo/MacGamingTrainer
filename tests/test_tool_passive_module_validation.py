@@ -153,14 +153,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     assert save_modules
     assert {row["id"] for row in manifest if row.get("saveManagement", {}).get("supported")} == save_modules
 
-    # The scripted peer uses Core-only fixture layout. A pure pack must
-    # not acquire a fabricated compiled App frontend.
+    # Core-only selection and the rejection of an embedded independent
+    # Worker are exercised by test_native_direct_inputs_and_worker_routes.
     module_id = min(save_modules)
-    fixture_layout = checkout / "fixture-layout"
-    fixture = json.loads(subprocess.check_output([native, "--fixture-layout", ROOT, fixture_layout], text=True))
-    assert [row[0] for row in fixture["modules"]] == ["TrainerCore"]
-    refused = subprocess.run([native, "--fixture-layout", checkout, fixture_layout, module_id], capture_output=True, text=True)
-    assert refused.returncode == 1 and "swiftModule" in refused.stderr, refused
 
     # Only the Core source and a tiny probe compile here. Neither Bundle/App
     # packaging, Git nor Tools are needed to normalize module metadata.

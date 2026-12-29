@@ -1,5 +1,5 @@
-# mgt-test: both
-"""Hades typed wire values and deep v16 details through portable Swift fixtures."""
+# mgt-test: macos
+"""Hades typed wire values and deep v16 details through the actual Host editor and Worker codec."""
 
 
 import json
@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent / "fixtures"))
 from hades_save import Entries, RawNumber
 from hades_save_deep_details import verify_deep_details, wire, write_deep_details
 from offline_xctest import run_offline_xctest
-from swift_fixture_layout import portable_linux_flags, portable_save_support_module
+from offline_save_provider_build import save_sources
 
 
 
@@ -50,21 +50,20 @@ def verify_wire(output):
 with tempfile.TemporaryDirectory(prefix='mgt-hades-save-value-wire-') as temporary:
     base = Path(temporary)
     # Real Core structured values and actual Worker Lua codec, in the
-    # existing Linux/macOS test entry. A static package supplies the native
-    # digest dependency and compiles these same production source files.
+    # same process. The Worker uses its own native Save implementation.
     write_deep_details(base)
     module = ROOT / "Modules/hades"
     run_offline_xctest(
         "hades_save_value_wire",
-        modules=[portable_save_support_module(ROOT)],
+        core=True,
         test_sources=[
+            *save_sources(),
             module / "worker/HadesSavePack.swift",
             module / "worker/HadesSaveValue.swift",
             module / "worker/HadesSaveValueWire.swift",
             Path(__file__).with_name("fixtures") / "HadesSaveValueTests.swift",
         ],
         inputs={"DIRECTORY": base},
-        support_flags=portable_linux_flags(ROOT),
         cwd=ROOT,
     )
 

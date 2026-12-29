@@ -6,7 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
 
-usage() { echo "usage: run_macos_checks.sh [--scope <all|core|module_id>] [--overlap-offline]" >&2; exit 2; }
+usage() { echo "usage: run_macos_checks.sh [--scope <all|core|@native|@sdk|@tool|module_id>] [--overlap-offline]" >&2; exit 2; }
 scope="${MGT_CI_SCOPE:-all}"
 overlap_offline=0
 while (($#)); do
@@ -99,7 +99,7 @@ offline_eligible() {
   case "$1" in
     tests/test_backend_request_outcomes.py|\
     tests/test_delivered_archive_macos.py|tests/test_development_worker_macos.py|\
-    tests/test_swift_build_cache_macos.py|\
+    tests/test_tool_swift_build_cache_macos.py|\
     Modules/hades/tests/test_hades_worker_save_replay.py) return 0 ;;
     *) return 1 ;;
   esac

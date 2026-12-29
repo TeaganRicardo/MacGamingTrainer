@@ -23,12 +23,23 @@ final class Router {
     let discovery: String
     let env = ProcessInfo.processInfo.environment
     let modules: Set<String>
-    var allScopes: [String] { ["core"] + modules.sorted() }
+    let shared: [String]
+    var allScopes: [String] { ["core"] + shared + modules.sorted() }
+
+    static func testOwner(_ path: String) -> String {
+        for name in ["tool", "sdk", "native"] where path.hasPrefix("tests/test_\(name)_") {
+            return "@" + name
+        }
+        return "core"
+    }
 
     init(root: URL, discovery: String) throws {
         self.root = root
         self.discovery = discovery
         self.modules = Set(try MGTBuildManifest.discoverModuleIDs(root: root))
+        let tests = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("tests").path)) ?? []
+        self.shared = Set(tests.filter { $0.hasPrefix("test_") && $0.hasSuffix(".py") }
+            .map { Self.testOwner("tests/" + $0) }).subtracting(["core"]).sorted()
     }
 
     func command(_ arguments: [String], input: Data? = nil) throws -> Data {
@@ -47,9 +58,13 @@ final class Router {
             try input.write(to: inputURL, options: .atomic)
             process.standardInput = try FileHandle(forReadingFrom: inputURL)
         }
+        // Foundation waitUntilExit polls a run loop on Linux. Signal after
+        // termination while the caller drains stdout, including large blobs.
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
         try process.run()
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        done.wait()
         guard process.terminationStatus == 0 else {
             throw RoutingFailure("\(arguments.first ?? "command") exited \(process.terminationStatus)")
         }
@@ -117,9 +132,18 @@ final class Router {
         return paths.allSatisfy(nonBuildDocumentation)
     }
 
+    /// Routing, cache, dispatch and ledger changes have no runtime bytes.
+    /// A change to a compiler or packager still follows its product recipe.
+    func toolOnlyInput(_ path: String) -> Bool {
+        path.hasPrefix("Tools/CIRouting/") || path.hasPrefix("Tools/CICache/") ||
+            ["Tools/ci_scope.sh", "Tools/ci_occupancy.py", "Tools/publish_tested_release.sh",
+             "Tools/verify_release_handoff.sh", "Tools/verify_release_handoff.swift",
+             ".github/workflows/release.yml"].contains(path)
+    }
+
     func buildInput(_ path: String) -> Bool {
         let parts = path.components(separatedBy: "/")
-        if parts[0] == "tests" { return false }
+        if parts[0] == "tests" || toolOnlyInput(path) { return false }
         if let module = owner(path), parts.count > 3, parts[2] == "tests" {
             return packaged(module, path: parts.dropFirst(2).joined(separator: "/"))
         }
@@ -379,13 +403,13 @@ final class Router {
         }
         if env["MGT_CI_CORE_RELEASE"] == "1" {
             let artifacts = try artifactPlan(base: base, paths: nil)
-            return try result(scopes: ["core"], app: artifacts.app, packs: artifacts.packs,
+            return try result(scopes: ["core"] + shared, app: artifacts.app, packs: artifacts.packs,
                               compatibility: artifacts.compatibility, reason: "Core release; Core release")
         }
         let full = env["MGT_CI_FULL"] == "1"
         var scopes = allScopes, reason = "full run", paths: [String] = [], artifactPaths: [String]?
         var knownArtifacts: ArtifactPlan?
-        let linuxOnly = Set([".github/workflows/linux-contracts.yml", "Tools/run_linux_checks.sh",
+        let linuxOnly = Set(["Tools/run_linux_checks.sh",
                              "Tools/python_static_checks.py", "Tools/python_static_requirements.txt"])
         let changed: [String]
         do {
@@ -406,6 +430,13 @@ final class Router {
             if !macos { return skipped(macos: false, reason: "version-only product metadata") }
             return try result(scopes: [], app: true, packs: [], compatibility: "none",
                               reason: "version-only product metadata; Core App-only build inputs")
+        }
+        // Shared workflow changes exercise every producer. Avoid constructing
+        // a text index of the entire repository to rediscover that union.
+        if paths.contains(".github/workflows/build2-macos.yml") {
+            let artifacts = try artifactPlan(base: base, paths: [])
+            return try result(scopes: allScopes, app: true, packs: artifacts.packs, compatibility: "all",
+                              reason: "full suite for shared workflow")
         }
         let facts = facts(base: base, paths: paths, macos: macos)
         if !full {
@@ -455,13 +486,35 @@ final class Router {
         }
         for path in paths {
             if nonBuildDocumentation(path) { continue }
-            if let owner = owner(path) { touched.insert(owner) }
-            else if Self.coreTest(path) || coreAppInput(path) || compatibilityOnlyInput(path) || reverseCompatibilityInput(path) { touched.insert("core") }
+            if let owner = owner(path) { touched.insert(owner); continue }
+            if Self.coreTest(path) { touched.insert(Self.testOwner(path)); continue }
+            if toolOnlyInput(path) { touched.insert("@tool"); continue }
+            if coreAppInput(path) || compatibilityOnlyInput(path) || reverseCompatibilityInput(path) {
+                touched.insert("core")
+            }
+            if path.hasPrefix("Native/") { touched.insert("@native") }
+            if path.hasPrefix("Sources/Backend/") || MGTProductInputPaths.workerCoreSources.contains(path) {
+                touched.formUnion(["@sdk", "@native"])
+            }
+            if path.hasPrefix("Tools/") || path == "build.sh" || path == "app.json" ||
+                path == "Info.plist" || path.hasPrefix("Plugins/") || path == "Package.swift" {
+                touched.insert("@tool")
+            }
+            if path.hasPrefix("Sources/Core/") && !artifacts.producerPacks.isEmpty {
+                // BuildSupport compiles the same declaration and validation
+                // sources as the product. Preserve its negative tests too.
+                touched.formUnion(["@sdk", "@tool"])
+            }
+        }
+        if !buildPaths.isEmpty, artifacts.app, artifacts.producerPacks == modules,
+           buildPaths.contains(where: { owner($0) == nil && !coreAppInput($0) }) {
+            touched.formUnion(shared)
         }
         if let reason = facts.sharedUncertainty { return (allScopes, "full suite because \(reason)") }
         touched.formUnion(facts.sharedScopes ?? [])
         if touched.isEmpty { return ([], "documentation-only change") }
         let scopes = allScopes.filter(touched.contains)
+        if scopes.isEmpty { return (allScopes, "full suite for unresolved test ownership") }
         if scopes == allScopes, let shared = buildPaths.first(where: { owner($0) == nil && !coreAppInput($0) }) {
             return (scopes, "full suite for shared or unknown ownership in \(shared)")
         }
@@ -473,10 +526,15 @@ final class Router {
          "reason": reason ?? (macos ? "no macOS inputs" : "documentation-only change")]
     }
 
+    private var cachedJobs: [[String]: [[String: Any]]] = [:]
+
     private func result(scopes: [String], app: Bool, packs: [String], compatibility: String, reason: String) throws -> [String: Any] {
-        let data = try command(["bash", discovery, "--macos-weights"] + scopes)
-        let weights = try JSONDecoder().decode([String: Int].self, from: data)
-        let jobs = lanes(scopes, weights)
+        if cachedJobs[scopes] == nil {
+            let data = try command(["bash", discovery, "--macos-weights"] + scopes)
+            let weights = try JSONDecoder().decode([String: Int].self, from: data)
+            cachedJobs[scopes] = lanes(scopes, weights)
+        }
+        let jobs = cachedJobs[scopes]!
         return ["run": true, "scopes": scopes, "macos_jobs": jobs, "app": app,
                 "packs": packs, "pack_batches": packBatches(packs), "compatibility": compatibility, "reason": reason]
     }
@@ -486,8 +544,8 @@ final class Router {
 do {
     let args = Array(CommandLine.arguments.dropFirst())
     guard args.count == 5, args[0] == "--base",
-          ["--plan", "--macos-plan", "--native-preview-plan", "--artifacts", "--documentation-only"].contains(args[2]) else {
-        throw RoutingFailure("Expected --base COMMIT (--plan|--macos-plan|--native-preview-plan|--artifacts|--documentation-only) ROOT DISCOVERY")
+          ["--verify-plan", "--plan", "--macos-plan", "--native-preview-plan", "--artifacts", "--documentation-only"].contains(args[2]) else {
+        throw RoutingFailure("Expected --base COMMIT (--verify-plan|--plan|--macos-plan|--native-preview-plan|--artifacts|--documentation-only) ROOT DISCOVERY")
     }
     let root = URL(fileURLWithPath: args[3]).resolvingSymlinksInPath()
     if args[2] == "--documentation-only" {
@@ -501,7 +559,11 @@ do {
     }
     let router = try Router(root: root, discovery: args[4])
     let value: [String: Any]
-    if args[2] == "--artifacts" {
+    if args[2] == "--verify-plan" {
+        value = try ["portable": router.plan(base: args[1], macos: false),
+                     "mac": router.plan(base: args[1], macos: true),
+                     "preview": router.nativePreviewPlan(base: args[1])]
+    } else if args[2] == "--artifacts" {
         let plan = try router.artifactPlan(base: args[1], paths: nil)
         value = ["app": plan.app, "packs": plan.packs, "pack_batches": router.packBatches(plan.packs), "compatibility": plan.compatibility, "reason": plan.reason]
     } else if args[2] == "--native-preview-plan" {

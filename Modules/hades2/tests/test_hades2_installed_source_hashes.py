@@ -18,7 +18,7 @@ from fixtures.hades2_journey_setup import probe_environment
 from headless_worker import stage_worker_localizations
 from macos_fixture_policy import launch_fixture
 from supported_build import supported_reference_directory
-from swiftpm_offline_fixture import build_offline_fixture
+from swift_build import build_probe
 
 SNAPSHOT = supported_reference_directory("hades2") / "installed_source_hashes.json"
 SOURCE = "StoryResetData.lua"
@@ -143,7 +143,7 @@ def main():
         root = Path(directory)
         harness, binary = root / "main.swift", root / "evidence"
         harness.write_text("try installedSourceHashes()\n")
-        build_offline_fixture("hades2_installed_source_hashes", modules=[], flags=flags, output=binary, harness_sources=[*native_sources(False), harness])
+        build_probe("hades2_installed_source_hashes", flags=flags, output=binary, harness_sources=[*native_sources(False), harness])
         exercise(binary)
 
 

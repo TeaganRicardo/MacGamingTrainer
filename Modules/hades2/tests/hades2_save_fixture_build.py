@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from swiftpm_offline_fixture import build_offline_fixture
+from swift_build import build_probe
 
 
 MODULE = Path(__file__).resolve().parents[1]
@@ -43,7 +43,7 @@ def compile_save_fixture(output, harness, *, jsonl=False, history_visits=False):
         flags = ["-I", ROOT / "Native/LinuxWorker", "-I", ROOT / "tests/fixtures/linux_compression",
                  "-Xlinker", "-l:liblz4.so.1"]
     if not history_visits:
-        build_offline_fixture("hades2_offline_save", modules=[], flags=flags, output=output, harness_sources=harness_sources)
+        build_probe("hades2_offline_save", flags=flags, output=output, harness_sources=harness_sources)
         return
     with TemporaryDirectory(prefix="mgt-hades2-history-visits-") as scratch:
         instrument_history_visits(worker, Path(scratch), harness_sources)
@@ -63,7 +63,7 @@ def compile_save_fixture(output, harness, *, jsonl=False, history_visits=False):
         observed = Path(scratch) / scenes.name
         observed.write_text(code.replace(anchor, anchor + "\n            Hades2InvestigationRowProbe.projected?.append(scene)"))
         harness_sources[harness_sources.index(scenes)] = observed
-        build_offline_fixture("hades2_history_visits", modules=[], private=True,
+        build_probe("hades2_history_visits",
                               flags=[*flags, "-D", "HADES2_HISTORY_VISITS"], output=output,
                               harness_sources=harness_sources)
 

@@ -339,6 +339,9 @@ else: raise AssertionError(cmd)
                     assert tuple(row[1] for row in rows if row[0] == "publish") == attempted, rows
                 return rows
 
+        for target in ("core", "all"):
+            rows = run(target=target, pack="unexpected", expected=digests if target == "all" else {"core": digests["core"]})
+            assert all(row[0] != "download" for row in rows), rows
         for mode in ("wrong-sha", "wrong-workflow", "wrong-repo", "wrong-event", "failed-run"):
             rows = run(mode)
             assert [row[0] for row in rows] == ["run"], rows

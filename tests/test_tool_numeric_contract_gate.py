@@ -726,8 +726,8 @@ def check_failed_binding_bootstrap(root, tools, path, base_env):
     )
     for gate in ("generate_module_commands.sh", "validate_game_module.sh"):
         (tools / gate).write_text('[[ "$MGT_BINDING_TOOL" == */binding-tool ]]\n')
-    workflow = (ROOT / ".github/workflows/linux-contracts.yml").read_text()
-    step = workflow.split("      - name: Run portable tests\n", 1)[1].split("\n      - name:", 1)[0]
+    workflow = (ROOT / ".github/workflows/build2-macos.yml").read_text()
+    step = workflow.split("      - name: Run portable tests\n", 1)[1].split("\n  backend-contracts:", 1)[0]
     body = dedent(step.split("        run: |\n", 1)[1])
     result = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", body], cwd=root, capture_output=True, text=True,

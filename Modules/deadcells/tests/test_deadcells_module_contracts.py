@@ -16,7 +16,7 @@ from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import check_pack_contract
 import module_support  # noqa: E402
 from build_support_fixture import compile_build_tool  # noqa: E402
-from test_pack_manifest_contract import native_resource_paths  # noqa: E402
+from test_tool_pack_manifest_contract import native_resource_paths  # noqa: E402
 
 # 1. The module-owned source declaration is independent of the Core-only App.
 manifest = module_support.load_manifest("deadcells")

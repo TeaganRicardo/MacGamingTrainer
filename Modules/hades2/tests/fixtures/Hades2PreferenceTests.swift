@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-final class Hades2PreferenceTests: XCTestCase {
+extension FixtureContracts {
     typealias Fields = [String: Any]
 
     func testDurablePreferenceNormalization() throws {

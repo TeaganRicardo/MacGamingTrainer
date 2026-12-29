@@ -13,7 +13,7 @@ import traceback
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 
-from build_swift_worker import build_worker
+from fixture_worker_build import build_fixture_worker
 from hades_save import build_save, sized
 from headless_worker import worker_fixture_localization_files, stage_worker_localizations
 from hades_save_deep_details import exercise as deep
@@ -24,8 +24,7 @@ from hades_worker_save_progress import exercise as progress
 from hades_worker_save_reward import exercise as reward
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION
-from swift_fixture_layout import portable_runtime_core_module
-from swiftpm_offline_fixture import OfflineExecutable, build_offline_executables
+from swift_build import build_probe
 
 
 def stage_module(root):
@@ -48,8 +47,7 @@ def stage_module(root):
     for name in ("headless_worker.py", "manifest_contract.py"):
         shutil.copy2(ROOT / "Tools" / name, copies / name)
     # The isolated -I -S Python client reads the same version owner, not a
-    # symlink back into the real checkout. The Linux workspace entry exercises
-    # this exact staging path too.
+    # symlink back into the real checkout.
     contract = copies / "BuildSupport/ModuleManifestContract.swift"
     contract.parent.mkdir()
     shutil.copy2(ROOT / "Sources/Core/Runtime/ModuleManifestContract.swift", contract)
@@ -88,7 +86,7 @@ def host_receipts(worker, host, root):
 def shipping_save_smoke(host, module, root):
     """Exercise the ordinary Save route through the shipping adapter and Host IPC."""
     worker = root / "shipping-save-worker"
-    build_worker("hades", worker, optimize=False)
+    build_fixture_worker(ROOT, "hades", worker, optimize=False)
     home = root / "shipping-save-home"
     saves = home / "saves"
     saves.mkdir(parents=True)
@@ -179,7 +177,7 @@ def exercise_unbound(binary, root):
     assert list(home.iterdir()) == [path] and path.read_bytes() == original
 
 
-def main(*, workspace_only=False):
+def main():
     # This standalone replay program takes its fixture directory rather than a manifest.
     os.environ["MGT_WORKER_LOCALIZATION_FILES"] = worker_fixture_localization_files(ROOT, "hades")
     backend, runtime, worker = ROOT / "Sources/Backend", ROOT / "Sources/Core/Runtime", ROOT / "Modules/hades/worker"
@@ -187,17 +185,13 @@ def main(*, workspace_only=False):
     with tempfile.TemporaryDirectory(prefix="mgt-hades-save-replay-") as temporary:
         root = Path(temporary)
         host, binary = root / "save-host", root / "save-replay"
-        linux = sys.platform == "linux"
-        flags = ("-I", ROOT / "Native/LinuxWorker", "-I", ROOT / "tests/fixtures/linux_compression",
-                 "-Xlinker", "-l:liblz4.so.1") if linux else ()
-        replay = OfflineExecutable(binary, flags=flags, sources=[
+        build_probe("hades_save_replay", output=binary, harness_sources=[
             *(runtime / f"{name}.swift" for name in ("TrainerJSON", "BackendWire", "TrainerTargetExecutable")),
             backend / "WorkerAdapter.swift", backend / "WorkerSave.swift", backend / "WorkerMain.swift",
             backend / "WorkerRouter.swift",
             *(backend / "State" / f"{name}.swift" for name in (
                 "BackendFiles", "AtomicFilePublication", "BackendTargetProbe", "RuntimeRecovery", "SteamBundleInstall", "WorkerLifecycle",
             )),
-            *([backend / "State/LinuxSHA256.swift"] if linux else []),
             ROOT / "Sources/Core/Save/TrainerSaveRequest.swift",
             *sorted((backend / "Save").glob("*.swift")),
             worker / "HadesLuaBrowser.swift", worker / "HadesCatalog.swift",
@@ -211,26 +205,28 @@ def main(*, workspace_only=False):
             fixtures / "SaveWorkspaceRecoveryProbe.swift",
             fixtures / "SaveReplayMain.swift",
         ])
-        receipt_host = OfflineExecutable(host, [fixtures / "HadesSaveReceiptHost.swift"],
-                                         modules=[portable_runtime_core_module(ROOT)])
-        build_offline_executables("hades_save_replay", [replay, receipt_host])
+        build_probe("hades_save_receipt", core=True, output=host,
+                    harness_sources=[fixtures / "HadesSaveReceiptHost.swift"])
         failures = []
-        if workspace_only:
-            exercise_unbound(binary, root)
-        for case in ((workspace,) if workspace_only else (progress, reward, codec, deep, readonly_scope)):
+        exercise_unbound(binary, root)
+        for case in (workspace, progress, reward, codec, deep, readonly_scope):
             try:
                 case(binary)
             except Exception:
                 traceback.print_exc()
                 failures.append(case.__module__)
-        try:
-            if workspace_only:
-                host_receipts(binary, host, root)
-            elif not linux:
-                shipping_save_smoke(host, stage_module(root), root)
-        except Exception:
-            traceback.print_exc()
-            failures.append("host_receipts" if workspace_only else "shipping_save_smoke")
+        # Keep the archived workspace and ordinary shipping ingress isolated
+        # while sharing the two compiled executables.
+        for label, journey in (
+            ("host_receipts", lambda folder: host_receipts(binary, host, folder)),
+            ("shipping_save_smoke", lambda folder: shipping_save_smoke(host, stage_module(folder), folder)),
+        ):
+            try:
+                with tempfile.TemporaryDirectory(prefix="mgt-hades-save-replay-", dir=root) as folder:
+                    journey(Path(folder))
+            except Exception:
+                traceback.print_exc()
+                failures.append(label)
         if failures:
             raise SystemExit("Offline Save replay failed: " + ", ".join(failures))
 

@@ -3,9 +3,7 @@
 import json
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
 
-HARNESS = (Path(__file__).parent / "fixtures/Hades2TextLabelTests.swift").read_text(encoding="utf-8")
 
 CLEANED = {
     "(#Echo) 回声祝福": "回声祝福",
@@ -55,12 +53,10 @@ Grandchild = { Id = "ArcanaTrayTrait" InheritFrom = "ArcanaMountedTrait" }
         yield language, f"Escapes.{language}.sjson", "\n".join(records), expected
 
 
-def prepare_text_label_fixture(directory: Path) -> tuple[Path, list[Path]]:
-    worker = ROOT / "Modules/hades2/worker"
+def prepare_text_label_fixture(directory: Path) -> Path:
     rows = list(fixtures())
     pending = "Resident update is waiting for an accepted action to finish"
     prefixed = '[string "worker.lua"]:27: ' + pending
-    runtime = ROOT / "Sources/Core/Runtime"
     corpus = {
         "labels": list(CLEANED),
         "expectedLabels": list(CLEANED.values()),
@@ -72,11 +68,4 @@ def prepare_text_label_fixture(directory: Path) -> tuple[Path, list[Path]]:
     }
     fixture = directory / "text-labels.json"
     fixture.write_text(json.dumps(corpus, ensure_ascii=False), encoding="utf-8")
-    harness = directory / "TextLabelTests.swift"
-    harness.write_text(HARNESS)
-    return fixture, [
-        worker / "Hades2TextIndex.swift", worker / "Hades2TextRendering.swift",
-        worker / "Hades2RuntimeErrorPresentation.generated.swift",
-        runtime / "TrainerJSON.swift", runtime / "BackendWire.swift",
-        ROOT / "Sources/Backend/WorkerAdapter.swift", harness,
-    ]
+    return fixture

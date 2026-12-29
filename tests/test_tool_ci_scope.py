@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 ROUTER_SCRATCH = tempfile.TemporaryDirectory(prefix="mgt-native-ci-router-")
 ROUTER = Path(ROUTER_SCRATCH.name) / "router"
 subprocess.run([
-    "swiftc", *sorted((REPO / "Tools/CIRouting").glob("*.swift")),
+    "swiftc", "-whole-module-optimization", "-num-threads", "4", *sorted((REPO / "Tools/CIRouting").glob("*.swift")),
     *(REPO / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")),
     "-o", ROUTER,
 ], check=True, timeout=90)
@@ -29,14 +29,24 @@ subprocess.run([
 # tracked Mac test, so a scope without one gets no lane.
 WEIGHTS = Path(ROUTER_SCRATCH.name) / "weights.sh"
 WEIGHTS.write_text(r"""
+set -euo pipefail
 shift
-for scope; do
-  tests="Modules/$scope/tests"
-  if [ "$scope" = core ]; then tests=tests; fi
-  count=$(git grep -lE '^(# mgt-test: |MGT_PLATFORM = ")(macos|both)' -- ":(glob)$tests/test_*.py" | wc -l)
-  if [ "$count" -gt 0 ]; then rows+="${rows:+,}\"$scope\":$((count * 5))"; fi
-done
-echo "{$rows}"
+# One index read even in the 100-module replay. Include legacy declarations
+# here because the scenarios also exercise base revisions predating headers.
+git grep -lE '^(# mgt-test: |MGT_PLATFORM = ")(macos|both)' -- ':(glob)tests/test_*.py' ':(glob)Modules/*/tests/test_*.py' |
+awk -F/ -v selected="$*" '
+BEGIN { n = split(selected, ids, " ") }
+$1 == "tests" { count["core"]++; next }
+{ count[$2]++ }
+END {
+    sep = ""
+    printf "{"
+    for(i = 1; i <= n; i++) if (count[ids[i]]) {
+        printf "%s\"%s\":%d", sep, ids[i], 5 * count[ids[i]]
+        sep = ","
+    }
+    print "}"
+}' || [ "${PIPESTATUS[*]}" = "1 0" ]
 """)
 
 MAC = "# mgt-test: macos\n"
@@ -406,8 +416,7 @@ def check_scenarios(root: Path) -> None:
 
     # Pure Linux CI/docs changes never book a Mac, but mixed changes still cover their owner.
     prior = git("rev-parse", "HEAD")
-    linux_workflow = ".github/workflows/linux-contracts.yml"
-    write(linux_workflow, "name: Linux\n")
+    linux_workflow = "Tools/python_static_checks.py"
     write("Tools/run_linux_checks.sh", "true\n")
     write("Tools/python_static_checks.py", "pass\n")
     write("Tools/python_static_requirements.txt", "ruff\n")
@@ -420,15 +429,14 @@ def check_scenarios(root: Path) -> None:
     write("Modules/alpha/backend/code.py", "value = 3\n")
     commit()
     expect_mac(prior, "alpha", "alpha", "alpha", ALPHA_BUILD, event="pull_request")
-    mac_workflow = "shared or unknown ownership in .github/workflows/build2-macos.yml"
-    write(".github/workflows/build2-macos.yml", "name: Build 2 macOS\n")
+    write(".github/workflows/build2-macos.yml", "name: Verify\n")
     commit()
-    expect_mac(linux_change, ALL, ONE_LANE, EVERY_APP, f"full suite for {mac_workflow}; {mac_workflow}", event="pull_request")
+    expect_mac(linux_change, ALL, ONE_LANE, EVERY_APP, "full suite for shared workflow", event="pull_request")
     prior_wrapper = git("rev-parse", "HEAD")
     write("build.sh", "echo package\n")
     commit()
     expect_mac(prior_wrapper, "core", "core", "app", "isolated scopes (core); Core App-only build inputs", event="pull_request")
-    expect_mac(linux_change, ALL, ONE_LANE, EVERY_APP, f"full suite for {mac_workflow}; {mac_workflow}", event="push")
+    expect_mac(linux_change, ALL, ONE_LANE, EVERY_APP, "full suite for shared workflow", event="push")
     for event in ("pull_request", "workflow_dispatch", "schedule"):
         expect_mac("HEAD", ALL, ONE_LANE, EVERY_APP, FULL_RUN, full=True, event=event)
 
@@ -611,6 +619,31 @@ def check_declared_module_scopes(root: Path) -> None:
     expect(fixed, "core")
 
 
+    # Use real discovery here. Each top-level owner has independent Mac and
+    # portable work and cannot collide with the legal GamePack ID "tool".
+    write("Modules/tool/module.json", json.dumps({**pack_declaration("tool"), "appResources": []}))
+    write("Modules/tool/tests/test_worker.py", MAC)
+    for owner in ("sdk", "native", "tool"):
+        write(f"tests/test_{owner}_contract.py", MAC)
+    base = commit()
+    for path, owner in [
+        ("tests/test_sdk_contract.py", "@sdk"),
+        ("tests/test_native_contract.py", "@native"),
+        ("tests/test_tool_contract.py", "@tool"),
+        ("Tools/ci_occupancy.py", "@tool"),
+        ("Modules/tool/tests/test_worker.py", "tool"),
+        ("tests/test_core_model.py", "core"),
+    ]:
+        write(path, MAC + "# owner change")
+        current = commit()
+        plan = planned(root, base, "--verify-plan", discovery=discovery)
+        for platform in ("portable", "mac"):
+            scope = plan[platform]
+            assert scope["scopes"] == [owner] and not scope["packs"] and not scope["app"], plan
+        assert plan["mac"]["macos_jobs"] == [{"name": owner, "scopes": [owner]}], plan
+        base = current
+
+
 def check_shared_inputs(root: Path) -> None:
     HEADER = "from pathlib import Path\nimport sys\nROOT = Path(__file__).resolve().parents[3]\n"
     git, write, commit = fixture_repository(root)
@@ -706,7 +739,7 @@ def check_macos_offline_slot(root: Path) -> None:
     (tools / "test_platform.sh").write_text(
         'case " $* " in\n'
         '  *" --native-numeric-coverage "*)\n'
-        '    printf "tests/test_swift_build_cache_macos.py\\tprobe.test\\tprobe_complete\\n" ;;\n'
+        '    printf "tests/test_tool_swift_build_cache_macos.py\\tprobe.test\\tprobe_complete\\n" ;;\n'
         '  *) cat "$SLOT_PLAN" ;;\n'
         'esac\n'
     )
@@ -714,7 +747,7 @@ def check_macos_offline_slot(root: Path) -> None:
     plan = [
         foreground + "_first.py",
         "tests/test_backend_request_outcomes.py",
-        "tests/test_swift_build_cache_macos.py",
+        "tests/test_tool_swift_build_cache_macos.py",
         "tests/test_delivered_archive_macos.py",
         foreground + "_last.py",
     ]
@@ -758,7 +791,7 @@ with (state / ("offline-lock" if offline else "foreground-lock")).open("a") as l
         mark("offline-completed")
         if os.environ["SLOT_FAILURE"] == "offline":
             raise SystemExit(7)
-    elif name == "test_swift_build_cache_macos.py":
+    elif name == "test_tool_swift_build_cache_macos.py":
         wait_for("native-first-done")
         if os.environ["SLOT_FAILURE"] != "native":
             print("macos_fixture_watchdog_done journey=probe.test profile=local budget=1s "
@@ -845,9 +878,9 @@ def check_native_speed_preview_routing(root: Path) -> None:
         ("Tools/BindingGenerator/Validation.swift", "enum Validation {}", True),
         ("Tools/BuildSupport/BuildIO.swift", "enum IO {}", True),
         ("Tools/BuildSupport/ModuleManifestContract.swift", "enum Contract {}", True),
-        (".github/actions/macos-python/action.yml", "name: pinned Python", False),
-        ("Tools/python_runtime.json", "{}", False),
-        ("Tools/ci_prerequisites/python.sh", "#!/bin/bash\ntrue\n", False),
+        (".github/actions/macos-python/action.yml", "name: pinned Python", True),
+        ("Tools/python_runtime.json", "{}", True),
+        ("Tools/ci_prerequisites/python.sh", "#!/bin/bash\ntrue\n", True),
         ("Tools/BuildSupport/PackManifest.swift", "enum PackManifest {}", True),
         ("Tools/BuildSupport/run.sh", "#!/bin/bash\ntrue\n", True),
         ("Info.plist", "<plist/>", False),
@@ -858,8 +891,7 @@ def check_native_speed_preview_routing(root: Path) -> None:
         ("Tools/CIRouting/PreviewInputs.swift", "struct Routing {}", True),
         ("Tools/CIRouting/main.swift", "struct Plan {}", True),
         ("Tools/ci_scope.sh", "#!/bin/bash\ntrue\n", True),
-        (".github/workflows/native-speed-preview.yml", "name: Native speed previews", True),
-        (".github/workflows/build2-macos.yml", "name: Build 2 macOS", False),
+        (".github/workflows/build2-macos.yml", "name: Verify", True),
         ("tests/native_speed_preview/HostedSpeedPreview.swift", "struct Preview {}", True),
         ("docs/guide.md", "Documentation only", False),
     ]
@@ -868,7 +900,7 @@ def check_native_speed_preview_routing(root: Path) -> None:
         head = commit()
         preview = plan(base)
         assert preview["run"] is required and set(preview) == {"run", "reason"}, (path, preview)
-        if path.startswith("tests/native_speed_preview/") or path == ".github/workflows/native-speed-preview.yml":
+        if path.startswith("tests/native_speed_preview/"):
             regular = plan(base, mode="--macos-plan")
             assert not regular["run"] and not regular["app"] and regular["macos_jobs"] == [], (path, regular)
         if path == "Modules/beta/frontend/Speed.swift":
@@ -895,88 +927,6 @@ def check_native_speed_preview_routing(root: Path) -> None:
     commit()
     assert route(root, malformed, "--native-preview-plan").returncode != 0
     print("native_speed_preview_routing_ok")
-
-
-def check_native_preview_deployment(work: Path) -> None:
-    # Run the actual Core-only fixture staging and native pack integrity tools
-    # without compiling a Mac App on the Linux runner.
-    from build_support_fixture import compile_build_tool
-
-    preview = REPO / "tests/native_speed_preview"
-    declarations = [
-        REPO / "Tools/BuildSupport" / f"{name}.swift"
-        for name in ("Manifest", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")
-    ]
-    prepare = work / "prepare"
-    subprocess.run(["swiftc", *declarations, REPO / "Tools/BuildSupport/BuildIO.swift",
-                    preview / "prepare_workbench.swift", "-o", prepare], check=True, timeout=120)
-    staged = work / "fixture"
-    staged.mkdir()
-    subprocess.run([prepare, REPO, staged], check=True, timeout=120)
-    subprocess.run(["swift", preview / "prepare_project.swift", staged], check=True, timeout=60)
-    scenarios = json.loads((preview / "fixture_scenarios.json").read_text())
-    assert len(scenarios) == 3 and len({row["module"] for row in scenarios}) == 3
-    paths = (staged / "FixturePaths.swift").read_text()
-    nonces = dict(re.findall(r'"([a-z0-9_-]+:(?:en|zh-CN))": "([A-F0-9-]{36})"', paths))
-    assert set(nonces) == {f"{scenario['id']}:{locale}" for scenario in scenarios for locale in ("en", "zh-CN")}
-    assert len(set(nonces.values())) == 6
-    for key, nonce in nonces.items():
-        home = staged / "peers" / key.split(":")[0] / f"home-{nonce}"
-        assert home.is_dir() and not any(home.iterdir()), home
-    floors = [json.loads((REPO / "app.json").read_text())["minimumMacOS"]]
-    tool = compile_build_tool(work / "verify-pack")
-    for scenario in scenarios:
-        module = REPO / "Modules" / scenario["module"]
-        actual = json.loads((module / "module.json").read_bytes())
-        floor = (actual.get("frontend") or actual.get("buildRequirements", {})).get("minimumMacOS", "26.0")
-        floors.append(floor)
-        folder = staged / "peers" / scenario["id"]
-        source, pack = folder / "source", folder / "pack"
-        declaration = json.loads((source / "module.json").read_bytes())
-        assert "frontend" not in declaration and declaration["buildRequirements"]["minimumMacOS"] == floor
-        assert declaration["hostCapabilities"]["workbench"] == actual["hostCapabilities"]["workbench"]
-        assert (source / "commands.json").read_bytes() == (module / actual["commandContract"]["metadata"]).read_bytes()
-        assert json.loads((pack / "preview-seed.json").read_bytes()) == scenario
-        expected = {"preview-seed.json"}
-        for resource in actual["appResources"]:
-            relative = resource["source"]
-            if relative.startswith("@supportedBuild/"):
-                relative = actual["supportedBuild"]["referenceDirectory"] + "/" + relative.removeprefix("@supportedBuild/")
-            src = module / relative
-            dest = resource["destination"]
-            expected.add(dest)
-            if src.is_dir():
-                for asset in src.rglob("*"):
-                    if asset.is_file():
-                        assert (pack / dest / asset.relative_to(src)).read_bytes() == asset.read_bytes()
-            else:
-                assert (pack / dest).read_bytes() == src.read_bytes()
-        assert {entry["destination"] for entry in declaration["appResources"]} == expected
-        worker = pack / "worker/preview-worker"
-        worker.parent.mkdir()
-        worker.write_bytes(b"#!/bin/sh\nexit 0\n")
-        worker.chmod(0o755)
-        subprocess.run([tool, "emit-pack-manifest", "--manifest", source / "module.json", "--pack-dir", pack,
-                        "--worker", "worker/preview-worker"], cwd=REPO, check=True, capture_output=True)
-        subprocess.run([tool, "verify-pack", pack], cwd=REPO, check=True, capture_output=True)
-        sealed = json.loads((pack / "pack.json").read_bytes())
-        assert sealed["id"] == scenario["module"] and sealed["worker"]["path"] == "worker/preview-worker"
-        assert sealed["capabilities"]["workbench"] == actual["hostCapabilities"]["workbench"]
-        assert not sealed["capabilities"]["recoversLostOutcomes"]
-
-    minimum = max(floors, key=lambda value: tuple(map(int, value.split("."))))
-    plist = plistlib.loads((staged / "WorkbenchPreview.app/Contents/Info.plist").read_bytes())
-    package = (staged / "staged-workbench/MacGamingTrainer/Package.swift").read_text()
-    project = (staged / "NativeSpeedPreview.xcodeproj/project.pbxproj").read_text()
-    assert plist["LSMinimumSystemVersion"] == minimum
-    assert f'.macOS("{minimum}")' in package
-    assert re.findall(r'MACOSX_DEPLOYMENT_TARGET = "([^"]+)"', project) == [minimum] * 3
-    assert "__MGT_PREVIEW_MINIMUM_MACOS__" not in project
-    graph = json.loads(subprocess.check_output(["swift", "package", "--package-path",
-                        str(staged / "staged-workbench/MacGamingTrainer"), "dump-package"], text=True, timeout=60))
-    assert {target["name"] for target in graph["targets"]} == {"TrainerCore", "WorkbenchPreview"}
-    assert not (staged / "staged-workbench/MacGamingTrainer/Modules").exists()
-    print("native_preview_deployment_ok", minimum, "three verified packs, fixed Core-only graph")
 
 
 def discovered(root: Path, *args: str) -> list[str]:
@@ -1318,8 +1268,7 @@ def check_core_independence(root: Path) -> None:
 
 def check_linux_event_policy(root: Path) -> None:
     """Run the workflow's actual shell with the real router over whole Git ranges."""
-    workflow = (REPO / ".github/workflows/linux-contracts.yml").read_text()
-    mac = (REPO / ".github/workflows/build2-macos.yml").read_text()
+    workflow = (REPO / ".github/workflows/build2-macos.yml").read_text()
 
     def condition(source: str, job: str) -> str:
         section = re.split(r"\n  [A-Za-z0-9_-]+:\n", source.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
@@ -1328,8 +1277,8 @@ def check_linux_event_policy(root: Path) -> None:
 
     # Drafts intentionally defer both the planner and aggregate, just like Mac.
     # Ready-for-review reuses the same head but starts a fresh required check.
-    assert condition(workflow, "scope") == condition(mac, "scope")
-    assert condition(workflow, "backend-contracts") == condition(mac, "build")
+    assert "github.event.pull_request.draft" in condition(workflow, "scope")
+    assert condition(workflow, "backend-contracts") == condition(workflow, "build")
     assert "types: [opened, reopened, synchronize, ready_for_review]" in workflow
     full_policy = next(line.strip() for line in workflow.splitlines() if "MGT_CI_FULL:" in line)
     assert "'workflow_dispatch'" in full_policy and "'full-ci'" in full_policy
@@ -1364,7 +1313,7 @@ def check_linux_event_policy(root: Path) -> None:
         output.write_text("")
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
-            cwd=checkout, env={**os.environ, "GITHUB_EVENT_NAME": event, "PUSH_BEFORE": before,
+            cwd=checkout, env={**os.environ, "GITHUB_EVENT_NAME": event, "PUSH_BEFORE": before, "MACOS_TRUSTED_HEAD": "true",
                            "GITHUB_SHA": sha or subprocess.check_output(
                                ["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip(), "MGT_CI_FULL": str(int(full)),
                            "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)},
@@ -1378,8 +1327,8 @@ def check_linux_event_policy(root: Path) -> None:
         assert result.returncode == 0, (before, event, result.stdout, result.stderr)
         plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
         assert json.loads(plan["scopes"]) == expected, (before, event, plan)
-        assert plan["run"] == str(bool(expected)).lower(), plan
-        assert sorted(scope for lane in json.loads(plan["lanes"]) for scope in lane["scopes"]) == sorted(expected), plan
+        assert plan["portable"] == str(bool(expected)).lower(), plan
+        assert plan["preview"] == "false" and plan["run"] == str(bool(expected)).lower(), plan
         output.unlink()
         summary.unlink()
 
@@ -1514,10 +1463,13 @@ def check_lane_bipartition(root: Path) -> None:
 def check_repository() -> None:
     """A full run covers every scope once, and discovery lists every tracked test where it declares."""
     modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
-    scopes = ["core", *modules]
-    plan, preview = (json.loads(subprocess.check_output(
-        ["bash", REPO / "Tools/ci_scope.sh", "--base", "HEAD", mode], text=True, env={**os.environ, "MGT_CI_FULL": "1"},
-    )) for mode in ("--macos-plan", "--native-preview-plan"))
+    scopes = ["core", "@native", "@sdk", "@tool", *modules]
+    verification = json.loads(subprocess.check_output(
+        [ROUTER, "--base", "HEAD", "--verify-plan", REPO, REPO / "Tools/test_platform.sh"],
+        text=True, env={**os.environ, "MGT_CI_FULL": "1"},
+    ))
+    plan, preview = verification["mac"], verification["preview"]
+    assert verification["portable"]["scopes"] == scopes
     lanes = plan.pop("macos_jobs")
     assert plan.pop("compatibility") == "all"
     batches = plan.pop("pack_batches")
@@ -1550,8 +1502,16 @@ def check_repository() -> None:
     assert discovered(REPO, "linux", "--scope", "all") == [path for path in paths if declared[path][0] in ("linux", "both")]
 
     seconds = json.loads((REPO / "Tools/test_platform_weights.json").read_text())
-    owned = {scope: [path for path in macos if path.startswith("tests/" if scope == "core" else f"Modules/{scope}/")]
-             for scope in scopes}
+    def owner(path):
+        if path.startswith("Modules/"):
+            return path.split("/")[1]
+        return next((scope for scope in scopes if scope.startswith("@") and path.startswith(f"tests/test_{scope[1:]}_")), "core")
+
+    owned = {scope: [path for path in macos if owner(path) == scope] for scope in scopes}
+    for platform in ("linux", "macos"):
+        for scope in scopes:
+            selected = discovered(REPO, platform, "--scope", scope)
+            assert selected == [p for p in paths if owner(p) == scope and declared[p][0] in (platform, "both")], scope
     assert weights(REPO, *scopes) == {
         scope: seconds.get(scope, sum(seconds.get(path, 5) for path in tests)) for scope, tests in owned.items() if tests
     }
@@ -1578,9 +1538,6 @@ else:
 
 with tempfile.TemporaryDirectory(prefix="mgt-native-preview-route-") as temporary:
     check_native_speed_preview_routing(Path(temporary))
-
-with tempfile.TemporaryDirectory(prefix="mgt-native-preview-deployment-") as temporary:
-    check_native_preview_deployment(Path(temporary))
 
 check_required_gates()
 with tempfile.TemporaryDirectory(prefix="mgt-ci-linux-events-") as temporary:

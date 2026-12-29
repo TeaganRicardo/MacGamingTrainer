@@ -50,8 +50,7 @@ extension Router {
         // A Core App-only input no longer selects all module tests. Still
         // trace any mixed shared fixture to its actual consuming modules.
         let relevant = paths.filter { !coreAppInput($0) && !compatibilityOnlyInput($0) && !reverseCompatibilityInput($0) }
-        let shared = relevant.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) } &&
-            relevant.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
+        let shared = relevant.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) }
         let owned = relevant.filter { owner($0) != nil && testInput($0) && mountedOwners($0).isEmpty }
         guard shared || !candidates.isEmpty || !owned.isEmpty else { return .empty }
         do {
@@ -59,7 +58,7 @@ extension Router {
             let analysis = try index.macosImpacts(base: base, candidates: candidates)
             let remaining = relevant.filter { !analysis.excluded.contains($0) }
             let extra = index.ownedConsumers(owned.filter { !analysis.excluded.contains($0) }, macos: macos)
-            let uses = analysis.unknown == nil && remaining.allSatisfy { owner($0) != nil || $0.hasPrefix("tests/") }
+            let uses = analysis.unknown == nil
                 ? index.sharedImpacts(remaining.filter { $0.hasPrefix("tests/") && !Self.coreTest($0) }) : (nil, nil)
             return RoutingFacts(excluded: analysis.excluded.sorted(), extraScopes: analysis.extra.union(extra).sorted(),
                                 macosUncertainty: analysis.unknown, sharedScopes: uses.0?.sorted(),
@@ -183,7 +182,7 @@ struct SourceIndex {
                 if !router.mountedOwners(consumer).isEmpty || router.testEntrypoint(consumer) {
                     let platform = entries.first { $0.path == consumer }?.platform
                     if platform != (macos ? "linux" : "macos") {
-                        scopes.insert(router.owner(consumer) ?? "core")
+                        scopes.insert(router.owner(consumer) ?? Router.testOwner(consumer))
                     }
                 }
                 pending.append(consumer)
@@ -207,7 +206,8 @@ struct SourceIndex {
                     entry.directories.contains(where: { path.hasPrefix($0 + "/") }) else { continue }
                 if let owner = router.owner(entry.path) { scopes.insert(owner) }
                 else if entry.path.hasPrefix("tests/") {
-                    if !Router.coreTest(entry.path) { pending.append(entry.path) }
+                    if Router.coreTest(entry.path) { scopes.insert(Router.testOwner(entry.path)) }
+                    else { pending.append(entry.path) }
                 } else { return (nil, "\(entry.path) refers to \(path)") }
             }
         }
@@ -324,12 +324,12 @@ struct SourceIndex {
                     guard named || directory else { continue }
                     if !router.mountedOwners(entry.path).isEmpty {
                         excludedCandidate = false
-                        consumers.insert(router.owner(entry.path) ?? "core")
+                        consumers.insert(router.owner(entry.path) ?? Router.testOwner(entry.path))
                     } else if router.testEntrypoint(entry.path) {
                         if entry.platform == "linux" { pending.append(entry.path) }
                         else {
                             excludedCandidate = false
-                            consumers.insert(router.owner(entry.path) ?? "core")
+                            consumers.insert(router.owner(entry.path) ?? Router.testOwner(entry.path))
                         }
                     } else if router.testInput(entry.path) {
                         pending.append(entry.path)

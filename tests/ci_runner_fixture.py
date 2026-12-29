@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -54,39 +55,36 @@ def check_runners(work: Path) -> None:
 def check_required_gates() -> None:
     # Each scoped main push owns its own Git range; GitHub's concurrency queue
     # cancels a waiting run sharing the same group even without cancel-in-progress.
-    for filename in ("build2-macos.yml", "linux-contracts.yml", "native-speed-preview.yml"):
-        source = (ROOT / ".github/workflows" / filename).read_text()
-        assert "\n  schedule:" not in source, filename
-        assert "github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id)" in source, filename
-        assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in source, filename
-        full_policy = next(line for line in source.splitlines() if "MGT_CI_FULL:" in line)
-        assert "'workflow_dispatch'" in full_policy and "'full-ci'" in full_policy, filename
-        if filename == "build2-macos.yml":
-            assert "options: [full, core-release]" in source and "default: full" in source
-            assert "inputs.verification != 'core-release'" in full_policy
-            assert "MGT_CI_CORE_RELEASE: ${{ (github.event_name == 'workflow_dispatch' && inputs.verification == 'core-release')" in source
-            assert "env.MGT_CI_CORE_RELEASE == '1'" in source.split("  app:\n", 1)[1].split("  packs:\n", 1)[0]
-            assert "name: compatibility (${{ needs.scope.outputs.compatibility }})" in source
-        else:
-            assert "inputs.verification" not in full_policy
+    filename = "build2-macos.yml"
+    source = (ROOT / ".github/workflows" / filename).read_text()
+    assert "\n  schedule:" not in source, filename
+    assert "github.event.pull_request.number || format('{0}-{1}', github.event_name, github.run_id)" in source, filename
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in source, filename
+    full_policy = next(line for line in source.splitlines() if "MGT_CI_FULL:" in line)
+    assert "'workflow_dispatch'" in full_policy and "'full-ci'" in full_policy, filename
+    assert "options: [full, core-release]" in source and "default: full" in source
+    assert "inputs.verification != 'core-release'" in full_policy
+    assert "MGT_CI_CORE_RELEASE: ${{ (github.event_name == 'workflow_dispatch' && inputs.verification == 'core-release')" in source
+    assert "env.MGT_CI_CORE_RELEASE == '1'" in source.split("  app:\n", 1)[1].split("  packs:\n", 1)[0]
+    assert "name: compatibility (${{ needs.scope.outputs.compatibility }})" in source
 
     def run(workflow, name, environment):
         source = (ROOT / ".github/workflows" / workflow).read_text()
         step = source.split(f"      - name: {name}\n", 1)[1]
-        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        script = textwrap.dedent(re.split(r"\n  [a-z_-]+:\n", step.split("        run: |\n", 1)[1], maxsplit=1)[0])
         return subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
                               env={**os.environ, **environment}, capture_output=True, timeout=10).returncode
 
     linux = {"SCOPE": "success", "RUN": "true", "CHECKS": "success"}
     mac = {
-        "SCOPE": "success", "RUN": "true", "APP_PLANNED": "true",
+        "SCOPE": "success", "RUN": "true", "APP_PLANNED": "true", "PREVIEW_PLANNED": "false", "PREVIEW": "skipped",
         "APP": "success", "TESTS": "success", "PACKS": "skipped", "PACKS_PLANNED": "[]",
         "MACOS_JOBS_PLANNED": '[{"name":"core"}]',
         "COMPATIBILITY_PLANNED": "none", "COMPATIBILITY": "skipped",
         "PACK_BATCHES_PLANNED": "[]",
     }
     cases = (
-        ("linux-contracts.yml", "Require planned checks", linux, ("SCOPE", "CHECKS")),
+        ("build2-macos.yml", "Require planned checks", linux, ("SCOPE", "CHECKS")),
         ("build2-macos.yml", "Require every macOS job", mac, ("SCOPE", "APP", "TESTS")),
     )
     for workflow, name, baseline, required in cases:
@@ -94,10 +92,15 @@ def check_required_gates() -> None:
         for key in required:
             for state in ("", "failure", "cancelled", "pending", "skipped"):
                 assert run(workflow, name, baseline | {key: state}) != 0, (workflow, key, state)
-    assert run("linux-contracts.yml", "Require planned checks", linux | {"RUN": "false", "CHECKS": "skipped"}) == 0
+    assert run("build2-macos.yml", "Require planned checks", linux | {"RUN": "false", "CHECKS": "skipped"}) == 0
     docs = mac | {"RUN": "false", "APP_PLANNED": "false", "APP": "skipped", "TESTS": "skipped",
                   "MACOS_JOBS_PLANNED": "[]"}
     assert run("build2-macos.yml", "Require every macOS job", docs) == 0
+    preview = docs | {"PREVIEW_PLANNED": "true", "PREVIEW": "success"}
+    assert run(filename, "Require every macOS job", preview) == 0
+    for state in ("", "failure", "cancelled", "pending", "skipped"):
+        assert run(filename, "Require every macOS job", preview | {"PREVIEW": state}) != 0
+    assert run(filename, "Require every macOS job", docs | {"PREVIEW": "success"}) != 0
     pack = docs | {"RUN": "true", "PACKS_PLANNED": '["fixture"]', "PACKS": "success",
                    "PACK_BATCHES_PLANNED": '[{"name":"fixture","packs":["fixture"]}]'}
     assert run("build2-macos.yml", "Require every macOS job", pack) == 0
@@ -129,5 +132,5 @@ def check_required_gates() -> None:
     oversized = [{"name": "+".join(hundred), "packs": hundred}]
     assert run("build2-macos.yml", "Require every macOS job",
                hundred_plan | {"PACK_BATCHES_PLANNED": json.dumps(oversized)}) != 0
-    for key in ("RUN", "APP_PLANNED", "PACKS_PLANNED", "PACK_BATCHES_PLANNED", "MACOS_JOBS_PLANNED", "COMPATIBILITY_PLANNED"):
+    for key in ("RUN", "PREVIEW_PLANNED", "APP_PLANNED", "PACKS_PLANNED", "PACK_BATCHES_PLANNED", "MACOS_JOBS_PLANNED", "COMPATIBILITY_PLANNED"):
         assert run("build2-macos.yml", "Require every macOS job", mac | {key: ""}) != 0, key

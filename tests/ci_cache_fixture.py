@@ -85,14 +85,6 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     for tree in ("Sources/Core/**", "Tools/BuildSupport/**", "tests/fixtures/**"):
         assert f"'{tree}'" in shared, tree
 
-    # The cache transport does not depend on whichever other owners were
-    # grouped with Core. Exact workspace, toolchain and graph inputs remain.
-    assert """cache macos '["core"]'""" in workflow
-    graph_key = next(line for line in workflow.splitlines() if "&fixture_graph_key" in line)
-    for exact in ("runner.arch", "outputs.toolchain", "outputs.graph-location", "outputs.core",
-                  "outputs.core-scope", "hashFiles('app.json', 'tests/**/*.py')"):
-        assert exact in graph_key, exact
-    assert "matrix.job.name" not in graph_key and "outputs.scopes" not in graph_key
     worker_keys = [line for line in workflow.splitlines() if "key: mgt-swift-tests-v7-" in line]
     assert len(worker_keys) == 2 and worker_keys[0].strip() == worker_keys[1].strip()
     assert "matrix.job.name" not in worker_keys[0]

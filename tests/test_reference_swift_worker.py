@@ -1,8 +1,7 @@
-"""Drive real Swift Reference workers through the production Host pipes."""
+"""Exercise the real Reference Worker and inspect its independent wire receipts."""
 
 import base64
 import json
-import os
 from pathlib import Path
 import shutil
 import signal
@@ -11,126 +10,19 @@ import sys
 import tempfile
 
 from core_journey_budgets import JOURNEY_BUDGETS
-from macos_fixture_policy import FixtureWorker, launch_fixture
 from module_contract_helpers import LANGUAGES, load_strings_table
 from diagnostics_report_contract import assert_diagnostic_report
 from portable_worker_fixture import launch_worker_fixture, worker_exchange
 from reference_percent_profile import check_reference_percent_profile
-from reference_module_project import MODULE_ID, build_reference_worker, create_swift_project
-from swiftpm_offline_fixture import build_offline_fixture
-from swift_fixture_layout import portable_runtime_core_module
+from reference_module_project import MODULE_ID
+from reference_worker_peer import prepare_peer
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-# Exercise unusual receipts and abrupt exits without adding test commands to
-# either module contract. Only the disposable fixture copies receive probes.
-SWIFT_PROBES = r"""
-        currentError = nil
-        switch params["probe"] as? String {
-        case "lease", "lose-mutation":
-            let root = URL(fileURLWithPath: params["root"] as! String)
-            let file = root.appendingPathComponent("owner.lock")
-            lease = open(file.path, O_RDWR | O_CREAT, 0o600)
-            precondition(lease >= 0 && flock(lease, LOCK_EX | LOCK_NB) == 0)
-            closeMarker = root.appendingPathComponent("closed")
-            let journal = RuntimeRecoveryJournal(path: root.appendingPathComponent("test-receipts.json"),
-                                                 codec: JournalFormat.receipts(version: 4))
-            let lifetime = ProcessLifetime(pid: 1234, identity: "stable")
-            if params["probe"] as? String == "lose-mutation" {
-                _ = try journal.begin(lifetime, method: command, requestID: requestID)
-                kill(getpid(), SIGKILL)
-                fatalError("unreachable")
-            }
-            let pending = try journal.describe(observing: lifetime)
-            return WorkerReply(["pending": pending as Any])
-        case "exit": exit(7)
-        case "hold": sleep(30)
-        case "echo": return WorkerReply(["echo": params["text"]!])
-        case "unencodable":
-            _ = try dispatch(command, params: ["value": params["value"]!], requestID: requestID)
-            currentError = WorkerReply(["gold": Double.nan])
-            return WorkerReply(["gold": Double.nan])
-        case "unknown":
-            _ = try dispatch(command, params: ["value": params["value"]!], requestID: requestID)
-            currentError = WorkerReply(["gold": gold], target: ["kind": "process", "pid": 42])
-            throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown")
-        default: break
-        }
-"""
-
-HOST = (ROOT / "tests/fixtures/reference_fixture/WorkerHostJourney.swift").read_text(encoding="utf-8")
-
-
-def exercise_host(root, worker, manifest, env):
-    host = root / "host"
-    main = root / "main.swift"
-    main.write_text(HOST)
-    build_offline_fixture("reference_swift_worker", modules=[portable_runtime_core_module(ROOT)], harness_sources=[main, ROOT / "tests/fixtures/reference_fixture/WorkerSaveJourney.swift"],
-                       output=host, swiftc=shutil.which("swiftc"), cwd=ROOT)
-    launch_fixture([str(host), FixtureWorker(str(worker)), str(manifest), str(root)], env=env, check=True,
-                   journey="native.reference_swift_worker", budgets=JOURNEY_BUDGETS)
-
-    from reference_save_data import ORIGINAL
-    spec = json.loads(manifest.read_text())
-    spec["saveManagement"]["roots"].append(
-        {"id": "mirror", "path": "~/ReferenceFixture/Mirror", "include": ["Slot1.json"]}
-    )
-    manifest.write_text(json.dumps(spec))
-    isolated = root / "save-restart"
-    for name in ("Saves", "Mirror"):
-        slot = isolated / "ReferenceFixture" / name / "Slot1.json"
-        slot.parent.mkdir(parents=True)
-        slot.write_bytes(ORIGINAL)
-    launch_fixture([str(host), FixtureWorker(str(worker)), str(manifest), str(root), str(isolated)],
-                   env=dict(env, HOME=str(isolated), CFFIXED_USER_HOME=str(isolated)), check=True,
-                   journey="native.reference_worker_saves", budgets={"native.reference_worker_saves": 30.0})
-
-
 with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     root = Path(directory)
-    checkout = root / "project"
-    module = create_swift_project(checkout)
-    adapter = module / "worker/ReferenceWorker.swift"
-    source = adapter.read_text().replace("func close() {", """
-    private var lease: Int32 = -1
-    private var closeMarker: URL?
-    func close() {
-        if let closeMarker {
-            try! Data("closed".utf8).write(to: closeMarker, options: .withoutOverwriting)
-            #if canImport(Darwin)
-            Darwin.close(lease)
-            #else
-            Glibc.close(lease)
-            #endif
-        }
-    """)
-    start = source.index("{", source.index("func dispatch(")) + 1
-    source = source[:start] + SWIFT_PROBES + source[start:]
-    adapter.write_text(source.rstrip()[:-1] + """
-    private var currentError: WorkerReply?
-    func stateForError() -> WorkerErrorObservation? { currentError?.errorObservation }
-}
-""")
-    source_manifest = module / "module.json"
-    declaration = json.loads(source_manifest.read_bytes())
-    declaration["packVersion"] = "7.8.9"
-    source_manifest.write_text(json.dumps(declaration))
-    worker = root / "SwiftWorker"
-    build_reference_worker(checkout, worker, optimize=True)
-    runtime = root / "relocated-runtime"
-    runtime.mkdir()
-    manifest = runtime / "module.json"
-    shutil.copy2(source_manifest, manifest)
-    for asset in declaration["appResources"]:
-        destination = runtime / asset["destination"]
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(module / asset["source"], destination)
-    shutil.rmtree(checkout)
-    assert not checkout.exists()
-    home = root / "home"
-    home.mkdir()
-    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+    worker, manifest, home = prepare_peer(root)
     hello, = worker_exchange(worker, manifest, home, [{"id": "relocated-hello", "command": "hello"}])
     assert hello["ok"] is True and hello["gameID"] == MODULE_ID
     assert hello["protocolVersion"] == 6 and hello["moduleProtocolVersion"] == 1
@@ -138,7 +30,6 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     assert hello["result"]["game"]["displayName"] == "Reference Fixture"
     assert "saveManagement" in hello["result"]["game"]
     check_reference_percent_profile(worker, manifest, root / "percentage-profile")
-    exercise_host(root, worker, manifest, env)
 
     # The independent peer checks both data and scopes, including where the
     # observation and profile metadata sit in the existing flat result.

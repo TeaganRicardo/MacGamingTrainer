@@ -27,7 +27,7 @@ MODULE = ROOT / "Modules/hades2"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
-import build_swift_worker  # noqa: E402
+from fixture_worker_build import build_fixture_worker  # noqa: E402
 from build_module_native import build_libraries, build_process_time_warp  # noqa: E402
 from module_support import load_manifest  # noqa: E402
 from macho_uuid import macho_slice_uuid  # noqa: E402
@@ -333,7 +333,7 @@ def _prepare(root: Path) -> dict[str, Any]:
 
     unsigned_worker = root / "hades2-worker-unsigned"
     signed_worker = root / "hades2-worker-signed"
-    build_swift_worker.build_worker("hades2", unsigned_worker, optimize=False, direct=True)
+    build_fixture_worker(ROOT, "hades2", unsigned_worker, optimize=False)
     shutil.copy2(unsigned_worker, signed_worker)
     subprocess.run(
         [
