@@ -48,7 +48,7 @@ jobs:
       compatibility: ${{ steps.scope.outputs.compatibility }}
       macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
 
@@ -146,13 +146,13 @@ jobs:
       LANGUAGE: en
       LANE_SCOPES: ${{ toJSON(matrix.job.scopes) }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read declared Python version
         id: python-runtime
         run: jq -er '"version=" + .version' Tools/python_runtime.json >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         id: test-python
         with:
           python-version: ${{ steps.python-runtime.outputs.version }}
@@ -325,7 +325,7 @@ jobs:
       # tests/macos_fixture_policy.py checks this against its hosted profile.
       MGT_MACOS_RUNNER_LABEL: mgt-bitrise-mac
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/macos-python
@@ -369,7 +369,7 @@ jobs:
       - name: Restore compiled Swift test workers
         if: matrix.job.scopes[0] != null
         id: swift-restore
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/swift-test-cache
           key: mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
@@ -381,7 +381,7 @@ jobs:
       - name: Restore Lua 5.2
         if: matrix.job.packs[0] != null || matrix.job.compatibility != 'none' || (matrix.job.scopes[0] != null && matrix.job.scopes[0] != 'core') || matrix.job.scopes[1] != null
         id: lua-restore
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/ci-prerequisites
           key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
@@ -414,7 +414,7 @@ jobs:
       - name: Restore compiled App assets
         if: matrix.job.app
         id: app-assets
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/app-asset-cache
           key: &app_asset_key mgt-app-assets-v2-${{ runner.arch }}-${{ steps.app-asset-toolchain.outputs.id }}-${{ hashFiles('Resources/Assets.xcassets/**', 'Tools/BuildSupport/AssetCatalog.swift', 'app.json', 'build.sh') }}
@@ -470,7 +470,7 @@ jobs:
           bash tests/native_speed_preview/run.sh \
             "$RUNNER_TEMP/mgt-native-preview" "$RUNNER_TEMP/mgt-native-preview-derived" \
             "$RUNNER_TEMP/mgt-native-preview.xcresult"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.job.preview
         with:
           name: native-speed-preview-xcresult
@@ -496,7 +496,7 @@ jobs:
 
       - name: Save compiled Swift test workers
         if: matrix.job.scopes[0] != null && github.ref == 'refs/heads/main' && steps.swift-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/swift-test-cache
           key: mgt-swift-tests-v7-${{ steps.swift-cache.outputs.toolchain }}-${{ runner.arch }}-${{ steps.swift-cache.outputs.core }}-${{ steps.swift-cache.outputs.scopes }}
@@ -512,19 +512,19 @@ jobs:
 
       - name: Save compiled App assets
         if: matrix.job.app && github.ref == 'refs/heads/main' && steps.app-assets.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/app-asset-cache
           key: *app_asset_key
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.job.app && (github.event_name == 'push' || env.MGT_CI_FULL == '1' || env.MGT_CI_CORE_RELEASE == '1')
         with:
           name: MacGamingTrainer-${{ github.sha }}
           path: ${{ runner.temp }}/MacGamingTrainer.zip
           retention-days: 14
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.job.packs[0] != null && (github.event_name == 'push' || env.MGT_CI_FULL == '1')
         with:
           name: MGT-pack-candidates-${{ github.sha }}${{ needs.scope.outputs.pack_batch_count != '1' && format('-{0}', join(matrix.job.packs, '+')) || '' }}
