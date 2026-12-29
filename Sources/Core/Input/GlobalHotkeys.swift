@@ -49,24 +49,20 @@ package struct TrainerHeldHotkey {
 }
 
 package struct HotkeyBinding {
-    /// A Pack can replace its target or the subject of a control while
-    /// keeping the same keyboard registration.
-    package struct Owner: Equatable {
-        let observation: UUID
-        let generation: UInt64
-    }
+    /// Snapshot the owner on key-down and check it before each delivery.
+    package typealias OwnerCheck = @MainActor () -> Bool
 
     let actionID: String
     let chord: HotkeyChord
     let hold: TrainerHeldHotkey?
-    let owner: @MainActor () -> Owner?
+    let captureOwner: @MainActor () -> OwnerCheck
 
     package init(actionID: String, chord: HotkeyChord, hold: TrainerHeldHotkey? = nil,
-                 owner: @escaping @MainActor () -> Owner? = { nil }) {
+                 captureOwner: @escaping @MainActor () -> OwnerCheck = { { true } }) {
         self.actionID = actionID
         self.chord = chord
         self.hold = hold
-        self.owner = owner
+        self.captureOwner = captureOwner
     }
 }
 
@@ -135,10 +131,9 @@ final class TrainerHotkeyDelivery {
                 if binding.hotkey.hold == nil {
                     guard kind == UInt32(kEventHotKeyPressed) else { return OSStatus(eventNotHandledErr) }
                     let registration = binding.registration
-                    let owner = binding.hotkey.owner()
+                    let stillCurrent = binding.hotkey.captureOwner()
                     DispatchQueue.main.async { [weak delivery] in
-                        guard let current = delivery?.bindings[id], current.registration == registration,
-                              current.hotkey.owner() == owner else { return }
+                        guard let current = delivery?.bindings[id], current.registration == registration, stillCurrent() else { return }
                         current.action()
                     }
                 } else if kind == UInt32(kEventHotKeyPressed) {
@@ -178,8 +173,7 @@ final class TrainerHotkeyDelivery {
         guard presses[id] == nil, let binding = bindings[id], let hold = binding.hotkey.hold else { return }
         let registration = binding.registration
         let holdEpoch = binding.holdEpoch
-        let currentOwner = binding.hotkey.owner
-        let owner = currentOwner()
+        let stillCurrent = binding.hotkey.captureOwner()
         let press = Press()
         presses[id] = press
         let generation = hold.owner()
@@ -187,8 +181,7 @@ final class TrainerHotkeyDelivery {
             // Even a quick down/up is one tap. If the binding/owner changed
             // before dispatch, do not hand that old press to its replacement.
             guard let self, self.bindings[id]?.registration == registration,
-                  self.bindings[id]?.holdEpoch == holdEpoch, currentOwner() == owner,
-                  hold.owner() == generation else { return }
+                  self.bindings[id]?.holdEpoch == holdEpoch, stillCurrent(), hold.owner() == generation else { return }
             self.send(hold, for: press)
             guard self.presses[id] === press, let generation,
                   let timing = self.timing(), press.accepted,
@@ -196,8 +189,7 @@ final class TrainerHotkeyDelivery {
             press.task = Task { @MainActor [weak self, weak press] in
                 do {
                     try await Task.sleep(for: timing.delay)
-                    while let press, !Task.isCancelled, press.accepted, currentOwner() == owner,
-                          hold.owner() == generation {
+                    while let press, !Task.isCancelled, press.accepted, stillCurrent(), hold.owner() == generation {
                         if !press.waiting && hold.ready() { self?.send(hold, for: press) }
                         try await Task.sleep(for: timing.interval)
                     }

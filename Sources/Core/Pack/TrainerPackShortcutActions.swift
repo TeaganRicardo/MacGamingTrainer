@@ -18,10 +18,23 @@ extension TrainerPackModel {
     func shortcutBinding(_ entry: TrainerPackShortcuts.Entry) -> HotkeyBinding {
         let id = entry.action.rawValue
         return HotkeyBinding(actionID: id, chord: shortcuts.store.chord(entry.action), hold: held(entry)) { [weak self] in
-            guard let self else { return nil }
-            return .init(observation: self.services.session.currentTargetObservationID,
-                         generation: self.controlGeneration(id))
+            guard let self, !self.shortcutSettingsPresented else { return { false } }
+            let observation = self.services.session.currentTargetObservationID
+            let generation = self.controlGeneration(id)
+            // A refresh can change a pick or reverse a button without
+            // replacing its binding. Match the same intent as a click.
+            let intent = self.shortcutIntent(entry)
+            return { [weak self] in
+                guard let self, !self.shortcutSettingsPresented else { return false }
+                return self.services.session.currentTargetObservationID == observation
+                    && self.controlGeneration(id) == generation && self.shortcutIntent(entry) == intent
+            }
         }
+    }
+
+    private func shortcutIntent(_ entry: TrainerPackShortcuts.Entry) -> ActionIntent? {
+        guard case .row(let row) = entry.target, case .action = row.kind else { return nil }
+        return actionIntent(row)
     }
 
     func setShortcut(_ id: String, chord: HotkeyChord) -> TrainerShortcutAssignmentResult {

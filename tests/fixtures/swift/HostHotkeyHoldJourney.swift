@@ -17,7 +17,9 @@ enum HostHotkeyHoldJourney {
         {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
          "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
            {"kind":"toggle","id":"enabled","title":"stub.enabled","icon":"shield","shortcut":true,
-            "action":{"command":"set_enabled","valueParam":"value"}}
+            "action":{"command":"set_enabled","valueParam":"value"}},
+           {"kind":"action","id":"pick","title":"stub.pick","icon":"gift","button":"stub.add","shortcut":true,
+            "inputs":[{"kind":"choice","id":"item","title":"stub.item","param":"item"}],"action":{"command":"apply"}}
          ]}]}]}
         """#
         return TrainerPackModel(workbench: try! JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
@@ -61,7 +63,7 @@ enum HostHotkeyHoldJourney {
             let hold = TrainerHeldHotkey(owner: { peer.enabled ? peer.generation : nil },
                                          ready: { peer.pending == nil && !peer.occupied },
                                          step: { peer.receive(step, receipt: $0) })
-            return HotkeyBinding(actionID: "speed", chord: shortcut.chord, hold: hold, owner: shortcut.owner)
+            return HotkeyBinding(actionID: "speed", chord: shortcut.chord, hold: hold, captureOwner: shortcut.captureOwner)
         }
         var ordinaryPresses = 0
         adapter.add(1, binding(10)) { fatalError("speed used one-shot delivery") }
@@ -95,10 +97,13 @@ enum HostHotkeyHoldJourney {
         let down = UInt32(kEventHotKeyPressed), up = UInt32(kEventHotKeyReleased)
         // A profile load without a shortcut table, a target transition or
         // a new item can replace the control without changing its chord.
-        func report(_ item: String, enabled: Bool) {
-            model.applyBackendPayload(["workbench": ["connected": false, "controls": [
-                "enabled": ["value": enabled, "binding": ["item": item]]
-            ]]])
+        func report(_ item: String, enabled: Bool, selected: String = "A", latched: Bool = false) {
+            let controls: [String: Any] = [
+                "enabled": ["value": enabled, "binding": ["item": item]],
+                "pick": ["latched": latched],
+                "item": ["selected": selected, "choices": [["id": "A"], ["id": "B"]]],
+            ]
+            model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
             precondition(model.state != nil)
         }
         report("first", enabled: false)
@@ -124,6 +129,22 @@ enum HostHotkeyHoldJourney {
         queueTap { report("second", enabled: true) }
         queueTap {}
         precondition(taps == [4, 5], "tap transferred to a new owner or lost on an ordinary refresh: \(taps)")
+        adapter.remove(4)
+
+        // The same control can switch items or go from Add to Cancel.
+        let row = model.workbench.rows[1]
+        var actions: [TrainerPackModel.ActionIntent] = []
+        adapter.add(4, model.shortcutBinding(model.shortcuts.entries[1])) { actions.append(model.actionIntent(row)) }
+        model.shortcutSettingsPresented = true
+        queueTap { model.shortcutSettingsPresented = false }
+        queueTap { report("second", enabled: true, selected: "B") }
+        queueTap { report("second", enabled: true, selected: "B", latched: true) }
+        precondition(actions.isEmpty, "queued tap escaped shortcut settings, changed picks or reversed an action")
+        let current = model.actionIntent(row)
+        precondition(current.picks["item"] == "B" && current.latched)
+        queueTap { report("second", enabled: false, selected: "B", latched: true) }
+        queueTap {}
+        precondition(actions == [current, current], "ordinary refresh or fresh tap lost the current action")
         adapter.remove(4)
 
         // Session observation can change even when the speed control and
