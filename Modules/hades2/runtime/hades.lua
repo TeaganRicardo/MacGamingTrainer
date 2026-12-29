@@ -15206,38 +15206,54 @@ if __MacGamingTrainerV1 == nil then
       return nil
     end
 
-    local function addStoreTrait(entry, nativeOwner)
-      nativeOperations.validateOwner(nativeOwner)
+    local function prepareStoreTrait(entry, definition)
       requireFunctions("store trait spawning", { "GetProcessedTraitData", "AddTraitToHero" })
+      local plan = {}
+      if type(HeroHasTrait) == "function" and HeroHasTrait("ExtendedShopTrait") then
+        requireFunctions("extended store trait eligibility", { "GetHeroTrait", "IsTraitActive" })
+        local extension = GetHeroTrait("ExtendedShopTrait")
+        if type(extension) == "table" and type(extension.ValidPermanentItemsLookup) == "table"
+            and extension.ValidPermanentItemsLookup[entry.trait] and IsTraitActive(extension) then
+          plan.makePermanent = true
+          if finite(extension.BossExtension) then
+            requireFunctions("extended store trait", { "UseHeroTraitsWithValue" })
+            plan.bossExtension = extension.BossExtension
+            if definition.CustomStatLinesWithShrineUpgrade ~= nil then
+              requireFunctions("extended store trait shrine display", { "GetNumShrineUpgrades" })
+            end
+          end
+        end
+      end
+      if definition.IncreaseUsesOnStack and type(HeroHasTrait) == "function" and HeroHasTrait(entry.trait) then
+        requireFunctions("store trait stacking", { "GetHeroTrait", "UpdateTraitNumber" })
+        plan.currentTrait = GetHeroTrait(entry.trait)
+        if type(plan.currentTrait) ~= "table" then error("Existing store trait is unavailable") end
+      end
+      local room = CurrentRun.CurrentRoom
+      if definition.StoreCostMultiplier and type(room) == "table" and type(room.Store) == "table"
+          and type(room.Store.StoreOptions) == "table" then
+        requireFunctions("store cost refresh", { "ShallowCopyTable" })
+      end
+      return plan
+    end
+
+    local function addStoreTrait(entry, plan, nativeOwner)
+      -- Native processing can roll trait values. Resolve capabilities and the
+      -- mounted owner before entering this first potentially effectful step.
+      nativeOperations.validateOwner(nativeOwner)
       local traitData = GetProcessedTraitData({ Unit = CurrentRun.Hero, TraitName = entry.trait })
       nativeOperations.validateOwner(nativeOwner)
       if type(traitData) ~= "table" then error("Store trait processing failed") end
       if type(RecalculateStoreTraitDurations) == "function" then RecalculateStoreTraitDurations(traitData) end
       nativeOperations.validateOwner(nativeOwner)
-      local extension = nil
-      local hasExtension = type(HeroHasTrait) == "function" and HeroHasTrait("ExtendedShopTrait")
-      nativeOperations.validateOwner(nativeOwner)
-      if hasExtension then
-        requireFunctions("extended store trait eligibility", { "GetHeroTrait", "IsTraitActive" })
-        extension = GetHeroTrait("ExtendedShopTrait")
-        nativeOperations.validateOwner(nativeOwner)
-        if type(extension) == "table"
-            and type(extension.ValidPermanentItemsLookup) == "table"
-            and extension.ValidPermanentItemsLookup[entry.trait]
-            and IsTraitActive(extension) then
-          traitData.MakePermanent = true
-        end
-        nativeOperations.validateOwner(nativeOwner)
-      end
-      if traitData.MakePermanent and type(extension) == "table" and finite(extension.BossExtension) then
-        requireFunctions("extended store trait", { "UseHeroTraitsWithValue" })
+      if plan.makePermanent then traitData.MakePermanent = true end
+      if plan.bossExtension then
         traitData.UsesAsEncounters = false
         traitData.UsesAsRooms = false
         traitData.UsesAsBosses = true
-        traitData.RemainingUses = extension.BossExtension
+        traitData.RemainingUses = plan.bossExtension
         traitData.StatLines = { "ExtendedStoreUsesRemainingDisplay1" }
         if traitData.CustomStatLinesWithShrineUpgrade ~= nil then
-          requireFunctions("extended store trait shrine display", { "GetNumShrineUpgrades" })
           local count = GetNumShrineUpgrades(traitData.CustomStatLinesWithShrineUpgrade.ShrineUpgradeName)
           nativeOperations.validateOwner(nativeOwner)
           if count > 0 then
@@ -15247,13 +15263,10 @@ if __MacGamingTrainerV1 == nil then
         UseHeroTraitsWithValue("BossExtension", true)
         nativeOperations.validateOwner(nativeOwner)
       end
-      local stacking = traitData.IncreaseUsesOnStack and type(HeroHasTrait) == "function" and HeroHasTrait(entry.trait)
-      nativeOperations.validateOwner(nativeOwner)
-      if stacking then
-        requireFunctions("store trait stacking", { "GetHeroTrait", "UpdateTraitNumber" })
+      if plan.currentTrait then
         local currentTrait = GetHeroTrait(entry.trait)
         nativeOperations.validateOwner(nativeOwner)
-        if type(currentTrait) ~= "table" then error("Existing store trait is unavailable") end
+        if currentTrait ~= plan.currentTrait then error("Existing store trait changed") end
         currentTrait.RemainingUses = number(currentTrait.RemainingUses) + number(traitData.RemainingUses)
         UpdateTraitNumber(currentTrait)
       else
@@ -15264,7 +15277,6 @@ if __MacGamingTrainerV1 == nil then
           and type(CurrentRun.CurrentRoom) == "table"
           and type(CurrentRun.CurrentRoom.Store) == "table"
           and type(CurrentRun.CurrentRoom.Store.StoreOptions) == "table" then
-        requireFunctions("store cost refresh", { "ShallowCopyTable" })
         for _, currentUpgradeData in pairs(CurrentRun.CurrentRoom.Store.StoreOptions) do
           if type(currentUpgradeData) == "table" then
             currentUpgradeData.Processed = nil
@@ -15314,9 +15326,6 @@ if __MacGamingTrainerV1 == nil then
     end
 
     local function addTraitReward(entry, exactPlan, nativeOwner)
-      if type(TraitData) ~= "table" or type(TraitData[entry.trait]) ~= "table" then
-        error("Trait reward is unavailable")
-      end
       if exactPlan and exactPlan.mode == "chaos" then return runChaos(exactPlan, nativeOwner) end
       if exactPlan and exactPlan.mode == "seleneSpell" then
         seleneModel.applySpell(exactPlan.spellName, nativeOwner)
@@ -15407,11 +15416,6 @@ if __MacGamingTrainerV1 == nil then
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         return nil
       end
-      if exactPlan and exactPlan.mode == "storeTrait" then
-        addStoreTrait(entry, nativeOwner)
-        if not HeroHasTrait(entry.trait) then error("Exact temporary effect did not mount") end
-        return nil
-      end
       if exactPlan and (exactPlan.mode == "weaponAspect" or exactPlan.mode == "weaponBase") then
         validateAcquisitionOwner(entry, exactPlan, nativeOwner)
         local hero = CurrentRun.Hero
@@ -15495,31 +15499,26 @@ if __MacGamingTrainerV1 == nil then
         return addOrdinaryExact(entry, exactPlan, nativeOwner)
       end
       if exactPlan and exactPlan.mode == "direct" then
-        requireFunctions("special blessing", { "AddTraitToHero" })
         AddTraitToHero({
           TraitName = entry.trait, FromLoot = true,
           Rarity = exactPlan.acquisition.rarity, StackNum = exactPlan.acquisition.level,
         })
         return nil
       end
-      if entry.storeTrait then return addStoreTrait(entry, nativeOwner) end
-
-      requireFunctions("special blessing", { "AddTraitToHero" })
       AddTraitToHero({ TraitName = entry.trait, FromLoot = true })
       nativeOperations.validateOwner(nativeOwner)
       if entry.sourceId == "Arachne" then
-        requireFunctions("Arachne costume spawning", { "SetupCostume" })
         SetupCostume()
       end
       return nil
     end
 
-    local function spawnConsumable(rewardId)
-      requireFunctions("consumable spawning", { "SpawnObstacle", "CreateConsumableItem" })
+    local function spawnConsumable(rewardId, nativeOwner)
       local objectId = SpawnObstacle({
         Name = rewardId, DestinationId = CurrentRun.Hero.ObjectId, Group = "Standing", OffsetX = 100,
       })
       if not finite(objectId) then error("Consumable spawn did not return an object ID") end
+      nativeOperations.validateOwner(nativeOwner)
       local item = CreateConsumableItem(objectId, rewardId, 0, {
         IgnoreSounds = true, RunProgressUpgradeEligible = true, AutoLoadPackages = true, IgnoreAssert = true,
       })
@@ -15532,25 +15531,30 @@ if __MacGamingTrainerV1 == nil then
       return objectId
     end
 
-    local function spawnGenericLoot(rewardId)
+    local function prepareGenericLoot(rewardId)
+      local lootData = type(LootData) == "table" and LootData[rewardId] or nil
+      if type(lootData) ~= "table" then error("Loot reward is unavailable") end
       if rewardId == "SpellDrop" then
         requireFunctions("Selene room reward spawning", { "SpawnRoomReward" })
-        local loot = SpawnRoomReward(CurrentRun.CurrentRoom, {
-          RewardOverride = "SpellDrop",
-          SpawnRewardOnId = CurrentRun.Hero.ObjectId, AutoLoadPackages = true,
-        })
-        if type(loot) ~= "table" or not finite(loot.ObjectId) then
-          error("Selene loot spawn did not return an object ID")
-        end
-        return loot.ObjectId
+        return
       end
-
       requireFunctions("loot spawning", { "CreateLoot" })
-      if type(MapState) ~= "table" or type(MapState.RoomRequiredObjects) ~= "table"
-          or type(LootObjects) ~= "table" then
-        error("Unsupported loot spawning: required room loot tables unavailable")
+      local setup = lootData.SetupEvents
+      if setup ~= nil then
+        if type(setup) ~= "table" then error("Unsupported loot setup events") end
+        -- Validate every event before even the first package load, including
+        -- sparse tables that ipairs would stop inspecting at the first gap.
+        for _, event in pairs(setup) do
+          local fn = type(event) == "table" and event.FunctionName or nil
+          if fn ~= "SilenceForDreamRun" and fn ~= "PregenerateSpells" then
+            error("Unsupported loot setup event: " .. tostring(fn))
+          end
+          requireFunctions("loot setup", { fn })
+          if event.Args ~= nil and (type(event.Args) ~= "table" or event.Args.BlockInteract or event.Args.ForceTextLines) then
+            error("Unsupported loot setup arguments")
+          end
+        end
       end
-      local lootData = LootData[rewardId]
       local packages, packageSeen = {}, {}
       local function addPackage(value)
         if type(value) == "string" and value ~= "" then
@@ -15574,24 +15578,25 @@ if __MacGamingTrainerV1 == nil then
       if type(GameData) == "table" and type(GameData.MissingPackages) == "table" then
         addPackage(GameData.MissingPackages[rewardId])
       end
+      if #packages > 0 then requireFunctions("loot package loading", { "LoadPackages" }) end
+      return packages
+    end
+
+    local function spawnGenericLoot(rewardId, packages, nativeOwner)
+      if rewardId == "SpellDrop" then
+        local loot = SpawnRoomReward(CurrentRun.CurrentRoom, {
+          RewardOverride = "SpellDrop",
+          SpawnRewardOnId = CurrentRun.Hero.ObjectId, AutoLoadPackages = true,
+        })
+        if type(loot) ~= "table" or not finite(loot.ObjectId) then
+          error("Selene loot spawn did not return an object ID")
+        end
+        return loot.ObjectId
+      end
       if #packages > 0 then
-        requireFunctions("loot package loading", { "LoadPackages" })
         local ok, message = pcall(LoadPackages, { Names = packages })
         if not ok then error("Loot package loading failed: " .. tostring(message)) end
-      end
-      local setup = lootData.SetupEvents
-      if setup ~= nil then
-        if type(setup) ~= "table" then error("Unsupported loot setup events") end
-        for _, event in ipairs(setup) do
-          local fn = event.FunctionName
-          if fn ~= "SilenceForDreamRun" and fn ~= "PregenerateSpells" then
-            error("Unsupported loot setup event: " .. tostring(fn))
-          end
-          requireFunctions("loot setup", { fn })
-          if event.Args and (event.Args.BlockInteract or event.Args.ForceTextLines) then
-            error("Unsupported loot setup arguments")
-          end
-        end
+        nativeOperations.validateOwner(nativeOwner)
       end
       local loot = CreateLoot({
         Name = rewardId, SpawnPoint = CurrentRun.Hero.ObjectId,
@@ -15625,7 +15630,6 @@ if __MacGamingTrainerV1 == nil then
     local function runReward(plan, nativeOwner)
       local entry, rewardId, exactPlan = plan.entry, plan.rewardId, plan.exactPlan
       if entry.spawnMode == "weapon_loot" then
-        requireFunctions("shop hammer spawning", { "CreateWeaponLoot" })
         local loot = CreateWeaponLoot({
           SpawnPoint = CurrentRun.Hero.ObjectId, OffsetX = 100,
           DoesNotBlockExit = true, SuppressSpawnSounds = true,
@@ -15636,7 +15640,6 @@ if __MacGamingTrainerV1 == nil then
         return loot.ObjectId
       end
       if entry.spawnMode == "hermes_loot" then
-        requireFunctions("shop Hermes spawning", { "CreateHermesLoot" })
         local loot = CreateHermesLoot({
           SpawnPoint = CurrentRun.Hero.ObjectId, OffsetX = 100,
           DoesNotBlockExit = true, SuppressSpawnSounds = true, BoughtFromShop = true,
@@ -15648,10 +15651,13 @@ if __MacGamingTrainerV1 == nil then
         return loot.ObjectId
       end
       if entry.spawnMode == "random_loot" or entry.spawnMode == "boosted_random_loot" then
-        requireFunctions("random shop boon spawning", { "GetEligibleInteractedGod", "GiveLoot" })
-        local forceLootName = GetEligibleInteractedGod()
-        if type(forceLootName) ~= "string" or forceLootName == "" then
-          error("No eligible Olympian boon is available")
+        local forceLootName = plan.forceLootName
+        if plan.gods then
+          forceLootName = GetRandomValue(plan.gods)
+          nativeOperations.validateOwner(nativeOwner)
+          if type(forceLootName) ~= "string" or forceLootName == "" then
+            error("Olympian boon selection failed")
+          end
         end
         local lootArgs = {
           ForceLootName = forceLootName, SpawnPoint = CurrentRun.Hero.ObjectId, OffsetX = 100,
@@ -15672,11 +15678,61 @@ if __MacGamingTrainerV1 == nil then
         return loot.ObjectId
       end
       if entry.kind == "trait" then
+        if plan.store then
+          addStoreTrait(entry, plan.store, nativeOwner)
+          if exactPlan and not HeroHasTrait(entry.trait) then error("Exact temporary effect did not mount") end
+          return nil
+        end
         if exactPlan and exactPlan.force then return equipForRun(entry, exactPlan, nativeOwner) end
         return addTraitReward(entry, exactPlan, nativeOwner)
       end
-      if entry.kind == "consumable" then return spawnConsumable(rewardId) end
-      return spawnGenericLoot(rewardId)
+      if entry.kind == "consumable" then return spawnConsumable(rewardId, nativeOwner) end
+      return spawnGenericLoot(rewardId, plan.packages, nativeOwner)
+    end
+
+    local function prepareSpawn(plan)
+      local entry, rewardId = plan.entry, plan.rewardId
+      if entry.kind == "consumable" and (type(ConsumableData) ~= "table" or type(ConsumableData[rewardId]) ~= "table") then
+        error("Consumable reward is unavailable")
+      end
+      if entry.spawnMode == "weapon_loot" then
+        requireFunctions("shop hammer spawning", { "CreateWeaponLoot" })
+      elseif entry.spawnMode == "hermes_loot" then
+        requireFunctions("shop Hermes spawning", { "CreateHermesLoot" })
+      elseif entry.spawnMode == "random_loot" or entry.spawnMode == "boosted_random_loot" then
+        requireFunctions("random shop boon spawning", { "GiveLoot" })
+        if type(GetEligibleInteractedGods) == "function" then
+          -- GetEligibleInteractedGod draws from the global RNG even for an
+          -- empty list. Check the native pool first and only draw in work.
+          requireFunctions("random shop boon spawning", { "GetRandomValue" })
+          plan.gods = GetEligibleInteractedGods()
+          if type(plan.gods) ~= "table" or next(plan.gods) == nil then
+            error("No eligible Olympian boon is available")
+          end
+          for _, name in pairs(plan.gods) do
+            if type(name) ~= "string" or name == "" then error("Olympian boon pool is unavailable") end
+          end
+        else
+          requireFunctions("random shop boon spawning", { "GetEligibleInteractedGod" })
+          plan.forceLootName = GetEligibleInteractedGod()
+          if type(plan.forceLootName) ~= "string" or plan.forceLootName == "" then
+            error("No eligible Olympian boon is available")
+          end
+        end
+      elseif entry.kind == "trait" then
+        local definition = type(TraitData) == "table" and TraitData[entry.trait] or nil
+        if type(definition) ~= "table" then error("Trait reward is unavailable") end
+        if entry.storeTrait or (plan.exactPlan and plan.exactPlan.mode == "storeTrait") then
+          plan.store = prepareStoreTrait(entry, definition)
+        elseif not plan.exactPlan then
+          requireFunctions("special blessing", { "AddTraitToHero" })
+          if entry.sourceId == "Arachne" then requireFunctions("Arachne costume spawning", { "SetupCostume" }) end
+        end
+      elseif entry.kind == "consumable" then
+        requireFunctions("consumable spawning", { "SpawnObstacle", "CreateConsumableItem" })
+      else
+        plan.packages = prepareGenericLoot(rewardId)
+      end
     end
 
     local function prepare(command, params)
@@ -15751,12 +15807,11 @@ if __MacGamingTrainerV1 == nil then
       if entry.kind == "trait" then ownerKeys[#ownerKeys + 1] = "gameState" end
       local persistentPlan = exactPlan and (exactPlan.ownerPlan or exactPlan)
       if persistentPlan and persistentPlan.resources ~= nil then ownerKeys[#ownerKeys + 1] = "resources" end
-      return {
-        rewardId = rewardId,
-        entry = entry,
-        exactPlan = exactPlan,
-        ownerKeys = ownerKeys,
-      }
+      local plan = { rewardId = rewardId, entry = entry, exactPlan = exactPlan, ownerKeys = ownerKeys }
+      local owner = nativeOperations.owner(ownerKeys)
+      prepareSpawn(plan)
+      nativeOperations.validateOwner(owner)
+      return plan
     end
 
     local function run(command, record, plan)
