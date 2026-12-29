@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include "SupportedBuildIdentity.h"
 #include "MailboxExports.h"
+#include "MailboxRendezvousProtocol.h"
 #include "MailboxLeaseEvents.h"
 #include "Arm64BootstrapArgs.h"
 
