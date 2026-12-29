@@ -24,6 +24,9 @@ final class TrainerSaveManagerModel: ObservableObject {
     @Published private(set) var observationWarning = ""
     @Published private(set) var unconfirmedWrites: [UnconfirmedWrite] = []
 
+    // A stale observation may remain visible while a listing fails. Only
+    // unique, supported rows from a current listing can authorize a restore or deletion.
+    private var reviewableSnapshots: [String: TrainerSaveSnapshot] = [:]
     private let session: TrainerBackendSession
     private var activeRequestTokens: Set<UUID> = []
     private var acknowledgementCallbacks: [UUID: () -> Void] = [:]
@@ -36,6 +39,7 @@ final class TrainerSaveManagerModel: ObservableObject {
         lifecycleObserver = session.observeLifecycle { [weak self] generation in
             guard let self else { return }
             self.requests.observeBackendGeneration(generation)
+            self.reviewableSnapshots.removeAll()
             self.observationWarning = "host.save.warning.workerChanged"
         }
     }
@@ -48,6 +52,7 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     func refresh(preservingFeedback: Bool = false) {
+        reviewableSnapshots.removeAll()
         request(.list, operation: "host.save.operation.refresh", successNotice: nil,
                 writesToDisk: false, preservingFeedback: preservingFeedback)
     }
@@ -83,8 +88,10 @@ final class TrainerSaveManagerModel: ObservableObject {
         )
     }
 
+    static let retentionByteRange = 1...9_007_199_254_740_991
+
     func configureRetention(maxCount: Int, maxBytes: Int, completion: ((Bool) -> Void)? = nil) {
-        guard (1...10000).contains(maxCount), (1...9_007_199_254_740_991).contains(maxBytes) else {
+        guard (1...10000).contains(maxCount), Self.retentionByteRange.contains(maxBytes) else {
             completion?(false)
             return
         }
@@ -99,15 +106,31 @@ final class TrainerSaveManagerModel: ObservableObject {
                 operation: "host.save.operation.protection", successNotice: "host.save.notice.protectionSaved")
     }
 
+    private func currentBackup(_ id: String) -> TrainerSaveSnapshot? {
+        guard let snapshot = reviewableSnapshots[id], snapshot.id.utf8.elementsEqual(id.utf8) else { return nil }
+        return snapshot
+    }
+
+    func isCurrent(_ snapshot: TrainerSaveSnapshot) -> Bool {
+        currentBackup(snapshot.id) == snapshot
+    }
+
+    func canRestore(_ snapshot: TrainerSaveSnapshot) -> Bool {
+        !busy && snapshot.valid && isCurrent(snapshot) && pendingRestore?.blocksRestore != true
+    }
+
     func canDelete(_ id: String) -> Bool {
-        !id.isEmpty && pendingRestore?.unreadable != true && pendingRestore?.newerSchemaVersion == nil
-            && pendingRestore?.indeterminate != true && !pendingRestoreSnapshotIDs.contains(id)
+        currentBackup(id) != nil && pendingRestore?.blocksRestore != true
+            && pendingRestore?.snapshotID != id && !pendingRestoreSnapshotIDs.contains(id)
     }
 
     func delete(ids: Set<String>) {
-        let ordered = ids.filter(canDelete).sorted()
-        guard !ordered.isEmpty else { return }
-        deleteNext(ordered, deleted: 0)
+        guard !busy, !ids.isEmpty else { return }
+        let reviewed = ids.compactMap(currentBackup)
+        guard reviewed.count == ids.count else { return }
+        let approved = reviewed.filter { canDelete($0.id) }.sorted { $0.id < $1.id }
+        guard !approved.isEmpty else { return }
+        deleteNext(approved, deleted: 0)
     }
 
     func deleteLeftover(name: String) {
@@ -146,7 +169,7 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     func restore(id: String, preserveCurrent: Bool) {
-        guard !id.isEmpty else { return }
+        guard let snapshot = currentBackup(id), canRestore(snapshot) else { return }
         request(
             .restore(id: id, preserveCurrent: preserveCurrent),
             operation: "host.save.operation.restore",
@@ -154,7 +177,7 @@ final class TrainerSaveManagerModel: ObservableObject {
         ) { [weak self] reply in
             guard let self else { return }
             guard reply.success else {
-                if self.pendingRestore?.indeterminate == false {
+                if reply.failure?.code == "save_not_found" || self.pendingRestore?.indeterminate == false {
                     self.refresh(preservingFeedback: true)
                 }
                 return
@@ -195,8 +218,8 @@ final class TrainerSaveManagerModel: ObservableObject {
         }
     }
 
-    private func deleteNext(_ ids: [String], deleted: Int) {
-        guard let first = ids.first else {
+    private func deleteNext(_ reviewed: [TrainerSaveSnapshot], deleted: Int) {
+        guard let first = reviewed.first else {
             if deleted == 1 {
                 setNotice("host.save.notice.deletedOne")
             } else {
@@ -205,13 +228,20 @@ final class TrainerSaveManagerModel: ObservableObject {
             return
         }
         request(
-            .delete(id: first),
+            .delete(id: first.id),
             operation: "host.save.operation.delete",
             successNotice: nil,
+            onReply: { [weak self] reply in
+                if reply.failure?.code == "save_not_found" { self?.refresh(preservingFeedback: true) }
+            },
             onComplete: { [weak self] success in
                 guard let self, success else { return }
-                // Each receipt can report a newly interrupted restore.
-                self.deleteNext(ids.dropFirst().filter(self.canDelete), deleted: deleted + 1)
+                // A confirmed deletion and a fresh inventory are independent.
+                // Only continue for unchanged backups that are still eligible.
+                let remaining = reviewed.dropFirst().filter {
+                    self.canDelete($0.id) && self.isCurrent($0)
+                }
+                self.deleteNext(remaining, deleted: deleted + 1)
             }
         )
     }
@@ -260,7 +290,7 @@ final class TrainerSaveManagerModel: ObservableObject {
                 // replacement, independently of current observation ownership.
                 if writesToDisk, reply.failure?.outcomeUnknown == true
                     || (reply.success && !Self.confirmsWrite(request, operation: reply.save?.operation)) {
-                    self.recordUnconfirmedWrite(id: token, operation: operation)
+                    self.recordUnconfirmed(request, ticket: ticket, id: token, operation: operation)
                     if !reply.success, self.requests.accepts(ticket) { onReply?(reply) }
                     return
                 }
@@ -277,9 +307,9 @@ final class TrainerSaveManagerModel: ObservableObject {
                         return
                     }
                     confirmed = true
-                    self.consume(reply)
+                    self.consume(reply, for: request)
                 } else if !preservingFeedback {
-                    self.consume(reply)
+                    self.consume(reply, for: request)
                 }
                 onReply?(reply)
                 if confirmed, let successNotice {
@@ -290,7 +320,7 @@ final class TrainerSaveManagerModel: ObservableObject {
                 guard let self, self.activeRequestTokens.contains(token) else { return }
                 receivedOutcome = true
                 if writesToDisk, failure.outcomeUnknown {
-                    self.recordUnconfirmedWrite(id: token, operation: operation)
+                    self.recordUnconfirmed(request, ticket: ticket, id: token, operation: operation)
                 } else if self.requests.accepts(ticket), !preservingFeedback && (failure.outcomeUnknown || self.error.isEmpty) {
                     self.setError(failure.outcomeUnknown ? "host.save.error.incomplete" : "host.backend.error.notSent")
                 }
@@ -307,6 +337,21 @@ final class TrainerSaveManagerModel: ObservableObject {
         )
     }
 
+    private func recordUnconfirmed(
+        _ request: TrainerSaveRequest, ticket: TrainerSaveEditorReplyCoordinator.Ticket, id: UUID, operation: String
+    ) {
+        defer { recordUnconfirmedWrite(id: id, operation: operation) }
+        // Acknowledging uncertainty is not a fresh observation of the backup.
+        guard requests.accepts(ticket) else { return }
+        switch request {
+        case .delete(let snapshotID):
+            reviewableSnapshots[snapshotID] = nil
+        case .restore, .applyStaged, .cancelStaged:
+            reviewableSnapshots.removeAll()
+        default: break
+        }
+    }
+
     /// Core Save returns a command-specific operation even if its subsequent
     /// inventory observation fails. A different subject or operation cannot
     /// confirm this write; a documented no-op is still a definite receipt.
@@ -319,6 +364,17 @@ final class TrainerSaveManagerModel: ObservableObject {
         func hasID(_ field: String, in fields: BackendFields) -> Bool {
             guard case .string(let value) = fields[field] else { return false }
             return !value.isEmpty
+        }
+        func confirmsRestore(_ fields: BackendFields, id: String, allowStaging: Bool) -> Bool {
+            guard matches("snapshotId", id, in: fields) else { return false }
+            switch (fields["restored"], fields["staged"]) {
+            case (.bool(true), nil), (.bool(true), .bool(false)): return true
+            case (nil, .bool(true)), (.bool(false), .bool(true)):
+                // Older Workers omitted the flag. A staged restore always
+                // keeps the current save, regardless of the original choice.
+                return allowStaging && (fields["preserveCurrent"] == nil || fields["preserveCurrent"] == .bool(true))
+            default: return false
+            }
         }
         switch request {
         case let .backup(name):
@@ -336,18 +392,19 @@ final class TrainerSaveManagerModel: ObservableObject {
         case let .deleteLeftover(name):
             return matches("name", name, in: operation) && operation["deleted"] == .bool(true)
         case let .restore(id, _):
-            return matches("snapshotId", id, in: operation)
-                && ((operation["restored"] == .bool(true)) != (operation["staged"] == .bool(true)))
+            return confirmsRestore(operation, id: id, allowStaging: true)
         case .cancelStaged:
             guard case .bool = operation["cancelled"] else { return false }
             return true
         case let .applyStaged(expected):
-            if operation["applied"] == .bool(false) { return true }
+            if operation["applied"] == .bool(false) {
+                return operation["restore"] == nil || operation["restore"] == .null
+            }
             guard operation["applied"] == .bool(true),
                   case .string(let actual) = operation["snapshotId"], !actual.isEmpty,
                   case .object(let restore) = operation["restore"] else { return false }
             return (expected.map { actual.utf8.elementsEqual($0.utf8) } ?? true)
-                && restore["restored"] == .bool(true) && matches("snapshotId", actual, in: restore)
+                && confirmsRestore(restore, id: actual, allowStaging: false)
         case .list, .openFolder:
             return false
         }
@@ -363,7 +420,53 @@ final class TrainerSaveManagerModel: ObservableObject {
         noticeArguments = arguments
     }
 
-    private func consume(_ reply: BackendReply) {
+    private func installSnapshots(_ rows: [BackendFields], canReview: Bool) -> Bool {
+        reviewableSnapshots.removeAll(keepingCapacity: true)
+        var seen = Set<String>()
+        var complete = true
+        var visible: [TrainerSaveSnapshot] = []
+        for row in rows {
+            guard case .string(let id) = row["id"], !id.isEmpty else { complete = false; continue }
+            // Detect duplicate identities before projecting optional row
+            // details. An invalid twin must not make the other row unique.
+            guard seen.insert(id).inserted else {
+                reviewableSnapshots[id] = nil
+                complete = false
+                continue
+            }
+            guard let snapshot = TrainerSaveSnapshot(wire: row) else { complete = false; continue }
+            visible.append(snapshot)
+            if let flag = row["valid"], flag != .null {
+                guard case .bool = flag else { complete = false; continue }
+            }
+            if let version = row["newerSchemaVersion"], version != .null {
+                guard case .string(let value) = version, !value.isEmpty else { complete = false; continue }
+                continue
+            }
+            if canReview { reviewableSnapshots[id] = snapshot }
+        }
+        snapshots = visible
+        return complete
+    }
+
+    private static func pendingObservation(_ value: BackendValue) -> TrainerPendingRestore? {
+        if value == .null { return nil }
+        let unreadable = TrainerPendingRestore(wire: ["unreadable": .bool(true)])
+        guard case .object(let fields) = value else { return unreadable }
+        for key in ["preserveCurrent", "indeterminate", "unreadable", "canRetryWhileRunning", "unavailable"] {
+            if let flag = fields[key], flag != .null {
+                guard case .bool = flag else { return unreadable }
+            }
+        }
+        for key in ["snapshotId", "newerSchemaVersion"] {
+            if let keyValue = fields[key], keyValue != .null {
+                guard case .string(let token) = keyValue, !token.isEmpty else { return unreadable }
+            }
+        }
+        return TrainerPendingRestore(wire: fields) ?? unreadable
+    }
+
+    private func consume(_ reply: BackendReply, for request: TrainerSaveRequest) {
         guard reply.success else {
             guard let failure = reply.failure else {
                 setError("host.save.error.failed")
@@ -377,15 +480,27 @@ final class TrainerSaveManagerModel: ObservableObject {
             return
         }
         guard let result = reply.save else { return }
-        if result.stateRefreshFailed == true {
-            observationWarning = "host.save.warning.refreshFailed"
+        let current = result.stateRefreshFailed != true && !result.malformedInventoryMetadata
+            && result.pendingRestoreSnapshotIds?.contains("") != true
+        let complete = result.snapshots.map { installSnapshots($0, canReview: current) } ?? true
+        // The operation receipt is authoritative even when the following
+        // observation is missing or still contains the just-deleted backup.
+        let stale: Bool
+        switch request {
+        case .openFolder: stale = false
+        case .delete(let id): stale = result.snapshots == nil || reviewableSnapshots[id] != nil
+        default: stale = result.snapshots == nil
         }
-        if let rows = result.snapshots {
-            snapshots = rows.compactMap { TrainerSaveSnapshot(wire: $0) }
-            if result.stateRefreshFailed != true {
-                observationWarning = result.namingWarning == "provider_invalid"
-                    ? "host.save.warning.providerName" : ""
+        if stale || !current { reviewableSnapshots.removeAll() }
+        if stale || !current || !complete {
+            if request == .list && error.isEmpty {
+                setError("host.save.error.incomplete")
+            } else {
+                observationWarning = "host.save.warning.refreshFailed"
             }
+        } else if result.snapshots != nil {
+            observationWarning = result.namingWarning == "provider_invalid"
+                ? "host.save.warning.providerName" : ""
         }
         if let row = result.retention {
             retention = TrainerSaveRetention(wire: row)
@@ -400,8 +515,10 @@ final class TrainerSaveManagerModel: ObservableObject {
             leftovers = rows.compactMap { TrainerSaveLeftover(wire: $0) }
         }
         if let pending = result.pendingRestore {
-            if case .object(let fields) = pending { pendingRestore = TrainerPendingRestore(wire: fields) }
-            else { pendingRestore = nil }
+            pendingRestore = Self.pendingObservation(pending)
+            if pending == .null && result.pendingRestoreSnapshotIds == nil {
+                pendingRestoreSnapshotIDs.removeAll()
+            }
         }
         if let ids = result.pendingRestoreSnapshotIds {
             pendingRestoreSnapshotIDs = Set(ids)

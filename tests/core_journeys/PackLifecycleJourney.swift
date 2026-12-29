@@ -599,6 +599,14 @@ private func withPacksSheet(_ app: Journey, retainingRemoveID: String? = nil, _ 
                   let notice = app.library.notice else { fail("Missing original Modules controls or notice") }
             app.library.isPresented = false
             app.wait("externally dismissed Modules sheet") { window.attachedSheet == nil }
+            for gesture in [FixtureSheetGesture.returnKey, .escape, .parentClick] {
+                _ = open()
+                gesture.send(toSheetOf: window)
+                app.wait("Modules dismissal by \(gesture)") {
+                    !app.library.isPresented && window.attachedSheet == nil
+                }
+                guard app.library.notice == notice else { fail("Modules dismissal removed a folder") }
+            }
             sheet = open()
             _ = remove.press()
             _ = dismiss.press()

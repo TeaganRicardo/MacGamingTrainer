@@ -2,17 +2,29 @@ import SwiftUI
 
 package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: View {
     @ObservedObject private var model: Model
-
-    package init(model: Model) { self.model = model }
+    @Binding private var showingRecovery: Bool
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.dismiss) private var dismiss
+
+    package init(model: Model, showingRecovery: Binding<Bool>) {
+        self.model = model
+        self._showingRecovery = showingRecovery
+    }
 
     private func text(_ key: String, _ arguments: [String] = []) -> String {
         localization.string("host.saveEditor.recovery." + key, arguments: arguments)
     }
 
+    private func close() {
+        guard showingRecovery, !model.busy else { return }
+        model.resetRepairPlan()
+        showingRecovery = false
+    }
+
     package var body: some View {
+        // A native control can outlive its sheet or a particular preview.
+        let active = { showingRecovery && !model.busy }
+        let choosing = { active() && model.repairPlan == nil && model.repairReceipt == nil && !model.repairUnconfirmed }
         TrainerSheetScaffold(title: text("title"), icon: TrainerSemanticIcon.Tool.saveManagement, width: 660) {
             if model.busy { TrainerLoadingIndicator() }
         } content: {
@@ -54,37 +66,57 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
                 Text(text("targetDigest", [plan.targetSHA256])).font(.caption.monospaced()).textSelection(.enabled)
                 Text(text("confirmBody")).font(.callout)
             } else {
-                picker("source", options: model.recoverySources,
-                       selection: Binding(get: { model.recovery.sourceID }, set: model.selectRepairSource))
+                picker("source", options: model.recoverySources, selection: Binding(
+                    get: { model.recovery.sourceID },
+                    set: { if choosing() { model.selectRepairSource($0) } }
+                ))
                 if model.snapshotID == nil {
                     Text(text("backupSourceHint")).font(.callout)
                 }
-                picker("target", options: model.recoveryTargets,
-                       selection: Binding(get: { model.recovery.targetID }, set: model.selectRepairTarget))
+                picker("target", options: model.recoveryTargets, selection: Binding(
+                    get: { model.recovery.targetID },
+                    set: { if choosing() { model.selectRepairTarget($0) } }
+                ))
             }
         } footer: {
             HStack {
                 TrainerSecondaryActionButton(
                     title: localization.localized(model.recovery.receipt == nil ? "host.cancel" : "host.done"),
-                    enabled: !model.busy, widthRole: .sheet, action: { dismiss() }
+                    enabled: !model.busy, widthRole: .sheet, action: close
                 )
                 Spacer()
-                if model.repairUnconfirmed {
+                if let pending = model.unconfirmedRepair {
                     TrainerSecondaryActionButton(title: text("acknowledgeReview"),
                                                  enabled: !model.busy && !model.recoveryUnresolved,
-                                                 widthRole: .sheet, action: model.acknowledgeRepairReview)
-                } else if model.repairPlan != nil {
-                    TrainerSecondaryActionButton(title: text("changeSelection"), enabled: !model.busy,
-                                                 widthRole: .sheet, action: model.resetRepairPlan)
-                    TrainerPrimaryActionButton(title: text("confirm"), enabled: model.canChooseRepair && !model.recoveryUnresolved,
-                                               widthRole: .sheet, action: model.confirmRepair)
+                                                 widthRole: .sheet) {
+                        guard active(), model.unconfirmedRepair?.reviewID == pending.reviewID else { return }
+                        model.acknowledgeRepairReview()
+                    }
+                } else if let plan = model.repairPlan {
+                    Group {
+                        TrainerSecondaryActionButton(title: text("changeSelection"), enabled: !model.busy,
+                                                     widthRole: .sheet) {
+                            guard active(), model.repairPlan?.reviewID == plan.reviewID else { return }
+                            model.resetRepairPlan()
+                        }
+                        TrainerPrimaryActionButton(title: text("confirm"), enabled: model.canChooseRepair && !model.recoveryUnresolved,
+                                                   widthRole: .sheet) {
+                            guard active(), model.repairPlan?.reviewID == plan.reviewID else { return }
+                            model.confirmRepair()
+                        }
+                    }
+                    .id(plan.reviewID)
                 } else if model.recovery.receipt == nil {
                     TrainerPrimaryActionButton(title: text("preview"), enabled: model.canPreviewRepair,
-                                               widthRole: .sheet, action: model.previewRepair)
+                                               widthRole: .sheet) {
+                        guard choosing() else { return }
+                        model.previewRepair()
+                    }
                 }
             }
         }
         .interactiveDismissDisabled(model.busy)
+        .trainerSheetDoneGestures(enabled: !model.busy, perform: close)
     }
 
     private func picker(_ role: String, options: [TrainerSaveRecoveryFile], selection: Binding<String>) -> some View {
@@ -149,6 +181,7 @@ package struct TrainerSaveRecoveryBar<Model: TrainerRecoverableSaveDocument>: Vi
                     TrainerSecondaryActionButton(
                         title: localization.localized("host.saveEditor.recovery.title"), enabled: !model.busy, widthRole: .sheet
                     ) {
+                        guard !showingRecovery, !model.busy else { return }
                         model.beginRepair()
                         showingRecovery = true
                     }

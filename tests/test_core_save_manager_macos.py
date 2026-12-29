@@ -28,6 +28,8 @@ protected=False
 apply_staged_calls=0
 failed_replacement=False
 interruption_cleared=False
+backups=['a','b','restore-source','queued-restore','failed-replacement','rollback-retry',
+         'rollback-with-path','rollback-blank-path']
 for raw in sys.stdin:
     req=json.loads(raw)
     if req["command"] == "hello":
@@ -88,6 +90,12 @@ for raw in sys.stdin:
         result={'snapshots':[{'id':p.name,'name':p.name,'valid':True}
                              for p in evidence.glob('*-backup')], 'pendingRestore':None,
                 'operation':{'applied':False}}
+        # These backups exist before each synthetic malformed deletion receipt.
+        for kind in ('malformed-delete', 'wrong-operation'):
+            for suffix in ('-a', '-b'):
+                backup = kind + suffix
+                if not (evidence/backup).exists():
+                    result['snapshots'].append({'id':backup, 'name':backup, 'valid':True})
         if command == 'core.save.backup':
             result['operation']={'id': name, 'name': name.strip(), 'valid':True}
         print(json.dumps({
@@ -105,12 +113,15 @@ for raw in sys.stdin:
     if command == 'core.save.protect':
         assert params['snapshotId'] == 'auto-fixture'
         protected=params['protected']
+    if command == 'core.save.delete':
+        backups.remove(params['snapshotId'])
     result['retention']=dict(policy)
-    result['storageUsage']={'snapshotCount':1,'snapshotBytes':4321,'automaticCount':0 if protected else 1,
+    result['storageUsage']={'snapshotCount':1 + len(backups),'snapshotBytes':4321,'automaticCount':0 if protected else 1,
                             'automaticBytes':0 if protected else 4321,'protectedCount':1 if protected else 0,
                             'protectedBytes':4321 if protected else 0,'recoveryCount':1,'recoveryBytes':55}
     result['snapshots']=[{'id':'auto-fixture','name':'Automatic','origin':'automaticPreEdit','protected':protected,
                           'retentionEligible':True,'storageBytes':4321,'valid':True}]
+    result['snapshots'].extend({'id': key, 'name': key, 'valid': True} for key in backups)
     if command == 'core.save.list':
         time.sleep(0.10)
         if failed_replacement:
@@ -222,6 +233,13 @@ for raw in sys.stdin:
 
 BATCH_DELETE_WORKER = r'''
 import argparse, json, sys, time
+from pathlib import Path
+def snapshot(name):
+    return {"id": name, "name": name, "valid": True}
+inventory = [snapshot(key) for key in "abcd"] + [
+    snapshot("duplicate"), dict(snapshot("duplicate"), name="other"),
+    dict(snapshot("future"), newerSchemaVersion="2"),
+]
 p=argparse.ArgumentParser(); p.add_argument('--game', required=True); args=p.parse_args()
 for raw in sys.stdin:
     req=json.loads(raw)
@@ -233,14 +251,39 @@ for raw in sys.stdin:
         continue
     command=req.get('command','')
     params=req.get('params',{})
-    if command == 'core.save.delete':
+    fixture = Path(__file__).with_suffix(".result")
+    if fixture.exists():
+        if command != "core.save.list":
+            with fixture.with_suffix(".attempts").open("a", encoding="utf-8") as log:
+                print(command, params.get("snapshotId"), file=log)
+        result = json.loads(fixture.read_text(encoding="utf-8"))
+    elif command == 'core.save.delete':
         snapshot_id=params.get('snapshotId')
-        time.sleep(0.05 if snapshot_id == 'a' else 0.45)
-        result={'operation':{'deleted':True,'id':snapshot_id},'snapshots':[],'pendingRestore':None}
-        if snapshot_id == 'c':
-            result['pendingRestore']={'indeterminate':True, 'indeterminateCount':1}
+        with Path(__file__).with_suffix(".deletions").open("a") as log:
+            print(snapshot_id, file=log)
+        if snapshot_id in ('a', 'b'):
+            time.sleep(0.05 if snapshot_id == 'a' else 0.45)
+        inventory = [row for row in inventory if row["id"] != snapshot_id]
+        result = {"operation": {"deleted": True, "id": snapshot_id},
+                  "snapshots": inventory, "pendingRestore": None}
+        if snapshot_id == "c":
+            result["pendingRestore"] = {"indeterminate": True, "indeterminateCount": 1}
+            # A fresh listing after the interruption supplies a new batch.
+            inventory = [snapshot(key) for key in ("e", "f", "g", "h", "h2", "i", "j")]
+        elif snapshot_id == "e":
+            # f changed, g disappeared, h became invalid and h2 now uses
+            # a newer format. An unrelated z must not block the unchanged i.
+            inventory = [dict(snapshot("f"), name="renamed"), dict(snapshot("h"), valid=False),
+                         dict(snapshot("h2"), newerSchemaVersion="2"),
+                         snapshot("i"), snapshot("j"), snapshot("z")]
+            result["snapshots"] = inventory
+        elif snapshot_id == "i":
+            result = {"operation": result["operation"], "stateRefreshFailed": True}
+            inventory = [snapshot("m"), snapshot("n")]
+        elif snapshot_id == "m":
+            result["snapshots"] = [snapshot("n"), snapshot("n")]
     else:
-        result={'snapshots':[],'pendingRestore':None}
+        result = {"snapshots": inventory, "pendingRestore": None}
         if command == 'core.save.apply_staged':
             result['operation']={'applied':False}
     print(json.dumps({

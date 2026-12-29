@@ -13,12 +13,22 @@ struct TrainerSaveManagerView: View {
     @State private var editingID: String?
     @State private var renameText = ""
     @State private var pendingRenameNames: [String: String] = [:]
-    @State private var restoreCandidate: TrainerSaveSnapshot?
-    @State private var preserveCurrent = true
-    @State private var deleteIDs: Set<String> = []
-    @State private var confirmDelete = false
-    @State private var showRetention = false
+    @State private var review: Review?
+    @State private var snapshotsToDelete: [TrainerSaveSnapshot]?
     @State private var leftoverToDelete: TrainerSaveLeftover?
+
+    private struct Review: Identifiable {
+        enum Subject {
+            case restore(TrainerSaveSnapshot)
+            case retention
+        }
+        let id = UUID()
+        let subject: Subject
+    }
+
+    private var reviewing: Bool {
+        review != nil || snapshotsToDelete != nil || leftoverToDelete != nil
+    }
 
     var body: some View {
         TrainerSheetScaffold(title: localization.localized("host.saveManagement"), icon: TrainerSemanticIcon.Tool.saveManagement, width: 780) {
@@ -27,7 +37,10 @@ struct TrainerSaveManagerView: View {
                 .disabled(model.busy)
             Button { model.refresh() } label: { Label(localization.localized("host.refresh"), trainerIcon: .refresh) }
                 .disabled(model.busy)
-            Button { showRetention = true } label: {
+            Button {
+                guard !reviewing, !model.busy, model.retention?.writtenByNewerVersion == false else { return }
+                review = Review(subject: .retention)
+            } label: {
                 Label(localization.localized("host.save.retention.title"), trainerIcon: TrainerSemanticIcon.Tool.retention)
             }
             // The sheet would show and save this version's defaults over the newer policy.
@@ -170,44 +183,52 @@ struct TrainerSaveManagerView: View {
         }
         .interactiveDismissDisabled(model.busy || editingID != nil)
         .trainerSheetDoneGestures(
-            enabled: !model.busy && editingID == nil && restoreCandidate == nil
-                && !showRetention && !confirmDelete && leftoverToDelete == nil,
+            enabled: !model.busy && editingID == nil && !reviewing,
             outsideWindowClicks: true,
             perform: closeSheet
         )
-        .sheet(item: $restoreCandidate) { snapshot in
-            TrainerSaveRestoreConfirmationView(
-                snapshot: snapshot,
-                preserveCurrent: $preserveCurrent,
-                restoreEnabled: !model.busy && restoreIssue(snapshot) == nil,
-                onCancel: { restoreCandidate = nil },
-                onRestore: {
-                    model.restore(id: snapshot.id, preserveCurrent: preserveCurrent)
-                    restoreCandidate = nil
-                }
+        .sheet(item: $review) { current in
+            // A retired accessibility action must not close or authorize a
+            // new review, even if the user reopens the exact same backup.
+            let presented = Binding(
+                get: { review?.id == current.id },
+                set: { if !$0 && review?.id == current.id { review = nil } }
             )
+            Group {
+                switch current.subject {
+                case .restore(let snapshot):
+                    TrainerSaveRestoreConfirmationView(model: model, snapshot: snapshot, isPresented: presented)
+                case .retention:
+                    TrainerSaveRetentionSettings(model: model, isPresented: presented)
+                }
+            }
+            .id(current.id)
             .trainerTheme(theme)
         }
-        .sheet(isPresented: $showRetention) {
-            TrainerSaveRetentionSettings(model: model, onClose: { showRetention = false })
-                .trainerTheme(theme)
-        }
-        .alert(deleteTitle, isPresented: $confirmDelete) {
-            Button(localization.localized("host.cancel"), role: .cancel) { deleteIDs.removeAll() }
+        .alert(deleteTitle, isPresented: Binding(
+            get: { snapshotsToDelete != nil }, set: { if !$0 { snapshotsToDelete = nil } }
+        ), presenting: snapshotsToDelete) { snapshots in
+            Button(localization.localized("host.cancel"), role: .cancel) {}
             Button(localization.localized("host.deletePermanently"), role: .destructive) {
-                let ids = deleteIDs
+                let ids = Set(snapshots.map(\.id))
+                guard !model.busy, !ids.isEmpty, ids.allSatisfy(model.canDelete),
+                      snapshots.allSatisfy(model.isCurrent) else { return }
                 selectedIDs.subtract(ids)
-                deleteIDs.removeAll()
                 model.delete(ids: ids)
             }
-        } message: {
-            Text(deleteIDs.count > 1 ? localization.localized("host.save.deleteSelectedMessage", arguments: [String(deleteIDs.count)]) : localization.localized("host.save.deleteOneMessage"))
+        } message: { snapshots in
+            Text(snapshots.count > 1
+                 ? localization.localized("host.save.deleteSelectedMessage", arguments: [String(snapshots.count)])
+                 : localization.localized("host.save.deleteOneMessage"))
         }
         .alert(localization.localized("host.save.leftover.deleteTitle"), isPresented: Binding(
             get: { leftoverToDelete != nil }, set: { if !$0 { leftoverToDelete = nil } }
         ), presenting: leftoverToDelete) { item in
             Button(localization.localized("host.cancel"), role: .cancel) {}
-            Button(localization.localized("host.deletePermanently"), role: .destructive) { model.deleteLeftover(name: item.name) }
+            Button(localization.localized("host.deletePermanently"), role: .destructive) {
+                guard !model.busy, model.leftovers.contains(item) else { return }
+                model.deleteLeftover(name: item.name)
+            }
         } message: { item in
             Text(localization.localized("host.save.leftover.deleteMessage", arguments: [item.name]))
         }
@@ -240,8 +261,11 @@ struct TrainerSaveManagerView: View {
                                 Text(item.storageBytes.map(bytes) ?? localization.localized("host.save.usage.sizeUnknown"))
                                     .font(.caption)
                                 Spacer()
-                                Button(localization.localized("host.delete"), role: .destructive) { leftoverToDelete = item }
-                                    .disabled(model.busy)
+                                Button(localization.localized("host.delete"), role: .destructive) {
+                                    guard !reviewing, !model.busy, model.leftovers.contains(item) else { return }
+                                    leftoverToDelete = item
+                                }
+                                .disabled(model.busy)
                             }
                             .foregroundStyle(.secondary)
                         }
@@ -259,8 +283,11 @@ struct TrainerSaveManagerView: View {
                 .foregroundStyle(.secondary)
             Spacer()
             Button(role: .destructive) {
-                deleteIDs = deletable
-                confirmDelete = true
+                guard !reviewing, !model.busy, !deletable.isEmpty,
+                      selectedIDs.filter(model.canDelete) == deletable else { return }
+                let targets = model.snapshots.filter { deletable.contains($0.id) && $0.newerSchemaVersion == nil }
+                guard targets.count == deletable.count else { return }
+                snapshotsToDelete = targets
             } label: {
                 Label(localization.localized("host.deleteSelected"), trainerIcon: .trash)
             }
@@ -341,8 +368,8 @@ struct TrainerSaveManagerView: View {
 
                 let issue = restoreIssue(snapshot)
                 Button(localization.localized("host.restore")) {
-                    preserveCurrent = true
-                    restoreCandidate = snapshot
+                    guard !reviewing, model.canRestore(snapshot) else { return }
+                    review = Review(subject: .restore(snapshot))
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.busy || issue != nil)
@@ -382,8 +409,9 @@ struct TrainerSaveManagerView: View {
                     if snapshot.newerSchemaVersion == nil {
                         Divider()
                         Button(role: .destructive) {
-                            deleteIDs = [snapshot.id]
-                            confirmDelete = true
+                            guard !reviewing, !model.busy, model.canDelete(snapshot.id),
+                                  model.isCurrent(snapshot) else { return }
+                            snapshotsToDelete = [snapshot]
                         } label: {
                             Label(localization.localized("host.delete"), trainerIcon: .trash)
                         }
@@ -399,7 +427,7 @@ struct TrainerSaveManagerView: View {
     }
 
     private var deleteTitle: String {
-        localization.localized(deleteIDs.count > 1 ? "host.save.deleteSelectedTitle" : "host.save.deleteTitle")
+        localization.localized((snapshotsToDelete?.count ?? 0) > 1 ? "host.save.deleteSelectedTitle" : "host.save.deleteTitle")
     }
 
     private func unavailableText(for snapshot: TrainerSaveSnapshot) -> String {
@@ -409,6 +437,7 @@ struct TrainerSaveManagerView: View {
 
     private func restoreIssue(_ snapshot: TrainerSaveSnapshot) -> String? {
         if !snapshot.valid { return unavailableText(for: snapshot) }
+        guard model.isCurrent(snapshot) else { return localization.localized("host.save.error.incomplete") }
         guard let pending = model.pendingRestore, pending.blocksRestore else { return nil }
         return pendingRestoreText(pending)
     }
@@ -430,6 +459,7 @@ struct TrainerSaveManagerView: View {
     }
 
     private func toggleSelection(_ id: String) {
+        guard !reviewing, !model.busy else { return }
         if selectedIDs.contains(id) {
             selectedIDs.remove(id)
         } else {
@@ -463,8 +493,7 @@ struct TrainerSaveManagerView: View {
     }
 
     private func closeSheet() {
-        guard !model.busy, editingID == nil,
-              restoreCandidate == nil, !showRetention, !confirmDelete, leftoverToDelete == nil else { return }
+        guard !model.busy, editingID == nil, !reviewing else { return }
         if let closeWindow { closeWindow() } else { dismiss() }
     }
 
@@ -476,11 +505,22 @@ struct TrainerSaveManagerView: View {
 
 private struct TrainerSaveRestoreConfirmationView: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
+    @ObservedObject var model: TrainerSaveManagerModel
     let snapshot: TrainerSaveSnapshot
-    @Binding var preserveCurrent: Bool
-    let restoreEnabled: Bool
-    let onCancel: () -> Void
-    let onRestore: () -> Void
+    @Binding var isPresented: Bool
+    @State private var preserveCurrent = true
+
+    private var restoreEnabled: Bool {
+        isPresented && model.canRestore(snapshot)
+    }
+
+    private func onCancel() { isPresented = false }
+
+    private func onRestore() {
+        guard restoreEnabled else { return }
+        isPresented = false
+        model.restore(id: snapshot.id, preserveCurrent: preserveCurrent)
+    }
 
     var body: some View {
         let restoreHelp = localization.localized("host.save.restoreExplanation")

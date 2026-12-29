@@ -359,6 +359,12 @@ enum LifecycleJourney {
             fail("manual retry did not expose the indeterminate restore: \(model.error)")
         }
         model.restore(id: "rollback-with-path", preserveCurrent: true)
+        if model.busy { fail("dispatched another restore during an unresolved interruption") }
+        model.refresh()
+        if !waitUntil(2.0, { !model.busy && model.pendingRestore?.blocksRestore != true }) {
+            fail("did not observe the resolution of the interruption")
+        }
+        model.restore(id: "rollback-with-path", preserveCurrent: true)
         if !waitUntil(2.0, { !model.busy }) ||
             model.error != "host.save.error.rollbackFailed" ||
             model.errorArguments != [rawRecoveryPath] {

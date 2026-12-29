@@ -3,6 +3,15 @@ import CoreFoundation
 import Foundation
 import SwiftUI
 
+private extension TrainerSaveEditorReview {
+    func isComplete(for baseline: String) -> Bool {
+        baselineGeneration.utf8.elementsEqual(baseline.utf8)
+            && count == actions.count
+            && Set(actions.map(\.byteID)).count == count
+            && effectCount == actions.reduce(0) { $0 + $1.effects.count }
+    }
+}
+
 /// Shared Core Save Editor model backed by `CoreSaveEditor` in the selected Swift Worker
 /// and `TrainerStructuredSaveEditorClient` for workspace, baseline, and recovery safety.
 @MainActor
@@ -30,7 +39,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
         func confirmsOpen(_ requested: TrainerSaveEditorFile, snapshot: String?, carriedTarget: TrainerSaveEditorFile?) -> Bool {
             guard !workspaceId.isEmpty, !baselineGeneration.isEmpty,
-                  review.baselineGeneration.utf8.elementsEqual(baselineGeneration.utf8),
+                  review.isComplete(for: baselineGeneration),
                   source.rootId.utf8.elementsEqual(requested.rootId.utf8),
                   source.relativePath.utf8.elementsEqual(requested.relativePath.utf8),
                   source.kind == (snapshot == nil ? "currentFile" : "managedBackup"),
@@ -50,7 +59,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             guard let target else { return false }
             return workspaceId.utf8.elementsEqual(workspace.utf8)
                 && baselineGeneration.utf8.elementsEqual(baseline.utf8)
-                && review.baselineGeneration.utf8.elementsEqual(baseline.utf8)
+                && review.isComplete(for: baseline)
                 && target.rootId.utf8.elementsEqual(requested.rootId.utf8)
                 && target.relativePath.utf8.elementsEqual(requested.relativePath.utf8)
                 && source.rootId.utf8.elementsEqual(original.rootId.utf8)
@@ -129,6 +138,19 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     @Published package private(set) var review = TrainerSaveEditorReview.empty {
         didSet { if oldValue != review { closeRevision &+= 1 } }
     }
+    // Staging edits and changing language both keep the document baseline.
+    // A retained native button belongs to one rendered review and destination.
+    struct ReviewIdentity: Hashable {
+        fileprivate let revision: UUID?
+        fileprivate let target: Data
+        fileprivate let draftRevision: UInt64
+    }
+
+    @Published private var currentReviewID: UUID?
+    var hasCurrentReview: Bool { currentReviewID != nil }
+    var reviewIdentity: ReviewIdentity {
+        ReviewIdentity(revision: currentReviewID, target: Data(selectedTargetID.utf8), draftRevision: closeRevision)
+    }
     @Published private var pendingPage: (offset: Int, history: [Int]?)?
     package var queryLoading: Bool { pendingPage != nil }
     @Published package private(set) var applying = false
@@ -194,7 +216,22 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private var closeDecision: ((Bool) -> Void)?
     private(set) var closeRevision: UInt64 = 0
     @Published private(set) var confirmingClose = false
-    @Published var confirmingRead = false
+
+    struct ReadQuestion {
+        let id = UUID()
+        fileprivate let context: ReadContext
+    }
+
+    fileprivate struct ReadContext: Equatable {
+        // File and workspace IDs are opaque, including Unicode spelling.
+        let sourceID, targetID: Data
+        let workspace, baseline: Data?
+        let lifecycle: UUID
+        let draftRevision: UInt64
+    }
+
+    @Published private(set) var readQuestion: ReadQuestion?
+    var confirmingRead: Bool { readQuestion != nil }
 
     package init(
         session: TrainerBackendSession,
@@ -302,7 +339,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package var canApply: Bool {
-        canEditRows
+        guard let baselineGeneration else { return false }
+        return canEditRows
             && repairState.available
             && !recoveryUnresolved
             && !hasWorkspaceLock
@@ -312,8 +350,9 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             && failedDrafts.isEmpty
             && (retainsDrafts || textDrafts.isEmpty)
             && confirmedTarget != nil
+            && hasCurrentReview
             && review.count > 0
-            && review.baselineGeneration == baselineGeneration
+            && review.baselineGeneration.utf8.elementsEqual(baselineGeneration.utf8)
             && review.validationError == nil
     }
 
@@ -364,8 +403,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package func open(language: TrainerPresentationLanguage) {
+        guard !started else { setLanguage(language); return }
         self.language = language
-        guard !started else { return }
         started = true
         refreshInventory(openDefault: true)
     }
@@ -402,8 +441,35 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         }
     }
 
+    private var readContext: ReadContext {
+        ReadContext(
+            sourceID: Data(selectedSourceID.utf8), targetID: Data(selectedTargetID.utf8),
+            workspace: workspaceID.map { Data($0.utf8) }, baseline: baselineGeneration.map { Data($0.utf8) },
+            lifecycle: client.backendLifecycleID, draftRevision: closeRevision
+        )
+    }
+
+    func requestRead() {
+        guard !confirmingRead, !confirmingClose, !busy, !applying else { return }
+        guard hasUnsavedDrafts else { openSelection(); return }
+        readQuestion = ReadQuestion(context: readContext)
+    }
+
+    func resolveRead(_ id: UUID, discard: Bool) {
+        // AppKit can retain the first dialog while the selection or draft
+        // changes behind it. Its approval covers only the original document.
+        guard let question = readQuestion, question.id == id else { return }
+        readQuestion = nil
+        guard discard, !busy, !applying, question.context == readContext,
+              sources.contains(where: { question.context.sourceID.elementsEqual($0.id.utf8) }) else {
+            selectedSourceID = source?.id ?? ""
+            return
+        }
+        openSelection()
+    }
+
     package func openSelection() {
-        guard !busy, !applying,
+        guard !confirmingRead, !busy, !applying,
               let file = sources.first(where: { $0.id.utf8.elementsEqual(selectedSourceID.utf8) }) else { return }
         var params: [String: Any] = [
             "contract": TrainerSaveEditorContract.version,
@@ -411,6 +477,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             "language": language.rawValue,
         ]
         let snapshot = snapshotID
+        let requestedLanguage = language
         if let snapshot { params["snapshotId"] = snapshot }
         let targetID = snapshot == nil && selectedTargetID.isEmpty ? file.id : selectedTargetID
         let carriedTarget = targets.first { $0.id.utf8.elementsEqual(targetID.utf8) }
@@ -456,8 +523,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             } else {
                 self.selectedDomainID = summary.domains.first?.id
             }
-            self.review = summary.review
-            if let rawReview = result["review"] as? [String: Any] { self.review.attachWireFields(rawReview) }
+            self.acceptReview(summary.review, wire: result["review"] as? [String: Any], language: requestedLanguage)
             self.retainsDrafts = summary.retainsDrafts == true
             self.navigation = nil
             self.breadcrumbs = []
@@ -483,6 +549,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             self.receipt = nil
             self.client.releasePreviousWorkspace(previousWorkspace, capturedGeneration: previousGeneration)
             self.query()
+            if !self.hasCurrentReview && self.review.count > 0 { self.refreshReview() }
         }
     }
 
@@ -523,6 +590,9 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             } else {
                 self.pendingPage = nil
             }
+            // Retargeting keeps the draft but retires in-flight observations.
+            if self.hasCurrentReview { self.currentReviewID = UUID() }
+            else { self.refreshReview() }
         }
     }
 
@@ -563,7 +633,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package func setLanguage(_ value: TrainerPresentationLanguage) {
         guard language != value else { return }
         language = value
-        guard workspaceID != nil, !applying else { return }
+        guard workspaceID != nil, !applying else { currentReviewID = nil; return }
         client.invalidate(.detail)
         query(offset: offset)
         refreshReview()
@@ -682,7 +752,9 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     package func detail(_ id: String, baseline: String? = nil) {
         let capturedBaseline = baseline ?? baselineGeneration
-        guard canEditRows, capturedBaseline == baselineGeneration, workspaceID != nil else { return }
+        // A retained row behind the sheet must not replace an active
+        // editor and silently discard its in-progress text.
+        guard editingRow == nil, canEditRows, capturedBaseline == baselineGeneration, workspaceID != nil else { return }
         perform(
             "detail",
             params: ["entryId": id, "language": language.rawValue],
@@ -698,7 +770,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             }
             var row = detail.row
             if let raw = result["row"] as? [String: Any] { row.attachWireFields(raw) }
-            if let previous = self.editingRow { self.activeEdits.remove(self.draftKey(previous.id, previous.baselineGeneration)) }
+            guard self.editingRow == nil else { return }
             self.detailID = UUID()
             self.sheetDraftDirty = false
             self.editingRow = row
@@ -885,6 +957,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         ]
         if let value { params["value"] = value }
         let entry = Data(id.utf8), owner = UUID()
+        let requestedLanguage = language
         draftOwners[entry] = owner
         perform(
             "stage",
@@ -905,7 +978,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             }
         ) { [weak self] result in
             guard let self else { return }
-            let acceptedReview = self.applyReview(result, scope: .entry(entry))
+            let acceptedReview = self.applyReview(result, scope: .entry(entry), language: requestedLanguage)
             if self.draftOwners[entry] == owner {
                 self.draftOwners.removeValue(forKey: entry)
                 if acceptedReview {
@@ -927,6 +1000,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     ) {
         guard ownsMutation(workspaceID, baseline) else { return }
         let entry = Data(id.utf8)
+        let requestedLanguage = language
         perform(
             "unstage",
             params: ["entryId": id, "language": language.rawValue],
@@ -938,7 +1012,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             onFailed: { accepted(false) }
         ) { [weak self] result in
             guard let self else { return }
-            guard self.applyReview(result, scope: .entry(entry)) else {
+            guard self.applyReview(result, scope: .entry(entry), language: requestedLanguage) else {
                 accepted(false)
                 return
             }
@@ -953,6 +1027,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     package func cancel(baseline: String?) {
         guard !busy, ownsMutation(workspaceID, baseline) else { return }
+        let requestedLanguage = language
         perform(
             "cancel",
             params: ["language": language.rawValue],
@@ -961,7 +1036,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             explicitBaseline: baseline,
             invalidatesReview: true
         ) { [weak self] result in
-            guard let self, self.applyReview(result, scope: "cancel") else { return }
+            guard let self, self.applyReview(result, scope: "cancel", language: requestedLanguage) else { return }
             self.failedDrafts = []
             self.textDrafts = [:]
             self.draftOwners = [:]
@@ -972,6 +1047,10 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     package func refreshReview() {
         guard !applying, workspaceID != nil, baselineGeneration != nil else { return }
+        // Keep the staged values visible through a failed refresh, but do
+        // not let the previous language's review authorize a write.
+        currentReviewID = nil
+        let requestedLanguage = language
         perform(
             "review",
             params: ["language": language.rawValue],
@@ -979,12 +1058,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             lock: .none,
             lane: .review
         ) { [weak self] result in
-            _ = self?.applyReview(result, scope: "review")
+            _ = self?.applyReview(result, scope: "review", language: requestedLanguage)
         }
     }
 
     package func apply(baseline: String?) {
-        guard canApply, baseline == baselineGeneration, let workspaceID, let target = confirmedTarget else { return }
+        guard canApply, let baseline, baseline.utf8.elementsEqual(review.baselineGeneration.utf8),
+              let workspaceID, let target = confirmedTarget else { return }
         let drafts = textDrafts
         let manager = saveManager
         let writeID = UUID()
@@ -1069,7 +1149,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     package func close() {
         quitAfterRequest = nil
-        confirmingRead = false
+        readQuestion = nil
         if confirmingClose { resolveClose(discard: false) }
         searchTask?.cancel()
         started = false
@@ -1096,6 +1176,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         pageHistory = []
         acceptedPageScope = nil
         review = .empty
+        currentReviewID = nil
         failures = [:]
         activeEdits = []
         failedDrafts = []
@@ -1129,15 +1210,23 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         failures[.entry(row.byteID)] = token
     }
 
-    private func applyReview(_ result: [String: Any], scope: FailureScope) -> Bool {
-        guard var decoded: TrainerSaveEditorReview = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReview.self, from: result),
-              decoded.baselineGeneration == baselineGeneration else {
+    private func applyReview(_ result: [String: Any], scope: FailureScope, language: TrainerPresentationLanguage) -> Bool {
+        guard let decoded = TrainerStructuredSaveEditorClient.decode(TrainerSaveEditorReview.self, from: result),
+              let baselineGeneration, decoded.isComplete(for: baselineGeneration) else {
+            currentReviewID = nil
             failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
             return false
         }
-        decoded.attachWireFields(result)
-        review = decoded
+        acceptReview(decoded, wire: result, language: language)
         return true
+    }
+
+    private func acceptReview(_ decoded: TrainerSaveEditorReview, wire: [String: Any]?, language: TrainerPresentationLanguage) {
+        var next = decoded
+        if let wire { next.attachWireFields(wire) }
+        review = next
+        currentReviewID = language == self.language ? UUID() : nil
+        if hasCurrentReview { failures.removeValue(forKey: "review") }
     }
 
     private func perform(

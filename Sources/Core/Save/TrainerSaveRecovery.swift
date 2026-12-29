@@ -1,4 +1,5 @@
 import Combine
+import CoreFoundation
 import Foundation
 
 package struct TrainerSaveSourceIssue: Identifiable, Decodable {
@@ -32,6 +33,13 @@ package struct TrainerSaveRecoveryFile: Identifiable {
     package let relativePath: String
     package var id: String { rootID + "/" + relativePath }
 
+    // Swift String equality folds Unicode spellings. A reviewed Worker
+    // path must keep the exact spelling of both components.
+    fileprivate func matches(_ fields: [String: String]) -> Bool {
+        fields["rootId"]?.utf8.elementsEqual(rootID.utf8) == true
+            && fields["relativePath"]?.utf8.elementsEqual(relativePath.utf8) == true
+    }
+
     package init(rootID: String, relativePath: String) {
         self.rootID = rootID
         self.relativePath = relativePath
@@ -39,6 +47,9 @@ package struct TrainerSaveRecoveryFile: Identifiable {
 }
 
 package struct TrainerSaveRecoveryPlan {
+    // A new preview requires a new approval even when the Worker returns
+    // the same files and the same opaque confirmation value.
+    let reviewID = UUID()
     package let confirmationID: String
     package let source: TrainerSaveRecoveryFile
     package let target: TrainerSaveRecoveryFile
@@ -68,10 +79,11 @@ package struct TrainerSaveRecoveryPlan {
     private static func matches(
         _ result: [String: Any], source: TrainerSaveRecoveryFile, target: TrainerSaveRecoveryFile, snapshotID: String?
     ) -> Bool {
-        guard let selected = result["source"] as? [String: String] else { return false }
-        return selected["rootId"] == source.rootID && selected["relativePath"] == source.relativePath
-            && selected["snapshotId"] == snapshotID && selected["kind"] == (snapshotID == nil ? "currentFile" : "managedBackup")
-            && result["target"] as? [String: String] == ["rootId": target.rootID, "relativePath": target.relativePath]
+        guard let selected = result["source"] as? [String: String],
+              let destination = result["target"] as? [String: String], destination.count == 2 else { return false }
+        return source.matches(selected) && target.matches(destination)
+            && selected["snapshotId"].map { Data($0.utf8) } == snapshotID.map { Data($0.utf8) }
+            && selected["kind"] == (snapshotID == nil ? "currentFile" : "managedBackup")
     }
 
     package static func isDigest(_ value: String) -> Bool {
@@ -86,7 +98,13 @@ package struct TrainerSaveRecoveryReceipt {
     package let namingWarning: String?
 
     package init?(_ result: [String: Any], plan: TrainerSaveRecoveryPlan) {
-        guard result["recovered"] as? Bool == true, result["verified"] as? Bool == true,
+        // Foundation also bridges a JSON number 1 to Bool. Only a literal
+        // true can settle a write that would otherwise need review.
+        func confirmed(_ value: Any?) -> Bool {
+            guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() else { return false }
+            return flag.boolValue
+        }
+        guard confirmed(result["recovered"]), confirmed(result["verified"]),
               plan.matchesReceipt(result),
               result["installedSHA256"] as? String == plan.sourceSHA256,
               let snapshot = result["previousSnapshotId"] as? String, !snapshot.isEmpty else { return nil }
@@ -107,7 +125,7 @@ package final class TrainerSaveRecoveryState: ObservableObject {
 
     @Published private var outstanding: Outstanding?
     weak var saveManager: TrainerSaveManagerModel?
-    package private(set) var revision = UUID()
+    @Published package private(set) var revision = UUID()
 
     package init() {}
 
@@ -115,6 +133,14 @@ package final class TrainerSaveRecoveryState: ObservableObject {
     package var unconfirmed: TrainerSaveRecoveryPlan? {
         guard case .unconfirmed(let plan) = outstanding else { return nil }
         return plan
+    }
+
+    func beginPreview() -> UUID? {
+        guard available else { return nil }
+        // The Worker has one pending recovery per save set. Even a preview
+        // that fails can supersede a different window's previous selection.
+        revision = UUID()
+        return revision
     }
 
     package func begin(_ plan: TrainerSaveRecoveryPlan, from previewRevision: UUID) -> UUID? {
@@ -179,7 +205,8 @@ package extension TrainerRecoverableSaveDocument {
         guard let prepared = recovery.prepared, prepared.revision == repairState.revision,
               prepared.lifecycle == client.backendLifecycleID,
               let (source, target) = repairSelection,
-              source.identity == prepared.plan.source.identity, target.identity == prepared.plan.target.identity else { return nil }
+              source.matches(prepared.plan.source.identity), target.matches(prepared.plan.target.identity),
+              snapshotID.map({ Data($0.utf8) }) == prepared.plan.snapshotID.map({ Data($0.utf8) }) else { return nil }
         return prepared.plan
     }
     var unconfirmedRepair: TrainerSaveRecoveryPlan? { repairState.unconfirmed }
@@ -187,8 +214,8 @@ package extension TrainerRecoverableSaveDocument {
     var canChooseRepair: Bool { canWriteRecovery && repairState.available }
 
     private var repairSelection: (TrainerSaveRecoveryFile, TrainerSaveRecoveryFile)? {
-        guard let source = recoverySources.first(where: { $0.id == recovery.sourceID }),
-              let target = recoveryTargets.first(where: { $0.id == recovery.targetID }),
+        guard let source = recoverySources.first(where: { $0.id.utf8.elementsEqual(recovery.sourceID.utf8) }),
+              let target = recoveryTargets.first(where: { $0.id.utf8.elementsEqual(recovery.targetID.utf8) }),
               snapshotID != nil || source.id != target.id else { return nil }
         return (source, target)
     }
@@ -203,13 +230,13 @@ package extension TrainerRecoverableSaveDocument {
     }
 
     func selectRepairSource(_ id: String) {
-        guard canChooseRepair, recovery.sourceID != id else { return }
+        guard canChooseRepair, !recovery.sourceID.utf8.elementsEqual(id.utf8) else { return }
         recovery.sourceID = id
         resetRepairPlan()
     }
 
     func selectRepairTarget(_ id: String) {
-        guard canChooseRepair, recovery.targetID != id else { return }
+        guard canChooseRepair, !recovery.targetID.utf8.elementsEqual(id.utf8) else { return }
         recovery.targetID = id
         resetRepairPlan()
     }
@@ -228,19 +255,20 @@ package extension TrainerRecoverableSaveDocument {
     }
 
     func previewRepair() {
-        guard canPreviewRepair, let (source, target) = repairSelection else { return }
+        guard canPreviewRepair, let (source, target) = repairSelection,
+              let revision = repairState.beginPreview() else { return }
         recovery.failure = nil
         let lifecycle = client.backendLifecycleID
-        let revision = repairState.revision
+        let snapshot = snapshotID
         var params: [String: Any] = ["source": source.identity, "target": target.identity, "language": language.rawValue]
-        if let snapshotID { params["snapshotId"] = snapshotID }
+        if let snapshot { params["snapshotId"] = snapshot }
         sendRepair(
             "save_editor_preview_recovery", params: params, timeout: 35,
             onReply: { [weak self] reply in
                 guard let self, self.repairState.revision == revision else { return }
                 guard reply.success, let result = reply.result,
                       let plan = TrainerSaveRecoveryPlan(result, source: source, target: target,
-                                                         snapshotID: self.snapshotID) else {
+                                                         snapshotID: snapshot) else {
                     self.showRepairFailure(reply.failure)
                     return
                 }

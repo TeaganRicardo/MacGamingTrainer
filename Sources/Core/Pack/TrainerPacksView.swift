@@ -15,6 +15,11 @@ package struct TrainerPacksView: View {
         self.presentationID = library.sheetLifetime.id
     }
 
+    private func done() {
+        guard active else { return }
+        dismiss()
+    }
+
     package var body: some View {
         TrainerSheetScaffold(title: localization.localized("host.modules.title"), icon: .box, width: 620) {
             EmptyView()
@@ -54,12 +59,10 @@ package struct TrainerPacksView: View {
                     library.showFolder()
                 }
                 Spacer(minLength: 0)
-                TrainerPrimaryActionButton(title: localization.localized("host.done")) {
-                    guard active else { return }
-                    dismiss()
-                }
+                TrainerPrimaryActionButton(title: localization.localized("host.done"), action: done)
             }
         }
+        .trainerSheetDoneGestures(perform: done)
         .dropDestination(for: URL.self) { urls, _ in
             guard active, !urls.isEmpty else { return false }
             library.install(urls)
