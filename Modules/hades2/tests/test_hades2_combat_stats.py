@@ -579,6 +579,15 @@ assert(GetTotalHeroTraitValue("EnemyProjectileSpeedMultiplier", { IsMultiplier =
 assert(GetManaCost({ Name = "WeaponSuit", ManaCost = 20 }) == 8)
 state = send("status", { includeCatalogs = false })
 emit("after_reload", state.stats)
+
+assert(set_stat("attackRange", 150).locked)
+local restores, refreshes = 0, ManaRefreshes
+SetWeaponProperty = function() restores = restores + 1; error("partial weapon restore") end
+local ok, message = pcall(send, "cleanup", {})
+assert(not ok and tostring(message):find("MGT_OUTCOME_UNKNOWN", 1, true))
+assert(restores == 1 and not M.statRuntime.attackRange and not M.statRuntime.manaCost)
+assert(not M.guardWrapper and not next(M.hooks), "weapon failure leaked unrelated locks")
+assert(send("disable_all").runtimeOutcomeUnknown and restores == 1 and ManaRefreshes == refreshes)
 """
 
 
@@ -929,6 +938,14 @@ state = send("status", { includeCatalogs = false })
 emit("after_locked_error", state.stats.castDuration)
 state = send("set_stat", { stat = "castRadius", locked = true, value = 150 })
 emit("final_radius", state.stats.castRadius)
+
+local restores = 0
+SetProjectileProperty = function() restores = restores + 1; error("partial radius restore") end
+local ok, message = pcall(send, "disable_all", {})
+assert(not ok and tostring(message):find("MGT_OUTCOME_UNKNOWN", 1, true))
+assert(restores == 1 and not M.statRuntime.castRadius and not M.statRuntime.castDuration)
+assert(not M.guardWrapper and not next(M.hooks), "radius failure leaked unrelated locks")
+assert(send("cleanup").runtimeOutcomeUnknown and restores == 1)
 """
 
 

@@ -1059,7 +1059,13 @@ else
   ok, message = pcall(M.dispatch, "set_vital", { vital = "health", field = "current", value = 40 })
   assert(not ok and tostring(message):find("MGT_OUTCOME_UNKNOWN", 1, true),
     "partial restoration admitted another mutation")
-  pcall(M.dispatch, command, params)
+  if command == "cleanup" or command == "disable_all" then
+    assert(not M.hooks.CreateDoorRewardPreview and not M.hooks.LeaveRoom and not M.guardWrapper,
+      "partial restoration retained exit hooks")
+    assert(M.dispatch(command, params).runtimeOutcomeUnknown, "cleanup retried a failed native restore")
+  else
+    pcall(M.dispatch, command, params)
+  end
   assert(M.dispatch("status", {}).runtimeOutcomeUnknown,
     "terminal restoration lost uncertainty during observation")
 end

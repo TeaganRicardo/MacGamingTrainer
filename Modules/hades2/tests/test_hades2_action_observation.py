@@ -221,6 +221,84 @@ emit("dup", {{ duplicate = dup.duplicate, outcome = dup.actionOutcome, effects =
                 self.assertEqual(out["dup"]["outcome"], "completed")
                 self.assertEqual(out["dup"]["effects"], 1)
 
+    def test_large_action_preserves_a_single_terminal_receipt(self):
+        out = run_lua(r"""
+local limit, id = 262144, "奖励🌙"
+local params = { reward = "MetaCurrencyDrop", requestId = id, includeCatalogs = false }
+local first = M.observe("spawn_reward", params, "generation", nil)
+first.extra = string.rep('祝福🌙"\n', 30000)
+local encoded = M.encodeObservation(first, limit)
+emit("size", { bytes = #encoded, original = #M.json(first) })
+print("encoded\t" .. encoded)
+local duplicate = M.observe("spawn_reward", params, "generation", nil)
+emit("again", { effects = fixtureEffects, duplicate = duplicate.duplicate, outcome = duplicate.actionOutcome })
+""")
+        self.assertGreater(out["size"]["original"], 262144)
+        self.assertLessEqual(out["size"]["bytes"], 262144)
+        receipt = out["encoded"]
+        self.assertNotIn("__trainerStatusPage", receipt)
+        self.assertIn("__trainerActionObservationError", receipt)
+        self.assertEqual(receipt["requestId"], "奖励🌙")
+        self.assertEqual(receipt["lastAction"]["requestId"], receipt["requestId"])
+        self.assertEqual(receipt["lastAction"]["command"], "spawn_reward")
+        self.assertEqual(receipt["lastAction"]["outcome"], "completed")
+        self.assertTrue(receipt["applied"])
+        self.assertFalse(receipt["runtimeOutcomeUnknown"])
+        self.assertEqual(out["again"], {"effects": 1, "duplicate": True, "outcome": "completed"})
+
+    def test_oversized_non_action_mutations_page_the_original_observation(self):
+        for kind in ("direct", "batch", "lock_resource", "lock_rerolls"):
+            with self.subTest(kind=kind):
+                script = r"""
+local limit, generation = 262144, "generation"
+local call = { command = "set_vital", params = { vital = "health", field = "current", value = 81, includeCatalogs = false } }
+local reply
+if "KIND" == "batch" then
+  reply = M.observeBatch({ call }, false, generation, nil)
+elseif "KIND" == "direct" then
+  reply = M.observe(call.command, call.params, generation, nil)
+else
+  ShowRerollUI = function() end
+  reply = M.observe("KIND", { resource = "MetaCurrency", locked = true, includeCatalogs = false,
+                              requestId = "lock" }, generation, nil)
+end
+reply.extra = string.rep('祝福🌙"\n', 30000)
+local expected = M.json(reply)
+local pageFragment
+local json = M.json
+M.json = function(row)
+  if type(row) == "table" and row.__trainerStatusPage then pageFragment = row.__trainerStatusPage end
+  return json(row)
+end
+local bytes, offset, count = {}, 0, 0
+local page = M.encodeObservation(reply, limit)
+CurrentRun.Hero.Health = 54
+repeat
+  assert(#page <= limit and pageFragment and #pageFragment > 0)
+  print("page\t" .. page)
+  count, offset = count + 1, offset + #pageFragment
+  bytes[count] = pageFragment
+  if offset < #expected then page = M.readStatusPage(offset, limit) end
+until offset >= #expected
+local repeatFinal = pcall(M.readStatusPage, 0, limit)
+emit("meta", { identical = table.concat(bytes) == expected, repeatFinal = repeatFinal,
+               current = CurrentRun.Hero.Health, count = count })
+"""
+                out = run_lua(script.replace("KIND", kind))
+                self.assertTrue(out["meta"]["identical"])
+                self.assertFalse(out["meta"]["repeatFinal"])
+                self.assertEqual(out["meta"]["current"], 54)
+                self.assertGreater(out["meta"]["count"], 1)
+                payload = "".join(page["__trainerStatusPage"] for page in out["pages"])
+                state = json.loads(payload)
+                if kind == "lock_resource":
+                    self.assertEqual(state["residentDesiredLocks"]["resourceLocks"]["MetaCurrency"], 100)
+                elif kind == "lock_rerolls":
+                    self.assertEqual(state["residentDesiredLocks"]["rerollsLock"], 10)
+                else:
+                    self.assertEqual(state["health"], 81)
+                self.assertEqual(len(payload.encode()), out["pages"][0]["totalBytes"])
+
     def test_unencodable_receipt_marks_terminal_action_unknown(self):
         out = run_lua(r"""
 M.dispatch("status", { includeCatalogs = false })

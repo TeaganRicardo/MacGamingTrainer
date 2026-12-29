@@ -295,6 +295,11 @@ do
   check(SetEffectProperty(effectArgs), "terminal effect hook lost the native return")
   eq(lastEffectArgs, effectArgs, "terminal effect hook rewrote the native arguments")
   eq(lastEffectArgs.Value, true, "terminal effect hook retained trainer control")
+  local cleaned = M.dispatch("cleanup", {})
+  check(cleaned.runtimeOutcomeUnknown and not M.castRuntime and not M.instantCastCooldown,
+    "cleanup left the failed cast owner active")
+  check(not M.hooks.SetWeaponProperty and not M.hooks.SetEffectProperty, "cast hooks leaked")
+  eq(weaponWrites, afterFailure + 1, "cleanup retried a native property write")
 end
 
 print("hades2_cast_recast_variants_runtime_ok")

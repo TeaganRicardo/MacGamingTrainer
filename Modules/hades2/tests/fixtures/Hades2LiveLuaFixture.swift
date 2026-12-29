@@ -232,7 +232,8 @@ private final class LiveLuaSource: Hades2ConnectingSource {
             command: command,
             params: params,
             generation: generation,
-            acknowledgedRevision: acknowledgedRevision
+            acknowledgedRevision: acknowledgedRevision,
+            resultLimit: resultLimit
         )
         return try resourceRecovery.send(method: command, requestID: requestID, tainted: { self.tainted }) {
             if self.fixtureState.consumeFlag("loseNextReply") {
@@ -257,7 +258,8 @@ private final class LiveLuaSource: Hades2ConnectingSource {
         let source = try Hades2LuaCodec.batchSource(
             calls: calls,
             generation: generation,
-            acknowledgedRevision: acknowledgedRevision
+            acknowledgedRevision: acknowledgedRevision,
+            resultLimit: resultLimit
         )
         return try resourceRecovery.send(method: "replay_preferences", requestID: nil, tainted: { self.tainted }) {
             try self.eval("replay_preferences", source: source)
@@ -272,15 +274,17 @@ private final class LiveLuaSource: Hades2ConnectingSource {
         try resourceRecovery.acknowledge(nil, release: release)
     }
 
-    func acknowledge(_ receipt: [String: Any]?) throws {
+    func acknowledgePage() throws {
         guard pendingAck else { return }
         pendingAck = false
-        let failAck = fixtureState.consumeFlag("failNextAck")
-        try resourceRecovery.acknowledge(receipt) {
-            if failAck {
-                throw Hades2ResidentObservation.Failure("Injected acknowledgement failure")
-            }
+        if fixtureState.consumeFlag("failNextAck") {
+            throw Hades2ResidentObservation.Failure("Injected acknowledgement failure")
         }
+    }
+
+    func acknowledge(_ receipt: [String: Any]?) throws {
+        guard pendingAck else { return }
+        try resourceRecovery.acknowledge(receipt, release: acknowledgePage)
     }
 
     private func readTimeWarpState() -> [String: Any] {

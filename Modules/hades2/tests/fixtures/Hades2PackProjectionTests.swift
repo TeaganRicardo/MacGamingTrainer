@@ -352,6 +352,34 @@ extension FixtureContracts {
         XCTAssertEqual(try JSONDecoder().decode([WorkbenchState.Choice].self, from: JSONEncoder().encode(choices)), choices)
     }
 
+    func testHammerLegendaryRarityReachesWorker() throws {
+        let state = try packFields("""
+        {"connected":true,"status":"ready","catalogGeneration":"A","capabilities":{"traitMutation":true},
+         "currentRunTraits":[{"generationId":"A","runId":"run","instanceId":"i1","name":"LobAmmoTrait","family":"hammer",
+           "level":1,"sameNameCount":1,"rarity":"Common","displayName":"Hammer","englishName":"Hammer",
+           "rarityCapability":"setExact","availableRarities":["Common","Legendary"]}]}
+        """)
+        let controls = Hades2PackScenes.project(state)
+        let subject = try XCTUnwrap(controls["currentRunTrait"]?.choices?.first?.id)
+        let variant = try XCTUnwrap(controls["traitRarity"]?.variants?[subject])
+        XCTAssertEqual(variant.selected, .string("Legendary"))
+        let binding = try XCTUnwrap(controls["set_trait_rarity"]?.binding).mapValues(\.foundation)
+        let selected = binding.merging(["subject": subject, "rarity": "Legendary"]) { _, value in value }
+        let (command, params) = try Hades2PackScenes.parameters("set_trait_rarity", params: selected, current: state)
+        XCTAssertEqual(command, "set_trait_rarity")
+        let mutation = try Hades2CommandValidation.valueMutation(.setTraitRarity, params: params, requestID: "hammer")
+        XCTAssertEqual(mutation.wireParams["rarity"] as? String, "Legendary")
+        XCTAssertEqual(mutation.wireParams["requestId"] as? String, "hammer")
+        XCTAssertThrowsError(try Hades2PackScenes.parameters(command,
+            params: selected.merging(["rarity": "Epic"]) { _, value in value }, current: state))
+        for invalid in [["family": "olympianHermes"], ["rarity": "Duo"]] {
+            XCTAssertThrowsError(try Hades2CommandValidation.valueMutation(.setTraitRarity,
+                params: params.merging(invalid) { _, value in value }, requestID: "unsupported"))
+        }
+        XCTAssertThrowsError(try Hades2Preferences.applying(.setBoonRarityDesired,
+            ["target": "Legendary", "forceLegendary": false, "forceDuo": false], to: [:]))
+    }
+
     func testDeclaredWorldAndTraitOwners() throws {
         var state = try packFields("""
         {"connected":true,"status":"ready","catalogGeneration":"A","capabilities":{"worldActions":true,"traitMutation":true},

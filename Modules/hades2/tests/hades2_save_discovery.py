@@ -303,6 +303,26 @@ def exercise(worker):
         assert ambiguous_person_gift["state"] == "ambiguous"
         assert ambiguous_person_gift["reasonCode"] == "ambiguousOwner"
 
+        # Lua nil is a serialized value. A nil container is unknown, while
+        # an absent card has no stored level despite its editor default of one.
+        for cards, expected in ((None, "unknown"), ({"ChanneledCast": None}, "unknown"),
+                                ({}, "absent"), (5.0, "unsupported"), ({"ChanneledCast": True}, "unsupported")):
+            card_state = document()
+            card_state["GameState"]["MetaUpgradeState"] = cards
+            card_workspace = open_workspace(card_state)
+            result = card_workspace.query(domain="discover", search="ChanneledCast", language="en")
+            fields = [item for item in result["items"] if item["id"].startswith("card:ChanneledCast:")]
+            assert len(fields) == 3 and all(item["state"] == expected for item in fields), fields
+            if expected == "unsupported":
+                assert all(not item["editable"] for item in fields)
+            page = card_workspace.query(domain="discover", search="", language="en")
+            assert all(item["state"] == "observed" for item in page["items"])
+            assert any(item["id"] == "resource:MetaCurrency" for item in page["items"])
+
+        missing_cards = workspace.query(domain="discover", search="ChanneledCast", language="en")
+        missing_level = next(row for row in missing_cards["items"] if row["id"] == "card:ChanneledCast:Level")
+        assert missing_level["state"] == "absent" and missing_level["editable"]
+
         arcana_state = document()
         arcana_state["GameState"]["MetaUpgradeState"] = [
             ("ChanneledCast", {"Unlocked": True, "Level": 1.0}),
