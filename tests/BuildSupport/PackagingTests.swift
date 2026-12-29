@@ -49,6 +49,19 @@ extension FixtureContracts {
         }
         let home = try BuildVerify.temp("mgt-tool-timeout-")
         defer { try? FileManager.default.removeItem(at: home) }
+        let sample = home.appendingPathComponent("large-output")
+        try data.write(to: sample)
+        let echo = ["/bin/cat", sample.path]
+        XCTAssertEqual(try BuildIO.run(echo, capture: true), String(decoding: data, as: UTF8.self))
+        XCTAssertEqual(try ReleaseArchiveProof.command(echo), data)
+        // Closing stdout and exiting successfully are separate events.
+        let fail = ["/bin/sh", "-c", "exec 1>&-; exit 7"]
+        XCTAssertThrowsError(try BuildIO.run(fail, capture: true)) {
+            XCTAssertTrue(String(describing: $0).contains("(7)"))
+        }
+        XCTAssertThrowsError(try ReleaseArchiveProof.command(fail)) {
+            XCTAssertTrue(String(describing: $0).contains("(7)"))
+        }
         // exec keeps the child's PID. An ignored TERM exercises forced termination and reaping.
         let shell = "trap '' TERM; echo $$ > pid; exec /bin/sleep 15"
         XCTAssertThrowsError(try BuildVerify.runTool(["/bin/sh", "-c", shell], timeout: 0.5, cwd: home)) {

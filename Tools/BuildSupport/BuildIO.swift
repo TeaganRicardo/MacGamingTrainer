@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 #if canImport(Darwin)
 import Darwin
 #else
@@ -30,6 +31,15 @@ enum BuildIO {
     static func json(_ path: String) throws -> [String: Any] {
         try MGTBuildManifest.json(URL(fileURLWithPath: path))
     }
+
+    /// Subscribe before launch so short-lived tools cannot outrun the waiter.
+    static func launch(_ process: Process) throws -> DispatchSemaphore {
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        try process.run()
+        return exited
+    }
+
     @discardableResult
     static func run(_ arguments: [String], env: [String: String]? = nil, capture: Bool = false) throws -> String {
         guard !arguments.isEmpty else { throw BuildToolError("Empty command") }
@@ -39,9 +49,10 @@ enum BuildIO {
         process.environment = env ?? ProcessInfo.processInfo.environment
         let pipe = capture ? Pipe() : nil
         if let pipe { process.standardOutput = pipe }
-        try process.run()
+        let exited = try launch(process)
+        // Drain the pipe before waiting. An EOF alone does not prove success.
         let data = pipe?.fileHandleForReading.readDataToEndOfFile() ?? Data()
-        process.waitUntilExit()
+        exited.wait()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
             throw BuildToolError("Command failed (\(process.terminationStatus)): \(arguments.joined(separator: " "))")
         }

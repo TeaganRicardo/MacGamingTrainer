@@ -51,14 +51,6 @@ enum BuildVerify {
         try fm.createDirectory(at: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return path
     }
-    /// Subscribe before launch so short-lived tools cannot outrun the waiter.
-    private static func launch(_ process: Process) throws -> DispatchSemaphore {
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-        try process.run()
-        return exited
-    }
-
     private static func stop(_ process: Process, exited: DispatchSemaphore) {
         guard process.isRunning else { return }
         process.terminate()
@@ -83,7 +75,7 @@ enum BuildVerify {
             let file = scratch.appendingPathComponent("stdin"); try input.write(to: file)
             process.standardInput = try FileHandle(forReadingFrom: file)
         } else { process.standardInput = FileHandle.nullDevice }
-        let exited = try launch(process)
+        let exited = try BuildIO.launch(process)
         if exited.wait(timeout: .now() + timeout) == .timedOut, process.isRunning {
             stop(process, exited: exited)
             throw Failure(description: "Command timed out: \(args)")
@@ -336,7 +328,7 @@ enum BuildVerify {
         process.currentDirectoryURL = home
         process.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path, "TMPDIR": session.path, "PATH": "/usr/bin:/bin", "MGT_JSONL_SESSION_V1": session.path]
         process.standardInput = stdin; process.standardOutput = stdout; process.standardError = errorHandle
-        let exited = try launch(process)
+        let exited = try BuildIO.launch(process)
         defer {
             try? stdin.fileHandleForWriting.close(); try? stdout.fileHandleForReading.close()
             stop(process, exited: exited)
