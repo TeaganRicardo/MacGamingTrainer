@@ -1185,7 +1185,7 @@ def check_core_independence(root: Path) -> None:
     git, write, commit = fixture_repository(root)
     write("app.json", json.dumps({"modules": []}))
     write("tests/test_core.py", MAC)
-    ui = "Sources/Core/UI/TrainerShell.swift"
+    ui = "Sources/Core/UI/TrainerWorkbenchViewport.swift"
     interface = "Sources/Core/Runtime/TrainerBackendSession.swift"
     shared = "Sources/Core/Runtime/BackendWire.swift"
     info = {"CFBundleIdentifier": "com.example.trainer", "CFBundleShortVersionString": "0.7.0",

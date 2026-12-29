@@ -23,7 +23,7 @@ final class StubModuleModel: TrainerHostModel, ObservableObject {
     func refreshFromHost() {}
 }
 
-struct StubModule: TrainerGameModule {
+struct StubModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "stub",
         displayName: "Stub Game",

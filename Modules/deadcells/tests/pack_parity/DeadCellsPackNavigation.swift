@@ -58,6 +58,9 @@ enum DeadCellsPackNavigation {
             }
             MountedPackParity.checkManagementSearch(search, context: context, localization: localization,
                                                     alternate: alternate, expected: management)
+            let cooldown = localization.string("deadcells.feature.invisible.help", language: alternate)
+            precondition(search.search(cooldown, localization).contains { $0.id == "control.invisible" },
+                         "The reveal cooldown explanation must find Invisible in either language")
             precondition(model.state == baseline)
             precondition(!results.contains { $0.id == "control.goldMultiplier" })
             for id in ["health", "cells", "gold"] {

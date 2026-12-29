@@ -31,7 +31,15 @@ package final class TrainerPackLibrary: ObservableObject {
     @Published package private(set) var rows: [Row] = []
     /// Why the last drop or removal did not work.
     @Published package var notice: TrainerTextToken?
-    @Published package var isPresented = false
+    // AppKit can retain the old sheet's controls beyond dismissal, even while
+    // a new one is visible. Retire their actions when the binding changes.
+    private(set) var sheetLifetime = TrainerSheetLifetime()
+    @Published package var isPresented = false {
+        didSet {
+            if isPresented { sheetLifetime.appear() }
+            else { sheetLifetime.invalidate() }
+        }
+    }
 
     let store: TrainerPackStore
     private let application: TrainerApplicationCoordinator

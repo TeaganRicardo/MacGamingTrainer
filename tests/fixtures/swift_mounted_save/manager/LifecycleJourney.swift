@@ -49,7 +49,7 @@ private enum SaveContextConfig {
     nonisolated(unsafe) static var targetSuffix = ""
 }
 
-private struct SupportedSaveTargetModule: TrainerGameModule {
+private struct SupportedSaveTargetModule: FixtureWorkbench {
     static var descriptor: GameModuleDescriptor {
         GameModuleDescriptor(
             id: "save-target",
@@ -68,7 +68,7 @@ private struct SupportedSaveTargetModule: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
-private struct UnsupportedSaveTargetModule: TrainerGameModule {
+private struct UnsupportedSaveTargetModule: FixtureWorkbench {
     static var descriptor: GameModuleDescriptor {
         GameModuleDescriptor(
             id: "no-save-target",
@@ -87,7 +87,7 @@ private struct UnsupportedSaveTargetModule: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
-private struct UnsupportedSaveModule: TrainerGameModule {
+private struct UnsupportedSaveModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "no-save",
         displayName: "No Save",
@@ -103,7 +103,7 @@ private struct UnsupportedSaveModule: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
-private struct SupportedNoTargetModule: TrainerGameModule {
+private struct SupportedNoTargetModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "save-idle",
         displayName: "Save Idle",
@@ -119,7 +119,7 @@ private struct SupportedNoTargetModule: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
-private struct ReceiptOwnerModule: TrainerGameModule {
+private struct ReceiptOwnerModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "receipt-owner", displayName: "Receipt Owner", targetProcessName: "MGTNoSuchTarget",
         targetBundleIdentifier: "", expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5,

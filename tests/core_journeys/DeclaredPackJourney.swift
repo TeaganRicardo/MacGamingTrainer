@@ -75,9 +75,24 @@ private func verifyEditorLines(_ model: TrainerPackModel, _ localization: Traine
     wait("the declared lines") { share(pair[...]) && share(edits[...]) && frame(pair[0]).minY > frame(edits[0]).maxY }
     guard frame("trainer.input.takeLevel").minY > frame(pair[0]).maxY else { fail("The setting is not beside the title") }
 
+    // Accessibility can report the planned bounds before SwiftUI installs
+    // the native field that will actually handle keyboard input.
+    wait("the declared number has a mounted editor") {
+        guard let field = native(edits[0], in: page) as? NSTextField else { return false }
+        return field.window === window && field.isEnabled
+    }
     guard let level = native(edits[0], in: page) as? NSTextField, window.makeFirstResponder(level),
           let typing = level.currentEditor() as? NSTextView else { fail("Could not edit the declared number") }
     typing.insertText("9", replacementRange: NSRange(location: 0, length: typing.string.utf16.count))
+    for language in [TrainerPresentationLanguage.zhCN, .en] {
+        localization.language = language
+        wait("translated actions keep the same focused editor in \(language)") {
+            let controls = nativeAccessibilityControls(page)
+            return controls.contains { $0.role == "AXButton" && $0.text == localization.string("referencePack.apply") }
+                && controls.contains { $0.role == "AXTextField" && $0.identifier == edits[0] }
+        }
+        guard level.currentEditor() === typing, typing.string == "9" else { fail("Locale change ended a live edit") }
+    }
     window.setContentSize(NSSize(width: 460, height: 400))
     wait("whole units on their own lines in a narrow page") {
         page.layoutSubtreeIfNeeded()
@@ -163,6 +178,7 @@ private final class MetricGateValues: ObservableObject {
     @Published var long = false
     @Published var multiplier = "375"
     @Published var vitalLocked = false
+    @Published var maximumEditable = false
     @Published var multiplierLocked = true
     @Published var featureEnabled = false
     var commits = 0
@@ -208,7 +224,7 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
                     title: titles[0], icon: .heart, tint: .red,
                     current: .constant(values.digits), maximum: .constant(values.digits),
                     focus: $focused, currentField: "vital.cur", maximumField: "vital.max",
-                    editable: true, maximumEditable: false,
+                    editable: true, maximumEditable: values.maximumEditable,
                     accessory: .lock(locked: values.vitalLocked, enabled: true,
                                      accessibilityIdentifier: lockIDs[0], action: { values.vitalLocked.toggle() })
                 )
@@ -236,9 +252,10 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
                     supported: true, available: true, editable: false, accessory: .readOnly()
                 )
                 .background { GeometryReader { proxy in MetricCardBounds(id: 3).frame(width: proxy.size.width, height: proxy.size.height) } }
-                TrainerAmountMetricCard(
+                TrainerStatMetricCard(
                     title: titles[4], icon: .coin, tint: .yellow,
-                    text: .constant(values.digits), focus: $focused, focusValue: "amount", editable: true,
+                    text: .constant(values.digits), focus: $focused, focusValue: "amount",
+                    unit: .count, supported: true, available: true, editable: true,
                     accessory: .feature(TrainerMetricFeatureLock(title: titles[4],
                         state: TrainerFeaturePresentation(enabled: values.featureEnabled, supported: true, connected: true,
                             active: values.featureEnabled, dormant: false, activationPending: false, canActivate: true, canEditDesired: true),
@@ -368,6 +385,12 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             fail("Read-only field or full card width was lost")
         }
         let controls = nativeAccessibilityControls(page)
+        for field in sample.fields {
+            let id = field.accessibilityIdentifier()
+            guard controls.filter({ $0.role == "AXTextField" && $0.identifier == id }).count == 1 else {
+                fail("Expected one native editor for \(id)")
+            }
+        }
         guard !controls.contains(where: { $0.role == "AXCheckBox" || $0.role == "AXSwitch" }) else {
             fail("A metric card rendered a checkbox or switch instead of a padlock")
         }
@@ -426,6 +449,19 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
                 multiplier.stringValue == "375" && multiplier.currentEditor() == nil
             }
             guard values.multiplier == "375", values.commits == 0 else { fail("Escape committed a draft") }
+        }
+    }
+    values.maximumEditable = true
+    values.long = false
+    for language in TrainerPresentationLanguage.allCases {
+        localization.language = language
+        values.language = language
+        let title = values.titles[0]
+        wait("current and maximum are independently editable in \(language)") {
+            let controls = nativeAccessibilityControls(page)
+            return [".current", ".maximum"].allSatisfy { suffix in
+                controls.contains { $0.role == "AXTextField" && $0.identifier == title + suffix && $0.enabled }
+            }
         }
     }
     let controls = nativeAccessibilityControls(page)
@@ -534,18 +570,15 @@ private func verifyMultiplierLabelHelp(_ model: TrainerPackModel, _ localization
          "multiplier":{"id":"power","percent":{"minimum":25,"maximum":300,"factor":true},"preset":1,
          "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}}}
         """#.utf8))
-    let definition = TrainerCheatDefinition(id: "toggle", kind: .toggle, label: .key("referencePack.power"),
-        help: .key("referencePack.power.help"), icon: .bolt, action: .init(command: "set_enabled"))
-    let value = TrainerCheatDefinition(id: "value", kind: .value, label: .key("referencePack.power"),
-        icon: .bolt, action: .init(command: "set_value"))
-    let field = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: value.id, percent: 25...300,
-        binding: .init(valueID: value.id, toggleID: definition.id))
     let state = TrainerFeatureControlState(isOn: false, isInteractive: false, canEditValue: true,
         opacity: 1, indicatorColor: .blue, helpText: "toggle status", isWarning: false)
     let host = NSHostingView(rootView: VStack {
         TrainerPackRow(model: model, row: row)
-        TrainerCheatMultiplierRow(definition: definition, valueDefinition: value, field: field, preset: 1,
-            state: state, text: .constant("100"), onCommit: { $0.text }, action: {})
+        TrainerFeatureMultiplierRow(
+            title: localization.string("referencePack.power"), icon: .bolt, state: state,
+            helpText: localization.string("referencePack.power.help"), text: .constant("100"),
+            valueID: "value", toggleID: "toggle", percentPreset: "100", reset: nil, shortcutText: nil, action: {}
+        )
     }.trainerTheme(.standard).environmentObject(localization))
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 720, height: 220),
         styleMask: [.titled], backing: .buffered, defer: false)
@@ -563,7 +596,6 @@ private func verifyMultiplierLabelHelp(_ model: TrainerPackModel, _ localization
 
 /// A Core with no game compiled in opens a genuine, separately built pack,
 /// renders its declared native page, receives a real Worker action result, and quits.
-@main
 struct DeclaredPackJourney {
     @MainActor
     static func main() throws {

@@ -215,66 +215,6 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     }
 }
 
-package struct TrainerAmountMetricCard<Field: Hashable>: View {
-    let title: String
-    let icon: TrainerSemanticIcon
-    let tint: Color
-    @Binding var text: String
-    let focus: Binding<Field?>
-    let focusValue: Field
-    let editable: Bool
-    let placeholder: String
-    let accessory: TrainerMetricAccessory
-    let resetAction: TrainerMetricResetAction?
-    var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
-
-    package init(
-        title: String,
-        icon: TrainerSemanticIcon,
-        tint: Color,
-        text: Binding<String>,
-        focus: Binding<Field?>,
-        focusValue: Field,
-        editable: Bool,
-        placeholder: String = "—",
-        accessory: TrainerMetricAccessory,
-        resetAction: TrainerMetricResetAction? = nil,
-        onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
-    ) {
-        self.title = title
-        self.icon = icon
-        self.tint = tint
-        self._text = text
-        self.focus = focus
-        self.focusValue = focusValue
-        self.editable = editable
-        self.placeholder = placeholder
-        self.accessory = accessory
-        self.resetAction = resetAction
-        self.onCommit = onCommit
-    }
-
-    package var body: some View {
-        TrainerMetricCard(title: title, icon: icon, tint: tint) {
-            TrainerMetricAccessoryView(title: title, accessory: accessory)
-        } content: {
-            TrainerTextField(
-                title: placeholder,
-                text: $text,
-                accessibilityIdentifier: title,
-                onEditingChanged: TrainerTextField.editingTracker(focus, equals: focusValue),
-                onCommit: onCommit,
-                style: .plain,
-                alignment: .center,
-                font: TrainerTextField.metricFont(size: 20)
-            )
-            .frame(maxWidth: .infinity, alignment: .center)
-            .disabled(!editable)
-        }
-        .trainerMetricResetContextMenu(resetAction)
-    }
-}
-
 package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let title: String
     let icon: TrainerSemanticIcon

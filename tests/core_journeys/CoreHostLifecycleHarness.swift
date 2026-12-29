@@ -51,6 +51,102 @@ func hasAXText(_ text: String, in root: Any) -> Bool {
     }
 }
 
+@MainActor
+private func verifyDiagnosticControls() {
+    final class Report: ObservableObject {
+        @Published var checks: [TrainerDiagnosticEntry] = []
+        @Published var busy = false
+        @Published var canRefresh = true
+        @Published var canExport = false
+        @Published var error = ""
+        @Published var visible = true
+        var events: [String] = []
+    }
+    struct Panel: View {
+        @ObservedObject var report: Report
+        @EnvironmentObject var localization: TrainerLocalizationStore
+        var body: some View {
+            if report.visible {
+                TrainerDiagnosticsView(
+                    labels: .init(localization: localization, explanation: "Fixture explanation"),
+                    checks: report.checks, busy: report.busy,
+                    canRefresh: report.canRefresh, canExport: report.canExport, error: report.error,
+                    actions: .init(refresh: { report.events.append("refresh") },
+                                   export: { report.events.append("export") },
+                                   dismiss: { report.events.append("dismiss") })
+                )
+            }
+        }
+    }
+    let report = Report()
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(report: report).environmentObject(strings))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 730, height: 520),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    let rerun = "host.diagnostics.rerun", export = "host.diagnostics.export", done = "host.done"
+    func button(_ key: String) -> NativeAccessibilityControl? {
+        namedNativeControl(host, role: "AXButton", name: strings.localized(key))
+    }
+    func ready(_ refresh: Bool, _ share: Bool, _ close: Bool) -> Bool {
+        button(rerun)?.enabled == refresh && button(export)?.enabled == share && button(done)?.enabled == close
+    }
+    waitWindow(host, message: "empty diagnostics can be run") {
+        ready(true, false, true) && hasAXText("0/0", in: host)
+            && hasAXText(strings.localized("host.diagnostics.empty"), in: host)
+    }
+    check(button(rerun)?.press() == true, "missing Diagnostics refresh")
+    report.busy = true
+    report.canExport = true
+    waitWindow(host, message: "busy diagnostics disable all actions") {
+        ready(false, false, false) && !hasAXText(strings.localized("host.diagnostics.empty"), in: host)
+    }
+    _ = button(export)?.press()
+    _ = button(rerun)?.press()
+    _ = button(done)?.press()
+    check(report.events == ["refresh"], "disabled Diagnostics actions fired")
+    func entry(_ id: String, _ status: TrainerDiagnosticStatus, _ detail: String) -> TrainerDiagnosticEntry {
+        .init(id: id, name: "Check " + id, detail: detail, status: status, replacesNativeDetailOnChange: true)
+    }
+    report.checks = [entry("A", .passed, "First result"), entry("B", .warning, "Check settings"),
+                     entry("C", .failed, "Unavailable"), entry("D", .unknown, "No sample")]
+    report.busy = false
+    report.canRefresh = false
+    report.error = "Fixture warning"
+    waitWindow(host, message: "diagnostics distinguish passed checks and expose the result") {
+        ready(false, true, true) && hasAXText("1/4", in: host) && hasAXText("First result", in: host)
+            && hasAXText("Fixture warning", in: host)
+    }
+    check(button(export)?.press() == true, "missing Diagnostics export")
+    strings.language = .zhCN
+    report.checks = [entry("A", .passed, "Second result"), entry("B", .passed, "Corrected")]
+    report.error = ""
+    report.canRefresh = true
+    waitWindow(host, message: "localized actions and same-ID diagnostics refresh") {
+        ready(true, true, true) && hasAXText("2/2", in: host) && hasAXText("Second result", in: host)
+            && !hasAXText("First result", in: host) && !hasAXText("Fixture warning", in: host)
+    }
+    // Dismissal can leave native controls alive until the sheet closes.
+    // Their callbacks must belong to the retired presentation only.
+    let stale = [button(rerun), button(export), button(done)]
+    check(button(done)?.press() == true, "missing Diagnostics Done")
+    for control in stale { _ = control?.press() }
+    waitWindow(host, message: "retired diagnostics controls") {
+        button(rerun)?.enabled == false && button(export)?.enabled == false
+    }
+    check(report.events == ["refresh", "export", "dismiss"], "retired diagnostics dispatched another action")
+    report.visible = false
+    waitWindow(host, message: "diagnostics removed") { button(done) == nil }
+    report.visible = true
+    waitWindow(host, message: "diagnostics reopened") { ready(true, true, true) }
+    for control in stale { _ = control?.press() }
+    check(button(rerun)?.press() == true && report.events == ["refresh", "export", "dismiss", "refresh"],
+          "old controls reached the reopened report or new actions did not work")
+}
+
 // These are shared Core ownership mechanisms; no fixture game or Worker is required.
 @MainActor
 private func verifyNavigationAndSaveReplyOwnership() {
@@ -252,7 +348,7 @@ enum LifecycleModuleSpec {
     static let fakeAppURL = URL(fileURLWithPath: "/synthetic/\(suffix)")
 }
 
-enum LifecycleStubModule: TrainerGameModule {
+enum LifecycleStubModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "lifecycle_stub",
         displayName: "Lifecycle Stub",
@@ -306,7 +402,7 @@ enum LifecycleStubModule: TrainerGameModule {
     }
 }
 
-enum DefaultBehaviorStubModule: TrainerGameModule {
+enum DefaultBehaviorStubModule: FixtureWorkbench {
     static let descriptor = LifecycleStubModule.descriptor
     static let presentation = LifecycleStubModule.presentation
     static func makeModel(services: TrainerModuleServices) -> DefaultBehaviorStubModel { DefaultBehaviorStubModel() }
@@ -516,7 +612,7 @@ struct Runner {
         check(localization.localized("host.shortcutSettings") != "host.shortcutSettings",
               "Host.strings table did not load beside test executable")
 
-        func makeContext<Module: TrainerGameModule>(
+        func makeContext<Module: FixtureWorkbench>(
             _ module: Module.Type,
             model: Module.Model,
             localization: TrainerLocalizationStore? = nil,
@@ -1367,6 +1463,7 @@ struct Runner {
 
         // 7. TrainerManagementAction.Common, TrainerManagementCatalog & rendered TrainerManagementGroups (en & zh-CN).
         recordPhase("7.management-catalog-views")
+        verifyDiagnosticControls()
         do {
             let expectedKeys: [(TrainerManagementAction.Common, String)] = [
                 (.refreshStatus, "host.refreshStatus"),

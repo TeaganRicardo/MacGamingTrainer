@@ -79,7 +79,7 @@ private enum HostSaveProbeBridge {
     nonisolated(unsafe) static var moduleSaveActionCalls = 0
 }
 
-private struct HostUnsupportedSaveModule: TrainerGameModule {
+private struct HostUnsupportedSaveModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "host-no-save", displayName: "Host No Save",
         targetProcessName: "MGTNoSuchTarget", targetBundleIdentifier: "",
@@ -105,7 +105,7 @@ private struct HostUnsupportedSaveModule: TrainerGameModule {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
-private struct HostSupportedSaveModule: TrainerGameModule {
+private struct HostSupportedSaveModule: FixtureWorkbench {
     static let descriptor = GameModuleDescriptor(
         id: "host-save", displayName: "Host Save",
         targetProcessName: "MGTNoSuchTarget", targetBundleIdentifier: "",

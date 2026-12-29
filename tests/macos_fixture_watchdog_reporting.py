@@ -30,7 +30,7 @@ def check_mocked_expiry():
     budget = policy.FixtureBudget("fixture.reporting", "test", 1.0)
     environment = {
         "HEAD_SHA": "0123456789abcdef",
-        "GITHUB_JOB": "tests",
+        "GITHUB_JOB": "fixture-mac",
         "MGT_MACOS_TEST_SCOPE": "fixture-module",
         "MGT_MACOS_TEST_PATH": "tests/test_fixture.py",
     }
@@ -62,7 +62,7 @@ def check_mocked_expiry():
                     raise AssertionError("second timeout hid original deadline expiry")
             report = output.getvalue()
             assert "budget=1s elapsed=1.0s source=0123456789ab" in report
-            assert "job=tests scope=fixture-module test=tests/test_fixture.py" in report
+            assert "job=fixture-mac scope=fixture-module test=tests/test_fixture.py" in report
             assert f"macos_fixture_watchdog_last_phase={marker}" in report
             assert "macos_fixture_watchdog_stdout_tail:\nbefore\nlate" in report
             assert "macos_fixture_watchdog_stderr_tail:\nlast warning\ufffd" in report

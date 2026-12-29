@@ -238,14 +238,64 @@ import SwiftUI
         precondition(namedNativeControl(root, role: "AXButton", name: recoveryTitle)?.press() == true)
         wait("Recovery sheet missing") { window.attachedSheet?.contentView != nil }
         guard let sheet = window.attachedSheet?.contentView else { fatalError("Recovery sheet missing") }
-        model.selectRepairSource("main/Slot1.json")
-        precondition(!model.canPreviewRepair)
-        model.selectRepairTarget("main/Damaged.json")
-        model.confirmRepair() // Never send a write without a preview receipt.
+        func recoveryControl(_ suffix: String, role: String = "AXButton") -> NativeAccessibilityControl? {
+            sheet.layoutSubtreeIfNeeded()
+            return namedNativeControl(sheet, role: role, name: localization.localized("host.saveEditor.recovery." + suffix))
+        }
+        func pick(_ role: String, _ id: String) {
+            // Exercise the actual SwiftUI Picker and its enabled native menu
+            // item in AppKit's nested tracking loop, without moving the mouse.
+            var selected = false
+            let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                                                                   object: nil, queue: .main) { notification in
+                MainActor.assumeIsolated {
+                    guard let menu = notification.object as? NSMenu else { return }
+                    let timer = Timer(timeInterval: 0.10, repeats: false) { _ in
+                        MainActor.assumeIsolated {
+                            defer { menu.cancelTrackingWithoutAnimation() }
+                            guard let index = menu.items.firstIndex(where: { $0.title == id && $0.isEnabled }) else { return }
+                            menu.performActionForItem(at: index)
+                            selected = true
+                        }
+                    }
+                    RunLoop.main.add(timer, forMode: .common)
+                    RunLoop.main.add(timer, forMode: .eventTracking)
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            precondition(recoveryControl(role, role: "AXPopUpButton")?.press() == true)
+            wait("native recovery \(role) selection") {
+                selected && recoveryControl(role, role: "AXPopUpButton")?.valueText == id
+            }
+        }
+        wait("recovery initially requires both choices") {
+            recoveryControl("source", role: "AXPopUpButton")?.enabled == true &&
+            recoveryControl("target", role: "AXPopUpButton")?.enabled == true &&
+            recoveryControl("preview")?.enabled == false && recoveryControl("confirm") == nil
+        }
+        pick("source", "main/Slot1.json")
+        precondition(model.repairSourceID == "main/Slot1.json" && !model.canPreviewRepair)
+        precondition(recoveryControl("preview")?.enabled == false)
+        pick("target", "main/Damaged.json")
+        wait("preview enabled") { model.canPreviewRepair && recoveryControl("preview")?.enabled == true }
+        model.confirmRepair() // No write without a preview receipt, even outside the buttons.
         precondition(model.canPreviewRepair)
-        model.previewRepair()
-        wait("Recovery preview") { !model.busy && model.repairPlan != nil }
-        model.confirmRepair()
+        func preview() {
+            precondition(recoveryControl("preview")?.press() == true)
+            wait("only the reviewed selection can be confirmed") {
+                !model.busy && model.repairPlan != nil && recoveryControl("confirm")?.enabled == true
+                    && recoveryControl("changeSelection")?.enabled == true && recoveryControl("preview") == nil
+            }
+        }
+        preview()
+        precondition(recoveryControl("changeSelection")?.press() == true)
+        wait("changing the selection discards the previous confirmation") {
+            model.repairPlan == nil && recoveryControl("confirm") == nil && recoveryControl("preview")?.enabled == true
+                && recoveryControl("source", role: "AXPopUpButton")?.valueText == "main/Slot1.json"
+                && recoveryControl("target", role: "AXPopUpButton")?.valueText == "main/Damaged.json"
+        }
+        preview()
+        precondition(recoveryControl("confirm")?.press() == true)
         wait("Verified recovery receipt") { !model.busy && model.repairReceipt?.previousSnapshotID == "pre-recovery" }
         precondition(model.repairReceipt?.plan.sourceSHA256 == String(repeating: "a", count: 64))
         wait("Recovery Done control") {

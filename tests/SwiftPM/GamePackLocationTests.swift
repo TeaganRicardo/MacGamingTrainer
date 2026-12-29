@@ -153,17 +153,18 @@ final class GamePackLocationTests: XCTestCase {
         XCTAssertEqual(location.workerExecutableURL, canonicalPack.appendingPathComponent("worker/reference_fixture-worker"))
         XCTAssertEqual(location.manifest, manifest)
 
-        // Declared resources resolve through GamePackLocation and TrainerModuleResources.
+        // Declared resources resolve through the same location the mounted Host uses.
         XCTAssertEqual(
             location.resourceURL(relativePath: "commands.json"),
             canonicalPack.appendingPathComponent("commands.json")
         )
         XCTAssertEqual(
-            TrainerModuleResources.url(in: location, relativePath: "reference_fixture.en.json"),
+            location.resourceURL(relativePath: "reference_fixture.en.json"),
             canonicalPack.appendingPathComponent("reference_fixture.en.json")
         )
-        XCTAssertNotNil(TrainerModuleResources.data(in: location, relativePath: "SidebarIcon.icns"))
-        let enObject = try XCTUnwrap(TrainerModuleResources.jsonObject(in: location, relativePath: "reference_fixture.en.json"))
+        XCTAssertNotNil(location.resourceData(relativePath: "SidebarIcon.icns"))
+        let english = try XCTUnwrap(location.resourceData(relativePath: "reference_fixture.en.json"))
+        let enObject = try XCTUnwrap(JSONSerialization.jsonObject(with: english) as? [String: Any])
         XCTAssertNotNil(enObject["entries"])
 
         // Non-resource pack entries and traversal attempts are refused.
@@ -177,10 +178,10 @@ final class GamePackLocationTests: XCTestCase {
             "",
         ] {
             XCTAssertNil(location.resourceURL(relativePath: badPath), badPath)
-            XCTAssertNil(TrainerModuleResources.data(in: location, relativePath: badPath), badPath)
+            XCTAssertNil(location.resourceData(relativePath: badPath), badPath)
         }
 
-        // String table loads exclusively from packLocation without Bundle.main or MGT_MODULE_RESOURCES_ROOT.
+        // String table loads exclusively from the validated Pack.
         let stringTable = TrainerModuleStringTable(packLocation: location)
         XCTAssertTrue(stringTable.hasKey("referenceFixture.metric.gold"))
         XCTAssertEqual(stringTable.string("referenceFixture.metric.gold", language: .en), "Gold")
@@ -199,7 +200,7 @@ final class GamePackLocationTests: XCTestCase {
         try FileManager.default.removeItem(at: commandsFile)
         try FileManager.default.createSymbolicLink(at: commandsFile, withDestinationURL: outsideFile)
         XCTAssertNil(location.resourceURL(relativePath: "commands.json"))
-        XCTAssertNil(TrainerModuleResources.data(in: location, relativePath: "commands.json"))
+        XCTAssertNil(location.resourceData(relativePath: "commands.json"))
         XCTAssertThrowsError(try GamePackLocation.loadStandalonePack(at: packDir)) { error in
             XCTAssertEqual(error as? GamePackValidationError, .symlinkRejected("commands.json"))
         }

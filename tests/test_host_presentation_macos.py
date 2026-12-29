@@ -172,6 +172,7 @@ def main():
         build_probe(
             "host_presentation",
             core=True, harness_sources=[fixtures / "InMemoryDefaults.swift",
+                             fixtures / "TrainerBackendFixture.swift",
                              fixtures / "HostLocalizationBehaviorJourney.swift",
                              fixtures / "HostFeedbackDiagnosticsJourney.swift",
                              fixtures / "HostHotkeyHoldJourney.swift",

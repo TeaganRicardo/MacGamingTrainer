@@ -30,6 +30,7 @@ workspace, baseline = "editor", "original"
 original, draft = 12, None
 attempts = 0
 recovery_attempts = 0
+recovery_previews = 0
 damaged = {"rootId": "main", "relativePath": "Damaged.json"}
 
 
@@ -120,12 +121,13 @@ for line in sys.stdin:
     elif command == "save_editor_preview_recovery":
         assert set(params) == {"source", "target", "language"}
         assert params["source"] == slots[0] and params["target"] == damaged
-        result = {"confirmationId": f"recovery-{recovery_attempts}",
+        recovery_previews += 1
+        result = {"confirmationId": f"recovery-{recovery_previews}",
                   "source": dict(slots[0], kind="currentFile"), "target": damaged,
                   "sourceSHA256": "a" * 64, "targetSHA256": "b" * 64}
     elif command == "save_editor_confirm_recovery":
         assert set(params) == {"confirmationId", "language"}
-        assert params["confirmationId"] == f"recovery-{recovery_attempts}"
+        assert params["confirmationId"] == f"recovery-{recovery_previews}"
         recovery_attempts += 1
         result = {"recovered": True, "verified": True, "source": dict(slots[0], kind="currentFile"),
                   "target": damaged, "sourceSHA256": "a" * 64, "targetSHA256": "b" * 64,
@@ -183,6 +185,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert pending["command"] == "save_editor_query" and pending["params"]["query"] == "old"
     assert [r["params"]["workspaceId"] for r in commands if r["command"] == "save_editor_close"] == ["editor", "editor"]
     recovery = [r for r in commands if r["command"].startswith("save_editor_") and r["command"].endswith("_recovery")]
-    assert [r["command"] for r in recovery] == ["save_editor_preview_recovery", "save_editor_confirm_recovery"] * 2
-    assert [r["params"]["confirmationId"] for r in recovery if r["command"] == "save_editor_confirm_recovery"] == ["recovery-0", "recovery-1"]
+    preview, confirm = "save_editor_preview_recovery", "save_editor_confirm_recovery"
+    assert [r["command"] for r in recovery] == [preview, preview, confirm, preview, confirm]
+    # The first confirmation retired when the player returned to the pickers.
+    assert [r["params"]["confirmationId"] for r in recovery if r["command"] == confirm] == ["recovery-2", "recovery-3"]
     print("core_save_editor_offline_macos_ok")

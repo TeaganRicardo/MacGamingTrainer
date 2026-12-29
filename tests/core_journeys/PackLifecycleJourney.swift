@@ -565,6 +565,81 @@ private func holdCopy(_ directory: URL) throws {
     guard !context.session.isStarted else { fail("The original Worker did not exit") }
 }
 
+@MainActor
+private func withPacksSheet(_ app: Journey, retainingRemoveID: String? = nil, _ inspect: (NSView) -> Void) {
+    // This journey simulates multiple process restarts in one run. Drain
+    // the dismissed AppKit sheet before retiring its library and copy leases.
+    autoreleasepool {
+        enableNativeAccessibility()
+        let host = NSHostingView(rootView: Color.clear
+            .modifier(TrainerPacksPresentation(library: app.library))
+            .trainerTheme(.standard).environmentObject(app.localization))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 900, height: 670),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.close() }
+        let done = app.localization.localized("host.done")
+        @MainActor func open() -> NSView {
+            app.library.isPresented = true
+            app.wait("the Modules sheet") {
+                guard let sheet = window.attachedSheet?.contentView else { return false }
+                return namedNativeControl(sheet, role: "AXButton", name: done)?.enabled == true
+            }
+            return window.attachedSheet!.contentView!
+        }
+        let sheet: NSView
+        if let id = retainingRemoveID {
+            // Closing the presentation binding bypasses the Done action. A
+            // retained native control must not act on the reopened sheet.
+            let retired = open()
+            guard let remove = namedNativeControl(retired, role: "AXButton", name: id), remove.enabled,
+                  let dismiss = namedNativeControl(retired, role: "AXButton", name: done),
+                  let notice = app.library.notice else { fail("Missing original Modules controls or notice") }
+            app.library.isPresented = false
+            app.wait("externally dismissed Modules sheet") { window.attachedSheet == nil }
+            sheet = open()
+            _ = remove.press()
+            _ = dismiss.press()
+            // Removal clears the notice synchronously before touching disk.
+            guard app.library.notice == notice && app.library.isPresented else {
+                fail("Dismissed Modules controls removed a folder or closed the new sheet")
+            }
+        } else {
+            sheet = open()
+        }
+        inspect(sheet)
+        guard namedNativeControl(sheet, role: "AXButton", name: done)?.press() == true else {
+            fail("Missing Modules Done button")
+        }
+        app.wait("dismissed Modules presentation") { !app.library.isPresented && window.attachedSheet == nil }
+    }
+}
+
+@MainActor
+private func verifyPendingModule(_ app: Journey, update: String? = nil, hold: String) {
+    withPacksSheet(app) { sheet in
+        for language in [TrainerPresentationLanguage.zhCN, .en] {
+            let strings = app.localization
+            strings.language = language
+            let status = update.map { strings.localized("host.modules.updating", arguments: [$0]) }
+                ?? strings.localized("host.modules.removing")
+            let message = status + " " + strings.localized(hold)
+            app.wait("localized pending module status and per-row actions in \(language)") {
+                sheet.layoutSubtreeIfNeeded()
+                let controls = nativeAccessibilityControls(sheet)
+                func removable(_ id: String) -> Bool? {
+                    controls.first { $0.role == "AXButton" && $0.identifier == "host.modules.remove." + id }?.enabled
+                }
+                return controls.contains { $0.text == message }
+                    && controls.contains { $0.text == strings.localized("host.modules.installed") }
+                    && removable(Journey.game) == (update != nil) && removable(Journey.other) == true
+            }
+        }
+    }
+}
+
 /// The first trial schedules a check on the main queue. Give it a turn
 /// during the next install, as a target probe can do while opening a page.
 @MainActor
@@ -625,6 +700,7 @@ private func coldStart(_ packs: URL) throws {
     }
     try FileManager.default.removeItem(at: item)
     app.wait("the removal that waits") { app.status() == .removing(hold: .toolWindow) }
+    verifyPendingModule(app, hold: "host.modules.hold.toolWindow")
     seen = app.log.count
     try allow(0o300)
     app.install("damaged")
@@ -671,8 +747,24 @@ private func coldStart(_ packs: URL) throws {
     guard app.library.notice?.key == "host.modules.refused.archive", FileManager.default.fileExists(atPath: saved.path) else {
         fail("An earlier removal replaced the notice of a later drop")
     }
-    app.library.remove(app.row("saved.zip")!)
-    app.wait("the removed item") { app.row("saved.zip") == nil && !FileManager.default.fileExists(atPath: saved.path) }
+    let removeID = "host.modules.remove.saved.zip"
+    withPacksSheet(app, retainingRemoveID: removeID) { sheet in
+        let archive = app.localization.localized("host.modules.refused.archive", arguments: [zip.lastPathComponent])
+        let damaged = app.localization.localized("host.modules.refused.damaged", arguments: ["saved.zip"])
+        app.wait("the drop notice and the refused folder are distinct") {
+            sheet.layoutSubtreeIfNeeded()
+            let controls = nativeAccessibilityControls(sheet)
+            return controls.contains { $0.text == archive } && controls.contains { $0.text == damaged }
+                && controls.contains { $0.identifier == removeID && $0.enabled }
+        }
+        guard namedNativeControl(sheet, role: "AXButton", name: removeID)?.press() == true else {
+            fail("Could not remove the refused fixture folder")
+        }
+        app.wait("the removed item") {
+            app.row("saved.zip") == nil && !FileManager.default.fileExists(atPath: saved.path)
+                && namedNativeControl(sheet, role: "AXButton", name: removeID) == nil
+        }
+    }
     // The player removes version 1 in the moment that version 2 takes its place.
     try FileManager.default.removeItem(at: item)
     try FileManager.default.copyItem(at: packs.appendingPathComponent("v2"), to: item)
@@ -796,6 +888,7 @@ private func changes(_ app: Journey, game: String) throws {
     func held(by hold: TrainerGameHold) -> Bool { app.status() == .updating(version: "2.0.0", hold: hold) }
     app.install("v2")
     app.wait("the connected game") { held(by: .connected) }
+    verifyPendingModule(app, update: "2.0.0", hold: "host.modules.hold.connected")
     guard app.library.notice == nil else { fail("A new drop kept the refusal of the last one") }
     app.toggleEnabled()
     app.wait("the open tool window") { held(by: .toolWindow) }
@@ -1520,9 +1613,13 @@ private final class JourneyApplication: NSApplication {
 }
 
 @main
-struct PackLifecycleJourney {
+struct PackRootJourney {
     @MainActor
     static func main() throws {
+        if CommandLine.arguments.dropFirst().first == "declared" {
+            try DeclaredPackJourney.main()
+            return
+        }
         JourneyApplication.shared.setActivationPolicy(.accessory)
         let packs = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
         if CommandLine.arguments[1] == "hold-copy" {

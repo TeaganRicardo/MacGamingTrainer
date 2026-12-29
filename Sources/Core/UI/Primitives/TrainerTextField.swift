@@ -578,6 +578,11 @@ package struct TrainerTextField: NSViewRepresentable {
         if field.accessibilityIdentifier() != identifier {
             field.setAccessibilityIdentifier(identifier)
         }
+        // AppKit exposes the cell as AXTextField, including while the
+        // native editor has focus. Keep its identifier on the same owner.
+        if let cell = field.cell as? NSTextFieldCell, cell.accessibilityIdentifier() != identifier {
+            cell.setAccessibilityIdentifier(identifier)
+        }
         if field.font != font {
             field.font = font
         }
