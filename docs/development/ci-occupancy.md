@@ -63,12 +63,17 @@ python3 Tools/ci_occupancy.py --window 'START..END' --capture cohort.json
 python3 Tools/ci_occupancy.py --input cohort.json
 ```
 
-Use an authenticated, read-only GitHub CLI session. The ledger includes every attempt of a completed workflow. It deduplicates
-carry-forward jobs by name, runner, start and end. It sums elapsed time on assigned runners,
-including executed portions of failed and cancelled jobs and reruns. The report separates planning and aggregate checks from product work for
-comparison with the historical baseline. For total occupancy, use
-`occupiedSeconds`. Workflow wall time also includes queueing and can be
-shorter than the sum of concurrent jobs.
+Use an authenticated, read-only GitHub CLI session. The ledger checks the job
+count for each attempt and counts carried-forward jobs once by name, runner,
+start and end. It includes executed portions of failures, cancellations and
+reruns. `occupiedSeconds` includes product work, planning, runner selection
+and aggregate gates. Use `substantiveSeconds` for the historical comparison.
+
+Each assigned job reports `pickupSeconds` from job creation to runner start.
+Missing or out-of-order timestamps yield `null`. Filter out those entries
+when measuring pickup. Time spent waiting for a dependent job to be created
+is separate. Workflow wall time includes both waits and can still be shorter
+than the sum of concurrent jobs.
 
 Compare private Core, a single expensive Pack and full verification separately.
 Record the exact source, tree, runner and toolchain, cache hits and setup,

@@ -13,7 +13,7 @@ VERIFY = "build2-macos.yml"
 WORKFLOWS = {VERIFY, "linux-contracts.yml", "native-speed-preview.yml"}
 # Keep the historical ledger's substantive jobs, plus independent Packs and
 # compatibility. Scope and aggregate checks are separate rather than hidden.
-COORDINATION = {"scope", "build", "backend-contracts", "preview-check"}
+COORDINATION = {"route", "scope", "build", "backend-contracts", "preview-check"}
 
 
 def instant(value):
@@ -33,6 +33,14 @@ def workflow_file(run):
     return run["path"].split("@", 1)[0].rsplit("/", 1)[-1]
 
 
+def complete_entries(pages, field, context):
+    entries = [entry for page in pages for entry in page[field]]
+    if (not pages or any(page["total_count"] != len(entries) for page in pages)
+            or len({entry["id"] for entry in entries}) != len(entries)):
+        raise ValueError(f"incomplete Actions {context}")
+    return entries
+
+
 def collect(repo, window, run_ids):
     if run_ids:
         runs = [api(repo, f"actions/runs/{run}") for run in run_ids]
@@ -45,8 +53,8 @@ def collect(repo, window, run_ids):
             if event == "push":
                 params["branch"] = "main"
             pages = api(repo, "actions/runs", **params)
-            fetched = [run for page in pages for run in page["workflow_runs"]]
-            if len(fetched) != pages[0]["total_count"] or len(fetched) >= 1000:
+            fetched = complete_entries(pages, "workflow_runs", "window, use a shorter interval")
+            if len(fetched) >= 1000:
                 raise ValueError("incomplete Actions window, use a shorter interval")
             runs.extend(run for run in fetched if workflow_file(run) in WORKFLOWS)
     records = []
@@ -56,8 +64,8 @@ def collect(repo, window, run_ids):
         attempts = []
         for number in range(1, run["run_attempt"] + 1):
             path = f"actions/runs/{run['id']}/attempts/{number}/jobs"
-            jobs = [job for page in api(repo, path, per_page=100) for job in page["jobs"]]
-            attempts.append(jobs)
+            pages = api(repo, path, per_page=100)
+            attempts.append(complete_entries(pages, "jobs", f"jobs for run {run['id']}, attempt {number}"))
         records.append({"run": run, "attempts": attempts})
     return records
 
@@ -95,7 +103,11 @@ def summarize(records, window=None):
                 if key in seen:
                     continue
                 seen.add(key)
-                duration = (instant(job["completed_at"]) - instant(job["started_at"])).total_seconds()
+                # A retry may list a prior job with a new creation time and
+                # its original start. Deduplicate before measuring pickup.
+                start = instant(job["started_at"])
+                pickup = (start - instant(job["created_at"])).total_seconds() if job.get("created_at") else None
+                duration = (instant(job["completed_at"]) - start).total_seconds()
                 if duration < 0:
                     raise ValueError(f"job {job['id']} has invalid timing")
                 steps = {}
@@ -108,6 +120,7 @@ def summarize(records, window=None):
                     name = step["name"]
                     steps[name] = steps.get(name, 0) + seconds
                 occupied.append({"id": job["id"], "name": job["name"], "attempt": attempt_number,
+                                 "pickupSeconds": pickup if pickup is not None and pickup >= 0 else None,
                                  "runner": job.get("runner_name"), "labels": job.get("labels", []),
                                  "conclusion": job["conclusion"], "seconds": duration, "steps": steps,
                                  "coordination": job["name"] in COORDINATION})
