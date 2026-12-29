@@ -455,6 +455,56 @@ private func verifyRetainedSearch() {
 }
 
 @MainActor
+private func verifyLargeSearchResults() {
+    struct Row: Identifiable { let id: Int }
+    let rows = (0..<240).map(Row.init)
+    let query = RetainedSearchQuery()
+    var rendered: Set<Int> = []
+    let field = TrainerWorkbenchSearchField(
+        text: Binding(get: { query.text }, set: { query.text = $0 }),
+        placeholder: "Search", clearLabel: "Clear", emptyLabel: "Empty",
+        search: { $0 == "all" ? rows : [rows[0]] },
+        title: { row in
+            rendered.insert(row.id)
+            return "Item \(row.id)"
+        },
+        detail: { _ in "Inventory" }, icon: { _ in .declared("controls") },
+        onNavigate: { _ in fail("scrolling a result should not navigate") }
+    )
+    let host = NSHostingView(rootView: field.trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 260),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func scrollView(_ view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap(scrollView).first
+    }
+    func resultViewport() -> NSScrollView? {
+        NSApp.windows.lazy.filter { $0 !== window && $0.isVisible }
+            .compactMap(\.contentView).compactMap(scrollView).first
+    }
+    host.layoutSubtreeIfNeeded()
+    query.text = "all"
+    waitWindow(host, message: "large result viewport") {
+        guard let scroll = resultViewport(), let document = scroll.documentView else { return false }
+        return rendered.contains(0) && document.bounds.height > scroll.contentView.bounds.height
+    }
+    check(!rendered.contains(rows.last!.id), "opening results constructed the entire offscreen catalog")
+    let scroll = resultViewport()!, clip = scroll.contentView
+    clip.scroll(to: NSPoint(x: 0, y: scroll.documentView!.bounds.height - clip.bounds.height))
+    scroll.reflectScrolledClipView(clip)
+    waitWindow(host, message: "scrolling reached the final result") { rendered.contains(rows.last!.id) }
+    query.text = "first"
+    waitWindow(host, message: "narrowing a scrolled catalog exposed its one result") {
+        guard let document = resultViewport()?.documentView else { return false }
+        return document.bounds.height <= clip.bounds.height && clip.bounds.minY == 0
+    }
+}
+
+@MainActor
 private func verifyHostTemplateResolution() {
     let names = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
     let count = "host.save.fileCount"
@@ -486,6 +536,7 @@ func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     verifyNativeVisibilityOwnership()
+    verifyLargeSearchResults()
     verifyPopupRefresh()
     verifyPopupNaturalSize()
     verifyPackPickerRefresh()

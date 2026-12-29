@@ -119,7 +119,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
             ScrollViewReader { scroll in
                 ZStack {
                     ScrollView {
-                        VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
                             ForEach(entries) { entry in
                                 let available = isAvailable(entry)
                                 let navigable = canNavigate(entry)
