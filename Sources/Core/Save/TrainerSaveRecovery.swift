@@ -123,10 +123,15 @@ package final class TrainerSaveRecoveryState: ObservableObject {
         case unconfirmed(TrainerSaveRecoveryPlan)
     }
 
+    enum InventoryChange {
+        case acknowledged
+        case verified(editor: ObjectIdentifier, lifecycle: UUID)
+    }
+
     @Published private var outstanding: Outstanding?
     weak var saveManager: TrainerSaveManagerModel?
     @Published package private(set) var revision = UUID()
-    let didAcknowledgeReview = PassthroughSubject<Void, Never>()
+    let inventoryChanges = PassthroughSubject<InventoryChange, Never>()
 
     package init() {}
 
@@ -166,7 +171,7 @@ package final class TrainerSaveRecoveryState: ObservableObject {
         guard unconfirmed != nil else { return }
         outstanding = nil
         saveManager?.acknowledgeUnconfirmedWrite(id: revision)
-        didAcknowledgeReview.send()
+        inventoryChanges.send(.acknowledged)
     }
 }
 
@@ -294,6 +299,7 @@ package extension TrainerRecoverableSaveDocument {
             recovery.failure = TrainerTextToken(key: "host.save.error.recoveryConfirmationRequired")
             return
         }
+        let editor = ObjectIdentifier(self)
         sendRepair(
             "save_editor_confirm_recovery", params: ["confirmationId": plan.confirmationID, "language": language.rawValue], timeout: 30,
             onWriteOutcome: { [repairState] outcome in
@@ -304,6 +310,7 @@ package extension TrainerRecoverableSaveDocument {
                         : reply.failure?.outcomeUnknown == true
                     if reply.success && !unknown {
                         repairState.saveManager?.refreshAfterEditorWrite(lifecycle: prepared.lifecycle)
+                        repairState.inventoryChanges.send(.verified(editor: editor, lifecycle: prepared.lifecycle))
                     }
                 case .failure(let failure): unknown = failure.outcomeUnknown
                 }

@@ -190,7 +190,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     /// A Worker without the recovery commands can still name damaged saves.
     private let offersRecovery: Bool
     private var repairObserver: AnyCancellable?
-    private var repairReviewObserver: AnyCancellable?
+    private var recoveryInventoryObserver: AnyCancellable?
     package var hasPendingRecoveryEdits: Bool {
         confirmingRead || confirmingClose || hasUnsavedDrafts || applying || editingRow != nil
             || !activeEdits.isEmpty || !failedDrafts.isEmpty
@@ -417,11 +417,15 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package func refreshInventory(openDefault: Bool = false) {
-        // Either Save Manager or another Editor can clear the shared review.
-        // Every open inventory then needs to re-read its own set of files.
-        if repairReviewObserver == nil {
-            repairReviewObserver = repairState.didAcknowledgeReview.sink { [weak self] in
-                self?.refreshInventory()
+        // Every open inventory follows a shared acknowledgment or repair.
+        // The writer refreshes separately when its receipt is dismissed.
+        if recoveryInventoryObserver == nil {
+            recoveryInventoryObserver = repairState.inventoryChanges.sink { [weak self] change in
+                guard let self else { return }
+                if case let .verified(editor, lifecycle) = change {
+                    guard editor != ObjectIdentifier(self), lifecycle == self.client.backendLifecycleID else { return }
+                }
+                self.refreshInventory()
             }
         }
         // A new listing retires the old recovery choices and one-use preview,
@@ -1206,7 +1210,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         failedDrafts = []
         receipt = nil
         dismissDetail()
-        repairReviewObserver = nil
+        recoveryInventoryObserver = nil
         recoveryInventoryLifecycle = nil
         recovery = TrainerSaveRecoveryDraft()
         client.retireAndClose()

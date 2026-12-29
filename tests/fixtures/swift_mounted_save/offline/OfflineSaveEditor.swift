@@ -570,6 +570,12 @@ import SwiftUI
         _ = cancel.press()
         _ = cancelledConfirm.press()
         precondition(!model.busy && model.repairPlan?.confirmationID == reopenedPreview)
+        let sibling = TrainerSaveEditorModel(session: session, snapshotID: "source-backup", repairState: recoveryState)
+        sibling.refreshInventory()
+        wait("Backup sees the same damaged slot") { !sibling.busy && !sibling.recoveryTargets.isEmpty }
+        sibling.selectRepairSource("main/Slot1.json")
+        sibling.selectRepairTarget("main/Damaged.json")
+        precondition(sibling.canPreviewRepair)
         let gate = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("hold-manager-read")
         try Data().write(to: gate)
         precondition(recoveryControl("confirm")?.press() == true)
@@ -584,6 +590,14 @@ import SwiftUI
         }
         precondition(!manager.canDelete("manual") && manager.snapshots.map(\.id) == ["auto-edit", "manual"])
         precondition(model.repairReceipt?.previousSnapshotID == "pre-recovery" && manager.unconfirmedWrites.isEmpty)
+        wait("Sibling retires the repaired slot while the receipt is visible") {
+            !sibling.busy && sibling.recoveryInventoryFailure == nil && sibling.sourceIssues.isEmpty
+                && sibling.recoveryTargets.isEmpty && sibling.repairTargetID.isEmpty
+        }
+        precondition(!sibling.canPreviewRepair && !sibling.recoverySources.isEmpty)
+        sibling.close()
+        // The next scenario starts with a new damaged slot at the same path.
+        try FileManager.default.removeItem(at: gate.deletingLastPathComponent().appendingPathComponent("repaired"))
         manager.refresh()
         wait("Recovery Done control") {
             sheet.layoutSubtreeIfNeeded()
