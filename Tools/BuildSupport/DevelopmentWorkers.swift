@@ -185,7 +185,7 @@ enum BuildDevelopmentWorkers {
         var files = ["module.json": try text(module["manifestPath"], "manifestPath")]
         for resource in module["appResources"] as! [[String: Any]] {
             let destination = try text(resource["destination"], "destination")
-            if destination.hasSuffix(".json") { files[destination] = try text(resource["source"], "source") }
+            files[destination] = try text(resource["source"], "source")
         }
         return try files.mapValues { try Data(contentsOf: root.appendingPathComponent($0)) }
     }

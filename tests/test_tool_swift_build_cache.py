@@ -240,6 +240,28 @@ class FixtureWorkerBuildTests(unittest.TestCase):
     def product(self, mode="debug"):
         return self.root / "scratch" / GAME / mode / PRODUCT
 
+    def test_development_snapshot_copies_every_declared_resource(self):
+        tool = compile_build_tool(self.root / "tool")
+        module = self.declaration.parent
+        script = module / "resources/example.lua"
+        script.write_text("return 1\n")
+        raw = json.loads(self.declaration.read_bytes())
+        raw["appResources"].append({"source": "resources/example.lua", "destination": "scripts/example.lua"})
+        self.declaration.write_text(json.dumps(raw))
+        resources = {item["destination"]: module / item["source"] for item in raw["appResources"]}
+        resources["module.json"] = self.declaration
+        args = [tool, "build-development-worker", self.project, GAME]
+        first = self.root / "first" / "worker"
+        subprocess.run([*args, first, "--snapshot-runtime"], check=True)
+        for destination, source in resources.items():
+            with self.subTest(path=destination):
+                self.assertEqual((first.parent / "runtime" / destination).read_bytes(), source.read_bytes())
+        second = self.root / "second" / "worker"
+        script.write_text("return 2\n")
+        subprocess.run([*args, second, "--snapshot-runtime"], check=True)
+        self.assertEqual((first.parent / "runtime/scripts/example.lua").read_text(), "return 1\n")
+        self.assertEqual((second.parent / "runtime/scripts/example.lua").read_bytes(), script.read_bytes())
+
     def test_standalone_worker_target_uses_the_selected_module(self):
         # A standalone export has no app.json: its own floor must win over the
         # build machine. Linux workers remain native unless the caller opts in.

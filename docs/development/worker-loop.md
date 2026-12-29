@@ -10,6 +10,8 @@ bash Tools/build_swift_worker.sh GAME_ID --development --output /tmp/worker
 
 `--development` recompiles only the changed files and prints what it compiled. A failed build leaves the last working executable in place. Add `--clean` to start over. Without `--development` you get the optimized build that a pack ships; add `--typecheck` to only check the code.
 
+To keep a private copy of the runtime data, add `--snapshot-runtime` and choose an output in a fresh directory. The build copies `module.json` and every file listed in `appResources` into `runtime/` beside the Worker, preserving each destination path. The pack builder handles native libraries.
+
 To try the change in the App, [build the pack](game-pack-workbench.md#try-a-pack) and drop it on the window again. Keep the same `packVersion`: Core sees that the content changed.
 
 ## Send commands to it

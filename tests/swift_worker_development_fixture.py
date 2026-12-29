@@ -165,7 +165,6 @@ def check_runtime_snapshots(project):
     spec = json.loads(original)
     sources = {"module.json": manifest, **{
         item["destination"]: module / item["source"] for item in spec["appResources"]
-        if item["destination"].endswith(".json")
     }}
     first = project / "first-snapshot" / "worker"
     second = project / "second-snapshot" / "worker"
