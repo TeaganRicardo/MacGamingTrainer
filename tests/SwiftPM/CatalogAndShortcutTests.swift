@@ -478,6 +478,33 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertTrue(Set(generatedDefaults.map { "\($0.keyCode):\($0.modifiers)" }).count == HotkeyChord.defaultShortcutCapacity)
     }
 
+    func testProfileBooleanFieldsCannotClaimAnUnmodifiedKey() throws {
+        enum Action: String, CaseIterable { case badKey, badMask, a, s }
+        let layout = TrainerHotkeyLayout.defaultLayout(orderedActions: Action.allCases, dedicated: [:])
+        let defaults = ShortcutMemoryDefaults()
+        func open() -> TrainerShortcutStore<Action> {
+            TrainerShortcutStore(orderedActions: Action.allCases, defaultLayout: layout, lockedActions: [:],
+                                 storage: TrainerShortcutStorage(moduleID: "sample", defaults: defaults))
+        }
+        let data = Data(#"""
+        {"result":{"shortcuts":{
+            "badKey":{"keyCode":true,"modifiers":0,"keyLabel":"X"},
+            "badMask":{"keyCode":8,"modifiers":false,"keyLabel":"C"},
+            "a":{"keyCode":0,"modifiers":0,"keyLabel":"A"},
+            "s":{"keyCode":1,"modifiers":0,"keyLabel":"S"}
+        }}}
+        """#.utf8)
+        let shortcuts = try XCTUnwrap(TrainerJSON.receipt(with: data)?.object("result")?["shortcuts"] as? [String: Any])
+        var store = open()
+        XCTAssertEqual(store.applyProfile(shortcuts), .applied)
+        for current in [store, open()] {
+            XCTAssertEqual(current.chord(.badKey), layout[.badKey])
+            XCTAssertEqual(current.chord(.badMask), layout[.badMask])
+            XCTAssertEqual(current.chord(.a), HotkeyChord(keyCode: 0, modifiers: 0, keyLabel: "A"))
+            XCTAssertEqual(current.chord(.s), HotkeyChord(keyCode: 1, modifiers: 0, keyLabel: "S"))
+        }
+    }
+
     func testShortcutOverridesAndLayoutVersionIsolation() {
         enum SampleShortcutAction: String, CaseIterable, Hashable {
             case alpha, beta, disableAll
