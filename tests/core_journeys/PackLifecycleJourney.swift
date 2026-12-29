@@ -67,6 +67,7 @@ private final class Journey {
     nonisolated static let trialSeconds: TimeInterval = 3
     nonisolated static let game = "reference_pack", other = "other_pack"
     let packs: URL
+    let directory: URL?
     let defaults = InMemoryDefaults()
     var protectedShortcutNamespaces: Set<String> = []
     var log: [String] = []
@@ -76,8 +77,10 @@ private final class Journey {
     var application: TrainerApplicationCoordinator!
     var library: TrainerPackLibrary!
 
-    init(packs: URL, readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
+    init(packs: URL, directory: URL? = nil,
+         readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.packs = packs
+        self.directory = directory
         self.readManifest = readManifest
         open()
     }
@@ -99,7 +102,7 @@ private final class Journey {
         localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
         localization.language = .en
         application = TrainerApplicationCoordinator(contexts: [], localization: localization)
-        library = TrainerPackLibrary(application: application, store: TrainerPackStore(readManifest: readManifest),
+        library = TrainerPackLibrary(application: application, store: TrainerPackStore(directory: directory, readManifest: readManifest),
                                      defaults: defaults, trialSeconds: Self.trialSeconds,
                                      protectedShortcutNamespaces: protectedShortcutNamespaces) { [weak self] in
             self?.log.append($0)
@@ -1035,6 +1038,43 @@ private func coldStart(_ packs: URL) throws {
     app.quit()
 }
 
+/// Pause the first source until a second action on its game has completed.
+/// The other game in the original drop must still finish.
+@MainActor
+private func delayedDrops(_ packs: URL) throws {
+    for removing in [false, true] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pack-drop-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let paused = Mutex(false), resume = DispatchSemaphore(value: 0)
+        let app = Journey(packs: packs, directory: directory) { url in
+            if url.deletingLastPathComponent().lastPathComponent == "v1" {
+                paused.withLock { $0 = true }
+                guard resume.wait(timeout: .now() + 15) == .success else { fail("Earlier drop never resumed") }
+            }
+            return try Data(contentsOf: url)
+        }
+        defer { app.quit() }
+        func installSecond() {
+            app.install("v2")
+            app.wait("completed version 2") { app.version() == "2.0.0" && app.status() == .installed }
+        }
+        if removing { installSecond() }
+        app.install("v1", "other")
+        app.wait("a drop waiting on its source") { paused.withLock { $0 } }
+        if removing {
+            app.remove()
+            app.wait("the requested removal") { app.context() == nil && app.row(Journey.game) == nil }
+        } else { installSecond() }
+        resume.signal()
+        app.wait("the next source in the earlier drop") { app.status(Journey.other) == .installed }
+        let installed = try app.library.store.items().map { try $0.result.get().manifest }
+        guard installed.filter({ $0.id == Journey.game }).map(\.packVersion) == (removing ? [] : ["2.0.0"]),
+              app.version() == (removing ? nil : "2.0.0") else {
+            fail("A late drop undid a later update or removal")
+        }
+    }
+}
+
 /// Every reason to wait, one after another, and only for the game's own page.
 /// Everything that depends on whether the game runs is here: both halves see its process.
 @MainActor
@@ -1883,6 +1923,7 @@ struct PackRootJourney {
             try holdCopy(packs)
         } else if CommandLine.arguments[1] == "startup" {
             try coldStart(packs)
+            try delayedDrops(packs)
         } else {
             let app = Journey(packs: packs)
             switch CommandLine.arguments[1] {

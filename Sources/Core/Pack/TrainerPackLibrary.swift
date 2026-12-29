@@ -57,6 +57,7 @@ package final class TrainerPackLibrary: ObservableObject {
 
     /// Counts drops and removals.
     private var lastRequest = 0
+    private let history = TrainerPackStore.Request.History()
     private var items: [TrainerPackStore.Item] = []
     /// The last look could not list the folder. `items` is what was found before.
     private var unlisted = false
@@ -142,21 +143,25 @@ package final class TrainerPackLibrary: ObservableObject {
 
     // MARK: Player actions
 
+    private func nextRequest() -> TrainerPackStore.Request {
+        lastRequest += 1
+        return .init(number: lastRequest, history: history)
+    }
+
     package func install(_ sources: [URL]) {
         let store = store
         notice = nil
-        lastRequest += 1
-        let request = lastRequest
+        let request = nextRequest()
         Task { [weak self] in
             for source in sources {
                 let problem = await Task.detached { () -> TrainerPackStore.Problem? in
-                    do { try store.install(from: source); return nil } catch { return .init(error) }
+                    do { try store.install(from: source, request: request); return nil } catch { return .init(error) }
                 }.value
                 guard let self else { return }
                 if let problem {
                     self.log("Game pack \(source.lastPathComponent) not installed: \(problem)")
                     // A slow earlier request does not talk over the last one.
-                    if request == self.lastRequest { self.notice = problem.token(source.lastPathComponent) }
+                    if request.number == self.lastRequest { self.notice = problem.token(source.lastPathComponent) }
                 }
             }
             self?.scan()
@@ -172,24 +177,23 @@ package final class TrainerPackLibrary: ObservableObject {
         // Folder observations can advance before reconciliation publishes
         // the next rows. Never substitute the newly listed items here.
         guard listed.map(\.removalTarget) == row.removal.targets else { return }
-        lastRequest += 1
-        let request = lastRequest
+        let request = nextRequest()
         // The name may stand for another pack by now.
         guard !unlisted else {
             notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
             scan()
             return
         }
-        let store = store
+        let store = store, gameID = row.gameID
         notice = nil
         Task { [weak self] in
             let failure = await Task.detached { () -> String? in
-                do { try store.remove(listed); return nil } catch { return String(describing: error) }
+                do { try store.remove(listed, for: gameID, request: request); return nil } catch { return String(describing: error) }
             }.value
             guard let self else { return }
             if let failure {
                 self.log("Game pack \(row.id) not removed: \(failure)")
-                if request == self.lastRequest {
+                if request.number == self.lastRequest {
                     self.notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
                 }
             }

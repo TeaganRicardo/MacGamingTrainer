@@ -175,6 +175,16 @@ package struct TrainerPackStore: Sendable {
     /// What the player wants to remove is no longer in its place.
     private struct Replaced: Error {}
 
+    /// A Host can finish staging one drop after a later drop or removal.
+    /// Only requests from that same Host have a comparable order.
+    struct Request: Sendable {
+        final class History: Sendable {
+            fileprivate let committed = Mutex([String: Int]())
+        }
+        let number: Int
+        let history: History
+    }
+
     static let itemExtension = "mgtpack"
     private static let fingerprintLength = 16
     let directory: URL
@@ -252,7 +262,7 @@ package struct TrainerPackStore: Sendable {
 
     /// Put a pack from anywhere into the folder, replacing the same game's item.
     /// The previous item stays until the new one is complete and verified.
-    func install(from source: URL) throws {
+    func install(from source: URL, request: Request? = nil) throws {
         let source = source.standardizedFileURL
         guard !isArchive(source) else { throw Archive() }
         let offered = try candidate(at: source, item: source.lastPathComponent)
@@ -268,10 +278,10 @@ package struct TrainerPackStore: Sendable {
         let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
-        try withItemMutation {
+        let id = offered.manifest.id
+        try withItemMutation(for: id, request: request) {
             // The player may have renamed items, so a name does not say which game it holds.
             let listed = try items()
-            let id = offered.manifest.id
             let matches = listed.compactMap { try? $0.result.get() }.filter { $0.manifest.id == id }
             let current = matches.count == 1 ? nil : lastActive(id: id)?.version
             let ownerMatch = matches.max { $0.ranksBelow($1, current: current) }?.item
@@ -318,9 +328,9 @@ package struct TrainerPackStore: Sendable {
     /// Check the entire reviewed set before deleting its first copy. The
     /// lease serializes Core writers. Finder can still change a later target,
     /// so repeat its identity check immediately before each removal.
-    func remove(_ listed: [Item]) throws {
+    func remove(_ listed: [Item], for gameID: String? = nil, request: Request? = nil) throws {
         guard !listed.isEmpty else { return }
-        try withItemMutation {
+        try withItemMutation(for: gameID, request: request) {
             let present = listed.count == 1 ? listed : try listed.filter { try verifiedURL($0) != nil }
             for target in present {
                 if let url = try verifiedURL(target) { try files.removeItem(at: url) }
@@ -356,10 +366,18 @@ package struct TrainerPackStore: Sendable {
     }
 
     /// One transaction for App-originated folder item changes across processes.
-    private func withItemMutation<T>(_ body: () throws -> T) throws -> T {
+    private func withItemMutation(for id: String?, request: Request?, _ body: () throws -> Void) throws {
         let lock = active.appendingPathComponent(".leases/items.lock")
         let lease = try VersionLease(lock, exclusive: true, blocking: true)
-        return try withExtendedLifetime(lease, body)
+        try withExtendedLifetime(lease) {
+            guard let id, let request else { return try body() }
+            try request.history.committed.withLock { latest in
+                // Sources in a single drop share a number and run in order.
+                guard latest[id, default: 0] <= request.number else { return }
+                try body()
+                latest[id] = request.number
+            }
+        }
     }
 
     private func copyVerified(_ candidate: Candidate, to destination: URL) throws {
