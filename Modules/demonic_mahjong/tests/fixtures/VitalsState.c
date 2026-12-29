@@ -4,6 +4,8 @@
 #include "MailboxProtocol.h"
 #include "MahjongVitals.h"
 #include "MahjongGuardOwners.h"
+#include "MahjongChallengeState.h"
+#include "MahjongCorpsePoison.h"
 
 struct Il2CppClass { int id; };
 struct Il2CppObject { Class *klass; int32_t id, ints[4]; Object *refs[7]; uint8_t flag; };
@@ -11,27 +13,27 @@ struct FieldInfo { size_t offset, size; };
 struct MethodInfo { int id; };
 
 static Class unity = {1}, integer = {2}, boolean = {3}, ordinary = {4}, animation = {5};
-static Field root, managerRoot;
+static Field root, managerRoot, corpseRoot;
 #define INT(i) {offsetof(Object,ints[i]),sizeof(int32_t)}
 #define REF(i) {offsetof(Object,refs[i]),sizeof(Object *)}
 static Field i0=INT(0),i1=INT(1),i3=INT(3);
 static Field r0=REF(0),r1=REF(1),r2=REF(2);
 static Field flag={offsetof(Object,flag),1};
-static Method alive={1},identity={2},hp={3},maxhp={4},saveMax={5},soulAdd={6},soulMax={7},lastAnim={8};
-static Object *sceneRoot,*mgrRoot;
+static Method alive={1},identity={2},hp={3},maxhp={4},saveMax={5},soulAdd={6},soulMax={7},lastAnim={8},corpseClear={9},corpseRefresh={10};
+static Object *sceneRoot,*mgrRoot,*poisonRoot;
 static Object resultInt={.klass=&integer},resultBool={.klass=&boolean};
 static Object maxAnim={.klass=&animation,.flag=1},soulAnim={.klass=&animation};
-static Object *refs[128];static uintptr_t next=1;
-static int calls[9];
-static bool replaceOnMax;
+static Object *refs[256];static uintptr_t next=1;
+static int calls[11];
+static bool replaceOnMax, replaceOnClear;
 static bool inited(Class *c){return c!=NULL;}
 static Class *objClass(Object *o){return o->klass;}
 static bool assignable(Class *a,Class *b){return a==b;}
 static void *thread(void){return &root;}
-static void getStatic(Field *f,void *out){assert(f==&root||f==&managerRoot);*(Object **)out=f==&root?sceneRoot:mgrRoot;}
+static void getStatic(Field *f,void *out){assert(f==&root||f==&managerRoot||f==&corpseRoot);*(Object **)out=f==&root?sceneRoot:f==&managerRoot?mgrRoot:poisonRoot;}
 static void getField(Object *o,Field *f,void *out){assert(o&&f);memcpy(out,(char *)o+f->offset,f->size);}
 static void *unbox(Object *o){return o->klass==&boolean?(void *)&o->flag:(void *)&o->ints[0];}
-static uintptr_t weak(Object *o,bool resurrect){assert(o&&!resurrect&&next<128);refs[next]=o;return next++;}
+static uintptr_t weak(Object *o,bool resurrect){assert(o&&!resurrect&&next<256);refs[next]=o;return next++;}
 static Object *target(uintptr_t n){return refs[n];}
 static void freeWeak(uintptr_t n){refs[n]=NULL;}
 static Object *invoke(const Method *method,void *raw,void **args,Exception **exception){
@@ -50,6 +52,8 @@ static Object *invoke(const Method *method,void *raw,void **args,Exception **exc
     }
     case 7: ++calls[7];maxAnim.ints[0]=*(int32_t *)args[0];o->refs[0]=&maxAnim;break;
     case 8:return *(uint8_t *)args[0]?o->refs[0]:o->refs[1];
+    case 9:++calls[9];o->ints[1]=0;if(replaceOnClear)poisonRoot=NULL;break;
+    case 10:++calls[10];o->ints[0]=o->ints[1];break;
     default:assert(false);
     }return NULL;
 }
@@ -144,5 +148,63 @@ int main(void){
     assert(parseVital(&req,&edit));replaceOnMax=true;
     assert(executeVital(edit,&result,&has)==MATCH_UNCONFIRMED&&!has&&saver.ints[1]==2);
     clearVitalsBinding();
+    // An active run can be replaced in-place by New Game while the same
+    // manager, Saver, GameSaver and slot remain. Its previous cap is not owned.
+    challengeRunActive=&flag;challengeRunSeed=&i3;
+    saver.flag=1;saver.ints[3]=111;
+    MatchOwner held;bool active;
+    assert(challengeReleaseSaveState()==CHALLENGE_NO_HOLD);
+    assert(challengeCurrentRun(&held,&active)&&active&&bindMatchOwner(&oneHealth.save,held));
+    oneHealth.previous=6;
+    assert(challengeReleaseSaveState()==CHALLENGE_SAME_SAVE);
+    mgrRoot=NULL;
+    assert(challengeReleaseSaveState()==CHALLENGE_UNKNOWN_SAVE&&oneHealth.save.token[0]);
+    mgrRoot=&manager;
+    saver.ints[3]=222;
+    assert(challengeReleaseSaveState()==CHALLENGE_REPLACED_SAVE&&oneHealth.save.token[0]);
+    saver.ints[3]=111;saver.flag=0;
+    assert(challengeReleaseSaveState()==CHALLENGE_REPLACED_SAVE);
+    saver.flag=1;gameSaver.ints[0]=2;
+    assert(challengeReleaseSaveState()==CHALLENGE_REPLACED_SAVE);
+    gameSaver.ints[0]=1;
+    assert(challengeReleaseSaveState()==CHALLENGE_SAME_SAVE);
+    assert(challengeStandaloneSaveAllowed(OWNER_ABSENT,false,OWNER_ABSENT));
+    assert(challengeStandaloneSaveAllowed(OWNER_PRESENT,true,OWNER_ABSENT));
+    assert(!challengeStandaloneSaveAllowed(OWNER_UNKNOWN,false,OWNER_ABSENT));
+    assert(!challengeStandaloneSaveAllowed(OWNER_PRESENT,false,OWNER_ABSENT));
+    assert(!challengeStandaloneSaveAllowed(OWNER_ABSENT,false,OWNER_UNKNOWN));
+    assert(!challengeStandaloneSaveAllowed(OWNER_ABSENT,false,OWNER_PRESENT));
+    retireChallenge();assert(challengeReleaseSaveState()==CHALLENGE_NO_HOLD);
+    sceneRoot=&scene;replaceOnMax=false;
+    corpseAPI.ready=true;corpseAPI.display=corpseAPI.buff=corpseAPI.interface=&unity;
+    corpseAPI.instance=&corpseRoot;corpseAPI.pipeline=&r0;corpseAPI.displayBuff=&r1;
+    corpseAPI.buffController=&r0;corpseAPI.buffPipeline=&r1;corpseAPI.count=&i0;
+    corpseAPI.clear=&corpseClear;corpseAPI.refresh=&corpseRefresh;
+    Object poisonDisplay={.klass=&unity,.id=7},poisonBuff={.klass=&unity,.id=8,.ints={5,5}};
+    poisonDisplay.refs[0]=&pipeline;poisonDisplay.refs[1]=&poisonBuff;
+    poisonBuff.refs[0]=&poisonDisplay;poisonBuff.refs[1]=&pipeline;poisonRoot=&poisonDisplay;
+    char corpseText[128];assert(formatCorpsePoison(corpseText,sizeof(corpseText))>0);
+    assert(strstr(corpseText,"\"count\":5")&&strlen(corpseBinding.token)==32&&calls[9]==0&&calls[10]==0);
+    CorpsePoisonRequest poisonRequest;
+    snprintf(text,sizeof(text),"clear_corpse_poison:%s",corpseBinding.token);req.length=strlen(text);
+    assert(parseCorpsePoison(&req,&poisonRequest));
+    assert(executeCorpsePoison(poisonRequest,&result,&has)==MATCH_CONFIRMED&&has&&result==0);
+    assert(calls[9]==1&&calls[10]==1&&poisonBuff.ints[1]==0);
+    assert(executeCorpsePoison(poisonRequest,&result,&has)==MATCH_CONFIRMED&&calls[9]==1);
+    poisonBuff.ints[0]=poisonBuff.ints[1]=4;gameSaver.ints[0]=2;
+    assert(executeCorpsePoison(poisonRequest,&result,&has)==MATCH_NOT_STARTED&&!has&&calls[9]==1);
+    gameSaver.ints[0]=1;
+    Object foreignPipeline=pipeline;
+    poisonDisplay.refs[0]=&foreignPipeline;
+    assert(executeCorpsePoison(poisonRequest,&result,&has)==MATCH_NOT_STARTED&&!has);
+    poisonDisplay.refs[0]=&pipeline;
+    Object replacement=poisonBuff;poisonDisplay.refs[1]=&replacement;
+    assert(executeCorpsePoison(poisonRequest,&result,&has)==MATCH_NOT_STARTED&&!has);
+    poisonDisplay.refs[1]=&poisonBuff;
+    assert(formatCorpsePoison(corpseText,sizeof(corpseText))>0);
+    snprintf(text,sizeof(text),"clear_corpse_poison:%s",corpseBinding.token);req.length=strlen(text);
+    assert(parseCorpsePoison(&req,&poisonRequest));replaceOnClear=true;
+    assert(executeCorpsePoison(poisonRequest,&result,&has)==MATCH_UNCONFIRMED&&!has&&calls[9]==2&&calls[10]==1);
+    clearCorpseBinding();
     puts("demonic_mahjong_vitals_state_ok");
 }

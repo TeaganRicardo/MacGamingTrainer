@@ -14,6 +14,20 @@ from build_swift_worker import worker_inputs, FLAGS
 
 with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
     base = Path(directory)
+    # Syntax/type check the actual unified native headers and dispatcher.
+    # Independent fixtures cannot detect cross-lane helper name collisions.
+    # Platform declarations only; this is not Mac or gameplay acceptance.
+    central = (MODULE / "native" / "CommandMailbox.c").read_text()
+    start = central.index('#include "MahjongManaged.h"')
+    end = central.index("static int mgtMailboxRendezvousInstallSlot", start)
+    native_syntax = base / "NativeDispatcherSyntax.c"
+    native_syntax.write_text('#include "NativeSyntaxPlatform.h"\n' + central[start:end])
+    subprocess.run([
+        os.environ.get("CC", "cc"), "-std=c11", "-fsyntax-only", "-Werror",
+        "-Wno-unused-function", "-I", str(MODULE / "native"),
+        "-I", str(ROOT / "Native" / "CommandMailbox"),
+        "-I", str(MODULE / "tests" / "fixtures"), str(native_syntax),
+    ], check=True)
     for name in ("MatchObservation", "VitalsState", "SpeedState", "GuardSemantics", "EconomyState", "TileState", "ScoreMath", "ShopStockPolicy"):
         binary = base / name
         subprocess.run([

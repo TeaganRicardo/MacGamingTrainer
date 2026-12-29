@@ -54,6 +54,7 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongMatchMutations.h"
 #include "MahjongCountGuards.h"
 #include "MahjongVitals.h"
+#include "MahjongCorpsePoison.h"
 #include "MahjongMapOwner.h"
 #include "MahjongEconomy.h"
 #include "MahjongGoldGuard.h"
@@ -115,7 +116,7 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     int tileLength = formatTiles(&tiles, tilesText, sizeof(tilesText));
     if (tileLength <= 0 || (size_t)tileLength >= sizeof(tilesText)) memcpy(tilesText, "null", 5);
     char nextDrawText[512];
-    formatNextDraw(&tiles.rows[TILE_DECK], nextDrawText);
+    formatNextDraw(&tiles.rows[TILE_HAND], &tiles.rows[TILE_DECK], nextDrawText);
     disposeTiles(&tiles);
     MahjongInventoryObservation inventory = {0};
     // Requests run serially on the game thread. Keep bounded inventory row
@@ -150,8 +151,10 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     formatGoldGuard(goldStatus);
     char multiplierStatus[256];
     formatGoldMultiplier(multiplierStatus);
-    char shopStatus[256];
+    char shopStatus[256], corpsePoison[128];
     formatShop(shopStatus);
+    int corpseLength = formatCorpsePoison(corpsePoison, sizeof(corpsePoison));
+    if (corpseLength <= 0 || (size_t)corpseLength >= sizeof(corpsePoison)) memcpy(corpsePoison, "null", 5);
     static char patterns[16384];
     memcpy(patterns, "null", 5);
     if (owner) {
@@ -198,11 +201,11 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
         sizeof(characterCatalog)+sizeof(collections)+sizeof(talents)+sizeof(mapRelics)+8192 <
         MGT_MAILBOX_RESULT_CAPACITY - 4096, "Status and receipt capacity");
     int length = snprintf(reply, capacity,
-        "{\"command\":\"status\",\"runtimeReady\":%s,\"managerObservation\":\"%s\",\"globalObservation\":\"%s\",\"saveObservation\":\"%s\",\"managerInstance\":%s,\"globalInstance\":%s,\"saveSlot\":%s,\"hasSaver\":%s,\"currencies\":%s,\"profileOwner\":%s,\"currencyWritable\":%s,\"match\":%s,\"inventory\":%s,\"speedAvailable\":%s,\"speed\":%s,%s,\"patterns\":%s,\"roles\":%s,\"economy\":%s,\"mapVitals\":%s,%s,\"characterCatalog\":%s,%s,\"collections\":%s,%s,\"tiles\":%s,%s,%s,%s,%s,\"talents\":%s,%s,\"nextDraw\":%s,\"mapRelics\":%s,\"difficulty\":%s}",
+        "{\"command\":\"status\",\"runtimeReady\":%s,\"managerObservation\":\"%s\",\"globalObservation\":\"%s\",\"saveObservation\":\"%s\",\"managerInstance\":%s,\"globalInstance\":%s,\"saveSlot\":%s,\"hasSaver\":%s,\"currencies\":%s,\"profileOwner\":%s,\"currencyWritable\":%s,\"match\":%s,\"inventory\":%s,\"speedAvailable\":%s,\"speed\":%s,%s,\"patterns\":%s,\"roles\":%s,\"economy\":%s,\"mapVitals\":%s,%s,\"characterCatalog\":%s,%s,\"collections\":%s,%s,\"tiles\":%s,%s,%s,%s,%s,\"talents\":%s,%s,\"nextDraw\":%s,\"mapRelics\":%s,\"difficulty\":%s,\"corpsePoison\":%s}",
         ready ? "true" : "false", ownerObservationName(snapshot.managerObservation),
         ownerObservationName(snapshot.globalObservation), ownerObservationName(snapshot.saveObservation),
         manager, global, slot, snapshot.saveObservation == OWNER_PRESENT ? "true" : "false", currencies,
-        ownerText, owner ? "true" : "false", matchText, inventoryText, speedAvailable ? "true" : "false", speed, guardStatus, patterns, roles, economyText, mapVitals, scoreStatus, characterCatalog, offeringGuardStatus, collections, challengeStatus, tilesText, metaStatus, countGuardStatus, goldStatus, multiplierStatus, talents, shopStatus, nextDrawText, mapRelics, difficulty);
+        ownerText, owner ? "true" : "false", matchText, inventoryText, speedAvailable ? "true" : "false", speed, guardStatus, patterns, roles, economyText, mapVitals, scoreStatus, characterCatalog, offeringGuardStatus, collections, challengeStatus, tilesText, metaStatus, countGuardStatus, goldStatus, multiplierStatus, talents, shopStatus, nextDrawText, mapRelics, difficulty, corpsePoison);
     if (length <= 0 || (size_t)length >= capacity - 1) return -1;
     // Dynamic shop choices share the remaining envelope. Preserve exact
     // pending/actual state if the independent catalog cannot fit in full.
@@ -488,6 +491,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                        result != CURRENCY_NOT_STARTED, result == CURRENCY_CONFIRMED);
         return;
     }
+    CorpsePoisonRequest corpse;
+    if (parseCorpsePoison(request, &corpse)) {
+        MatchOutcome result = executeCorpsePoison(corpse, &actual, &hasActual);
+        char actualText[24] = "null";
+        if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
+        finishMutation(lease, request, started, "clear_corpse_poison", corpse.owner, NULL, NULL,
+                       0, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
+        return;
+    }
     RoleLevelRequest role;
     if (parseRoleLevels(request, &role)) {
         CurrencyOutcome result = executeRoleLevels(role, &actual, &hasActual);
@@ -615,6 +627,8 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         clearVitalsBinding();
         clearInventoryBinding();
         clearMapRelicBinding();
+        clearCorpseBinding();
+        clearChallengeBinding();
         clearGuards();
         clearScoreEffects();
         clearOfferingGuard();
@@ -694,9 +708,11 @@ static int mahjongUnityStart(const char *path, char *diagnostic, size_t size) {
     bindTiles(gameImage, coreImage);
     bindNextDraw();
     (void)bindVitals(gameImage, coreImage);
+    bindCorpsePoison(gameImage, coreImage);
     (void)bindMapOwner(gameImage, coreImage);
     (void)bindMapGuards(gameImage, coreImage);
     bindEconomy(gameImage, coreImage);
+    bindChallengeRun();
     bindShop(gameImage, coreImage);
     bindShopStock(gameImage, coreImage, guardImage);
     (void)bindInventory(gameImage, coreImage);
@@ -732,6 +748,8 @@ static void mahjongUpdate(void) {
         clearVitalsBinding();
         clearInventoryBinding();
         clearMapRelicBinding();
+        clearCorpseBinding();
+        clearChallengeBinding();
         clearGuards();
         clearScoreEffects();
         clearOfferingGuard();

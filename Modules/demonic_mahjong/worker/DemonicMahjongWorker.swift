@@ -9,6 +9,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
     private let saves: WorkerSave<DemonicMahjongSaveCodec>
     private let itemNames: DemonicMahjongInventory.NameTerms
     private let relicTerms: DemonicMahjongMapRelics.IDTerms
+    private let inventoryCatalog: DemonicMahjongSavedInventory.Catalog
 
     init(dataDirectory: URL) throws {
         let manifestURL = WorkerConfiguration.manifestURL
@@ -19,7 +20,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
             from: Data(contentsOf: root.appendingPathComponent("demonic_mahjong.item_name_terms.json")))
         relicTerms = try JSONDecoder().decode(DemonicMahjongMapRelics.IDTerms.self,
             from: Data(contentsOf: root.appendingPathComponent("demonic_mahjong.relic_id_terms.json")))
-        let inventoryCatalog = try JSONDecoder().decode(DemonicMahjongSavedInventory.Catalog.self,
+        inventoryCatalog = try JSONDecoder().decode(DemonicMahjongSavedInventory.Catalog.self,
             from: Data(contentsOf: root.appendingPathComponent("demonic_mahjong.saved_inventory_catalog.json")))
         saves = try WorkerSave(dataDirectory: dataDirectory,
             codec: DemonicMahjongSaveCodec(catalog: inventoryCatalog, itemNames: itemNames),
@@ -77,14 +78,21 @@ final class DemonicMahjongWorker: WorkerAdapter {
             rows: profile?.roles, writable: session.mutationReady)
         DemonicMahjongMatch.project(&observed, status: native?.match, mapVitals: native?.mapVitals,
             writable: session.mutationReady)
+        DemonicMahjongCorpsePoison.project(&observed, status: native, writable: session.mutationReady)
         DemonicMahjongChallenge.project(&observed, status: native, writable: session.mutationReady)
+        DemonicMahjongEventChoice.project(&observed, status: native?.eventChoice, writable: session.mutationReady)
         DemonicMahjongNextDraw.project(&observed, status: native?.nextDraw, writable: session.mutationReady)
         DemonicMahjongTiles.project(&observed, status: native?.tiles, writable: session.mutationReady,
             replacement: tileReplacement)
         DemonicMahjongInventory.project(&observed, status: native?.inventory,
             writable: session.mutationReady, names: itemNames)
+        DemonicMahjongMapSpirits.project(&observed, status: native?.mapSpirits,
+            writable: session.mutationReady, names: itemNames)
         DemonicMahjongMapRelics.project(&observed, status: native?.mapRelics,
             writable: session.mutationReady, names: itemNames, idTerms: relicTerms)
+        DemonicMahjongMapOfferings.project(&observed, status: native?.mapOfferings,
+            writable: session.mutationReady, names: itemNames, catalog: inventoryCatalog)
+        DemonicMahjongAltar.project(&observed, status: native, writable: session.mutationReady)
         DemonicMahjongShop.project(&observed, status: native, writable: session.mutationReady, names: itemNames)
         DemonicMahjongGoldMultiplier.project(&observed, status: native, writable: session.mutationReady)
         DemonicMahjongEconomy.project(&observed, status: native?.economy, writable: session.mutationReady)
@@ -167,7 +175,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongTalents.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
-        case .raiseCharacterLevel, .maxCharacterLevels:
+        case .raiseCharacterLevel, .maxCharacterLevels, .setActiveSkillLevel, .setPassiveSkillLevel:
             let edit = try DemonicMahjongRoles.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
@@ -193,11 +201,15 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let observation = try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout))
             return reply(observation, tileReplacement: edit.replacement(observation.1?.tiles))
+        case .clearCorpsePoison:
+            let edit = try DemonicMahjongCorpsePoison.Request(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
         case .setOneHealth:
             let edit = try DemonicMahjongChallenge.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
-        case .keepOfferings, .freeMeta, .goldGuard:
+        case .keepOfferings, .freeMeta, .goldGuard, .altarGuard:
             let kind = DemonicMahjongScopedToggle.Kind(rawValue: command.rawValue)!
             let edit = try DemonicMahjongScopedToggle.Request(kind: kind, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -210,6 +222,11 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongScoreEffects.LockRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
+        case .nextEvent:
+            let edit = try DemonicMahjongEventChoice.Request(command: command.rawValue, fields: request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)),
+                notice: .init(text: .init(edit.target == -1 ? "demonicMahjong.nextEvent.cleared" : "demonicMahjong.nextEvent.queued"), tone: .information))
         case .nextPlayerDraw:
             let edit = try DemonicMahjongNextDraw.Request(command: command.rawValue, fields: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -221,6 +238,23 @@ final class DemonicMahjongWorker: WorkerAdapter {
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)),
                 notice: .init(text: .init("demonicMahjong.shop.stockQueued"), tone: .information))
+        case .altarReroll:
+            let edit = try DemonicMahjongAltar.ForceRequest(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .mapSpiritReplace:
+            let edit = try DemonicMahjongMapSpirits.ReplaceRequest(request.params)
+            guard edit.newId != 0 else { throw WorkerFailure.invalid("Missing Figurine replacement") }
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .mapSpiritAcquire:
+            let edit = try DemonicMahjongMapSpirits.Request(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .mapOffering:
+            let edit = try DemonicMahjongMapOfferings.Request(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
         case .mapRelic:
             let edit = try DemonicMahjongMapRelics.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -250,6 +284,12 @@ final class DemonicMahjongWorker: WorkerAdapter {
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
         case .removeSpirit:
+            if request.params["mapSpiritOwner"] != nil {
+                let edit = try DemonicMahjongMapSpirits.ReplaceRequest(request.params)
+                guard edit.newId == 0 else { throw WorkerFailure.invalid("Unexpected Figurine replacement") }
+                return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                    until: request.replyDeadline(timeout: command.timeout)))
+            }
             let edit = try DemonicMahjongInventory.RemoveSpiritRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: SelectedWorkerCommand.removeSpirit.timeout)))

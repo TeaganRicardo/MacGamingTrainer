@@ -29,9 +29,11 @@ enum DemonicMahjongEconomy {
     static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool) {
         // A match may still provide independently observed read-only slot
         // capacity. Override only positively observed, actual map values.
-        guard state.connected, let status else { return }
         for field in Field.allCases {
-            guard let row = status.reading(field) else { continue }
+            guard state.connected, let row = status?.reading(field) else {
+                if state.controls[field.rawValue] == nil { state.controls[field.rawValue] = .init(issue: .init("demonicMahjong.issue.matchUnavailable")) }
+                continue
+            }
             let binding = writable ? row.owner.map { ["economyOwner": BackendValue.string($0)] } : nil
             state.controls[field.rawValue] = .init(value: .integer(Int64(row.value)),
                 issue: binding == nil ? .init("demonicMahjong.issue.matchUnavailable") : nil,

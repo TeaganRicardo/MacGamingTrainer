@@ -17,7 +17,7 @@ static void bindChallengeRun(void){
     challengeRunSeed=typedField(api.saver,"_mapCurGameRandomSeed",api.integer,false);
 }
 static void retireChallenge(void) {
-    clearMatchBinding(&oneHealth.save);oneHealth.previous=0;oneHealth.bypass=false;
+    clearMatchBinding(&oneHealth.save);clearMatchBinding(&challengeBinding);oneHealth.previous=0;oneHealth.bypass=false;
 }
 static void clearChallengeBinding(void){clearMatchBinding(&challengeBinding);}
 typedef enum { CHALLENGE_NO_HOLD, CHALLENGE_SAME_SAVE, CHALLENGE_REPLACED_SAVE, CHALLENGE_UNKNOWN_SAVE } ChallengeSaveState;

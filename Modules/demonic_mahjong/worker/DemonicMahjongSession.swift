@@ -22,11 +22,15 @@ struct DemonicMahjongNativeStatus: Decodable {
     let profileOwner: String?
     let currencyWritable: Bool
     let match: DemonicMahjongMatch.Status?
+    let corpsePoison: DemonicMahjongCorpsePoison.Status?
     let mapVitals: DemonicMahjongMatch.MapVitals?
     let inventory: DemonicMahjongInventory.Status?
     let mapRelics: DemonicMahjongMapRelics.Status?
+    let mapOfferings: DemonicMahjongMapOfferings.Status?
+    let mapSpirits: DemonicMahjongMapSpirits.Status?
     let tiles: DemonicMahjongTiles.Status?
     let nextDraw: DemonicMahjongNextDraw.Status?
+    let eventChoice: DemonicMahjongEventChoice.Status?
     let economy: DemonicMahjongEconomy.Status?
     let patterns: DemonicMahjongPatterns.Status?
     let characterCatalog: DemonicMahjongRoleUnlock.Status?
@@ -64,6 +68,9 @@ struct DemonicMahjongNativeStatus: Decodable {
     let shopRefreshAvailable: Bool?
     let shopStockOwner, shopStockPending, shopStockActual, shopStockResult: String?
     let shopStockChoices: [String]?
+    let altarOwner: String?
+    let altarRemaining: Int32?
+    let altarGuardAvailable, altarGuardEnabled, altarGuard, altarForceAvailable: Bool?
     let oneHealthOwner: String?
     let oneHealthAvailable, oneHealthEnabled, oneHealth: Bool?
 
@@ -100,6 +107,7 @@ struct DemonicMahjongMutation {
     let admits: (DemonicMahjongNativeStatus) -> Bool
     let decode: (Data) -> Receipt?
     var persistentSpeedTarget: Int? = nil
+    var packetTimeout: TimeInterval = 2
 }
 
 /// A serial Worker owns one authenticated mailbox lease. Connect can install a
@@ -293,7 +301,7 @@ final class DemonicMahjongSession {
 
     func mutate(_ mutation: DemonicMahjongMutation, requestID: String, until deadline: ContinuousClock.Instant) throws -> Observation {
         #if canImport(Darwin)
-        let packetTimeout: TimeInterval = 2
+        let packetTimeout = mutation.packetTimeout
         guard ContinuousClock.now.advanced(by: .seconds(packetTimeout)) < deadline else { throw Self.unavailable }
         guard let owner = connected, let mailbox, let binding = runtime.binding,
               mutationReady, let previous = runtime.observed, mutation.admits(previous),
@@ -405,12 +413,20 @@ final class DemonicMahjongSession {
             case "replace_hand_tile", "replace_deck_tile", "remove_deck_tile", "add_deck_tile",
                  "set_hand_tile_spirit", "set_hand_tile_variant", "add_hand_tile", "remove_hand_tile":
                 action = DemonicMahjongTiles.Request.recoveryExpectation(method: row.method, context: context)
+            case "next_event":
+                action = DemonicMahjongEventChoice.Request.recoveryExpectation(method: row.method, context: context)
             case "next_player_draw":
                 action = DemonicMahjongNextDraw.Request.recoveryExpectation(method: row.method, context: context)
             case "remove_spirit":
                 action = DemonicMahjongInventory.RemoveSpiritRequest.recoveryExpectation(context)
             case "refresh_shop", "choose_shop_stock":
                 action = try? DemonicMahjongShop.recover(method: row.method, proofContext: context)
+            case "map_spirit_replace", "map_spirit_remove":
+                action = try? JSONDecoder().decode(DemonicMahjongMapSpirits.ReplaceRequest.self, from: context).mutation()
+            case "map_spirit_acquire":
+                action = try? JSONDecoder().decode(DemonicMahjongMapSpirits.Request.self, from: context).mutation()
+            case "map_offering":
+                action = try? JSONDecoder().decode(DemonicMahjongMapOfferings.Request.self, from: context).mutation()
             case "map_relic":
                 action = try? JSONDecoder().decode(DemonicMahjongMapRelics.Request.self, from: context).mutation()
             case "set_map_economy":
@@ -428,7 +444,7 @@ final class DemonicMahjongSession {
                 action = DemonicMahjongDifficulty.Request.recoveryExpectation(context)
             case "unlock_talent", "set_talent_level":
                 action = DemonicMahjongTalents.Request.recoveryExpectation(context)
-            case "raise_character_level", "max_character_levels":
+            case "raise_character_level", "max_character_levels", "set_active_skill_level", "set_passive_skill_level":
                 action = DemonicMahjongRoles.Request.recoveryExpectation(context)
             case "clear_effects":
                 action = DemonicMahjongClearEffects.recoveryExpectation(context)
@@ -438,7 +454,11 @@ final class DemonicMahjongSession {
                 action = try? DemonicMahjongChallenge.recover(method: row.method, proofContext: context)
             case "gold_multiplier":
                 action = try? DemonicMahjongGoldMultiplier.Request.recoveryExpectation(context)
-            case "keep_offerings", "free_meta", "gold_guard":
+            case "altar_reroll":
+                action = try? DemonicMahjongAltar.recover(context)
+            case "clear_corpse_poison":
+                action = try? DemonicMahjongCorpsePoison.recover(context)
+            case "keep_offerings", "free_meta", "gold_guard", "altar_guard":
                 action = try? DemonicMahjongScopedToggle.Request.recoveryExpectation(method: row.method, context: context)
             case "set_score_effect", "set_score_lock":
                 action = try? DemonicMahjongScoreEffects.recover(method: row.method, proofContext: context)
@@ -578,7 +598,7 @@ final class DemonicMahjongSession {
             runtime.observed?.freeMetaEnabled == true ||
             runtime.observed?.goldGuardEnabled == true ||
             runtime.observed?.goldMultiplierPoints.map({ $0 != 100 }) == true ||
-            runtime.observed?.nextDraw?.state == "armed" || runtime.observed?.shopStockPending != nil ||
+            runtime.observed?.nextDraw?.state == "armed" || runtime.observed?.eventChoice?.state == "armed" || runtime.observed?.shopStockPending != nil ||
             runtime.observed?.oneHealthEnabled == true ||
             runtime.observed?.finalScorePoints.map({ $0 != 100 }) == true ||
             runtime.observed?.ordinaryScorePoints.map({ $0 != 100 }) == true ||

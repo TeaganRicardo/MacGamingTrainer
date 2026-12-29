@@ -1,9 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdio.h>
 #include "MahjongGuardSemantics.h"
 #include "MahjongMetaGuardPolicy.h"
 #include "MahjongCountGuardPolicy.h"
 #include "MahjongEventChoicePolicy.h"
+#include "MahjongDeferredClaim.h"
 int main(void) {
     assert(guardHealthValue(true,false,4,3)==4);    // damage
     assert(guardHealthValue(true,false,4,0)==4);    // defeat cannot debit a live HP owner
@@ -57,5 +59,28 @@ int main(void) {
     assert(!eventConsumption(10,10,21,22,false,true));
     assert(!eventConsumption(10,9,21,22,true,true)); // wrong row removed
     assert(!eventConsumption(10,9,21,22,false,false)); // returned mismatch
+    static MGTMailboxSlot slot,other;
+    assert(mgt_mailbox_init(&slot,10,20,123,124)==MGT_MAILBOX_OK);
+    assert(mgt_mailbox_init(&other,10,21,123,124)==MGT_MAILBOX_OK);
+    assert(mgt_mailbox_submit(&slot,10,20,1,"replace",7)==MGT_MAILBOX_OK);
+    MGTMailboxRequest request;
+    assert(mgt_mailbox_claim(&slot,10,20,&request)==MGT_MAILBOX_OK);
+    MahjongDeferredClaim claim={&slot,10,20,request.sequence,slot.submitted_ns+slot.queue_ns,5};
+    assert(deferredClaimMayContinue(&claim,&slot,10,20,5));
+    assert(!deferredClaimMatches(&claim,&other,10,21,5));
+    assert(!deferredClaimMatches(&claim,&slot,10,20,4));
+    assert(mgt_mailbox_submit(&slot,10,20,2,"another",7)==MGT_MAILBOX_BUSY);
+    assert(mgt_mailbox_close(&slot,10,20)==MGT_MAILBOX_OK);
+    assert(deferredClaimMatches(&claim,&slot,10,20,5));
+    assert(!deferredClaimMayContinue(&claim,&slot,10,20,5));
+    assert(mgt_mailbox_complete(&slot,10,20,1,MGT_MAILBOX_ERROR,-21,"partial",7,10)==MGT_MAILBOX_OK);
+    assert(mgt_mailbox_state(&slot)==MGT_MAILBOX_COMPLETE);
+    assert(!deferredClaimMatches(&claim,&slot,10,20,5));
+    assert(mgt_mailbox_submit(&other,10,21,1,"replace",7)==MGT_MAILBOX_OK);
+    assert(mgt_mailbox_claim(&other,10,21,&request)==MGT_MAILBOX_OK);
+    MahjongDeferredClaim timed={&other,10,21,1,0,6};
+    assert(mgt_mailbox_complete(&other,10,21,1,MGT_MAILBOX_UNKNOWN,-21,"unfinished",10,10)==MGT_MAILBOX_OK);
+    assert(mgt_mailbox_flags(&other)&MGT_MAILBOX_POISONED_FLAG);
+    assert(!deferredClaimMayContinue(&timed,&other,10,21,6));
     puts("mahjong_vital_guard_semantics_ok");
 }
