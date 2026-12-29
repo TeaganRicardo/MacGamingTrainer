@@ -160,7 +160,8 @@ struct HadesPackTraitCatalog {
     private let names: [String: Names]
     private let descriptions: [String: Row]
     private let entries: [String: Row]
-    private let acquisition: [String: Row]
+    let acquisitionInputs: [String: Row]
+    private let acquisitionSubjects: [String: [String]]
     private let strings: [String: Names]
 
     struct Replacement {
@@ -306,27 +307,28 @@ struct HadesPackTraitCatalog {
             "chaosCurse": ["list": "chaosCurses"],
             "chaosRarity": ["variants": rarityVariants(blessings), "choiceOrder": ["Common", "Rare", "Epic", "Heroic", "Duo", "Legendary"]],
             "chaosEncounters": ["selected": 3],
-            "acquireExact": ["allowedSubjects": exact.filter { $0["acquirable"] as? Bool != false }.map { $0["id"]! }],
-            "acquireChaos": ["allowedSubjects": blessings.filter { $0["acquirable"] as? Bool != false }.map { $0["id"]! }],
-
+        ]
+        acquisitionSubjects = [
+            "acquireExact": exact.filter { $0["acquirable"] as? Bool != false }.map { $0["id"] as! String },
+            "acquireChaos": blessings.filter { $0["acquirable"] as? Bool != false }.map { $0["id"] as! String },
         ]
         controls["exactSource"]!["selected"] = sources.first
         controls["chaosBlessing"]!["selected"] = blessings.first?["id"]
         controls["chaosCurse"]!["selected"] = curses.first?["id"]
-        acquisition = controls
+        acquisitionInputs = controls
         self.lists = lists
     }
 
     func controls(_ receipt: Row, observedPID: Int32?, replacement: Replacement?) -> [String: Row] {
-        var result = acquisition
+        var result = acquisitionInputs
         let connected = receipt["connected"] as? Bool == true
         let target = receipt["target"] as? [String: String]
         let ready = connected && receipt["heroReady"] as? Bool == true && target?["heroId"]?.isEmpty == false
         let reason = Self.text(connected ? "hades.error.heroNotReady" : "hades.error.notConnected")
         let authority: Row = ready ? ["binding": ["target": target!]] : ["issue": reason]
-        for operation in ["acquireExact", "acquireChaos"] {
-            result[operation]!.merge(authority) { _, new in new }
-            if !ready { result[operation]!["allowedSubjects"] = [String]() }
+        for (operation, subjects) in acquisitionSubjects {
+            result[operation] = authority
+            result[operation]!["allowedSubjects"] = ready ? subjects : []
         }
 
         let reported = ready ? receipt["traits"] as? [Row] ?? [] : []

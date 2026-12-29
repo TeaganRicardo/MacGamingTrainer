@@ -98,6 +98,16 @@ import AppKit
             return (language, table.entries)
         })
         let strings = TrainerModuleStringTable(tables: tables)
+        for language in TrainerPresentationLanguage.allCases {
+            let message = strings.string("deadcells.live.valueAdjusted", language: language, arguments: ["173", "100"])
+            precondition(message.contains("173") && message.contains("100") && !message.contains("%@"),
+                         "Adjusted values must show the request and game readback in \(language)")
+            let flag = strings.string("deadcells.live.valueAdjusted", language: language,
+                                      arguments: ["deadcells.live.flagOn", "deadcells.live.flagOff"])
+            let (on, off) = language == .en ? ("On", "Off") : ("开启", "关闭")
+            precondition(flag.contains(on) && flag.contains(off) && !flag.contains("deadcells."),
+                         "Adjusted flags must use the current language")
+        }
         precondition(localization.registerModulePresentation(prefix: "deadcells.") { key, args, language in
             strings.string(key, language: language, arguments: args)
         })

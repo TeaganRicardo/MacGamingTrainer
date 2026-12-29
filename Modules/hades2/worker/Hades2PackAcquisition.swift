@@ -69,14 +69,30 @@ enum Hades2PackAcquisition {
         }
         return ordered.first ?? values.first
     }
-    private static func settings(_ rows: [BackendFields], order: [String]) -> (rarity: [String:Variant], level: [String:Variant]) {
+    /// Keep an ordered menu once for all rewards and blessings that share it.
+    /// Its IDs are opaque on the wire, including their original UTF-8 spelling.
+    private struct RarityLists {
+        var lists: [String: [Choice]] = [:]
+        private var ids: [[Data]: String] = [:]
+
+        mutating func list(for values: [String]) -> String {
+            let key = values.map { Data($0.utf8) }
+            if let existing = ids[key] { return existing }
+            let id = "rarity" + String(lists.count)
+            lists[id] = values.map(rarity)
+            ids[key] = id
+            return id
+        }
+    }
+    private static func settings(_ rows: [BackendFields], order: [String], lists: inout RarityLists)
+        -> (rarity: [String:Variant], level: [String:Variant]) {
         var rarities:[String:Variant] = [:], levels:[String:Variant] = [:]
         for row in rows {
             guard let id = text(row["id"]) else { continue }
             let values = strings(row["rarities"])
             if let preferred = defaultRarity(values, order: order) {
                 rarities[id] = .init(value: values.count == 1 ? .string(preferred) : nil,
-                    selected: .string(preferred), choices: values.map(rarity), inputEnabled: values.count > 1)
+                    selected: .string(preferred), list: lists.list(for: values), inputEnabled: values.count > 1)
             } else { rarities[id] = .init(omitted: true) }
             if row["supportsLevel"] == .bool(true) {
                 levels[id] = .init(selected: .integer(1))
@@ -92,7 +108,7 @@ enum Hades2PackAcquisition {
         return .object(fields)
     }
 
-    static func project(_ state: BackendFields, ready: Bool) -> [String:Control] {
+    static func project(_ state: BackendFields, ready: Bool) -> (controls: [String: Control], lists: [String: [Choice]]) {
         let rows = ordered(state), generation = ready && state["workbenchCatalogBrowsableOnly"] != .bool(true) ? text(state["catalogGeneration"]) : nil
         let capabilities = fields(state["capabilities"]), order = strings(state["nativeRarityOrder"])
         let issue = fields(state["catalogIssue"])
@@ -124,7 +140,9 @@ enum Hades2PackAcquisition {
         if let first = sources.first, let target = variants[first.id]?.choices?.first {
             variants[first.id]!.selected = .string(target.id)
         }
-        let exactSettings = settings(exact,order:order), chaosSettings = settings(blessings, order:order)
+        var lists = RarityLists()
+        let exactSettings = settings(exact, order: order, lists: &lists)
+        let chaosSettings = settings(blessings, order: order, lists: &lists)
         var chaosEvidence:BackendFields = [:], curseEvidence:BackendFields = [:]
         if let generation, capabilities["acquireChaosPair"] == .bool(true) {
             for row in curses where (text(row["trait"]) ?? text(row["id"])) != nil {
@@ -148,7 +166,7 @@ enum Hades2PackAcquisition {
             }
         }
         let blessingChoices=options(blessings), curseChoices=options(curses)
-        return [
+        return ([
             "exactSource": .init(choices:sources, selected:sources.first.map{.string($0.id)}),
             "exactReward": .init(variants:variants),
             "exactRarity": .init(variants:exactSettings.rarity, choiceOrder:order),
@@ -160,20 +178,35 @@ enum Hades2PackAcquisition {
             "chaosRarity":.init(variants:chaosSettings.rarity, choiceOrder:order),
             "chaosLevel":.init(variants:chaosSettings.level),
             "acquireChaosPair":control(chaosEvidence,more:["curseEvidence":.object(curseEvidence)])
-        ]
+        ], lists.lists)
     }
 
     static func parameters(command: String, params: [String:Any], state: BackendFields) throws -> [String:Any] {
-        let ready = state["connected"] == .bool(true) && state["status"] == .string("ready") &&
-            state["hasCurrentRuntimeObservations"] != .bool(false)
         let chaos = command == "acquire_chaos_pair", force = params["packGroup"] as? String == "forceExact"
         let rowID = chaos ? "acquireChaosPair":force ? "forceExactBoon":"acquireExactBoon"
         let stale = WorkerFailure("stale_action","host.workbench.unavailable")
-        let controls=project(state,ready:ready)
-        let selector = chaos ? "blessing":"reward"
-        guard let chosen = params[selector] as? String,
-              let raw = params["selectionEvidence"] as? [String:Any], let original = raw[chosen],
-              let current = fields(controls[rowID]?.binding?["selectionEvidence"])[chosen],
+        guard Hades2PackScenes.isReady(state),
+              let chosen = params[chaos ? "blessing" : "reward"] as? String,
+              let raw = params["selectionEvidence"] as? [String:Any], let original = raw[chosen] else { throw stale }
+
+        // Use the same admission and evidence rules as the displayed menu.
+        // Only the selected option (and the curse of a pair) can authorize
+        // this request. Never let a duplicate ID choose an arbitrary row.
+        var required = Set([chosen])
+        if chaos {
+            guard let curse = params["curse"] as? String, required.insert(curse).inserted else { throw stale }
+        }
+        var selected: [BackendValue] = []
+        for row in Hades2PackWorkbench.rows(state["rewards"] ?? state["boons"]) where row["group"] == .string("exact") {
+            guard let id = text(row["id"]), let index = required.firstIndex(of: id) else { continue }
+            guard required[index].utf8.elementsEqual(id.utf8) else { throw stale }
+            selected.append(.object(row))
+        }
+        guard selected.count == required.count else { throw stale }
+        var currentState = state
+        currentState["rewards"] = .array(selected)
+        let controls = project(currentState, ready: true).controls
+        guard let current = fields(controls[rowID]?.binding?["selectionEvidence"])[chosen],
               try BackendValue(original).sameWireIdentity(as: current) else { throw stale }
         let actual=fields(current), permitted=strings(actual["rarities"])
         var native:[String:Any] = [:]

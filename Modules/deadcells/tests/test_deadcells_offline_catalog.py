@@ -51,7 +51,8 @@ rows = {
         item("Turret", 3, tags=("Ranged", "NoAffix"), droppable=True),
         item("Fixed", 4, commonProps={"legendaryForm": "fixedVariant"}),
         item("Rusty", 4, tags=("RustyItem",)),
-        item("Poison", 12, tier1="Tactical"), item("PoisonDepleted", 12),
+        item("Poison", 12, tier1="Tactical"), item("Support", 12, tier1="Tactic"),
+        item("Focus", 12, tier1="Tactics"), item("PoisonDepleted", 12),
         item("Retired", 12, tags=("Deprecated",)),
         item("Prisoner", 13), item("GuillainThief", 13, droppable=True, cellCost=1),
         item("PrisonerCrossbowMan", 13, droppable=True, cellCost=1),
@@ -131,9 +132,9 @@ def verify(result):
     assert [row["category"] for row in choices[:2]] == ["weapon", "skill"]
     assert result["equipment"][3]["dlc"] == "Paid"
     mutations = result["mutations"]
-    assert ids([row["choice"] for row in mutations]) == ["Poison", "PoisonDepleted", "Retired"]
-    assert [row["canAdd"] for row in mutations] == [True, False, False]
-    assert [row["choice"]["category"] for row in mutations] == ["tactical", "general", "general"]
+    assert ids([row["choice"] for row in mutations]) == ["Poison", "Support", "Focus", "PoisonDepleted", "Retired"]
+    assert [row["canAdd"] for row in mutations] == [True, True, True, False, False]
+    assert [row["choice"]["category"] for row in mutations] == ["tactics", "tactics", "tactics", "general", "general"]
     assert result["affixes"] == {
         "AffixA": {"id": "AffixA", "category": "common", "title": "Deals 25–50% Wet …",
                    "names": {"en": "Deals 25–50% Wet …", "zh-CN": "伤害 25–50％ Wet …"}},

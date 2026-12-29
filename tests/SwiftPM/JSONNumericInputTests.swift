@@ -49,6 +49,26 @@ final class JSONNumericInputTests: XCTestCase {
               "numeric text inside escaped JSON string was parsed as a number")
     }
 
+    func testNumberGrammarPreservesExactTokensAndWideSpans() throws {
+        let wide = String(repeating: "9", count: 4096)
+        let tokens = ["0", "-0", "0.5", "-30.00", "1e0", "1.25E+20", "-0.02e-8",
+                      "9223372036854775808", "-9223372036854775809", wide]
+        let data = Data(("[" + tokens.joined(separator: ",") + "]").utf8)
+        let (_, ranges) = try TrainerJSON.indexEncodedNumbers(data, uniqueKeys: true)
+        XCTAssertEqual(ranges.map { String(decoding: data[$0], as: UTF8.self) }, tokens)
+        let scalars = try LosslessJSONScalars(data, requireUniqueFields: true)
+        XCTAssertEqual(scalars.encoded(), data)
+        for index in tokens.indices {
+            XCTAssertEqual(scalars.wideInteger(index), index >= 7 ? tokens[index] : nil)
+        }
+        for invalid in ["-", "+1", "--1", "00", "-01", "01.5", ".2", "1.", "1.e3", "1e", "1e+", "0E-",
+                        "1E+-2", "1e2e3", "1.2.3", "1-2", "１", "0" + wide, wide + "."] {
+            let malformed = Data(("[0,1.25," + invalid + "]").utf8)
+            XCTAssertThrowsError(try TrainerJSON.indexEncodedNumbers(malformed, uniqueKeys: true))
+            XCTAssertThrowsError(try LosslessJSONScalars(malformed, requireUniqueFields: true))
+        }
+    }
+
     func testUserStringsAndKeys() throws {
         let collisionText = #"{"n":"0","s:n":{"n":"1"},"s:":"s:","empty":"","escaped\"key":"s:n","\u006eested":{"n":"2"},"\u0301key":"\u0301value","array":[{"n":"0"},"s:","{\"n\":\"0\"}",0.1,true,false,null]}"#
         let collision = TrainerJSONNumericInput.jsonObject(from: collisionText) as? [String: Any]

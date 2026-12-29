@@ -51,9 +51,13 @@ extension Hades2DetachedScan {
         add("install", install?.bundle.path ?? unavailable,
             ok: (try? directory?.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
             status: install == nil ? "unknown" : nil, labels: [WorkerConfiguration.displayName])
-        add("symbols", symbols?.path ?? unavailable,
-            ok: (try? symbols?.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-            status: symbols == nil ? "unknown" : nil)
+        if let symbols {
+            let available = (try? symbols.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            let detail = available ? "hades2.diagnostics.detail.compatibilityPresent" : "hades2.diagnostics.detail.compatibilityMissing"
+            add("symbols", detail, ok: available, diagnostic: symbols.path)
+        } else {
+            add("symbols", unavailable, status: "unknown")
+        }
         let roots = service.spec.roots.map { service.roots[$0.id]! }
         let present = roots.allSatisfy { (try? saveDirectory($0)) == true }
         add("saves", roots.map(\.path).joined(separator: " · "), ok: present, status: roots.isEmpty ? "unknown" : nil)

@@ -306,8 +306,8 @@ def expected_payload(wardrobe=True, head="BaseFlame"):
     payload = expected_observation()
     payload.update({
         "exitChoices": [exit_choice("Giant"), exit_choice("Courtyard")],
-        "mutationChoices": [mutation_choice("Poison", "tactical", True)],
-        "activeMutations": [mutation_choice("Poison", "tactical", True),
+        "mutationChoices": [mutation_choice("Poison", "tactics", True)],
+        "activeMutations": [mutation_choice("Poison", "tactics", True),
                             mutation_choice("Retired", "general", False)],
         "equipment": [
             {"slot": "weapon1", "token": 2, "itemId": "QuickSword", "level": 2,

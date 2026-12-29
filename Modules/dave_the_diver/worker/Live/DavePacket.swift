@@ -166,15 +166,31 @@ extension DaveLive {
             return packet
         }
 
-        /// The record to journal for a lost worker's command, or nil when its
-        /// reply does not show how the command ended. The reply repeats the
-        /// packet it answers, so it must pass every check of a live reply.
-        static func provenRetainedReceipt(_ bytes: Data, method: String, requestID: String,
-                                          sequence: UInt64) -> [String: Any]? {
+        /// Keep the packet together with the result, so a recovered lock
+        /// uses the same field, save owner and readback as a live reply.
+        static func provenRetainedReply(_ bytes: Data, method: String) -> (packet: Packet, snapshot: Snapshot)? {
             guard let reply = try? JSONDecoder().decode([UInt32].self, from: bytes),
                   let packet = retainedPacket(reply, method: method),
                   let snapshot = try? Snapshot(reply, request: packet) else { return nil }
-            return snapshot.receipt(method: method, requestID: requestID, sequence: sequence)
+            return (packet, snapshot)
+        }
+
+        /// Refusals prove the command ended without changing the saved lock.
+        /// A verified edit updates only an existing lock for this save.
+        func confirmedLocks(for packet: Packet, in desired: DavePreferences) throws -> DavePreferences? {
+            guard accepted else { return nil }
+            if packet.carries(.setLock) {
+                let field = DaveLive.fields[Int(packet.action - DaveLive.lock)]
+                let actual = values[field]
+                guard !packet.enabled || actual != nil else { throw DaveLive.unavailable }
+                return try desired.withLock(field, value: packet.enabled ? actual : nil, owner: saveToken)
+            }
+            if packet.carries(.setValue) {
+                let field = DaveLive.fields[Int(packet.action - DaveLive.edit)]
+                guard let actual = values[field] else { throw DaveLive.unavailable }
+                return desired.updatingLockedValue(field, value: actual, owner: saveToken)
+            }
+            return nil
         }
 
         /// Only a decoded reply with this packet's verified echo reaches here.

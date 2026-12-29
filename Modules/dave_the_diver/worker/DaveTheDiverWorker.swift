@@ -66,9 +66,8 @@ final class DaveTheDiverWorker: WorkerAdapter {
             case .connect: return try live.connect(until: deadline)
             case .observeScene: return live.observeScene()
             case .resetDesired: return try live.resetDesired()
-            case .quit: return try live.quit(requestID: requestID)
             case .observeItems: return try live.observeItems()
-            case .disconnect, .disableAll, .setFeature, .setValue, .setLock, .setGameSpeed, .setMultiplier,
+            case .disconnect, .disableAll, .quit, .setFeature, .setValue, .setLock, .setGameSpeed, .setMultiplier,
                  .setItemCount, .waterCrops, .ripenCrops, .breedFish:
                 return try live.change(action, params: params, requestID: requestID)
             case .status, .diagnostics:

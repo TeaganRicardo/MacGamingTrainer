@@ -394,7 +394,10 @@ enum Equipment {
                     precondition(bytes == again && fixture.frames.isEmpty && marker == nil)
                     let stale = expected["presentation"] as? String == "hades.error.staleTrait"
                     precondition(fixture.session.ready == !stale)
-                    if stale { precondition(fixture.session.observed == nil) }
+                    if stale {
+                        precondition(fixture.session.observed?.heroID == "")
+                        precondition(fixture.session.observed?.fields["traits"] == nil)
+                    }
                 }
             }
             print(label, fixture.sends, fixture.acks)

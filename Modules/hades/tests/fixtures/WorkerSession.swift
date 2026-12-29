@@ -90,6 +90,9 @@ private final class OwnedMailbox: HadesDirectMailbox {
             result["rerollsLocked"] = false
             result["resourceLocks"] = [String: Int]()
         }
+        if home.lastPathComponent.hasPrefix("disconnect-stale-") {
+            result["runtimeRevision"] = "fixture-gameplay-42"
+        }
         if metricScenario {
             let ready = seq > 1
             let features = configuredFeatures ?? HadesPreferences.residentFeatures(HadesPreferences.defaults)
@@ -204,6 +207,10 @@ private final class OwnedMailbox: HadesDirectMailbox {
         if disconnectScenario, method == "configure", let features = values["features"] as? [String: Any] {
             invincible = features["invincibility"] as? Bool == true
             return try receive(id, method, deadline)
+        }
+        if home.lastPathComponent.hasPrefix("disconnect-stale-"), method == "spawn_reward" {
+            try HadesWorkerRuntime.record("stale-room")
+            throw HadesColdConnect.Refusal(id: id, reason: .staleRoom)
         }
         if clockExit, method == "spawn_reward" {
             return try receive(id, method, deadline)

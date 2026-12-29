@@ -51,7 +51,8 @@ def prepare_peer(root):
     private var closeMarker: URL?
     func close() {
         if let closeMarker {
-            try! Data("closed".utf8).write(to: closeMarker, options: .withoutOverwriting)
+            let state = fcntl(STDIN_FILENO, F_GETFD) < 0 ? "stdin-closed" : "closed"
+            try! Data(state.utf8).write(to: closeMarker, options: .withoutOverwriting)
             #if canImport(Darwin)
             Darwin.close(lease)
             #else

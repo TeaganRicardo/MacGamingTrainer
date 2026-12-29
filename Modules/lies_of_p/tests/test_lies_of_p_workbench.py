@@ -1143,6 +1143,41 @@ class Workbench(unittest.TestCase):
         self.assertEqual(trace.count("connect"), 1)
         self.assertEqual(trace[trace.index("stale:scene-race") + 1], "status")
 
+    def test_refusal_refresh_retires_only_the_replaced_players_unlocked_factors(self):
+        for token, owner in (("scene-race", "2"), ("gauge-race", "1")):
+            with self.subTest(token=token):
+                home = self.base / token
+                *_, rejected, fresh = self.exchange(
+                    *self.connect(), call("set_damage_multiplier", factor=1.5),
+                    call("set_defense_multiplier", factor=.5),
+                    call("lock_multiplier", metric="damageMultiplier", locked=True),
+                    call("set_ergo", token, player="1", value=10),
+                    call("set_feature", "other", feature="stamina", enabled=True), home=home,
+                )
+                refused(rejected, "stale_action" if owner == "2" else "not_ready")
+                for report in (rejected["state"]["workbench"], page(fresh)):
+                    controls = report["controls"]
+                    self.assertEqual(controls["ergo"]["binding"], {"player": owner})
+                    self.assertTrue(controls["damageMultiplierLock"]["active"])
+                    self.assertEqual(controls["damageMultiplier"]["readback"]["value"], 1.5)
+                    expected = 1 if owner == "2" else .5
+                    self.assertEqual(controls["defenseMultiplier"]["value"], expected)
+                    self.assertEqual(controls["defenseMultiplier"]["readback"]["value"], expected)
+                self.assertNotIn(f"ergo:{token}:1:10", self.trace(home))
+
+    def test_ergo_edits_preserve_the_original_unknown_request(self):
+        *_, lost, set_ergo, lock, unlock = self.exchange(
+            *self.connect(), call("set_feature", "unknown", feature="stamina", enabled=True),
+            call("set_ergo", "blocked-edit", player="1", value=30),
+            call("lock_ergo", "blocked-lock", player="1", locked=True),
+            call("lock_ergo", "blocked-unlock", player="1", locked=False),
+        )
+        refused(lost, "outcome_unknown")
+        for receipt in (set_ergo, lock, unlock):
+            refused(receipt, "outcome_unknown", earlier=True)
+            self.assertEqual(receipt["error"]["earlierRequestID"], "unknown")
+        self.assertFalse(any(line.startswith(("ergo:", "balance-lock:")) for line in self.trace()))
+
     def test_definite_business_refusals_retain_only_fresh_current_lease(self):
         (*_, chosen, invalid, invalid_value, unavailable, proper) = self.exchange(
             *self.connect(), call("set_feature", "chosen", feature="health", enabled=True),
@@ -1164,6 +1199,35 @@ class Workbench(unittest.TestCase):
             self.assertEqual(trace[trace.index("apply:" + token) + 1], "status")
         self.assertEqual(page(proper)["controls"]["ergo"]["value"], 90)
         self.assertEqual(self.trace().count("connect"), 1)
+
+    def test_disable_all_refusals_keep_the_usable_lease_without_repeating_cleanup(self):
+        cases = (("disable-refused", "not_ready"), ("disable-loading", "runtime_not_ready"),
+                 ("disable-unconfirmed", "outcome_unknown"))
+        for token, code in cases:
+            with self.subTest(token=token):
+                home = self.base / token
+                *_, failed, observed, edited = self.exchange(
+                    *self.connect(), call("set_feature", "enable", feature="health", enabled=True),
+                    call("disable_all", token), call("status"),
+                    call("set_ergo", "after", player="1", value=19), home=home,
+                )
+                refused(failed, code)
+                self.assertEqual(failed["error"].get("completedUnconfirmed", False), token == "disable-unconfirmed")
+                report = failed["state"]["workbench"]
+                self.assertTrue(report["connected"])
+                self.assertFalse(report["settings"]["health"])
+                self.assertNotIn("shortcutFeedback", report)
+                if token == "disable-refused":
+                    self.assertEqual(report["controls"]["ergo"]["binding"], {"player": "1"})
+                else:
+                    self.assertEqual(report["status"]["key"], "liesOfP.status.awaitingObservation")
+                    self.assertNotIn("binding", report["controls"]["ergo"])
+                self.assertEqual(page(observed)["controls"]["ergo"]["binding"], {"player": "1"})
+                self.assertEqual(page(edited)["controls"]["ergo"]["value"], 19)
+                trace = self.trace(home)
+                self.assertEqual(trace.count("connect"), 1)
+                self.assertEqual(trace.count("disable-all:" + token), 1)
+                self.assertEqual(trace[-3:], ["status" if token == "disable-refused" else "passive", "status", "ergo:after:1:19"])
 
     def test_refusal_recovery_does_not_retain_replaced_or_poisoned_lease(self):
         for token, code, status_after, recovery_read in [
@@ -1811,6 +1875,9 @@ class Workbench(unittest.TestCase):
         for name in ("query_selected_item", "query_humanity", "query_wheel",
                      "stage_humanity_increase", "stage_wheel_grant"):
             self.assertTrue(commands[name]["requiresTrustedTarget"] and commands[name]["requiresTargetOwnership"])
+        for name in ("prepare", "restore"):
+            self.assertTrue(commands[name]["requiresTargetOwnership"])
+            self.assertFalse(commands[name]["requiresTrustedTarget"] or commands[name]["supportsOfflineIntent"])
         self.assertTrue(commands["status"]["requiresTargetOwnership"])
         for name in ("passive_status", "diagnostics"):
             self.assertFalse(commands[name]["requiresTrustedTarget"] or commands[name]["requiresTargetOwnership"])

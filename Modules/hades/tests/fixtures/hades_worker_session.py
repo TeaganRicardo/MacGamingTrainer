@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,47 @@ from diagnostics_report_contract import assert_diagnostic_report
 from build_inputs import runtime_source_files
 from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
+
+
+def check_stale_session(root, launcher, invoke, worker):
+    for boundary in ("disconnect", "disable_all", "finish_session", "status"):
+        home = root / ("disconnect-stale-" + boundary)
+        home.mkdir()
+        (home / "received").touch()
+        stale = dict(id="stale", command="spawn_reward",
+                     params={"target": {"heroId": "hero"}, "reward": "ZeusUpgrade"})
+        commands = [
+            dict(id="intent", command="set_feature", params={"feature": "invincibility", "value": True}),
+            dict(id="speed", command="set_feature", params={"feature": "gameSpeed", "value": 2.5}),
+            dict(id="join", command="connect"), stale, stale,
+            dict(id="after", command=boundary),
+        ]
+        if boundary == "status":
+            commands.append(dict(id="report", command="diagnostics"))
+        if boundary in ("status", "disable_all"):
+            commands.append(dict(id="cleanup", command="disconnect"))
+        rows = invoke(home, launcher, commands, worker=worker)["replies"]
+        assert rows[2]["result"]["features"]["gameSpeed"]["actual"] == 2.5
+        assert rows[3] == rows[4] and rows[3]["error"]["presentation"] == "hades.error.staleRoom"
+        state = rows[3]["state"]
+        assert state["connected"] and not state["heroReady"] and state["status"] == "waiting", state
+        assert not state["target"].get("heroId") and not state.get("resourcesReady")
+        assert "world" not in state and "traits" not in state
+        assert all(row["ok"] for row in rows[5:]), rows[5:]
+        if boundary == "status":
+            assert rows[5]["result"]["heroReady"] and rows[5]["result"]["connected"]
+            checks = {check["id"]: check for check in assert_diagnostic_report(rows[6])["checks"]}
+            assert checks["luaRevision"]["ok"] and checks["luaRevision"]["detail"] == "fixture-gameplay-42"
+            assert checks["nativeMailbox"]["ok"] and checks["nativeMailbox"]["detail"] == "hades.diagnostics.detail.commandReceived"
+            if platform.machine() == "arm64":
+                assert checks["rosetta"]["ok"] and checks["rosetta"]["detail"] == "hades.diagnostics.detail.rosettaActive"
+            else:
+                assert checks["rosetta"]["status"] == "unknown"
+        events = (home / "trace").read_text().splitlines()
+        assert events.count("stale-room") == 1 and events.count("ping") == 1, events
+        assert events.index("stale-room") < events.index("disable_all") < events.index("speed:1.0") < events.index("close"), events
+        assert not (home / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json").exists()
+    print("Hades stale scene: stale controls retired, status refresh and cleanup on the same session passed")
 
 
 def check_worker_session(root, launcher, invoke, metric_manifest=None):
@@ -49,6 +91,7 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
         assert not rows[index]["result"]["connected"]
     report = {check["id"]: check for check in assert_diagnostic_report(rows[6])["checks"]}
     assert report["connection"]["ok"] and report["hero"]["detail"] == "hero-4"
+    assert report["luaRevision"]["status"] == "unknown" and not report["luaRevision"]["ok"]
     assert not rows[9]["ok"] and rows[9]["state"]["connected"]
     assert all(rows[i]["error"]["code"] == "restart_required" and not rows[i]["state"]["connected"] for i in [10, 11])
     data = home / "Library/Application Support/MacGamingTrainer/hades"
@@ -341,6 +384,7 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
             assert rows[5]["result"]["features"]["gameSpeed"]["actual"] == 2.5
             assert events[reset + 1:reset + 4] == ["disable-ack", "speed:1.0", "close"], events
     print("Hades explicit disconnect: desired bytes, reapply, lost/wrong receipt and lost ACK checked")
+    check_stale_session(root, launcher, invoke, worker)
 
     # A wrong-request-ID receipt on a live command keeps the outcome unknown and fences further work.
     other = root / "command-wrong-id"

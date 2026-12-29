@@ -113,8 +113,13 @@ struct DeadCellsLiveCatalog {
                 }
             }
             if group == 12 {
-                let tier = row["tier1"] as? String ?? ""
-                mutations[id] = Mutation(choice: choice.categorized(tier.isEmpty ? "general" : tier.lowercased()),
+                let tier = (row["tier1"] as? String ?? "").lowercased()
+                let category = switch tier {
+                case "tactic", "tactical": "tactics"
+                case "": "general"
+                default: tier
+                }
+                mutations[id] = Mutation(choice: choice.categorized(category),
                                          canAdd: !id.hasSuffix("Depleted") && !tags.contains("Deprecated"))
             }
             if (13...14).contains(group) && !tags.contains("Deprecated") {

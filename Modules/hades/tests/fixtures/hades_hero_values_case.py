@@ -383,7 +383,10 @@ def run(binary):
                     assert row["reply"]["error"]["code"] == code and row["recovery"] is None
                     assert len(row["trace"]) == int(fault in ("refused", "unloaded")) and not row["acks"]
                     if fault == "unloaded":
-                        assert "state" not in row["reply"] and row["reply"]["error"]["presentation"] == "hades.error.resourcesNotReady"
+                        assert row["reply"]["error"]["presentation"] == "hades.error.resourcesNotReady"
+                        state = row["reply"]["state"]
+                        assert state["connected"] and state["status"] == "waiting"
+                        assert not state["resourcesReady"] and "resourceOwnerToken" not in state
                 else:
                     assert len(row["trace"]) == 1 and "state" not in row["reply"]
                     assert row["reply"]["error"]["code"] == ("restart_required" if fault == "ack" else "outcome_unknown")

@@ -382,8 +382,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
     }
 
     func disableAll(requestID: String) throws -> LiesOfPObservation {
-        do { return try exchange(.disableAll,requestID:requestID) }
-        catch { close();throw error }
+        // The Worker needs the same lease to distinguish a definite
+        // refusal from a completed action awaiting a fresh observation.
+        try exchange(.disableAll, requestID: requestID)
     }
 
     func queryHumanity(binding: String, requestID: String) throws -> LiesOfPObservation {

@@ -225,7 +225,6 @@ final class LiesOfPWorker: WorkerAdapter {
             try apply(next, requestID: request.id)
             if observation.enemyAnimationFactor == nil { feedback = .deferred }
         case .setWeightPenalty:
-            if observation.state == .restartRequired { throw earlierAction() }
             guard params.count==2, case .bool(let enabled)?=params["enabled"] else { throw WorkerFailure.invalid("invalid weight choice") }
             let player=try owner(params,available:observation.eventCapabilities.contains(.weightPenalty) || (!enabled && observation.weightArmed))
             observation=try native(recoverDefiniteRefusal:true) { try transport.setWeightPenalty(enabled,binding:player,requestID:request.id) }
@@ -447,6 +446,7 @@ final class LiesOfPWorker: WorkerAdapter {
     }
 
     private func owner(_ params: BackendFields, available: Bool) throws -> String {
+        if observation.state == .restartRequired { throw earlierAction() }
         guard available, let player = observation.player else {
             throw WorkerFailure("not_ready", "liesOfP.error.notReady")
         }
@@ -563,8 +563,10 @@ final class LiesOfPWorker: WorkerAdapter {
                 } catch { /* Never manufacture a reason from a stale observation. */ }
             }
             if let confirmed {
-                if confirmed.awaitingObservation { awaitingPlayer = previous.player ?? awaitingPlayer }
                 observation = confirmed
+                // A recovery read can be the first sight of a changed
+                // character. Apply the same ownership rule as status.
+                if confirmed.connected { reconcileOwner(previous.player ?? awaitingPlayer) }
             } else {
                 awaitingPlayer = nil
                 transport.close()
