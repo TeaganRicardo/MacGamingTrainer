@@ -26,6 +26,7 @@ static DaveFlags active, requested;
 static float requestedRate = 1, moneyRate = 1, itemRate = 1;
 static bool deferredSpeedRelease;
 static uint32_t locked, lockedReport, releases, requestedLocks, pausedLocks;
+static uint32_t statusReleases;
 static float targetValue[METRIC_COUNT], requestedLockValue[METRIC_COUNT];
 // Reasons accumulated between observations. Do not expose profile or equipment identities.
 enum {
@@ -661,6 +662,7 @@ static int daveCommand(const uint8_t *packet, size_t size, char reply[DAVE_REPLY
         uint32_t field = i < DAVE_REPLY_HEADER ? header[i] : (fields & (1u << metric)) ? bits(observed.value[metric]) : 0;
         length += snprintf(reply + length, DAVE_REPLY_BYTES - (size_t)length, "%c%u", i ? ',' : '[', field);
     }
+    statusReleases = action ? 0 : releases;
     releases = 0;
     reply[length++] = ']';
     *written = (size_t)length;
@@ -693,5 +695,32 @@ static int daveCounts(const uint8_t *packet, size_t size, char reply[DAVE_COUNTS
     reply[length++] = ']';
     *written = (size_t)length;
     return 0;
+}
+
+// Only these fixed-size, fully validated status and inventory packets are
+// observations. Use the exact same bytes for dispatch and classification.
+static inline int daveExchange(const uint8_t *packet, size_t size, char *reply, size_t *written, bool *observation) {
+    uint8_t frame[DAVE_PACKET_BYTES];
+    if (size == sizeof(frame)) {
+        memcpy(frame, packet, sizeof(frame));
+        packet = frame;
+    }
+    statusReleases = 0;
+    bool counts = isCountsRequest(packet, size);
+    int result = counts ? daveCounts(packet, size, reply, written) : daveCommand(packet, size, reply, written);
+    *observation = !result && size == sizeof(frame) && (counts || !word(packet, 1));
+    return result;
+}
+
+// A status drains release events into its reply. If that exact reply was
+// abandoned, preserve the reasons once for the next Worker. Counts may
+// retire a save owner without reporting it. Preserve those pending bits too.
+// Explicit user resets still clear events through reset() directly.
+static inline bool resetForWorker(bool abandonedObservation) {
+    uint32_t pending = releases | (abandonedObservation ? statusReleases : 0);
+    statusReleases = 0;
+    bool ok = reset();
+    releases |= pending;
+    return ok;
 }
 #endif

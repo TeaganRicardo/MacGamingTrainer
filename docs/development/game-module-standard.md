@@ -221,6 +221,8 @@ The identity of a resident Lua script is the SHA-256 of the shipped source. Ther
 
 [`Native/CommandMailbox`](../../Native/CommandMailbox) runs commands on the game's own thread. It is source shared at build time, not a versioned SDK: each pack ships its Worker and its libraries together, and Core never speaks this protocol. The module owns the payloads and the state in the game. A missing receipt is an unknown outcome, never a refusal.
 
+For an unjournaled read, a module can define `MGT_MAILBOX_DISCARDS_OBSERVATIONS` and use `finishObservation` after decoding the exact read it executed. A replacement Worker may repeat it only once the game has completed that sequence and the previous producer has closed or exited. Keep any undelivered events for the next read. A command name alone cannot prove a read is safe. Use `finishRequest` for writes, unresolved cleanup and unknown outcomes.
+
 Bump `MGT_MAILBOX_ABI` in [`MailboxProtocol.h`](../../Native/CommandMailbox/MailboxProtocol.h), or `MGT_RDV_VERSION` / `MGT_RDV_RETAINED_VERSION` in [`MailboxRendezvousProtocol.h`](../../Native/CommandMailbox/MailboxRendezvousProtocol.h), for an incompatible layout or meaning. An updated Worker may meet an older library in a running game, and must refuse it instead of misreading it.
 
 A library's identity depends only on its source and build settings ([`NativeLibraries.swift`](../../Tools/BuildSupport/NativeLibraries.swift)), so an unchanged one is recognized after an update. A Worker refuses a running game that holds a different one; do not relax that check to make reconnecting work.

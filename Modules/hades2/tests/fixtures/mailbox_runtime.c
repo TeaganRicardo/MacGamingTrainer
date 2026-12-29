@@ -21,6 +21,7 @@ static int fixtureClockGettime(clockid_t clock, struct timespec *now) {
 #define clock_gettime fixtureClockGettime
 #define MGT_MAILBOX_RUNTIME_TEST 1
 #include "CommandMailbox.c"
+#include "../../../../tests/fixtures/owned_mailbox/producer_exit.h"
 #undef clock_gettime
 
 static lua_State *fixture_state;
@@ -225,8 +226,7 @@ static void testStackUnavailable(void) {
 
     lua.checkstack = noStack;
     submit("return 'must not execute'");
-    mgtCommandMailboxPump();
-    active_lease.slot->producer_pid = (uint32_t)exitedProducer();
+    completeBeforeProducerExit();
     assert(canRetireLease(output, sizeof(output)) == 0 && !process_tainted && !receipt_pending);
 }
 
@@ -331,6 +331,44 @@ static void installLease(void) {
     query_calls = 0;
 }
 
+static void testTerminalCatalogRead(void) {
+    char output[256];
+    const char *chunks[] = {
+        "return __MacGamingTrainerV1.encodeCatalogSnapshot(\"0123456789abcdef0123456789abcdef\",262144)",
+        "return __MacGamingTrainerV1.readCatalogPage(\"0123456789abcdef0123456789abcdef\",0,262144)",
+        "return __MacGamingTrainerV1.readCatalogPage(\"0123456789abcdef0123456789abcdef\",73127,262144)",
+        "return __MacGamingTrainerV1.encodeCatalogSnapshot(\"0123456789abcdef0123456789abcdef\",262144) -- more",
+        "return __MacGamingTrainerV1.encodeCatalogSnapshot((function() x=1;return '0123456789abcdef0123456789abcdef' end)(),262144)",
+        "return __MacGamingTrainerV1.encodeCatalogSnapshot(\"0123456789abcdef0123456789abcdeG\",262144)",
+        "return __MacGamingTrainerV1.encodeCatalogSnapshot(\"0123456789abcdef0123456789abcdef\",1)",
+        "return __MacGamingTrainerV1.readCatalogPage(\"0123456789abcdef0123456789abcdef\",(x or 0),262144)",
+        "return __MacGamingTrainerV1.readCatalogPage(\"0123456789abcdef0123456789abcdef\",01,262144)",
+        "return __MacGamingTrainerV1.readCatalogPage(\"0123456789abcdef0123456789abcdef\",-1,262144)",
+        "return __MacGamingTrainerV1.readStatusPage(12,262144)",
+    };
+    for (size_t i = 0; i < sizeof(chunks) / sizeof(*chunks); ++i) {
+        freshProcess();
+        assert(luaL_dostring(fixture_state,
+            "local function page() return '{}' end "
+            "__MacGamingTrainerV1 = {encodeCatalogSnapshot=page, readCatalogPage=page, readStatusPage=page}") == LUA_OK);
+        submit(chunks[i]);
+        mgtCommandMailboxPump();
+        receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
+        assert(canRetireLease(output, sizeof(output)) == INSTALL_FAILURE && !process_tainted);
+        assert(mgt_mailbox_close(active_lease.slot, active_lease.hi, active_lease.lo) == MGT_MAILBOX_OK);
+        installLease();
+        if (i < 3) {
+            assert(!process_tainted && !receipt_pending);
+            submit(chunks[0]);
+            mgtCommandMailboxPump();
+            receipt(MGT_MAILBOX_SUCCESS, 0, output, sizeof(output));
+            acknowledge();
+        } else {
+            assert(!process_tainted && receipt_pending);
+        }
+    }
+}
+
 static int resolveAs(uint32_t peer, uint64_t hi, uint64_t lo, uint32_t subop,
                      const MGTMailboxRdvRetainedKey *key, int descriptor, uint32_t *length) {
     char output[256];
@@ -351,11 +389,8 @@ static int privateFile(void) {
 /* Leave a SUCCESS receipt unread and unacknowledged, then lose its producer. */
 static MGTMailboxRdvRetainedKey completeAndLoseProducer(const char *source) {
     submit(source);
-    mgtCommandMailboxPump();
-    assert(mgt_mailbox_state(active_lease.slot) == MGT_MAILBOX_COMPLETE);
-    MGTMailboxRdvRetainedKey key = currentKey();
-    active_lease.slot->producer_pid = (uint32_t)exitedProducer();
-    return key;
+    completeBeforeProducerExit();
+    return currentKey();
 }
 
 static void testRetainedReceipt(void) {
@@ -651,6 +686,7 @@ int main(void) {
     testStackUnavailable();
     testErrorsAndBounds();
     testLeaseRecovery();
+    testTerminalCatalogRead();
     testRetainedReceipt();
     testClosedLeaseCannotResolve();
     testPendingRecordMeetsOtherReceipt();

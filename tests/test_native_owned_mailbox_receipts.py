@@ -22,6 +22,11 @@ def run() -> None:
         subprocess.run([cc, *strict, "-I", MAILBOX_HEADERS, FIXTURES / "wire_version.c", "-o", wire],
                        check=True, timeout=60)
         subprocess.run([wire], check=True, timeout=15)
+        observation = work / "observation"
+        for flags in ([], ["-DMGT_MAILBOX_RETAINS_RECEIPT"]):
+            subprocess.run([cc, *strict, *flags, "-I", MAILBOX_HEADERS, FIXTURES / "observation.c", "-o", observation],
+                           check=True, timeout=60)
+            subprocess.run([observation], check=True, timeout=15)
         native = work / "OwnedMailbox.o"
         subprocess.run([cc, *strict, "-I", MAILBOX_HEADERS, "-c", FIXTURES / "OwnedMailbox.c", "-o", native], check=True, timeout=60)
         c_test = work / "concurrency"
