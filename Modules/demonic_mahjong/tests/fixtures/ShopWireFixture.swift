@@ -47,6 +47,48 @@ enum ShopWireFixture {
         let replaced=initial.merging(["shopOwner":replacement,"shopStockOwner":owner]){_,n in n}
         let replacedStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(replaced))
         try check(!choose.admits(replacedStatus),"stock selection cannot cross generation owner")
+        let altarInitial=initial.merging(["altarOwner":owner,"altarRemaining":0,"altarGuardAvailable":false,
+            "altarGuardEnabled":false,"altarGuard":NSNull(),"altarForceAvailable":true]){_,new in new}
+        let altarStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(altarInitial))
+        let force=try DemonicMahjongAltar.ForceRequest(["altarOwner":.string(owner)]).mutation()
+        try check(force.admits(altarStatus) && String(decoding:force.packet,as:UTF8.self)=="altar_reroll:\(owner)",
+            "force only on exact exhausted native altar")
+        let positive=altarInitial.merging(["altarRemaining":2,"altarForceAvailable":false,"altarGuardAvailable":true,"altarGuard":false]){_,new in new}
+        let positiveStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(positive))
+        try check(!force.admits(positiveStatus),"ordinary reroll is not an exhausted force action")
+        let forceProof:[String:Any]=["command":"altar_reroll","owner":owner,"requested":1,"actual":1,
+            "status":altarInitial.merging(["altarOwner":replacement]){_,new in new}]
+        try check(force.decode(try bytes(forceProof)) != nil,"new exact native list generation proves force reroll")
+        try check(force.decode(try bytes(forceProof.merging(["status":altarInitial]){_,new in new})) == nil,
+            "unchanged generation cannot prove reroll")
+        let recoveredForce=try DemonicMahjongAltar.recover(force.proofContext)
+        try check(recoveredForce.decode(try bytes(forceProof)) != nil,"retained proof is exact force request")
+        let guardRequest=try DemonicMahjongScopedToggle.Request(kind:.altarGuard,params:["altarOwner":.string(owner),"enabled":.bool(true)]).mutation()
+        try check(guardRequest.admits(positiveStatus) && !guardRequest.admits(altarStatus),"no-deduction guard needs a real ordinary allowance")
+        let guardProof:[String:Any]=["command":"altar_guard","owner":owner,"requested":1,"actual":1,
+            "status":positive.merging(["altarGuardEnabled":true,"altarGuard":true]){_,new in new}]
+        try check(guardRequest.decode(try bytes(guardProof)) != nil,"guard confirms active exact owner")
+        try check(guardRequest.decode(try bytes(guardProof.merging(["status":positive]){_,new in new})) == nil,
+            "uninstalled effect never completes")
+        DemonicMahjongAltar.project(&page,status:altarStatus,writable:true)
+        try check(page.controls["forceAltarReroll"]?.binding==["altarOwner":.string(owner)],"exhausted altar action uses current generation")
+        DemonicMahjongAltar.project(&page,status:positiveStatus,writable:true)
+        try check(page.controls["forceAltarReroll"]?.binding==nil,"ordinary button available; no forced reroll")
+        let corpseInitial=initial.merging(["corpsePoison":["owner":owner,"count":7]]){_,new in new}
+        let corpseStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(corpseInitial))
+        let corpse=try DemonicMahjongCorpsePoison.Request(["corpsePoisonOwner":.string(owner)]).mutation()
+        try check(corpse.admits(corpseStatus) && String(decoding:corpse.packet,as:UTF8.self)=="clear_corpse_poison:\(owner)",
+            "exact current player corpse poison owner")
+        let corpseCleared=initial.merging(["corpsePoison":["owner":owner,"count":0]]){_,new in new}
+        let corpseProof:[String:Any]=["command":"clear_corpse_poison","owner":owner,"requested":0,"actual":0,"status":corpseCleared]
+        try check(corpse.decode(try bytes(corpseProof)) != nil,"native aggregate is zero after actual clear")
+        try check(corpse.decode(try bytes(corpseProof.merging(["status":corpseInitial]){_,new in new})) == nil,
+            "stale nonzero aggregate does not prove clear")
+        let corpseOther=initial.merging(["corpsePoison":["owner":replacement,"count":0]]){_,new in new}
+        try check(corpse.decode(try bytes(corpseProof.merging(["status":corpseOther]){_,new in new})) == nil,
+            "clear cannot confirm another player's debuff")
+        let corpseRecovered=try DemonicMahjongCorpsePoison.recover(corpse.proofContext)
+        try check(corpseRecovered.decode(try bytes(corpseProof)) != nil,"exact retained corpse clear")
         print("demonic_mahjong_shop_wire_ok")
     }
 }

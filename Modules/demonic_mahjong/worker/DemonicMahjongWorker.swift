@@ -92,6 +92,8 @@ final class DemonicMahjongWorker: WorkerAdapter {
             writable: session.mutationReady, names: itemNames, idTerms: relicTerms)
         DemonicMahjongMapOfferings.project(&observed, status: native?.mapOfferings,
             writable: session.mutationReady, names: itemNames, catalog: inventoryCatalog)
+        DemonicMahjongSpiritProgress.project(&observed, inventory: native?.inventory, status: native?.spiritProgress,
+            writable: session.mutationReady)
         DemonicMahjongAltar.project(&observed, status: native, writable: session.mutationReady)
         DemonicMahjongShop.project(&observed, status: native, writable: session.mutationReady, names: itemNames)
         DemonicMahjongGoldMultiplier.project(&observed, status: native, writable: session.mutationReady)
@@ -240,6 +242,11 @@ final class DemonicMahjongWorker: WorkerAdapter {
                 notice: .init(text: .init("demonicMahjong.shop.stockQueued"), tone: .information))
         case .altarReroll:
             let edit = try DemonicMahjongAltar.ForceRequest(request.params)
+            return reply(try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout)))
+        case .spiritGrowth, .spiritCharge:
+            let kind = DemonicMahjongSpiritProgress.Kind(rawValue: command.rawValue)!
+            let edit = try DemonicMahjongSpiritProgress.Request(kind: kind, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
         case .mapSpiritReplace:

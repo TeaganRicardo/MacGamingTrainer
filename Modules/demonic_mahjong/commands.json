@@ -426,6 +426,13 @@
     "requiresTargetOwnership": true
   },
   {
+    "name": "next_event",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
     "name": "replace_deck_tile",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
@@ -498,6 +505,27 @@
   {
     "name": "map_relic",
     "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "altar_guard",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "altar_reroll",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "clear_corpse_poison",
+    "timeoutSeconds": 6,
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,
     "requiresTargetOwnership": true

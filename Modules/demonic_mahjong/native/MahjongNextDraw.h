@@ -133,11 +133,11 @@ static bool parseNextDraw(const MGTMailboxRequest *request,NextDrawRequest *out)
 static TileOutcome executeNextDraw(NextDrawRequest request,int32_t *actual,bool *hasActual) {
     *hasActual=false;
     TileZone wall={0};
+    if(!request.target) {
+        clearNextDraw();*actual=0;*hasActual=true;return TILE_CONFIRMED;
+    }
     if(strcmp(tileAPI.binding[TILE_DECK].token,request.owner)||!readTileZone(TILE_DECK,&wall)||
        !sameMatchBinding(&tileAPI.binding[TILE_DECK],wall.owner)||wall.version!=request.version||!wall.writable)goto refused;
-    if(!request.target) {
-        clearNextDraw();*actual=0;*hasActual=true;disposeTileZone(&wall);return TILE_CONFIRMED;
-    }
     TileZone hand={0};
     bool legal=request.target==NEXT_LEGAL_READY;
     bool selected=legal?readTileZone(TILE_HAND,&hand)&&hand.writable&&hand.owner.count==10&&nativeLegalReadyIndex(&wall)>=0:
@@ -161,6 +161,8 @@ static void formatNextDraw(const TileZone *hand,const TileZone *wall,char text[5
     bool present=wall->present&&sameMatchBinding(&tileAPI.binding[TILE_DECK],wall->owner);
     if(nextDrawState!=NEXT_IDLE&&(!present||!sameMatchBinding(&nextDrawRun,wall->owner)))
         clearNextDraw();
+    if(present&&nextDrawState==NEXT_ARMED&&nextDrawTarget!=NEXT_LEGAL_READY&&
+        nextDrawIndex(wall,nextDrawTarget)<0)finishNextDraw(NEXT_EXPIRED);
     bool available=present&&wall->writable&&nextDrawAvailable();
     char owner[36]="null";
     if(available)snprintf(owner,sizeof(owner),"\"%s\"",tileAPI.binding[TILE_DECK].token);

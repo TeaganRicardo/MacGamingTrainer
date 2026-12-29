@@ -330,10 +330,5 @@ enum DemonicMahjongTiles {
                 state.controls["addDeckTile"] = .init(issue: addReady ? nil : unavailable, binding: addReady ? addBinding : nil)
             }
         }
-        // Unsupported dependent previews cannot remain attached to their
-        // previous fake subject IDs after actual owned choices appear.
-        for id in ["deckTileSpirit","deckTileVariant"] {
-            state.controls[id] = .init(issue: .init("demonicMahjong.issue.planned"))
-        }
     }
 }

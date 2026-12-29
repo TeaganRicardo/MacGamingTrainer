@@ -10,10 +10,11 @@ enum DemonicMahjongNextDraw {
         let target: Int32
         let state: String
         let faces: [Int32]
+        let legalAvailable: Bool?
 
         var consistent: Bool {
             ["idle","armed","applied","expired","unconfirmed"].contains(state) &&
-                (state == "idle" ? target == 0 : (1...34).contains(target)) &&
+                (state == "idle" ? target == 0 : (1...35).contains(target)) &&
                 faces.count <= 34 && Set(faces).count == faces.count && faces.allSatisfy { (1...34).contains($0) } &&
                 (owner.map(DemonicMahjongProgression.validToken) ?? !available) &&
                 (available || faces.isEmpty)
@@ -28,16 +29,17 @@ enum DemonicMahjongNextDraw {
                   case .string(let owner) = fields["nextDrawOwner"], DemonicMahjongProgression.validToken(owner),
                   let raw = fields["nextDrawVersion"]?.number, let version = Int32(exactly: raw),
                   case .string(let face) = fields["face"], let target = Int32(face),
-                  String(target) == face, (0...34).contains(target) else {
+                  String(target) == face, (0...35).contains(target) else {
                 throw WorkerFailure.invalid("Invalid next draw arrangement.")
             }
             self.owner = owner; self.version = version; self.target = target
         }
-        private var valid: Bool { DemonicMahjongProgression.validToken(owner) && (0...34).contains(target) }
+        private var valid: Bool { DemonicMahjongProgression.validToken(owner) && (0...35).contains(target) }
         private func admits(_ native: DemonicMahjongNativeStatus) -> Bool {
-            guard native.runtimeReady, let draw = native.nextDraw, draw.consistent, draw.available,
-                  draw.owner == owner, draw.version == version else { return false }
-            return target == 0 || draw.faces.contains(target)
+            guard native.runtimeReady, let draw = native.nextDraw, draw.consistent else { return false }
+            if target == 0 { return true }
+            guard draw.available, draw.owner == owner, draw.version == version else { return false }
+            return target == 35 ? draw.legalAvailable == true : draw.faces.contains(target)
         }
         private struct Receipt: Decodable {
             let command, owner: String
@@ -49,8 +51,9 @@ enum DemonicMahjongNextDraw {
             guard let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
                   receipt.command == "next_player_draw", receipt.owner == owner,
                   receipt.requested == target, receipt.actual == target, let status = receipt.status,
-                  status.consistent, let draw = status.nextDraw, draw.consistent, draw.owner == owner,
-                  draw.version == version, draw.target == target, draw.state == (target == 0 ? "idle" : "armed") else {
+                  status.consistent, let draw = status.nextDraw, draw.consistent,
+                  draw.target == target, draw.state == (target == 0 ? "idle" : "armed"),
+                  (target == 0 || (draw.owner == owner && draw.version == version)) else {
                 return nil
             }
             return .init(status: status, proof: ["owner": owner, "requested": Int(target), "actual": Int(target)])
@@ -71,15 +74,21 @@ enum DemonicMahjongNextDraw {
         let unavailable = WorkbenchState.Text("demonicMahjong.issue.matchUnavailable")
         let draw = state.connected && status?.consistent == true ? status : nil
         var choices: [WorkbenchState.Choice] = []
-        if draw?.available == true {
+        if draw?.available == true || draw?.state == "armed" {
             choices.append(.init(id: "0", names: ["en": "Clear arrangement", "zh-CN": "清除安排"]))
+        }
+        if draw?.available == true {
             choices += (draw?.faces ?? []).map { .init(id: String($0), names: DemonicMahjongTiles.name($0)) }
+            if draw?.legalAvailable == true {
+                choices.append(.init(id: "35", names: ["en": "Prefer an existing winning tile", "zh-CN": "优先已有合法听牌"]))
+            }
         }
         let target = draw?.state == "armed" ? draw?.target ?? 0 : 0
         let selected = choices.contains { $0.id == String(target) } ? String(target) : "0"
-        let admitted = writable && draw?.available == true && draw?.owner != nil && !choices.isEmpty
+        let admitted = writable && !choices.isEmpty
         let binding: BackendFields? = admitted ? [
-            "nextDrawOwner": .string(draw!.owner!), "nextDrawVersion": .integer(Int64(draw!.version))
+            "nextDrawOwner": .string(draw?.owner ?? String(repeating: "0", count: 32)),
+            "nextDrawVersion": .integer(Int64(draw?.version ?? 0))
         ] : nil
         state.controls["nextDrawChoice"] = .init(issue: choices.isEmpty ? unavailable : nil,
             choices: choices, selected: choices.isEmpty ? nil : .string(selected))

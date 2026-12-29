@@ -5,6 +5,7 @@
 #include "MailboxProtocol.h"
 #include "MahjongInventory.h"
 #include "MahjongInventoryMutations.h"
+#include "MahjongSpiritProgress.h"
 #include "MahjongOfferingGuardOwner.h"
 #include "MahjongMatchMutations.h"
 
@@ -654,6 +655,20 @@ int main(void) {
     assert(observeMatch(&r) && r.owner == OWNER_UNKNOWN && !r.health.present && !r.playerScore.present);
     assert(formatMatch(&r, json, sizeof(json)) > 0);
     assert(strstr(json, "\"ownerObservation\":\"unknown\"") && strstr(json, "\"playerScore\":null"));
+    SpiritProgressRequest progress;
+    const char *badGrowth="spirit_progress:0123456789abcdef0123456789abcdef:1:2:112:1:0:2139095040";
+    MGTMailboxRequest progressPacket={1,(const unsigned char*)badGrowth,strlen(badGrowth)};
+    assert(!parseSpiritProgress(&progressPacket,&progress));
+    const char *growth="spirit_progress:0123456789abcdef0123456789abcdef:1:2:112:1:0:1092616192";
+    progressPacket=(MGTMailboxRequest){1,(const unsigned char*)growth,strlen(growth)};
+    assert(parseSpiritProgress(&progressPacket,&progress)&&progress.mode==0&&progress.physical.instance==2);
+    float amount;
+    assert(spiritGrowthTarget(progress.target,&amount)&&amount==10.0f);
+    uint32_t actualProgress;bool hasProgress;
+    assert(executeSpiritProgress(progress,&actualProgress,&hasProgress)==INVENTORY_NOT_STARTED&&!hasProgress);
+    const char *charge="spirit_progress:0123456789abcdef0123456789abcdef:1:2:259:1:1:3";
+    progressPacket=(MGTMailboxRequest){1,(const unsigned char*)charge,strlen(charge)};
+    assert(parseSpiritProgress(&progressPacket,&progress)&&progress.mode==1&&progress.target==3);
     puts("demonic_mahjong_match_observation_ok");
     testInventory();
     testInventoryItems();

@@ -60,6 +60,7 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongGoldGuard.h"
 #include "MahjongGoldMultiplier.h"
 #include "MahjongShop.h"
+#include "MahjongAltar.h"
 #include "MahjongShopStock.h"
 #include "MahjongGuards.h"
 #include "MahjongMapVitals.h"
@@ -68,7 +69,11 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongInventory.h"
 #include "MahjongEventChoice.h"
 #include "MahjongInventoryMutations.h"
+#include "MahjongSpiritProgress.h"
 #include "MahjongMapRelics.h"
+#include "MahjongMapSpirits.h"
+#include "MahjongMapSpiritReplace.h"
+#include "MahjongDeferredClaim.h"
 #include "MahjongOfferingGuard.h"
 #include "MahjongSpeedHook.h"
 #include "MahjongProgression.h"
@@ -80,7 +85,7 @@ typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MahjongTalentProgression.h"
 #include "MahjongDifficulty.h"
 
-enum { INVALID_PACKET = -10, OBSERVATION_FAILED = -11, MUTATION_REFUSED = -20, MUTATION_UNCONFIRMED = -21 };
+enum { INVALID_PACKET = -10, OBSERVATION_FAILED = -11, MUTATION_REFUSED = -20, MUTATION_UNCONFIRMED = -21, MUTATION_UNFINISHED = -22 };
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
     return status == INVALID_PACKET || status == OBSERVATION_FAILED || status == MUTATION_REFUSED;
 }
@@ -127,6 +132,10 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
         int n = formatInventory(&inventory, inventoryText, sizeof(inventoryText));
         if (n <= 0 || (size_t)n >= sizeof(inventoryText)) memcpy(inventoryText, "null", 5);
     }
+    // Only three distinct installed IDs have proved progress consumers.
+    char spiritProgress[1024]="null";
+    int progressLength=formatSpiritProgress(&inventory,spiritProgress,sizeof(spiritProgress));
+    if(progressLength<=0||(size_t)progressLength>=sizeof(spiritProgress))memcpy(spiritProgress,"null",5);
     disposeInventory(&inventory);
     static char mapRelics[6144];
     int relicLength=formatMapRelics(mapRelics,sizeof(mapRelics));
@@ -151,8 +160,9 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     formatGoldGuard(goldStatus);
     char multiplierStatus[256];
     formatGoldMultiplier(multiplierStatus);
-    char shopStatus[256], corpsePoison[128];
+    char shopStatus[256], altarStatus[512], corpsePoison[128];
     formatShop(shopStatus);
+    formatAltar(altarStatus);
     int corpseLength = formatCorpsePoison(corpsePoison, sizeof(corpsePoison));
     if (corpseLength <= 0 || (size_t)corpseLength >= sizeof(corpsePoison)) memcpy(corpsePoison, "null", 5);
     static char patterns[16384];
@@ -201,16 +211,24 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
         sizeof(characterCatalog)+sizeof(collections)+sizeof(talents)+sizeof(mapRelics)+8192 <
         MGT_MAILBOX_RESULT_CAPACITY - 4096, "Status and receipt capacity");
     int length = snprintf(reply, capacity,
-        "{\"command\":\"status\",\"runtimeReady\":%s,\"managerObservation\":\"%s\",\"globalObservation\":\"%s\",\"saveObservation\":\"%s\",\"managerInstance\":%s,\"globalInstance\":%s,\"saveSlot\":%s,\"hasSaver\":%s,\"currencies\":%s,\"profileOwner\":%s,\"currencyWritable\":%s,\"match\":%s,\"inventory\":%s,\"speedAvailable\":%s,\"speed\":%s,%s,\"patterns\":%s,\"roles\":%s,\"economy\":%s,\"mapVitals\":%s,%s,\"characterCatalog\":%s,%s,\"collections\":%s,%s,\"tiles\":%s,%s,%s,%s,%s,\"talents\":%s,%s,\"nextDraw\":%s,\"mapRelics\":%s,\"difficulty\":%s,\"corpsePoison\":%s}",
+        "{\"command\":\"status\",\"runtimeReady\":%s,\"managerObservation\":\"%s\",\"globalObservation\":\"%s\",\"saveObservation\":\"%s\",\"managerInstance\":%s,\"globalInstance\":%s,\"saveSlot\":%s,\"hasSaver\":%s,\"currencies\":%s,\"profileOwner\":%s,\"currencyWritable\":%s,\"match\":%s,\"inventory\":%s,\"speedAvailable\":%s,\"speed\":%s,%s,\"patterns\":%s,\"roles\":%s,\"economy\":%s,\"mapVitals\":%s,%s,\"characterCatalog\":%s,%s,\"collections\":%s,%s,\"tiles\":%s,%s,%s,%s,%s,\"talents\":%s,%s,\"nextDraw\":%s,\"mapRelics\":%s,\"difficulty\":%s,%s,\"corpsePoison\":%s,\"spiritProgress\":%s}",
         ready ? "true" : "false", ownerObservationName(snapshot.managerObservation),
         ownerObservationName(snapshot.globalObservation), ownerObservationName(snapshot.saveObservation),
         manager, global, slot, snapshot.saveObservation == OWNER_PRESENT ? "true" : "false", currencies,
-        ownerText, owner ? "true" : "false", matchText, inventoryText, speedAvailable ? "true" : "false", speed, guardStatus, patterns, roles, economyText, mapVitals, scoreStatus, characterCatalog, offeringGuardStatus, collections, challengeStatus, tilesText, metaStatus, countGuardStatus, goldStatus, multiplierStatus, talents, shopStatus, nextDrawText, mapRelics, difficulty, corpsePoison);
+        ownerText, owner ? "true" : "false", matchText, inventoryText, speedAvailable ? "true" : "false", speed, guardStatus, patterns, roles, economyText, mapVitals, scoreStatus, characterCatalog, offeringGuardStatus, collections, challengeStatus, tilesText, metaStatus, countGuardStatus, goldStatus, multiplierStatus, talents, shopStatus, nextDrawText, mapRelics, difficulty, altarStatus, corpsePoison, spiritProgress);
     if (length <= 0 || (size_t)length >= capacity - 1) return -1;
     // Dynamic shop choices share the remaining envelope. Preserve exact
     // pending/actual state if the independent catalog cannot fit in full.
     reply[length-1] = ',';
-    int prefix = snprintf(reply+length, capacity-(size_t)length, "\"eventChoice\":");
+    // Map-only inventory uses the remaining bounded status envelope.
+    int prefix = snprintf(reply+length, capacity-(size_t)length, "\"mapSpirits\":");
+    if(prefix<=0||capacity-(size_t)length<=1024||(size_t)prefix>=capacity-(size_t)length-1024)return -1;
+    length+=prefix;
+    size_t spiritCapacity=capacity-(size_t)length-1024;
+    int spiritLength=formatMapSpirits(reply+length,spiritCapacity,spiritReplaceAvailable());
+    if(spiritLength<=0||(size_t)spiritLength>=spiritCapacity)return -1;
+    length+=spiritLength;reply[length++]=',';
+    prefix = snprintf(reply+length, capacity-(size_t)length, "\"eventChoice\":");
     if(prefix<=0||capacity-(size_t)length<=512||(size_t)prefix>=capacity-(size_t)length-512)return -1;
     length+=prefix;
     size_t remaining = capacity-(size_t)length-512;
@@ -261,6 +279,81 @@ static void finishMutation(MailboxLease *lease, const MGTMailboxRequest *request
     } else {
         finishRequest(lease, request, MGT_MAILBOX_ERROR, MUTATION_UNCONFIRMED, reply, (size_t)length, started);
     }
+}
+// Retain the exact claimed lease across the real native asynchronous
+// operation. Every transition occurs on the game thread.
+static struct {
+    MahjongDeferredClaim claim;
+    MapSpiritReplaceRequest request;
+} deferredSpirit;
+static uint64_t deferredSpiritEpoch;
+static bool spiritClaimMatches(uint64_t epoch) {
+    return deferredClaimMatches(&deferredSpirit.claim,active_lease.slot,active_lease.hi,active_lease.lo,epoch);
+}
+static bool spiritContinuationMayAdd(uint64_t epoch) {
+    return !process_tainted &&
+        deferredClaimMayContinue(&deferredSpirit.claim,active_lease.slot,active_lease.hi,active_lease.lo,epoch) &&
+        producerAlive(active_lease.slot->producer_pid) && !mgtLeaseLost(&mahjong_watch);
+}
+static void spiritReplacementDeadline(void *value) {
+    uint64_t epoch=(uint64_t)(uintptr_t)value;
+    if(!epoch||deferredSpirit.claim.epoch!=epoch)return;
+    cancelMapSpiritReplace(epoch); // Never issue a late Add.
+    MahjongDeferredClaim claim=deferredSpirit.claim;
+    memset(&deferredSpirit,0,sizeof(deferredSpirit));
+    if(deferredClaimMatches(&claim,active_lease.slot,active_lease.hi,active_lease.lo,epoch)){
+        MGTMailboxRequest request={claim.sequence,NULL,0};
+        const char error[]="native_spirit_replacement_unfinished";
+        // No genuine terminal event: the original may still commit. This
+        // is physical UNKNOWN, not a false authenticated terminal -21.
+        finishRequest(&active_lease,&request,MGT_MAILBOX_UNKNOWN,MUTATION_UNFINISHED,
+            error,sizeof(error)-1,claim.started);
+    }else process_tainted=1;
+    mahjong_request_update();
+}
+static void spiritReplacementFinished(uint64_t epoch) {
+    if(!epoch||deferredSpirit.claim.epoch!=epoch)return;
+    if(!spiritClaimMatches(epoch)){spiritReplacementDeadline((void*)(uintptr_t)epoch);return;}
+    MahjongDeferredClaim claim=deferredSpirit.claim;
+    MapSpiritReplaceRequest replacement=deferredSpirit.request;
+    // The native terminal callback may recheck this predicate immediately
+    // before its second-stage Add, after catalog/owner preflight.
+    in_pump=1;
+    MatchOutcome outcome=completeMapSpiritReplace(epoch,spiritContinuationMayAdd);
+    if(outcome==MATCH_NOT_STARTED){
+        in_pump=0;spiritReplacementDeadline((void*)(uintptr_t)epoch);return;
+    }
+    memset(&deferredSpirit,0,sizeof(deferredSpirit));
+    MGTMailboxRequest request={claim.sequence,NULL,0};
+    bool confirmed=outcome==MATCH_CONFIRMED;
+    char actual[24]="null";
+    if(confirmed)snprintf(actual,sizeof(actual),"%d",replacement.newId);
+    finishMutation(&active_lease,&request,claim.started,"map_spirit_replace",
+        replacement.owner,"selection",replacement.selection,replacement.newId,actual,true,confirmed);
+    in_pump=0;
+    mahjong_request_update();
+}
+static void startSpiritReplacement(MailboxLease *lease,const MGTMailboxRequest *request,
+                                   uint64_t started,MapSpiritReplaceRequest replacement) {
+    if(deferredSpirit.claim.epoch){
+        const char error[]="native_spirit_replacement_already_pending";
+        finishRequest(lease,request,MGT_MAILBOX_UNKNOWN,MUTATION_UNFINISHED,error,sizeof(error)-1,started);
+        return;
+    }
+    if(++deferredSpiritEpoch==0)++deferredSpiritEpoch;
+    uint64_t epoch=deferredSpiritEpoch;
+    deferredSpirit.claim=(MahjongDeferredClaim){lease->slot,lease->hi,lease->lo,request->sequence,started,epoch};
+    deferredSpirit.request=replacement;
+    MatchOutcome outcome=beginMapSpiritReplace(replacement,epoch,spiritReplacementFinished);
+    if(outcome!=MATCH_CONFIRMED){
+        cancelMapSpiritReplace(epoch);memset(&deferredSpirit,0,sizeof(deferredSpirit));
+        finishMutation(lease,request,started,"map_spirit_replace",replacement.owner,"selection",
+            replacement.selection,replacement.newId,"null",outcome!=MATCH_NOT_STARTED,false);
+        return;
+    }
+    // One deadline for this explicit operation only. Worker packet window 8s.
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,6*NSEC_PER_SEC),
+        dispatch_get_main_queue(),(void*)(uintptr_t)epoch,spiritReplacementDeadline);
 }
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
     if (request->length == 6 && memcmp(request->source, "status", 6) == 0) {
@@ -428,6 +521,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         clearNextDraw();
         clearEventChoice();
         clearShopStockIntent();
+        clearAltarGuard();
         bool restored = clearSpeed() && challengeRestored;
         finishMutation(lease, request, started, "clear_effects", "process", NULL, NULL, 1,
                        restored ? "1" : "null", true, restored);
@@ -498,6 +592,15 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
         if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
         finishMutation(lease, request, started, "clear_corpse_poison", corpse.owner, NULL, NULL,
                        0, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
+        return;
+    }
+    AltarRequest altar;
+    if (parseAltar(request, &altar)) {
+        MatchOutcome result = executeAltar(altar, &actual, &hasActual);
+        char actualText[24] = "null";
+        if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
+        finishMutation(lease, request, started, altar.force ? "altar_reroll" : "altar_guard", altar.owner,
+                       NULL, NULL, altar.requested, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
         return;
     }
     RoleLevelRequest role;
@@ -572,6 +675,31 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
                        mapRelic.newId, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
         return;
     }
+    MapSpiritReplaceRequest spiritReplace;
+    if (parseMapSpiritReplace(request, &spiritReplace)) {
+        startSpiritReplacement(lease, request, started, spiritReplace);
+        return;
+    }
+    MapSpiritAcquireRequest mapSpirit;
+    if (parseMapSpiritAcquire(request, &mapSpirit)) {
+        MatchOutcome result = executeMapSpiritAcquire(mapSpirit);
+        char actualText[24] = "null";
+        if (result == MATCH_CONFIRMED) snprintf(actualText, sizeof(actualText), "%d", mapSpirit.id);
+        finishMutation(lease, request, started, "map_spirit_acquire", mapSpirit.owner, "selection", mapSpirit.selection,
+                       mapSpirit.id, actualText, result != MATCH_NOT_STARTED, result == MATCH_CONFIRMED);
+        return;
+    }
+    SpiritProgressRequest spiritEdit;
+    if (parseSpiritProgress(request, &spiritEdit)) {
+        uint32_t progressActual=0;
+        InventoryOutcome result=executeSpiritProgress(spiritEdit,&progressActual,&hasActual);
+        char actualText[24]="null";
+        if(hasActual)snprintf(actualText,sizeof(actualText),"%u",progressActual);
+        finishMutation(lease,request,started,spiritEdit.mode==0?"spirit_growth":"spirit_charge",
+            spiritEdit.physical.owner,"selection",spiritEdit.physical.selection,(int64_t)spiritEdit.target,
+            actualText,result!=INVENTORY_NOT_STARTED,result==INVENTORY_CONFIRMED);
+        return;
+    }
     RemoveSpiritRequest remove;
     if (parseRemoveSpirit(request, &remove)) {
         InventoryOutcome result = executeRemoveSpirit(remove);
@@ -595,6 +723,13 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 }
 static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64_t lo,
                                           uint32_t owner, char *output, size_t size) {
+    // An exact still-executing native continuation is not retireable yet;
+    // a competing attach must not turn a transient state into process taint.
+    if(deferredSpirit.claim.epoch&&spiritClaimMatches(deferredSpirit.claim.epoch)&&
+        !process_tainted&&!(mgt_mailbox_flags(active_lease.slot)&MGT_MAILBOX_POISONED_FLAG)){
+        close(fd);if(wake>=0)close(wake);
+        return failure(output,size,INSTALL_FAILURE,"Native Figurine replacement is still completing");
+    }
     int rc = mgtMailboxBeginInstall(output, size);
     if (rc) {
         close(fd);
@@ -627,6 +762,8 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         clearVitalsBinding();
         clearInventoryBinding();
         clearMapRelicBinding();
+        clearMapSpiritBinding();
+        clearAltarLease();
         clearCorpseBinding();
         clearChallengeBinding();
         clearGuards();
@@ -693,7 +830,7 @@ static bool resolveGameAssembly(void) {
     if (!matched) return false;
     void *library = dlopen(matched, RTLD_LAZY | RTLD_NOLOAD | RTLD_FIRST);
     bool resolved = library && resolveManaged(library);
-    if (resolved) { bindSpeed(library, assemblyBase); bindGuardImage(assemblyBase); bindScoreEffectImage(assemblyBase); bindOfferingGuardImage(assemblyBase); bindMetaGuardImage(assemblyBase); bindCountGuardImage(assemblyBase); bindGoldGuardImage(assemblyBase); bindGoldMultiplierImage(assemblyBase); bindNextDrawImage(assemblyBase); bindEventImage(assemblyBase); }
+    if (resolved) { bindSpeed(library, assemblyBase); bindGuardImage(assemblyBase); bindScoreEffectImage(assemblyBase); bindOfferingGuardImage(assemblyBase); bindMetaGuardImage(assemblyBase); bindCountGuardImage(assemblyBase); bindGoldGuardImage(assemblyBase); bindGoldMultiplierImage(assemblyBase); bindNextDrawImage(assemblyBase); bindEventImage(assemblyBase); bindAltarImage(assemblyBase); bindSpiritReplaceImage(assemblyBase); }
     if (library) dlclose(library);
     return resolved;
 }
@@ -714,10 +851,15 @@ static int mahjongUnityStart(const char *path, char *diagnostic, size_t size) {
     bindEconomy(gameImage, coreImage);
     bindChallengeRun();
     bindShop(gameImage, coreImage);
+    bindAltar(gameImage, coreImage);
     bindShopStock(gameImage, coreImage, guardImage);
     (void)bindInventory(gameImage, coreImage);
+    bindSpiritProgress(gameImage,coreImage);
     bindEventChoice(gameImage,coreImage);
     bindMapRelics(gameImage, coreImage);
+    bindStockItems(gameImage, coreImage);
+    bindMapSpirits(gameImage, coreImage);
+    bindMapSpiritReplace(coreImage);
     (void)bindProgression(gameImage, coreImage);
     (void)bindPatternUnlock(gameImage, coreImage);
     (void)bindRoleLevels(gameImage, coreImage);
@@ -748,6 +890,8 @@ static void mahjongUpdate(void) {
         clearVitalsBinding();
         clearInventoryBinding();
         clearMapRelicBinding();
+        clearMapSpiritBinding();
+        clearAltarLease();
         clearCorpseBinding();
         clearChallengeBinding();
         clearGuards();

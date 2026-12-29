@@ -611,6 +611,30 @@
               }
             }
           ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "nextEvent",
+              "title": "demonicMahjong.control.nextEvent",
+              "help": "demonicMahjong.control.nextEvent.help",
+              "icon": "dice",
+              "button": "demonicMahjong.button.nextEvent",
+              "action": {
+                "command": "next_event"
+              },
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "nextEventChoice",
+                  "title": "demonicMahjong.input.nextEventChoice",
+                  "param": "event"
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -659,6 +683,17 @@
               "action": {
                 "command": "win_match"
               }
+            },
+            {
+              "kind": "action",
+              "id": "clearCorpsePoison",
+              "title": "demonicMahjong.control.clearCorpsePoison",
+              "help": "demonicMahjong.control.clearCorpsePoison.help",
+              "icon": "shield",
+              "button": "demonicMahjong.button.clearCorpsePoison",
+              "action": {
+                "command": "clear_corpse_poison"
+              }
             }
           ]
         },
@@ -695,6 +730,29 @@
                   "retainChoice": true
                 }
               ]
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteAltarRerolls",
+              "title": "demonicMahjong.control.infiniteAltarRerolls",
+              "help": "demonicMahjong.control.infiniteAltarRerolls.help",
+              "icon": "refresh",
+              "action": {
+                "command": "altar_guard",
+                "valueParam": "enabled"
+              },
+              "shortcut": true
+            },
+            {
+              "kind": "action",
+              "id": "forceAltarReroll",
+              "title": "demonicMahjong.control.forceAltarReroll",
+              "help": "demonicMahjong.control.forceAltarReroll.help",
+              "icon": "refresh",
+              "button": "demonicMahjong.button.forceAltarReroll",
+              "action": {
+                "command": "altar_reroll"
+              }
             }
           ]
         }
@@ -1264,20 +1322,6 @@
                 "title": "demonicMahjong.input.deckTileKind",
                 "param": "kind",
                 "dependsOn": "deckTileInstance"
-              },
-              {
-                "kind": "choice",
-                "id": "deckTileSpirit",
-                "title": "demonicMahjong.input.deckTileSpirit",
-                "param": "spirit",
-                "dependsOn": "deckTileInstance"
-              },
-              {
-                "kind": "choice",
-                "id": "deckTileVariant",
-                "title": "demonicMahjong.input.deckTileVariant",
-                "param": "variant",
-                "dependsOn": "deckTileInstance"
               }
             ],
             "actions": [
@@ -1295,38 +1339,6 @@
                 "subject": "deckTileInstance",
                 "changes": [
                   "deckTileKind"
-                ]
-              },
-              {
-                "id": "setDeckTileSpirit",
-                "button": "demonicMahjong.button.setDeckTileSpirit",
-                "help": "demonicMahjong.control.setDeckTileSpirit.help",
-                "action": {
-                  "command": "planned"
-                },
-                "inputIDs": [
-                  "deckTileInstance",
-                  "deckTileSpirit"
-                ],
-                "subject": "deckTileInstance",
-                "changes": [
-                  "deckTileSpirit"
-                ]
-              },
-              {
-                "id": "setDeckTileVariant",
-                "button": "demonicMahjong.button.setDeckTileVariant",
-                "help": "demonicMahjong.control.setDeckTileVariant.help",
-                "action": {
-                  "command": "planned"
-                },
-                "inputIDs": [
-                  "deckTileInstance",
-                  "deckTileVariant"
-                ],
-                "subject": "deckTileInstance",
-                "changes": [
-                  "deckTileVariant"
                 ]
               },
               {
@@ -1352,12 +1364,6 @@
                   "deckTileKind",
                   "replaceDeckTile",
                   "removeDeckTile"
-                ],
-                [
-                  "deckTileSpirit",
-                  "setDeckTileSpirit",
-                  "deckTileVariant",
-                  "setDeckTileVariant"
                 ]
               ]
             }

@@ -25,6 +25,7 @@ struct DemonicMahjongNativeStatus: Decodable {
     let corpsePoison: DemonicMahjongCorpsePoison.Status?
     let mapVitals: DemonicMahjongMatch.MapVitals?
     let inventory: DemonicMahjongInventory.Status?
+    let spiritProgress: DemonicMahjongSpiritProgress.Status?
     let mapRelics: DemonicMahjongMapRelics.Status?
     let mapOfferings: DemonicMahjongMapOfferings.Status?
     let mapSpirits: DemonicMahjongMapSpirits.Status?
@@ -417,6 +418,8 @@ final class DemonicMahjongSession {
                 action = DemonicMahjongEventChoice.Request.recoveryExpectation(method: row.method, context: context)
             case "next_player_draw":
                 action = DemonicMahjongNextDraw.Request.recoveryExpectation(method: row.method, context: context)
+            case "spirit_growth", "spirit_charge":
+                action = DemonicMahjongSpiritProgress.Request.recoveryExpectation(method: row.method, context: context)
             case "remove_spirit":
                 action = DemonicMahjongInventory.RemoveSpiritRequest.recoveryExpectation(context)
             case "refresh_shop", "choose_shop_stock":
@@ -596,7 +599,7 @@ final class DemonicMahjongSession {
             runtime.observed?.opponentScoreGuardEnabled == true ||
             runtime.observed?.keepOfferingEnabled == true ||
             runtime.observed?.freeMetaEnabled == true ||
-            runtime.observed?.goldGuardEnabled == true ||
+            runtime.observed?.goldGuardEnabled == true || runtime.observed?.altarGuardEnabled == true ||
             runtime.observed?.goldMultiplierPoints.map({ $0 != 100 }) == true ||
             runtime.observed?.nextDraw?.state == "armed" || runtime.observed?.eventChoice?.state == "armed" || runtime.observed?.shopStockPending != nil ||
             runtime.observed?.oneHealthEnabled == true ||

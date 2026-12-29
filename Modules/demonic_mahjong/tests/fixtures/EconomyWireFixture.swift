@@ -59,7 +59,7 @@ enum EconomyWireFixture {
         let recovery = DemonicMahjongEconomy.Request.recoveryExpectation(edit.proofContext)
         try check(recovery?.packet == edit.packet && recovery?.decode(try bytes(receipt)) != nil,
                   "historical exact retained economy proof")
-        var page = WorkbenchState(connected: true, controls: ["offeringSlots": .init(value: .integer(3), issue: .init("demonicMahjong.issue.planned"))])
+        var page = WorkbenchState(connected: true, controls: ["offeringSlots": .init(value: .integer(3), issue: .init("demonicMahjong.issue.matchUnavailable"))])
         DemonicMahjongEconomy.project(&page, status: status.economy, writable: true)
         try check(page.controls["coins"]?.value == .integer(42) &&
                   page.controls["coins"]?.binding == ["economyOwner": .string(owner)] &&
@@ -144,6 +144,94 @@ enum EconomyWireFixture {
             page.controls["relicReplacement"]?.variants?["2:1:100"]?.choices?.map(\.id) == ["101","102"],
             "real ordered relic selection and filtered replacement alternatives")
         print("demonic_mahjong_gold_multiplier_wire_ok")
+        let offerings: [String: Any] = ["owner": owner, "version": 2,
+            "owned": [[100,0],[100,1],[101,0]], "eligible": [[100,0],[100,1],[100,2],[102,0]], "canAdd": true]
+        let offeringNative = native(economy).merging(["mapOfferings": offerings]) { _,new in new }
+        let offeringStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(offeringNative))
+        let provided = offeringStatus.mapOfferings!.binding
+        let offeringEdit = try DemonicMahjongMapOfferings.Request(provided.merging([
+            "operation":.string("replace"), "instance":.string("2:1:100:1"), "replacement":.string("100:2")
+        ]){_,new in new}).mutation()
+        try check(offeringEdit.admits(offeringStatus) &&
+            String(decoding: offeringEdit.packet, as: UTF8.self) == "map_offering:\(owner):2:1:100:1:100:2:3",
+            "exact physical same-catalog offering level and list occurrence")
+        let offered = offerings.merging(["version":3,"owned":[[100,0],[101,0],[100,2]]]){_,new in new}
+        let offeringReceipt:[String:Any] = ["command":"map_offering","owner":owner,"selection":"2:1:100:1:100:2:3",
+            "requested":100,"actual":100,"status":offeringNative.merging(["mapOfferings":offered]){_,new in new}]
+        try check(offeringEdit.decode(try bytes(offeringReceipt)) != nil,
+            "native offering result confirms exact level and physical order")
+        let wrongLevel = offered.merging(["owned":[[100,0],[101,0],[100,1]]]){_,new in new}
+        let wrongOffering = offeringReceipt.merging(["status":offeringNative.merging(["mapOfferings":wrongLevel]){_,new in new}]){_,new in new}
+        try check(offeringEdit.decode(try bytes(wrongOffering)) == nil,
+            "same catalog ID is not confirmation of requested offering level")
+        let offeringCatalog = try JSONDecoder().decode(DemonicMahjongSavedInventory.Catalog.self, from:
+            bytes(["capacity":[:], "offeringLevels":["100":["o0","o1","o2"],"101":["o3"],"102":["o4"]]]))
+        let offeringNames:DemonicMahjongInventory.NameTerms = ["o0":["en":"A I","zh-CN":"甲一"],"o1":["en":"A II","zh-CN":"甲二"],
+            "o2":["en":"A III","zh-CN":"甲三"],"o3":["en":"B I","zh-CN":"乙一"],"o4":["en":"C I","zh-CN":"丙一"]]
+        DemonicMahjongMapOfferings.project(&page,status:offeringStatus.mapOfferings,writable:true,
+            names:offeringNames,catalog:offeringCatalog)
+        try check(page.controls["offeringInstance"]?.choices?.count == 3 &&
+            page.controls["offeringReplacement"]?.variants?["2:1:100:1"]?.choices?.map(\.id) == ["100:0","100:2","102:0"],
+            "Core physical offering choices preserve distinct zero-based payload levels")
+        print("demonic_mahjong_map_offering_wire_ok")
+        let spirits: [String: Any] = ["owner":owner,"version":4,"owned":[100],"ownedTerms":[0],"eligible":[[101,0],[102,1]],"canAdd":true]
+        let spiritNative = native(economy).merging(["mapSpirits":spirits]) { _,new in new }
+        let spiritStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(spiritNative))
+        let spiritEdit = try DemonicMahjongMapSpirits.Request(spiritStatus.mapSpirits!.binding.merging([
+            "id":.string("102:1")]) { _,new in new }).mutation()
+        try check(spiritEdit.admits(spiritStatus) &&
+            String(decoding:spiritEdit.packet,as:UTF8.self)=="map_spirit_acquire:\(owner):4:102:1:1",
+            "native Figurine catalog choice retains actual term and before-list")
+        let spiritAfter = spirits.merging(["version":5,"owned":[100,102],"ownedTerms":[0,1]]) { _,new in new }
+        let spiritReceipt: [String: Any] = ["command":"map_spirit_acquire","owner":owner,"selection":"4:102:1:1",
+            "requested":102,"actual":102,"status":spiritNative.merging(["mapSpirits":spiritAfter]) { _,new in new }]
+        try check(spiritEdit.decode(try bytes(spiritReceipt)) != nil,"exact native ordered acquisition")
+        let wrongSpirit = spiritAfter.merging(["owned":[102,100],"ownedTerms":[1,0]]) { _,new in new }
+        try check(spiritEdit.decode(try bytes(spiritReceipt.merging(["status":spiritNative.merging(["mapSpirits":wrongSpirit]){_,new in new}]){_,new in new})) == nil,"reordered physical stock does not confirm acquisition")
+        let recoveredSpirit = try JSONDecoder().decode(DemonicMahjongMapSpirits.Request.self,from:spiritEdit.proofContext).mutation()
+        try check(recoveredSpirit.packet==spiritEdit.packet && recoveredSpirit.decode(try bytes(spiritReceipt)) != nil,"retained Figurine acquisition proof")
+        DemonicMahjongMapSpirits.project(&page,status:spiritStatus.mapSpirits,writable:true,names:[
+            "LingYong/Individual/A/Name":["en":"A","zh-CN":"甲"],"LingYong/Individual/B/Name":["en":"B","zh-CN":"乙"]])
+        try check(page.controls["acquireSpiritChoice"]?.choices?.map(\.id)==["101:0","102:1"] &&
+            page.controls["acquireSpiritChoice"]?.selectionOwner==spiritStatus.mapSpirits!.binding,
+            "exact bilingual available acquisition choices preserve same owner")
+        let fullSpirits = spirits.merging(["version":8,"owned":[100,101],"ownedTerms":[0,1],
+            "eligible":[[102,2]],"canAdd":false,"canReplace":true]) { _,new in new }
+        let fullNative = spiritNative.merging(["mapSpirits":fullSpirits]) { _,new in new }
+        let fullStatus = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(fullNative))
+        let replaceSpirit = try DemonicMahjongMapSpirits.ReplaceRequest(fullStatus.mapSpirits!.binding.merging([
+            "instance":.string("8:0:100"),"replacement":.string("102:2")]) { _,new in new }).mutation()
+        try check(replaceSpirit.admits(fullStatus) && replaceSpirit.packetTimeout==8 &&
+            String(decoding:replaceSpirit.packet,as:UTF8.self)=="map_spirit_replace:\(owner):8:0:100:102:2:2",
+            "actual async native replacement has independent completion budget and works at full capacity")
+        let replacedSpirits = fullSpirits.merging(["version":9,"owned":[101,102],"ownedTerms":[1,2]]) { _,new in new }
+        let replacedReceipt:[String:Any] = ["command":"map_spirit_replace","owner":owner,"selection":"8:0:100:102:2:2",
+            "requested":102,"actual":102,"status":fullNative.merging(["mapSpirits":replacedSpirits]){_,new in new}]
+        try check(replaceSpirit.decode(try bytes(replacedReceipt)) != nil,"exact async terminal ordered removal then native add")
+        let uncompletedSpirit = replacedReceipt.merging(["actual":NSNull(),"status":fullNative]) { _,new in new }
+        try check(replaceSpirit.decode(try bytes(uncompletedSpirit)) == nil,"started native replacement is not a terminal receipt")
+        let wrongReplaced = replacedSpirits.merging(["owned":[102,101],"ownedTerms":[2,1]]) { _,new in new }
+        try check(replaceSpirit.decode(try bytes(replacedReceipt.merging(["status":fullNative.merging(["mapSpirits":wrongReplaced]){_,new in new}]){_,new in new})) == nil,"wrong physical order is not replacement proof")
+        let recoveredReplacement = try JSONDecoder().decode(DemonicMahjongMapSpirits.ReplaceRequest.self,from:replaceSpirit.proofContext).mutation()
+        try check(recoveredReplacement.packet==replaceSpirit.packet && recoveredReplacement.decode(try bytes(replacedReceipt)) != nil,"retained native async terminal proof")
+        DemonicMahjongMapSpirits.project(&page,status:fullStatus.mapSpirits,writable:true,names:[
+            "LingYong/Individual/A/Name":["en":"A","zh-CN":"甲"],"LingYong/Individual/B/Name":["en":"B","zh-CN":"乙"],
+            "LingYong/Individual/C/Name":["en":"C","zh-CN":"丙"]])
+        try check(page.controls["spiritInstance"]?.choices?.map(\.id)==["8:0:100","8:1:101"] &&
+            page.controls["replaceSpirit"]?.allowedSubjects?.contains("8:0:100") == true &&
+            page.controls["spiritReplacement"]?.variants?["8:0:100"]?.choices?.map(\.id)==["102:2"],
+            "same Core generic spirit card displays actual ordered map subjects and eligible catalog")
+        let removeSpirit = try DemonicMahjongMapSpirits.ReplaceRequest(fullStatus.mapSpirits!.binding.merging([
+            "instance":.string("8:0:100")]) { _,new in new }).mutation()
+        try check(removeSpirit.admits(fullStatus) && removeSpirit.method=="map_spirit_remove" &&
+            String(decoding:removeSpirit.packet,as:UTF8.self)=="map_spirit_replace:\(owner):8:0:100:0:-1:2",
+            "same native removal terminal has distinct internal action/receipt context")
+        let removedSpirits = fullSpirits.merging(["version":9,"owned":[101],"ownedTerms":[1]]){_,new in new}
+        let removedReceipt:[String:Any] = ["command":"map_spirit_replace","owner":owner,"selection":"8:0:100:0:-1:2",
+            "requested":0,"actual":0,"status":fullNative.merging(["mapSpirits":removedSpirits]){_,new in new}]
+        try check(removeSpirit.decode(try bytes(removedReceipt)) != nil && removeSpirit.decode(try bytes(replacedReceipt)) == nil,
+            "pure map removal requires exact remaining list, not another item acquisition")
+        print("demonic_mahjong_map_spirit_wire_ok")
         print("demonic_mahjong_map_relic_wire_ok")
     }
 }

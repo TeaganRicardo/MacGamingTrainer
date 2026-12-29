@@ -220,8 +220,7 @@ static bool tileAttachmentInfo(Object *payload,int32_t *id,int32_t *type) {
     return *id>=0&&*type>=0&&*type<=2;
 }
 static bool tileAttachmentRoot(Object *player,Object *hand,Object **binding,Object **catalog) {
-    return tileAPI.bindAttachment&&tileAPI.refreshVariant&&tileAPI.refreshSpirit&&
-        tileAPI.displayVariant&&tileAPI.displaySpirit&&
+    return tileAPI.displayVariant&&tileAPI.displaySpirit&&
         objectField(player,tileAPI.playerBindings,tileAPI.playerBind,binding)&&*binding&&
         matchCurrentField(hand,tileAPI.handBindings,tileAPI.playerBind,*binding)&&
         objectField(*binding,tileAPI.attachmentList,tileAPI.attachmentCatalog,catalog)&&*catalog;
@@ -234,11 +233,16 @@ static bool readTileAttachmentCatalog(Object *catalog,TileZone *zone) {
         if(!callChecked(tileAPI.attachmentItem,catalog,(void *[]){&i},&row.payload)||
            !tileAttachmentInfo(row.payload,&row.id,&row.type))return false;
         if(!row.id)continue;
+        bool ambiguous=false;
         for(int32_t j=0;j<zone->attachmentCount;++j)
-            if(zone->attachments[j].id==row.id)return false;
-        zone->attachments[zone->attachmentCount++]=row;
+            if(zone->attachments[j].id==row.id){zone->attachments[j].payload=NULL;ambiguous=true;break;}
+        if(!ambiguous)zone->attachments[zone->attachmentCount++]=row;
     }
-    return zone->attachmentCount>0;
+    int32_t kept=0;
+    for(int32_t i=0;i<zone->attachmentCount;++i)
+        if(zone->attachments[i].payload)zone->attachments[kept++]=zone->attachments[i];
+    zone->attachmentCount=kept;
+    return kept>0;
 }
 static bool readTileAttachmentRow(TileRow *row) {
     int32_t type;
@@ -282,8 +286,8 @@ static bool readTileZone(unsigned kind,TileZone *zone) {
         !tileReadRoot(&scene,&player,&hand,&deck,&catalog,&seed))return false;
     Object *container=kind==TILE_HAND?hand:deck;
     Object *attachmentBinding=NULL,*attachmentCatalog=NULL;
-    bool attachments=kind==TILE_HAND&&tileAttachmentRoot(player,hand,&attachmentBinding,&attachmentCatalog)&&
-        readTileAttachmentCatalog(attachmentCatalog,zone);
+    bool attachments=kind==TILE_HAND&&tileAttachmentRoot(player,hand,&attachmentBinding,&attachmentCatalog);
+    bool attachmentChoices=attachments&&readTileAttachmentCatalog(attachmentCatalog,zone);
     TileList binding=tileAPI.list[kind];
     if(!binding.reference||!binding.size||!binding.version||!binding.item||!binding.count||
         !objectField(container,binding.reference,binding.type,&list)||!list||
@@ -332,7 +336,9 @@ static bool readTileZone(unsigned kind,TileZone *zone) {
     zone->writable=kind==TILE_HAND?tileAPI.refreshHand&&tileHandReady(hand):
         tileAPI.removeDeck&&tileAPI.addDeck&&tileDeckReady(player,deck,hand);
     zone->replaceAvailable=zone->writable&&(kind==TILE_HAND?tileAPI.replaceHand!=NULL:binding.setItem!=NULL);
-    zone->attachmentsAvailable=attachments&&zone->writable;
+    if(!attachmentChoices)zone->attachmentCount=0;
+    zone->attachmentsAvailable=attachments&&attachmentChoices&&zone->writable&&
+        tileAPI.bindAttachment&&tileAPI.refreshVariant&&tileAPI.refreshSpirit;
     if(kind==TILE_HAND&&zone->writable&&tileAPI.refreshHand&&nativeLegalHandCount(zone->count)) {
         zone->addHandAvailable=tileAPI.createHand&&tileAPI.addHand&&tileAPI.handListConstructor&&tileAPI.handListAdd&&
             nativeLegalHandCount(zone->count+1);
@@ -486,7 +492,9 @@ static bool tileMutationProved(TileRequest req,const TileZone *before,const Tile
         if(after->count!=before->count)return false;
         for(int32_t i=0;i<before->count;++i) {
             if(i==req.index) {
-                if(after->rows[i].physical!=before->rows[i].physical||after->rows[i].instance!=req.instance||after->rows[i].face!=req.target)return false;
+                TileRow expected=before->rows[i];
+                expected.payload=before->catalog[req.target];expected.face=req.target;
+                if(!expected.payload||expected.instance!=req.instance||!sameTileRow(expected,after->rows[i]))return false;
             } else if(!sameTileRow(before->rows[i],after->rows[i]))return false;
         }
         return true;

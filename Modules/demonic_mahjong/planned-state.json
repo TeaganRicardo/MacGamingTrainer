@@ -1317,6 +1317,21 @@
       "issue": {
         "key": "demonicMahjong.issue.planned"
       }
+    },
+    "infiniteAltarRerolls": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "forceAltarReroll": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
+    },
+    "clearCorpsePoison": {
+      "issue": {
+        "key": "demonicMahjong.issue.planned"
+      }
     }
   }
 }
