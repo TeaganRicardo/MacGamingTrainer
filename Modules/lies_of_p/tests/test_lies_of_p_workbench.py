@@ -1143,6 +1143,41 @@ class Workbench(unittest.TestCase):
         self.assertEqual(trace.count("connect"), 1)
         self.assertEqual(trace[trace.index("stale:scene-race") + 1], "status")
 
+    def test_refusal_refresh_retires_only_the_replaced_players_unlocked_factors(self):
+        for token, owner in (("scene-race", "2"), ("gauge-race", "1")):
+            with self.subTest(token=token):
+                home = self.base / token
+                *_, rejected, fresh = self.exchange(
+                    *self.connect(), call("set_damage_multiplier", factor=1.5),
+                    call("set_defense_multiplier", factor=.5),
+                    call("lock_multiplier", metric="damageMultiplier", locked=True),
+                    call("set_ergo", token, player="1", value=10),
+                    call("set_feature", "other", feature="stamina", enabled=True), home=home,
+                )
+                refused(rejected, "stale_action" if owner == "2" else "not_ready")
+                for report in (rejected["state"]["workbench"], page(fresh)):
+                    controls = report["controls"]
+                    self.assertEqual(controls["ergo"]["binding"], {"player": owner})
+                    self.assertTrue(controls["damageMultiplierLock"]["active"])
+                    self.assertEqual(controls["damageMultiplier"]["readback"]["value"], 1.5)
+                    expected = 1 if owner == "2" else .5
+                    self.assertEqual(controls["defenseMultiplier"]["value"], expected)
+                    self.assertEqual(controls["defenseMultiplier"]["readback"]["value"], expected)
+                self.assertNotIn(f"ergo:{token}:1:10", self.trace(home))
+
+    def test_ergo_edits_preserve_the_original_unknown_request(self):
+        *_, lost, set_ergo, lock, unlock = self.exchange(
+            *self.connect(), call("set_feature", "unknown", feature="stamina", enabled=True),
+            call("set_ergo", "blocked-edit", player="1", value=30),
+            call("lock_ergo", "blocked-lock", player="1", locked=True),
+            call("lock_ergo", "blocked-unlock", player="1", locked=False),
+        )
+        refused(lost, "outcome_unknown")
+        for receipt in (set_ergo, lock, unlock):
+            refused(receipt, "outcome_unknown", earlier=True)
+            self.assertEqual(receipt["error"]["earlierRequestID"], "unknown")
+        self.assertFalse(any(line.startswith(("ergo:", "balance-lock:")) for line in self.trace()))
+
     def test_definite_business_refusals_retain_only_fresh_current_lease(self):
         (*_, chosen, invalid, invalid_value, unavailable, proper) = self.exchange(
             *self.connect(), call("set_feature", "chosen", feature="health", enabled=True),
