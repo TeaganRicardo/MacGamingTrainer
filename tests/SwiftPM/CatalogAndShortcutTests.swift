@@ -67,6 +67,39 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertTrue(matches("garden field").isEmpty)
     }
 
+    func testResourceSearchResolvesSharedLabelsOncePerEditorAndQuery() throws {
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data("""
+        {
+          "workbenchVersion":1,"session":{"refresh":{"command":"refresh"}},
+          "sections":[{"id":"tools","title":"section","icon":"controls","groups":[
+            {"kind":"resourceEditor","editor":{"id":"items","title":"editor","icon":"chest",
+             "count":{"minimum":0,"maximum":10},"action":{"command":"set_item","valueParam":"count"}}}
+          ]}]
+        }
+        """.utf8))
+        let catalog = try JSONDecoder().decode(GamePackWorkbench.ResourceCatalog.self, from: Data("""
+        {"groups":[{"id":"fish","names":{"en":"Fish","zh-CN":"鱼"}}],"items":[
+          {"id":"cod","group":"fish","names":{"en":"Cod","zh-CN":"鳕鱼"},"params":{}},
+          {"id":"tuna","group":"fish","names":{"en":"Tuna","zh-CN":"金枪鱼"},"params":{}}
+        ]}
+        """.utf8))
+        var names = ["editor": "Items", "section": "库存"]
+        var reads: [String: Int] = [:]
+        func matches(_ query: String) -> [String] {
+            TrainerPackSearchEntry.resources(query, workbench: workbench, catalog: { _ in catalog }) { key in
+                reads[key, default: 0] += 1
+                return [names[key]!]
+            }.map(\.item.id)
+        }
+        XCTAssertEqual(matches(" "), ["cod", "tuna"])
+        XCTAssertTrue(reads.isEmpty)
+        XCTAssertEqual(matches("items 库存 鱼"), ["cod", "tuna"])
+        XCTAssertEqual(reads, ["editor": 1, "section": 1])
+        names["editor"] = "Stock"
+        XCTAssertEqual(matches("stock 鳕鱼"), ["cod"])
+        XCTAssertTrue(matches("items").isEmpty)
+    }
+
     func testWorkbenchSearchPresentation() {
         let orderedTerms = [["Éther", "材料"], ["Aether", "materials"], ["éTHER", "材料"]]
         func genericMatches(_ query: String) -> [Int] {

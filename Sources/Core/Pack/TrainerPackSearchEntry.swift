@@ -31,15 +31,18 @@ struct TrainerPackSearchEntry {
     static func resources(_ query: String, workbench: GamePackWorkbench,
                           catalog: (GamePackWorkbench.ResourceEditor) -> GamePackWorkbench.ResourceCatalog?,
                           resolving: (String) -> [String]) -> [ResourceMatch] {
-        let entries = workbench.sections.flatMap { section in
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return workbench.sections.flatMap { section in
             section.groups.flatMap { group -> [ResourceMatch] in
                 guard case .resourceEditor(let editor) = group, let inventory = catalog(editor) else { return [] }
-                return inventory.items.map { .init(section: section, editor: editor, item: $0) }
+                var items = inventory.items
+                if searching {
+                    // Every item in this editor shares these bilingual aliases.
+                    let aliases = resolving(editor.title) + resolving(section.title)
+                    items = TrainerWorkbenchSearch.matches(query, entries: items) { $0.searchTerms + aliases }
+                }
+                return items.map { .init(section: section, editor: editor, item: $0) }
             }
-        }
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return entries }
-        return TrainerWorkbenchSearch.matches(query, entries: entries) { entry in
-            entry.item.searchTerms + resolving(entry.editor.title) + resolving(entry.section.title)
         }
     }
 
