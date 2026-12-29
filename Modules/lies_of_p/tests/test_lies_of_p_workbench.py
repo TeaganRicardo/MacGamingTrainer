@@ -1200,6 +1200,35 @@ class Workbench(unittest.TestCase):
         self.assertEqual(page(proper)["controls"]["ergo"]["value"], 90)
         self.assertEqual(self.trace().count("connect"), 1)
 
+    def test_disable_all_refusals_keep_the_usable_lease_without_repeating_cleanup(self):
+        cases = (("disable-refused", "not_ready"), ("disable-loading", "runtime_not_ready"),
+                 ("disable-unconfirmed", "outcome_unknown"))
+        for token, code in cases:
+            with self.subTest(token=token):
+                home = self.base / token
+                *_, failed, observed, edited = self.exchange(
+                    *self.connect(), call("set_feature", "enable", feature="health", enabled=True),
+                    call("disable_all", token), call("status"),
+                    call("set_ergo", "after", player="1", value=19), home=home,
+                )
+                refused(failed, code)
+                self.assertEqual(failed["error"].get("completedUnconfirmed", False), token == "disable-unconfirmed")
+                report = failed["state"]["workbench"]
+                self.assertTrue(report["connected"])
+                self.assertFalse(report["settings"]["health"])
+                self.assertNotIn("shortcutFeedback", report)
+                if token == "disable-refused":
+                    self.assertEqual(report["controls"]["ergo"]["binding"], {"player": "1"})
+                else:
+                    self.assertEqual(report["status"]["key"], "liesOfP.status.awaitingObservation")
+                    self.assertNotIn("binding", report["controls"]["ergo"])
+                self.assertEqual(page(observed)["controls"]["ergo"]["binding"], {"player": "1"})
+                self.assertEqual(page(edited)["controls"]["ergo"]["value"], 19)
+                trace = self.trace(home)
+                self.assertEqual(trace.count("connect"), 1)
+                self.assertEqual(trace.count("disable-all:" + token), 1)
+                self.assertEqual(trace[-3:], ["status" if token == "disable-refused" else "passive", "status", "ergo:after:1:19"])
+
     def test_refusal_recovery_does_not_retain_replaced_or_poisoned_lease(self):
         for token, code, status_after, recovery_read in [
             ("refusal-replaced", "not_ready", "liesOfP.status.unchecked", True),

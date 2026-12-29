@@ -351,8 +351,19 @@ final class LiesOfPTransport: LiesOfPTransporting {
 
     func disableAll(requestID: String) throws -> LiesOfPObservation {
         precondition(session.state == .connected)
-        session.ergoTarget = nil
         record("disable-all:\(requestID)")
+        switch requestID {
+        case "disable-refused":
+            throw WorkerFailure("not_ready", "liesOfP.error.eventUnavailable")
+        case "disable-loading":
+            session.awaitingObservation = true
+            throw WorkerFailure("runtime_not_ready", "liesOfP.error.notReady")
+        case "disable-unconfirmed":
+            session.awaitingObservation = true
+            throw WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown").asCompletedUnconfirmed
+        default: break
+        }
+        session.ergoTarget = nil
         clearCaptures()
         desired = .init()
         measureEffects()
