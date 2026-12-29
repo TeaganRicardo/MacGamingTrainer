@@ -603,7 +603,7 @@ done
         for flag in ("-O", "-whole-module-optimization", "-package-name", "MacGamingTrainer", "-parse-as-library", "-module-name", "MGTWorker"):
             assert flag in release, release
         gate = {"-strict-concurrency=targeted", "-warnings-as-errors"}
-        assert gate <= set(release)
+        assert gate <= set(release) and "-typecheck" not in release
         assert output.read_bytes() == b"compiled"
         # Old direct route is an independent source-list and binding oracle.
         receipt = subprocess.check_output([sys.executable, "-B", "-c", '''import json
@@ -633,10 +633,11 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
         assert split_binding((capture / "binding.swift").read_text()) == split_binding(expected_worker["binding"])
         debug = worker("--debug")
         assert "-O" not in debug and debug[debug.index("-num-threads") + 1] == "4"
-        assert gate <= set(debug)
+        assert gate <= set(debug) and "-typecheck" not in debug
         checked = worker("--target", "arm64-apple-macosx26.0", "--typecheck", "--source-override", probe.name, replacement)
         assert "-typecheck" in checked and "-o" not in checked and "-target" in checked and "arm64-apple-macosx26.0" in checked
         assert gate <= set(checked)
+        assert checked.count("-whole-module-optimization") == 1 and "-O" not in checked and "-num-threads" not in checked
         assert (capture / "override.swift").read_bytes() == replacement.read_bytes()
         assert probe.read_text() == "let overrideProbe = 1\n" and output.read_bytes() == b"compiled"
         assert not worker("--source-override", "Absent.swift", replacement, success=False)

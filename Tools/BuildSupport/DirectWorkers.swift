@@ -126,7 +126,9 @@ enum DirectWorkers {
             if let sdk, !sdk.isEmpty { flags += ["-sdk", sdk] }
             if let target { flags += ["-target", target] }
             if typecheck {
-                flags.append("-typecheck")
+                // Typecheck the module in one frontend job instead of reparsing
+                // all shared sources for every primary file. No code is emitted.
+                flags += ["-typecheck", "-whole-module-optimization"]
             } else {
                 flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
                 flags += ["-o", output.path]
