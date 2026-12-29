@@ -99,8 +99,13 @@ final class TrainerSaveManagerModel: ObservableObject {
                 operation: "host.save.operation.protection", successNotice: "host.save.notice.protectionSaved")
     }
 
+    func canDelete(_ id: String) -> Bool {
+        !id.isEmpty && pendingRestore?.unreadable != true && pendingRestore?.newerSchemaVersion == nil
+            && !pendingRestoreSnapshotIDs.contains(id)
+    }
+
     func delete(ids: Set<String>) {
-        let ordered = ids.subtracting(pendingRestoreSnapshotIDs).filter { !$0.isEmpty }.sorted()
+        let ordered = ids.filter(canDelete).sorted()
         guard !ordered.isEmpty else { return }
         deleteNext(ordered, deleted: 0)
     }

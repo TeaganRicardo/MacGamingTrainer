@@ -252,7 +252,7 @@ struct TrainerSaveManagerView: View {
     }
 
     private var selectionActions: some View {
-        let deletable = selectedIDs.subtracting(model.pendingRestoreSnapshotIDs)
+        let deletable = selectedIDs.filter(model.canDelete)
         return HStack(spacing: theme.compactControlSpacing) {
             Text(localization.localized("host.selectedCount", arguments: [String(selectedIDs.count)]))
                 .font(.caption)
@@ -387,7 +387,7 @@ struct TrainerSaveManagerView: View {
                         } label: {
                             Label(localization.localized("host.delete"), trainerIcon: .trash)
                         }
-                        .disabled(model.pendingRestoreSnapshotIDs.contains(snapshot.id))
+                        .disabled(!model.canDelete(snapshot.id))
                     }
                 }
             }

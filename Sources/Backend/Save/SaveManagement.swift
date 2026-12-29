@@ -47,9 +47,10 @@ extension CoreSaveService {
     }
 
     // The module directory is distinct from the queue's short-lived lock on
-    // saves/. Hold it through the live restore and claim acknowledgement so a
-    // second Worker cannot clear the claim or start a competing restore.
-    private func ownRestore() throws -> SaveDirectory {
+    // saves/. Hold it across restore, queue changes and snapshot deletion so
+    // each decision still owns the backup and queue it just checked.
+    func ownRestore() throws -> SaveDirectory {
+        guard try saveDirectory(dataDirectory) else { throw SaveFailure.missing("Snapshot does not exist.") }
         let owner = try SaveDirectory(root: dataDirectory)
         guard flock(owner.fd, LOCK_EX | LOCK_NB) == 0 else {
             if errno == EWOULDBLOCK || errno == EAGAIN { throw SaveFailure.busy("Another restore is active.") }
@@ -206,39 +207,54 @@ extension CoreSaveService {
     }
 
     func restore(_ id: String, preserve: Bool) throws -> SaveObject {
+        let owner = try ownRestore()
+        defer { _ = flock(owner.fd, LOCK_UN) }
         let source = try snapshot(id)
         let hot = try running()
         if hot && spec.restorePolicy == "stoppedOnly" { return try stage(id) }
-        let owner = try ownRestore()
-        defer { _ = flock(owner.fd, LOCK_UN) }
-        let replaced: Data? = try withStagedLock {
+        // Keep any prior choice durable, but fence its automatic application
+        // if the replacing restore dies or cannot roll back. An interrupted
+        // claim must describe the write attempted, not the one it supersedes.
+        let claim = saveRoot.appendingPathComponent(".staged-restore-applying-" + saveNonce() + ".json")
+        var intent: SaveObject = ["snapshotId": id, "preserveCurrent": preserve, "stagedAt": saveTime()]
+        let replaced: FileHandle? = try withStagedLock {
             try requireReplaceableQueue()
-            let queued = try saveStat(staged)?.saveKind == S_IFREG
-                ? SaveDirectory(root: saveRoot).read(staged.lastPathComponent) : nil
-            if unlink(staged.path) != 0, errno != ENOENT { throw savePOSIXError() }
-            return queued
+            guard try saveStat(staged) != nil else { return nil }
+            let prior = try SaveDirectory(root: saveRoot).openFile(staged.lastPathComponent)
+            try writeMarker(intent, at: claim)
+            return prior
         }
+        func settle(committed: Bool) throws {
+            guard let replaced else { return }
+            try withStagedLock {
+                if committed, try stagedMarkerIsCurrent(replaced) {
+                    try FileManager.default.removeItem(at: staged)
+                    BackendFiles.syncDirectory(saveRoot)
+                }
+                try FileManager.default.removeItem(at: claim)
+                BackendFiles.syncDirectory(saveRoot)
+            }
+        }
+        let result: SaveObject
         do {
-            do { return try transact(snapshot: source, preserve: preserve, hot: hot) }
-            catch let failure as SaveFailure where failure.code == "save_busy" && spec.stagedRestore {
-                guard try hot || running() else { throw failure }
+            result = try transact(snapshot: source, preserve: preserve, record: { previous in
+                guard replaced != nil else { return }
+                intent["previousSnapshotId"] = previous
+                try writeMarker(intent, at: claim)
+            }, hot: hot)
+        } catch let failure as SaveFailure where failure.code == "rollback_failed" {
+            throw failure
+        } catch {
+            try settle(committed: false)
+            if let failure = error as? SaveFailure, failure.code == "save_busy", spec.stagedRestore,
+               try hot || running() {
                 return try stage(id)
             }
-        } catch {
-            // Only a restore that happened, or was queued, replaces the queued one.
-            if let replaced { requeue(replaced) }
             throw error
         }
-    }
-
-    private func requeue(_ marker: Data) {
-        do {
-            try withStagedLock {
-                // A restore that another worker queued meanwhile is the later choice.
-                guard try claims().isEmpty, try saveStat(staged) == nil else { return }
-                try BackendFiles.write(marker, to: staged)
-            }
-        } catch { NSLog("Queued restore was not kept: %@", SaveFailure.diagnostic(for: error)) }
+        do { try settle(committed: true) }
+        catch { NSLog("Committed restore claim remains: %@", claim.path) }
+        return result
     }
 
     func stagedMarkerIsCurrent(_ marker: FileHandle) throws -> Bool {
@@ -324,7 +340,13 @@ extension CoreSaveService {
                 $0["protected"] = value
             }
         case let .delete(item):
-            guard try !stagedState().ids.contains(item) else { throw SaveFailure.request("Pending restore.") }
+            let owner = try ownRestore()
+            defer { _ = flock(owner.fd, LOCK_UN) }
+            let queue = try stagedState()
+            if let version = queue.pending?["newerSchemaVersion"] as? String {
+                throw SaveFailure.newer("host.save.error.stagedNewer", version)
+            }
+            guard !queue.ids.contains(item) else { throw SaveFailure.request("Pending restore.") }
             answer.operation = try deleteSnapshot(item)
         case let .deleteLeftover(name):
             answer.operation = try deleteLeftover(name)
