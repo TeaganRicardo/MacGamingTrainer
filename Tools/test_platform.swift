@@ -151,18 +151,12 @@ private func moduleScopes() throws -> [String] {
     return ["core"] + ids.sorted()
 }
 
-private func macOSWeights(scopes: [String]) throws -> String {
-    let data = try Data(contentsOf: root.appendingPathComponent("Tools/test_platform_weights.json"))
-    let weights = try JSONDecoder().decode([String: Int].self, from: data)
-    var totals: [String: Int] = [:]
-    for scope in scopes {
+private func macOSScopes(_ scopes: [String]) throws -> String {
+    let active = try scopes.filter { scope in
         let options = try Options(["macos", "--scope", scope])
-        let paths = try tracked(options.scope).filter { $0.platform != "linux" }
-        if !paths.isEmpty { totals[scope] = weights[scope] ?? paths.reduce(0) { $0 + (weights[$1.path] ?? 5) } }
+        return try tracked(options.scope).contains { $0.platform != "linux" }
     }
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    return String(decoding: try encoder.encode(totals), as: UTF8.self)
+    return String(decoding: try JSONEncoder().encode(active), as: UTF8.self)
 }
 
 private func run(_ options: Options) throws -> [String] {
@@ -189,8 +183,8 @@ if arguments.contains("--help") || arguments.contains("-h") {
     exit(0)
 }
 do {
-    if arguments.first == "--macos-weights" {
-        print(try macOSWeights(scopes: Array(arguments.dropFirst())))
+    if arguments.first == "--macos-scopes" {
+        print(try macOSScopes(Array(arguments.dropFirst())))
     } else {
         for line in try run(Options(arguments)) { print(line) }
     }

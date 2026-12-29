@@ -5,10 +5,10 @@ import json
 import os
 import subprocess
 
-from swift_build import BUILD, ROOT
+from swift_build import BUILD, ROOT, prepare_core
 
 # --build-tests would also build every unrelated executable in the package.
-subprocess.run(["swift", "build", *BUILD, "--product", "MacGamingTrainerPackageTests"], cwd=ROOT, check=True)
+prepare_core(tests=True)
 resources = ROOT / "ContractFixtures/reference_module/resources/Localization"
 subprocess.run(["swift", "test", *BUILD, "--skip-build", "--filter", "ReferenceTests"],
                env=dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in resources.glob("*.json")])),

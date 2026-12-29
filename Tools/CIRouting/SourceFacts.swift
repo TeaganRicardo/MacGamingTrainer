@@ -24,7 +24,7 @@ extension Router {
     }
 
     func mountedConsumers(_ paths: [String]) throws -> Set<String> {
-        var pending = paths.filter { testInput($0) && !$0.hasSuffix(".md") }
+        var pending = paths.filter { testInput($0) && !$0.hasSuffix(".md") && !nativePreviewOnlyPath($0) }
         var packs = Set<String>(), seen = Set<String>()
         while let path = pending.popLast() {
             guard seen.insert(path).inserted else { continue }
@@ -49,7 +49,7 @@ extension Router {
         let candidates = macos ? paths.filter { testEntrypoint($0) && !buildInput($0) } : []
         // A Core App-only input no longer selects all module tests. Still
         // trace any mixed shared fixture to its actual consuming modules.
-        let relevant = paths.filter { !coreAppInput($0) && !compatibilityOnlyInput($0) && !reverseCompatibilityInput($0) }
+        let relevant = paths.filter { !nativePreviewOnlyPath($0) && !coreAppInput($0) && !compatibilityOnlyInput($0) && !reverseCompatibilityInput($0) }
         let shared = relevant.contains { $0.hasPrefix("tests/") && !Self.coreTest($0) }
         let owned = relevant.filter { owner($0) != nil && testInput($0) && mountedOwners($0).isEmpty }
         guard shared || !candidates.isEmpty || !owned.isEmpty else { return .empty }
@@ -70,14 +70,23 @@ extension Router {
     }
 }
 
-struct SourceIndex {
+final class SourceIndex {
     struct Entry {
         let path: String
         let folded: String
         let directories: Set<String>
         let platform: String
+
+        // The path grammar admits only ASCII stems, and the index excludes
+        // NUL-containing blobs. Avoid Unicode substring search on every byte
+        // of every file for every transitive input. The boundary regex still
+        // decides whether a candidate is an actual reference.
+        func contains(_ stem: String) -> Bool {
+            folded.withCString { strstr($0, stem) != nil }
+        }
     }
 
+    private var consumers: [String: [String]] = [:]
     unowned let router: Router
     let entries: [Entry]
     static let implicit: Set<String> = ["__init__.py", "__main__.py", "conftest.py", "sitecustomize.py", "usercustomize.py"]
@@ -165,13 +174,16 @@ struct SourceIndex {
     }
 
     func testConsumers(_ path: String) -> [String]? {
+        if let cached = consumers[path] { return cached }
         guard let (stem, _, pattern) = query(path) else { return nil }
-        return entries.compactMap { entry in
+        let result: [String] = entries.compactMap { entry in
             guard entry.path != path, router.testInput(entry.path) else { return nil }
             if entry.directories.contains(where: { path.hasPrefix($0 + "/") }) { return entry.path }
-            guard entry.folded.contains(stem), Self.matches(pattern, entry.folded) else { return nil }
+            guard entry.contains(stem), Self.matches(pattern, entry.folded) else { return nil }
             return entry.path
         }
+        consumers[path] = result
+        return result
     }
 
     func ownedConsumers(_ paths: [String], macos: Bool) -> Set<String> {
@@ -201,8 +213,8 @@ struct SourceIndex {
             for entry in entries where entry.path != path {
                 let inspect = entry.path.hasSuffix(".py") && (entry.path.hasPrefix("tests/") || entry.path.hasPrefix("Modules/"))
                 let searched = inspect ? nested.dropFirst() : nested[...]
-                guard (entry.folded.contains(stem) && Self.matches(pattern, entry.folded)) ||
-                    searched.contains(where: { entry.folded.contains($0.0) && Self.matches($0.1, entry.folded) }) ||
+                guard (entry.contains(stem) && Self.matches(pattern, entry.folded)) ||
+                    searched.contains(where: { entry.contains($0.0) && Self.matches($0.1, entry.folded) }) ||
                     entry.directories.contains(where: { path.hasPrefix($0 + "/") }) else { continue }
                 if let owner = router.owner(entry.path) { scopes.insert(owner) }
                 else if entry.path.hasPrefix("tests/") {
@@ -319,7 +331,7 @@ struct SourceIndex {
                 guard seen.insert(path).inserted else { continue }
                 guard let (stem, _, pattern) = query(path) else { return ([], [], "\(path) may be loaded without being named") }
                 for entry in entries where entry.path != path {
-                    let named = entry.folded.contains(stem) && Self.matches(pattern, entry.folded)
+                    let named = entry.contains(stem) && Self.matches(pattern, entry.folded)
                     let directory = path.hasPrefix("tests/") && entry.directories.contains { path.hasPrefix($0 + "/") }
                     guard named || directory else { continue }
                     if !router.mountedOwners(entry.path).isEmpty {

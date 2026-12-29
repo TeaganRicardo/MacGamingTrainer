@@ -28,3 +28,15 @@ func metricUnits(_ draft: Binding<String>, focus: Binding<Int?>, field: TrainerP
     _ = TrainerCheatMultiplierCard(definition: definition, text: draft, focus: focus, focusValue: 0,
                                    field: field, editable: true, accessory: lock, reset: ("Reset", true, {})) // expected-error {{extra argument 'reset' in call}}
 }
+
+// The caller must supply the numeric contract, including qualified calls.
+// Import the shipping module normally so internal initializers stay hidden.
+@MainActor
+func editorContracts(_ draft: Binding<String>, percent: TrainerPercentField) {
+    _ = #/TrainerNumberField(text: archived)/#
+    _ = #/"/#
+    _ = TrainerNumberField(numeric: .count(basis: "owned items"), text: draft)
+    _ = TrainerCore.TrainerNumberField.init(numeric: .percent(percent), text: draft)
+    _ = TrainerNumberField(text: draft) // expected-error {{missing argument for parameter 'numeric' in call}}
+    _ = TrainerCore.TrainerNumberField.init(text: draft) // expected-error {{missing argument for parameter 'numeric' in call}}
+}

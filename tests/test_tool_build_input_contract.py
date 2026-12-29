@@ -67,7 +67,7 @@ def test_core_link_inputs():
                       importPath=str(debug / "Modules"), objects=[str(obj)])
         (debug / "description.json").write_text(json.dumps({"swiftCommands": {"current": target}}))
         with patch.object(swift_build, "SCRATCH", scratch), patch.object(sys, "platform", "darwin"), \
-             patch.object(subprocess, "run") as build:
+             patch.object(subprocess, "run") as build, patch.dict(os.environ, {"MGT_SWIFT_TEST_SESSION": ""}):
             try:
                 swift_build.core_inputs()
             except RuntimeError as error:

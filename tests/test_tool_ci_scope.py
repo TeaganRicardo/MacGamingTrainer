@@ -25,10 +25,9 @@ subprocess.run([
     "-o", ROUTER,
 ], check=True, timeout=90)
 
-# Stands in for `Tools/test_platform.sh --macos-weights SCOPE...`: five seconds for each
-# tracked Mac test, so a scope without one gets no lane.
-WEIGHTS = Path(ROUTER_SCRATCH.name) / "weights.sh"
-WEIGHTS.write_text(r"""
+# Stands in for `Tools/test_platform.sh --macos-scopes SCOPE...`.
+DISCOVERY = Path(ROUTER_SCRATCH.name) / "discovery.sh"
+DISCOVERY.write_text(r"""
 set -euo pipefail
 shift
 # One index read even in the 100-module replay. Include legacy declarations
@@ -40,12 +39,12 @@ $1 == "tests" { count["core"]++; next }
 { count[$2]++ }
 END {
     sep = ""
-    printf "{"
+    printf "["
     for(i = 1; i <= n; i++) if (count[ids[i]]) {
-        printf "%s\"%s\":%d", sep, ids[i], 5 * count[ids[i]]
+        printf "%s\"%s\"", sep, ids[i]
         sep = ","
     }
-    print "}"
+    print "]"
 }' || [ "${PIPESTATUS[*]}" = "1 0" ]
 """)
 
@@ -56,7 +55,7 @@ FULL_RUN = "full run; full run"
 
 
 def route(root: Path, base: str, mode: str, *, full: bool = False, event: str = "push",
-          discovery: Path = WEIGHTS, core_release: bool = False) -> subprocess.CompletedProcess:
+          discovery: Path = DISCOVERY, core_release: bool = False) -> subprocess.CompletedProcess:
     return subprocess.run(
         [ROUTER, "--base", base, mode, root, discovery], capture_output=True, text=True, timeout=25,
         env={**os.environ, "MGT_CI_FULL": str(int(full)), "MGT_CI_CORE_RELEASE": str(int(core_release)), "GITHUB_EVENT_NAME": event},
@@ -87,7 +86,7 @@ def check_plan(root: Path, base: str, scopes: str, lanes: str, apps: str, reason
     core, *packs = apps.split() if apps.startswith("app") else ["", *apps.split()]
     expected = {
         "run": bool(scopes), "scopes": scopes.split(), "app": bool(core), "packs": packs,
-        "macos_jobs": [{"name": lane, "scopes": lane.split("+")} for lane in lanes.split()],
+        "macos_scopes": lanes.replace("+", " ").split(),
     }
     actual = plan.pop("reason")
     compatibility = plan.pop("compatibility")
@@ -402,17 +401,11 @@ def check_scenarios(root: Path) -> None:
 
     ONE_LANE = "core+alpha+beta"
     expect_mac("HEAD", ALL, ONE_LANE, EVERY_APP, FULL_RUN, full=True)
-    injected = Path(ROUTER_SCRATCH.name) / "injected-weights.sh"
-    for weights, lanes in (
-        ({"core": 200, "alpha": 500, "beta": 400}, "core+beta alpha"),
-        ({"core": 100, "alpha": 300, "beta": 200}, ONE_LANE),
-        ({"core": 101, "alpha": 300, "beta": 200}, "core+beta alpha"),
-        ({"core": 301, "alpha": 301, "beta": 301}, "core+alpha beta"),
-        ({"alpha": 700}, "alpha"),
-        ({}, ""),
-    ):
-        injected.write_text(f"echo '{json.dumps(weights)}'\n")
-        expect_mac("HEAD", ALL, lanes, EVERY_APP, FULL_RUN, full=True, discovery=injected)
+    # Malformed or unplanned discovery cannot silently turn into a green matrix.
+    injected = Path(ROUTER_SCRATCH.name) / "injected-discovery.sh"
+    for owners in (["core", "core"], ["ghost"], ["beta", "alpha"]):
+        injected.write_text(f"echo '{json.dumps(owners)}'\n")
+        assert route(root, "HEAD", "--verify-plan", full=True, discovery=injected).returncode != 0
 
     # Pure Linux CI/docs changes never book a Mac, but mixed changes still cover their owner.
     prior = git("rev-parse", "HEAD")
@@ -586,7 +579,7 @@ def check_linux_only_test_scoping(root: Path) -> None:
 def check_declared_module_scopes(root: Path) -> None:
     """Scope both configured and independently declared modules, including new ones."""
     _, write, commit = fixture_repository(root)
-    for name in ("test_platform.sh", "test_platform.swift", "test_platform_weights.json"):
+    for name in ("test_platform.sh", "test_platform.swift"):
         write(f"Tools/{name}", (REPO / "Tools" / name).read_text())
     discovery = root / "Tools/test_platform.sh"
 
@@ -594,7 +587,7 @@ def check_declared_module_scopes(root: Path) -> None:
         for mode in ("--plan", "--macos-plan"):
             plan = planned(root, base, mode, event="pull_request", discovery=discovery)
             assert plan["run"] and plan["scopes"] == [scope], plan
-            assert plan["macos_jobs"] == [{"name": scope, "scopes": [scope]}], plan
+            assert plan["macos_scopes"] == [scope], plan
 
     write("app.json", '{"modules":[]}')
     write("Modules/product/module.json", json.dumps({**pack_declaration("product"), "appResources": []}))
@@ -618,7 +611,6 @@ def check_declared_module_scopes(root: Path) -> None:
     commit()
     expect(fixed, "core")
 
-
     # Use real discovery here. Each top-level owner has independent Mac and
     # portable work and cannot collide with the legal GamePack ID "tool".
     write("Modules/tool/module.json", json.dumps({**pack_declaration("tool"), "appResources": []}))
@@ -640,7 +632,7 @@ def check_declared_module_scopes(root: Path) -> None:
         for platform in ("portable", "mac"):
             scope = plan[platform]
             assert scope["scopes"] == [owner] and not scope["packs"] and not scope["app"], plan
-        assert plan["mac"]["macos_jobs"] == [{"name": owner, "scopes": [owner]}], plan
+        assert [scope for row in plan["macos_jobs"] for scope in row["scopes"]] == [owner], plan
         base = current
 
 
@@ -893,6 +885,7 @@ def check_native_speed_preview_routing(root: Path) -> None:
         ("Tools/ci_scope.sh", "#!/bin/bash\ntrue\n", True),
         (".github/workflows/build2-macos.yml", "name: Verify", True),
         ("tests/native_speed_preview/HostedSpeedPreview.swift", "struct Preview {}", True),
+        ("tests/native_speed_preview/check_deployment.py", "pass", True),
         ("docs/guide.md", "Documentation only", False),
     ]
     for path, source, required in cases:
@@ -902,7 +895,10 @@ def check_native_speed_preview_routing(root: Path) -> None:
         assert preview["run"] is required and set(preview) == {"run", "reason"}, (path, preview)
         if path.startswith("tests/native_speed_preview/"):
             regular = plan(base, mode="--macos-plan")
-            assert not regular["run"] and not regular["app"] and regular["macos_jobs"] == [], (path, regular)
+            portable = plan(base, mode="--plan")
+            assert portable["scopes"] == (["core"] if path.endswith(".py") else []), portable
+            assert not portable["packs"] and not portable["app"], portable
+            assert not regular["run"] and not regular["app"] and regular["macos_scopes"] == [], (path, regular)
         if path == "Modules/beta/frontend/Speed.swift":
             assert plan(base, mode="--macos-plan")["scopes"] == ["beta"]
         base = head
@@ -915,6 +911,7 @@ def check_native_speed_preview_routing(root: Path) -> None:
     assert plan(base)["run"]
     regular = plan(base, mode="--macos-plan")
     assert regular["scopes"] == ["beta"] and regular["packs"] == ["beta"] and not regular["app"], regular
+    assert plan(base, mode="--plan")["scopes"] == ["beta"]
 
     assert plan(head, full=True)["run"]
     assert not plan(head)["run"]
@@ -933,8 +930,8 @@ def discovered(root: Path, *args: str) -> list[str]:
     return subprocess.check_output(["bash", root / "Tools/test_platform.sh", *args], text=True).splitlines()
 
 
-def weights(root: Path, *scopes: str) -> dict[str, int]:
-    return json.loads("".join(discovered(root, "--macos-weights", *scopes)))
+def native_scopes(root: Path, *scopes: str) -> list[str]:
+    return json.loads("".join(discovered(root, "--macos-scopes", *scopes)))
 
 
 def check_discovery(root: Path) -> None:
@@ -944,7 +941,6 @@ def check_discovery(root: Path) -> None:
     shared = "tests/test_shared.py"
     for name in ("test_platform.sh", "test_platform.swift"):
         write(f"Tools/{name}", (REPO / "Tools" / name).read_text())
-    write("Tools/test_platform_weights.json", json.dumps({shared: 40}))
     write("Modules/alpha/module.json", '{"id": "alpha"}')
     write("Modules/alpha/tests/test_untracked.py", MAC)
     write(local, MAC)
@@ -955,12 +951,12 @@ def check_discovery(root: Path) -> None:
         ("linux", "all", [shared]),
     ):
         assert discovered(root, platform, "--scope", scope) == tests, (platform, scope)
-    assert weights(root, "core", "alpha") == {"alpha": 5}
+    assert native_scopes(root, "core", "alpha") == ["alpha"]
     write(shared, "#!/usr/bin/env python3\n# mgt-test: both\n")
     for platform, alpha in (("linux", []), ("macos", [local])):
         assert discovered(root, platform, "--scope", "core") == [shared]
         assert discovered(root, platform, "--scope", "alpha") == alpha
-    assert weights(root, "core", "alpha") == {"alpha": 5, "core": 40}
+    assert native_scopes(root, "core", "alpha") == ["core", "alpha"]
     # Both routes must inspect the fixture's modified checkout, not the
     # source directory from which the native tool was compiled.
     compiled = dict(os.environ)
@@ -1168,15 +1164,21 @@ def check_core_independence(root: Path) -> None:
             assert private["app"] and private["scopes"] == ["core"], private
             assert private["packs"] == private["pack_batches"] == [], private
             assert private["compatibility"] == "representative", private
-            assert private["macos_jobs"] == [{"name": "core", "scopes": ["core"]}]
-        full = planned(root, end, "--macos-plan", full=True)
+            assert private["macos_scopes"] == ["core"]
+        private_jobs = planned(root, base, "--verify-plan")["macos_jobs"]
+        assert len(private_jobs) == 1 and private_jobs[0]["scopes"] == ["core"] and private_jobs[0]["packs"] == []
+        verification = planned(root, end, "--verify-plan", full=True)
+        full = verification["mac"]
         assert full["packs"] == existing and full["scopes"] == ["core", *existing]
         assert full["compatibility"] == "all"
         assert [p for batch in full["pack_batches"] for p in batch["packs"]] == existing
         assert all(len(batch["packs"]) <= 5 for batch in full["pack_batches"])
-        all_jobs = [p for lane in full["macos_jobs"] for p in lane["scopes"]]
+        all_jobs = [p for lane in verification["macos_jobs"] for p in lane["scopes"]]
         assert sorted(all_jobs) == sorted(full["scopes"]) and len(all_jobs) == len(full["scopes"])
-        assert all(len(lane["scopes"]) <= 5 for lane in full["macos_jobs"])
+        assert all(len(lane["scopes"]) <= 5 for lane in verification["macos_jobs"])
+        assert len(verification["macos_jobs"]) == 1 + count // 5
+        for job in verification["macos_jobs"][1:]:
+            assert job["scopes"] == job["packs"] and not job["app"] and not job["preview"]
         base = end
     release = planned(root, base, "--macos-plan", core_release=True, event="workflow_dispatch")
     assert release["app"] and release["packs"] == release["pack_batches"] == []
@@ -1236,7 +1238,7 @@ def check_core_independence(root: Path) -> None:
     write("Info.plist", plistlib.dumps(info).decode())
     version_end = commit()
     p = planned(root, end, "--macos-plan")
-    assert p["run"] and p["app"] and p["packs"] == p["scopes"] == p["macos_jobs"] == [] and p["compatibility"] == "none", p
+    assert p["run"] and p["app"] and p["packs"] == p["scopes"] == p["macos_scopes"] == [] and p["compatibility"] == "none", p
     linux = planned(root, end, "--plan")
     assert not linux["run"] and linux["scopes"] == [], linux
     release = planned(root, end, "--macos-plan", core_release=True)
@@ -1302,14 +1304,16 @@ def check_linux_event_policy(root: Path) -> None:
     write("Modules/beta/module.json", json.dumps(pack_declaration("beta")))
     write("Modules/beta/tests/test_beta.py", "pass\n")
     # Only bypass compilation; every policy decision still uses the actual native router.
-    wrapper = "exec " + shlex.quote(str(ROUTER)) + ' "$@" "$PWD" ' + shlex.quote(str(WEIGHTS)) + "\n"
+    wrapper = "exec " + shlex.quote(str(ROUTER)) + ' "$@" "$PWD" ' + shlex.quote(str(DISCOVERY)) + "\n"
     write("Tools/ci_scope.sh", wrapper)
     initial = commit()
 
     def run(before: str, expected: list[str], *, event: str = "push", full: bool = False,
             sha: str | None = None, failure: str | None = None, checkout: Path | None = None) -> None:
         checkout = checkout or root
-        output, summary = checkout / "output", checkout / "summary"
+        # A failed planner can still log its checkout identity. Keep both
+        # Actions files outside the source that the next fixture commits.
+        output, summary = checkout / ".git/output", checkout / ".git/summary"
         output.write_text("")
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
@@ -1393,73 +1397,6 @@ def check_linux_event_policy(root: Path) -> None:
 
 
 
-
-def check_lane_bipartition(root: Path) -> None:
-    """Whole-scope bipartition is deterministic on ties, beats greedy, and covers every ordered subset once."""
-    import itertools
-    git, write, commit = fixture_repository(root)
-    modules = ["alpha", "beta", "delta", "epsilon", "gamma"]
-    scopes = ("core", *modules)
-    write("app.json", json.dumps({"modules": []}))
-    write("tests/test_core.py", MAC)
-    for mod in modules:
-        write(f"Modules/{mod}/module.json", json.dumps(pack_declaration(mod)))
-        write(f"Modules/{mod}/workbench.json", "{}")
-        write(f"Modules/{mod}/tests/test_{mod}.py", MAC)
-    base = commit()
-
-    def run_with_weights(weight_map: dict[str, int], *, base_ref: str = base, full: bool = True) -> list[dict]:
-        script = root / "custom_weights.sh"
-        script.write_text(
-            "#!/usr/bin/env bash\n"
-            "printf '%s\n' " + shlex.quote(json.dumps(weight_map, sort_keys=True)) + "\n"
-        )
-        script.chmod(0o755)
-        return planned(root, base_ref, "--macos-plan", full=full, discovery=script)["macos_jobs"]
-
-    # Exact bipartition beats greedy on [500, 400, 300, 300, 300]: {500, 400}=900 vs {300, 300, 300}=900.
-    s0, s1, s2, s3, s4 = scopes[:5]
-    opt_lanes = run_with_weights({s0: 500, s1: 400, s2: 300, s3: 300, s4: 300})
-    assert opt_lanes == [
-        {"name": f"{s0}+{s1}", "scopes": [s0, s1]},
-        {"name": f"{s2}+{s3}+{s4}", "scopes": [s2, s3, s4]},
-    ], opt_lanes
-
-    # Deterministic tie-breaking on equal weights: input order preserved and repeated calls match.
-    tie_weights = {s1: 350, s2: 350, s3: 350, s4: 350}
-    tie_lanes = run_with_weights(tie_weights)
-    assert tie_lanes == run_with_weights(tie_weights), tie_lanes
-    assert tie_lanes == [
-        {"name": f"{s1}+{s2}", "scopes": [s1, s2]},
-        {"name": f"{s3}+{s4}", "scopes": [s3, s4]},
-    ], tie_lanes
-
-    # Every non-empty ordered subset of a fixed six-scope representative
-    # corpus. Exhaustively exploring the repository's actual N would make a
-    # shared Core test grow as 2**N.
-    repo_weights = dict(zip(scopes, (418, 131, 91, 107, 202, 27)))
-    for size in range(1, len(scopes) + 1):
-        for subset in itertools.combinations(scopes, size):
-            sub_weights = {s: repo_weights[s] for s in subset}
-            lanes = run_with_weights(sub_weights)
-            total = sum(sub_weights.values())
-            if size == 1 or total <= 600:
-                assert lanes == [{"name": "+".join(subset), "scopes": list(subset)}], (subset, lanes)
-            else:
-                assert len(lanes) == 2, (subset, lanes)
-                assert all(lane["scopes"] for lane in lanes), (subset, lanes)
-                assert all(lane["name"] == "+".join(lane["scopes"]) for lane in lanes), (subset, lanes)
-                flat = [s for lane in lanes for s in lane["scopes"]]
-                assert sorted(flat) == sorted(subset) and len(flat) == len(subset), (subset, lanes)
-                for lane in lanes:
-                    assert lane["scopes"] == [s for s in subset if s in lane["scopes"]], (subset, lane)
-                assert lanes[0]["scopes"][0] == subset[0], (subset, lanes)
-
-    # Full placement matches the exact bipartition of the fixed representative weights.
-    full_lanes = run_with_weights(repo_weights)
-    assert len(full_lanes) == 2 and sum(len(l["scopes"]) for l in full_lanes) == len(scopes), full_lanes
-    assert len(full_lanes[0]["scopes"]) > 1 and full_lanes[0]["scopes"][0] == "core", full_lanes
-
 def check_repository() -> None:
     """A full run covers every scope once, and discovery lists every tracked test where it declares."""
     modules = sorted(path.parent.name for path in (REPO / "Modules").glob("*/module.json"))
@@ -1470,7 +1407,8 @@ def check_repository() -> None:
     ))
     plan, preview = verification["mac"], verification["preview"]
     assert verification["portable"]["scopes"] == scopes
-    lanes = plan.pop("macos_jobs")
+    lanes = verification["macos_jobs"]
+    assert plan.pop("macos_scopes") == native_scopes(REPO, *scopes)
     assert plan.pop("compatibility") == "all"
     batches = plan.pop("pack_batches")
     assert [item for row in batches for item in row["packs"]] == modules
@@ -1483,11 +1421,11 @@ def check_repository() -> None:
     }, plan
     assert preview["run"] is (REPO / "tests/native_speed_preview/fixture_scenarios.json").exists()
     assigned = [scope for lane in lanes for scope in lane["scopes"]]
-    actual_weights = weights(REPO, *scopes)
-    assert len(assigned) == len(set(assigned)) and sorted(assigned) == sorted(actual_weights), lanes
-    if len(actual_weights) > 10:
-        assert all(len(lane["scopes"]) <= 5 for lane in lanes), lanes
-    assert all(lane == {"name": "+".join(lane["scopes"]), "scopes": lane["scopes"]} for lane in lanes), lanes
+    assert len(assigned) == len(set(assigned)) and sorted(assigned) == sorted(native_scopes(REPO, *scopes)), lanes
+    assert [p for lane in lanes for p in lane["packs"]] == packs
+    assert all(len(lane["packs"]) <= 5 and len(lane["scopes"]) <= 5 for lane in lanes)
+    assert [lane["name"] for lane in lanes if lane["app"]] == ["compatibility (all)"]
+    assert sum(lane["preview"] for lane in lanes) == int(preview["run"])
 
     paths = subprocess.check_output(
         ["git", "-C", REPO, "ls-files", ":(glob)tests/test_*.py", ":(glob)Modules/*/tests/test_*.py"], text=True,
@@ -1501,7 +1439,6 @@ def check_repository() -> None:
     assert discovered(REPO, "macos", "--scope", "all") == macos
     assert discovered(REPO, "linux", "--scope", "all") == [path for path in paths if declared[path][0] in ("linux", "both")]
 
-    seconds = json.loads((REPO / "Tools/test_platform_weights.json").read_text())
     def owner(path):
         if path.startswith("Modules/"):
             return path.split("/")[1]
@@ -1512,9 +1449,7 @@ def check_repository() -> None:
         for scope in scopes:
             selected = discovered(REPO, platform, "--scope", scope)
             assert selected == [p for p in paths if owner(p) == scope and declared[p][0] in (platform, "both")], scope
-    assert weights(REPO, *scopes) == {
-        scope: seconds.get(scope, sum(seconds.get(path, 5) for path in tests)) for scope, tests in owned.items() if tests
-    }
+    assert native_scopes(REPO, *scopes) == [owner for owner, tests in owned.items() if tests]
     coverage = []
     for scope, tests in owned.items():
         coverage.extend("\t".join((path, *declared[path][1:])) for path in tests if declared[path][1:])
@@ -1568,9 +1503,6 @@ with tempfile.TemporaryDirectory() as temporary:
     check_core_independence(Path(temporary))
 with tempfile.TemporaryDirectory() as temporary:
     check_product_inputs(Path(temporary), planned, fixture_repository)
-
-with tempfile.TemporaryDirectory(prefix="mgt-ci-lane-bipartition-") as temporary:
-    check_lane_bipartition(Path(temporary))
 
 with tempfile.TemporaryDirectory(prefix="mgt-test-discovery-") as temporary:
     check_discovery(Path(temporary))

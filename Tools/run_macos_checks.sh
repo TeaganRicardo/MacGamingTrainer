@@ -54,7 +54,9 @@ if ! numeric_contracts="$(bash Tools/test_platform.sh macos --scope "$scope" --n
   exit 2
 fi
 
-export MGT_MACOS_TEST_SCOPE="$scope"
+# One immutable package graph across both process groups. Standalone
+# invocations do not inherit the marker left by another lane or checkout.
+export MGT_MACOS_TEST_SCOPE="$scope" MGT_SWIFT_TEST_SESSION="$LANE_TMP"
 native_contract() {
   awk -F '\t' -v test="$1" '$1 == test { print $2 "\t" $3 }' <<< "$numeric_contracts"
 }

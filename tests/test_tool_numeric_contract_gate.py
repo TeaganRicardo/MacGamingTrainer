@@ -291,7 +291,7 @@ def check_scopes(root, rows, command_binary):
     write(".git/info/exclude", "__pycache__/\n")
     (root / "Tools").mkdir()
     for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py",
-                 "test_platform.sh", "test_platform.swift", "test_platform_weights.json",
+                 "test_platform.sh", "test_platform.swift",
                  "run_linux_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
     write("Tools/python_static_checks.py", """print('{"sources": []}')""")
@@ -568,7 +568,7 @@ let title = "6 × 4"
 def check_native_execution(root):
     tools = root / "Tools"
     tools.mkdir(parents=True)
-    for name in ("test_platform.sh", "test_platform.swift", "test_platform_weights.json",
+    for name in ("test_platform.sh", "test_platform.swift",
                  "run_linux_checks.sh", "run_macos_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, tools / name)
     # Isolate the preflight's effect on the required Linux outcome. Generated

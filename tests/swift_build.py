@@ -6,6 +6,7 @@ instrumented copy, but it still uses the complete production target's inputs.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -59,12 +60,33 @@ def compile_swift(args: Sequence[str | Path], *, cwd: Path = ROOT, timeout: floa
             raise subprocess.CalledProcessError(process.returncode, args)
 
 
-def core_inputs(swiftc: str | None = None) -> tuple[list[str], list[str]]:
-    """Use the active package's object list, never a glob over stale products."""
+def prepare_core(swiftc: str | None = None, *, tests: bool = False) -> None:
+    """Build once per isolated lane, including the test product when selected.
+
+    The two process groups have separate HOME and TMPDIR, but share SwiftPM's
+    build database. Serialize writers even for simultaneous standalone probes.
+    The ready marker lives only in the current runner's disposable directory.
+    """
     if sys.platform != "darwin":
         raise RuntimeError("TrainerCore requires macOS")
     swift = Path(resolve_swiftc(swiftc)).absolute().with_name("swift")
-    subprocess.run([swift, "build", *BUILD, "--target", "TrainerCore"], cwd=ROOT, check=True)
+    session = os.environ.get("MGT_SWIFT_TEST_SESSION")
+    include_tests = tests or bool(session and os.environ.get("MGT_MACOS_TEST_SCOPE") in ("core", "all"))
+    selection = ["--product", "MacGamingTrainerPackageTests"] if include_tests else ["--target", "TrainerCore"]
+    ready = Path(session) / selection[1] if session else None
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    with (SCRATCH / "swiftpm.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if ready and ready.is_file():
+            return
+        subprocess.run([swift, "build", *BUILD, *selection], cwd=ROOT, check=True)
+        if ready:
+            ready.touch()
+
+
+def core_inputs(swiftc: str | None = None) -> tuple[list[str], list[str]]:
+    """Use the active package's object list, never a glob over stale products."""
+    prepare_core(swiftc)
     plan = json.loads((SCRATCH / "debug/description.json").read_bytes())
     target, = [c for c in plan["swiftCommands"].values() if c["moduleName"] == "TrainerCore"]
     flags = target["otherArguments"]
