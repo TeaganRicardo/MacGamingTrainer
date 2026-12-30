@@ -48,4 +48,6 @@ A Worker can return an opaque `pendingRestore.observationId` with its list of ba
 
 Older Hosts can still send a bare Cancel or a Retry with only `snapshotId`. A Worker that has already shown a pending restore checks that observation before acting. A direct legacy call on a fresh Worker has no observation to check.
 
+When an older Worker provides no observation ID, the Host lists again just before a manual Retry or Cancel and checks the visible restore details and backup IDs. An older Worker cannot detect a replacement after this last list or distinguish an identical re-stage in the same second. Once a Worker has supplied an observation ID, missing or malformed IDs disable these actions until a fresh valid observation arrives.
+
 Two tests cover this with throwaway files: `tests/test_core_backend_swiftpm.py` stops processes in the middle of a write, and `tests/test_reference_swift_worker.py` restores a backup in a new Worker.

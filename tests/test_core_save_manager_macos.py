@@ -28,6 +28,7 @@ protected=False
 apply_staged_calls=0
 failed_replacement=False
 interruption_cleared=False
+rollback_claim=False
 backups=['a','b','restore-source','queued-restore','failed-replacement','rollback-retry',
          'rollback-with-path','rollback-blank-path']
 for raw in sys.stdin:
@@ -127,20 +128,25 @@ for raw in sys.stdin:
         if failed_replacement:
             result['pendingRestore']=None
             failed_replacement=False
+        elif rollback_claim:
+            result['pendingRestore']={'indeterminate': True, 'indeterminateCount': 1}
+            rollback_claim=False
     elif command == 'core.save.backup':
         if params.get('name') == 'receipt-only':
             result={'operation': {'id': 'committed-backup', 'name': 'receipt-only', 'valid':True}, 'stateRefreshFailed': True}
         elif params.get('name') == 'provider-invalid':
             result['namingWarning']='provider_invalid'
     elif command == 'core.save.cancel_staged':
+        assert params == {'observationId': 'a' * 32}
         interruption_cleared=True
-        result.update(operation={'cancelled':True}, pendingRestore=None, pendingRestoreSnapshotIds=[])
+        result.update(operation={'cancelled':True, **params}, pendingRestore=None, pendingRestoreSnapshotIds=[])
     elif command == 'core.save.delete':
         snapshot_id=params.get('snapshotId')
         time.sleep(0.45 if snapshot_id == 'b' else 0.05)
         result['operation']={'deleted': True, 'id': snapshot_id}
     elif command == 'core.save.apply_staged':
-        if params == {'snapshotId': 'rollback-retry'}:
+        if params == {'snapshotId': 'rollback-retry', 'observationId': 'b' * 32}:
+            rollback_claim=True
             print(json.dumps({
                 'type':'result','id':req['id'],'protocolVersion':6,
                 'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
@@ -148,8 +154,8 @@ for raw in sys.stdin:
             }), flush=True)
             continue
         if params:
-            assert params == {'snapshotId': 'queued-restore'}
-            result['operation']={'applied': True, 'snapshotId': 'queued-restore', 'restore': {'restored': True, 'hot': True, 'snapshotId': 'queued-restore'}}
+            assert params == {'snapshotId': 'queued-restore', 'observationId': 'b' * 32}
+            result['operation']={'applied': True, **params, 'restore': {'restored': True, 'hot': True, 'snapshotId': 'queued-restore'}}
             result['pendingRestore']=None
         else:
             apply_staged_calls += 1
@@ -224,6 +230,8 @@ for raw in sys.stdin:
     }
     if command in operations:
         result.setdefault('operation', operations[command])
+    if result.get('pendingRestore'):
+        result['pendingRestore']['observationId'] = ('a' if result['pendingRestore'].get('indeterminate') else 'b') * 32
     print(json.dumps({
         'type':'result','id':req['id'],'protocolVersion':6,
         'moduleProtocolVersion':5,'gameID':args.game,'ok':True,'result':result,
@@ -254,8 +262,18 @@ for raw in sys.stdin:
     if fixture.exists():
         if command != "core.save.list":
             with fixture.with_suffix(".attempts").open("a", encoding="utf-8") as log:
-                print(command, params.get("snapshotId"), file=log)
+                print(command, params.get("snapshotId"), *([params["observationId"]] if "observationId" in params else []), file=log)
         result = json.loads(fixture.read_text(encoding="utf-8"))
+        before_write = result.pop("beforeWrite", None)
+        if command == "core.save.list" and before_write is not None:
+            result["pendingRestore"] = before_write
+        if result.pop("rejectObservation", False) and command != "core.save.list":
+            print(json.dumps({
+                'type':'result','id':req['id'],'protocolVersion':6,
+                'moduleProtocolVersion':5,'gameID':args.game,'ok':False,
+                'error':{'code':'staged_changed','presentation':'host.save.error.stagedChanged'},
+            }), flush=True)
+            continue
     elif command == 'core.save.delete':
         snapshot_id=params.get('snapshotId')
         with Path(__file__).with_suffix(".deletions").open("a") as log:
