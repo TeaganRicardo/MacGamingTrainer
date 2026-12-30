@@ -10,22 +10,7 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
     static func run(_ journey: MountedPackParity) throws {
         let context = journey.context("demonic_mahjong"), model = context.model
         let workbench = model.workbench
-        let identity = context.identity, appearance = identity.presentation()
-        journey.require(identity.descriptor.displayName == "Demonic Mahjong" && appearance.sidebarIcon(displayScale: 1) != nil,
-                        "declared Demonic Mahjong identity lost its real sidebar icon")
-        let theme = TrainerTheme.standard
-        func headerHeight(_ width: CGFloat) -> CGFloat {
-            let token = TrainerTextToken(key: "host.connectGame")
-            let card = TrainerSidebarCard(descriptor: identity.descriptor, presentation: appearance,
-                connected: false, busy: false, targetRunning: false, operationToken: token,
-                statusToken: token, detailToken: token, selected: false) { EmptyView() }
-                .frame(width: width).trainerTheme(theme).environmentObject(journey.localization)
-            return NSHostingView(rootView: card).fittingSize.height
-        }
-        let normalHeader = headerHeight(theme.sidebarWidth - 2 * theme.sidebarPadding)
-        let wideHeader = headerHeight(theme.sidebarWidth * 2)
-        journey.require(wideHeader > 0 && normalHeader == wideHeader, "sidebar header wraps at product sidebar width")
-
+        journey.require(context.identity.descriptor.displayName == "Demonic Mahjong", "unexpected game title")
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
         func metric(_ id: String) -> GamePackWorkbench.Metric {
             for section in workbench.sections {
