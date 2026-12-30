@@ -323,9 +323,28 @@ static void testSpeedResetAfterExit(void) {
     freshProcess();
     active_lease.slot->producer_pid = (uint32_t)exitedProducer();
     submit("return 'never started'");
+    // Owner exit is handled before the frame pump can cancel a dead producer.
+    assert(!mgtHadesPrepareExitReset(0));
+    assert(mgt_mailbox_state(active_lease.slot) == MGT_MAILBOX_POSTED);
+    assert(mgtHadesPrepareExitReset(1));
     mgtCommandMailboxPump();
     receipt(MGT_MAILBOX_CANCELLED, 0, output, sizeof(output));
+    assert(!atomic_load(&active_lease.slot->claimed_count) && !process_tainted);
     assert(mgtHadesExitAllowsSpeedReset(active_lease.slot));
+
+    freshProcess();
+    process_tainted = 1;
+    assert(!mgtHadesPrepareExitReset(1));
+    freshProcess();
+    assert(mgt_mailbox_poison(active_lease.slot, active_lease.hi, active_lease.lo) == MGT_MAILBOX_OK);
+    assert(!mgtHadesPrepareExitReset(1));
+
+    freshProcess();
+    submit("return 'already claimed'");
+    MGTMailboxRequest request;
+    assert(mgt_mailbox_claim(active_lease.slot, active_lease.hi, active_lease.lo, &request) == MGT_MAILBOX_OK);
+    assert(!mgtHadesPrepareExitReset(1));
+    assert(mgt_mailbox_state(active_lease.slot) == MGT_MAILBOX_EXECUTING);
 
     freshProcess();
     submit("error('partial')"); mgtCommandMailboxPump();

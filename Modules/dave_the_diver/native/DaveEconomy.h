@@ -137,7 +137,7 @@ static bool ordinarySupply(const void *row, bool farm) {
     }
 }
 
-#if defined(__APPLE__) && defined(__aarch64__) && !defined(DAVE_RULE_FIXTURE)
+#if defined(__APPLE__) && defined(__aarch64__)
 // Methods take their declared arguments followed by the MethodInfo pointer.
 typedef void (*AddGoods)(Object *, int32_t type, int32_t value, int32_t limit, bool quiet, const void *);
 typedef bool (*AddLoot)(Object *, int32_t id, int32_t count, int32_t grade, int32_t lift, Object *times, bool mission, const void *);
@@ -171,14 +171,14 @@ static struct {
     Density density;
 } original;
 static FindItem findItem;
-static Class *itemData, *itemRow, *seedRow;
+static Class *itemData, *economyItemRow, *seedRow;
 
 #define CALLER ((uint32_t)((uintptr_t)__builtin_return_address(0) - gameBase))
 
 static bool scalableItem(int32_t id) {
     Object *data = existing(itemData), *item = data ? findItem(data, id, NULL) : NULL;
     Class *row = item ? engine.object_get_class(item) : NULL;
-    return row && (row == itemRow || row == seedRow) && ordinarySupply(item, row == seedRow);
+    return row && (row == economyItemRow || row == seedRow) && ordinarySupply(item, row == seedRow);
 }
 
 static int32_t itemGain(int32_t id, int32_t count, bool gain) {
@@ -257,7 +257,10 @@ static int32_t fishDensity(Object *self, const void *method) {
 
 // One slot per method: its first four instructions, which must not depend on
 // their address, followed by a jump to the rest.
-__attribute__((aligned(16384), used)) static uint8_t trampolines[16384];
+// Each slot owns a page for its lifetime. Later installs, including failed
+// ones, must never make an already published slot writable or non-executable.
+enum { DaveSlotPage = 16384, DaveSlotCount = 16 };
+__attribute__((aligned(DaveSlotPage), used)) static uint8_t trampolines[DaveSlotCount][DaveSlotPage];
 static unsigned trampolinesUsed;
 
 typedef struct {
@@ -270,15 +273,15 @@ static bool installHook(const uint8_t *text, unsigned long size, const DaveHook 
     uintptr_t target = gameBase + hook->offset;
     if (target < (uintptr_t)text || target - (uintptr_t)text > size - sizeof(hook->words) ||
         memcmp((const void *)target, hook->words, sizeof(hook->words)) ||
-        trampolinesUsed + 32 > sizeof(trampolines)) return false;
-    uint8_t *slot = trampolines + trampolinesUsed;
+        trampolinesUsed >= DaveSlotCount || vm_page_size > DaveSlotPage) return false;
+    uint8_t *slot = trampolines[trampolinesUsed];
     MGTPatchPages page;
     if (!mgtPatchPages((uintptr_t)slot, 32, &page) || !mgtProtectPages(&page, VM_PROT_READ | VM_PROT_WRITE)) return false;
     memcpy(slot, hook->words, sizeof(hook->words));
     mgtArm64AbsoluteJump(slot + sizeof(hook->words), target + sizeof(hook->words));
     sys_icache_invalidate(slot, 32);
     if (!mgtProtectPages(&page, VM_PROT_READ | VM_PROT_EXECUTE)) return false;
-    trampolinesUsed += 32;
+    ++trampolinesUsed;
     *hook->original = slot;
     uint8_t jump[sizeof(hook->words)];
     mgtArm64AbsoluteJump(jump, (uintptr_t)hook->replacement);
@@ -292,7 +295,7 @@ static void bindEconomy(const Image *game) {
     if (!text || size < 16 || gameBase) return;
     gameBase = (uintptr_t)h;
     itemData = engine.class_from_name(game, "", "DataManager");
-    itemRow = engine.class_from_name(game, "DR", "Items");
+    economyItemRow = engine.class_from_name(game, "DR", "Items");
     seedRow = engine.class_from_name(game, "DR", "MermanFarmItem");
     findItem = (FindItem)(gameBase + 0x1c840e0); // DataManager.GetItemV2
 #define HOOK(feature, offset, a, b, c, d, name, slot) {feature, offset, {a, b, c, d}, (void *)name, (void **)&original.slot}
@@ -315,6 +318,7 @@ static void bindEconomy(const Image *game) {
         HOOK(DAVE_DENSITY, 0x19ae900, 0xa9bb67fa, 0xa9015ff8, 0xa90257f6, 0xa9034ff4, fishDensity, density),
     };
 #undef HOOK
+    _Static_assert(sizeof(hooks) / sizeof(*hooks) <= DaveSlotCount, "Missing economy slot");
     // A feature is offered only when every one of its hooks is in place.
     DaveFlags failed = 0;
     for (size_t i = 0; i < sizeof(hooks) / sizeof(*hooks); ++i) {

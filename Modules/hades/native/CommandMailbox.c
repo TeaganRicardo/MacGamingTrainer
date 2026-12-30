@@ -126,6 +126,17 @@ static int mgtHadesExitAllowsSpeedReset(const MGTMailboxSlot *slot) {
             && (slot->outcome != MGT_MAILBOX_ERROR || mgtMailboxStatusProvesUnevaluated(slot->status)));
 }
 
+// Only after confirming the current owner's exit, before retiring it.
+// The frame pump would cancel an unclaimed request too late for this reset.
+static int mgtHadesPrepareExitReset(int acknowledged) {
+    MGTMailboxSlot *slot = active_lease.slot;
+    if (!acknowledged || process_tainted || !slot ||
+        (mgt_mailbox_flags(slot) & MGT_MAILBOX_POISONED_FLAG)) return 0;
+    if (mgt_mailbox_state(slot) == MGT_MAILBOX_POSTED &&
+        mgt_mailbox_close(slot, active_lease.hi, active_lease.lo) != MGT_MAILBOX_OK) return 0;
+    return !(mgt_mailbox_flags(slot) & MGT_MAILBOX_POISONED_FLAG) && mgtHadesExitAllowsSpeedReset(slot);
+}
+
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
 static int mgtMailboxRendezvousInstallSlot(int slot_fd, int wake_fd, uint64_t hi, uint64_t lo,
                                            uint32_t producer_pid, char *output, size_t capacity) {
@@ -465,7 +476,7 @@ static void mgtHadesCheckExitedClockOwner(void) {
         // confirmed absent PID rather than guessing on a reused PID.
         return;
     }
-    int can_reset = h1_clock_owner.acknowledged && mgtHadesExitAllowsSpeedReset(active_lease.slot);
+    int can_reset = mgtHadesPrepareExitReset(h1_clock_owner.acknowledged);
     releaseH1ClockOwner();
     if (can_reset) {
         uint32_t result = 0;

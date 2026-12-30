@@ -877,6 +877,29 @@ class DirectOverlayTests(unittest.TestCase):
         self.assertTrue(result["jit"]["stockVerified"])
         self.assertEqual(result["jit"]["compiledCount"], result["overlay"]["patchedCount"])
 
+    def test_hotpatch_cache_mailbox_headers(self):
+        from unittest.mock import patch
+        import validate_direct_overlay_jit as jit
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            headers = cache / "Native/CommandMailbox"
+            headers.mkdir(parents=True)
+            for name in ("MailboxConsumer.h", "MailboxProtocol.h", "MailboxExports.h", "MailboxRendezvousProtocol.h"):
+                (headers / name).touch()
+            with patch.object(jit, "REPO_ROOT", cache), patch.object(jit, "build_hotpatch_fixture") as build:
+                binary = jit.ensure_hotpatch_fixture(cache, cache, synthetic=True)
+                binary.touch()
+                for name in ("MailboxExports.h", "MailboxRendezvousProtocol.h"):
+                    build.reset_mock()
+                    jit.ensure_hotpatch_fixture(cache, cache, synthetic=True)
+                    build.assert_not_called()
+                    newer = binary.stat().st_mtime + 2
+                    os.utime(headers / name, (newer, newer))
+                    jit.ensure_hotpatch_fixture(cache, cache, synthetic=True)
+                    build.assert_called_once()
+                    os.utime(binary, (newer, newer))
+
     def test_real_hl_synthetic_hotpatch_fixture(self):
         """Drive production CommandMailbox.c against real HashLink 1.10 JIT."""
         if platform.system() not in ("Darwin", "Linux"):

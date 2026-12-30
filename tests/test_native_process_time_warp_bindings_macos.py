@@ -71,3 +71,58 @@ with tempfile.TemporaryDirectory(prefix='mgt-fishhook-receipts-') as temporary:
     subprocess.run([str(binary)], check=True, timeout=10)
 
 print('process_time_warp_actual_binding_receipts_ok')
+
+# Exercise the installer with deterministic ticks and binding receipts. The
+# fixture selects its own image and never changes a real binding.
+CLOCK = r'''
+#include <assert.h>
+#include <mach/mach_time.h>
+#include <mach-o/dyld.h>
+#include "fishhook.h"
+
+static uint64_t now;
+static unsigned attempt;
+static void register_image(void (*callback)(const struct mach_header *, intptr_t)) {
+    callback(_dyld_get_image_header(0), _dyld_get_image_vmaddr_slide(0));
+}
+int rebind_symbols_image(void *image, intptr_t slide, struct rebinding *bindings, size_t count) {
+    (void)slide;
+    assert(image == _dyld_get_image_header(0) && count > 0);
+    if (++attempt == 1) now = 1100;
+    else bindings[0].result->rebound = 1;
+    if (attempt == 3) bindings[0].result->failed = 1;
+    return 0;
+}
+#define mach_absolute_time() now_ticks()
+static uint64_t now_ticks(void) { return now; }
+#define _dyld_register_func_for_add_image register_image
+#include "ProcessTimeWarp.c"
+
+int main(void) {
+    const char *image = _dyld_get_image_name(0);
+    size_t length = strlen(image);
+    now = 100;
+    assert(MGTTimeWarpInstall(image, length, 2) == -3 && attempt == 1);
+    assert(MGTTimeWarpGetSpeed() == 1 && MGTTimeWarpInstallState(image, length) == MGT_INSTALL_UNINSTALLED);
+    now = 1200;
+    assert(MGTTimeWarpInstall(image, length, 2) == 0 && attempt == 2);
+    assert(warped_mach_absolute_time() == 1200);
+    now = 1250;
+    assert(MGTTimeWarpInstall(image, length, 3) == 0 && warped_mach_absolute_time() == 1300);
+    now = 1300;
+    rebind_selected_image(_dyld_get_image_header(0), _dyld_get_image_vmaddr_slide(0));
+    assert(MGTTimeWarpInstallState(image, length) == MGT_INSTALL_PARTIAL);
+    assert(MGTTimeWarpGetSpeed() == 1 && MGTTimeWarpInstall(image, length, 2) == -7);
+    assert(warped_mach_absolute_time() == 1450);
+    return 0;
+}
+'''
+with tempfile.TemporaryDirectory(prefix='mgt-clock-admission-') as temporary:
+    root = Path(temporary)
+    source = root / 'clock.c'
+    binary = root / 'clock'
+    source.write_text(CLOCK)
+    subprocess.run(['xcrun', 'clang', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                    '-I', str(VENDOR), '-I', str(ROOT / 'Native/ProcessTimeWarp'),
+                    str(source), '-framework', 'QuartzCore', '-o', str(binary)], check=True)
+    subprocess.run([str(binary)], check=True, timeout=10)

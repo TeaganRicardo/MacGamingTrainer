@@ -202,7 +202,9 @@ def ensure_hotpatch_fixture(hl_src: Path, cache: Path, *, synthetic: bool = Fals
         TOOLS_DIR.parent / "native" / "SupportedRuntimeImages.h",
         TOOLS_DIR.parent / "native" / "SupportedBuildIdentity.h",
         REPO_ROOT / "Native" / "CommandMailbox" / "MailboxConsumer.h",
+        REPO_ROOT / "Native" / "CommandMailbox" / "MailboxExports.h",
         REPO_ROOT / "Native" / "CommandMailbox" / "MailboxProtocol.h",
+        REPO_ROOT / "Native" / "CommandMailbox" / "MailboxRendezvousProtocol.h",
     ]
     newest = max(path.stat().st_mtime for path in deps)
     if not binary.is_file() or binary.stat().st_mtime < newest:
