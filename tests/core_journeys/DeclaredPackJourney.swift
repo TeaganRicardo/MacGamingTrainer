@@ -694,9 +694,16 @@ struct DeclaredPackJourney {
               management.contains(where: { $0.id == "refreshStatus" }) else {
             fail("Retired file transform was presented or live management lost")
         }
-        if let search = context.resolvedWorkbenchSearch(localization: localization) {
-            guard !search.search("File Export", localization).contains(where: { $0.id.contains("file-transform") }) else {
-                fail("Retired file transform remains searchable")
+        guard let catalog = context.resolvedWorkbenchSearch(localization: localization),
+              !catalog.search("File Export", localization).contains(where: { $0.id.contains("file-transform") }) else {
+            fail("Missing search catalog or retired file transform remains searchable")
+        }
+        for (id, section, terms) in [("gameSpeed", "common", ["Game Speed", "游戏速度"]),
+                                     ("addGold", "rewards", ["Add Gold", "增加金币"])] {
+            for term in terms {
+                guard catalog.search(term, localization).contains(where: {
+                    $0.id == "control." + id && $0.sectionID == section && $0.canNavigate
+                }) else { fail("Missing bilingual search destination for " + term) }
             }
         }
         let host = NSHostingView(rootView: TrainerGamePages(application: application)

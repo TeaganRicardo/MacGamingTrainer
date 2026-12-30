@@ -146,7 +146,7 @@
               "title": "referencePack.luck",
               "help": "referencePack.luck.help",
               "icon": "dice",
-              "percent": {"minimum": 0, "maximum": 100, "reset": -1},
+              "percent": {"meaning": "absoluteProbability", "minimum": 0, "maximum": 100, "reset": -1},
               "action": {"command": "set_value", "params": {"field": "luck"}, "valueParam": "value"}
             }
           ]

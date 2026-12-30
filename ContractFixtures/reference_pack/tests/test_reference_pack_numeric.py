@@ -35,11 +35,16 @@ def check():
         tool = compile_build_tool(project / "builder")
         subprocess.run([tool, "emit-pack-manifest", "--manifest", manifest, "--pack-dir", pack,
                         "--worker", worker.relative_to(pack)], check=True)
+        plan = json.loads((pack / "workbench.json").read_bytes())
+        luck = next(row for section in plan["sections"] for group in section["groups"]
+                    for row in group.get("rows", []) if row["id"] == "luck")
+        assert luck["percent"]["meaning"] == "absoluteProbability"
         cases = [(field, value) for field in ("power", "gameSpeed") for value in (1.5, 1.5, 0.25, 3, 0, 1)]
         cases += [("luck", value) for value in (0, 100, -1)]
         requests = [dict(id=str(i), command="set_value", params=dict(field=field, value=value))
                     for i, (field, value) in enumerate(cases)]
         replies = worker_exchange(worker, pack / "pack.json", project / "home", requests)
+        previous = {}
         for request, reply in zip(requests, replies, strict=True):
             field, value = request["params"]["field"], request["params"]["value"]
             assert reply["id"] == request["id"]
@@ -50,8 +55,8 @@ def check():
             assert state["controls"][field]["value"] == state["settings"]["values"][field] == value
             if field in ("power", "gameSpeed"):
                 assert state["controls"][field]["readback"] == {"kind": "setting"}
-        for start in (0, 6):
-            assert replies[start]["result"]["workbench"] == replies[start + 1]["result"]["workbench"]
+                if value == 1.5:
+                    assert previous.setdefault(field, state) == state
         print("reference_pack_numeric_ok")
 
 
