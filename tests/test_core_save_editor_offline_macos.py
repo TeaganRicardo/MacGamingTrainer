@@ -143,6 +143,12 @@ for line in sys.stdin:
         if Path(__file__).with_name("unicode-inventory").exists():
             result["sources"] = slots + [{"rootId": "main", "relativePath": "café.json"}]
             result["recoveryTargets"].append({"rootId": "main", "relativePath": "cassé.json"})
+        spelling = Path(__file__).with_name("file-spelling")
+        if spelling.exists():
+            label = spelling.read_text()
+            filename = "caf\u00e9.json" if label == "Original" else "cafe\u0301.json"
+            files = slots + [{"rootId": "main", "relativePath": filename, "label": label}]
+            result.update(sources=files, targets=files)
         if Path(__file__).with_name("omit-default").exists():
             del result["defaultSource"]
         if params.get("snapshotId") == "source-backup":
@@ -329,9 +335,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
     )
     commands = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
-    # The deliberate round trip and unresolved-recovery reopen must be the only extra reads.
+    # Only explicit choices and the unresolved-recovery reopen may load another file.
     reads = [r["params"]["source"]["relativePath"] for r in commands if r["command"] == "save_editor_open"]
-    assert reads == ["Slot1.json", "Slot2.json", "Slot1.json", "Slot1.json"], reads
+    assert reads == ["Slot1.json", "Slot2.json", "Slot1.json", "caf\u00e9.json", "cafe\u0301.json",
+                     "Slot1.json", "Slot1.json"], reads
     details = [r["params"]["entryId"] for r in commands if r["command"] == "save_editor_detail"]
     assert details == ["evidence", "payload"], details
     mutations = [(r["command"], r["params"]) for r in commands
@@ -339,7 +346,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert all(p["workspaceId"] == "editor" and p["baselineGeneration"] == "original" for _, p in mutations)
     # Two failed attempts and one explicit success, never a second write to the blocked target.
     assert [(name, p.get("value", p.get("target", {}).get("relativePath"))) for name, p in mutations] == [
-        ("save_editor_stage", 41),
+        ("save_editor_stage", 41), ("save_editor_target", "cafe\u0301.json"), ("save_editor_target", "Slot1.json"),
         ("save_editor_stage", 46), ("save_editor_apply", None), ("save_editor_target", "Slot2.json"),
         ("save_editor_apply", None), ("save_editor_stage", 58), ("save_editor_target", "Slot1.json"),
         ("save_editor_apply", None),

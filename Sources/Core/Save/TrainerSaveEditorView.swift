@@ -194,8 +194,7 @@ package struct TrainerSaveEditorView: View {
             subtitle: model.source.map { $0.snapshotId ?? $0.relativePath },
             busy: model.busy || model.queryLoading,
             refreshTitle: text("host.saveEditor.read"),
-            refreshEnabled: !model.busy && !loadedSourceID.isEmpty
-                && model.sources.contains(where: { $0.id.utf8.elementsEqual(loadedSourceID.utf8) }),
+            refreshEnabled: !model.busy && model.loadedSourceListed,
             doneTitle: text("host.done"),
             doneEnabled: !model.busy,
             onRefresh: requestCurrentSourceRead,

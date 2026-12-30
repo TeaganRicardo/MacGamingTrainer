@@ -391,6 +391,11 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         targets.first { $0.id.utf8.elementsEqual(selectedTargetID.utf8) }
     }
 
+    var loadedSourceListed: Bool {
+        guard let id = source?.id else { return false }
+        return sources.contains { $0.id.utf8.elementsEqual(id.utf8) }
+    }
+
     // The picker changes before the user decides whether to replace the
     // loaded document. Neither document is approved for action in between.
     var reviewMatchesSelection: Bool {
@@ -506,8 +511,16 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             self.recoveryInventoryLifecycle = self.client.backendLifecycleID
             self.sourceIssues = inventory.sourceIssues ?? []
             self.repairTargets = inventory.recoveryTargets ?? []
+            let sourceWasListed = self.loadedSourceListed
             self.sources = inventory.sources
             self.targets = inventory.targets
+            // Keep the document and edits, but require an explicit destination
+            // after either file disappears, even if its name comes back.
+            if !self.selectedTargetID.isEmpty,
+               self.confirmedTarget == nil || (sourceWasListed && !self.loadedSourceListed) {
+                self.selectedTargetID = ""
+                if self.hasUnsavedDrafts { self.failures["target"] = TrainerTextToken(key: "host.saveEditor.targetChanged") }
+            }
             // Explicit null means the provider has no authoritative default.
             // Only older inventories that omit the field retain first-file fallback.
             let fallback = result.keys.contains("defaultSource") ? nil : inventory.sources.first.map {

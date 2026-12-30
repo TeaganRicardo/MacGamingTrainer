@@ -4,6 +4,7 @@ import SwiftUI
 package struct TrainerSaveEditorDocumentOption: Identifiable, Equatable {
     package let id: String
     package let title: String
+    fileprivate var byteID: Data { Data(id.utf8) }
 
     package init(id: String, title: String) {
         self.id = id
@@ -107,9 +108,18 @@ package struct TrainerSaveEditorDocumentPicker: View {
     }
 
     private var picker: some View {
-        Picker(label, selection: $selection) {
-            Text(placeholder).tag("")
-            ForEach(options) { option in Text(option.title).tag(option.id) }
+        // String tags equate different on-disk spellings. A file absent
+        // from the listing must not check a replacement or swallow its click.
+        let selected = Binding<Data>(
+            get: {
+                let id = Data(selection.utf8)
+                return options.contains { $0.id.utf8.elementsEqual(id) } ? id : Data()
+            },
+            set: { selection = String(decoding: $0, as: UTF8.self) }
+        )
+        return Picker(label, selection: selected) {
+            Text(placeholder).tag(Data())
+            ForEach(options, id: \.byteID) { option in Text(option.title).tag(option.byteID) }
         }
         .labelsHidden()
         .trainerPicker(.form, state: enabled ? .interactive : .unavailable)

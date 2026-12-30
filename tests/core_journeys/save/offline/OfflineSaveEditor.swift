@@ -529,6 +529,34 @@ import SwiftUI
         priorListing()
         precondition(!model.busy && model.selectedTargetID == slot1)
 
+        // One path is replaced by a canonically equivalent spelling. The
+        // native selection must distinguish their wire IDs, even on one menu.
+        let replacement = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("file-spelling")
+        let originalID = "main/caf\u{e9}.json", replacementID = "main/cafe\u{301}.json"
+        func listFile(_ name: String) throws {
+            try Data(name.utf8).write(to: replacement)
+            model.refreshInventory()
+            wait("File listing \(name)") { !model.busy && model.targets.last?.label == name }
+        }
+        func pickerLabel(_ role: String) -> String? {
+            namedNativeControl(root, role: "AXPopUpButton", name: role)?.valueText
+        }
+        try listFile("Original")
+        fileMenu(root, readSource, "Original")
+        wait("Open original spelling") {
+            !model.busy && !model.queryLoading && model.source?.id.utf8.elementsEqual(originalID.utf8) == true
+        }
+        try listFile("Replacement")
+        precondition(model.selectedTargetID.isEmpty && pickerLabel(readSource) == localization.localized("host.saveEditor.chooseSource"),
+                     "The picker showed a different file as the loaded source")
+        fileMenu(root, readSource, "Replacement")
+        wait("Open replacement spelling") {
+            !model.busy && !model.queryLoading && model.source?.id.utf8.elementsEqual(replacementID.utf8) == true
+        }
+        fileMenu(root, readSource, slot1)
+        wait("Return to first slot") { !model.busy && !model.queryLoading && model.source?.id == slot1 }
+        precondition(model.selectedTargetID.utf8.elementsEqual(replacementID.utf8))
+
         func editorControl(_ view: NSView, _ key: String) -> NativeAccessibilityControl? {
             namedNativeControl(view, role: "AXButton", name: localization.localized(key))
         }
@@ -567,7 +595,26 @@ import SwiftUI
         edit(41)
         wait("First draft unavailable") { button()?.enabled == true }
         retiredTarget()
-        precondition(!model.busy && model.selectedTargetID == slot1 && model.canApply)
+        precondition(!model.busy && model.selectedTargetID.utf8.elementsEqual(replacementID.utf8) && model.canApply)
+        let staged = model.review
+        try listFile("Relabeled")
+        precondition(model.canApply && model.review == staged && pickerLabel(writeTarget) == "Relabeled")
+        let staleApply = button()!
+        for label in ["Original", "Replacement"] {
+            try listFile(label)
+            _ = staleApply.press()
+            precondition(!model.busy && model.selectedTargetID.isEmpty && !model.canApply && model.review == staged
+                         && pickerLabel(writeTarget) == localization.localized("host.saveEditor.chooseTarget"),
+                         "The previous destination was silently reselected")
+        }
+        fileMenu(root, writeTarget, "Replacement")
+        wait("Confirm replacement target") {
+            !model.busy && model.selectedTargetID.utf8.elementsEqual(replacementID.utf8) && model.canApply
+        }
+        precondition(model.review == staged)
+        fileMenu(root, writeTarget, slot1)
+        wait("Return destination to first slot") { !model.busy && model.selectedTargetID == slot1 && model.canApply }
+        try FileManager.default.removeItem(at: replacement)
         let priorApply = button()!
         let priorDiscard = editorControl(root, "host.saveEditor.discardPrompt.discard")!
         let priorRemove = namedNativeControl(root, role: "AXButton", name: "saveEditor.remove.amount")!
