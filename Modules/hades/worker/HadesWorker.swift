@@ -89,10 +89,8 @@ final class HadesWorker: WorkerAdapter {
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
-        case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
-        case .diagnostics: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
-        case .observeStatus where params["diagnostics"] as? Bool == true:
-            return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
+        case .loadProfile, .diagnostics: return reply.wireResponse
+        case .observeStatus where params["diagnostics"] as? Bool == true: return reply.wireResponse
         default:
             guard reply.payload["workbench"] != nil, let wireCatalog else { return reply.wireResponse }
             return wireCatalog.response(reply)

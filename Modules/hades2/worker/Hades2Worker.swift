@@ -343,8 +343,6 @@ final class Hades2Worker: WorkerAdapter {
         switch SelectedWorkerCommand(rawValue: request.command) {
         case .listProfiles, .saveProfile, .deleteProfile, .manageNewerProfile:
             return OfflineProfileMetadataResponse(reply: reply)
-        case .loadProfile: return MixedWorkerManagementResponse(reply: reply, layout: .profileLoad)
-        case .diagnostics, .diagnosticsPassive: return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
         default: return reply.wireResponse
         }
     }
