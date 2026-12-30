@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     second = checkout / "Modules/reference_other"
     shutil.copytree(template, second)
     for file in second.rglob("*"):
-        if file.is_file():
+        if file.is_file() and file.suffix != ".icns":
             value = file.read_text()
             value = (value.replace("reference_pack", "reference_other")
                      .replace("reference-pack", "reference-other")
@@ -144,7 +144,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         assert f"hostProtocolVersion: {new_version}" in binding.read_text()
         # A stale SwiftPM plan must never acknowledge a Worker while ignoring
         # future edits to one of its language tables. Refuse before touching output.
-        planned = [*generate, "--localization-inputs", f"{id_}.en.json", f"{id_}.zh-CN.json"]
+        destinations = [f"{id_}.en.json", f"{id_}.zh-CN.json"]
+        planned = [*generate, "--localization-inputs", *("presentation/Localization/" + name for name in destinations)]
         subprocess.run(planned, check=True, timeout=20)
         prior_binding = binding.read_bytes()
         for inputs in ([], [planned[-2], "old/zh-CN"], ["old/en", planned[-1]]):
@@ -159,8 +160,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         original_declaration = declaration.read_bytes()
         raw = json.loads(original_declaration)
         resources = raw["appResources"]
-        english = next(r for r in resources if r["destination"] == planned[-2])
-        other = [r for r in resources if r["destination"] not in planned[-2:]]
+        english = next(r for r in resources if r["destination"] == destinations[0])
+        other = [r for r in resources if r["destination"] not in destinations]
         try:
             for inventory in (other, "invalid", [*resources, english],
                               [*resources, dict(english, destination="./" + english["destination"])]):

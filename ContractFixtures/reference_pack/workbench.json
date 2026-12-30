@@ -1,6 +1,11 @@
 {
   "workbenchVersion": 1,
+  "shortcuts": {
+    "storageVersion": 1,
+    "slots": ["enabled", "addGold", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"]
+  },
   "session": {
+    "refreshAfterSaveRestore": true,
     "refresh": {"command": "status"},
     "disableAll": {"command": "disable_all"},
     "restore": {"command": "restore_settings"}
@@ -66,6 +71,7 @@
               "id": "power",
               "style": "percent",
               "title": "referencePack.power",
+              "resetTitle": "referencePack.resetPower",
               "help": "referencePack.power.help",
               "icon": "hit",
               "tint": "impact",
@@ -99,7 +105,31 @@
                 "valueParam": "value",
                 "offline": {"command": "set_enabled", "params": {}}
               }
-            },
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "speed",
+              "id": "gameSpeed",
+              "title": "referencePack.speed",
+              "icon": "speedometer",
+              "action": {"command": "set_value", "params": {"field": "gameSpeed"}, "valueParam": "value"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rewards",
+      "title": "referencePack.section.rewards",
+      "icon": "coin",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
             {
               "kind": "action",
               "id": "addGold",
@@ -109,24 +139,7 @@
               "button": "referencePack.addGold.button",
               "shortcut": true,
               "action": {"command": "add_gold", "params": {"amount": 25}}
-            }
-          ]
-        },
-        {
-          "kind": "rows",
-          "rows": [
-            {
-              "kind": "speed",
-              "id": "speed",
-              "title": "referencePack.speed",
-              "icon": "speedometer",
-              "action": {"command": "set_value", "params": {"field": "speed"}, "valueParam": "value"}
-            }
-          ]
-        },
-        {
-          "kind": "rows",
-          "rows": [
+            },
             {
               "kind": "percent",
               "id": "luck",
