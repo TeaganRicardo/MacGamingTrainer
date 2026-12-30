@@ -1,6 +1,7 @@
 # mgt-portable: isolated
 """Linux Save regression suite: real Swift file transactions and independent Hades II bytes."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
 import traceback
@@ -31,13 +32,19 @@ if __name__ == "__main__":
     with TemporaryDirectory(prefix="mgt-hades2-offline-save-") as tmp:
         binary = Path(tmp) / "hades2-save-worker"
         compile_journey_worker(binary)
-        failures = []
-        for name, case in CASES:
+
+        def run_case(entry):
+            name, case = entry
             try:
                 case(binary)
             except (Exception, SystemExit) as error:
                 print(f"FAILED Hades II Save: {name}: {error}", file=sys.stderr, flush=True)
                 traceback.print_exc()
-                failures.append(name)
+                return name
+            return None
+
+        # Each case creates its own temporary save tree and worker process.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            failures = [failed for failed in pool.map(run_case, CASES) if failed is not None]
         if failures:
             raise SystemExit("Failed Hades II Save cases: " + ", ".join(failures))

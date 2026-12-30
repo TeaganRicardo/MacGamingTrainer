@@ -1,3 +1,4 @@
+# mgt-portable: isolated
 """Independent resident observation and lock cases sharing one fixture runner."""
 
 import json

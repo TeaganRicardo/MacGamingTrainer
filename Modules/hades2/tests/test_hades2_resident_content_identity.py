@@ -1,3 +1,4 @@
+# mgt-portable: isolated
 """Content identity and direct mutation outcomes, each in a fresh resident process."""
 
 import hashlib
