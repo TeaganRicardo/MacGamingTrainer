@@ -180,7 +180,7 @@ import SwiftUI
         precondition(!backup.canChooseRepair && backup.recoverySources.isEmpty && backup.recoveryTargets.isEmpty)
     }
 
-    private static func browse(_ model: TrainerSaveEditorModel) {
+    private static func browse(_ model: TrainerSaveEditorModel, peer: URL) throws {
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
         model.pageSize = 12
         let host = NSHostingView(rootView: TrainerSaveEditorView(model: model)
@@ -292,6 +292,17 @@ import SwiftUI
         wait("Refreshing the same page after a failure") {
             model.canBrowse && model.failures["query"] == nil && (results()?.contentView.bounds.minY ?? 0) > 40
         }
+        model.selectDomain("café")
+        expectTop("café.root.sample.0")
+        let wrong = peer.deletingLastPathComponent().appendingPathComponent("wrong-query")
+        for field in ["domain", "row.domain", "domains", "workspaceId", "baselineGeneration", "row.baselineGeneration"] {
+            try Data(field.utf8).write(to: wrong)
+            model.query()
+            wait("Refresh with a mismatched \(field)") { !model.queryLoading }
+            precondition(model.failures["query"]?.key == "host.saveEditor.invalidResponse", "Accepted \(field)")
+            precondition(model.rows.first?.name == "café.root.sample.0" && model.selectedDomain?.title == "Café")
+        }
+        try FileManager.default.removeItem(at: wrong)
         precondition(search.currentEditor() === editor && editor.string == "sample")
         editor.insertText("empty", replacementRange: NSRange(location: 0, length: 6))
         wait("An accepted empty page must still show the no-match message") {
@@ -321,7 +332,7 @@ import SwiftUI
         app.finishLaunching()
         enableNativeAccessibility()
         if args.last == "--browse" {
-            browse(TrainerSaveEditorModel(session: session, offersRecovery: false))
+            try browse(TrainerSaveEditorModel(session: session, offersRecovery: false), peer: URL(fileURLWithPath: args[2]))
             session.stop()
             print("core_save_editor_browsing_ok")
             return

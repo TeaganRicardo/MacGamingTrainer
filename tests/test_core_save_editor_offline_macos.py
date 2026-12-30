@@ -37,6 +37,8 @@ recovery_reads = 0
 damaged = {"rootId": "main", "relativePath": "Damaged.json"}
 browsing = Path(__file__).stem == "browse"
 browse_attempts = {}
+if browsing:
+    workspace, baseline = "éditeur", "révision"
 
 
 def review():
@@ -61,11 +63,25 @@ def browse_page(params):
         if domain == "advanced":
             row["navigation"] = f"folder-{index}"
         rows.append(row)
-    page = {"domain": domain, "baselineGeneration": baseline, "rows": rows, "offset": offset, "limit": limit, "total": total}
+    page = {"domain": domain if total else None, "workspaceId": workspace, "baselineGeneration": baseline,
+            "rows": rows, "offset": offset, "limit": limit, "total": total}
     if domain == "advanced":
         page["breadcrumbs"] = [{"title": "Root", "navigation": "root"}]
         if folder != "root":
             page["breadcrumbs"].append({"title": folder, "navigation": folder})
+    wrong = Path(__file__).with_name("wrong-query")
+    if wrong.exists():
+        import unicodedata
+        field = wrong.read_text()
+        if field == "domains":
+            page["domains"] = [{"id": "another", "title": "Other"}]
+        else:
+            target = rows[0] if field.startswith("row.") else page
+            key = field.removeprefix("row.")
+            replacement = unicodedata.normalize("NFD", target[key])
+            assert replacement != target[key]
+            target[key] = replacement
+        rows[0]["name"] = "Unverified"
     return page
 
 
@@ -133,7 +149,8 @@ for line in sys.stdin:
                   "source": dict(source, kind="currentFile"), "sourceSHA256": "a" * 64, "target": target,
                   "domains": [{"id": "general", "title": "General"}], "review": review()}
         if browsing:
-            result["domains"] = [{"id": "advanced", "title": "Advanced"}, {"id": "discovery", "title": "Discovery"}]
+            result["domains"] = [{"id": "advanced", "title": "Advanced"}, {"id": "discovery", "title": "Discovery"},
+                                 {"id": "café", "title": "Café"}]
         forged = Path(__file__).with_name("wrong-retarget")
         if command == "save_editor_target" and forged.exists():
             which = forged.read_text()

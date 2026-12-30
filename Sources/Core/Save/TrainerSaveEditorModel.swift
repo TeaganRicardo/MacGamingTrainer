@@ -71,6 +71,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     private struct QueryPayload: Decodable {
+        let workspaceId: String?
         let baselineGeneration: String
         let domain: String?
         let domains: [TrainerSaveEditorDomain]?
@@ -79,6 +80,22 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let offset: Int
         let limit: Int
         let nextOffset: Int?
+
+        func matches(workspace: String, baseline: String, requestedDomain: String?) -> Bool {
+            // Older Packs omit the page's workspace or domain echo. When
+            // present, it must identify the same document and selection.
+            guard workspaceId?.utf8.elementsEqual(workspace.utf8) != false,
+                  baselineGeneration.utf8.elementsEqual(baseline.utf8) else { return false }
+            if let requestedDomain {
+                if let domain, !domain.utf8.elementsEqual(requestedDomain.utf8) { return false }
+                if let domains, !domains.isEmpty,
+                   !domains.contains(where: { $0.id.utf8.elementsEqual(requestedDomain.utf8) }) { return false }
+            }
+            return rows.allSatisfy { row in
+                row.baselineGeneration.utf8.elementsEqual(baseline.utf8)
+                    && requestedDomain?.utf8.elementsEqual(row.domain.utf8) != false
+            }
+        }
     }
 
     private struct DetailPayload: Decodable {
@@ -729,7 +746,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package func query(offset requestedOffset: Int = 0, historyOnSuccess: [Int]? = nil) {
-        guard !applying, workspaceID != nil, let baseline = baselineGeneration else { return }
+        guard !applying, let workspaceID, let baseline = baselineGeneration else { return }
         let scope = currentPageScope
         let sameScope = acceptedPageScope == scope
         let pageOffset = sameScope ? requestedOffset : 0
@@ -758,8 +775,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             guard let self else { return }
             guard let payload = TrainerStructuredSaveEditorClient.decode(QueryPayload.self, from: result),
                   self.currentPageScope == scope,
-                  payload.baselineGeneration == baseline,
-                  payload.rows.allSatisfy({ $0.baselineGeneration == baseline }),
+                  payload.matches(workspace: workspaceID, baseline: baseline, requestedDomain: scope.domainID),
                   let rawRows = result["rows"] as? [[String: Any]], rawRows.count == payload.rows.count else {
                 self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 self.rejectQuery(scope)
