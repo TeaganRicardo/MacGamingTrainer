@@ -405,6 +405,98 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         self.check_relink_and_failed_publish(debug, native_value)
         self.assertEqual(self.read(first), "debug ordinary 1 1")
 
+    def test_fixture_worker_source_overrides_reuse_incremental_objects(self):
+        scratch = self.root / "override-cache"
+        leaf_replacement = self.root / "leaf-main.swift"
+        leaf_text = HARNESS.replace(
+            "print(configuration,", 'print("override-leaf", configuration,', 1
+        )
+        self.assertNotEqual(leaf_text, HARNESS)
+        leaf_replacement.write_text(leaf_text, encoding="utf-8")
+        value_replacement = self.root / "replacement.swift"
+        value_replacement.write_text("let swiftValue = 42\n", encoding="utf-8")
+
+        def run_build(output, *extra, check=True):
+            result = subprocess.run(
+                [self.tool, "build-fixture-worker", self.project, GAME, output, "debug", scratch, *extra],
+                capture_output=True, text=True, check=check,
+            )
+            return json.loads(result.stdout) if check else result
+
+        base_out = self.root / "base-worker"
+        cold = run_build(base_out)
+        self.assertEqual(cold["action"], "cold")
+        self.assertEqual(self.read(base_out), "debug ordinary 1 1")
+
+        # Overriding a leaf entry file recompiles only that single file.
+        leaf_out = self.root / "leaf-worker"
+        leaf_inc = run_build(leaf_out, "--source-override", "main.swift", str(leaf_replacement))
+        self.assertEqual(leaf_inc["action"], "incremental")
+        self.assertEqual([Path(p).name for p in leaf_inc["compiled"]], ["main.swift"])
+        self.assertEqual(self.read(leaf_out), "override-leaf debug ordinary 1 1")
+
+        # Overriding a referenced declaration recompiles it (and its dependent),
+        # while keeping unrelated shared sources out of compilation.
+        override_out = self.root / "override-worker"
+        inc = run_build(override_out, "--source-override", "Value.swift", str(value_replacement))
+        self.assertEqual(inc["action"], "incremental")
+        compiled_names = {Path(p).name for p in inc["compiled"]}
+        self.assertIn("Value.swift", compiled_names)
+        self.assertLessEqual(compiled_names, {"Value.swift", "main.swift"})
+        self.assertEqual(self.read(override_out), "debug ordinary 42 1")
+        self.assertEqual(self.source.read_text(), "let swiftValue = 1\n")
+
+        repeat_out = self.root / "override-repeat"
+        repeat = run_build(repeat_out, "--source-override", "Value.swift", str(value_replacement))
+        self.assertEqual(repeat["action"], "no-op")
+        self.assertEqual(repeat["compiled"], [])
+        self.assertEqual(repeat_out.read_bytes(), override_out.read_bytes())
+
+        # Invalid overrides fail before invalidating the cached binary.
+        for bad_args in (
+            ("--source-override", "Absent.swift", str(value_replacement)),
+            ("--source-override", "Value.swift", str(self.root / "missing.swift")),
+            ("--source-override", "Value.swift", str(value_replacement),
+             "--source-override", "Value.swift", str(value_replacement)),
+        ):
+            failed = run_build(self.root / "rejected", *bad_args, check=False)
+            self.assertNotEqual(failed.returncode, 0, bad_args)
+            self.assertFalse((self.root / "rejected").exists())
+
+        # Switching back to the base source reuses the cached object graph.
+        restored_out = self.root / "restored-worker"
+        restored = run_build(restored_out)
+        self.assertEqual(restored["action"], "incremental")
+        restored_names = {Path(p).name for p in restored["compiled"]}
+        self.assertIn("Value.swift", restored_names)
+        self.assertLessEqual(restored_names, {"Value.swift", "main.swift"})
+        self.assertEqual(self.read(restored_out), "debug ordinary 1 1")
+
+        # Duplicate target source names fail cleanly.
+        duplicate = self.worker / "Nested" / "Value.swift"
+        duplicate.parent.mkdir()
+        duplicate.write_text("let duplicateValue = 9\n", encoding="utf-8")
+        try:
+            dup_failed = run_build(
+                self.root / "dup-rejected", "--source-override", "Value.swift", str(value_replacement), check=False
+            )
+            self.assertNotEqual(dup_failed.returncode, 0)
+            self.assertFalse((self.root / "dup-rejected").exists())
+        finally:
+            duplicate.unlink()
+            duplicate.parent.rmdir()
+
+        # A broken override preserves the caller's existing output and recovers cleanly.
+        broken = self.root / "broken.swift"
+        broken.write_text("let swiftValue: Int = invalidOverrideValue\n", encoding="utf-8")
+        before_bytes = restored_out.read_bytes()
+        bad_compile = run_build(restored_out, "--source-override", "Value.swift", str(broken), check=False)
+        self.assertNotEqual(bad_compile.returncode, 0)
+        self.assertEqual(restored_out.read_bytes(), before_bytes)
+        recovered = run_build(restored_out)
+        self.assertEqual(self.read(restored_out), "debug ordinary 1 1")
+        self.assertEqual(recovered["action"], "cold")
+
     def check_relink_and_failed_publish(self, output, native_value):
         previous = output.read_bytes()
         artifact = self.product()
@@ -455,6 +547,28 @@ class SwiftWorkerRouteTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 build_swift_worker.build_worker("fixture", Path("worker"))
             direct.assert_not_called()
+
+    def test_debug_source_overrides_route_to_incremental_fixture_worker(self):
+        output = Path("fixture-worker")
+        overrides = {"Fixture.swift": "variant"}
+        with (
+            mock.patch.object(build_swift_worker, "build_fixture_worker") as cached,
+            mock.patch.object(build_swift_worker.subprocess, "run") as direct,
+        ):
+            build_swift_worker.build_worker("fixture", output, optimize=False, source_overrides=overrides)
+        cached.assert_called_once_with(
+            build_swift_worker.ROOT, "fixture", output, optimize=False, source_overrides=overrides,
+        )
+        direct.assert_not_called()
+
+        with (
+            mock.patch.object(build_swift_worker, "build_fixture_worker") as cached,
+            mock.patch.object(build_swift_worker.subprocess, "run") as direct,
+        ):
+            build_swift_worker.build_worker("fixture", output, optimize=True, source_overrides=overrides)
+            build_swift_worker.build_worker("fixture", output, optimize=False, direct=True, source_overrides=overrides)
+        cached.assert_not_called()
+        self.assertEqual(direct.call_count, 2)
 
     def test_direct_flags_and_overrides_are_explicit(self):
         # Native compiler has actual flag/override tests; check forwarding.
