@@ -39,6 +39,7 @@ enum DeadCellsPackLiveJourney {
         localization.language = .en
         let host = NSHostingView(rootView: TrainerPackView(model: model).frame(width: 1050)
             .environmentObject(localization).trainerTheme(.standard))
+        host.sizingOptions = []
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1050, height: 1200),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = host; window.orderBack(nil)
