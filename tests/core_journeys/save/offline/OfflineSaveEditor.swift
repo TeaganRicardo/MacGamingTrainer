@@ -447,7 +447,7 @@ import SwiftUI
                       picker.enabled, !picker.frame.isEmpty else { return false }
                 let rect = question.convertFromScreen(picker.frame)
                 center = NSPoint(x: rect.midX, y: rect.midY)
-                return view.bounds.contains(view.convert(center, from: nil))
+                return view.bounds.contains(view.convert(rect, from: nil))
             }
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 guard let event = NSEvent.mouseEvent(
@@ -463,7 +463,16 @@ import SwiftUI
         let readSource = localization.localized("host.saveEditor.readSourcePicker")
         let writeTarget = localization.localized("host.saveEditor.target")
         func retarget(_ id: String) {
-            model.selectTarget(id, baseline: "original")
+            // Refusal and recovery banners must leave both ends of the
+            // editor reachable in the default window.
+            wait("A warning moved the source or review outside the editor") {
+                guard let source = namedNativeControl(root, role: "AXPopUpButton", name: readSource),
+                      let apply = button() else { return false }
+                return [source, apply].allSatisfy {
+                    !$0.frame.isEmpty && root.bounds.contains(root.convert(window.convertFromScreen($0.frame), from: nil))
+                }
+            }
+            fileMenu(root, writeTarget, id)
             wait("Target \(id) did not release Apply") {
                 model.selectedTargetID == id && !model.recoveryUnresolved && model.recoveryPath == nil
                     && model.failures["apply"] == nil && model.canApply && button()?.enabled == true

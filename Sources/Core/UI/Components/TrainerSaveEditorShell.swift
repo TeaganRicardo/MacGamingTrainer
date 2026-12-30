@@ -294,9 +294,11 @@ package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: V
 
     private var splitWorkspace: some View {
         VStack(spacing: 0) {
+            // Both lists scroll. Let their viewports shrink when recovery
+            // notices need room, keeping the file pickers and Apply visible.
             results
                 .id(identity)
-                .frame(minHeight: 300, idealHeight: hasReview ? 445 : 610, maxHeight: .infinity)
+                .frame(minHeight: 96, idealHeight: hasReview ? 445 : 610, maxHeight: .infinity)
 
             if showsPaging {
                 Divider()
@@ -309,11 +311,10 @@ package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: V
                 if hasReview {
                     Divider()
                     review
-                        .frame(height: 240)
                         .transition(.opacity)
                 }
             }
-            .frame(height: hasReview ? 241 : 0, alignment: .top)
+            .frame(minHeight: hasReview ? 120 : 0, maxHeight: hasReview ? 241 : 0, alignment: .top)
             .clipped()
             .allowsHitTesting(hasReview && !busy)
         }
