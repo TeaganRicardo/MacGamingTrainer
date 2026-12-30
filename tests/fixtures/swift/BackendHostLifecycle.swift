@@ -76,12 +76,13 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     let key = model.shortcutBinding(model.shortcuts.entries[0])
     let row = model.workbench.rows[0]
     func report(blocked: Bool = false, owner: String? = nil, selected: String? = "A",
-                latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false) {
+                latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false,
+                subject: [String: Any]? = nil) {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
             "pick": ["latched": latched],
             "choice": ["choices": includeB ? [["id": "A"], ["id": "B"]] : [["id": "A"]]],
-            "subject": ["value": "A", "choices": [["id": "A"], ["id": "B"]]],
+            "subject": subject ?? ["value": "A", "choices": [["id": "A"], ["id": "B"]]],
             "current": ["value": 12, "maximum": 21], "maximum": ["value": 21], "multiplier": ["value": 1],
             "relative": ["value": 1], "clear": [:], "cleanup": [:],
         ]
@@ -151,6 +152,35 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
             behindRead(factor.id) { model.setMultiplier(factor, to: 1.3, title: row.title, generation: $0) }
         }
     }
+    guard let select = model.workbench.rows.first(where: { $0.id == "subject" }) else { fail("missing select row") }
+    func queuedSelection(_ choices: [[String: Any]], value: String = "A", refused: Bool = false,
+                         owner: String? = "same", replacement: String? = "same") -> Int {
+        report(owner: owner)
+        let generation = model.controlGeneration(select.id)
+        let before = edits().count
+        var subject: [String: Any] = ["choices": choices, "value": value]
+        if refused { subject["issue"] = ["key": "stub.disabled"] }
+        session.send("read", operation: "fixture.read", interaction: .observation,
+                     reply: { _ in report(owner: replacement, subject: subject) })
+        model.select("B", in: select, generation: generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }),
+              (owner == replacement) == (generation == model.controlGeneration(select.id)) else {
+            fail("queued selection changed owner or did not settle")
+        }
+        let delivered = edits().dropFirst(before)
+        guard delivered.allSatisfy({ $0["value"] as? String == "B" && $0["item"] as? String == owner }) else {
+            fail("wrong queued selection: \(delivered)")
+        }
+        return delivered.count
+    }
+    let a = ["id": "A"], b = ["id": "B"]
+    let selections = [
+        queuedSelection([b, a]), queuedSelection([a]), queuedSelection([a, ["id": "B", "enabled": false]]),
+        queuedSelection([a, b], value: "B"), queuedSelection([a, b], refused: true),
+        queuedSelection([a, b], owner: nil), queuedSelection([a, b], owner: nil, replacement: nil),
+    ]
+    guard selections == [1, 0, 0, 0, 0, 0, 1] else { fail("queued selection remained stale: \(selections)") }
+
     // A read can replace the pick or reverse the button without changing its
     // binding. A submitted explicit choice survives the normal draft reset.
     guard let pick = model.workbench.rows.first(where: { $0.id == "pick" }),

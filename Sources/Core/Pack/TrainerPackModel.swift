@@ -1906,13 +1906,18 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    /// Even a refresh for the same owner can retire an option or acknowledge it first.
+    private func canSelect(_ choice: String, in row: Row, generation: UInt64) -> Bool {
+        guard generation == controlGeneration(row.id), let control = state?.controls[row.id],
+              control.issue == nil, control.value != .string(choice) else { return false }
+        return choices(row.id).contains { $0.isEnabled && $0.id.utf8.elementsEqual(choice.utf8) }
+    }
+
     /// The choice may change what other controls describe, so they wait for the answer.
     func select(_ choice: String, in row: Row, generation: UInt64) {
-        guard generation == controlGeneration(row.id), unavailableReason(row) == nil,
-              state?.controls[row.id]?.value != .string(choice),
-              choices(row.id).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
+        guard canSelect(choice, in: row, generation: generation), unavailableReason(row) == nil else { return }
         send(row.action, with: binding(row.id), value: choice, operation: row.title,
-             canDispatch: checkBinding(row.id, generation: generation))
+             canDispatch: { [weak self] in self?.canSelect(choice, in: row, generation: generation) == true })
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
