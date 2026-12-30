@@ -901,6 +901,32 @@ func verifyRetainedHostPages() {
           && !secondLabel.isHiddenOrHasHiddenAncestor, "rapid switching lost or mixed page help after settling")
     check(second.enclosingScrollView === secondScroll && secondScroll.contentView.bounds.origin == scrolled,
           "switching pages lost the scroll position")
+    // AppKit can deliver an old sidebar action after the Pack or its version leaves.
+    enableNativeAccessibility()
+    func sidebarButton() -> NativeAccessibilityControl? {
+        namedNativeControl(host, role: "AXButton", name: "host.game." + a)
+    }
+    guard let retired = sidebarButton() else { fail("missing sidebar button") }
+    var removed = false
+    application.removeGame(id: a) { refusal in
+        check(refusal == nil, "idle sidebar game refused removal")
+        removed = true
+    }
+    waitWindow(host, message: "removed sidebar game") { removed && sidebarButton() == nil }
+    _ = retired.press()
+    check(application.selectedGameID == b && application.mountedGameIDs == [b],
+          "a removed sidebar button selected an absent game")
+    let replacement = TrainerModuleVersion(id: a, version: "2", presentationKeyPrefix: "") {
+        AnyTrainerGameContext(TrainerGameContext<ProbeModule<AlphaPageProbe>>(
+            session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor)), version: "2")
+    }
+    check(application.addGame(replacement) == nil, "sidebar game refused reinstallation")
+    waitWindow(host, message: "replacement sidebar game") { sidebarButton() != nil }
+    _ = retired.press()
+    check(application.selectedGameID == b && application.mountedGameIDs == [b],
+          "a removed sidebar button selected a later version of the same game")
+    check(sidebarButton()?.press() == true && application.selectedGameID == a,
+          "the current sidebar button did not select its game")
     check(!alpha.session.isStarted && !beta.session.isStarted, "UI fixture started a worker")
 
     // A long transform catalog must keep its AppKit editors alive, even for
