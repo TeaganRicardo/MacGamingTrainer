@@ -80,7 +80,7 @@ def page(receipt):
 
 class ModuleContracts(unittest.TestCase):
     def test_shared_source_contracts(self):
-        check_pack_contract("lies_of_p", swift_module="LiesOfP", namespace="liesOfP")
+        check_pack_contract("lies_of_p", namespace="liesOfP")
         self.assertEqual(validate_supported_build(MODULE / "module.json"),
                          read(MODULE / "module.json")["supportedBuild"])
 
