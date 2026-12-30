@@ -1029,6 +1029,9 @@ private func coldStart(_ packs: URL) throws {
     }
     note.close()
     app.settle(0.5)
+    guard app.log[seen...].filter({ $0.contains("folder not listed") }).count == 1 else {
+        fail("Repeated unreadable scans logged duplicates")
+    }
     guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("An unreadable folder removed a game") }
     try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"), to: item)
     seen = app.log.count

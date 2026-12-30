@@ -232,8 +232,13 @@ package final class TrainerPackLibrary: ObservableObject {
             refused = [:]
             reconcile()
         case .failure(let error):
-            if !unlisted { listingID = nil }
-            logOnce("Modules folder not listed: \(error)")
+            // Log once per unreadable episode, not via string deduplication of
+            // `NSError` descriptions whose `NSUnderlyingError` heap addresses
+            // can either collide after recovery or churn while still unlisted.
+            if !unlisted {
+                listingID = nil
+                log("Modules folder not listed: \(error)")
+            }
         }
         // Opening a context can briefly run the main loop. Coalesce any
         // events it delivered without applying a nested, newer scan first.
