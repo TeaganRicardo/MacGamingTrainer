@@ -472,11 +472,32 @@ import SwiftUI
                         MainActor.assumeIsolated {
                             defer { menu.cancelTrackingWithoutAnimation() }
                             guard let index = menu.items.firstIndex(where: { $0.title == id && $0.isEnabled }) else { return }
-                            action = {
-                                guard menu.items.indices.contains(index), menu.items[index].title == id else { return }
-                                menu.performActionForItem(at: index)
+                            if choose {
+                                action = { menu.performActionForItem(at: index) }
+                                action?()
+                                return
                             }
-                            if choose { action?() }
+                            // Keep the original selector, target and sender. Looking
+                            // up a later item by index can silently test a different
+                            // action, or skip delivery altogether.
+                            let item = menu.items[index], owner = model.fileMenuIdentity
+                            guard let selector = item.action, let target = item.target else { fatalError("No action for \(id)") }
+                            action = {
+                                let current = model.fileMenuIdentity
+                                let source = model.selectedSourceID, destination = model.selectedTargetID
+                                let details = "\(title) \(id), menu \(ObjectIdentifier(menu)), item \(ObjectIdentifier(item)), " +
+                                    "held \(owner), current \(current)"
+                                precondition(item.title.utf8.elementsEqual(id.utf8), "Reused menu item: \(details)")
+                                precondition(NSApp.sendAction(selector, to: target, from: item), "Undelivered action: \(details)")
+                                if owner != current {
+                                    precondition(model.selectedSourceID.utf8.elementsEqual(source.utf8) &&
+                                        model.selectedTargetID.utf8.elementsEqual(destination.utf8) && !model.busy,
+                                        "Retired menu changed the document: \(details), " +
+                                        "source \(Array(source.utf8)) → \(Array(model.selectedSourceID.utf8)), " +
+                                        "loaded \(Array((model.source?.id ?? "").utf8)), target \(destination) → \(model.selectedTargetID), " +
+                                        "busy \(model.busy), query \(model.queryLoading), operation \(session.currentStatus.operation.key)")
+                                }
+                            }
                         }
                     }
                 }
@@ -539,13 +560,30 @@ import SwiftUI
         let slot1 = "main/Slot1.json", slot2 = "main/Slot2.json"
         let retiredRead = fileMenu(root, readSource, slot2, choose: false)
         let retiredTarget = fileMenu(root, writeTarget, slot2, choose: false)
-        for slot in [slot2, slot1] {
-            fileMenu(root, readSource, slot)
+        let heldRead = fileMenu(root, readSource, slot2, choose: false)
+        let initial = model.fileMenuIdentity
+        model.query()
+        wait("Refresh changed the file menus") { model.canBrowse && !model.queryLoading }
+        precondition(initial == model.fileMenuIdentity)
+        func opened(_ slot: String) {
             wait("Open \(slot)") {
-                !model.busy && !model.queryLoading && model.source?.id == slot && field(root)?.stringValue == "12"
+                !model.busy && !model.queryLoading && model.source?.id == slot &&
+                    model.selectedSourceID == slot && field(root)?.stringValue == "12"
             }
         }
+        heldRead()
+        opened(slot2)
+        fileMenu(root, readSource, slot1)
+        opened(slot1)
+        precondition(initial != model.fileMenuIdentity)
         retiredRead()
+        precondition(model.selectedSourceID == slot1 && !model.busy)
+        let beforeReopen = fileMenu(root, readSource, slot2, choose: false)
+        let previous = model.fileMenuIdentity
+        model.requestRead()
+        opened(slot1)
+        precondition(previous.document != model.fileMenuIdentity.document && previous.review != model.fileMenuIdentity.review)
+        beforeReopen()
         precondition(model.selectedSourceID == slot1 && !model.busy)
         fileMenu(root, readSource, localization.localized("host.saveEditor.chooseSource"))
         precondition(model.selectedSourceID == slot1 && model.source?.id == slot1)

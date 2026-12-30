@@ -337,7 +337,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     commands = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
     # Only explicit choices and the unresolved-recovery reopen may load another file.
     reads = [r["params"]["source"]["relativePath"] for r in commands if r["command"] == "save_editor_open"]
-    assert reads == ["Slot1.json", "Slot2.json", "Slot1.json", "caf\u00e9.json", "cafe\u0301.json",
+    assert reads == ["Slot1.json", "Slot2.json", "Slot1.json", "Slot1.json", "caf\u00e9.json", "cafe\u0301.json",
                      "Slot1.json", "Slot1.json"], reads
     details = [r["params"]["entryId"] for r in commands if r["command"] == "save_editor_detail"]
     assert details == ["evidence", "payload"], details

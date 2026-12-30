@@ -207,10 +207,10 @@ package struct TrainerSaveEditorView: View {
     private var documentBar: some View {
         // AppKit can finish tracking an old menu after the same paths or
         // workspace IDs have been reported for a different document.
-        let listing = model.fileListingID, review = model.reviewIdentity
+        let menu = model.fileMenuIdentity, review = model.reviewIdentity
         let lifecycle = model.client.backendLifecycleID
         let current = {
-            listing == model.fileListingID && review == model.reviewIdentity
+            menu == model.fileMenuIdentity && review == model.reviewIdentity
                 && lifecycle == model.client.backendLifecycleID
                 && !model.busy && !model.confirmingRead && !model.confirmingClose && !showingRecovery
         }
@@ -234,6 +234,7 @@ package struct TrainerSaveEditorView: View {
             targets: targetOptions,
             targetEnabled: model.canSelectTarget
         )
+        .id(menu)
     }
 
     @ViewBuilder

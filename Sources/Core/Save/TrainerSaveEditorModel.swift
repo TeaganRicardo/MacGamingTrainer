@@ -147,6 +147,18 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     @Published package private(set) var sources: [TrainerSaveEditorFile] = []
     @Published package private(set) var targets: [TrainerSaveEditorFile] = []
     private(set) var fileListingID = UUID()
+    struct FileMenuIdentity: Hashable {
+        let listing: UUID
+        let document: UUID
+        let review: UUID?
+    }
+
+    // A query or a keystroke must keep the native popups mounted. A new
+    // binding, even to the same file and baseline, retires their action targets.
+    var fileMenuIdentity: FileMenuIdentity {
+        .init(listing: fileListingID, document: client.requests.epoch, review: currentReviewID)
+    }
+
     @Published package var selectedSourceID = ""
     @Published package private(set) var selectedTargetID = ""
     @Published package private(set) var source: TrainerSaveEditorSource?

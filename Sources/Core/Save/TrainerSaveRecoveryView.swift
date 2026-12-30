@@ -144,6 +144,7 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
             }
             .labelsHidden()
             .trainerPicker(.form, state: enabled ? .interactive : .unavailable)
+            .id(model.recovery.id)
         }
     }
 
