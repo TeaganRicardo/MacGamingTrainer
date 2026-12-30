@@ -4,49 +4,62 @@ import AppKit
 /// implement AppKit's documented selectors without adopting the full modern
 /// NSAccessibility protocol, so its protocol cast discards real controls.
 struct NativeAccessibilityControl {
+    private enum Selectors {
+        static let role = NSSelectorFromString("accessibilityRole")
+        static let label = NSSelectorFromString("accessibilityLabel")
+        static let value = NSSelectorFromString("accessibilityValue")
+        static let help = NSSelectorFromString("accessibilityHelp")
+        static let identifier = NSSelectorFromString("accessibilityIdentifier")
+        static let enabled = NSSelectorFromString("isAccessibilityEnabled")
+        static let selected = NSSelectorFromString("isAccessibilitySelected")
+        static let press = NSSelectorFromString("accessibilityPerformPress")
+        static let children = NSSelectorFromString("accessibilityChildren")
+        static let frame = NSSelectorFromString("accessibilityFrame")
+    }
+
     let object: NSObject
 
-    private func value(_ name: String) -> Any? {
-        let selector = NSSelectorFromString(name)
+    private func value(_ selector: Selector) -> Any? {
         guard object.responds(to: selector) else { return nil }
         return object.perform(selector)?.takeUnretainedValue()
     }
 
-    private func boolean(_ name: String) -> Bool {
-        let selector = NSSelectorFromString(name)
+    private func boolean(_ selector: Selector) -> Bool {
         guard object.responds(to: selector) else { return false }
         typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
         return unsafeBitCast(object.method(for: selector), to: Getter.self)(object, selector)
     }
 
-    var role: String? { value("accessibilityRole") as? String }
-    var label: String? { value("accessibilityLabel") as? String }
+    var role: String? { value(Selectors.role) as? String }
+    var label: String? { value(Selectors.label) as? String }
     // AppKit exposes native static text through AXValue; controls have a native label.
-    var text: String? { label ?? value("accessibilityValue") as? String }
-    var valueText: String? { value("accessibilityValue") as? String }
-    var help: String? { value("accessibilityHelp") as? String }
-    var identifier: String? { value("accessibilityIdentifier") as? String }
-    var enabled: Bool { boolean("isAccessibilityEnabled") }
-    var selected: Bool { boolean("isAccessibilitySelected") }
-    func press() -> Bool { boolean("accessibilityPerformPress") }
-    var children: [Any] { value("accessibilityChildren") as? [Any] ?? [] }
+    var text: String? { label ?? value(Selectors.value) as? String }
+    var valueText: String? { value(Selectors.value) as? String }
+    var help: String? { value(Selectors.help) as? String }
+    var identifier: String? { value(Selectors.identifier) as? String }
+    var enabled: Bool { boolean(Selectors.enabled) }
+    var selected: Bool { boolean(Selectors.selected) }
+    func press() -> Bool { boolean(Selectors.press) }
+    var children: [Any] { value(Selectors.children) as? [Any] ?? [] }
     var frame: NSRect {
-        let selector = NSSelectorFromString("accessibilityFrame")
-        guard object.responds(to: selector) else { return .zero }
+        guard object.responds(to: Selectors.frame) else { return .zero }
         typealias Getter = @convention(c) (AnyObject, Selector) -> NSRect
-        return unsafeBitCast(object.method(for: selector), to: Getter.self)(object, selector)
+        return unsafeBitCast(object.method(for: Selectors.frame), to: Getter.self)(object, Selectors.frame)
     }
 }
 
 func nativeAccessibilityControls(_ root: Any) -> [NativeAccessibilityControl] {
     var seen = Set<ObjectIdentifier>()
-    func visit(_ value: Any) -> [NativeAccessibilityControl] {
+    var controls: [NativeAccessibilityControl] = []
+    func visit(_ value: Any) {
         guard let object = value as? NSObject,
-              seen.insert(ObjectIdentifier(object)).inserted else { return [] }
+              seen.insert(ObjectIdentifier(object)).inserted else { return }
         let control = NativeAccessibilityControl(object: object)
-        return [control] + control.children.flatMap(visit)
+        controls.append(control)
+        for child in control.children { visit(child) }
     }
-    return visit(root)
+    visit(root)
+    return controls
 }
 
 func namedNativeControl(_ root: Any, role: String, name: String) -> NativeAccessibilityControl? {

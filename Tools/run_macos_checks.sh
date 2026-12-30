@@ -86,9 +86,19 @@ offline_eligible() {
     tests/test_reference_host_macos.py|tests/test_tool_swift_build_cache_macos.py|\
     Modules/dave_the_diver/tests/test_dave_the_diver_offline_saves.py|\
     Modules/deadcells/tests/test_deadcells_worker_offline.py|\
+    Modules/demonic_mahjong/tests/test_profile_save.py|\
+    Modules/hades/tests/test_hades_save_value_wire.py|\
+    Modules/hades/tests/test_hades_worker_catalog.py|\
     Modules/hades/tests/test_hades_worker_save_replay.py|\
+    Modules/hades2/tests/test_hades2_cheats.py|\
+    Modules/hades2/tests/test_hades2_direct_attach_macos.py|\
+    Modules/hades2/tests/test_hades2_rendezvous_time_warp_macos.py|\
+    Modules/hades2/tests/test_hades2_scene_recovery_macos.py|\
+    Modules/hades2/tests/test_hades2_shortcut_semantics.py|\
     Modules/hades2/tests/test_hades2_worker_reads.py|\
-    Modules/hades2/tests/test_hades2_worker_save_selection.py)
+    Modules/hades2/tests/test_hades2_worker_save_selection.py|\
+    Modules/hades2/tests/test_hades2_worker_settings_oracle.py|\
+    Modules/lies_of_p/tests/test_lies_of_p_save.py)
       # A required numeric journey always stays in the foreground.
       contract="$(native_contract "$1")" || exit 2
       [ -z "$contract" ] ;;

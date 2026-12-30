@@ -33,6 +33,7 @@ enum LiesOfPPackLiveJourney {
         let model = context.model
         let host = NSHostingView(rootView: TrainerPackView(model: model).frame(width: 1050)
             .environmentObject(journey.localization).trainerTheme(.standard))
+        host.sizingOptions = []
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1050, height: 1200),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -41,9 +42,8 @@ enum LiesOfPPackLiveJourney {
         defer { window.contentView = nil; window.close() }
 
         func settled(_ message: String, _ condition: () -> Bool) {
-            journey.wait("live Lies of P: " + message) {
-                host.layoutSubtreeIfNeeded()
-                return !session.currentStatus.busy && condition()
+            journey.wait("live Lies of P: " + message, layout: host) {
+                !session.currentStatus.busy && condition()
             }
         }
         func control(_ id: String) -> WorkbenchState.Control? { model.state?.controls[id] }

@@ -34,6 +34,9 @@ final class MountedPackParity {
                                      protectedShortcutNamespaces: protectedShortcuts) { book.lines.append($0) }
         let hosted = NSHostingView(rootView: TrainerGamePages(application: application)
             .trainerTheme(.standard).environmentObject(localization))
+        // Enforce the shell's real minimum width without recomputing intrinsic
+        // and maximum window constraints on every Worker status tick.
+        hosted.sizingOptions = .minSize
         host = hosted
         window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
                           styleMask: [.titled], backing: .buffered, defer: false)
@@ -59,13 +62,21 @@ final class MountedPackParity {
         try? "\(seconds)s \(activeGame): \(step)".write(toFile: path, atomically: true, encoding: .utf8)
     }
 
-    func wait(_ message: String, timeout: TimeInterval = 10, details: (() -> String)? = nil, _ ready: () -> Bool) {
+    func wait(_ message: String, timeout: TimeInterval = 10, layout view: NSView? = nil,
+              details: (() -> String)? = nil, _ ready: () -> Bool) {
         mark(message)
+        let target = view ?? host
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
-            host.layoutSubtreeIfNeeded()
+            target.layoutSubtreeIfNeeded()
             if ready() { return }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+            let before = Date()
+            _ = RunLoop.current.run(mode: .default, before: before.addingTimeInterval(0.01))
+            if Date().timeIntervalSince(before) < 0.001 {
+                target.layoutSubtreeIfNeeded()
+                if ready() { return }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.002))
+            }
         } while Date() < deadline
         fail("timed out: \(message)" + (details.map { "\n" + $0() } ?? ""))
     }
@@ -104,15 +115,21 @@ final class MountedPackParity {
     }
 
     func press(_ id: String, in root: NSView? = nil) {
-        wait("unique enabled native press \(id)") { self.control(id, in: root).map { $0.enabled && $0.press() } == true }
+        wait("unique enabled native press \(id)", layout: root) { self.control(id, in: root).map { $0.enabled && $0.press() } == true }
+    }
+
+    private func collectDescendants<T: NSView>(_ type: T.Type, in root: NSView,
+                                               into found: inout [T], matches: (T) -> Bool) {
+        guard !root.isHidden, root.alphaValue > 0, root.layer.map({ $0.opacity > 0 }) ?? true else { return }
+        if let matching = root as? T, matches(matching) { found.append(matching) }
+        for subview in root.subviews { collectDescendants(type, in: subview, into: &found, matches: matches) }
     }
 
     private func descendants<T: NSView>(_ type: T.Type, in root: NSView, matches: (T) -> Bool) -> [T] {
         // Core keeps an unselected game's page mounted, but transparent.
-        guard !root.isHiddenOrHasHiddenAncestor, root.alphaValue > 0, root.layer.map({ $0.opacity > 0 }) ?? true else { return [] }
+        guard !root.isHiddenOrHasHiddenAncestor else { return [] }
         var found: [T] = []
-        if let matching = root as? T, matches(matching) { found.append(matching) }
-        found += root.subviews.flatMap { descendants(type, in: $0, matches: matches) }
+        collectDescendants(type, in: root, into: &found, matches: matches)
         return found
     }
 
@@ -125,7 +142,7 @@ final class MountedPackParity {
     }
 
     func type(_ text: String, in id: String, root: NSView? = nil, showing: String? = nil) {
-        wait("editable native field \(id)") { self.field(id, in: root, showing: showing)?.isEnabled == true }
+        wait("editable native field \(id)", layout: root) { self.field(id, in: root, showing: showing)?.isEnabled == true }
         let target = field(id, in: root, showing: showing)!
         guard let targetWindow = target.window, targetWindow.makeFirstResponder(target),
               let editor = target.currentEditor() as? NSTextView else { fail("could not edit \(id)") }
@@ -162,7 +179,7 @@ final class MountedPackParity {
     }
 
     func pick(_ option: String, in id: String, root: NSView? = nil) {
-        wait("enabled native picker \(id)") { self.popup(id, in: root)?.isEnabled == true }
+        wait("enabled native picker \(id)", layout: root) { self.popup(id, in: root)?.isEnabled == true }
         guard let item = options(id, in: root).first(where: { $0.representedObject as? String == option }),
               item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
             fail("could not pick \(option) in \(id)")
@@ -172,6 +189,18 @@ final class MountedPackParity {
     func changeLanguage(_ language: TrainerPresentationLanguage) {
         localization.language = language
         host.layoutSubtreeIfNeeded()
+    }
+
+    private func layoutLocalization(_ language: TrainerPresentationLanguage) -> TrainerLocalizationStore {
+        let store = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: language)
+        for context in application.contexts {
+            let prefix = context.identity.presentationKeyPrefix
+            guard !prefix.isEmpty else { continue }
+            store.registerModulePresentation(prefix: prefix) { [localization] key, arguments, lang in
+                localization.string(key, arguments: arguments, language: lang)
+            }
+        }
+        return store
     }
 
     func start(expected: Set<String>) {
@@ -421,9 +450,8 @@ extension MountedPackParity {
 
     func pressSaveControl(_ key: String, in root: NSView, role: String = "AXButton") {
         let title = localization.string(key)
-        wait("native Save control " + title) {
-            root.layoutSubtreeIfNeeded()
-            return namedNativeControl(root, role: role, name: title)?.enabled == true
+        wait("native Save control " + title, layout: root) {
+            namedNativeControl(root, role: role, name: title)?.enabled == true
         }
         require(namedNativeControl(root, role: role, name: title)?.press() == true, "could not press " + title)
     }
@@ -492,7 +520,7 @@ extension MountedPackParity {
                     "sidebar icon cannot be decoded at scale \(scale)")
         }
         let theme = TrainerTheme.standard
-        func headerHeight(_ width: CGFloat) -> CGFloat {
+        func headerHeight(_ width: CGFloat, localization: TrainerLocalizationStore) -> CGFloat {
             let token = TrainerTextToken(key: "host.connectGame")
             let card = TrainerSidebarCard(descriptor: identity.descriptor, presentation: appearance,
                 connected: false, busy: false, targetRunning: false, operationToken: token,
@@ -501,19 +529,18 @@ extension MountedPackParity {
             return NSHostingView(rootView: card).fittingSize.height
         }
         for language in TrainerPresentationLanguage.allCases {
-            changeLanguage(language)
-            let wide = headerHeight(theme.sidebarWidth * 2)
-            require(wide > 0 && headerHeight(theme.sidebarWidth - 2 * theme.sidebarPadding) == wide,
+            let store = layoutLocalization(language)
+            let wide = headerHeight(theme.sidebarWidth * 2, localization: store)
+            require(wide > 0 && headerHeight(theme.sidebarWidth - 2 * theme.sidebarPadding, localization: store) == wide,
                     "sidebar header wraps at product width in \(language)")
-            guard let search = context.resolvedWorkbenchSearch(localization: localization) else {
+            guard let search = context.resolvedWorkbenchSearch(localization: store) else {
                 fail("missing workbench search")
             }
-            let actions = context.managementGroups(localization: localization).flatMap(\.actions).map(\.id)
+            let actions = context.managementGroups(localization: store).flatMap(\.actions).map(\.id)
             require(actions.contains("diagnostics"), "missing diagnostics in management")
-            Self.checkManagementSearch(search, context: context, localization: localization,
+            Self.checkManagementSearch(search, context: context, localization: store,
                                        alternate: language == .en ? .zhCN : .en, expected: actions)
         }
-        changeLanguage(.en)
 
         let prior = model.management.diagnosticReport
         model.management.diagnosticReport = nil
@@ -579,38 +606,66 @@ extension MountedPackParity {
 
     /// Read fresh geometry for every sample. A full page can contain many
     /// editors, so resolve the visible native controls once per layout pass.
-    private func drawn(_ editors: [GamePackWorkbench.ChoiceEditor], on page: NSView) -> [[Drawn]] {
+    private func drawn(_ editors: [GamePackWorkbench.ChoiceEditor], on page: NSView,
+                       localization: TrainerLocalizationStore) -> [[Drawn]] {
         let theme = TrainerTheme.standard
+        let fonts: [CGFloat: [NSAttributedString.Key: Any]] = [
+            10: [.font: NSFont.systemFont(ofSize: 10)],
+            11: [.font: NSFont.systemFont(ofSize: 11)],
+            13: [.font: NSFont.systemFont(ofSize: 13)],
+        ]
         func native(_ view: NSView) -> NSRect { view.superview!.convert(view.alignmentRect(forFrame: view.frame), to: page) }
         func shown(_ control: NativeAccessibilityControl) -> NSRect {
             page.convert(page.window!.convertFromScreen(control.frame), from: nil)
         }
         func width(_ text: String, _ size: CGFloat) -> CGFloat {
-            ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size)]).width)
+            ceil((text as NSString).size(withAttributes: fonts[size] ?? [.font: NSFont.systemFont(ofSize: size)]).width)
         }
-        let accessible = nativeAccessibilityControls(page)
-        let buttons = Dictionary(grouping: accessible, by: { $0.identifier })
-        let texts = accessible.compactMap { item -> (text: String, frame: NSRect)? in
-            guard item.role == "AXStaticText", let text = item.text, !text.isEmpty else { return nil }
-            return (text, shown(item))
+        let actionIDs = Set(editors.flatMap(\.rows).map { "trainer.action." + $0.id })
+        var buttons: [String: [NativeAccessibilityControl]] = [:]
+        var texts: [(text: String, frame: NSRect)] = []
+        for item in nativeAccessibilityControls(page) {
+            if let id = item.identifier, actionIDs.contains(id) {
+                buttons[id, default: []].append(item)
+            }
+            if item.role == "AXStaticText", let text = item.text, !text.isEmpty {
+                texts.append((text, shown(item)))
+            }
         }
-        let menus = descendants(NSPopUpButton.self, in: page) { _ in true }
-            .map { (id: $0.accessibilityIdentifier(), view: $0) }
-        let fields = descendants(NSTextField.self, in: page) { _ in true }
-            .map { (id: $0.accessibilityIdentifier(), placeholder: $0.placeholderString, view: $0) }
-        let searches = fields.filter { $0.view.isEditable && !$0.id.hasPrefix("trainer.") }.map { native($0.view) }
+        var menus: [String: [NSPopUpButton]] = [:]
+        var fieldsByID: [String: [NSTextField]] = [:]
+        var searches: [NSRect] = []
+        if !page.isHiddenOrHasHiddenAncestor {
+            func collectControls(in root: NSView) {
+                guard !root.isHidden, root.alphaValue > 0, root.layer.map({ $0.opacity > 0 }) ?? true else { return }
+                if let menu = root as? NSPopUpButton {
+                    menus[menu.accessibilityIdentifier(), default: []].append(menu)
+                } else if let field = root as? NSTextField {
+                    let id = field.accessibilityIdentifier()
+                    if !id.isEmpty { fieldsByID[id, default: []].append(field) }
+                    if let placeholder = field.placeholderString, !placeholder.isEmpty, placeholder != id {
+                        fieldsByID[placeholder, default: []].append(field)
+                    }
+                    if field.isEditable && !id.hasPrefix("trainer.") {
+                        searches.append(native(field))
+                    }
+                }
+                for subview in root.subviews { collectControls(in: subview) }
+            }
+            collectControls(in: page)
+        }
 
         return editors.map { editor in
             var result: [Drawn] = []
             for input in editor.inputs {
                 let id = "trainer.input." + input.id
-                let choices = menus.filter { $0.id == id }
+                let choices = menus[id] ?? []
                 if choices.count == 1, let menu = choices.first {
-                    result.append(Drawn(name: input.id, frame: native(menu.view), needs: 144))
+                    result.append(Drawn(name: input.id, frame: native(menu), needs: 144))
                 } else {
-                    let numbers = fields.filter { $0.id == id || $0.placeholder == id }
+                    let numbers = fieldsByID[id] ?? []
                     if numbers.count == 1, let number = numbers.first {
-                        result.append(Drawn(name: input.id, frame: native(number.view), needs: theme.inlineFieldWidth))
+                        result.append(Drawn(name: input.id, frame: native(number), needs: theme.inlineFieldWidth))
                     }
                 }
             }
@@ -674,7 +729,8 @@ extension MountedPackParity {
     }
 
     // Constrain the actual content independently of desktop size and scrollbar preferences.
-    private func page(_ model: TrainerPackModel, width: CGFloat) -> some View {
+    private func page(_ model: TrainerPackModel, width: CGFloat,
+                      localization: TrainerLocalizationStore) -> some View {
         TrainerPackView(model: model).frame(width: width).environmentObject(localization).trainerTheme(.standard)
     }
 
@@ -690,31 +746,28 @@ extension MountedPackParity {
             fail("expected a single expandable four-column grid with two rows in \(sectionID)")
         }
         let width: CGFloat = 760
-        let language = localization.language
+        let store = layoutLocalization(.en)
         let expanded = model.expandedSections
         let window = layoutWindow()
         defer {
             window.contentView = nil
             window.close()
             model.expandedSections = expanded
-            changeLanguage(language)
         }
-        changeLanguage(.en)
         model.expandedSections.insert(sectionID)
-        let host = NSHostingView(rootView: page(model, width: width))
+        let host = NSHostingView(rootView: page(model, width: width, localization: store))
         host.sizingOptions = []
         window.contentView = host
         let identifiers = metrics.prefix(8).map { metric in
             switch metric.style {
-            case .vital: return localization.string(metric.title) + ".current"
-            case .count: return localization.string(metric.title)
+            case .vital: return store.string(metric.title) + ".current"
+            case .count: return store.string(metric.title)
             case .percent, .stat, .clock: return "trainer.metric." + metric.id
             }
         }
         require(Set(identifiers).count == 8, "\(sectionID) has ambiguous metric fields: \(identifiers)")
         var frames: [NSRect] = []
-        wait("expanded \(sectionID) metrics at en-760", details: { "\(identifiers): \(frames)" }) {
-            host.layoutSubtreeIfNeeded()
+        wait("expanded \(sectionID) metrics at en-760", layout: host, details: { "\(identifiers): \(frames)" }) {
             let before = frames
             frames = identifiers.compactMap { key in
                 guard let field = self.field(key, in: host) else { return nil }
@@ -743,21 +796,20 @@ extension MountedPackParity {
         defer {
             window.contentView = nil
             window.close()
-            changeLanguage(.en)
         }
         var measuredWidth: CGFloat?
-        func layout(at width: CGFloat) -> some View {
-            page(model, width: width)
+        func layout(_ store: TrainerLocalizationStore, at width: CGFloat) -> some View {
+            page(model, width: width, localization: store)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
         }
-        func check(_ host: NSView, width: CGFloat) {
+        func check(_ host: NSView, store: TrainerLocalizationStore, width: CGFloat) {
             var latest: [[Drawn]] = []
-            wait("\(state) editors in \(localization.language.rawValue) at \(Int(width)) points",
+            wait("\(state) editors in \(store.language.rawValue) at \(Int(width)) points",
+                 layout: host,
                  details: { "measured width: \(String(describing: measuredWidth))" }) {
-                host.layoutSubtreeIfNeeded()
                 guard measuredWidth == width else { return false }
                 let before = latest
-                latest = drawn(editors, on: host)
+                latest = drawn(editors, on: host, localization: store)
                 return latest == before && !latest.contains { $0.isEmpty }
             }
             let card = NSRect(x: host.bounds.midX - width / 2, y: 0, width: width, height: host.bounds.height).insetBy(dx: padding, dy: 0)
@@ -767,23 +819,23 @@ extension MountedPackParity {
                     let bottom = latest[index].map { $0.frame.maxY }.max()!, next = latest[index + 1].map { $0.frame.minY }.min()!
                     if next - bottom < 2 * padding - 1 { found.append("runs out of its card into \(editors[index + 1].id)") }
                 }
-                layoutViolations += found.map { "\(editor.id), \(state), \(localization.language.rawValue), \(Int(width)): \($0)" }
+                layoutViolations += found.map { "\(editor.id), \(state), \(store.language.rawValue), \(Int(width)): \($0)" }
             }
         }
         for language in TrainerPresentationLanguage.allCases {
-            changeLanguage(language)
+            let store = layoutLocalization(language)
             // Start each language with a fresh narrow page. Resize that same
             // mounted view and collect new native geometry at every width.
             measuredWidth = nil
-            let host = NSHostingView(rootView: layout(at: 760))
+            let host = NSHostingView(rootView: layout(store, at: 760))
             host.sizingOptions = []
             window.contentView = host
             defer { window.contentView = nil }
-            autoreleasepool { check(host, width: 760) }
+            autoreleasepool { check(host, store: store, width: 760) }
             for width: CGFloat in [843, 963] {
                 autoreleasepool {
-                    host.rootView = layout(at: width)
-                    check(host, width: width)
+                    host.rootView = layout(store, at: width)
+                    check(host, store: store, width: width)
                 }
             }
         }

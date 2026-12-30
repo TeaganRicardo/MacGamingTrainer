@@ -51,6 +51,7 @@ enum Hades2PackLiveJourney {
         let model = context.model
         let host = NSHostingView(rootView: TrainerPackView(model: model).frame(width: 1050)
             .environmentObject(journey.localization).trainerTheme(.standard))
+        host.sizingOptions = []
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1050, height: 1200),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -59,9 +60,8 @@ enum Hades2PackLiveJourney {
         defer { window.contentView = nil; window.close() }
 
         func settled(_ message: String, _ condition: () -> Bool) {
-            journey.wait("live Hades II: " + message) {
-                host.layoutSubtreeIfNeeded()
-                return !session.currentStatus.busy && condition()
+            journey.wait("live Hades II: " + message, layout: host) {
+                !session.currentStatus.busy && condition()
             }
         }
         func picker(_ input: String) -> String { "trainer.input." + input }
