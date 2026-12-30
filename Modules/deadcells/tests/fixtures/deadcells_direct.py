@@ -573,8 +573,8 @@ def journey(session, worker, report):
 def live_test(session, worker, report):
     """The owner's hand-run test path (evidence/direct-live-test.md) on the same stand-in.
 
-    Status attaches, gold is written, read back and undone, a game outside a run
-    is not written, and an unknown outcome is never replayed."""
+    Status records bootstrap thread, revert removes the owned overlay; the
+    product Pack journey owns gameplay writes and readback."""
     line = session.line
 
     def test(argument):
@@ -601,45 +601,19 @@ def live_test(session, worker, report):
     assert line().split()[0] == "connected" and line() == "delivered 1"
     session.assert_running()
 
-    code, rows = test("--direct-live-test=gold:173")
-    assert code == 0 and [row["step"] for row in rows] == ["status", "set_gold", "verify", "result"], (code, rows)
-    status, written, verify, result = rows
-    # The mailbox already in the game is reused: nothing attaches again.
-    assert status["boundaryThread"] is None and status["mainThread"] is None and status["gold"] == 606, status
-    assert written["ok"] and written["gold"] == 173 and written["goldBefore"] == 606, written
-    assert verify["ok"] and verify["gold"] == 173, verify
-    assert result == {"step": "result", "ok": True, "requested": 173, "reported": 173, "goldBefore": 606,
-                      "undo": "--direct-live-test=gold:606"}, result
-    assert [line(), line(), line()] == ["delivered 2", "delivered 3", "delivered 4"]
-    code, rows = test(result["undo"])
-    assert code == 0 and rows[-1]["reported"] == 606, (code, rows)
-    assert [line(), line(), line()] == ["delivered 5", "delivered 6", "delivered 7"]
-    assert not session.marker.exists()
-
-    for invalid in ("gold:-1", "gold:100000000", "gold:", "gold", "status:1", "toggle:money:1", "toggle:invincible:2"):
+    for invalid in ("gold:173", "toggle:invincible:1", "status:1"):
         code, rows = test("--direct-live-test=" + invalid)
         assert code == 64 and rows == [], (invalid, code, rows)
 
-    # Reversible R-toggle round-trip and clean 12-byte revert over rendezvous control.
-    code, rows = test("--direct-live-test=toggle:invincible:1")
-    assert code == 0 and [row["step"] for row in rows] == ["status", "toggle", "verify", "result"], (code, rows)
-    assert rows[-1] == {"step": "result", "ok": True, "field": "invincible", "requested": True,
-                        "before": False, "reported": True, "undo": "--direct-live-test=toggle:invincible:0"}, rows[-1]
-    assert [line(), line(), line()] == ["delivered 8", "delivered 9", "delivered 10"]
-    code, rows = test("--direct-live-test=toggle:invincible:0")
-    assert code == 0 and rows[-1]["reported"] is False, (code, rows)
-    assert [line(), line(), line()] == ["delivered 11", "delivered 12", "delivered 13"]
     code, rows = test("--direct-live-test=revert")
     assert code == 0 and [row["step"] for row in rows] == ["status", "revert"], (code, rows)
+    assert rows[0]["boundaryThread"] is None and rows[0]["gold"] == 606
     assert rows[1]["ok"] and rows[1]["revertedCount"] == 60, rows[1]
-    assert [line(), line()] == ["delivered 14", "reverted 60"]
+    assert [line(), line()] == ["delivered 2", "reverted 60"]
 
-    # Outside a run: status reports waiting and nothing is written.
     session.touch("menu")
-    code, rows = test("--direct-live-test=gold:5")
-    assert code == 1 and [row["step"] for row in rows] == ["status", "set_gold"], (code, rows)
-    assert rows[0]["ok"] and rows[0]["phase"] == "waiting", rows
-    assert not rows[1]["ok"] and rows[1]["skipped"], rows
+    code, rows = test("--direct-live-test=status")
+    assert code == 0 and rows[0]["phase"] == "waiting", rows
     assert line() == "declined -1100"
     session.remove("menu")
 
@@ -648,11 +622,11 @@ def live_test(session, worker, report):
     code, rows = test("--direct-live-test=status")
     assert code == 1 and rows[0]["error"]["code"] == "observation_unavailable", (code, rows)
     assert rows[0]["pid"] == session.peer.pid, rows
-    assert line() == "delivered 15" and not session.marker.exists()
+    assert line() == "delivered 3" and not session.marker.exists()
     session.remove("garble")
     code, rows = test("--direct-live-test=status")
     assert code == 0 and rows[0]["phase"] == "ready", (code, rows)
-    assert line() == "delivered 16" and not session.marker.exists()
+    assert line() == "delivered 4" and not session.marker.exists()
     session.assert_running()
 
 

@@ -288,22 +288,13 @@ static inline int lop_install_attack_speed_entries(uintptr_t image,uint64_t dead
         lop_attack_speed_image=image;
     }
     const uint32_t start[]={0xd10183ff,0xa90167fa,0xa9025ff8,0xa90357f6},add[]={0xd10383ff,0x6d062beb,0x6d0723e9,0xa9086ffc};
-    uint8_t original[16],expected[16],observed[16];
-    if(atomic_load(&lop_attack_start_installed)) {
-        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_attack_start_entry);
-        if(!readSelf(image+LOP_ATTACK_START_RVA,observed,sizeof observed)||memcmp(expected,observed,sizeof observed))return INSTALL_RESTART_REQUIRED;
-    } else {
-        memcpy(original,start,sizeof original);
-        int rc=lop_install_pinned_entry(image+LOP_ATTACK_START_RVA,original,(uintptr_t)lop_attack_start_entry,&lop_attack_start_resume,deadline);
-        if(rc)return rc;atomic_store(&lop_attack_start_installed,true);
-    }
-    if(atomic_load(&lop_attack_add_installed)) {
-        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_attack_add_entry);
-        return readSelf(image+LOP_ATTACK_ADD_RVA,observed,sizeof observed)&&!memcmp(expected,observed,sizeof observed)?0:INSTALL_RESTART_REQUIRED;
-    }
-    memcpy(original,add,sizeof original);
-    int rc=lop_install_pinned_entry(image+LOP_ATTACK_ADD_RVA,original,(uintptr_t)lop_attack_add_entry,&lop_attack_add_resume,deadline);
-    if(!rc)atomic_store(&lop_attack_add_installed,true);
+    int rc=lop_install_or_verify_entry(image+LOP_ATTACK_START_RVA,start,(uintptr_t)lop_attack_start_entry,
+        &lop_attack_start_resume,atomic_load(&lop_attack_start_installed),deadline);
+    if(rc) return rc;
+    atomic_store(&lop_attack_start_installed,true);
+    rc=lop_install_or_verify_entry(image+LOP_ATTACK_ADD_RVA,add,(uintptr_t)lop_attack_add_entry,
+        &lop_attack_add_resume,atomic_load(&lop_attack_add_installed),deadline);
+    if(!rc) atomic_store(&lop_attack_add_installed,true);
     return rc;
 }
 #endif

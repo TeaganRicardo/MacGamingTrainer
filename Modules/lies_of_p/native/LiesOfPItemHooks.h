@@ -477,13 +477,7 @@ static inline bool lop_item_exact_words(uintptr_t image,uintptr_t rva,const uint
 }
 static inline int lop_item_pinned_install(uintptr_t image,uintptr_t rva,const uint32_t words[4],uintptr_t wrapper,
                                          uintptr_t *resume,atomic_bool *installed,uint64_t deadline) {
-    uint8_t original[16],expected[16],observed[16];
-    if(atomic_load(installed)) {
-        mgtArm64AbsoluteJump(expected,wrapper);
-        return readSelf(image+rva,observed,sizeof observed)&&!memcmp(expected,observed,sizeof observed)?0:INSTALL_RESTART_REQUIRED;
-    }
-    memcpy(original,words,sizeof original);
-    int result=lop_install_pinned_entry(image+rva,original,wrapper,resume,deadline);
+    int result=lop_install_or_verify_entry(image+rva,words,wrapper,resume,atomic_load(installed),deadline);
     if(!result) atomic_store(installed,true);
     return result;
 }

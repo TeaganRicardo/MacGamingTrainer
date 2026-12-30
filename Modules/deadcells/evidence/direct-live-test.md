@@ -15,13 +15,15 @@ The recovery outcomes below record the implementation and policy tested at the t
 > in #1728 (PR #1944). Route C as a whole is tracked in #1718; the module's open
 > work is in #2080.
 >
-> The procedure below is a historical record, written for the 2026-12-16 #1719
-> gate before the cutover. The `--direct-live-test` steps still exist in the
-> worker (`worker/DeadCellsLiveTest.swift`) and drive the same
-> `DeadCellsDirectRoute` as the App's worker, but the prerequisites and build
-> steps have not been rechecked since. The worker now also accepts
-> `toggle:<invincible|infiniteGold>:<0|1>` and `revert`, which this procedure
-> does not cover.
+> The procedure below is a historical record of the 2026-12-16 #1719
+> gate before the cutover. The current worker retains only the native
+> `--direct-live-test=status` bootstrap-thread diagnostic and explicit
+> `--direct-live-test=revert` overlay removal. The gold and toggle probes
+> are retired: use the mounted Pack's actual numeric editor/toggles and
+> confirm their readbacks; they now follow the same product owner and
+> receipt rules. Historical command/output examples below are not current
+> instructions. Ordinary Pack Disconnect does not physically revert the
+> installed overlay.
 
 A hand-run test path for the first Direct attach to the installed game. It is
 not a product route. When it was written, the App kept the launch-time overlay
@@ -106,7 +108,7 @@ The worker finds the consumer library beside the manifest you pass it, in
 `native/`. It uses the same data directory as the installed pack's worker, so
 the recovery journal is shared.
 
-## Run
+## Historical run (before the Pack cutover)
 
 Status (Dead Cells running, in a run or in a menu):
 

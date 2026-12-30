@@ -168,17 +168,14 @@ static inline int lop_install_visual_entry(uintptr_t image,uint64_t deadline) {
         {0x151b704,0x9118a000},{0x151b708,0x1400dbf0}};
     for(size_t i=0;i<sizeof stock/sizeof stock[0];i++){uint32_t word;
         if(!readSelf(image+stock[i].rva,&word,sizeof word)||word!=stock[i].word)return INSTALL_RESTART_REQUIRED;}
-    if(atomic_load(&lop_visual_installed)){
-        uint8_t expected[16],observed[16];mgtArm64AbsoluteJump(expected,(uintptr_t)lop_visual_entry);
-        return readSelf(image+LOP_VISUAL_CHECK_RVA,observed,sizeof observed)&&!memcmp(expected,observed,sizeof observed)?0:INSTALL_RESTART_REQUIRED;
-    }
+    if(atomic_load(&lop_visual_installed))
+        return lop_verify_installed_entry(image+LOP_VISUAL_CHECK_RVA,(uintptr_t)lop_visual_entry);
     lop_visual_native=(LOPPerceptionBindings){lop_visual_native_kind,(void *(*)(void *))(image+0x35edecc),
         (bool (*)(void *,void *))(image+0x1322948),(bool (*)(void *))(image+0x151b6fc),
         (bool (*)(void *))(image+0x151b704),(bool (*)(void *))(image+0x151b70c)};
     lop_visual_image=image;
     const uint32_t words[]={0xa9bd57f6,0xa9014ff4,0xa9027bfd,0x910083fd};
-    uint8_t original[16];memcpy(original,words,sizeof original);
-    int rc=lop_install_pinned_entry(image+LOP_VISUAL_CHECK_RVA,original,(uintptr_t)lop_visual_entry,&lop_visual_resume,deadline);
+    int rc=lop_install_or_verify_entry(image+LOP_VISUAL_CHECK_RVA,words,(uintptr_t)lop_visual_entry,&lop_visual_resume,false,deadline);
     if(!rc)atomic_store(&lop_visual_installed,true);
     return rc;
 }
