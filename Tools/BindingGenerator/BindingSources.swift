@@ -83,54 +83,6 @@ func renderPublicMetadata(_ m: MGTModuleManifestContract.Object) -> String {
     return "{" + result.joined(separator: ", ") + "}"
 }
 let header = "// Generated from module manifests. Do not edit.\n"
-func binding(_ raw: [String: Any], swiftWorker: Bool = true) throws -> String {
-    let m = try MGTModuleManifestContract.publicMetadata(raw: raw)
-    let f = raw["frontend"] as? [String: Any] ?? [:], t = m["targetApplication"] as! [String: Any]
-    let module = try text(f["moduleType"], "moduleType")
-    return header + "import SwiftUI\nimport TrainerCore\n" + """
-    extension \(module) {
-        static let descriptor = GameModuleDescriptor(
-            id: \(quote(try text(m["id"], "id"))),
-            displayName: \(quote(m["displayName"] as! String)),
-            targetProcessName: \(quote(t["processName"] as! String)),
-            targetBundleIdentifier: \(quote(t["bundleIdentifier"] as! String)),
-            targetExecutablePathSuffix: \(quote(t["executablePathSuffix"] as? String ?? "")),
-            expectedHostProtocolRange: BackendHostProtocolRange(minimum: \(MGTBuildManifest.minimumHostProtocolVersion), maximum: \(MGTBuildManifest.hostProtocolVersion)),
-            expectedModuleProtocolVersion: \(try number(m["protocolVersion"], "protocolVersion")),
-            swiftWorker: \(swiftWorker),
-            supportsSaveManagement: \(m["saveManagement"] is [String: Any])
-        )
-    }
-    /// The App composes this game only through this binding; every other
-    /// declaration of the game's Swift module stays internal to it.
-    package enum \(module)Binding {
-        package static var descriptor: GameModuleDescriptor { \(module).descriptor }
-
-        @MainActor
-        package static func makeContext() -> AnyTrainerGameContext {
-            AnyTrainerGameContext(TrainerGameContext<\(module)>())
-        }
-    }
-
-    """
-}
-func catalog(_ manifests: [[String: Any]]) throws -> String {
-    let frontends = manifests.map { $0["frontend"] as? [String: Any] ?? [:] }
-    let names = try frontends.map { try text($0["moduleType"], "moduleType") + "Binding" }
-    let imports = try frontends.map { "import " + (try text($0["swiftModule"], "swiftModule")) + "\n" }.joined()
-    let contexts = names.map { "            \($0).makeContext()" }.joined(separator: ",\n")
-    return header + "import SwiftUI\nimport TrainerCore\n" + imports + """
-    @MainActor
-    enum TrainerGameCatalog {
-        static func makeContexts() -> [AnyTrainerGameContext] {
-            [
-    \(contexts)
-            ]
-        }
-    }
-
-    """
-}
 func flagProperty(_ signature: String, _ matches: [String], total: Int, value: Bool) -> [String] {
     if matches.isEmpty || matches.count == total {
         return ["", "    \(signature) {", "        return \(matches.isEmpty ? !value : value)", "    }"]
@@ -272,25 +224,12 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
     """
 }
 
-func generate(root: URL, name: String, target: URL, games: [String], scriptedFixturePeer: Bool = false) throws -> [String: Data] {
-    if scriptedFixturePeer && (name == "TrainerApp" || name == "TrainerBackendCore" || target.lastPathComponent == "worker" || !games.isEmpty) {
-        throw GenerationError("A scripted fixture peer requires a single frontend target")
+func generate(root: URL, target: URL) throws -> [String: Data] {
+    guard target.lastPathComponent == "worker" else {
+        throw GenerationError("Binding generation requires a Worker directory.")
     }
-    if name == "TrainerApp" {
-        let m = try games.map { id in
-            let module = try MGTBuildManifest.loadModule(root: root, id: id)
-            guard module["frontend"] != nil else {
-                throw GenerationError("\(id): standalone pack has no bundled App frontend.")
-            }
-            return try object(root.appendingPathComponent("Modules/\(id)/module.json"))
-        }
-        return ["TrainerGameCatalog.generated.swift": Data(try catalog(m).utf8)]
-    }
-    let module = target.deletingLastPathComponent(), manifest = try object(module.appendingPathComponent("module.json"))
-    if target.lastPathComponent != "worker" {
-        _ = try MGTBuildManifest.loadModule(root: root, id: module.lastPathComponent)
-        return ["GameBinding.generated.swift": Data(try binding(manifest, swiftWorker: !scriptedFixturePeer).utf8)]
-    }
+    let module = target.deletingLastPathComponent()
+    let manifest = try object(module.appendingPathComponent("module.json"))
     let worker = try workerBinding(manifest: manifest, module: module, layout: .swiftPM)
     var result = ["WorkerBinding.swift": Data(worker.utf8)]
     for source in try MGTProductInputPaths.swiftPMWorkerSources(root) {
