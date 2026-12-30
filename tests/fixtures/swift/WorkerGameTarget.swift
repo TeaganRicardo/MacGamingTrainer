@@ -464,6 +464,7 @@ enum WorkerGameTargetTest {
         try checkExecutableProof(home.appendingPathComponent("proof"))
         #endif
         try checkInstalledFile(home)
+        try checkProfileStoreContract(home.appendingPathComponent("profile-store"))
         try checkOnlineSession(home)
         try checkAcknowledgedHistory(home)
         let uniqueHome = home.appendingPathComponent("unique")

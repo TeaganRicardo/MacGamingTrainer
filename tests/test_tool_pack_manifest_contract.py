@@ -915,56 +915,10 @@ done
             res = self.run_tool("verify-pack", tampered_hash, check=False)
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
 
-            # 2. Modified file size
-            tampered_size = clone_pack("tampered_size")
-            (tampered_size / "commands.json").write_bytes((tampered_size / "commands.json").read_bytes() + b"\n")
-            res = self.run_tool("verify-pack", tampered_size, check=False)
-            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-
-            # 3. Missing declared file
-            missing_file = clone_pack("missing_file")
-            (missing_file / "SidebarIcon.icns").unlink()
-            res = self.run_tool("verify-pack", missing_file, check=False)
-            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-
-            # 4. Unlisted extra file
-            extra_file = clone_pack("extra_file")
-            (extra_file / "unlisted.txt").write_text("rogue", encoding="utf-8")
-            res = self.run_tool("verify-pack", extra_file, check=False)
-            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-
-            # 5. Symlink inside pack
-            symlink_pack = clone_pack("symlink_pack")
-            outside = base / "outside.txt"
-            outside.write_text("outside", encoding="utf-8")
-            os.symlink(outside, symlink_pack / "linked.txt")
-            res = self.run_tool("verify-pack", symlink_pack, check=False)
-            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-
-            # 6. Newer schema version (packSchemaVersion: 2 + unknown v2 field)
-            v2_pack = clone_pack("v2_pack")
-            manifest_obj = json.loads((v2_pack / "pack.json").read_text(encoding="utf-8"))
-            manifest_obj["packSchemaVersion"] = 2
-            manifest_obj["futurePolicy"] = {"enabled": True}
-            (v2_pack / "pack.json").write_text(json.dumps(manifest_obj), encoding="utf-8")
-            res = self.run_tool("verify-pack", v2_pack, check=False)
-            self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-            self.assertIn("packSchemaVersion", res.stderr)
-
-            # Pack tools use the same raw-byte duplicate/token boundary as Core.
-            ambiguous = clone_pack("ambiguous_resources")
-            raw = (ambiguous / "pack.json").read_text(encoding="utf-8")
-            escaped = raw.replace('"resources"', r'"resourc\u0065s"', 1)
-            (ambiguous / "pack.json").write_text(escaped, encoding="utf-8")
-            self.run_tool("verify-pack", ambiguous)
-            duplicate = escaped.replace('"resourc\\u0065s"', r'"resources": [], "resourc\u0065s"', 1)
-            self.assertNotEqual(escaped, duplicate)
-            (ambiguous / "pack.json").write_text(duplicate, encoding="utf-8")
-            refused = self.run_tool("verify-pack", ambiguous, check=False)
-            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-            self.assertIn("Duplicate JSON key", refused.stderr)
-
-            # 7. emit-pack-manifest refuses symlinked --pack-dir before writing inside target
+            # The typed Core GamePackManifestTests cover the complete disk
+            # integrity and raw JSON schema refusal matrix. This case proves
+            # the same rejection reaches the verify-pack CLI.
+            # emit-pack-manifest refuses symlinked --pack-dir before writing inside target
             sym_target = base / "sym_target"
             shutil.copytree(canonical, sym_target)
             (sym_target / "pack.json").unlink()
@@ -984,7 +938,7 @@ done
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
             self.assertFalse((sym_target / "pack.json").exists())
 
-            # 8. emit-pack-manifest refuses non-regular .DS_Store directories
+            # emit-pack-manifest refuses non-regular .DS_Store directories
             ds_dir_pack = clone_pack("ds_dir_pack")
             (ds_dir_pack / "pack.json").unlink()
             (ds_dir_pack / ".DS_Store").mkdir()
@@ -1002,7 +956,7 @@ done
             )
             self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
 
-            # 9. emit-pack-manifest populates omitted saveManagement default fields from module.json
+            # emit-pack-manifest populates omitted saveManagement default fields from module.json
             defaults_dir = base / "defaults_module"
             shutil.copytree(MODULE_DIRS["reference_fixture"], defaults_dir)
             defaults_manifest = defaults_dir / "module.json"
@@ -1101,16 +1055,10 @@ done
                 return self.run_tool("emit-pack-manifest", "--manifest", source_manifest, "--pack-dir", directory,
                                      "--worker", "worker/reference_fixture-worker", check=False)
 
-            # Verify external manifest rules and enforce the same bounds on the
-            # generator's source rules/defaults before replacing an old pack.json.
+            # The external sealed command admission matrix is owned by
+            # GamePackManifestTests; here prove native source errors cannot
+            # replace an existing pack.json.
             for timeout in (1e-12, 86_400.1, 1e30):
-                plan = json.loads(original_pack)
-                plan["commands"][0]["timeoutSeconds"] = timeout
-                manifest_path.write_text(json.dumps(plan), encoding="utf-8")
-                refused = self.run_tool("verify-pack", pack, check=False)
-                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-                self.assertIn("timeoutSeconds", refused.stderr)
-                manifest_path.write_bytes(original_pack)
                 rows = json.loads(original_commands)
                 rows[0]["timeoutSeconds"] = timeout
                 commands_path.write_text(json.dumps(rows), encoding="utf-8")
@@ -1126,18 +1074,6 @@ done
                 self.assertEqual(manifest_path.read_bytes(), original_pack)
                 source_manifest.write_bytes(original_manifest)
 
-            for timeout in (1e-9, 12.5, 86_400):
-                plan = json.loads(original_pack)
-                plan["commands"][0]["timeoutSeconds"] = timeout
-                manifest_path.write_text(json.dumps(plan), encoding="utf-8")
-                self.run_tool("verify-pack", pack)
-            plan = json.loads(original_pack)
-            plan["commands"][0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
-            manifest_path.write_text(json.dumps(plan), encoding="utf-8")
-            refused = self.run_tool("verify-pack", pack, check=False)
-            self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-            self.assertIn("target ownership", refused.stderr)
-            manifest_path.write_bytes(original_pack)
             rows = json.loads(original_commands)
             rows[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
             commands_path.write_text(json.dumps(rows), encoding="utf-8")
@@ -1168,17 +1104,6 @@ done
             self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
             self.assertEqual(manifest_path.read_bytes(), original_pack)
             commands_path.write_bytes(original_commands)
-
-            # A declared path cannot use the manifest's name as a directory
-            # even under case-variant spelling, independent of filesystem.
-            for alias in ("PACK.JSON", "PACK.JSON/nested", "pack.json/nested"):
-                plan = json.loads(original_pack)
-                plan["resources"].append(alias)
-                manifest_path.write_text(json.dumps(plan), encoding="utf-8")
-                refused = self.run_tool("verify-pack", pack, check=False)
-                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
-                self.assertIn("cannot reference pack.json", refused.stderr)
-            manifest_path.write_bytes(original_pack)
 
             # Distinct actual paths may coexist on a case-sensitive/normalization-
             # sensitive filesystem. Make contents identical so a String-keyed
