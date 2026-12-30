@@ -54,7 +54,64 @@ def check_runners(work: Path) -> None:
                 assert f"{platform}_checks_ok" in result.stdout
                 count = 0 if case == "empty" else 1
                 assert f"executed {count} of {count} scheduled" in result.stdout
+    _check_portable_driver(work)
     _check_native_driver(work)
+
+
+def _check_portable_driver(work: Path) -> None:
+    workflow = (ROOT / ".github/workflows/build2-macos.yml").read_text()
+    step = workflow.split("      - name: Run portable tests\n", 1)[1].split("\n  backend-contracts:", 1)[0]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    tools = work / "Tools"
+    (tools / "BuildSupport").mkdir()
+    (tools / "BuildSupport/run.sh").write_text('[[ "$1" == --tool-path ]]\n')
+    (tools / "compile_binding_tool.sh").write_text('echo ready > "$2"\n')
+    # Hold the first worker until the third scope runs. The other worker must
+    # be able to take it after the second finishes, even on a failed check.
+    (tools / "run_linux_checks.sh").write_text("""
+set -eu
+[[ "$1" == --scope && "$(cat "$MGT_BINDING_TOOL")" == ready ]]
+cd "$RUNNER_TEMP"
+slot=first
+if ! mkdir "$slot" 2>/dev/null; then slot=second; mkdir "$slot"; fi
+trap 'rmdir "$slot"' EXIT
+mkdir "seen-$2"
+if [[ "$2" == slow ]]; then
+  for ((tick=0; tick<300; tick++)); do
+    [[ ! -d seen-next ]] || exit 0
+    sleep 0.01
+  done
+  exit 2
+fi
+[[ "$2" != "$FAIL_SCOPE" ]] || exit 255
+""")
+    scopes = ["slow", "early", "next", "last"]
+    for case in ("passed", "early", "lint", "truncated", "swapped"):
+        job = work / ("portable " + case)
+        job.mkdir()
+        lint = ["failure" if case == "lint" and s == "early" else "success" for s in scopes]
+        rows = [f"{s}\t{value}\n" for s, value in zip(scopes, lint)]
+        if case == "truncated":
+            rows.pop()
+        elif case == "swapped":
+            rows[1], rows[2] = rows[2], rows[1]
+        (job / "linux-scope-lint.tsv").write_text("".join(rows))
+        summary = job / "summary"
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=work, text=True,
+                                env=dict(os.environ, RUNNER_TEMP=str(job), GITHUB_STEP_SUMMARY=str(summary),
+                                         LANE_SCOPES=json.dumps(scopes), FAIL_SCOPE=case),
+                                capture_output=True, timeout=15)
+        assert result.returncode == int(case != "passed"), (case, result)
+        ran = {p.name[5:] for p in job.glob("seen-*")}
+        if case in ("truncated", "swapped"):
+            assert not ran and not summary.exists()
+            continue
+        assert ran == {s for s, value in zip(scopes, lint) if value == "success"}
+        records = summary.read_text().splitlines()
+        assert len(records) == len(scopes)
+        for s in scopes:
+            line, = [r for r in records if r.startswith(f"Portable lane ({s})")]
+            assert line.endswith("(failure).") == (s == "early" and case != "passed"), line
 
 
 def _check_native_driver(work: Path) -> None:

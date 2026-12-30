@@ -27,6 +27,11 @@ bash Tools/run_macos_checks.sh --scope core --overlap-offline
 Both runners accept `all` or one owner. Keep a shared assertion with its
 owner and exercise the game-specific behavior through the Pack.
 
+Linux starts up to two scopes in one job. Each free slot picks up the
+next scope in plan order. A failed lint skips its scope and fails the job.
+Other scopes still run and report their own results. Missing or mismatched
+lint receipts fail verification before tests start.
+
 The macOS runner runs tests serially by default. CI uses `--overlap-offline`
 to run one [listed headless test](../../Tools/run_macos_checks.sh) at a time
 alongside the foreground tests. Each background test gets a private `HOME`
