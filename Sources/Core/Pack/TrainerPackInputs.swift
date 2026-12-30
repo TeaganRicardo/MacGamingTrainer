@@ -359,7 +359,7 @@ extension TrainerPackModel {
         let included = edited.filter { !inputOmitted($0, in: row) }
         return !row.retainsSelection && !actionIntent(row).latched && !included.isEmpty && included.allSatisfy { input in
             guard let reading = resolvedInput(input, in: row)?.value, let value = value(of: input, in: row) else { return false }
-            guard let old = reading.number, let new = value.number else { return reading == value }
+            guard let old = reading.number, let new = value.number else { return reading.sameWireIdentity(as: value) }
             return old.bitPattern == new.bitPattern
         }
     }

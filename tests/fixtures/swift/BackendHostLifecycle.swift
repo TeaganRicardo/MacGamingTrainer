@@ -204,13 +204,14 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     // binding. A submitted explicit choice survives the normal draft reset.
     guard let pick = model.workbench.rows.first(where: { $0.id == "pick" }),
           let input = pick.inputs.first else { fail("missing action picker") }
-    func encodedPick(draft: Bool, fresh: Bool) -> Int {
+    func encodedPick(draft: Bool, fresh: Bool, reading: String? = nil) -> Int {
         model.dropDrafts(of: pick.id)
         report(owner: "same", selected: draft ? "A" : composed, other: composed)
         if draft { model.choose(composed, for: input, in: pick, generation: model.inputGeneration(input, in: pick)) }
         let intent = model.actionIntent(pick), generation = model.controlGeneration(pick.id)
         guard intent.picks[input.id]?.utf8.elementsEqual(composed.utf8) == true else { fail("missing initial option") }
-        report(owner: "same", selected: draft ? "A" : decomposed, other: decomposed)
+        report(owner: "same", selected: draft ? "A" : decomposed, other: decomposed,
+               update: reading.map { ("choice", ["value": $0]) })
         if draft, model.actionIntent(pick).picks[input.id] != "A" { fail("retired draft claimed a new option") }
         if fresh { model.choose(decomposed, for: input, in: pick, generation: model.inputGeneration(input, in: pick)) }
         let before = edits().count
@@ -223,8 +224,10 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         return delivered.count
     }
     let identities = [oldSelection, freshSelection, encodedPick(draft: false, fresh: false),
-                      encodedPick(draft: true, fresh: false), encodedPick(draft: true, fresh: true)]
-    guard identities == [0, 1, 0, 0, 1] else { fail("stale wire selection: \(identities)") }
+                      encodedPick(draft: true, fresh: false), encodedPick(draft: true, fresh: true),
+                      encodedPick(draft: true, fresh: true, reading: composed),
+                      encodedPick(draft: true, fresh: true, reading: decomposed)]
+    guard identities == [0, 1, 0, 0, 1, 1, 0] else { fail("stale wire selection: \(identities)") }
 
     func queuedPick(draft: Bool = false, fallback: Bool = false, refresh: @escaping () -> Void) -> [String] {
         report(owner: "same", fallback: fallback)
