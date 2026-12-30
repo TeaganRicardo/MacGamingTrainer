@@ -18,17 +18,14 @@ func emit(_ object: Any) {
 }
 
 func makeWrite(_ field: String, _ value: String) -> DeadCellsLiveWrite? {
-    switch field {
-    case "money": return Int(value).flatMap(DeadCellsLiveWrite.money)
-    case "gameTimeS": return Double(value).flatMap(DeadCellsLiveWrite.gameTime)
-    case "stopGameTime":
-        guard value == "true" || value == "false" else { return nil }
-        return DeadCellsLiveWrite.stopGameTime(value == "true")
-    case "invincible", "infiniteGold":
-        guard value == "true" || value == "false" else { return nil }
-        return DeadCellsLiveWrite.toggle(field, enabled: value == "true")
-    default: return nil
+    guard let definition = DeadCellsLiveFields.fields.first(where: { $0.id == field }) else { return nil }
+    let raw: Any?
+    switch definition.kind {
+    case .integer: raw = Int(value)
+    case .number: raw = Double(value)
+    case .boolean: raw = value == "true" ? true : value == "false" ? false : nil
     }
+    return DeadCellsLiveWrite(field, raw: raw)
 }
 
 while let line = readLine() {
@@ -45,10 +42,7 @@ while let line = readLine() {
             "outcome": DeadCellsLiveReceipt.outcomeToken, "level": DeadCellsLiveReceipt.levelToken,
             "scene": DeadCellsLiveReceipt.sceneToken, "revealed": DeadCellsLiveReceipt.mapRevealedToken,
             "status": Int(DeadCellsLivePacket.status),
-            "operations": DeadCellsLiveWrite.operations.mapValues { Int($0) },
-            "moneyRange": [DeadCellsLiveWrite.moneyRange.lowerBound, DeadCellsLiveWrite.moneyRange.upperBound],
-            "gameTimeRange": [DeadCellsLiveWrite.gameTimeRange.lowerBound,
-                              DeadCellsLiveWrite.gameTimeRange.upperBound],
+            "operations": DeadCellsLiveFields.editableOperations.mapValues { Int($0) },
             "decimalScale": DeadCellsLiveWrite.decimalScale,
         ] as [String: Any])
     case "fields":

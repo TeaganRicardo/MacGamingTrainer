@@ -229,11 +229,11 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
                                      accessibilityIdentifier: lockIDs[0], action: { values.vitalLocked.toggle() })
                 )
                 .background { GeometryReader { proxy in MetricCardBounds(id: 0).frame(width: proxy.size.width, height: proxy.size.height) } }
-                TrainerMultiplierMetricCard(
+                TrainerStatMetricCard(
                     title: titles[1], icon: .hit, tint: .orange,
                     text: $values.multiplier, focus: $focused, focusValue: "multiplier",
-                    meaning: .relativeScale, accessibilityIdentifier: "trainer.metric.multiplier",
-                    editable: true, placeholder: "100", fieldHelp: nil,
+                    unit: .percent(percentField), accessibilityIdentifier: "trainer.metric.multiplier",
+                    supported: true, available: true, editable: true, placeholder: "100", fieldHelp: nil,
                     accessory: .lock(locked: values.multiplierLocked, enabled: true,
                                      accessibilityIdentifier: lockIDs[1], action: { values.multiplierLocked.toggle() }),
                     onCommit: { values.commits += 1; return $0.text }

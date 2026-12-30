@@ -33,6 +33,20 @@ final class BackendProcessTests: XCTestCase {
         XCTAssertEqual(projected["id"] as? String, "réponse")
         XCTAssertTrue(projected["scalar"] is NSNull)
         XCTAssertNil(try TrainerJSON.receipt(with: Data("[null, 0]".utf8)))
+        // The indexed decoder shares the request parser's iterative traversal.
+        // A receipt's opaque deep Save Editor data must still materialize scalars.
+        let nested = String(repeating: #"{"entries":["#, count: 250)
+            + #"{"leaf":[null,true,"0",18446744073709551615,-0]}"#
+            + String(repeating: "]}", count: 250)
+        let deep = try XCTUnwrap(TrainerJSON.receipt(with: Data(("{\"result\":" + nested + "}").utf8)))
+        var body = try XCTUnwrap(deep.object("result"))
+        for _ in 0..<250 { body = try XCTUnwrap((body["entries"] as? [[String: Any]])?.first) }
+        let leaf = try XCTUnwrap(body["leaf"] as? [Any])
+        XCTAssertTrue(leaf[0] is NSNull)
+        XCTAssertEqual(leaf[1] as? Bool, true)
+        XCTAssertEqual(leaf[2] as? String, "0")
+        XCTAssertEqual((leaf[3] as? NSNumber)?.stringValue, String(UInt64.max))
+        XCTAssertEqual((leaf[4] as? NSNumber)?.doubleValue.bitPattern, (-0.0 as Double).bitPattern)
         let duplicate = Data(#"{"state":{"private-key/path":0,"\u0070rivate-key/path":1}}"#.utf8)
         XCTAssertThrowsError(try TrainerJSON.receipt(with: duplicate)) { error in
             // Worker-supplied keys are not diagnostics: BackendProcess reports

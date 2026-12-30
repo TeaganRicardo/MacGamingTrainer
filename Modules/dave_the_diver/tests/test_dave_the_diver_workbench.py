@@ -32,7 +32,7 @@ def portable_numeric():
                     values.add(maximum["id"])
                     integer_fields.add(maximum["id"])
     packet = (MODULE / "worker/Live/DavePacket.swift").read_text()
-    native_fields = set(json.loads(re.search(r"private static let fields = (\[.*?\])", packet, re.S)[1]))
+    native_fields = set(json.loads(re.search(r"static let fields = (\[.*?\])", packet, re.S)[1]))
     assert values == native_fields
     native_integers = set(json.loads(re.search(r"static let integerFields: Set<String> = (\[.*?\])", packet, re.S)[1]))
     assert integer_fields == native_integers

@@ -161,8 +161,9 @@ func exercise(_ executable: String, _ entry: String) throws {
     // client as well as the independent frozen-receipt stream below.
     let terminalClient = BackendClient(process: a.worker)
     try terminalClient.start(scriptURL: a.entry,
-        expectation: BackendProtocolExpectation(gameID: "reference_fixture",
-            hostProtocolVersion: m[0]["protocolVersion"] as! Int, moduleProtocolVersion: m[0]["moduleProtocolVersion"] as! Int),
+        requirement: BackendProtocolRequirement(gameID: "reference_fixture",
+            hostProtocolRange: BackendHostProtocolRange(exact: m[0]["protocolVersion"] as! Int),
+            moduleProtocolVersion: m[0]["moduleProtocolVersion"] as! Int),
         onRequestStarted: { _, _ in }, onReply: { _ in },
         onProtocolMismatch: { _ in fatalError("unexpected protocol mismatch") },
         onStderr: { _ in }, onLog: { _ in }, onTermination: { _, _ in }, onClientError: { _, _ in })

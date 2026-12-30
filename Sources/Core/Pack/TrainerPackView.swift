@@ -64,7 +64,7 @@ private struct TrainerPackSection: View {
                 case .rows(let rows):
                     if let speed = rows.first, speed.kind == .speed {
                         // This row draws its own card.
-                        TrainerPackSpeedRow(model: model, row: speed)
+                        TrainerTimeWarpRow(model: model, row: speed)
                     } else {
                         VStack(spacing: 1) {
                             ForEach(rows) { TrainerPackRow(model: model, row: $0) }
@@ -173,10 +173,11 @@ private struct TrainerPackMetrics: View {
                         }
                     }
                 }
-                TrainerMultiplierMetricCard(
+                TrainerStatMetricCard(
                     title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
-                    meaning: percent.field.meaning, accessibilityIdentifier: "trainer.metric." + metric.id,
-                    editable: editable, placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
+                    unit: .percent(percent.field), accessibilityIdentifier: "trainer.metric." + metric.id,
+                    supported: true, available: true, editable: editable,
+                    placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
                     fieldHelp: help, accessory: cardAccessory, resetAction: resetAction, onCommit: commit
                 )
             }

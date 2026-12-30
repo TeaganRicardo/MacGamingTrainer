@@ -4,8 +4,6 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from itertools import zip_longest
 import json
 import re
 import subprocess
@@ -22,7 +20,7 @@ from command_metadata import (  # noqa: E402
 from module_inventory import (  # noqa: E402
     ModuleInventoryError, discover_module_ids, discover_module_manifests, find_module_manifest,
 )
-from numeric_control import check_paired_controls, render_numeric_control  # noqa: E402
+from numeric_control import check_paired_controls, validate_numeric_control  # noqa: E402
 
 
 def _module(game_id: str):
@@ -49,7 +47,7 @@ def _flag_property(signature: str, matching: list[str], total: int, value: bool)
     ]
 
 
-def render_controls(enum_name: str, rows: list[dict], *, worker: bool = False) -> list[str]:
+def render_controls(enum_name: str, rows: list[dict]) -> list[str]:
     """Emit compile-time constants and typed request payloads, not an adapter or second catalog."""
     controls = []
     definitions: dict[str, dict] = {}
@@ -112,7 +110,7 @@ def render_controls(enum_name: str, rows: list[dict], *, worker: bool = False) -
                 controls.append(f"        static let labelKey = {swift_string(label_key)}")
             if bounds is not None:
                 controls.append(f"        static let bounds = {bounds[0]} ... {bounds[1]}")
-                controls += render_numeric_control(item, swift_type, worker=worker)
+                validate_numeric_control(item, swift_type)
             if (shortcut := item["shortcutId"]) is not None:
                 if shortcut in shortcuts:
                     raise CommandMetadataError(f"Duplicate generated shortcut ID: {shortcut}")
@@ -128,16 +126,16 @@ def render_controls(enum_name: str, rows: list[dict], *, worker: bool = False) -
     return controls
 
 
-def render_commands(game_id: str, *, worker: bool = False) -> str:
+def render_commands(game_id: str) -> str:
     path, manifest, spec = _module(game_id)
     if spec is None:
         raise CommandMetadataError(f"Game module {game_id!r} does not declare commandContract.")
-    return render_manifest_commands(path, manifest, spec, worker=worker)
+    return render_manifest_commands(path, manifest, spec)
 
 
-def render_manifest_commands(path: Path, manifest: dict, spec: CommandContractSpec, *, worker: bool = False) -> str:
+def render_manifest_commands(path: Path, manifest: dict, spec: CommandContractSpec) -> str:
     rows = load_command_rows(path)
-    result = render_contract(spec, rows, worker=worker)
+    result = render_contract(spec, rows)
     # Control labels were previously validated as a side effect of importing
     # the Python catalog. Verify the declared source tables directly.
     labels = {item["labelKey"] for row in rows for item in row.get("controls", ()) if item["labelKey"] is not None}
@@ -163,15 +161,14 @@ def render_manifest_commands(path: Path, manifest: dict, spec: CommandContractSp
     return result
 
 
-def render_contract(spec: CommandContractSpec, rows: list[dict], *, worker: bool = False) -> str:
+def render_contract(spec: CommandContractSpec, rows: list[dict]) -> str:
     default_timeout = float(spec.default_timeout_seconds)
 
     lines = [
         f"// Generated from {spec.metadata}. Do not edit.",
         "import Foundation",
-        *([] if worker else ["import TrainerCore"]),
         "",
-        f"enum {spec.enum_name}: String" + (" {" if worker else ", TrainerCommandContract {"),
+        f"enum {spec.enum_name}: String" + " {",
     ]
     for row in rows:
         lines.append(f'    case {swift_case(row["name"])} = "{row["name"]}"')
@@ -228,7 +225,7 @@ def render_contract(spec: CommandContractSpec, rows: list[dict], *, worker: bool
             "    func requiresTrustedTarget(connected: Bool) -> Bool {",
             "        baseRequiresTrustedTarget && !offlineIntent(connected: connected)",
             "    }",
-            *render_controls(spec.enum_name, rows, worker=worker),
+            *render_controls(spec.enum_name, rows),
             "}",
             "",
         ]
@@ -236,109 +233,10 @@ def render_contract(spec: CommandContractSpec, rows: list[dict], *, worker: bool
     return "\n".join(lines)
 
 
-def default_output_path(game_id: str) -> Path:
-    path, manifest, spec = _module(game_id)
-    if spec is None:
-        raise CommandMetadataError(f"Game module {game_id!r} does not declare commandContract.")
-    return generated_output_path(path, manifest, spec)
-
-
-def generated_output_path(path: Path, manifest: dict, spec: CommandContractSpec) -> Path:
-    source = manifest["frontend"].get("sourceDirectory")
-    if not isinstance(source, str) or Path(source).is_absolute():
-        raise CommandMetadataError(f"{path}: frontend.sourceDirectory must be a relative path.")
-    frontend = (path.parent / source).resolve()
-    if path.parent not in frontend.parents or not frontend.is_dir():
-        raise CommandMetadataError(f"{path}: frontend.sourceDirectory must exist inside the module.")
-    return frontend / "Generated" / f"{spec.enum_name}.generated.swift"
-
-
-# Hand-built editors can share one generic Worker command and never appear
-# in generated value rows. Track uses of known Core types without inferring
-# the semantics of arbitrary Swift.
-_NUMERIC_CORE_REFERENCES = frozenset({
-    "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",
-    "TrainerPercentageSettingRow", "TrainerVitalMetricCard",
-    "TrainerCounterMetricCard", "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
-    "TrainerFeatureMultiplierRow",
-})
-_NUMERIC_REFERENCE_NODE = re.compile(
-    r'^\s*\((?:[a-z_]+=)?(?:unresolved_(?:decl_ref|dot|member)_expr|type_(?:un)?qualified_ident)'
-    r' [^\n]*?\b(?:name|field|id)="([^"]+)"',
-)
-
-
-def source_numeric_references(parsed: str):
-    processed_init_indent = None
-    for line in parsed.splitlines():
-        node = line.lstrip()
-        indent = len(line) - len(node)
-        if processed_init_indent is not None and indent > processed_init_indent:
-            continue
-        processed_init_indent = None
-        if node.startswith("(processed_init="):
-            # The parser emits both an original and a processed initializer.
-            # Inventory the handwritten reference only once.
-            processed_init_indent = indent
-            continue
-        ref = _NUMERIC_REFERENCE_NODE.match(node)
-        if ref and ref[1] in _NUMERIC_CORE_REFERENCES:
-            yield ref[1]
-
-
-def frontend_numeric_inventory(root: Path, generated: Path) -> dict[str, dict[str, int]]:
-    frontend = generated.parent.parent
-    tracked = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", str(frontend.relative_to(root))], cwd=root,
-    ).decode().split("\0")
-    inventory = {}
-    for name in tracked:
-        source = root / name
-        # Generated controls are checked against their declarations separately.
-        if source == generated or source.suffix != ".swift" or not source.is_file():
-            continue
-        contents = source.read_text(encoding="utf-8")
-        if not any(component in contents for component in _NUMERIC_CORE_REFERENCES):
-            continue
-        parsed = subprocess.run(["swiftc", "-frontend", "-dump-parse", str(source)],
-                                cwd=root, capture_output=True, text=True)
-        if parsed.returncode:
-            raise CommandMetadataError(f"{name}: cannot parse numeric editor uses: {parsed.stderr.strip()}")
-        # The compiler emits named prefixes for nodes such as result types
-        # and initializers. Match node lines, never a printed literal's value.
-        counts = Counter(source_numeric_references(parsed.stdout))
-        if counts:
-            inventory[source.relative_to(frontend).as_posix()] = dict(sorted(counts.items()))
-    return inventory
-
-
-def check_shared_numeric_editor_inventory(contract: dict, actual: dict[str, dict[str, int]]) -> None:
-    key = "sharedNumericEditorInventory"
-    expected = contract.get(key, {})
-    if not isinstance(expected, dict):
-        raise CommandMetadataError(f"commandContract.{key}: expected a map of frontend files to shared references.")
-    for path, counts in expected.items():
-        if not isinstance(counts, dict) or not counts or any(
-            kind not in _NUMERIC_CORE_REFERENCES or type(count) is not int or count <= 0
-            for kind, count in counts.items()
-        ):
-            raise CommandMetadataError(f"{path}: expected positive counts of known shared numeric references.")
-    for path in sorted(expected.keys() | actual.keys()):
-        wanted, observed = expected.get(path, {}), actual.get(path, {})
-        for kind in sorted(wanted.keys() | observed.keys()):
-            want, got = wanted.get(kind, 0), observed.get(kind, 0)
-            if want != got:
-                raise CommandMetadataError(
-                    f"{path}: {kind}: shared numeric editor inventory expected {want}, got {got}. "
-                    f"Update commandContract.{key} and the independent field coverage in the scoped fixture."
-                )
-
 
 def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec: CommandContractSpec) -> None:
     data = read_json(manifest)
     contract = data["commandContract"]
-    pure = "frontend" not in data
-    generated = None if pure else generated_output_path(manifest, data, spec)
     if spec.portable_numeric_test is None:
         values = [
             control["id"]
@@ -350,23 +248,13 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
             raise CommandMetadataError(
                 f"{', '.join(values)}: expected commandContract.portableNumericTest, got no portable numeric fixture."
             )
-        if pure and data["hostCapabilities"].get("workbench"):
+        if data["hostCapabilities"].get("workbench"):
             raise CommandMetadataError("A declared workbench requires commandContract.portableNumericTest in its module scope.")
-        inventory = frontend_numeric_inventory(root, generated) if generated is not None else {}
-        if inventory:
-            path, counts = next(iter(inventory.items()))
-            kind = next(iter(counts))
-            source = generated.parent.parent / path
-            raise CommandMetadataError(
-                f"{source.relative_to(root)}: {kind}: expected commandContract.portableNumericTest "
-                "for a custom numeric editor, got none."
-            )
         if "portableNumericTest" not in contract:
             raise CommandMetadataError(
                 "numeric scope: expected commandContract.portableNumericTest, got no declaration; "
                 "use an explicit null only for a module without editable numeric controls."
             )
-        check_shared_numeric_editor_inventory(contract, inventory)
         return
     parent = "tests" if scope == "core" else f"Modules/{scope}/tests"
     test = f"{parent}/{spec.portable_numeric_test}"
@@ -384,18 +272,12 @@ def check_portable_numeric_fixture(root: Path, scope: str, manifest: Path, spec:
         if test in selected("macos"):
             raise CommandMetadataError(f"{test}: expected a portable numeric test, got platform 'macos'.")
         raise CommandMetadataError(f"{test}: expected a tracked portable numeric test in {scope}, got no tracked entry point.")
-    if generated is not None:
-        check_shared_numeric_editor_inventory(contract, frontend_numeric_inventory(root, generated))
 
 
-def render_source_commands(path: Path, manifest: dict, spec: CommandContractSpec) -> tuple[str, Path | None]:
-    pure = "frontend" not in manifest
-    if pure:
-        if not isinstance(manifest.get("hostCapabilities"), dict):
-            raise CommandMetadataError("A standalone pack requires hostCapabilities.")
-        if "sharedNumericEditorInventory" in manifest["commandContract"]:
-            raise CommandMetadataError("A standalone pack must not declare a frontend numeric editor inventory.")
-    return render_manifest_commands(path, manifest, spec, worker=pure), None if pure else generated_output_path(path, manifest, spec)
+def render_source_commands(path: Path, manifest: dict, spec: CommandContractSpec) -> str:
+    if not isinstance(manifest.get("hostCapabilities"), dict):
+        raise CommandMetadataError("A standalone pack requires hostCapabilities.")
+    return render_manifest_commands(path, manifest, spec)
 
 
 def check_scoped_bindings(root: Path, scope: str, *, require_portable_numeric: bool = False) -> list[str]:
@@ -416,20 +298,7 @@ def check_scoped_bindings(root: Path, scope: str, *, require_portable_numeric: b
             spec = parse_command_contract(manifest)
             if spec is None:
                 raise CommandMetadataError("commandContract is required for structured control declarations.")
-            expected, target = render_source_commands(path, manifest, spec)
-            actual = target.read_text(encoding="utf-8") if target is not None and target.is_file() else None
-            if target is not None and expected != actual:
-                actual_lines = actual.splitlines(keepends=True) if actual is not None else []
-                number, want, found = next(
-                    (line, want, found)
-                    for line, (want, found) in enumerate(
-                        zip_longest(expected.splitlines(keepends=True), actual_lines), start=1
-                    ) if want != found
-                )
-                raise CommandMetadataError(
-                    f"{target.relative_to(root)}:{number}: generated binding mismatch; "
-                    f"expected {want!r}, got {found!r}."
-                )
+            render_source_commands(path, manifest, spec)
             if require_portable_numeric:
                 owner = "core" if path == root / "ContractFixtures/reference_module/module.json" else identity
                 check_portable_numeric_fixture(root, owner, path, spec)
@@ -443,9 +312,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("game_id", nargs="?", help="Game module ID, or pass --all.")
     parser.add_argument("output", nargs="?", help="Output Swift file path when generating one module.")
     parser.add_argument(
-        "--all", action="store_true", help="Write checked-in command bindings for all declaring modules."
+        "--all", action="store_true", help="Validate all declaring modules."
     )
-    parser.add_argument("--check", action="store_true", help="Verify checked-in files match rendered output.")
+    parser.add_argument("--check", action="store_true", help="Validate command bindings.")
     parser.add_argument("--scope", help="when checking, select core (Reference), all, or one discovered module.")
     parser.add_argument("--require-portable-numeric", action="store_true",
                         help="also verify registered portable numeric tests in the selected scope")
@@ -467,15 +336,7 @@ def main(argv: list[str] | None = None) -> int:
             if not targets:
                 raise CommandMetadataError("No game modules declare commandContract.")
             for gid in targets:
-                rendered, target = render_source_commands(*_module(gid))
-                if target is None:
-                    continue
-                if args.check:
-                    if not target.is_file() or target.read_text(encoding="utf-8") != rendered:
-                        raise CommandMetadataError(f"{target.relative_to(ROOT)} is missing or out of date.")
-                else:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(rendered, encoding="utf-8")
+                render_source_commands(*_module(gid))
             return 0
 
         if not args.game_id:
@@ -483,9 +344,9 @@ def main(argv: list[str] | None = None) -> int:
         path, manifest, spec = _module(args.game_id)
         if spec is None:
             raise CommandMetadataError(f"Game module {args.game_id!r} does not declare commandContract.")
-        rendered, default_target = render_source_commands(path, manifest, spec)
-        target = Path(args.output) if args.output else default_target
-        if target is not None:
+        rendered = render_source_commands(path, manifest, spec)
+        if args.output:
+            target = Path(args.output)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(rendered, encoding="utf-8")
     except (ModuleInventoryError, OSError, ValueError) as error:

@@ -90,31 +90,21 @@ func flagProperty(_ signature: String, _ matches: [String], total: Int, value: B
     return ["", "    \(signature) {", "        switch self {", "        case \(matches.joined(separator: ", ")): return \(value)", "        default: return \(!value)", "        }", "    }"]
 }
 /// The Worker and pack.json must use the same validated source rows.
-func commands(_ url: URL, manifest: [String: Any], worker: Bool = true, localizations: LocalizationCheck = .commandLabels) throws
+func commands(_ url: URL, manifest: [String: Any], localizations: LocalizationCheck = .commandLabels) throws
     -> (enumName: String, source: String, rows: [[String: Any]]) {
     guard let spec = manifest["commandContract"] as? [String: Any], spec["metadata"] as? String == "commands.json",
           let rows = try MGTMetadataJSON.decode(Data(contentsOf: url)) as? [[String: Any]], !rows.isEmpty else {
         throw GenerationError("Missing command contract: \(url.path)")
     }
-    let allowed: Set<String> = ["metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest", "sharedNumericEditorInventory"]
+    let allowed: Set<String> = ["metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest"]
     guard Set(spec.keys).isSubset(of: allowed) else { throw GenerationError("Unknown command contract fields") }
     if let test = spec["portableNumericTest"], !(test is NSNull) {
         guard matches(try text(test, "portableNumericTest"), #"\Atest_[A-Za-z0-9_]+\.py\z"#) else { throw GenerationError("Invalid portable numeric entry") }
     }
     guard url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw GenerationError("Command metadata must not use symlinks") }
     try validateControls(rows, manifest: manifest, module: url.deletingLastPathComponent(), localizations: localizations)
-    let frontend = manifest["frontend"] as? [String: Any] ?? [:]
-    // A pack that declares its workbench has no Swift frontend to name.
-    let defaultEnum: String
-    if worker, manifest["frontend"] == nil { defaultEnum = "PackCommand" }
-    else {
-        let swiftModule = try text(frontend["swiftModule"], "frontend.swiftModule")
-        guard matches(swiftModule, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else {
-            throw GenerationError("frontend.swiftModule must be a Swift module identifier.")
-        }
-        defaultEnum = swiftModule + "Command"
-    }
-    let enumName = try text(spec["enumName"] ?? defaultEnum, "enumName")
+    guard manifest["frontend"] == nil else { throw GenerationError("Standalone Packs cannot declare a Swift frontend.") }
+    let enumName = try text(spec["enumName"] ?? "PackCommand", "enumName")
     guard matches(enumName, #"\A[A-Za-z_][A-Za-z0-9_]*\z"#) else { throw GenerationError("Invalid command enum") }
     let timeout = try number(spec["defaultTimeoutSeconds"] ?? 6.0, "defaultTimeoutSeconds").doubleValue
     guard MGTModuleManifestContract.isValidCommandTimeout(timeout) else { throw GenerationError("Invalid default timeout: expected 1 nanosecond through 24 hours") }
@@ -138,8 +128,7 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true, localiza
         names.append(key)
     }
     var lines = ["// Generated from commands.json. Do not edit.", "import Foundation"]
-    if !worker { lines.append("import TrainerCore") }
-    lines += ["", "enum \(enumName): String" + (worker ? " {" : ", TrainerCommandContract {")]
+    lines += ["", "enum \(enumName): String {"]
     for (i, row) in rows.enumerated() { lines.append("    case \(names[i]) = \(quote(try text(row["name"], "name")))") }
     let cases = try rows.enumerated().filter { try number($0.element["timeoutSeconds"], "timeoutSeconds").doubleValue != timeout }
     lines += ["", "    var timeout: TimeInterval {"]
@@ -176,7 +165,6 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true, localiza
             if let label = control["labelKey"] as? String { lines.append("        static let labelKey = \(quote(label))") }
             if let bounds {
                 lines.append("        static let bounds = \(bounds)")
-                if !worker { lines += try hostNumericLines(control) }
             }
             if let shortcut = control["shortcutId"] as? String {
                 guard shortcuts.insert(shortcut).inserted else { throw GenerationError("Duplicate shortcut") }
@@ -262,28 +250,3 @@ func generate(root: URL, target: URL, localizationInputs: [String]?) throws -> [
     return result
 }
 let percentMeanings: Set<String> = ["relativeScale", "cappedScale", "coefficientOverride", "absoluteProbability", "addedPoints"]
-
-func hostNumericLines(_ control: [String: Any]) throws -> [String] {
-    guard let numeric = control["numeric"] as? [String: Any], let meaning = numeric["meaning"] as? String,
-          percentMeanings.contains(meaning), let bounds = control["bounds"] as? [Any] else { return [] }
-    let unit = try text(numeric["unit"], "unit")
-    let basis = try text(numeric["basis"], "basis")
-    func decimal(_ raw: Any?) throws -> ExactNumericDecimal {
-        try ExactNumericDecimal(literal(number(raw, "numeric display value")))
-    }
-    func endpoint(_ raw: Any?) throws -> String {
-        let value = try decimal(raw)
-        return (unit == "factor" ? value.scaledFactor : value).swiftLiteral
-    }
-    let lower = try endpoint(bounds[0])
-    let upper = try endpoint(bounds[1])
-    let step = try numeric["step"] is NSNull ? "" : ", step: " + decimal(numeric["step"]).swiftLiteral
-    let reset = try numeric["clear"] as? String == "neutral" ? ", reset: " + decimal(numeric["neutral"]).swiftLiteral : ""
-    let toggle = (numeric["toggleId"] as? String).map { ", toggleID: \(quote($0))" } ?? ""
-    return [
-        "        static let percentField = TrainerPercentField(",
-        "            .\(meaning), encodedAs: .\(unit), basis: \(quote(basis)),",
-        "            percent: \(lower) ... \(upper)\(step)\(reset),",
-        "            binding: .init(valueID: id\(toggle)))",
-    ]
-}

@@ -295,18 +295,9 @@ class BackendHostLifecycle(unittest.TestCase):
         cls.addClassCleanup(scratch.cleanup)
         folder = Path(scratch.name)
         cls.binary = folder / "Lifecycle"
-        from command_metadata import parse_command_contract
-        from generate_module_commands import render_manifest_commands
-        declaration = ROOT / "ContractFixtures/reference_module/module.json"
-        raw = json.loads(declaration.read_bytes())
-        spec = parse_command_contract(raw)
-        assert spec is not None
-        binding = folder / "ReferenceFixtureCommand.swift"
-        binding.write_text(render_manifest_commands(declaration, raw, spec, worker=False))
         build_probe("backend_host_lifecycle",
             core=True,
             harness_sources=[
-                binding,
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 ROOT / "tests/core_journeys/BackendHostLifecycle.swift",
             ],

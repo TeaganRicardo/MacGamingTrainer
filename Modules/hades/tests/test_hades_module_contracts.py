@@ -18,7 +18,7 @@ from module_support import load_manifest  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
-tables = check_pack_contract("hades", swift_module="Hades", namespace="hades", lua=("backend/runtime.lua",))
+tables = check_pack_contract("hades", namespace="hades", lua=("backend/runtime.lua",))
 # The resident script and its reward definitions must agree with the next Worker.
 resident = load_manifest("hades").runtime.host_capabilities.resident_resources
 assert {"backend/runtime.lua", "data/world_catalog.json"}.issubset(resident)

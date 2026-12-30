@@ -112,19 +112,20 @@ enum DeadCellsLiveFields {
     /// Read-only area kill count derived from the receipt's enemy counters.
     static let areaKills = DeadCellsLiveField.integer("world", "areaKills", 2_147_483_647)
 
-    /// Presentation metadata only: whether a value has an editable control.
-    static let editableFields: Set<String> = [
-        "money", "cells", "debt", "life", "healings",
-        "tacticTier", "brutalityTier", "survivalTier", "curseCounter",
-        "heroInfection", "gameTimeS", "stopGameTime", "lifeLock", "gameSpeed",
-        "unlimitedJumps", "invincible", "noSkillCooldowns", "noKnockback",
-        "unlimitedFlasks", "oneHitKills", "invisible", "rapidFire",
-        "infiniteGold", "infiniteCells", "infiniteAmmo",
-        "blueprintDropChance", "scrollFragments", "freeMovement", "movementSpeed",
-        "damageMultiplier", "cellsMultiplier", "equipmentDropChance",
-        "extraFoodDropChance", "extraGemDropChance", "ignoreDoorConditions",
-        "extraJumps", "revealHidden",
+    /// overlay_fields.py EDITABLE: the overlay operation each editable live field writes.
+    static let editableOperations: [String: Int32] = [
+        "money": 1, "cells": 2, "debt": 3, "life": 4, "healings": 6,
+        "tacticTier": 7, "brutalityTier": 8, "survivalTier": 9, "curseCounter": 10,
+        "heroInfection": 11, "gameTimeS": 12, "stopGameTime": 13, "lifeLock": 14, "gameSpeed": 15,
+        "unlimitedJumps": 121, "invincible": 125, "noSkillCooldowns": 127, "noKnockback": 128,
+        "unlimitedFlasks": 126, "oneHitKills": 130, "invisible": 131, "rapidFire": 129,
+        "infiniteGold": 136, "infiniteCells": 137, "infiniteAmmo": 134,
+        "blueprintDropChance": 143, "scrollFragments": 48, "freeMovement": 144, "movementSpeed": 153,
+        "damageMultiplier": 154, "cellsMultiplier": 155, "equipmentDropChance": 156,
+        "extraFoodDropChance": 157, "extraGemDropChance": 158, "ignoreDoorConditions": 159,
+        "extraJumps": 169, "revealHidden": 170,
     ]
+    static let editableFields = Set(editableOperations.keys)
 
     // Native ordinary metric edits acquire the value owner reported by the
     // preceding ready receipt, never merely the current numeric run ID.

@@ -179,70 +179,12 @@ public struct TrainerCommandAdmissionTable: Hashable, Sendable {
         return entries
     }()
 
-    public static let sharedDefaultRules: [String: TrainerCommandRule] = {
-        var entries: [String: TrainerCommandRule] = [:]
-        for command in ["diagnostics", "list_profiles", "save_profile", "delete_profile", "manage_newer_profile"] {
-            entries[command] = TrainerCommandRule(
-                name: command,
-                timeoutSeconds: 6.0,
-                requiresTrustedTarget: false,
-                requiresTargetOwnership: false,
-                supportsOfflineIntent: false
-            )
-        }
-        entries["load_profile"] = TrainerCommandRule(
-            name: "load_profile",
-            timeoutSeconds: 6.0,
-            requiresTrustedTarget: true,
-            requiresTargetOwnership: true,
-            supportsOfflineIntent: true
-        )
-        for command in [
-            "save_editor_inventory",
-            "save_editor_target",
-            "save_editor_query",
-            "save_editor_detail",
-            "save_editor_stage",
-            "save_editor_unstage",
-            "save_editor_review",
-            "save_editor_cancel",
-            "save_editor_apply",
-            "save_editor_preview_recovery",
-            "save_editor_confirm_recovery",
-        ] {
-            entries[command] = TrainerCommandRule(
-                name: command,
-                timeoutSeconds: 30.0,
-                requiresTrustedTarget: false,
-                requiresTargetOwnership: false,
-                supportsOfflineIntent: false
-            )
-        }
-        entries["save_editor_open"] = TrainerCommandRule(
-            name: "save_editor_open",
-            timeoutSeconds: 35.0,
-            requiresTrustedTarget: false,
-            requiresTargetOwnership: false,
-            supportsOfflineIntent: false
-        )
-        entries["save_editor_close"] = TrainerCommandRule(
-            name: "save_editor_close",
-            timeoutSeconds: 10.0,
-            requiresTrustedTarget: false,
-            requiresTargetOwnership: false,
-            supportsOfflineIntent: false
-        )
-        return entries
-    }()
-
     private let rulesByName: [String: TrainerCommandRule]
     public let packCommands: [TrainerCommandRule]
 
-    public init(packCommands: [TrainerCommandRule], includeSharedDefaults: Bool = false) throws {
+    public init(packCommands: [TrainerCommandRule]) throws {
         var seenPack = Set<String>()
-        var merged = includeSharedDefaults ? Self.sharedDefaultRules : [:]
-        var validatedPack: [TrainerCommandRule] = []
-        validatedPack.reserveCapacity(packCommands.count)
+        var merged = Self.coreRules
 
         for rule in packCommands {
             if rule.name == "hello" || rule.name.hasPrefix("core.") {
@@ -267,13 +209,9 @@ public struct TrainerCommandAdmissionTable: Hashable, Sendable {
                 throw TrainerCommandAdmissionError.observationCannotEditIntent(rule.name)
             }
             merged[rule.name] = rule
-            validatedPack.append(rule)
-        }
-        for (name, coreRule) in Self.coreRules {
-            merged[name] = coreRule
         }
         self.rulesByName = merged
-        self.packCommands = validatedPack
+        self.packCommands = packCommands
     }
 
     public func rule(for command: String) -> TrainerCommandRule? {

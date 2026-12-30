@@ -39,14 +39,14 @@ package enum TrainerJSON {
             numbers.append(number)
             return ordinal
         }
-        let tree = try JSONDecoder().decode(Receipt.Tree.self, from: indexed)
+        let tree = try JSONDecoder().decode(ReceiptIndex.self, from: indexed).index
         guard case .object(let root) = tree.nodes[0] else { return nil }
         return Receipt(root: root, tree: tree, numbers: numbers)
     }
 
     struct Receipt: Sendable {
         fileprivate let root: [String: Int]
-        fileprivate let tree: Tree
+        fileprivate let tree: NumberIndex
         fileprivate let numbers: [ReceiptNumber]
 
         var id: String? { string("id") }
@@ -72,55 +72,6 @@ package enum TrainerJSON {
 
         var legacyObject: [String: Any] { root.mapValues(materialize) }
 
-        fileprivate struct Tree: Decodable, Sendable {
-            enum Node: Sendable {
-                case null, bool(Bool), string(String), number(Int)
-                case object([String: Int]), array([Int])
-            }
-
-            private struct Key: CodingKey {
-                let stringValue: String
-                let intValue: Int? = nil
-                init(stringValue: String) { self.stringValue = stringValue }
-                init?(intValue: Int) { return nil }
-            }
-
-            let nodes: [Node]
-
-            init(from decoder: Decoder) throws {
-                var nodes: [Node] = [.null]
-                var pending = [(decoder, 0)]
-                func append(_ child: Decoder) -> Int {
-                    let slot = nodes.count
-                    nodes.append(.null)
-                    pending.append((child, slot))
-                    return slot
-                }
-                // Deep Save Editor payloads already support approximately
-                // 500 nested JSON containers. Do not recurse on the read queue.
-                while let (child, slot) = pending.popLast() {
-                    if let fields = try? child.container(keyedBy: Key.self) {
-                        var members: [String: Int] = [:]
-                        for key in fields.allKeys {
-                            members[key.stringValue] = append(try fields.superDecoder(forKey: key))
-                        }
-                        nodes[slot] = .object(members)
-                    } else if var items = try? child.unkeyedContainer() {
-                        var elements: [Int] = []
-                        while !items.isAtEnd { elements.append(append(try items.superDecoder())) }
-                        nodes[slot] = .array(elements)
-                    } else {
-                        let scalar = try child.singleValueContainer()
-                        if scalar.decodeNil() { nodes[slot] = .null }
-                        else if let ordinal = try? scalar.decode(Int.self) { nodes[slot] = .number(ordinal) }
-                        else if let flag = try? scalar.decode(Bool.self) { nodes[slot] = .bool(flag) }
-                        else { nodes[slot] = .string(try scalar.decode(String.self)) }
-                    }
-                }
-                self.nodes = nodes
-            }
-        }
-
         private func materialize(_ first: Int) -> Any {
             struct Frame {
                 let keys: [String]?
@@ -133,7 +84,7 @@ package enum TrainerJSON {
             while true {
                 var value: Any
                 switch tree.nodes[next] {
-                case .null: value = NSNull()
+                case .scalar: value = NSNull()
                 case .bool(let flag): value = NSNumber(value: flag)
                 case .string(let text): value = text
                 case .number(let slot): value = numbers[slot].foundation
@@ -283,8 +234,8 @@ package enum TrainerJSON {
 
     /// A structural index of JSON numeric tokens. Numeric values in this
     /// temporary document are token ordinals, not the original numbers.
-    package struct NumberIndex: Decodable {
-        package enum Node {
+    package struct NumberIndex: Decodable, Sendable {
+        package enum Node: Sendable {
             case number(Int), object([String: Int]), array([Int]), scalar, bool(Bool), string(String)
         }
 
@@ -299,7 +250,7 @@ package enum TrainerJSON {
 
         package init(from decoder: Decoder) throws { try self.init(decoder, orderedRequest: false) }
 
-        fileprivate init(_ decoder: Decoder, orderedRequest: Bool) throws {
+        fileprivate init(_ decoder: Decoder, orderedRequest: Bool, retainScalars: Bool = false) throws {
             // Deep save requests must also work on the bounded writer stack.
             // Decode each child through an iterative worklist, not recursively.
             var nodes: [Node] = [.scalar]
@@ -311,8 +262,10 @@ package enum TrainerJSON {
                 return slot
             }
             while let (current, slot) = pending.popLast() {
-                let scalar = try current.singleValueContainer()
-                if let ordinal = try? scalar.decode(Int.self) {
+                // Receipt bodies can be deeply nested; retain their original
+                // container-first traversal. Numeric indices keep scalar-first.
+                let indexedScalar = retainScalars ? nil : try current.singleValueContainer()
+                if let indexedScalar, let ordinal = try? indexedScalar.decode(Int.self) {
                     nodes[slot] = .number(ordinal)
                 } else if let object = try? current.container(keyedBy: Key.self) {
                     let keys = object.allKeys
@@ -352,8 +305,11 @@ package enum TrainerJSON {
                     var children = [Int]()
                     while !array.isAtEnd { children.append(addNode(try array.superDecoder())) }
                     nodes[slot] = .array(children)
-                } else if orderedRequest, !scalar.decodeNil() {
-                    if let flag = try? scalar.decode(Bool.self) { nodes[slot] = .bool(flag) }
+                } else if orderedRequest || retainScalars {
+                    let scalar = try indexedScalar ?? current.singleValueContainer()
+                    if scalar.decodeNil() { continue }
+                    if retainScalars, let ordinal = try? scalar.decode(Int.self) { nodes[slot] = .number(ordinal) }
+                    else if let flag = try? scalar.decode(Bool.self) { nodes[slot] = .bool(flag) }
                     else { nodes[slot] = .string(try scalar.decode(String.self)) }
                 }
             }
@@ -419,6 +375,11 @@ package enum TrainerJSON {
                 else { self = .wide(token) }
             }
         }
+    }
+
+    private struct ReceiptIndex: Decodable {
+        let index: NumberIndex
+        init(from decoder: Decoder) throws { index = try NumberIndex(decoder, orderedRequest: false, retainScalars: true) }
     }
 
     private struct OrderedRequestIndex: Decodable {

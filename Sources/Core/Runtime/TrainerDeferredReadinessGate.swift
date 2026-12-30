@@ -1,18 +1,5 @@
 import Foundation
 
-package enum TrainerDeferredRefreshGate {
-    package static func shouldConsume(
-        pending: Bool,
-        connected: Bool,
-        backendAvailable: Bool,
-        busy: Bool,
-        exiting: Bool,
-        requiresTargetRestart: Bool = false
-    ) -> Bool {
-        pending && connected && backendAvailable && !busy && !exiting && !requiresTargetRestart
-    }
-}
-
 /// Shared launch-time startup barrier over observed target-lifecycle readiness.
 ///
 /// Host owns the one-shot launch intent; this gate postpones target attachment

@@ -35,7 +35,7 @@ extension GamePackManifest {
         )
     }
 
-    package func makeCommandAdmissionTable(includeSharedDefaults: Bool = false) throws -> TrainerCommandAdmissionTable {
-        try TrainerCommandAdmissionTable(packCommands: commands, includeSharedDefaults: includeSharedDefaults)
+    package func makeCommandAdmissionTable() throws -> TrainerCommandAdmissionTable {
+        try TrainerCommandAdmissionTable(packCommands: commands)
     }
 }
