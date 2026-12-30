@@ -1695,7 +1695,8 @@ final class TrainerPackModel: TrainerHostModel {
         if let lock = metric.lock { pendingUnobservedLocks[lock.id]?.awaitingMaximum = ticket }
         var confirmed = false
         set(maximum.id, maximum.action, to: staged.value, operation: metric.title, canDispatch: { [weak self] in
-            self?.scopeIsCurrent(staged.scope, id: maximum.id) == true
+            guard let self else { return false }
+            return self.scopeIsCurrent(staged.scope, id: maximum.id) && self.maximumRejection(maximum, value: staged.value) == nil
         }, reply: { [weak self] reply in
             guard let self, self.acceptsWorkbenchReceipt(reply), !reply.isIndependentTargetReply,
                   self.maximumIsCurrent(requirement) else { return }
@@ -2093,9 +2094,20 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    /// A queued write must still be editable after a same-owner refresh.
+    /// The caller also rechecks its own bounds and any pre-entry grant.
+    private func admitsMetricEdit(_ id: String, generation: UInt64) -> Bool {
+        guard generation == controlGeneration(id), let control = state?.controls[id] else { return false }
+        return control.inputEnabled != false && control.issue == nil
+    }
+
     private func setObservedMetric(_ metric: Metric, edit: Metric.Edit, value: Double, generation: UInt64,
                                    canDispatch: (() -> Bool)? = nil, reply: ((BackendReply) -> Void)? = nil,
                                    completion: ((Bool) -> Void)? = nil) {
+        let valid: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.admitsMetricEdit(metric.id, generation: generation) && self.metricValueRejection(metric, value: value) == nil
+        }
         if case .percent(let percent) = edit.bounds {
             if let feedback = edit.receiptFeedback {
                 guard number(metric.id)?.bitPattern != value.bitPattern else { completion?(false); return }
@@ -2109,7 +2121,7 @@ final class TrainerPackModel: TrainerHostModel {
                 let arguments = [metric.title, percent.field.display(value)]
                 var waitingNotice: UUID?
                 set(metric.id, edit.action, to: value, operation: metric.title, announceSuccess: false,
-                    canDispatch: current, started: { [weak self] in
+                    canDispatch: { valid() && current() }, started: { [weak self] in
                         guard let self, current() else { return }
                         self.services.feedback.present(feedback.waiting, arguments: arguments, tone: .information)
                         waitingNotice = self.services.feedback.notice?.id
@@ -2126,7 +2138,8 @@ final class TrainerPackModel: TrainerHostModel {
                 return
             }
         }
-        set(metric.id, edit.action, to: value, operation: metric.title, canDispatch: canDispatch, reply: reply, completion: completion)
+        set(metric.id, edit.action, to: value, operation: metric.title,
+            canDispatch: { valid() && canDispatch?() != false }, reply: reply, completion: completion)
     }
 
     private func maximumRejection(_ maximum: Metric.MaximumEdit, value: Double) -> TrainerTextToken? {
@@ -2171,10 +2184,12 @@ final class TrainerPackModel: TrainerHostModel {
             dispatchMaximum(maximum, metric: metric, staged: staged)
         } else {
             pendingMetricTargets[maximum.id] = nil
-            set(maximum.id, maximum.action, to: value, operation: title,
-                canDispatch: reading(maximum.id) == nil ? { [weak self] in
-                    self?.scopeIsCurrent(scope, id: maximum.id, independent: durableOffline) == true
-                } : nil)
+            let unobserved = reading(maximum.id) == nil
+            set(maximum.id, maximum.action, to: value, operation: title, canDispatch: { [weak self] in
+                guard let self, self.admitsMetricEdit(maximum.id, generation: generation),
+                      self.maximumRejection(maximum, value: value) == nil else { return false }
+                return !unobserved || self.scopeIsCurrent(scope, id: maximum.id, independent: durableOffline)
+            })
         }
     }
 

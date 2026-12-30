@@ -77,7 +77,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     let row = model.workbench.rows[0]
     func report(blocked: Bool = false, owner: String? = nil, selected: String? = "A",
                 latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false,
-                subject: [String: Any]? = nil, other: String = "B") {
+                subject: [String: Any]? = nil, other: String = "B",
+                metric: (id: String, fields: [String: Any])? = nil) {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
             "pick": ["latched": latched],
@@ -94,6 +95,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
             controls["choice"]?["value"] = "A"
         }
         if refused { controls["pick"]?["issue"] = ["key": "stub.disabled"] }
+        if let metric { controls[metric.id]?.merge(metric.fields) { _, new in new } }
         if let owner { for id in controls.keys where id != "choice" { controls[id]?["binding"] = ["item": owner] } }
         model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
         guard model.state != nil else { fail("invalid queue fixture report") }
@@ -250,13 +252,41 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
 
     guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
+    func limited(_ id: String, to fields: [String: Any], value: Double, edit: (UInt64) -> Void) -> Int {
+        report(owner: "same")
+        let generation = model.controlGeneration(id), before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation,
+                     reply: { _ in report(owner: "same", metric: (id, fields)) })
+        edit(generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), generation == model.controlGeneration(id) else {
+            fail("metric bounds changed the owner of \(id)")
+        }
+        let delivered = edits().dropFirst(before)
+        guard delivered.allSatisfy({ ($0["value"] as? NSNumber)?.doubleValue == value && $0["item"] as? String == "same" })
+        else { fail("wrong queued metric payload for \(id)") }
+        return delivered.count
+    }
+    func checkBounds(_ id: String, _ value: Int, edit: (UInt64) -> Void) {
+        let reports: [[String: Any]] = [
+            ["ceiling": value], ["ceiling": value - 1], ["minimum": value + 1],
+            ["capacity": value - 1], ["issue": ["key": "stub.disabled"]], ["capacity": value],
+        ]
+        let counts = reports.map { limited(id, to: $0, value: Double(value), edit: edit) }
+        guard counts == [1, 0, 0, 0, 0, 1] else { fail("stale \(id) edits: \(counts)") }
+    }
     for metric in metrics {
         behindRead(metric.id) { model.set(metric, to: metric.style == .vital ? 14 : 1.1, generation: $0) }
         if let maximum = metric.maximumEdit {
             behindRead(maximum.id) { model.set(maximum, to: 42, title: metric.title, generation: $0) }
+            checkBounds(metric.id, 14) { model.set(metric, to: 14, generation: $0) }
+            checkBounds(maximum.id, 42) { model.set(maximum, to: 42, title: metric.title, generation: $0) }
         }
         if let relative = metric.relative {
             behindRead(relative.clear.id) { model.clear(relative, title: metric.title, generation: $0) }
+            let counts = [1.1, 1.2].map { floor in
+                limited(metric.id, to: ["minimum": floor], value: 1.1) { model.set(metric, to: 1.1, generation: $0) }
+            }
+            guard counts == [1, 0] else { fail("stale percentage edits: \(counts)") }
         }
     }
 
