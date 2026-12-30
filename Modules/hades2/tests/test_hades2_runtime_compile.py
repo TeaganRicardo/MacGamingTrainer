@@ -1,3 +1,4 @@
+# mgt-portable: isolated
 """Compile the shipped Hades II resident and measure Lua 5.2 local headroom.
 
 The unchanged production source must compile. A main-chunk probe prefixes

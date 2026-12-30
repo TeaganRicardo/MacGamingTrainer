@@ -272,11 +272,20 @@ final class Router {
             add(compatibility == "none" ? "Core and shared contracts" : "compatibility (\(compatibility))",
                 common, core: true)
         }
-        for batch in batches(packs) {
-            add("packs (\(batch.joined(separator: "+")))", active.filter(batch.contains), products: batch)
-        }
-        for tests in batches(active.filter { modules.contains($0) && !packs.contains($0) }) {
-            add("tests (\(tests.joined(separator: "+")))", tests)
+        // Product owners come first so the signed batches never change.
+        // Fill a partial batch only when it saves a runner. With no saving,
+        // independent test jobs can still start alongside product builds.
+        let producers = Set(packs)
+        let testOnly = active.filter { modules.contains($0) && !producers.contains($0) }
+        let separate = batches(packs) + batches(testOnly)
+        let combined = batches(packs + testOnly)
+        for owners in combined.count < separate.count ? combined : separate {
+            let products = owners.filter(producers.contains)
+            let peers = owners.filter { !producers.contains($0) }
+            var labels: [String] = []
+            if !products.isEmpty { labels.append("packs (\(products.joined(separator: "+")))") }
+            if !peers.isEmpty { labels.append("tests (\(peers.joined(separator: "+")))") }
+            add(labels.joined(separator: " and "), active.filter(owners.contains), products: products)
         }
         if jobs.isEmpty && preview { add("Core and shared contracts", []) }
         return jobs

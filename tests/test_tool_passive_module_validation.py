@@ -216,8 +216,143 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             target_source.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target_source)
         (checkout / "Sources/Backend").mkdir(exist_ok=True)
-        subprocess.run([alternate, checkout, output, "IndependentWorker", target], check=True, timeout=20)
-        assert f"hostProtocolVersion: {new_version}" in (output / "WorkerBinding.swift").read_text()
+        generate = [alternate, checkout, output, "IndependentWorker", target]
+        subprocess.run(generate, check=True, timeout=20)
+        binding = output / "WorkerBinding.swift"
+        assert f"hostProtocolVersion: {new_version}" in binding.read_text()
+        # A stale SwiftPM plan must never acknowledge a Worker while ignoring
+        # future edits to one of its language tables. Refuse before touching output.
+        planned = [*generate, "--localization-inputs", f"{id_}.en.json", f"{id_}.zh-CN.json"]
+        subprocess.run(planned, check=True, timeout=20)
+        prior_binding = binding.read_bytes()
+        for inputs in ([], [planned[-2], "old/zh-CN"], ["old/en", planned[-1]]):
+            stale = subprocess.run([*generate, "--localization-inputs", *inputs],
+                                   capture_output=True, text=True, timeout=20)
+            assert stale.returncode == 1 and "--disable-build-manifest-caching" in stale.stderr, stale
+            assert binding.read_bytes() == prior_binding
+        # A fresh plan with no language inputs must not lose the requirement
+        # itself. A Workbench needs one destination per language, even without
+        # control labels. Duplicate destinations are ambiguous at installation.
+        declaration = declarations[id_]
+        original_declaration = declaration.read_bytes()
+        raw = json.loads(original_declaration)
+        resources = raw["appResources"]
+        english = next(r for r in resources if r["destination"] == planned[-2])
+        other = [r for r in resources if r["destination"] not in planned[-2:]]
+        try:
+            for inventory in (other, "invalid", [*resources, english],
+                              [*resources, dict(english, destination="./" + english["destination"])]):
+                declaration.write_text(json.dumps({**raw, "appResources": inventory}))
+                rejected = subprocess.run(generate, capture_output=True, text=True, timeout=20)
+                assert rejected.returncode == 1 and "localization" in rejected.stderr, rejected
+                assert binding.read_bytes() == prior_binding
+            # An alias alone still names the destination used by the Pack.
+            normalized = [dict(r, destination="./" + r["destination"]) for r in resources]
+            declaration.write_text(json.dumps({**raw, "appResources": normalized}))
+            subprocess.run(planned, check=True, timeout=20)
+            # A selected Worker's declared language inputs follow the same
+            # relative-source contract as the Pack, even if a noncanonical
+            # spelling would happen to find a real table inside the module.
+            for source, valid in (("./" + english["source"], True),
+                                  ("worker/../" + english["source"], False),
+                                  ("/" + english["source"], False)):
+                changed = [dict(r, source=source) if r == english else r for r in resources]
+                declaration.write_text(json.dumps(dict(raw, appResources=changed)))
+                # SwiftPM omits invalid hints for unselected Workers. Even
+                # with that exact plan the selected generator must refuse.
+                selected_plan = planned if valid else [*planned[:-2], planned[-1]]
+                strict = native_validate(id_, "--json")
+                for command in (generate, selected_plan):
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+                    if valid:
+                        assert strict.returncode == result.returncode == 0, (strict, result)
+                    else:
+                        assert strict.returncode == 2 and "appResources.source" in strict.stderr, strict
+                        assert result.returncode == 1 and "localization" in result.stderr, result
+                        assert "--disable-build-manifest-caching" not in result.stderr, result
+                        assert binding.read_bytes() == prior_binding
+            no_workbench = dict(raw, appResources=other)
+            no_workbench.pop("hostCapabilities")
+            declaration.write_text(json.dumps(no_workbench))
+            subprocess.run([*generate, "--localization-inputs"], check=True, timeout=20)
+        finally:
+            declaration.write_bytes(original_declaration)
+        # The Pack reads @supportedBuild from the evidence directory. A
+        # same-named literal folder must never satisfy the dependency instead.
+        alias = "@supportedBuild/English.json"
+        redirected = [dict(r, source=alias) if r == english else r for r in resources]
+        shadow = module / alias
+        shadow.parent.mkdir()
+        english_bytes = (module / english["source"]).read_bytes()
+        shadow.write_bytes(english_bytes)
+        previous_plan = [*planned[:-2], alias, planned[-1]]
+        try:
+            declaration.write_text(json.dumps(dict(raw, appResources=redirected)))
+            missing_build = subprocess.run([*planned[:-2], planned[-1]], capture_output=True, text=True, timeout=20)
+            assert missing_build.returncode == 1 and "supportedBuild.referenceDirectory" in missing_build.stderr, missing_build
+            for directory in ("evidence/current", "evidence/replacement"):
+                table = module / directory / "English.json"
+                table.parent.mkdir(parents=True)
+                table.write_bytes(english_bytes)
+                supported = {"referenceDirectory": f"./{directory}/."}
+                declaration.write_text(json.dumps(dict(raw, appResources=redirected, supportedBuild=supported)))
+                stale = subprocess.run(previous_plan, capture_output=True, text=True, timeout=20)
+                assert stale.returncode == 1 and "--disable-build-manifest-caching" in stale.stderr, stale
+                assert binding.read_bytes() == prior_binding
+                previous_plan = [*planned[:-2], f"{directory}/English.json", planned[-1]]
+                shadow.write_text('{"entries":[]}')
+                subprocess.run(previous_plan, check=True, timeout=20)
+                shadow.write_bytes(english_bytes)
+                table.write_text('{"entries":[]}')
+                failed = subprocess.run(previous_plan, capture_output=True, text=True, timeout=20)
+                assert failed.returncode == 1 and directory in failed.stderr, failed
+                assert binding.read_bytes() == prior_binding
+                table.write_bytes(english_bytes)
+                subprocess.run(previous_plan, check=True, timeout=20)
+            table.unlink()
+            table.symlink_to(shadow)
+            escaped = subprocess.run(previous_plan, capture_output=True, text=True, timeout=20)
+            assert escaped.returncode == 1 and "supported localization" in escaped.stderr, escaped
+            assert binding.read_bytes() == prior_binding
+        finally:
+            declaration.write_bytes(original_declaration)
+        # This Worker has no command-level controls. Its two language tables
+        # still have to be readable when SwiftPM requests its bindings.
+        for table in planned[-2:]:
+            path = module / table
+            original_table = path.read_bytes()
+            try:
+                for invalid in ('{"entries":[]}', '{"entries":{"name":false}}',
+                                '{"schemaVersion":true,"entries":{}}', '{"schemaVersion":1.0,"entries":{}}',
+                                '{"schemaVersion":2,"entries":{}}',
+                                '{"entries":{"name":"first","name":"second"}}',
+                                r'{"entries":{"name":"first","na\u006de":"second"}}',
+                                r'{"entries":{"\u00e9":"first","e\u0301":"second"}}',
+                                '{"schemaVersion":1,"schemaVersion":1,"entries":{}}',
+                                '{"extra":{"a":1,"a":2},"entries":{}}'):
+                    path.write_text(invalid)
+                    failed = subprocess.run(planned, capture_output=True, text=True, timeout=20)
+                    assert failed.returncode == 1 and table in failed.stderr, failed
+                    assert binding.read_bytes() == prior_binding
+                # Only the declared Workbench in a SwiftPM plan uses the
+                # loader's unique keys. The standalone CLI keeps the last key.
+                path.write_text('{"entries":{},"entries":{"name":"Last"}}')
+                subprocess.run(generate, check=True, timeout=20)
+                duplicate = subprocess.run(planned, capture_output=True, text=True, timeout=20)
+                assert duplicate.returncode == 1 and table in duplicate.stderr, duplicate
+                assert binding.read_bytes() == prior_binding
+                try:
+                    declaration.write_text(json.dumps(dict(no_workbench, appResources=resources)))
+                    subprocess.run(planned, check=True, timeout=20)
+                finally:
+                    declaration.write_bytes(original_declaration)
+                path.write_text('{"extra":true,"entries":{"name":"Legacy"}}')
+                subprocess.run(planned, check=True, timeout=20)
+                path.write_bytes(b"\xef\xbb\xbf" + original_table)
+                subprocess.run(planned, check=True, timeout=20)
+            finally:
+                path.write_bytes(original_table)
+        subprocess.run(planned, check=True, timeout=20)
     finally:
         owner.write_text(original_owner)
 

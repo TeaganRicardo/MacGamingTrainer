@@ -1,3 +1,4 @@
+# mgt-portable: isolated
 """Verify Hades II resident action ledger, catalog projection, and paging semantics."""
 
 import json

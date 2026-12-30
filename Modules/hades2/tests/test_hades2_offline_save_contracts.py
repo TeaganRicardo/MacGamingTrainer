@@ -1,3 +1,4 @@
+# mgt-portable: isolated
 """Linux Save regression suite: real Swift file transactions and independent Hades II bytes."""
 
 from pathlib import Path

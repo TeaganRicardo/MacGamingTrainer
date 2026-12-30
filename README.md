@@ -95,6 +95,8 @@ swift build --product hades-worker
 python3 tests/test_core_backend_swiftpm.py  # macOS Host and reference Worker XCTest suite
 ```
 
+If SwiftPM reports stale localization inputs after a Worker’s language files move, repeat the build once with `--disable-build-manifest-caching` to refresh the file paths.
+
 For a standalone Worker, use the same native builders without building the Host:
 
 ```bash

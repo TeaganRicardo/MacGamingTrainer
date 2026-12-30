@@ -101,6 +101,32 @@ def check_child_exits():
                 assert code == result.returncode == 0 and result.stdout == "fixture output\n"
         assert f"returncode={code}" in output.getvalue() and "watchdog_expired" not in output.getvalue()
 
+    # A captured Swift assertion can be followed by a long stack trace.
+    # Keep the cause and the last line in CI while the caller receives the
+    # complete original bytes. Never dump successful or handled output.
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, HOME=folder):
+        child = ("import os,sys; os.write(2, b'assertion at ' + os.fsencode(os.environ['HOME'])"
+                 " + b'/document\\n' + b'x' * 8192 + b'\\nlast line\\xe4'); sys.exit(int(sys.argv[1]))")
+        for code, check in ((0, True), (7, False), (7, True)):
+            output = io.StringIO()
+            with redirect_stderr(output):
+                try:
+                    result = policy.run_watchdog(
+                        [sys.executable, "-c", child, str(code)],
+                        budget=policy.FixtureBudget("fixture.stderr", "test", 5), capture_output=True, check=check,
+                    )
+                except subprocess.CalledProcessError as error:
+                    assert check and error.returncode == code == 7
+                    assert len(error.stderr) > 8192 and error.stderr.endswith(b"last line\xe4")
+                else:
+                    assert result.returncode == code and not (check and code)
+            log = output.getvalue()
+            if check and code:
+                assert "assertion at $HOME/document" in log and "last line\ufffd" in log, log[:180]
+                assert folder not in log and "truncated" in log and len(log) < 5000
+            else:
+                assert "assertion at" not in log and "last line" not in log
+
 
 def check_partial_text(close_stderr):
     # A real short-lived child writes final diagnostics from its SIGTERM handler.

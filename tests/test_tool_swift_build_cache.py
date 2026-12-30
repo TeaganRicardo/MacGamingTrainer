@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 
 import build_swift_worker
+import swift_build
 import swift_test_toolchain
 from build_support_fixture import compile_build_tool
 from fixture_worker_build import WORKER_SCRATCH_ENV, build_fixture_worker
@@ -255,6 +256,26 @@ class FixtureWorkerBuildTests(unittest.TestCase):
 
     def product(self, mode="debug"):
         return self.root / "scratch" / GAME / mode / PRODUCT
+
+    def test_contract_uses_the_worker_plan_through_a_checkout_alias(self):
+        shutil.copytree(ROOT / "Sources/Backend", self.project / "Sources/Backend", dirs_exist_ok=True)
+        files = json.loads(subprocess.check_output([
+            self.tool, "prepare-worker-inputs", self.project, GAME, self.root / "WorkerBinding.swift",
+        ]))
+        # Foundation can report /tmp for a checkout Python knows as /private/tmp.
+        alias = self.root / "alias"
+        alias.symlink_to(self.project, target_is_directory=True)
+        plan = [str(alias / Path(file).resolve(strict=True).relative_to(self.project)) for file in files]
+        (self.worker / "Later.swift").touch()  # On disk, absent from the plan.
+        with (
+            mock.patch.object(swift_build, "ROOT", self.project),
+            mock.patch.object(subprocess, "check_output", return_value=json.dumps(plan).encode()),
+        ):
+            selected = swift_build.worker_contract_sources(GAME, self.root, ["Value"])
+            self.assertIn(self.source, selected)
+            self.assertIn(self.project / "Sources/Core/Runtime/TrainerJSON.swift", selected)
+            with self.assertRaisesRegex(ValueError, "Later.swift"):
+                swift_build.worker_contract_sources(GAME, self.root, ["Later"])
 
     def test_development_worker_target_runtime_snapshot_and_private_header_cache(self):
         module = self.declaration.parent

@@ -249,9 +249,11 @@ jobs:
           if [ "${#ready[@]}" -gt 0 ]; then
             printf '%s\0' "${ready[@]}" |
               MGT_BINDING_TOOL="$bindings" xargs -0 -n 1 -P 2 bash -euo pipefail -c '
-                scope=$1
+                scope=$2
+                args=(--scope "$scope")
+                if [ "$1" = 1 ]; then args+=(--overlap-offline); fi
                 started=$SECONDS
-                if bash Tools/run_linux_checks.sh --scope "$scope" 2>&1 |
+                if bash Tools/run_linux_checks.sh "${args[@]}" 2>&1 |
                   sed -u "s/^/[$scope] /"; then
                   outcome=success
                 else
@@ -259,7 +261,7 @@ jobs:
                 fi
                 echo "Portable lane ($scope) duration: $((SECONDS-started))s ($outcome)." >> "$GITHUB_STEP_SUMMARY"
                 [ "$outcome" = success ]
-              ' portable || result=1
+              ' portable "${#scopes[@]}" || result=1
           fi
           exit "$result"
 
