@@ -18,7 +18,7 @@ package struct TrainerGamePresentation: Hashable {
         sidebarIconResource: String? = nil,
         sidebarIconIsPixelArt: Bool = false
     ) {
-        let iconPath = sidebarIconResource ?? packLocation.manifest?.capabilities.sidebarIconResource
+        let iconPath = sidebarIconResource ?? packLocation.manifest.capabilities.sidebarIconResource
         let original = iconPath
             .flatMap { packLocation.resourceURL(relativePath: $0) }
             .flatMap { NSImage(contentsOf: $0) }

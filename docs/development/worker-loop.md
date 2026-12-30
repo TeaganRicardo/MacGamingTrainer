@@ -5,12 +5,10 @@ Use this loop while changing Worker code. You need a Mac with Swift and Python 3
 ## Edit and build
 
 ```sh
-bash Tools/build_swift_worker.sh GAME_ID --development --output /tmp/worker
+bash Tools/build_swift_worker.sh GAME_ID --debug --output /tmp/worker
 ```
 
-`--development` builds a debug Worker for your machine and reports which files it recompiled. On macOS it uses the module’s deployment target and the selected SDK. A failed build leaves the last working executable in place. Add `--clean` to start over. Without `--development` you get the optimized build that a pack ships. Add `--typecheck` to only check the code.
-
-To keep a private copy of the runtime data, add `--snapshot-runtime` and choose an output in a fresh directory. The build copies `module.json` and every file listed in `appResources` into `runtime/` beside the Worker, preserving each destination path. The pack builder handles native libraries.
+`--debug` builds a debug Worker with the same native product build path; omit it for the optimized build that a pack ships. On macOS it uses the module’s deployment target and selected SDK. A failed build leaves the last working executable in place. Add `--typecheck` to only check the code.
 
 To try the change in the App, [build the pack](game-pack-workbench.md#try-a-pack) and drop it on the window again. Keep the same `packVersion`: Core sees that the content changed.
 
@@ -19,7 +17,7 @@ To try the change in the App, [build the pack](game-pack-workbench.md#try-a-pack
 [`run_backend.py`](../../Tools/run_backend.py) starts a new Worker with a temporary home and talks to it over the real protocol. The home keeps your data out of the way; it is not a sandbox, so run only Workers you built.
 
 ```sh
-bash Tools/build_swift_worker.sh deadcells --development --output /tmp/worker
+bash Tools/build_swift_worker.sh deadcells --debug --output /tmp/worker
 python3 Tools/run_backend.py --module deadcells --worker /tmp/worker \
   --request '{"command":"pack_set_desired","params":{"control":"gameSpeed","value":1.5}}'
 ```
@@ -51,4 +49,4 @@ The tool prints one JSON report and exits with 0 for success, 1 if the Worker re
 - `stateDiff` compares the two statuses. A missing side means the field was absent, which differs from `null`, `false` and `0`.
 - Times are in milliseconds. `startupThroughHelloMs` covers the start through the greeting, `warmMs` the commands and both statuses.
 
-To time builds and starts, run `python3 tests/measure_worker_loop.py --samples 20 --clean-samples 3`. Compare results only from the same machine and toolchain.
+To compare standalone fixture-cache build and start times, run `python3 tests/measure_worker_loop.py --samples 20 --clean-samples 3`. Compare results only from the same machine and toolchain.

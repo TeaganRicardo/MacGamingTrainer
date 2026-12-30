@@ -329,7 +329,7 @@ Every entry you found gets a row, also when you merge or drop it:
 | **add** | The game has a system worth changing that no trainer covers. Mark it as an addition | Choosing the next room and its reward ([#832](https://github.com/TeaganRicardo/MacGamingTrainer/issues/832)) |
 | **ask** | It skips the game, such as instant cooking or unlocking everything. Mark it "skips the game" | The owner decides each one |
 
-Add only functions for playing the game. The owner doesn't want side tools such as Workshop Export. [What a pack decides](hard-ui-specification.md#what-a-pack-decides) covers sections, names, locks and warnings.
+Add only functions for playing the game. Do not add unrelated file-export or mod-authoring tools. [What a pack decides](hard-ui-specification.md#what-a-pack-decides) covers sections, names, locks and warnings.
 
 **Root hook.** Find the one place where the game decides the cost or effect, so that every case passes through it. Follow the callers in REA, or in the game's scripts, until nothing goes around it. A symptom, or one of several callers, is not the root. Hades game speed was built three times before someone found the engine's own time scale ([#744](https://github.com/TeaganRicardo/MacGamingTrainer/pull/744)). Write down who else uses the place: a scripted death may share it. If there is no single place, name them all. If you can't settle a row, write `open` and what is missing, and leave it on the list.
 

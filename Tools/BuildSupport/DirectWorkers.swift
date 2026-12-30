@@ -139,90 +139,6 @@ enum DirectWorkers {
         }
     }
 
-    private static func buildSelection(_ args: [String]) throws {
-        let usage = "build-swift-workers MANIFEST CONTENTS COMPILER [--typecheck | --jobs COUNT]"
-        let typecheck = args.last == "--typecheck"
-        let jobs: Int
-        switch args.count {
-        case 3: jobs = 1
-        case 4 where typecheck: jobs = 1
-        case 5 where args[3] == "--jobs":
-            guard let count = Int(args[4]), count > 0 else { throw BuildToolError(usage) }
-            jobs = count
-        default: throw BuildToolError(usage)
-        }
-        let selection = try BuildIO.json(args[0])
-        let frontend = try MGTBuildManifest.object(selection["frontend"], "frontend")
-        let ids = try BuildIO.strings(selection["swiftWorkerIDs"])
-        let architectures = try BuildIO.strings(frontend["architectures"])
-        let minimum = try text(frontend["minimumMacOS"], "minimumMacOS")
-        let contents = URL(fileURLWithPath: args[1]), compiler = args[2], root = BuildIO.root
-
-        let batch = ProcessInfo.processInfo.environment["MGT_APP_WORKER_BATCH"].flatMap {
-            $0.isEmpty || typecheck ? nil : URL(fileURLWithPath: $0, isDirectory: true)
-        }
-        @Sendable func buildOne(_ id: String) throws {
-            let worker = contents.appendingPathComponent("Helpers/\(id)-worker")
-            try withTemporaryDirectory { staging in
-                var slices: [URL] = []
-                for arch in architectures {
-                    let slice = staging.appendingPathComponent(worker.lastPathComponent + "." + arch)
-                    // The batch owns unsigned slices. Each selected App still assembles,
-                    // signs and verifies its own Helpers directory.
-                    let cached = batch?.appendingPathComponent(slice.lastPathComponent)
-                    if let cached, FileManager.default.fileExists(atPath: cached.path) {
-                        slices.append(cached)
-                        continue
-                    }
-                    try build(root: root, id: id, output: slice, compiler: compiler,
-                              target: "\(arch)-apple-macosx\(minimum)", typecheck: typecheck)
-                    if let batch, let cached {
-                        try FileManager.default.createDirectory(at: batch, withIntermediateDirectories: true)
-                        // A second App may be reading or publishing this same slice.
-                        let staged = batch.appendingPathComponent(".slice-\(UUID())")
-                        defer { try? FileManager.default.removeItem(at: staged) }
-                        try FileManager.default.copyItem(at: slice, to: staged)
-                        try BuildIO.publishWorkerFile(staged, cached)
-                    }
-                    slices.append(slice)
-                }
-                if !typecheck { try BinarySlices.assemble(worker, slices) }
-            }
-        }
-
-        // Each optimized Worker uses one WMO frontend; its flags and binary
-        // identity are independent of how many other Workers are built.
-        if !typecheck, ids.count > 1, jobs > 1 {
-            let queue = OperationQueue()
-            queue.maxConcurrentOperationCount = min(jobs, ids.count)
-            let failures = Failures()
-            for (index, id) in ids.enumerated() {
-                queue.addOperation {
-                    do { try buildOne(id) } catch { failures.record(index, error) }
-                }
-            }
-            queue.waitUntilAllOperationsAreFinished()
-            if let error = failures.first { throw error }
-        } else {
-            for id in ids { try buildOne(id) }
-        }
-    }
-
-    private final class Failures: @unchecked Sendable {
-        private let lock = NSLock()
-        private var errors: [Int: Error] = [:]
-        func record(_ index: Int, _ error: Error) {
-            lock.lock()
-            errors[index] = error
-            lock.unlock()
-        }
-        var first: Error? {
-            lock.lock()
-            defer { lock.unlock() }
-            return errors.min(by: { $0.key < $1.key })?.value
-        }
-    }
-
     static func run(_ command: String, _ args: [String]) throws -> Bool {
         switch command {
         case "prepare-worker-inputs":
@@ -235,8 +151,6 @@ enum DirectWorkers {
                 : try inputs(root: root, moduleDirectory: URL(fileURLWithPath: args[2]))
             try inputs.binding.write(toFile: args.last!, atomically: true, encoding: .utf8)
             FileHandle.standardOutput.write(try JSONEncoder().encode(inputs.sources.map(\.path)))
-        case "build-swift-workers":
-            try buildSelection(args)
         case "build-swift-worker":
             let usage = "build-swift-worker ROOT ID OUTPUT [--compiler PATH] [--target TRIPLE] [--typecheck] [--debug] [--source-override NAME PATH]"
             guard args.count >= 3 else { throw BuildToolError(usage) }

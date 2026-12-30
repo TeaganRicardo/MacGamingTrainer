@@ -141,6 +141,7 @@ package final class TrainerBackendSession {
         /// Only a module that declares it is asked to settle a lost outcome.
         let recoversLostOutcomes: Bool
         let scriptURL: URL
+        let installedPack: Bool
         let applyPayload: ([String: Any]) -> Void
         let applyDecodedReply: ((BackendReply) -> Bool)?
         let applyStalePayload: (([String: Any], Bool) -> Void)?
@@ -159,7 +160,7 @@ package final class TrainerBackendSession {
         // The diagnostic, presentation arguments, recovery path and payloads
         // stay out: they can quote paths, save values or system-language text.
         func logOutcome(id: String, command: String, failure: BackendFailure?, scoped: Bool) {
-            guard descriptor.swiftWorker else { return }
+            guard installedPack else { return }
             // A refusal reporting an earlier record did not run this request.
             let outcome = failure.map { $0.outcomeUnknown && !$0.earlierAction ? "unknown" : "error" } ?? "success"
             var record = ["request_id": id, "command": Self.logIdentifier(command), "outcome": outcome]
@@ -177,7 +178,7 @@ package final class TrainerBackendSession {
         // ID or quote an untrusted field from an invalid response.
         func logClientFailure(_ label: String, _ failure: BackendFailure) {
             let message = "\(label) [\(failure.code)]"
-            backendLog(descriptor.swiftWorker ? message : "\(message): \(failure.diagnostic ?? failure.presentation)")
+            backendLog(installedPack ? message : "\(message): \(failure.diagnostic ?? failure.presentation)")
         }
 
         /// A command or failure code as written in the code base: 1 to 64
@@ -192,17 +193,7 @@ package final class TrainerBackendSession {
         }
     }
 
-    #if MGT_DEVELOPMENT_WORKER
-    private var client: BackendClient
-    private var developmentWorker: DevelopmentWorker?
-    private var previousWorker: (client: BackendClient, artifact: DevelopmentWorker?)?
-    private(set) var preparingWorker = false
-    private var replacingWorker = false
-    private var startupFailed = false
-    private var retiredWorker: CheckedContinuation<Void, Never>?
-    #else
     private let client: BackendClient
-    #endif
     private let packagedWorker: (id: String, executable: URL, manifest: URL)?
     private let standaloneContract: (descriptor: GameModuleDescriptor, admission: TrainerCommandAdmissionTable,
                                      recoversLostOutcomes: Bool)?
@@ -283,9 +274,7 @@ package final class TrainerBackendSession {
     /// An external pack is one verified contract: its Worker path, target
     /// ownership, descriptor, recovery and admission all come from its manifest.
     package convenience init(packLocation: GamePackLocation) throws {
-        guard let manifest = packLocation.manifest else {
-            throw GamePackValidationError.unreadableManifest("Standalone session requires a pack.json manifest.")
-        }
+        let manifest = packLocation.manifest
         self.init(packLocation: packLocation, descriptor: try packLocation.makeDescriptor(),
                   admission: try packLocation.makeCommandAdmissionTable(),
                   recoversLostOutcomes: manifest.capabilities.recoversLostOutcomes)
@@ -299,20 +288,6 @@ package final class TrainerBackendSession {
             packagedWorker: (packLocation.moduleID, packLocation.workerExecutableURL, packLocation.manifestURL),
             standaloneContract: (descriptor, admission, recoversLostOutcomes),
             acquireTargetOwnership: { try TrainerTargetOwnership.acquire(for: descriptor) }
-        )
-    }
-
-    /// The generated binding chooses the executable once per context, including during recovery.
-    convenience init(
-        bundledFor descriptor: GameModuleDescriptor,
-        contentsURL: URL = Bundle.main.bundleURL.appendingPathComponent("Contents"),
-        acquireTargetOwnership: (() throws -> TrainerTargetOwnership.Acquisition)? = nil
-    ) {
-        let location = GamePackLocation.bundled(moduleID: descriptor.id, contentsURL: contentsURL)
-        self.init(
-            client: BackendClient(process: BackendProcess(executableURL: location.workerExecutableURL)),
-            packagedWorker: (location.moduleID, location.workerExecutableURL, location.manifestURL),
-            acquireTargetOwnership: acquireTargetOwnership
         )
     }
 
@@ -417,9 +392,6 @@ package final class TrainerBackendSession {
     /// `restart()` needs the configuration recorded by a `start()` that got
     /// past script resolution; before that, a restart request is a no-op.
     var canRestart: Bool {
-        #if MGT_DEVELOPMENT_WORKER
-        if replacingWorker || startupFailed { return false }
-        #endif
         return !terminationRequested && configuration != nil
     }
 
@@ -452,6 +424,7 @@ package final class TrainerBackendSession {
             descriptor: descriptor,
             recoversLostOutcomes: standaloneContract?.recoversLostOutcomes ?? recoversLostOutcomes,
             scriptURL: scriptURL,
+            installedPack: standaloneContract != nil,
             applyPayload: applyPayload,
             applyDecodedReply: applyDecodedReply,
             applyStalePayload: applyStalePayload,
@@ -599,14 +572,6 @@ package final class TrainerBackendSession {
         let requiresTrustedTarget = packRule?.requiresTrustedTarget(connected: connected)
             ?? requiresTrustedTarget
         let requiresTargetOwnership = packRule?.requiresTargetOwnership ?? requiresTargetOwnership
-        #if MGT_DEVELOPMENT_WORKER
-        if replacingWorker || startupFailed {
-            failed?(BackendFailure(code: "backend_unavailable", presentation: "host.backend.error.unavailable",
-                                   diagnostic: nil, recoveryPath: nil, presentationArguments: []))
-            completion?(false)
-            return
-        }
-        #endif
         if requiresTrustedTarget || requiresTargetOwnership, let issue = targetOwnershipIssue {
             configuration?.log("Target ownership unavailable for \(command): \(issue.key)")
             updateStatus {
@@ -737,12 +702,6 @@ package final class TrainerBackendSession {
         restartPending = false
         self.suppressTerminationError = suppressTerminationError
         client.stop()
-        #if MGT_DEVELOPMENT_WORKER
-        if terminationRequested {
-            previousWorker = nil
-            developmentWorker = nil
-        }
-        #endif
     }
 
     func beginTermination() {
@@ -1027,16 +986,13 @@ package final class TrainerBackendSession {
     private func resolveScriptURL(_ descriptor: GameModuleDescriptor, _ backendScriptURL: URL?) throws -> URL {
         let scriptURL: URL
         if let packagedWorker {
-            guard descriptor.swiftWorker, packagedWorker.id == descriptor.id,
+            guard packagedWorker.id == descriptor.id,
                   FileManager.default.isExecutableFile(atPath: packagedWorker.executable.path) else {
                 throw BackendDiagnostic.fixedError(
                     "Packaged worker is unavailable for \(descriptor.id): \(packagedWorker.executable.path)",
                     domain: "TrainerBackendSession", code: 4)
             }
             scriptURL = packagedWorker.manifest
-        } else if descriptor.swiftWorker {
-            throw BackendDiagnostic.fixedError("No Swift worker configured for \(descriptor.id).",
-                                               domain: "TrainerBackendSession", code: 4)
         } else if let backendScriptURL {
             scriptURL = backendScriptURL
         } else {
@@ -1068,11 +1024,7 @@ package final class TrainerBackendSession {
                 }
             }
         }
-        #if MGT_DEVELOPMENT_WORKER
-        let entry = developmentWorker?.manifest ?? configuration.scriptURL
-        #else
         let entry = configuration.scriptURL
-        #endif
         try client.start(
             scriptURL: entry,
             requirement: configuration.descriptor.protocolRequirement,
@@ -1092,9 +1044,6 @@ package final class TrainerBackendSession {
             },
             onReply: { [weak self] reply in
                 guard let self else { return }
-                #if MGT_DEVELOPMENT_WORKER
-                if self.replacingWorker { return } // Private hello, not a module payload.
-                #endif
                 reply.admittedObservation = self.activeRequestTargetObservationID
                 if reply.success { self.automaticRecoveryAttempts = 0 }
                 self.updateStatus {
@@ -1177,7 +1126,7 @@ package final class TrainerBackendSession {
                             $0.errorArguments = coreOwned ? [] : failure.presentationArguments
                         }
                     }
-                    if !configuration.descriptor.swiftWorker {
+                    if !configuration.installedPack {
                         let diagnostic = failure.diagnostic ?? failure.presentation
                         let write = epochMatches && accepted ? configuration.backendLog
                             : (configuration.unscopedBackendLog ?? configuration.backendLog)
@@ -1252,9 +1201,6 @@ package final class TrainerBackendSession {
                 if !supported { self?.logLifecycle?.availability(false) }
             }
         )
-        #if MGT_DEVELOPMENT_WORKER
-        if replacingWorker { return } // Publish only after the replacement's own hello.
-        #endif
         lifecycleID = UUID()
         updateStatus {
             $0.backendAvailable = true
@@ -1277,14 +1223,6 @@ package final class TrainerBackendSession {
                                  event: previous.event, availability: previous.availability)
             previous.availability(nil)
         }
-        #if MGT_DEVELOPMENT_WORKER
-        if replacingWorker {
-            configuration.resetGameState()
-            retiredWorker?.resume()
-            retiredWorker = nil
-            return
-        }
-        #endif
         let mismatch = !status.protocolCompatible
         let manualRestart = restartPending
         restartPending = false
@@ -1403,119 +1341,10 @@ package final class TrainerBackendSession {
     }
 }
 
-#if MGT_DEVELOPMENT_WORKER
-extension TrainerBackendSession {
-    private func retireDevelopmentWorker() async {
-        guard client.isStarted else { return }
-        await withCheckedContinuation { continuation in
-            retiredWorker = continuation
-            stop()
-        }
-    }
-
-    /// All decisions about the live session stay on its owning actor. Building
-    /// and preflighting can take time; repeat admission before retiring anything.
-    func replaceDevelopmentWorker(
-        rollback: Bool, workspaceOpen: () -> Bool, willRestart: () -> Void
-    ) async throws -> [String: Double] {
-        typealias Failure = DevelopmentWorker.Failure
-        // The legacy candidate's module.json snapshot cannot authorize a
-        // standalone declared workbench. The normal pack lifecycle does.
-        guard standaloneContract == nil else { throw Failure.standalonePack }
-        guard !preparingWorker, let configuration else { throw Failure.busy }
-        let generation = lifecycleID
-        func admit() throws {
-            guard !terminationRequested, !restartPending, recoveryTask == nil, generation == lifecycleID,
-                  hasTargetOwnership,
-                  client.canHandOff, !status.busy, (client.isRunning || (rollback && startupFailed)) else {
-                throw Failure.busy
-            }
-            guard !workspaceOpen() else { throw Failure.workspace }
-        }
-        try admit()
-        preparingWorker = true
-        defer { preparingWorker = false }
-        let now = BackendOperationProfile.now
-        let started = now()
-        let next: (client: BackendClient, artifact: DevelopmentWorker?)
-        if rollback {
-            guard let previousWorker else { throw Failure.missing }
-            next = previousWorker
-        } else {
-            let candidate = try await DevelopmentWorker.build(gameID: configuration.descriptor.id)
-            next = (BackendClient(process: BackendProcess(executableURL: candidate.executable,
-                                                         argumentsPrefix: [])), candidate)
-        }
-        let built = now()
-        try await next.artifact?.verify(configuration.descriptor)
-        try admit()
-
-        let handingOff = now()
-        replacingWorker = true
-        defer { replacingWorker = false }
-        // A user-initiated rollback can fail too. Protect the outgoing working
-        // build, but never replace it with a worker that failed to start.
-        if !startupFailed { previousWorker = (client, developmentWorker) }
-        willRestart()
-        invalidateTargetObservation()
-        updateStatus {
-            $0.backendAvailable = false
-            $0.backendProtocolVersion = nil
-            $0.backendModuleProtocolVersion = nil
-            $0.busy = true
-            $0.interaction = .barrier
-            $0.operation = TrainerTextToken(key: "host.restartBackend")
-        }
-        await retireDevelopmentWorker()
-        let retired = now()
-        guard !terminationRequested else { throw Failure.busy }
-        client = next.client
-        developmentWorker = next.artifact
-        activeRequestRequiresTrustedTarget = false
-        activeRequestID = nil
-        activeRequestOperation = nil
-        activeRequestTargetLifetimeID = nil
-        activeRequestTargetObservationID = nil
-        do {
-            try startClient(clearStatus: false, recoveryNotice: nil)
-            let ok = await withCheckedContinuation { continuation in
-                client.sendHello { continuation.resume(returning: $0) }
-            }
-            guard ok, client.isRunning, !terminationRequested else { throw Failure.startup }
-        } catch {
-            await retireDevelopmentWorker()
-            startupFailed = true
-            publishStartupFailure(error, log: configuration.log)
-            throw Failure.startup
-        }
-        let greeted = now()
-        startupFailed = false
-        automaticRecoveryAttempts = 0
-        if rollback { previousWorker = nil }
-        lifecycleID = UUID()
-        replacingWorker = false
-        updateStatus {
-            $0.backendAvailable = true
-            $0.backendProtocolVersion = client.negotiatedHostProtocolVersion ?? configuration.descriptor.expectedHostProtocolVersion
-            $0.backendModuleProtocolVersion = client.negotiatedModuleProtocolVersion ?? configuration.descriptor.requiredModuleProtocolVersion
-            $0.protocolCompatible = true
-            $0.busy = false
-            $0.operation = TrainerTextToken(key: "")
-            $0.errorCode = nil
-            $0.error = ""
-            $0.errorArguments = []
-            $0.notice = "host.backend.notice.restarted"
-        }
-        renewLogLifecycle()
-        return ["build_seconds": built - started, "preflight_seconds": handingOff - built,
-                "handoff_seconds": retired - handingOff, "hello_seconds": greeted - retired]
-    }
-}
-#endif
 
 
 /// A game presentation consumes the same lifecycle vocabulary regardless of
-/// whether an event comes from a built-in or future installed Worker.
+/// which installed Worker emits the event.
 @MainActor
 package protocol TrainerLifecycleSource: AnyObject {
     var canObserveLifecycle: Bool? { get }

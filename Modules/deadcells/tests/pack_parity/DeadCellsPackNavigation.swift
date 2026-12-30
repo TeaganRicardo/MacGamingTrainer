@@ -19,7 +19,7 @@ enum DeadCellsPackNavigation {
             ("progression", ["bossStemCells", "forgeLevel", "forgeInvestedPlusPlus", "forgeInvestedS", "recyclingLevel", "goldReservesLevel", "unlockBlueprint", "unlockRune", "unlockOutfit", "collectorProgress"]),
         ]
         let management = ["refreshStatus", "saveEditor", "saveManagement", "disableAll", "profiles", "shortcuts",
-                          "log", "diagnostics", "logHistory", "clearLogs", "file-transform"]
+                          "log", "diagnostics", "logHistory", "clearLogs"]
         let rules = model.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
             if case let .metrics(metrics, _, _) = group { return metrics }; return []
         }

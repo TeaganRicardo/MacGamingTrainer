@@ -369,7 +369,6 @@ final class GamePackManifestTests: XCTestCase {
             )
         )
         XCTAssertEqual(descriptor.requiredModuleProtocolVersion, 1)
-        XCTAssertTrue(descriptor.swiftWorker)
         XCTAssertTrue(descriptor.supportsSaveManagement)
 
         let table = try validated.makeCommandAdmissionTable()

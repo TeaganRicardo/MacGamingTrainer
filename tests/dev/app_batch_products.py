@@ -79,7 +79,7 @@ with_app_build_batch build_many "$@"
                 ["bash", "-c", script, "exercise", *selections], cwd=root, capture_output=True, text=True,
                 env={**os.environ, "ROOT": str(root), "MGT_BUILD_ROOT": str(root), "SDK": "/fixture-sdk",
                      "SWIFTC": str(compiler), "BUILD_TOOL": str(native), "OUTPUT": str(output),
-                     "PYTHON": sys.executable, "BUILD_MODE": "release", "DEVELOPMENT_WORKER": "0",
+                     "PYTHON": sys.executable, "BUILD_MODE": "release",
                      "SWIFT_JOBS": str(budget), "FIXTURE_CPU": str(budget),
                      "CALL_LOG": str(call_log),
                      "FAIL_NAME": failure}, timeout=90)

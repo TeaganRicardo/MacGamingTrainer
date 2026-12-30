@@ -206,7 +206,7 @@ def check_module_layout(game_id: str, *, expected_lua: tuple[str, ...], root: Pa
     manifest_path = module / "module.json"
     assert find_module_manifest(game_id, root=root) == manifest_path
     build = load_manifest(game_id)
-    assert build.frontend is None and not (module / "frontend").exists()
+    assert "frontend" not in build.normalized and not (module / "frontend").exists()
     assert build.requirements.swift_worker
     assert root / build.requirements.entitlements == module / "signing/trainer-entitlements.plist"
     assert build.requirements.lua_scripts == expected_lua

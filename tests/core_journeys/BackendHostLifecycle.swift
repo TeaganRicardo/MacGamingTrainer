@@ -947,11 +947,13 @@ private func checkReplyCallbacks(args: [String]) throws {
 
 @MainActor
 private func checkSessionRecovery(args: [String]) throws {
-    // The disposable App's helper is this same native harness. Accept only the
-    // packaged manifest and module arguments, never Python flags or a script.
+    // The disposable Pack worker is this same native harness. Accept only its
+    // manifest and module arguments, never Python flags or another script.
     if args.count == 4 && args[2] == "--game" && args[3] == "test" {
         let manifest = URL(fileURLWithPath: args[1])
-        guard try String(contentsOf: manifest, encoding: .utf8) == "owned" else { fail("wrong manifest") }
+        let declaration = try JSONDecoder().decode(GamePackManifest.self, from: Data(contentsOf: manifest))
+        guard manifest.lastPathComponent == GamePackManifest.fileName, declaration.id == "test",
+              declaration.moduleProtocolVersion == 5, declaration.worker.path == "worker/test-worker" else { fail("wrong pack manifest") }
         while let line = readLine() {
             let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
             var result: [String: Any] = ["native": true]
@@ -1092,42 +1094,53 @@ private func checkSessionRecovery(args: [String]) throws {
         if !waitUntil(waitBudget, { !client.isStarted }) { fail("\(game): fixture did not stop") }
     }
 
-    // Keep an unrelated script worker running. Neither a missing packaged helper
-    // nor a missing manifest may redirect a selected module to that worker.
+    // A missing installed Pack component must not redirect the selected module
+    // to the unrelated injected peer, even when that peer's path is supplied.
     do {
-        let contents = URL(fileURLWithPath: worker).deletingLastPathComponent().appendingPathComponent("测试 App/Contents")
-        let helper = contents.appendingPathComponent("Helpers/test-worker")
-        let manifest = contents.appendingPathComponent("Resources/Modules/test/module.json")
-        let native = GameModuleDescriptor(id: "test", displayName: "", targetProcessName: "", targetBundleIdentifier: "",
-                                          expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 5,
-                                          swiftWorker: true, supportsSaveManagement: false)
+        let directory = URL(fileURLWithPath: worker).deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent("测试.mgtpack")
+        let helper = directory.appendingPathComponent("worker/test-worker")
+        let manifest = directory.appendingPathComponent(GamePackManifest.fileName)
         let fm = FileManager.default
         try fm.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fm.createDirectory(at: manifest.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let selected = TrainerBackendSession(bundledFor: native, contentsURL: contents)
+        try fm.copyItem(at: URL(fileURLWithPath: args[0]), to: helper)
+        let workerBytes = try Data(contentsOf: helper)
+        let hash = try GamePackValidator.sha256Hex(of: workerBytes)
+        let declaration = GamePackManifest(
+            packSchemaVersion: GamePackManifest.currentSchemaVersion,
+            id: "test", displayName: "Owned Worker Fixture", packVersion: "1.0.0", moduleProtocolVersion: 5,
+            hostProtocolRange: .init(exact: 6), requiredCoreCapabilities: ["file_channel_v1"],
+            worker: .init(path: "worker/test-worker", architectures: ["arm64", "x86_64"], sha256: hash,
+                          signingIdentifier: "com.example.mgt.test-worker"),
+            targetApplication: .init(processName: "MGT Fixture", bundleIdentifier: "com.example.mgt.test"),
+            steamAppId: nil, saveManagement: nil, supportedBuild: nil,
+            capabilities: .init(recoversLostOutcomes: false, quitResetSettingsPaths: [], presentationKeyPrefix: "ownedFixture."),
+            commands: [], resources: [], files: [.init(path: "worker/test-worker", sha256: hash, bytes: Int64(workerBytes.count))])
+        let manifestBytes = try JSONEncoder().encode(declaration)
+        try manifestBytes.write(to: manifest)
+        let location = try GamePackLocation.loadStandalonePack(at: directory)
+        let native = try location.makeDescriptor()
+        let selected = try TrainerBackendSession(packLocation: location)
         func startSelected() throws {
             try selected.start(descriptor: native, backendScriptURL: URL(fileURLWithPath: worker),
                                applyPayload: { _ in }, resetGameState: {}, log: { _ in })
         }
         for missing in [helper, manifest] {
+            let kept = missing == helper ? workerBytes : manifestBytes
+            try fm.removeItem(at: missing)
             do {
                 try startSelected()
-                fail("missing worker component fell back to script")
+                fail("missing Pack component fell back to injected peer")
             } catch {
                 guard selected.currentStatus.isStartFailure, !selected.isStarted,
                       error.localizedDescription.contains(missing.path) else { fail("bad startup diagnostic: \(error)") }
             }
-            if missing == helper {
-                try fm.copyItem(at: URL(fileURLWithPath: args[0]), to: helper)
-            } else {
-                try "owned".write(to: manifest, atomically: true, encoding: .utf8)
-            }
+            try kept.write(to: missing)
+            if missing == helper { try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path) }
         }
-        // Neither a packaged module without a Swift binding nor an injected client without
-        // its explicit entrypoint may discover another worker.
-        let unbound = TrainerBackendSession(bundledFor: descriptor, contentsURL: contents)
+        // Neither an incompatible Pack descriptor nor an injected client
+        // without its explicit fixture entrypoint may discover another worker.
         let injected = TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: helper)))
-        for (candidate, entry) in [(unbound, Optional(URL(fileURLWithPath: worker))), (injected, nil)] {
+        for (candidate, entry) in [(selected, Optional(URL(fileURLWithPath: worker))), (injected, nil)] {
             do {
                 try candidate.start(descriptor: descriptor, backendScriptURL: entry, applyPayload: { _ in },
                                     resetGameState: {}, log: { _ in })

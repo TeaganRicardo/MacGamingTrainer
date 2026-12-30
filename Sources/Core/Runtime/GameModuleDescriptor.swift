@@ -8,7 +8,6 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
     let targetExecutablePathSuffix: String
     package let expectedHostProtocolRange: BackendHostProtocolRange
     package let requiredModuleProtocolVersion: Int?
-    let swiftWorker: Bool
     let supportsSaveManagement: Bool
 
     package var expectedHostProtocolVersion: Int { expectedHostProtocolRange.maximum }
@@ -23,7 +22,7 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
     }
 
     /// A negotiated module revision is explicit: pass nil only when the selected
-    /// runtime is allowed to choose its own revision. Bundled generated bindings
+    /// runtime is allowed to choose its own revision. Installed Pack manifests
     /// supply their full target identity, revision and Save capability.
     package init(
         id: String,
@@ -33,7 +32,6 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         targetExecutablePathSuffix: String = "",
         expectedHostProtocolRange: BackendHostProtocolRange,
         expectedModuleProtocolVersion: Int?,
-        swiftWorker: Bool = false,
         supportsSaveManagement: Bool
     ) {
         self.id = id
@@ -43,7 +41,6 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         self.targetExecutablePathSuffix = targetExecutablePathSuffix
         self.expectedHostProtocolRange = expectedHostProtocolRange
         self.requiredModuleProtocolVersion = expectedModuleProtocolVersion
-        self.swiftWorker = swiftWorker
         self.supportsSaveManagement = supportsSaveManagement
     }
 
@@ -55,7 +52,6 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
         targetExecutablePathSuffix: String = "",
         expectedHostProtocolVersion: Int,
         expectedModuleProtocolVersion: Int?,
-        swiftWorker: Bool = false,
         supportsSaveManagement: Bool
     ) {
         self.init(
@@ -66,7 +62,6 @@ package struct GameModuleDescriptor: Identifiable, Hashable, Sendable {
             targetExecutablePathSuffix: targetExecutablePathSuffix,
             expectedHostProtocolRange: BackendHostProtocolRange(exact: expectedHostProtocolVersion),
             expectedModuleProtocolVersion: expectedModuleProtocolVersion,
-            swiftWorker: swiftWorker,
             supportsSaveManagement: supportsSaveManagement
         )
     }

@@ -43,7 +43,7 @@ On Apple silicon the Intel game requires Rosetta. Open Hades from Steam or the t
 
 Build and install the Dead Cells pack from `Modules/deadcells`. It uses the Swift Worker and Direct.
 
-On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Before connecting you can configure desired settings, edit saves, and open Workshop Export. The installed game files stay unchanged.
+On Apple silicon the Intel game requires Rosetta. Open Dead Cells from Steam or the trainer and connect to the supported build; once you are in a run, live controls become available. A new game process needs a first connection, and a healthy session can reconnect to the existing mailbox. Before connecting you can configure desired settings and edit saves. The installed game files stay unchanged.
 
 ## DAVE THE DIVER
 
@@ -101,10 +101,10 @@ For a standalone Worker, use the same native builders without building the Host:
 
 ```bash
 bash Tools/build_swift_worker.sh hades --output /tmp/hades-worker
-bash Tools/build_swift_worker.sh hades --development --output /tmp/hades-dev-worker
+bash Tools/build_swift_worker.sh hades --debug --output /tmp/hades-debug-worker
 ```
 
-The ordinary command uses the same native compiler as the packaged Worker, including in a module-only export. The development command keeps per-file incremental objects in the checkout. To replace an installed Worker, rebuild and drop its verified pack again; Core applies the same replacement and rollback rules even when a local development build retains its pack version. See the [development loop](docs/development/worker-loop.md).
+Both commands use the same native compiler as the packaged Worker, including in a module-only export. To try a changed Worker in Core, rebuild and drop its verified pack again; normal Pack replacement and rollback apply even when a local build retains its pack version. See the [development loop](docs/development/worker-loop.md).
 
 
 ## Repository guide

@@ -165,7 +165,7 @@ enum BuildNative {
         }
         var sources = try inputs.map { source in
             let relative = source.path.dropFirst(directory.path.count + 1)
-            return "\(try BuildDevelopmentWorkers.hash(source))  \(relative)\n"
+            return "\(try BuildFixtureWorkers.hash(source))  \(relative)\n"
         }
         for path in other.sorted() {
             let file = URL(fileURLWithPath: path)
@@ -178,10 +178,10 @@ enum BuildNative {
             let common = zip(directory.pathComponents, file.pathComponents).prefix(while: ==).count
             let up = String(repeating: "../", count: directory.pathComponents.count - common)
             let down = file.pathComponents.dropFirst(common).joined(separator: "/")
-            sources.append("\(try BuildDevelopmentWorkers.hash(file))  \(up)\(down)\n")
+            sources.append("\(try BuildFixtureWorkers.hash(file))  \(up)\(down)\n")
         }
         try Data(sources.joined().utf8).write(to: list)
-        return try BuildDevelopmentWorkers.hash(list)
+        return try BuildFixtureWorkers.hash(list)
     }
     static func nativeUUID(_ url: URL, arch: String) throws -> [UInt8] {
         let bytes = [UInt8](try Data(contentsOf: url))

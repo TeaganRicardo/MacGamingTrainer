@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKER = ROOT / "Modules/deadcells/worker"
-WORKSHOP = WORKER / "Workshop"
+CATALOG = WORKER / "Catalog"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from swift_build import build_probe  # noqa: E402
 
@@ -1562,7 +1562,7 @@ def build_live_commands_fixture(work):
         WORKER / "DeadCellsLiveCommands.swift", WORKER / "DeadCellsPreferences.swift",
         ROOT / "Sources/Backend/State/WorkerMailboxLifecycle.swift",
         WORKER / "DeadCellsPackSession.swift", WORKER / "DeadCellsPackWorkbench.swift",
-        WORKSHOP / "DeadCellsLiveCatalog.swift",
+        CATALOG / "DeadCellsLiveCatalog.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         ROOT / "Sources/Core/Runtime/WorkbenchState.swift",
         ROOT / "Sources/Backend/State/WorkerObservation.swift",
@@ -1579,7 +1579,7 @@ def check_pack_host_peer(binary, work):
     from PackLivePeer import serve
     fixture = work / "host-peer"
     fixture.mkdir()
-    (fixture / "config.json").write_text(json.dumps({"binary": str(binary), "protocol": 3}))
+    (fixture / "config.json").write_text(json.dumps({"binary": str(binary), "protocol": json.loads((WORKER.parent / "module.json").read_text())["protocolVersion"]}))
     running = {"running": True, "run": 12}
     refused = {**running, "refusePreferences": True}
     next_run = {**running, "run": 13}

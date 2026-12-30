@@ -156,23 +156,12 @@ A catalog lists `groups` (`id`, `names`) and `items` (`id`, `group`, `names`, `p
 | `diagnostics` | `help`: what the checks look at; optional [`passive`](#commands-that-work-without-the-game) | `diagnostics` |
 | `saveEditor` | Optional `icons` by domain ID. Needs `saveManagement` in `module.json` | `save_editor_` + `inventory`, `open`, `target`, `query`, `detail`, `stage`, `unstage`, `review`, `cancel`, `apply`, `close` |
 | `maintenance` | A list of `{id, title, icon, action, confirm?}` | The command of each `action` |
-| `fileTransform` | An editor for one offline file | Its `catalog` and `export` |
 
 Profiles, diagnostics and the Save Editor use the same names, parameters and replies in every pack. Answer them with the shared `ProfileStore`, `WorkerDiagnosticsReport` and `WorkerSave`.
 
 - `load_profile` also returns the complete `workbench`, next to the `profiles` and the `shortcuts` that `save_profile` was given. If the profile was committed but applying it to the game failed, return those `shortcuts` in the failure's state too: Core applies them on their own. An ordinary refusal carries none.
 - To offer replacing a damaged save, declare `save_editor_preview_recovery` and `save_editor_confirm_recovery` together.
 - `maintenance` is for work on the files of a stopped game, such as preparing its signature. Core refuses it while the game runs or starts, and asks first if there is a `confirm` text. The request can wait in a queue, so the Worker must check again that the game is stopped right before it changes anything. Report an `issue` under the entry's ID when there is nothing to do.
-
-`fileTransform` edits the rules of one source file and exports the result to a folder the player picks. The Worker never changes the source. The entry declares `catalog` and `export`, an `icon`, ordered `categories` (`id`, `title`, `icon`), `ruleIcons` by rule ID and `labels`, a prefix ending in a dot for the texts listed in `FileTransform.roles`.
-
-| Request | Reply |
-| --- | --- |
-| `catalog` with `{source}` | `{sourcePath, rules}`. A rule has `id`, `category`, `titleKey`, `value` and `kind`: `boolean`, `integer` (with `minimum`, `maximum`) or `number`, a factor (with bounds and `percentPresentation`: `scale`, `chance` or `discount`) |
-| `catalog` with `{source, preview}` | `{sourcePath, changed, examples}`. By rule ID, `changed` holds the number of places the rule changes and `examples` one `{before, after}` pair of strings |
-| `export` with `{source, destination, changes}` | `{sourcePath, folder, changed}`, with `changed` as above |
-
-`preview` and `changes` map rule IDs to new values. Core refuses a reply whose `sourcePath` is not exactly the requested one. Return `folder` as an absolute path to an existing directory at or inside the selected destination. Core resolves symbolic links before showing the receipt and checks the location again before revealing it in Finder.
 
 ### Shortcuts
 

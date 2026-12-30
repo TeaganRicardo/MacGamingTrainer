@@ -1421,8 +1421,7 @@ def check_core_independence(root: Path) -> None:
             module = pack_declaration(owner)
             module["appResources"] = [{"source": "data/editor.json", "destination": "workbench.json"}]
             write(f"Modules/{owner}/module.json", json.dumps(module))
-            workbench = {"management": {"fileTransform": {}}} if owner == "game_000" else {}
-            write(f"Modules/{owner}/data/editor.json", json.dumps(workbench))
+            write(f"Modules/{owner}/data/editor.json", "{}")
             write(f"Modules/{owner}/tests/test_worker.py", MAC)
         base = commit()
         write(ui, f"let version = {count}")
@@ -1481,18 +1480,6 @@ def check_core_independence(root: Path) -> None:
         end = commit()
         p = planned(root, base, "--macos-plan")
         assert p["app"] and p["packs"] == [] and p["scopes"] == ["core"] and p["compatibility"] == "representative", p
-        base = end
-    for capability_path, mode in (
-        ("Sources/Core/Pack/TrainerFileTransformWindow.swift", "all"),
-        ("Sources/Core/Pack/TrainerFileTransformEditor.swift", "representative"),
-        ("Sources/Core/Input/TrainerFileTransformCatalog.swift", "all"),
-    ):
-        write(capability_path, "let version = 1")
-        end = commit()
-        verification = planned(root, base, "--verify-plan")
-        for p in (verification["portable"], verification["mac"]):
-            assert p["app"] and p["packs"] == [] and p["scopes"] == ["core", "game_000"], p
-            assert p["compatibility"] == mode, p
         base = end
     for contract in ("Sources/Core/Pack/TrainerPackModel.swift", "Sources/Core/Pack/TrainerPackGame.swift",
                      "Sources/Core/Pack/TrainerPackManagement.swift", "Sources/Core/Pack/TrainerPackShortcutActions.swift",

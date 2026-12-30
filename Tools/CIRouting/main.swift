@@ -192,7 +192,6 @@ final class Router {
                 path.hasPrefix("Resources/Localization/") ||
                 ["Sources/Core/Pack/TrainerPackRows.swift", "Sources/Core/Pack/TrainerPackView.swift",
                  "Sources/Core/Pack/TrainerPacksView.swift", "Sources/Core/Pack/TrainerPackSearchEntry.swift",
-                 "Sources/Core/Pack/TrainerFileTransformEditor.swift",
                  "Sources/Core/Save/TrainerSaveEditorView.swift", "Sources/Core/Save/TrainerSaveManagerView.swift",
                  "Sources/Core/Save/TrainerSaveRecoveryView.swift", "Sources/Core/Host/TrainerPresentationLanguage.swift",
                  "Sources/Core/Input/TrainerPercentField.swift", "Sources/Core/Input/TrainerPercentFieldFeedback.swift",
@@ -427,8 +426,7 @@ final class Router {
                 let selected = try artifactPlan(base: base, paths: paths)
                 knownArtifacts = selected
                 (scopes, reason) = classify(paths: paths, facts: facts, artifacts: selected)
-                let capabilityScopes = (try? capabilityConsumerScopes(base: base, paths: paths)) ?? modules
-                let extraScopes = Set(facts.extraScopes).union(capabilityScopes)
+                let extraScopes = Set(facts.extraScopes)
                 if !extraScopes.isEmpty {
                     let merged = Set(scopes).union(extraScopes)
                     scopes = allScopes.filter(merged.contains)

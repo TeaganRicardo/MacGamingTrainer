@@ -27,9 +27,6 @@ compile_swift_modules() {
             -package-name "$SWIFT_PACKAGE_NAME"
             -j "$SWIFT_JOBS"
         )
-        if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
-            arguments+=(-D MGT_DEVELOPMENT_WORKER)
-        fi
         # The optimized compiler also enforces the semantic frontend gate.
         arguments+=(-strict-concurrency=targeted -warnings-as-errors)
         local search_paths=()
@@ -88,7 +85,7 @@ build_app_products() {
     fi
     if [[ -n "${MGT_APP_BUILD_BATCH_DIR:-}" ]]; then
         local recipe
-        recipe="$(printf '%s\0' "$ROOT" "$SWIFTC" "$SDK" "$MIN_MACOS" "$SWIFT_PACKAGE_NAME" "$DEVELOPMENT_WORKER" | shasum -a 256)"
+        recipe="$(printf '%s\0' "$ROOT" "$SWIFTC" "$SDK" "$MIN_MACOS" "$SWIFT_PACKAGE_NAME" | shasum -a 256)"
         batch_products="$MGT_APP_BUILD_BATCH_DIR/${recipe%% *}"
     fi
     local started=$SECONDS binary
