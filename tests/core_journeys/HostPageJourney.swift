@@ -463,12 +463,17 @@ private func verifyLargeSearchResults() {
     let field = TrainerWorkbenchSearchField(
         text: Binding(get: { query.text }, set: { query.text = $0 }),
         placeholder: "Search", clearLabel: "Clear", emptyLabel: "Empty",
-        search: { $0 == "all" ? rows : [rows[0]] },
+        search: { text in
+            if text == "first" { return [rows[0]] }
+            if text == "last" { return [rows.last!] }
+            return rows
+        },
         title: { row in
             rendered.insert(row.id)
             return "Item \(row.id)"
         },
         detail: { _ in "Inventory" }, icon: { _ in .declared("controls") },
+        isAvailable: { query.available || $0.id == rows.last!.id },
         onNavigate: { _ in fail("scrolling a result should not navigate") }
     )
     let host = NSHostingView(rootView: field.trainerTheme(.standard))
@@ -501,6 +506,18 @@ private func verifyLargeSearchResults() {
     waitWindow(host, message: "narrowing a scrolled catalog exposed its one result") {
         guard let document = resultViewport()?.documentView else { return false }
         return document.bounds.height <= clip.bounds.height && clip.bounds.minY == 0
+    }
+
+    // Broadening the query inserts disabled rows above the only navigable
+    // result. Return must still have a visible destination.
+    rendered.removeAll()
+    query.available = false
+    query.text = "last"
+    waitWindow(host, message: "selected the isolated last result") { rendered.contains(rows.last!.id) }
+    query.text = "all"
+    waitWindow(host, message: "the selection stayed visible after broadening the query") {
+        guard let document = scroll.documentView, document.bounds.height > clip.bounds.height else { return false }
+        return clip.bounds.maxY >= document.bounds.height - 1
     }
 }
 

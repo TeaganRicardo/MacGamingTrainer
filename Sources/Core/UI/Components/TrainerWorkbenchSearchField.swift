@@ -60,6 +60,16 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         entries.compactMap { canNavigate($0) ? $0.id : nil }
     }
 
+    private struct SelectedRow: Equatable {
+        let id: Entry.ID
+        let index: Int
+    }
+
+    private func selectedRow(in entries: [Entry]) -> SelectedRow? {
+        guard let id = presentation.selectedID, let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        return SelectedRow(id: id, index: index)
+    }
+
     // The presentation coordinator's availability predicate means eligible
     // for selection, not whether the destination's action is enabled.
     private func locate(_ entry: Entry) {
@@ -153,8 +163,10 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                 .frame(height: 312)
                 .animation(TrainerMotion.animation(.transientFeedback),
                            value: entries.isEmpty)
-                .onChange(of: presentation.selectedID) { _, id in
-                    if let id { scroll.scrollTo(id) }
+                // A broader query can move the same selection past hundreds
+                // of rows. Count every displayed row, including disabled ones.
+                .onChange(of: selectedRow(in: entries), initial: true) { _, row in
+                    if let row { scroll.scrollTo(row.id) }
                 }
                 // Track availability on the entries being displayed. A retained
                 // page with a dismissed popover has no selection to maintain.
