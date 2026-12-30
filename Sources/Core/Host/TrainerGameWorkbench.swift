@@ -120,10 +120,13 @@ package final class TrainerModuleServices: ObservableObject {
         _ reply: BackendReply,
         saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil
     ) {
-        guard reply.success, let payload = reply.result,
-              let report = TrainerDiagnosticReport.extract(from: payload) else { return }
+        guard reply.success else { return }
         guard session.acceptsCurrentReply(reply) else {
             feedback.present(TrainerTextToken(key: "host.diagnostics.targetChanged"), tone: .warning)
+            return
+        }
+        guard let payload = reply.result, let report = TrainerDiagnosticReport.extract(from: payload) else {
+            feedback.present(TrainerTextToken(key: "host.diagnostics.unreadable"), tone: .warning)
             return
         }
         let observed = targetObservation

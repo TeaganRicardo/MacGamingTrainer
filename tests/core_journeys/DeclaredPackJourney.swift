@@ -594,6 +594,73 @@ private func verifyMultiplierLabelHelp(_ model: TrainerPackModel, _ localization
     }
 }
 
+@MainActor
+private func verifyDiagnosticReceipts(_ model: TrainerPackModel, admitted: BackendReply) throws {
+    func receipt(_ payload: [String: Any], current: Bool = true, command: String = "diagnostics") throws -> BackendReply {
+        var reply = BackendReply(requestID: UUID().uuidString, command: command,
+            hostProtocolVersion: admitted.hostProtocolVersion, moduleProtocolVersion: admitted.moduleProtocolVersion,
+            gameID: admitted.gameID, operation: .init(key: "host.diagnostics.title"), announceSuccess: false, success: true,
+            projectedResult: payload, projectedState: nil, deferredBody: nil, failure: nil,
+            targetScope: admitted.targetScope, hello: nil, save: nil,
+            managementPayload: try JSONSerialization.data(withJSONObject: ["result": payload]))
+        reply.targetAccepted = admitted.targetAccepted
+        reply.admittedObservation = current ? admitted.admittedObservation : UUID()
+        return reply
+    }
+    let passed: [String: Any] = ["name": "probe.old", "ok": true, "detail": "probe.cached"]
+    let failed: [String: Any] = ["name": "probe.new", "ok": false, "detail": "probe.current"]
+    let nested = try receipt(["diagnostics": ["checks": [passed]]])
+    model.applyManagementReply(nested)
+    guard model.management.checks.map(\.ok) == [true] else { fail("nested diagnostics not applied") }
+    let flat = try receipt(["checks": [failed], "untouched": 42])
+    model.applyManagementReply(flat)
+    let fresh = model.management.checks
+    guard fresh.map(\.ok) == [false], fresh.first?.name.key == "probe.new" else { fail("flat diagnostics retained an earlier pass") }
+    model.applyManagementReply(try receipt(["diagnostics": ["checks": [passed]]], current: false))
+    guard model.management.checks == fresh else { fail("stale diagnostics replaced current checks") }
+    // A passive route can reuse an existing status command. Its ordinary
+    // polling receipts must not clear the most recent diagnostic checks.
+    let plan = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(#"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+         "management":{"diagnostics":{"help":"referencePack.diagnostics.help","passive":{"command":"status"}}},
+         "sections":[]}
+        """#.utf8))
+    let passive = TrainerPackModel(workbench: plan, commands: model.commands, services: model.services, defaults: InMemoryDefaults())
+    passive.applyManagementReply(nested)
+    let status = try receipt(["checks": [failed]], command: "status")
+    passive.applyManagementReply(status)
+    guard passive.management.checks == fresh else { fail("flat passive diagnostics were ignored") }
+    let poll = try receipt(["connected": false], command: "status")
+    passive.applyManagementReply(poll)
+    passive.finishDiagnostics(try receipt([:], current: false, command: "status"))
+    guard passive.management.checks == fresh else { fail("routine or stale status erased the latest report") }
+    passive.finishDiagnostics(poll)
+    guard passive.management.diagnosticReport == nil else { fail("explicit refresh kept a stale report") }
+    passive.applyManagementReply(try receipt(["diagnostics": ["checks": [passed]]], command: "status"))
+    guard passive.management.checks.map(\.ok) == [true] else { fail("nested passive report did not recover") }
+
+    model.applyManagementReply(nested)
+    let nameless: [String: Any] = ["name": "", "ok": false, "detail": "probe.current"]
+    model.applyManagementReply(try receipt(["diagnostics": ["checks": [passed, nameless]]]))
+    guard model.management.diagnosticReport == nil else { fail("malformed failing check was silently dropped") }
+    model.applyManagementReply(nested)
+    let broken = try receipt(["diagnostics": NSNull(), "checks": [passed]])
+    model.applyManagementReply(broken)
+    guard model.management.diagnosticReport == nil else { fail("malformed nested report fell back to stale checks") }
+    var panelShown = false
+    model.services.exportDiagnosticReply(broken) { _, _, finish in panelShown = true; finish(.cancelled) }
+    guard !panelShown, let warning = model.services.feedback.notice, warning.tone == .warning,
+          warning.text.key == "host.diagnostics.unreadable" else { fail("unreadable export did not explain the failure") }
+    model.services.feedback.dismiss(warning.id)
+    model.applyManagementReply(try receipt(["checks": []]))
+    guard model.management.diagnosticReport == [] else { fail("valid empty diagnostics did not clear the warning") }
+    var exported: Data?
+    model.services.exportDiagnosticReply(flat) { data, _, finish in exported = data; finish(.cancelled) }
+    guard let exported, let report = try JSONSerialization.jsonObject(with: exported) as? [String: Any],
+          report["untouched"] as? Int == 42, (report["checks"] as? [[String: Any]])?.first?["ok"] as? Bool == false
+    else { fail("flat diagnostic export lost raw Worker evidence") }
+}
+
 /// A Core with no game compiled in opens a genuine, separately built pack,
 /// renders its declared native page, receives a real Worker action result, and quits.
 struct DeclaredPackJourney {
@@ -659,6 +726,7 @@ struct DeclaredPackJourney {
                              announceSuccess: false, reply: { received = $0 })
         wait("offline pre-entry baseline") { received?.success == true && context.session.hasNothingPending }
         let base = received!
+        try verifyDiagnosticReceipts(model, admitted: base)
         var payload = base.result!, report = payload[WorkbenchState.payloadKey] as! [String: Any]
         var fields = report["controls"] as! [String: [String: Any]]
         // A Worker refusal can leave the last speed visible. A press must

@@ -147,6 +147,7 @@
 "host.save.namePlaceholder" = "Save Name";
 "host.save.doubleClickRename" = "Double-click to rename";
 "host.save.hotBackup" = "Live Backup";
+"host.save.fileCountOne" = "{0} file";
 "host.save.fileCount" = "{0} files";
 "host.save.invalidBackup" = "Backup verification failed; restore is unavailable";
 "host.save.newerBackup" = "Newer backup format {0}. Restore, edit or delete this backup in a Trainer version that supports its format.";
@@ -285,7 +286,9 @@
 "host.save.retention.warning.cleanup_failed" = "The edit succeeded, but automatic backup cleanup did not finish. Inspect or manage the remaining backups here.";
 "host.save.retention.warning.recovery_pending" = "Automatic cleanup is paused while recovery is unresolved. Inspect recovery copies and pending restore instructions first.";
 "host.save.retention.warning.usage_unavailable" = "Some backup sizes cannot be read, so automatic cleanup is paused. Check file access permissions.";
+"host.save.usage.totalOne" = "{0} backup · {1} in files";
 "host.save.usage.total" = "{0} backups · {1} in files";
+"host.save.usage.automaticOne" = "Automatic retention pool: {0} copy · {1}; protected pre-edit copies: {2} · {3}";
 "host.save.usage.automatic" = "Automatic retention pool: {0} copies · {1}; protected pre-edit copies: {2} · {3}";
 "host.save.usage.recovery" = "Recovery directories: {0} · {1}";
 "host.save.usage.interrupted" = "Interrupted save copies: {0} · {1}";
@@ -301,6 +304,7 @@
 "host.save.allowAutomaticCleanup" = "Allow Automatic Cleanup";
 
 
+"host.diagnostics.unreadable" = "The App couldn’t read the latest diagnostic results. Run diagnostics again.";
 "host.diagnostics.empty" = "No diagnostic results yet.";
 "host.diagnostics.failed" = "Failed";
 "host.diagnostics.unknown" = "Unknown";

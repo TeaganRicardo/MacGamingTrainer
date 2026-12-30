@@ -147,6 +147,7 @@
 "host.save.namePlaceholder" = "存档名称";
 "host.save.doubleClickRename" = "双击重命名";
 "host.save.hotBackup" = "热备份";
+"host.save.fileCountOne" = "{0} 个文件";
 "host.save.fileCount" = "{0} 个文件";
 "host.save.invalidBackup" = "备份校验失败，无法恢复";
 "host.save.newerBackup" = "较新的备份格式 {0}。请使用支持此格式的修改器版本恢复、编辑或删除此备份。";
@@ -285,7 +286,9 @@
 "host.save.retention.warning.cleanup_failed" = "编辑已成功，自动备份整理未完成。备份仍可在此检查和手动管理。";
 "host.save.retention.warning.recovery_pending" = "检测到待确认的恢复状态，自动备份整理已暂停。请先检查恢复副本和待恢复指令。";
 "host.save.retention.warning.usage_unavailable" = "部分备份大小无法读取，自动清理已暂停。请检查备份文件的访问权限。";
+"host.save.usage.totalOne" = "备份 {0} 份 · 文件字节数 {1}";
 "host.save.usage.total" = "备份 {0} 份 · 文件字节数 {1}";
+"host.save.usage.automaticOne" = "自动保留池 {0} 份 · {1}；受保护的编辑前备份 {2} 份 · {3}";
 "host.save.usage.automatic" = "自动保留池 {0} 份 · {1}；受保护的编辑前备份 {2} 份 · {3}";
 "host.save.usage.recovery" = "恢复目录 {0} 个 · {1}";
 "host.save.usage.interrupted" = "中断的存档副本 {0} 份 · {1}";
@@ -301,6 +304,7 @@
 "host.save.allowAutomaticCleanup" = "允许自动整理";
 
 
+"host.diagnostics.unreadable" = "无法读取最新的诊断结果，请重新运行诊断。";
 "host.diagnostics.empty" = "暂无诊断结果。";
 "host.diagnostics.failed" = "未通过";
 "host.diagnostics.unknown" = "未知";

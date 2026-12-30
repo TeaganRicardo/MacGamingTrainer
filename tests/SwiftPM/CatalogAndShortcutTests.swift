@@ -43,6 +43,63 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertFalse(editor.layout.confirmSettingsChange)
     }
 
+    func testWorkbenchSearchFindsLocalizedActionButtonsWithinTheirRows() throws {
+        let data = Data("""
+        {
+          "workbenchVersion":1,"session":{"refresh":{"command":"refresh"}},
+          "sections":[{"id":"tools","title":"tools","icon":"controls","groups":[{"kind":"rows","rows":[
+            {"kind":"action","id":"first","title":"garden","button":"grow","icon":"sprout",
+             "action":{"command":"first"},"searchTerms":["plants"]},
+            {"kind":"action","id":"second","title":"field","button":"grow","icon":"sprout",
+             "action":{"command":"second"}}
+          ]}]}]
+        }
+        """.utf8)
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: data)
+        let labels = ["grow": ["Mature Now", "立即催熟"], "plants": ["Plants", "植物"]]
+        func matches(_ query: String) -> [String] {
+            TrainerPackSearchEntry.matches(query, workbench: workbench) { labels[$0] ?? [$0] }.map(\.id)
+        }
+        XCTAssertEqual(matches("Mature Now"), ["first", "second"])
+        XCTAssertEqual(matches("立即催熟"), ["first", "second"])
+        XCTAssertEqual(matches("植物 mature"), ["first"])
+        XCTAssertEqual(matches("field 催熟"), ["second"])
+        XCTAssertTrue(matches("garden field").isEmpty)
+    }
+
+    func testResourceSearchResolvesSharedLabelsOncePerEditorAndQuery() throws {
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data("""
+        {
+          "workbenchVersion":1,"session":{"refresh":{"command":"refresh"}},
+          "sections":[{"id":"tools","title":"section","icon":"controls","groups":[
+            {"kind":"resourceEditor","editor":{"id":"items","title":"editor","icon":"chest",
+             "count":{"minimum":0,"maximum":10},"action":{"command":"set_item","valueParam":"count"}}}
+          ]}]
+        }
+        """.utf8))
+        let catalog = try JSONDecoder().decode(GamePackWorkbench.ResourceCatalog.self, from: Data("""
+        {"groups":[{"id":"fish","names":{"en":"Fish","zh-CN":"鱼"}}],"items":[
+          {"id":"cod","group":"fish","names":{"en":"Cod","zh-CN":"鳕鱼"},"params":{}},
+          {"id":"tuna","group":"fish","names":{"en":"Tuna","zh-CN":"金枪鱼"},"params":{}}
+        ]}
+        """.utf8))
+        var names = ["editor": "Items", "section": "库存"]
+        var reads: [String: Int] = [:]
+        func matches(_ query: String) -> [String] {
+            TrainerPackSearchEntry.resources(query, workbench: workbench, catalog: { _ in catalog }) { key in
+                reads[key, default: 0] += 1
+                return [names[key]!]
+            }.map(\.item.id)
+        }
+        XCTAssertEqual(matches(" "), ["cod", "tuna"])
+        XCTAssertTrue(reads.isEmpty)
+        XCTAssertEqual(matches("items 库存 鱼"), ["cod", "tuna"])
+        XCTAssertEqual(reads, ["editor": 1, "section": 1])
+        names["editor"] = "Stock"
+        XCTAssertEqual(matches("stock 鳕鱼"), ["cod"])
+        XCTAssertTrue(matches("items").isEmpty)
+    }
+
     func testWorkbenchSearchPresentation() {
         let orderedTerms = [["Éther", "材料"], ["Aether", "materials"], ["éTHER", "材料"]]
         func genericMatches(_ query: String) -> [Int] {
@@ -324,6 +381,32 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: legacy))
         XCTAssertEqual(open(defaults, version: 1).chord(.infiniteItems), layout[.infiniteItems])
 
+        // A complete profile replaces the local layout, including a dormant
+        // alias that the preceding layout could not use. A patch still merges.
+        let historical = layout[.infiniteItems]!
+        let profiles: [([String: Any], Bool)] = [
+            (["_layoutVersion": 1], true),
+            (["_layoutVersion": 1, "autoHarpoon": other.payload], true),
+            (["infiniteBattery": historical.payload, "autoHarpoon": other.payload], true),
+            (["autoHarpoon": other.payload], false),
+        ]
+        for (profile, complete) in profiles {
+            let local = ShortcutMemoryDefaults()
+            local.set(1, forKey: prefix + "layoutVersion")
+            local.set(used.payload, forKey: legacy)
+            local.set(used.payload, forKey: prefix + "autoHarpoon")
+            var active = open(local, version: 1)
+            XCTAssertEqual(stored(legacy, in: local), used)
+            XCTAssertEqual(active.applyProfile(profile, legacyDefaultTables: [["infiniteBattery": historical]],
+                completeLegacyLayouts: [["infiniteBattery", "autoHarpoon"]], legacyActionAliases: aliases), .applied)
+            XCTAssertEqual(active.chord(.infiniteItems), historical)
+            XCTAssertEqual(active.chord(.autoHarpoon), profile["autoHarpoon"] == nil ? layout[.autoHarpoon]! : other)
+            XCTAssertEqual(stored(legacy, in: local), complete ? nil : used)
+            let reopened = open(local, version: 1)
+            XCTAssertEqual(reopened.chord(.autoHarpoon), active.chord(.autoHarpoon))
+            XCTAssertEqual(reopened.chord(.infiniteItems), complete ? historical : used)
+        }
+
         // Profiles follow the same order, with and without a layout version.
         for values in [["_layoutVersion": 1], [:]] as [[String: Any]] {
             var profile = values
@@ -450,6 +533,33 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertTrue(HotkeyChord.defaultShortcut(index: HotkeyChord.defaultShortcutCapacity) == nil)
         let generatedDefaults = (0..<HotkeyChord.defaultShortcutCapacity).compactMap(HotkeyChord.defaultShortcut(index:))
         XCTAssertTrue(Set(generatedDefaults.map { "\($0.keyCode):\($0.modifiers)" }).count == HotkeyChord.defaultShortcutCapacity)
+    }
+
+    func testProfileBooleanFieldsCannotClaimAnUnmodifiedKey() throws {
+        enum Action: String, CaseIterable { case badKey, badMask, a, s }
+        let layout = TrainerHotkeyLayout.defaultLayout(orderedActions: Action.allCases, dedicated: [:])
+        let defaults = ShortcutMemoryDefaults()
+        func open() -> TrainerShortcutStore<Action> {
+            TrainerShortcutStore(orderedActions: Action.allCases, defaultLayout: layout, lockedActions: [:],
+                                 storage: TrainerShortcutStorage(moduleID: "sample", defaults: defaults))
+        }
+        let data = Data(#"""
+        {"result":{"shortcuts":{
+            "badKey":{"keyCode":true,"modifiers":0,"keyLabel":"X"},
+            "badMask":{"keyCode":8,"modifiers":false,"keyLabel":"C"},
+            "a":{"keyCode":0,"modifiers":0,"keyLabel":"A"},
+            "s":{"keyCode":1,"modifiers":0,"keyLabel":"S"}
+        }}}
+        """#.utf8)
+        let shortcuts = try XCTUnwrap(TrainerJSON.receipt(with: data)?.object("result")?["shortcuts"] as? [String: Any])
+        var store = open()
+        XCTAssertEqual(store.applyProfile(shortcuts), .applied)
+        for current in [store, open()] {
+            XCTAssertEqual(current.chord(.badKey), layout[.badKey])
+            XCTAssertEqual(current.chord(.badMask), layout[.badMask])
+            XCTAssertEqual(current.chord(.a), HotkeyChord(keyCode: 0, modifiers: 0, keyLabel: "A"))
+            XCTAssertEqual(current.chord(.s), HotkeyChord(keyCode: 1, modifiers: 0, keyLabel: "S"))
+        }
     }
 
     func testShortcutOverridesAndLayoutVersionIsolation() {

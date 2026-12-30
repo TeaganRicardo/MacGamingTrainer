@@ -64,7 +64,9 @@ package struct TrainerModuleStringTable {
         dropUnfilled: Bool = false,
         map: (Int, String) -> String = { _, value in value }
     ) -> String {
+        guard dropUnfilled || !arguments.isEmpty else { return template }
         let source = template as NSString
+        guard source.range(of: "{", options: .literal).location != NSNotFound else { return template }
         var result = ""
         var cursor = 0
         for match in placeholders.matches(in: template, range: NSRange(location: 0, length: source.length)) {

@@ -57,6 +57,7 @@ package final class TrainerPackLibrary: ObservableObject {
 
     /// Counts drops and removals.
     private var lastRequest = 0
+    private let history = TrainerPackStore.Request.History()
     private var items: [TrainerPackStore.Item] = []
     /// The last look could not list the folder. `items` is what was found before.
     private var unlisted = false
@@ -104,13 +105,17 @@ package final class TrainerPackLibrary: ObservableObject {
         self.log = log
     }
 
-    /// Open the installed packs, then follow the folder.
     isolated deinit {
         for task in trialDeadlines.values { task.cancel() }
         trialDeadlines.removeAll()
     }
 
+    /// Watch before taking the first snapshot. Finder may finish copying
+    /// another Pack while Core verifies and opens the ones already listed.
     package func start() {
+        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        scanning = true
+        watcher = TrainerFolderWatcher(store.directory) { [weak self] in self?.scan() }
         take(Result { try store.items(atLaunch: true) })
         application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, self.pendingReconcile || !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
@@ -134,27 +139,29 @@ package final class TrainerPackLibrary: ObservableObject {
             self.refused = [:]
             self.reconcile()
         }.store(in: &changes)
-        try? FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
-        watcher = TrainerFolderWatcher(store.directory) { [weak self] in self?.scan() }
     }
 
     // MARK: Player actions
 
+    private func nextRequest() -> TrainerPackStore.Request {
+        lastRequest += 1
+        return .init(number: lastRequest, history: history)
+    }
+
     package func install(_ sources: [URL]) {
         let store = store
         notice = nil
-        lastRequest += 1
-        let request = lastRequest
+        let request = nextRequest()
         Task { [weak self] in
             for source in sources {
                 let problem = await Task.detached { () -> TrainerPackStore.Problem? in
-                    do { try store.install(from: source); return nil } catch { return .init(error) }
+                    do { try store.install(from: source, request: request); return nil } catch { return .init(error) }
                 }.value
                 guard let self else { return }
                 if let problem {
                     self.log("Game pack \(source.lastPathComponent) not installed: \(problem)")
                     // A slow earlier request does not talk over the last one.
-                    if request == self.lastRequest { self.notice = problem.token(source.lastPathComponent) }
+                    if request.number == self.lastRequest { self.notice = problem.token(source.lastPathComponent) }
                 }
             }
             self?.scan()
@@ -170,25 +177,23 @@ package final class TrainerPackLibrary: ObservableObject {
         // Folder observations can advance before reconciliation publishes
         // the next rows. Never substitute the newly listed items here.
         guard listed.map(\.removalTarget) == row.removal.targets else { return }
-        lastRequest += 1
-        let request = lastRequest
+        let request = nextRequest()
         // The name may stand for another pack by now.
         guard !unlisted else {
             notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
             scan()
             return
         }
-        let store = store
+        let store = store, gameID = row.gameID
         notice = nil
         Task { [weak self] in
-            // This reads every file of the item once more.
             let failure = await Task.detached { () -> String? in
-                do { for item in listed { try store.remove(item) }; return nil } catch { return String(describing: error) }
+                do { try store.remove(listed, for: gameID, request: request); return nil } catch { return String(describing: error) }
             }.value
             guard let self else { return }
             if let failure {
                 self.log("Game pack \(row.id) not removed: \(failure)")
-                if request == self.lastRequest {
+                if request.number == self.lastRequest {
                     self.notice = TrainerTextToken(key: "host.modules.removeFailed", arguments: [row.name])
                 }
             }
@@ -207,9 +212,7 @@ package final class TrainerPackLibrary: ObservableObject {
         Task { [weak self] in
             let found = await Task.detached { () -> Result<[TrainerPackStore.Item], Error> in Result { try store.items() } }.value
             guard let self else { return }
-            self.scanning = false
             self.take(found)
-            if self.scanAgain { self.scanAgain = false; self.scan() }
         }
     }
 
@@ -225,6 +228,10 @@ package final class TrainerPackLibrary: ObservableObject {
             unlisted = true
             logOnce("Modules folder not listed: \(error)")
         }
+        // Opening a context can briefly run the main loop. Coalesce any
+        // events it delivered without applying a nested, newer scan first.
+        scanning = false
+        if scanAgain { scanAgain = false; scan() }
     }
 
     /// Whether an item is this game's. An unusable one no longer says whose it is, so its name has to do.
@@ -237,15 +244,7 @@ package final class TrainerPackLibrary: ObservableObject {
     /// The usable item of each game. The highest version wins; a tie keeps the one in use.
     private var candidates: [String: TrainerPackStore.Candidate] {
         Dictionary(grouping: items.compactMap(\.candidate), by: \.manifest.id).compactMapValues { offered in
-            offered.max { first, second in
-                let order = first.manifest.packVersion.compare(second.manifest.packVersion, options: .numeric)
-                if order != .orderedSame { return order == .orderedAscending }
-                let current = active[first.manifest.id]
-                func rank(_ offer: TrainerPackStore.Candidate) -> Int {
-                    offer.fingerprint != current?.fingerprint ? 0 : offer.item != current?.item ? 1 : 2
-                }
-                return rank(first) < rank(second)
-            }
+            offered.max { $0.ranksBelow($1, current: active[$0.manifest.id]) }
         }
     }
 
@@ -341,7 +340,7 @@ package final class TrainerPackLibrary: ObservableObject {
 
     /// The player renamed the item. Its content is already in use.
     private func follow(_ item: TrainerPackStore.Candidate, renamedFrom current: TrainerPackStore.Version) {
-        guard item.item != current.item else { return }
+        guard !item.item.utf8.elementsEqual(current.item.utf8) else { return }
         let renamed = TrainerPackStore.Version(manifest: current.manifest, fingerprint: current.fingerprint,
                                                item: item.item, directory: current.directory, lease: current.lease)
         let id = current.manifest.id
@@ -584,7 +583,9 @@ package final class TrainerPackLibrary: ObservableObject {
             return Row(id: id, name: current.manifest.displayName, version: current.manifest.packVersion,
                        status: status, detail: detail, removal: .init(gameID: id, targets: listed.map(\.removalTarget)))
         }
-        for item in items where !active.contains(where: { belongs(item, to: $0.key, named: $0.value.item) && $0.value.item == item.name }) {
+        for item in items where !active.contains(where: {
+            $0.value.item.utf8.elementsEqual(item.name.utf8) && belongs(item, to: $0.key, named: $0.value.item)
+        }) {
             let removal = Row.Removal(gameID: nil, targets: [item.removalTarget])
             switch item.result {
             case .failure(let problem):
@@ -592,7 +593,7 @@ package final class TrainerPackLibrary: ObservableObject {
                                 status: .refused(problem.token(item.name)), detail: problem.description, removal: removal))
                 logOnce(item.name, problem)
             case .success(let candidate):
-                let reason = candidates[candidate.manifest.id]?.item == item.name ? reason(candidate)
+                let reason = candidates[candidate.manifest.id]?.item.utf8.elementsEqual(item.name.utf8) == true ? reason(candidate)
                     : TrainerTextToken(key: "host.modules.refused.otherCopy")
                 guard let reason else { continue }
                 next.append(Row(id: item.name, name: candidate.manifest.displayName,

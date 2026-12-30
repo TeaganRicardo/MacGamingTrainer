@@ -67,6 +67,7 @@ private final class Journey {
     nonisolated static let trialSeconds: TimeInterval = 3
     nonisolated static let game = "reference_pack", other = "other_pack"
     let packs: URL
+    let directory: URL?
     let defaults = InMemoryDefaults()
     var protectedShortcutNamespaces: Set<String> = []
     var log: [String] = []
@@ -76,8 +77,10 @@ private final class Journey {
     var application: TrainerApplicationCoordinator!
     var library: TrainerPackLibrary!
 
-    init(packs: URL, readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
+    init(packs: URL, directory: URL? = nil,
+         readManifest: @escaping @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }) {
         self.packs = packs
+        self.directory = directory
         self.readManifest = readManifest
         open()
     }
@@ -99,7 +102,7 @@ private final class Journey {
         localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
         localization.language = .en
         application = TrainerApplicationCoordinator(contexts: [], localization: localization)
-        library = TrainerPackLibrary(application: application, store: TrainerPackStore(readManifest: readManifest),
+        library = TrainerPackLibrary(application: application, store: TrainerPackStore(directory: directory, readManifest: readManifest),
                                      defaults: defaults, trialSeconds: Self.trialSeconds,
                                      protectedShortcutNamespaces: protectedShortcutNamespaces) { [weak self] in
             self?.log.append($0)
@@ -230,9 +233,12 @@ private func concurrentInstallAndRemove(_ packs: URL) throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pack-items-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let change = ConcurrentItemChange()
-    let store = TrainerPackStore(directory: directory, readManifest: change.read)
+    let store = TrainerPackStore(directory: directory) { try change.read($0) }
     try store.install(from: packs.appendingPathComponent("v1"))
-    let listed = try store.items().first!
+    try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"),
+                                     to: directory.appendingPathComponent("second.mgtpack"))
+    let listed = try store.items()
+    guard listed.count == 2 else { fail("Missing concurrent removal targets") }
     change.arm()
     let completed = DispatchGroup()
     DispatchQueue.global().async(group: completed) {
@@ -250,6 +256,171 @@ private func concurrentInstallAndRemove(_ packs: URL) throws {
     guard !overlapped else { fail("An update read the destination owner during the removal transaction") }
     let installed = try store.items().map { try $0.result.get().manifest.packVersion }
     guard installed == ["2.0.0"] else { fail("Removing the old item did not leave the concurrent update") }
+}
+
+private func reviewedInstall(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-update-" + UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = TrainerPackStore(directory: directory)
+    let first = directory.appendingPathComponent("a"), last = directory.appendingPathComponent("b")
+    let v1 = packs.appendingPathComponent("v1"), v2 = packs.appendingPathComponent("v2")
+    try files.copyItem(at: v2, to: first)
+    try files.copyItem(at: v1, to: last)
+    let before = try store.items().map(\.removalTarget)
+    for source in [first, last] {
+        try store.install(from: source)
+        guard try store.items().map(\.removalTarget) == before else {
+            fail("Dropping an installed copy overwrote its neighbour")
+        }
+    }
+    let replacement = directory.appendingPathComponent(".other")
+    try files.copyItem(at: last, to: replacement)
+    let swapping = TrainerPackStore(directory: directory) { url in
+        if url.deletingLastPathComponent().lastPathComponent == "b",
+           FileManager.default.fileExists(atPath: replacement.path) {
+            _ = try FileManager.default.replaceItemAt(last, withItemAt: replacement)
+        }
+        return try Data(contentsOf: url)
+    }
+    try swapping.install(from: last)
+    guard !files.fileExists(atPath: replacement.path), try store.items().first?.removalTarget == before.first else {
+        fail("A replacement of the dropped item overwrote its neighbour")
+    }
+    try files.removeItem(at: last)
+
+    // Swap in an identical directory during discovery, then during the
+    // final verification. The replacement never authorized this update.
+    for phase in [1, 2] {
+        let copy = directory.appendingPathComponent(".replacement")
+        try files.copyItem(at: first, to: copy)
+        let reads = Mutex(0)
+        let changing = TrainerPackStore(directory: directory) { url in
+            if url.deletingLastPathComponent().lastPathComponent == "a",
+               reads.withLock({ $0 += 1; return $0 }) == phase {
+                _ = try FileManager.default.replaceItemAt(first, withItemAt: copy)
+            }
+            return try Data(contentsOf: url)
+        }
+        guard (try? changing.install(from: v1)) == nil, !files.fileExists(atPath: copy.path),
+              try store.items().first?.result.get().manifest.packVersion == "2.0.0" else {
+            fail("Update overwrote a new owner during read \(phase)")
+        }
+    }
+    try store.install(from: v1)
+    guard try store.items().first?.result.get().manifest.packVersion == "1.0.0" else {
+        fail("A fresh installation could not update the stable owner")
+    }
+    let older = try store.items().first!.removalTarget
+    try files.copyItem(at: v2, to: last)
+    try store.install(from: packs.appendingPathComponent("redeclared"))
+    let updated = try store.items()
+    guard updated.first?.removalTarget == older,
+          try updated.last?.result.get().manifest.packVersion == "2.0.1" else {
+        fail("Update replaced the first copy instead of the highest version")
+    }
+}
+
+private func reviewedBatchRemoval(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-removal-" + UUID().uuidString)
+    defer { try? files.removeItem(at: directory) }
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = TrainerPackStore(directory: directory)
+    let first = directory.appendingPathComponent("a"), last = directory.appendingPathComponent("b")
+    let extra = directory.appendingPathComponent("c"), replacement = directory.appendingPathComponent(".new")
+    for url in [first, last] { try files.copyItem(at: packs.appendingPathComponent("v1"), to: url) }
+    let reviewed = try store.items()
+    guard reviewed.map(\.name) == ["a", "b"] else { fail("Missing batch fixtures") }
+
+    // Simulate an external replacement of the first copy while checking the
+    // last. The preflight alone cannot authorize a later deletion.
+    try files.copyItem(at: first, to: replacement)
+    let changing = TrainerPackStore(directory: directory) { url in
+        let files = FileManager.default
+        if url.deletingLastPathComponent().lastPathComponent == "b", files.fileExists(atPath: replacement.path) {
+            _ = try files.replaceItemAt(first, withItemAt: replacement)
+        }
+        return try Data(contentsOf: url)
+    }
+    guard (try? changing.remove(reviewed)) == nil, !files.fileExists(atPath: replacement.path),
+          files.fileExists(atPath: first.path), files.fileExists(atPath: last.path) else {
+        fail("A replacement during batch verification was deleted")
+    }
+
+    let current = try store.items()
+    try files.removeItem(at: last)
+    try Data("ordinary file".utf8).write(to: last)
+    guard (try? store.remove(current)) == nil, files.fileExists(atPath: first.path),
+          try Data(contentsOf: last) == Data("ordinary file".utf8) else { fail("Ignored a non-Pack replacement") }
+    try files.removeItem(at: last)
+    try files.copyItem(at: first, to: extra)
+    try store.remove(current)
+    try store.remove(current)
+    guard try store.items().map(\.name) == ["c"] else { fail("Removal acquired an unreviewed copy") }
+    try files.copyItem(at: extra, to: first)
+    let both = try store.items()
+    try files.copyItem(at: extra, to: last)
+    try store.remove(both)
+    guard try store.items().map(\.name) == ["b"] else { fail("Failed to remove exactly the two reviewed copies") }
+}
+
+/// File URLs can decompose names on macOS. Preserve the new spelling with
+/// a direct filesystem operation, as another writer can do.
+private let decomposedPack = "cafe\u{301}.mgtpack", composedPack = "caf\u{e9}.mgtpack"
+
+private func damagedOwnerAlias(_ packs: URL) throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent("pack-owner-" + UUID().uuidString)
+    try files.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: directory) }
+    let store = TrainerPackStore(directory: directory)
+    let previous = directory.appendingPathComponent(decomposedPack)
+    try files.copyItem(at: packs.appendingPathComponent("v1"), to: previous)
+    let prepared = try store.prepare(store.items().first!.result.get())
+    try store.recordActive(prepared)
+    try files.removeItem(at: previous)
+    guard mkdir(directory.path + "/" + composedPack, 0o755) == 0 else { fail("Missing damaged owner alias") }
+    let marker = previous.appendingPathComponent("user-note")
+    try Data("keep".utf8).write(to: marker)
+    guard try store.items().first!.name.utf8.elementsEqual(composedPack.utf8) else { fail("Lost owner spelling") }
+    try store.install(from: packs.appendingPathComponent("v2"))
+    guard files.fileExists(atPath: marker.path), try Data(contentsOf: marker) == Data("keep".utf8),
+          try store.items().compactMap({ try? $0.result.get().manifest.packVersion }) == ["2.0.0"] else {
+        fail("Installation overwrote a different damaged folder")
+    }
+}
+
+@MainActor
+private func equivalentRename(_ app: Journey) throws {
+    let files = FileManager.default, store = app.library.store
+    let original = store.directory.appendingPathComponent(Journey.game + ".mgtpack")
+    let renamed = store.directory.appendingPathComponent(decomposedPack)
+    let staged = store.directory.appendingPathComponent(".renaming")
+    let destination = store.directory.path + "/" + composedPack
+    func waitForRow(_ name: String) {
+        app.becomeActive()
+        app.wait("the exact renamed Pack") {
+            app.row(Journey.game)?.removal.targets.map(\.name) == [Data(name.utf8)]
+        }
+    }
+    try files.moveItem(at: original, to: renamed)
+    waitForRow(decomposedPack)
+    guard let listed = try store.items().first(where: { $0.name.utf8.elementsEqual(decomposedPack.utf8) }),
+          let before = store.lastActive(id: Journey.game), before.record.item.utf8.elementsEqual(decomposedPack.utf8)
+    else { fail("Missing first spelling of renamed Pack") }
+    try files.moveItem(at: renamed, to: staged)
+    guard rename(staged.path, destination) == 0 else { fail("Could not preserve renamed Pack spelling") }
+    waitForRow(composedPack)
+    let after = store.lastActive(id: Journey.game)
+    _ = try? store.remove(listed)
+    guard let after, after.record.item.utf8.elementsEqual(composedPack.utf8), after.version != before.version,
+          after.record.generation != before.record.generation, access(destination, F_OK) == 0 else {
+        fail("The renamed Pack lost its active spelling or was removed by a stale request")
+    }
+    guard rename(destination, original.path) == 0 else { fail("Could not restore original Pack name") }
+    waitForRow(original.lastPathComponent)
 }
 
 private func launchListing(_ packs: URL) throws {
@@ -654,11 +825,22 @@ private func verifyPendingModule(_ app: Journey, update: String? = nil, hold: St
 private func coldStart(_ packs: URL) throws {
     try launchListing(packs)
     try concurrentInstallAndRemove(packs)
+    try reviewedInstall(packs)
+    try reviewedBatchRemoval(packs)
+    try damagedOwnerAlias(packs)
     try opaqueActiveRecord(packs)
     try protectedActiveCopy(packs)
     let store = TrainerPackStore()
     for name in ["v1", "other"] { try store.install(from: packs.appendingPathComponent(name)) }
+    let incoming = store.directory.appendingPathComponent("arriving.mgtpack")
+    let arriving = Mutex(true)
     let app = Journey(packs: packs) { url in
+        // The first listing already captured its names. This completed
+        // Finder copy must appear without a second, unrelated folder event.
+        if url.deletingLastPathComponent().lastPathComponent == Journey.game + ".mgtpack",
+           arriving.withLock({ pending in defer { pending = false }; return pending }) {
+            try FileManager.default.copyItem(at: packs.appendingPathComponent("v1"), to: incoming)
+        }
         if url.path.contains("/.active/\(Journey.game)/") {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
@@ -682,6 +864,10 @@ private func coldStart(_ packs: URL) throws {
         }
     }
     checkBoth(since: 0)
+    app.wait("the copy that arrived during the initial listing") { app.row(incoming.lastPathComponent) != nil }
+    try FileManager.default.removeItem(at: incoming)
+    app.wait("the startup copy leaving") { app.row(incoming.lastPathComponent) == nil }
+    try equivalentRename(app)
     // Resume a first pack still on trial while opening the other recorded copy.
     let start = app.log.count
     guard let other = store.lastActive(id: Journey.other) else { fail("Missing installed pack") }
@@ -804,6 +990,19 @@ private func coldStart(_ packs: URL) throws {
             try verifyChangedRemoval(item, rowID: Journey.game) {
                 try FileManager.default.copyItem(at: item, to: duplicate)
             }
+            // Replace the last reviewed copy before a folder observation can
+            // reach Core. A stale request must not consume the first one.
+            guard let reviewed = app.row(Journey.game), reviewed.removal.targets.map(\.name) ==
+                [duplicate, item].map({ Data($0.lastPathComponent.utf8) }) else { fail("Missing reviewed copies") }
+            let replacement = store.directory.appendingPathComponent(".replacement-" + UUID().uuidString)
+            try FileManager.default.copyItem(at: item, to: replacement)
+            _ = try FileManager.default.replaceItemAt(item, withItemAt: replacement)
+            app.library.notice = nil
+            app.library.remove(reviewed)
+            app.wait("refusal of a stale multi-copy removal") { app.library.notice?.key == "host.modules.removeFailed" }
+            guard [duplicate, item].allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else {
+                fail("A stale multi-copy removal deleted an earlier reviewed copy")
+            }
             try FileManager.default.removeItem(at: duplicate)
             app.wait("retiring the duplicate") { app.row(duplicate.lastPathComponent) == nil }
         } catch { fail("Could not replace the mounted Modules fixtures: \(error)") }
@@ -839,6 +1038,43 @@ private func coldStart(_ packs: URL) throws {
     app.quit()
 }
 
+/// Pause the first source until a second action on its game has completed.
+/// The other game in the original drop must still finish.
+@MainActor
+private func delayedDrops(_ packs: URL) throws {
+    for removing in [false, true] {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pack-drop-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let paused = Mutex(false), resume = DispatchSemaphore(value: 0)
+        let app = Journey(packs: packs, directory: directory) { url in
+            if url.deletingLastPathComponent().lastPathComponent == "v1" {
+                paused.withLock { $0 = true }
+                guard resume.wait(timeout: .now() + 15) == .success else { fail("Earlier drop never resumed") }
+            }
+            return try Data(contentsOf: url)
+        }
+        defer { app.quit() }
+        func installSecond() {
+            app.install("v2")
+            app.wait("completed version 2") { app.version() == "2.0.0" && app.status() == .installed }
+        }
+        if removing { installSecond() }
+        app.install("v1", "other")
+        app.wait("a drop waiting on its source") { paused.withLock { $0 } }
+        if removing {
+            app.remove()
+            app.wait("the requested removal") { app.context() == nil && app.row(Journey.game) == nil }
+        } else { installSecond() }
+        resume.signal()
+        app.wait("the next source in the earlier drop") { app.status(Journey.other) == .installed }
+        let installed = try app.library.store.items().map { try $0.result.get().manifest }
+        guard installed.filter({ $0.id == Journey.game }).map(\.packVersion) == (removing ? [] : ["2.0.0"]),
+              app.version() == (removing ? nil : "2.0.0") else {
+            fail("A late drop undid a later update or removal")
+        }
+    }
+}
+
 /// Every reason to wait, one after another, and only for the game's own page.
 /// Everything that depends on whether the game runs is here: both halves see its process.
 @MainActor
@@ -868,6 +1104,12 @@ private func changes(_ app: Journey, game: String) throws {
     let originalSettings = try? Data(contentsOf: app.settings)
     app.toggleEnabled()
     app.wait("the running same-version development owner") { original.model.connected }
+    // An identical spare sorts before the active item. It must neither be
+    // overwritten by the drop nor take over after the update.
+    let spare = app.library.store.directory.appendingPathComponent("backup.mgtpack")
+    try FileManager.default.copyItem(at: app.pack("v1"), to: spare)
+    app.wait("both development copies") { app.row(spare.lastPathComponent) != nil }
+    let spareRow = app.row(spare.lastPathComponent)!
     app.install("dev-same")
     app.wait("the same-version update waits for the connected owner") {
         app.status() == .updating(version: "1.0.0", hold: .connected)
@@ -881,6 +1123,11 @@ private func changes(_ app: Journey, game: String) throws {
             app.recorded("1.0.0") && fingerprint() != originalFingerprint && app.value("gifts") == .integer(0)
     }
     guard let developmentFingerprint = fingerprint() else { fail("No accepted development content") }
+    guard app.row(spare.lastPathComponent) == spareRow else { fail("Development update replaced the spare") }
+    app.library.remove(spareRow)
+    app.wait("only the spare was removed") {
+        app.row(spare.lastPathComponent) == nil && app.status() == .installed && fingerprint() == developmentFingerprint
+    }
     app.addGold()
     app.wait("the actual replacement Worker receipt") { app.value("gifts") == .integer(2) }
     app.install("dev-broken")
@@ -1676,6 +1923,7 @@ struct PackRootJourney {
             try holdCopy(packs)
         } else if CommandLine.arguments[1] == "startup" {
             try coldStart(packs)
+            try delayedDrops(packs)
         } else {
             let app = Journey(packs: packs)
             switch CommandLine.arguments[1] {

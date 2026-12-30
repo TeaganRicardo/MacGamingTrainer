@@ -334,13 +334,215 @@ private func verifyPackPickerRefresh() {
 }
 
 @MainActor
+private func verifyRetainedSectionAfterReflow() {
+    struct Panel: View {
+        let navigation: TrainerSectionNavigation
+        @EnvironmentObject var localization: TrainerLocalizationStore
+        var body: some View {
+            TrainerWorkbenchViewport(navigation: navigation) {
+                VStack(spacing: 0) {
+                    // Localized metric labels can change the number of preceding rows.
+                    Color.clear.frame(height: localization.language == .en ? 480 : 400)
+                    PageHelpLabelProbe(id: "destination").frame(height: 80).trainerSectionTarget("destination")
+                    Color.clear.frame(height: 600)
+                }
+            } feedback: { EmptyView() }
+        }
+    }
+    let navigation = TrainerSectionNavigation(), visibility = TrainerGamePageVisibility()
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(navigation: navigation).trainerTheme(.standard)
+        .environmentObject(localization).environment(\.trainerGamePageVisibility, visibility))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 260),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func marker(_ view: NSView) -> NSView? {
+        if view.identifier?.rawValue == "destination.swiftui-label" { return view }
+        return view.subviews.lazy.compactMap(marker).first
+    }
+    waitWindow(host, message: "mounted section") { marker(host)?.enclosingScrollView != nil }
+    let label = marker(host)!, scroll = label.enclosingScrollView!, clip = scroll.contentView
+    func aligned() -> Bool { abs(label.convert(label.bounds, to: scroll).minY) < 1 }
+    navigation.navigate(to: "destination")
+    waitWindow(host, message: "jumped to section") { navigation.selection == "destination" && aligned() }
+    visibility.setVisible(false)
+    waitWindow(host, message: "hid page at selected section") { scroll.isHidden }
+    let height = scroll.documentView!.bounds.height
+    localization.language = .zhCN
+    visibility.setVisible(true)
+    waitWindow(host, message: "selected heading followed shorter translated content") {
+        !scroll.isHidden && scroll.documentView!.bounds.height < height && aligned()
+    }
+    clip.scroll(to: NSPoint(x: 0, y: clip.bounds.minY + 32))
+    scroll.reflectScrolledClipView(clip)
+    let manual = clip.bounds.origin
+    localization.language = .en
+    waitWindow(host, message: "restored longer content") { scroll.documentView!.bounds.height == height }
+    pump()
+    check(clip.bounds.origin == manual, "reflow overrode a player's manual scroll")
+}
+
+@MainActor
+@Observable
+private final class RetainedSearchQuery {
+    var text = ""
+    var available = true
+    @ObservationIgnored var lookups: [(text: String, enabled: Bool, language: TrainerPresentationLanguage)] = []
+}
+
+@MainActor
+private func verifyRetainedSearch() {
+    struct Panel: View {
+        @Bindable var query: RetainedSearchQuery
+        var body: some View {
+            TrainerHostWorkbenchSearch(catalog: .init(query: $query.text) { text, localization in
+                query.lookups.append((text, query.available, localization.language))
+                return [.init(id: "one", title: localization.localized("host.search.clear"), detail: "",
+                              icon: .declared("controls"), sectionID: "tools", isAvailable: query.available,
+                              onNavigate: { fail("unexpected navigation") })]
+            })
+        }
+    }
+    let query = RetainedSearchQuery(), visibility = TrainerGamePageVisibility()
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(query: query).trainerTheme(.standard)
+        .environmentObject(localization).environment(\.trainerGamePageVisibility, visibility))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 200),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func field(_ view: NSView) -> NSTextField? {
+        if let input = view as? NSTextField { return input }
+        return view.subviews.lazy.compactMap(field).first
+    }
+    func rendered(_ text: String, enabled: Bool = true) {
+        waitWindow(host, message: "search text \(text) in \(localization.language)") {
+            guard let input = field(host) else { return false }
+            return input.stringValue == text && input.isEnabled == enabled
+                && input.placeholderString == localization.localized("host.workbench.search")
+        }
+    }
+    rendered("")
+    query.text = "   "
+    rendered("   ")
+    check(query.lookups.isEmpty, "empty search resolved the whole catalog")
+    query.text = "one"
+    rendered("one")
+    waitWindow(host, message: "active search") { query.lookups.last?.text == "one" }
+    query.available = false
+    waitWindow(host, message: "result changed while the query stayed the same") { query.lookups.last?.enabled == false }
+    localization.language = .zhCN
+    waitWindow(host, message: "results translated without retyping") { query.lookups.last?.language == .zhCN }
+    visibility.setVisible(false)
+    rendered("one", enabled: false)
+    query.lookups.removeAll()
+    localization.language = .en
+    rendered("one", enabled: false)
+    visibility.setVisible(true)
+    rendered("one")
+    check(query.lookups.isEmpty, "switching back reopened a dismissed search")
+    query.text = "two"
+    rendered("two")
+    waitWindow(host, message: "new search after switching pages") { query.lookups.last?.text == "two" }
+    query.text = ""
+    rendered("")
+    check(query.lookups.allSatisfy { $0.text == "two" }, "clearing a search scanned the catalog")
+}
+
+@MainActor
+private func verifyLargeSearchResults() {
+    struct Row: Identifiable { let id: Int }
+    let rows = (0..<240).map(Row.init)
+    let query = RetainedSearchQuery()
+    var rendered: Set<Int> = []
+    let field = TrainerWorkbenchSearchField(
+        text: Binding(get: { query.text }, set: { query.text = $0 }),
+        placeholder: "Search", clearLabel: "Clear", emptyLabel: "Empty",
+        search: { $0 == "all" ? rows : [rows[0]] },
+        title: { row in
+            rendered.insert(row.id)
+            return "Item \(row.id)"
+        },
+        detail: { _ in "Inventory" }, icon: { _ in .declared("controls") },
+        onNavigate: { _ in fail("scrolling a result should not navigate") }
+    )
+    let host = NSHostingView(rootView: field.trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 260),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func scrollView(_ view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap(scrollView).first
+    }
+    func resultViewport() -> NSScrollView? {
+        NSApp.windows.lazy.filter { $0 !== window && $0.isVisible }
+            .compactMap(\.contentView).compactMap(scrollView).first
+    }
+    host.layoutSubtreeIfNeeded()
+    query.text = "all"
+    waitWindow(host, message: "large result viewport") {
+        guard let scroll = resultViewport(), let document = scroll.documentView else { return false }
+        return rendered.contains(0) && document.bounds.height > scroll.contentView.bounds.height
+    }
+    check(!rendered.contains(rows.last!.id), "opening results constructed the entire offscreen catalog")
+    let scroll = resultViewport()!, clip = scroll.contentView
+    clip.scroll(to: NSPoint(x: 0, y: scroll.documentView!.bounds.height - clip.bounds.height))
+    scroll.reflectScrolledClipView(clip)
+    waitWindow(host, message: "scrolling reached the final result") { rendered.contains(rows.last!.id) }
+    query.text = "first"
+    waitWindow(host, message: "narrowing a scrolled catalog exposed its one result") {
+        guard let document = resultViewport()?.documentView else { return false }
+        return document.bounds.height <= clip.bounds.height && clip.bounds.minY == 0
+    }
+}
+
+@MainActor
+private func verifyHostTemplateResolution() {
+    let names = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let count = "host.save.fileCount"
+    check(names.localized(count, arguments: ["7"]) == "7 files", "initial argument")
+    check(names.localized(count, arguments: ["{0}"]) == "{0} files", "argument interpreted as a new template")
+    check(names.localized(count, language: .zhCN, arguments: ["2"]) == "2 个文件", "explicit language")
+    check(names.localized(count, arguments: ["3"]) == "3 files", "explicit language changed current table")
+    check(names.localized("host.saveEditor.appendKey") == "Key", "missing known Host label")
+    // Swift strings compare these K spellings equally. Bundle keys are literal.
+    let unknown = "host.saveEditor.append\u{212A}ey"
+    check(names.localized(unknown).utf8.elementsEqual(unknown.utf8), "unknown Host key reused an equivalent spelling")
+    check(names.localized("host.unknown.{0}", arguments: ["first"]) == "host.unknown.first"
+          && names.localized("host.unknown.{0}", arguments: ["next"]) == "host.unknown.next",
+          "fallback retained an earlier argument")
+
+    let key = "fixture.status"
+    let message = TrainerTextToken(key: count, arguments: ["5"]).about(.init(key: key, arguments: ["current"]))
+    check(names.registerModulePresentation(prefix: "fixture.") { _, args, _ in args[0] }, "first module registration")
+    check(names.string(message) == "current: 5 files", "mixed module and Host token")
+    names.unregisterModulePresentation(prefix: "fixture.")
+    check(names.string(message) == "fixture.status: 5 files", "retired module still owns the token")
+    check(names.registerModulePresentation(prefix: "fixture.") { _, _, _ in "new" }, "replacement module registration")
+    names.language = .zhCN
+    check(names.string(message) == "new：5 个文件", "module replacement or language change retained old copy")
+}
+
+@MainActor
 func verifyRetainedHostPages() {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     verifyNativeVisibilityOwnership()
+    verifyLargeSearchResults()
     verifyPopupRefresh()
     verifyPopupNaturalSize()
     verifyPackPickerRefresh()
+    verifyRetainedSearch()
+    verifyRetainedSectionAfterReflow()
+    verifyHostTemplateResolution()
     let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
     // Metric card suffixes use the Host locale, including live language changes.
     check(TrainerStatMetricUnit.perSecond.suffix(using: localization) == "/秒", "Chinese rate unit must be localized")

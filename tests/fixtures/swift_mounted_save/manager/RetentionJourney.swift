@@ -165,6 +165,20 @@ enum RetentionJourney {
         window.orderFront(nil)
         pump()
         host.layoutSubtreeIfNeeded()
+        let initialBytes = ByteCountFormatter.string(fromByteCount: Int64(model.storageUsage!.snapshotBytes), countStyle: .binary)
+        let zeroBytes = ByteCountFormatter.string(fromByteCount: 0, countStyle: .binary)
+        func hasSingleBackupSummary() -> Bool {
+            hasText(host, "1 file") && hasText(host, "1 backup · \(initialBytes) in files")
+                && hasText(host, "Automatic retention pool: 1 copy · \(initialBytes); protected pre-edit copies: 0 · \(zeroBytes)")
+        }
+        check(hasSingleBackupSummary(), "one file, backup or automatic copy used plural English")
+        localization.language = .zhCN
+        wait("Chinese backup totals did not follow the current language") {
+            hasText(host, "1 个文件") && hasText(host, "备份 1 份 · 文件字节数 \(initialBytes)")
+                && hasText(host, "自动保留池 1 份 · \(initialBytes)；受保护的编辑前备份 0 份 · \(zeroBytes)")
+        }
+        localization.language = .en
+        wait("English backup totals were not restored") { hasSingleBackupSummary() }
         func openPolicy() -> NSView {
             press(host, title: localization.localized("host.save.retention.title"))
             wait("Automatic Backups did not open its native sheet") { window.attachedSheet?.contentView != nil }
@@ -407,7 +421,7 @@ enum RetentionJourney {
         check(hasText(host, localization.localized("host.save.history")), "Backup History section title missing")
         check(hasText(host, "Auto Snapshot"), "English localized automatic snapshot name missing")
         check(hasText(host, "Localized detail"), "English localized snapshot detail missing")
-        check(hasText(host, localization.localized("host.save.fileCount", arguments: ["1"])),
+        check(hasText(host, "1 file"),
               "snapshot file count missing")
 
         let refreshBtn = namedNativeControl(host, role: "AXButton", name: localization.localized("host.refresh"))
@@ -475,6 +489,8 @@ enum RetentionJourney {
         let backupBefore = requests("core.save.backup", log: log).count
         press(host, title: localization.localized("host.save.createBackup"))
         wait("Create Backup did not add hot snapshot") { !model.busy && model.snapshots.count == 2 }
+        let totalBytes = ByteCountFormatter.string(fromByteCount: Int64(model.storageUsage!.snapshotBytes), countStyle: .binary)
+        check(hasText(host, "2 backups · \(totalBytes) in files"), "multiple backups lost plural English")
         check(requests("core.save.backup", log: log).count == backupBefore + 1,
               "Create Backup button did not dispatch backup command")
         check(hasText(host, localization.localized("host.save.hotBackup")),

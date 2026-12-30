@@ -16,6 +16,28 @@ public final class TrainerLocalizationStore: ObservableObject {
 
     private let defaults: UserDefaults
     private var moduleResolvers: [String: (String, [String], TrainerPresentationLanguage) -> String] = [:]
+    private var hostTables: [TrainerPresentationLanguage: HostTable] = [:]
+
+    /// Only the bundled Host templates are fixed for the life of the process.
+    /// Resolve Pack strings and substitute the current arguments on every use.
+    private struct HostTable {
+        let bundle: Bundle
+        private var templates: [Data: String] = [:]
+
+        init(_ language: TrainerPresentationLanguage) {
+            let url = Bundle.standard.url(forResource: language.rawValue, withExtension: "lproj")
+            bundle = url.flatMap(Bundle.init(url:)) ?? Bundle.standard
+        }
+
+        mutating func template(for key: String) -> String {
+            // Bundle keys are literal, including canonically equivalent spellings.
+            let id = Data(key.utf8)
+            if let value = templates[id] { return value }
+            let value = bundle.localizedString(forKey: key, value: key, table: "Host")
+            if value != key, key.hasPrefix("host.") { templates[id] = value }
+            return value
+        }
+    }
 
     /// `defaultLanguage` applies until the user picks a language from the menu.
     public init(defaults: UserDefaults = .standard, defaultLanguage: TrainerPresentationLanguage = .zhCN) {
@@ -28,9 +50,7 @@ public final class TrainerLocalizationStore: ObservableObject {
     }
 
     public func localized(_ key: String, language: TrainerPresentationLanguage, arguments: [String] = []) -> String {
-        let tableURL = Bundle.standard.url(forResource: language.rawValue, withExtension: "lproj")
-        let bundle = tableURL.flatMap(Bundle.init(url:)) ?? Bundle.standard
-        let value = bundle.localizedString(forKey: key, value: key, table: "Host")
+        let value = hostTables[language, default: HostTable(language)].template(for: key)
         return TrainerModuleStringTable.substitute(value, arguments: arguments)
     }
 

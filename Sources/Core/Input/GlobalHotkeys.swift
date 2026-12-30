@@ -49,14 +49,20 @@ package struct TrainerHeldHotkey {
 }
 
 package struct HotkeyBinding {
+    /// Snapshot the owner on key-down and check it before each delivery.
+    package typealias OwnerCheck = @MainActor () -> Bool
+
     let actionID: String
     let chord: HotkeyChord
     let hold: TrainerHeldHotkey?
+    let captureOwner: @MainActor () -> OwnerCheck
 
-    package init(actionID: String, chord: HotkeyChord, hold: TrainerHeldHotkey? = nil) {
+    package init(actionID: String, chord: HotkeyChord, hold: TrainerHeldHotkey? = nil,
+                 captureOwner: @escaping @MainActor () -> OwnerCheck = { { true } }) {
         self.actionID = actionID
         self.chord = chord
         self.hold = hold
+        self.captureOwner = captureOwner
     }
 }
 
@@ -80,8 +86,8 @@ final class TrainerHotkeyDelivery {
 
     private struct Binding {
         let registration = UUID()
+        let hotkey: HotkeyBinding
         let action: @MainActor () -> Void
-        let hold: TrainerHeldHotkey?
         var holdEpoch: UInt64 = 0
     }
 
@@ -122,12 +128,12 @@ final class TrainerHotkeyDelivery {
                 guard identity.signature == delivery.signature, let binding = delivery.bindings[id] else {
                     return OSStatus(eventNotHandledErr)
                 }
-                if binding.hold == nil {
+                if binding.hotkey.hold == nil {
                     guard kind == UInt32(kEventHotKeyPressed) else { return OSStatus(eventNotHandledErr) }
                     let registration = binding.registration
+                    let stillCurrent = binding.hotkey.captureOwner()
                     DispatchQueue.main.async { [weak delivery] in
-                        // Unregister, page switch, capture and rebind retire queued taps too.
-                        guard let current = delivery?.bindings[id], current.registration == registration else { return }
+                        guard let current = delivery?.bindings[id], current.registration == registration, stillCurrent() else { return }
                         current.action()
                     }
                 } else if kind == UInt32(kEventHotKeyPressed) {
@@ -146,8 +152,8 @@ final class TrainerHotkeyDelivery {
         return (.seconds(delay), .seconds(interval))
     }
 
-    func add(_ id: UInt32, action: @escaping @MainActor () -> Void, hold: TrainerHeldHotkey?) {
-        bindings[id] = Binding(action: action, hold: hold)
+    func add(_ id: UInt32, _ hotkey: HotkeyBinding, action: @escaping @MainActor () -> Void) {
+        bindings[id] = Binding(hotkey: hotkey, action: action)
     }
 
     func remove(_ id: UInt32) {
@@ -158,15 +164,16 @@ final class TrainerHotkeyDelivery {
     /// Hard admission loss retires both queued taps and a running repeat.
     /// Keep the press until key-up so duplicate down edges cannot rearm it.
     func invalidateHold(_ id: UInt32) {
-        guard bindings[id]?.hold != nil else { return }
+        guard bindings[id]?.hotkey.hold != nil else { return }
         bindings[id]?.holdEpoch &+= 1
         presses[id]?.task?.cancel()
     }
 
     private func press(_ id: UInt32) {
-        guard presses[id] == nil, let binding = bindings[id], let hold = binding.hold else { return }
+        guard presses[id] == nil, let binding = bindings[id], let hold = binding.hotkey.hold else { return }
         let registration = binding.registration
         let holdEpoch = binding.holdEpoch
+        let stillCurrent = binding.hotkey.captureOwner()
         let press = Press()
         presses[id] = press
         let generation = hold.owner()
@@ -174,7 +181,7 @@ final class TrainerHotkeyDelivery {
             // Even a quick down/up is one tap. If the binding/owner changed
             // before dispatch, do not hand that old press to its replacement.
             guard let self, self.bindings[id]?.registration == registration,
-                  self.bindings[id]?.holdEpoch == holdEpoch, hold.owner() == generation else { return }
+                  self.bindings[id]?.holdEpoch == holdEpoch, stillCurrent(), hold.owner() == generation else { return }
             self.send(hold, for: press)
             guard self.presses[id] === press, let generation,
                   let timing = self.timing(), press.accepted,
@@ -182,7 +189,7 @@ final class TrainerHotkeyDelivery {
             press.task = Task { @MainActor [weak self, weak press] in
                 do {
                     try await Task.sleep(for: timing.delay)
-                    while let press, !Task.isCancelled, press.accepted, hold.owner() == generation {
+                    while let press, !Task.isCancelled, press.accepted, stillCurrent(), hold.owner() == generation {
                         if !press.waiting && hold.ready() { self?.send(hold, for: press) }
                         try await Task.sleep(for: timing.interval)
                     }
@@ -265,18 +272,18 @@ private final class TrainerGlobalHotkeyRegistry {
         for owner in owners.values.compactMap(\.value) where owner.gameID == gameID { owner.retire() }
     }
 
-    func register(_ chord: HotkeyChord, hold: TrainerHeldHotkey?,
-                  action: @escaping @MainActor () -> Void) -> (UInt32?, OSStatus) {
+    func register(_ binding: HotkeyBinding, action: @escaping @MainActor () -> Void) -> (UInt32?, OSStatus) {
         nextEventID += 1
         let id = nextEventID
         var reference: EventHotKeyRef?
+        let chord = binding.chord
         let status = RegisterEventHotKey(
             chord.keyCode, chord.modifiers, EventHotKeyID(signature: Self.signature, id: id),
             GetApplicationEventTarget(), 0, &reference
         )
         guard status == noErr, let reference else { return (nil, status) }
         references[id] = reference
-        delivery.add(id, action: action, hold: hold)
+        delivery.add(id, binding, action: action)
         return (id, noErr)
     }
 
@@ -352,7 +359,7 @@ package final class GlobalHotkeys {
         let perform = action
         let scope = gameID
         for binding in bindings {
-            let (id, status) = registry.register(binding.chord, hold: binding.hold) { [weak registry] in
+            let (id, status) = registry.register(binding) { [weak registry] in
                 guard registry?.selectedGameID == scope, registry?.isCapturingShortcut == false else { return }
                 perform(binding.actionID)
             }
