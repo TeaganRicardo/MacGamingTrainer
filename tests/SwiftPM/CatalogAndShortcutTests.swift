@@ -450,6 +450,42 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertTrue(store.applyProfile(["_layoutVersion": 99]) == .unsupportedLayoutVersion(99), "unsupported layout accepted")
     }
 
+    func testProfileMovesOnlyTheDisplacedShortcutAndKeepsDeclaredGaps() throws {
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data("""
+        {
+          "workbenchVersion":1,"session":{"refresh":{"command":"refresh"}},
+          "shortcuts":{"slots":["first","second",null,"third"],"storageVersion":1},
+          "sections":[{"id":"tools","title":"tools","icon":"controls","groups":[{"kind":"rows","rows":[
+            {"kind":"action","id":"first","title":"first","button":"go","icon":"sprout",
+             "shortcut":true,"action":{"command":"first"}},
+            {"kind":"action","id":"second","title":"second","button":"go","icon":"sprout",
+             "shortcut":true,"action":{"command":"second"}},
+            {"kind":"action","id":"third","title":"third","button":"go","icon":"sprout",
+             "shortcut":true,"action":{"command":"third"}}
+          ]}]}]
+        }
+        """.utf8))
+        let defaults = ShortcutMemoryDefaults()
+        func open() -> TrainerPackShortcuts { TrainerPackShortcuts(workbench, gameID: "sample", defaults: defaults) }
+        func keys(_ pack: TrainerPackShortcuts) -> [String] {
+            pack.entries.map { pack.store.chord($0.action).displayText }
+        }
+        var pack = open()
+        XCTAssertEqual(keys(pack), ["⌃⌥1", "⌃⌥2", "⌃⌥4"])
+        let first = try XCTUnwrap(HotkeyChord.defaultShortcut(index: 0))
+        XCTAssertEqual(pack.applyProfile(["_layoutVersion": 1, "third": first.payload]), .applied)
+        for current in [pack, open()] {
+            XCTAssertEqual(keys(current), ["⌃⌥4", "⌃⌥2", "⌃⌥1"])
+            XCTAssertEqual(Set(current.store.payload().keys), ["third", "_layoutVersion"])
+        }
+        // The player can still bind a vacant key explicitly.
+        let gap = try XCTUnwrap(HotkeyChord.defaultShortcut(index: 2))
+        XCTAssertEqual(pack.store.set(pack.entries[0].action, chord: gap), .applied)
+        XCTAssertEqual(keys(open()), ["⌃⌥3", "⌃⌥2", "⌃⌥1"])
+        XCTAssertTrue(pack.store.reset())
+        XCTAssertEqual(keys(open()), ["⌃⌥1", "⌃⌥2", "⌃⌥4"])
+    }
+
     func testDefaultChordBanksAreUniqueAndBounded() {
         XCTAssertTrue(HotkeyChord.defaultShortcut(index: 9)?.displayText == "⌃⌥0")
         XCTAssertTrue(HotkeyChord.defaultShortcut(index: 10)?.displayText == "⌃⌥Q")

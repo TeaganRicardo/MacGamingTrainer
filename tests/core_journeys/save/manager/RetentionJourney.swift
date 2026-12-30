@@ -857,6 +857,10 @@ enum RetentionJourney {
         wait("supported TrainerHostView did not mount management environment") {
             capturedSaveAction != nil
         }
+        // Use the tool window's real minimum sizing. A stack of interrupted
+        // saves and a bulk selection must still leave the footer in reach.
+        let captures = (1...25).map { capture(".snapshot-\($0)") }
+        fixture("fixture.next_listing", params: ["snapshots": [automatic], "leftovers": captures])
         let listsBeforeOpen = requests("core.save.list", log: log).count
         capturedSaveAction?.perform()
         wait("Save Management tool window did not open and refresh") {
@@ -867,6 +871,20 @@ enum RetentionJourney {
                         $0.contentView.map { hasText($0, localization.localized("host.save.history")) } == true
                 })
         }
+        let manager = NSApp.windows.first { $0.title == saveMgmtTitle && supportedContext.toolWindows.owns($0) }!
+        let content = manager.contentView!
+        let size = NSSize(width: 780, height: 740)
+        manager.setContentSize(size)
+        let selectionControl = nativeAccessibilityControls(content).first { $0.identifier?.hasPrefix(selectionPrefix) == true }
+        check(selectionControl?.press() == true, "backup was unreachable below interrupted saves")
+        wait("selection did not appear under interrupted saves") {
+            hasText(content, localization.localized("host.selectedCount", arguments: ["1"]))
+        }
+        let done = namedNativeControl(content, role: "AXButton", name: localization.localized("host.done"))!
+        check(supportedContext.saveManager.leftovers.count == captures.count &&
+              manager.contentMinSize.height <= size.height && content.bounds.height <= size.height &&
+              content.bounds.contains(hostRect(done, in: content, window: manager)),
+              "interrupted saves pushed Done outside the manager")
         supportedContext.toolWindows.closeAll()
         pump()
         // The page frame does not redraw for Host state, so the mounted group

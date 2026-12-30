@@ -121,12 +121,14 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
     private let orderedActions: [Action]
     private let defaultLayout: [Action: HotkeyChord]
     private let lockedActions: [Action: HotkeyChord]
+    private let vacancies: [HotkeyChord]
     private let storage: TrainerShortcutStorage<Action>
 
     package init(
         orderedActions: [Action],
         defaultLayout: [Action: HotkeyChord],
         lockedActions: [Action: HotkeyChord] = [:],
+        vacancies: [HotkeyChord] = [],
         storage: TrainerShortcutStorage<Action>,
         cleanupLegacy: () -> Void = {},
         migrateOverrides: (() -> [Action: HotkeyChord]?)? = nil
@@ -134,6 +136,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         self.orderedActions = orderedActions
         self.defaultLayout = defaultLayout
         self.lockedActions = lockedActions
+        self.vacancies = vacancies
         self.storage = storage
         self.chords = defaultLayout
 
@@ -153,7 +156,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
     /// An alias whose chord another action already uses is not imported and
     /// stays stored until its chord is free or the player replaces the layout.
     package init(orderedActions: [Action], defaultLayout: [Action: HotkeyChord], lockedActions: [Action: HotkeyChord],
-                 moduleID: String, defaults: UserDefaults, storageVersion: Int, actionPrefix: String,
+                 vacancies: [HotkeyChord] = [], moduleID: String, defaults: UserDefaults, storageVersion: Int, actionPrefix: String,
                  aliases: [String: Action], retired: [String], storageAllowed: Bool = true, allowPersistence: Bool = true) {
         let versionKey = "\(moduleID).shortcut.layoutVersion"
         let prefix = "\(moduleID).\(actionPrefix)"
@@ -188,7 +191,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
             }
             return result
         }
-        self.init(orderedActions: orderedActions, defaultLayout: defaultLayout, lockedActions: lockedActions,
+        self.init(orderedActions: orderedActions, defaultLayout: defaultLayout, lockedActions: lockedActions, vacancies: vacancies,
             storage: TrainerShortcutStorage(moduleID: moduleID, defaults: defaults,
                 actionPrefix: actionPrefix, canRead: canAccess, canWrite: canWrite, finalizePersistence: finalize,
                 discardLegacy: { for id in aliases.keys { defaults.removeObject(forKey: prefix + id) } }),
@@ -282,7 +285,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         }
 
         var patch: [Action: HotkeyChord] = [:]
-        var patchTokens = Set<String>()
+        var patchTokens = Set<TrainerHotkeyLayout.PhysicalKey>()
 
         let editable = orderedActions.filter { lockedActions[$0] == nil }
         // Canonical names come first, so an alias cannot take the chord of a later action.
@@ -353,7 +356,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
 
     private mutating func loadPersistedOverrides() {
         overrides.removeAll()
-        var seen = Set<String>()
+        var seen = Set<TrainerHotkeyLayout.PhysicalKey>()
         for action in orderedActions where lockedActions[action] == nil {
             guard let saved = storage.read(action),
                   let parsed = HotkeyChord(payload: saved) else { continue }
@@ -377,7 +380,8 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
             orderedActions: orderedActions,
             defaults: defaultLayout,
             overrides: overrides,
-            locked: lockedActions
+            locked: lockedActions,
+            vacancies: vacancies
         )
     }
 

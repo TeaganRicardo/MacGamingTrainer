@@ -134,12 +134,17 @@ package enum TrainerHotkeyLayout {
         keyLabel: "⌫"
     )
 
-    package static func identity(_ chord: HotkeyChord) -> String {
-        "\(chord.keyCode):\(chord.modifiers)"
+    package struct PhysicalKey: Hashable {
+        let keyCode: UInt32
+        let modifiers: UInt32
+    }
+
+    package static func identity(_ chord: HotkeyChord) -> PhysicalKey {
+        PhysicalKey(keyCode: chord.keyCode, modifiers: chord.modifiers)
     }
 
     package static func sameKeys(_ lhs: HotkeyChord, _ rhs: HotkeyChord) -> Bool {
-        lhs.keyCode == rhs.keyCode && lhs.modifiers == rhs.modifiers
+        identity(lhs) == identity(rhs)
     }
 
     package static func isDisableAllChord(_ chord: HotkeyChord) -> Bool {
@@ -167,7 +172,8 @@ package enum TrainerHotkeyLayout {
 
     /// A null slot consumes its physical chord but is not registered as an action.
     package static func explicitLayout<Action: Hashable>(
-        slots: [Action?], dedicated: [Action: HotkeyChord]
+        slots: [Action?], dedicated: [Action: HotkeyChord],
+        onVacancy: (HotkeyChord) -> Void = { _ in }
     ) -> [Action: HotkeyChord] {
         var result = dedicated
         var used = Set(dedicated.values.map(identity))
@@ -177,7 +183,7 @@ package enum TrainerHotkeyLayout {
             while let chord = HotkeyChord.defaultShortcut(index: slot) {
                 slot += 1
                 guard used.insert(identity(chord)).inserted else { continue }
-                if let action { result[action] = chord }
+                if let action { result[action] = chord } else { onVacancy(chord) }
                 break
             }
         }
@@ -186,28 +192,41 @@ package enum TrainerHotkeyLayout {
 
     package static func resolvedLayout<Action: Hashable>(
         orderedActions: [Action], defaults: [Action: HotkeyChord],
-        overrides: [Action: HotkeyChord], locked: [Action: HotkeyChord]
+        overrides: [Action: HotkeyChord], locked: [Action: HotkeyChord], vacancies: [HotkeyChord] = []
     ) -> [Action: HotkeyChord] {
         var result = locked
         var used = Set(locked.values.map(identity))
-        var accepted: [Action: HotkeyChord] = [:]
-        // Explicit choices are reserved before recomputing derived defaults.
-        for action in orderedActions where locked[action] == nil {
+        for action in orderedActions where result[action] == nil {
             if let value = overrides[action], used.insert(identity(value)).inserted {
-                accepted[action] = value
+                result[action] = value
             }
         }
-        for action in orderedActions where locked[action] == nil {
-            if let value = accepted[action] {
+
+        // Keep every unaffected default before moving a displaced action.
+        // An early collision must not move the rest of the player's keys.
+        var displaced = ArraySlice<Action>()
+        for action in orderedActions where result[action] == nil {
+            if let value = defaults[action], used.insert(identity(value)).inserted {
                 result[action] = value
-            } else if let value = defaults[action], used.insert(identity(value)).inserted {
-                result[action] = value
-            } else if let free = (0..<HotkeyChord.defaultShortcutCapacity)
-                .compactMap({ HotkeyChord.defaultShortcut(index: $0) })
-                .first(where: { !used.contains(identity($0)) }) {
-                result[action] = free
-                used.insert(identity(free))
+            } else {
+                displaced.append(action)
             }
+        }
+        guard !displaced.isEmpty else { return result }
+        let gaps = Set(vacancies.map(identity))
+        var index = 0
+        while let candidate = HotkeyChord.defaultShortcut(index: index) {
+            index += 1
+            let key = identity(candidate)
+            guard !gaps.contains(key), !used.contains(key) else { continue }
+            result[displaced.removeFirst()] = candidate
+            if displaced.isEmpty { return result }
+        }
+        // Even an entirely declared bank can lose a key to a custom
+        // speed binding. Use a vacancy only if there is no other free key.
+        for gap in vacancies where used.insert(identity(gap)).inserted {
+            result[displaced.removeFirst()] = gap
+            if displaced.isEmpty { break }
         }
         return result
     }
