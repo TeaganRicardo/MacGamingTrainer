@@ -60,13 +60,13 @@ extension CoreSaveService {
     }
 
     // The module directory is distinct from the queue's short-lived lock on
-    // saves/. Hold it across restore, queue changes and snapshot deletion so
-    // each decision still owns the backup and queue it just checked.
+    // saves/. Restore, queue changes, snapshot metadata edits and removal
+    // share ownership of the backup and queue they just checked.
     func ownRestore() throws -> SaveDirectory {
         guard try saveDirectory(dataDirectory) else { throw SaveFailure.missing("Snapshot does not exist.") }
         let owner = try SaveDirectory(root: dataDirectory)
         guard flock(owner.fd, LOCK_EX | LOCK_NB) == 0 else {
-            if errno == EWOULDBLOCK || errno == EAGAIN { throw SaveFailure.busy("Another restore is active.") }
+            if errno == EWOULDBLOCK || errno == EAGAIN { throw SaveFailure.busy("Another backup or restore operation is active.") }
             throw savePOSIXError()
         }
         return owner

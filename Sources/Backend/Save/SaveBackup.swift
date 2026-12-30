@@ -222,9 +222,24 @@ extension CoreSaveService {
     }
 
     func updateSnapshot(_ id: String, edit: (inout SaveObject) throws -> Void) throws -> SaveObject {
-        var item = try snapshot(id)
+        let owner = try ownRestore()
+        defer { _ = flock(owner.fd, LOCK_UN) }
+        return try updateSnapshot(id, ownedBy: owner, edit: edit)
+    }
+
+    func updateSnapshot(_ id: String, ownedBy owner: SaveDirectory,
+                        edit: (inout SaveObject) throws -> Void) throws -> SaveObject {
+        let opened = try openSnapshot(id)
+        var item = opened.item
         try edit(&item.manifest)
-        try writeSaveJSON(item.manifest, at: item.directory.appendingPathComponent("manifest.json"))
+        func verify() throws {
+            try owner.verify()
+            try opened.verify()
+        }
+        // The publisher can create its parent. Refuse a vanished folder
+        // before staging as well as immediately before the atomic rename.
+        try verify()
+        try writeSaveJSON(item.manifest, at: item.directory.appendingPathComponent("manifest.json"), beforeReplace: verify)
         return item.row
     }
 
@@ -253,7 +268,7 @@ extension CoreSaveService {
         return folder
     }
 
-    func deleteSnapshot(_ id: String) throws -> SaveObject {
+    func deleteSnapshot(_ id: String, reviewed: OpenSnapshot? = nil) throws -> SaveObject {
         let directory = try inventoryFolder(id)
         let manifest: Data?
         do {
@@ -266,6 +281,10 @@ extension CoreSaveService {
             throw SaveFailure.newer("host.save.error.newerSnapshot", version)
         }
         let path = directory.savePhysicalPath
+        if let reviewed {
+            guard reviewed.item.id == id else { throw SaveFailure.busy("Backup changed.") }
+            try reviewed.verify()
+        }
         try FileManager.default.removeItem(at: directory)
         return ["deleted": true, "id": id, "path": path]
     }

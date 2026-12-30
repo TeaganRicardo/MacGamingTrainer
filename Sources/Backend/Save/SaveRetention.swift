@@ -120,15 +120,17 @@ extension CoreSaveService {
         var deleted = [String]()
         retentionWarning = ""
         do {
-            _ = try updateSnapshot(id) { manifest in
+            // Marking this checkpoint and deciding which others to retire
+            // must not interleave with another Worker's rename or protection.
+            let owner = try ownRestore()
+            defer { _ = flock(owner.fd, LOCK_UN) }
+            _ = try updateSnapshot(id, ownedBy: owner) { manifest in
                 guard manifest["origin"] as? String == "automaticPreEdit" else {
                     throw SaveFailure.invalid("Wrong checkpoint origin.")
                 }
                 manifest["retentionEligible"] = true
             }
             let policy = policy()
-            let owner = try ownRestore()
-            defer { _ = flock(owner.fd, LOCK_UN) }
             let staged = try stagedState()
             let rows = try snapshotRows().filter(eligible)
             let sizes = rows.compactMap { $0["storageBytes"] as? Int }
@@ -149,8 +151,9 @@ extension CoreSaveService {
                     guard count > 1, policy.exceeded(count, bytes) else { break }
                     let old = row["id"] as! String
                     if old == id || staged.ids.contains(old) { continue }
-                    guard try eligible(snapshot(old).row) else { continue }
-                    _ = try deleteSnapshot(old)
+                    let reviewed = try openSnapshot(old)
+                    guard eligible(reviewed.item.row) else { continue }
+                    _ = try deleteSnapshot(old, reviewed: reviewed)
                     deleted.append(old)
                     count -= 1
                     bytes -= row["storageBytes"] as! Int

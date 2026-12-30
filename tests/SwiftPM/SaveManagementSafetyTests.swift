@@ -484,6 +484,75 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    func testSnapshotMetadataAndRetentionOwnTheSameDecision() throws {
+        let f = try Fixture(home, "metadata-owner")
+        try f.configure()
+        let peer = try stopped(f)
+        let pin = try XCTUnwrap(f.replace(2)["previousSnapshotId"] as? String)
+        let next = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit") { try f.service.resolve() }
+        _ = try f.service.updateSnapshot(pin) { metadata in
+            // A second Worker arrives after validation but before publication.
+            let competing: [TrainerSaveRequest] = [
+                .rename(id: pin, name: "other"), .protect(id: pin, protected: true), .delete(id: pin)
+            ]
+            for action in competing {
+                expect("save_busy", "host.save.error.busy") { _ = try peer.manage(action) }
+            }
+            let result = peer.afterSuccessfulEdit(next.id)
+            XCTAssertEqual(result["deletedIds"] as? [String], [])
+            XCTAssertEqual(result["warning"] as? String, "recovery_pending")
+            metadata["protected"] = true
+        }
+        XCTAssertEqual(try peer.snapshot(pin).manifest["protected"] as? Bool, true)
+        XCTAssertEqual(try peer.snapshot(next.id).manifest["retentionEligible"] as? Bool, false)
+        XCTAssertEqual(peer.afterSuccessfulEdit(next.id)["deletedIds"] as? [String], [])
+        XCTAssertEqual(try peer.read(f.key, snapshotID: pin), f.value(1))
+        _ = try peer.manage(.protect(id: pin, protected: false))
+        _ = try f.replace(3)
+        XCTAssertNil(try f.rows()[pin])
+    }
+
+    func testRetirementRechecksTheProtectedPinBeforeDeletion() throws {
+        let f = try Fixture(home, "late-protection")
+        let pin = try XCTUnwrap(f.replace(2)["previousSnapshotId"] as? String)
+        let reviewed = try f.service.openSnapshot(pin)
+        XCTAssertEqual(reviewed.item.manifest["protected"] as? Bool, false)
+        _ = try stopped(f).manage(.protect(id: pin, protected: true))
+        expect("save_busy", "host.save.error.busy") {
+            _ = try f.service.deleteSnapshot(pin, reviewed: reviewed)
+        }
+        XCTAssertEqual(try f.service.snapshot(pin).manifest["protected"] as? Bool, true)
+        XCTAssertEqual(try f.service.read(f.key, snapshotID: pin), f.value(1))
+    }
+
+    func testMetadataPublicationRejectsReplacedOrRemovedBackup() throws {
+        let f = try Fixture(home, "replaced-metadata")
+        let future = Data("{\"schemaVersion\":2,\"opaque\":\"keep\"}".utf8)
+        for change in ["newer", "same-bytes", "in-place", "directory", "removed"] {
+            let item = try f.service.backup()
+            let manifest = item.directory.appendingPathComponent("manifest.json")
+            let original = try Data(contentsOf: manifest)
+            XCTAssertThrowsError(try f.service.updateSnapshot(item.id) { metadata in
+                switch change {
+                case "newer": try future.write(to: manifest, options: .atomic)
+                case "same-bytes": try original.write(to: manifest, options: .atomic)
+                case "in-place": try future.write(to: manifest)
+                case "directory":
+                    try FileManager.default.moveItem(at: item.directory, to: home.appendingPathComponent("original"))
+                    try FileManager.default.createDirectory(at: item.directory, withIntermediateDirectories: false)
+                    try future.write(to: manifest)
+                default: try FileManager.default.removeItem(at: item.directory)
+                }
+                metadata["displayName"] = "stale"
+            }, change)
+            if change == "removed" {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: item.directory.path))
+            } else {
+                XCTAssertEqual(try Data(contentsOf: manifest), change == "same-bytes" ? original : future, change)
+            }
+        }
+    }
+
     func testGeneratedLookupRequiresExactDirectoryName() throws {
         let service = try Fixture(home, "snapshot-ownership").service
         let id = "snap-20261201-120000-abcdef01"
