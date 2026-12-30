@@ -20,9 +20,9 @@ def main():
         scratch = Path(directory)
         binary = scratch / "BindingGenerator"
         subprocess.run([
-            "swiftc", *sorted((ROOT / "Tools/BindingGenerator").glob("*.swift")),
+            "swiftc", "-package-name", "MacGamingTrainer", *sorted((ROOT / "Tools/BindingGenerator").glob("*.swift")),
             ROOT / "Tools/BuildSupport/Manifest.swift", ROOT / "Tools/BuildSupport/ModuleManifestContract.swift",
-            ROOT / "Tools/BuildSupport/MetadataJSON.swift",
+            ROOT / "Tools/BuildSupport/MetadataJSON.swift", ROOT / "Tools/BuildSupport/TrainerJSON.swift",
             ROOT / "Tools/BuildSupport/SupportedBuild.swift", ROOT / "Tools/BuildSupport/BuildManifest.swift",
             "-o", binary,
         ], check=True)

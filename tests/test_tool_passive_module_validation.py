@@ -264,12 +264,31 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             try:
                 for invalid in ('{"entries":[]}', '{"entries":{"name":false}}',
                                 '{"schemaVersion":true,"entries":{}}', '{"schemaVersion":1.0,"entries":{}}',
-                                '{"schemaVersion":2,"entries":{}}'):
+                                '{"schemaVersion":2,"entries":{}}',
+                                '{"entries":{"name":"first","name":"second"}}',
+                                r'{"entries":{"name":"first","na\u006de":"second"}}',
+                                r'{"entries":{"\u00e9":"first","e\u0301":"second"}}',
+                                '{"schemaVersion":1,"schemaVersion":1,"entries":{}}',
+                                '{"extra":{"a":1,"a":2},"entries":{}}'):
                     path.write_text(invalid)
                     failed = subprocess.run(planned, capture_output=True, text=True, timeout=20)
                     assert failed.returncode == 1 and table in failed.stderr, failed
                     assert binding.read_bytes() == prior_binding
+                # Only the declared Workbench in a SwiftPM plan uses the
+                # loader's unique keys. The standalone CLI keeps the last key.
+                path.write_text('{"entries":{},"entries":{"name":"Last"}}')
+                subprocess.run(generate, check=True, timeout=20)
+                duplicate = subprocess.run(planned, capture_output=True, text=True, timeout=20)
+                assert duplicate.returncode == 1 and table in duplicate.stderr, duplicate
+                assert binding.read_bytes() == prior_binding
+                try:
+                    declaration.write_text(json.dumps(dict(no_workbench, appResources=resources)))
+                    subprocess.run(planned, check=True, timeout=20)
+                finally:
+                    declaration.write_bytes(original_declaration)
                 path.write_text('{"extra":true,"entries":{"name":"Legacy"}}')
+                subprocess.run(planned, check=True, timeout=20)
+                path.write_bytes(b"\xef\xbb\xbf" + original_table)
                 subprocess.run(planned, check=True, timeout=20)
             finally:
                 path.write_bytes(original_table)

@@ -1,7 +1,31 @@
 import Foundation
 import CoreFoundation
 
-func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: URL, checkWorkerTables: Bool) throws {
+enum LocalizationCheck {
+    case commandLabels, workerTables, workbench
+
+    func entries(at path: URL) throws -> [String: Any] {
+        if self == .workbench {
+            // Match the Pack loader, including duplicate keys and UTF-8 BOMs.
+            do { return try TrainerJSON.moduleStringEntries(Data(contentsOf: path)) }
+            catch TrainerJSON.ModuleStringTableError.unsupportedVersion {
+                throw GenerationError("Unsupported localization schema")
+            }
+        }
+        let table = try object(path)
+        guard let entries = table["entries"] as? [String: Any] else { throw GenerationError("Missing localization entries") }
+        if self == .workerTables {
+            if let raw = table["schemaVersion"] {
+                let version = try number(raw, "schemaVersion")
+                guard !floating(version), version == 1 else { throw GenerationError("Unsupported localization schema") }
+            }
+            guard entries.values.allSatisfy({ $0 is String }) else { throw GenerationError("Expected string values") }
+        }
+        return entries
+    }
+}
+
+func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: URL, localizations: LocalizationCheck) throws {
     let required: Set<String> = ["id", "kind", "default", "valueParam", "fixedParams", "bounds", "labelKey", "shortcutId"]
     let numericFields: Set<String> = ["meaning", "basis", "unit", "step", "neutral", "clear", "toggleId", "storageUnit", "precision", "rounding", "lock"]
     let units: [String: Set<String>] = ["relativeScale": ["factor", "percentage"], "cappedScale": ["factor", "percentage"], "coefficientOverride": ["factor", "percentage"], "absoluteProbability": ["percentage"], "addedPoints": ["percentage"], "count": ["count"], "time": ["seconds"], "rate": ["perSecond"]]
@@ -88,7 +112,7 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
             try check((definitions[other]?["numeric"] as? [String: Any])?["toggleId"] as? String == id, "Unpaired value \(id)")
         }
     }
-    if checkWorkerTables || !labels.isEmpty {
+    if localizations != .commandLabels || !labels.isEmpty {
         let id = try text(manifest["id"], "id")
         for language in ["zh-CN", "en"] {
             let name = "\(id).\(language).json"
@@ -100,16 +124,7 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
             let path = module.appendingPathComponent(source).resolvingSymlinksInPath()
             try check(path.path.hasPrefix(module.resolvingSymlinksInPath().path + "/"), "Localization escapes module")
             do {
-                let table = try object(path)
-                guard let entries = table["entries"] as? [String: Any] else { throw GenerationError("Missing localization entries") }
-                if checkWorkerTables {
-                    // The original language files had no version header.
-                    if let raw = table["schemaVersion"] {
-                        let version = try number(raw, "schemaVersion")
-                        try check(!floating(version) && version == 1, "Unsupported localization schema")
-                    }
-                    try check(entries.values.allSatisfy { $0 is String }, "Expected string values")
-                }
+                let entries = try localizations.entries(at: path)
                 for label in labels { try check(!(try text(entries[label], label)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty localization") }
             } catch {
                 throw GenerationError("Invalid localization file \(path.path). \(error)")
