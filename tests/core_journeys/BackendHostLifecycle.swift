@@ -327,6 +327,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     }
 
     try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
+    try checkQueuedSubjects(session, commands: commands, services: services, edits: edits)
     try checkEditorReviews(session, commands: commands, services: services, edits: edits)
     try checkQueuedResources(session, commands: commands, services: services, edits: edits)
 
@@ -429,6 +430,77 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     model.disconnectFromHost()
     guard waitUntil(waitBudget, { session.hasNothingPending }), edits().last?["session"] as? String == "disconnect" else {
         fail("a refused toggle prevented disconnect")
+    }
+}
+
+@MainActor
+private func checkQueuedSubjects(_ session: TrainerBackendSession, commands: TrainerCommandAdmissionTable,
+                                 services: TrainerModuleServices, edits: () -> [[String: Any]]) throws {
+    // Two separate menus can each contain one spelling of the same visible name.
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"editor","editor":{
+       "id":"options","title":"stub.options","icon":"gift",
+       "inputs":[{"kind":"choice","id":"family","title":"stub.family","param":"family"},
+                 {"kind":"choice","id":"grade","title":"stub.grade","param":"grade","dependsOn":"family"},
+                 {"kind":"number","id":"level","title":"stub.level","param":"level","dependsOn":"grade",
+                  "count":{"minimum":1,"maximum":10}}],
+       "actions":[{"id":"apply","button":"stub.apply","action":{"command":"fixture_edit"},
+                   "inputIDs":["family","grade","level"],"subject":"grade"}],
+       "layout":{"rows":[["family","grade","level","apply"]]}
+     }},{"kind":"management"}]}]}
+    """#
+    let workbench = try GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"], prefix: "stub.",
+        texts: ["stub.values", "stub.options", "stub.family", "stub.grade", "stub.level", "stub.apply"])
+    let row = workbench.rows[0], first = "café", second = "cafe\u{301}"
+    enum Update: CaseIterable { case same, label, allowed, hidden, variant }
+    // Exercise both spellings as live IDs, with and without a separate
+    // count change that would already cause the Host to accept a new state.
+    for (current, other, count) in [(first, second, 1), (second, first, 2)] {
+        let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+        func report(_ change: Update, count: Int) {
+            let name = change == .label ? other : current
+            let item: [String: Any] = ["id": current, "names": ["en": name, "zh-CN": name]]
+            let a: [String: Any] = ["selected": current, "choices": [item]]
+            let b: [String: Any] = ["selected": other, "choices": [["id": other, "count": count]]]
+            let owner = change == .variant ? other : current
+            let hidden = change == .hidden ? current : other
+            let controls: [String: Any] = [
+                "family": ["selected": "A", "choices": [["id": "A"], ["id": "B"]]],
+                "grade": ["variants": ["A": a, "B": b]],
+                "level": ["variants": [owner: ["value": 2]]],
+                "apply": ["binding": ["owner": "same"], "allowedSubjects": [change == .allowed ? other : current],
+                          "subjectActions": [hidden: ["hidden": true]]],
+            ]
+            model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
+            guard model.state != nil else { fail("invalid nested subject report") }
+        }
+        for update in Update.allCases {
+            report(.same, count: 1)
+            let intent = model.actionIntent(row), generation = model.controlGeneration(row.id), before = edits().count
+            guard model.unavailableReason(row) == nil else { fail("fresh nested subject was refused") }
+            session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in report(update, count: count) })
+            model.perform(row, intent: intent, generation: generation, keepingInputs: true)
+            guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("nested subject did not settle") }
+            let valid = update == .same || update == .label, delivered = edits().dropFirst(before)
+            guard delivered.count == (valid ? 1 : 0), (model.unavailableReason(row) == nil) == valid,
+                  delivered.allSatisfy({
+                      $0["family"] as? String == "A" && ($0["grade"] as? String)?.utf8.elementsEqual(current.utf8) == true
+                          && $0["level"] as? Int == 2 && $0["owner"] as? String == "same"
+                  }) else {
+                fail("incorrect nested subject after \(update) with unrelated count \(count)")
+            }
+        }
+    }
+    typealias Control = WorkbenchState.Control
+    let order = Control(choiceOrder: [first, "other"])
+    let display = Control(subjectActions: [first: .init(buttonNames: ["en": first, "zh-CN": "B"])])
+    guard order == order, order == Control(choiceOrder: [first, "other"]), order != Control(choiceOrder: [first]),
+          order != Control(choiceOrder: ["other", first]), order != Control(choiceOrder: [second, "other"]),
+          display == Control(subjectActions: [first: .init(buttonNames: ["en": second, "zh-CN": "B"])]),
+          Control(allowedSubjects: []) != Control(), Control(subjectActions: [:]) != Control(),
+          Control(choiceOrder: []) != Control(), Control(variants: [:]) != Control() else {
+        fail("lost the order, spelling or presence of opaque action IDs")
     }
 }
 

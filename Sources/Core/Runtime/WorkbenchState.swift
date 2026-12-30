@@ -407,6 +407,31 @@ struct WorkbenchState: Codable, Equatable {
             return lhs.sameWireIdentity(as: rhs)
         }
 
+        // An edit can move between subjects without changing any visible
+        // option. Compare the same bytes used for admission, in list order
+        // or by key for maps. Presentation values retain normal equality.
+        private static func sameOptions(_ lhs: [String]?, _ rhs: [String]?) -> Bool {
+            guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+            guard lhs.count == rhs.count else { return false }
+            // A retained report can still share its original list. Check
+            // storage identity only while both buffers are borrowed.
+            return lhs.withUnsafeBufferPointer { a in
+                rhs.withUnsafeBufferPointer { b in
+                    a.baseAddress == b.baseAddress || a.elementsEqual(b) { $0.utf8.elementsEqual($1.utf8) }
+                }
+            }
+        }
+
+        private static func sameOptions<Value: Equatable>(_ lhs: [String: Value]?, _ rhs: [String: Value]?) -> Bool {
+            guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+            guard lhs.count == rhs.count else { return false }
+            return lhs.allSatisfy { key, value in
+                guard let index = rhs.index(forKey: key) else { return false }
+                let other = rhs[index]
+                return key.utf8.elementsEqual(other.key.utf8) && value == other.value
+            }
+        }
+
         static func == (lhs: Control, rhs: Control) -> Bool {
             sameValue(lhs.value, rhs.value) && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && sameBinding(lhs.binding, rhs.binding)
@@ -416,7 +441,9 @@ struct WorkbenchState: Codable, Equatable {
                 && lhs.readback?.kind == rhs.readback?.kind && sameValue(lhs.readback?.value, rhs.readback?.value) && sameValue(lhs.maximum, rhs.maximum) && sameValue(lhs.minimum, rhs.minimum) && sameValue(lhs.ceiling, rhs.ceiling) && lhs.detail == rhs.detail && lhs.capacity == rhs.capacity
                 && lhs.dormant == rhs.dormant && lhs.subject == rhs.subject
                 && lhs.button == rhs.button && lhs.latched == rhs.latched && lhs.inputEnabled == rhs.inputEnabled
-                && lhs.variants == rhs.variants && lhs.allowedSubjects == rhs.allowedSubjects && lhs.subjectActions == rhs.subjectActions && lhs.choiceOrder == rhs.choiceOrder && lhs.resource == rhs.resource && lhs.lockVisible == rhs.lockVisible && lhs.preEntry == rhs.preEntry
+                && sameOptions(lhs.variants, rhs.variants) && sameOptions(lhs.allowedSubjects, rhs.allowedSubjects)
+                && sameOptions(lhs.subjectActions, rhs.subjectActions) && sameOptions(lhs.choiceOrder, rhs.choiceOrder)
+                && lhs.resource == rhs.resource && lhs.lockVisible == rhs.lockVisible && lhs.preEntry == rhs.preEntry
         }
     }
 
