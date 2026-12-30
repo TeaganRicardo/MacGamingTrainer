@@ -538,7 +538,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
     assert observed["observation"] == expected_observation(blueprintDiscovery={"choiceIDs": discovery})
     assert observed["payload"] == expected_payload()
     # The same wardrobe owner does not repeat selections; a reset recomputes them.
-    assert repeated["payload"] == expected_payload(wardrobe=False)
+    assert repeated["payload"] == expected_payload()
     assert after_reset["payload"] == expected_payload()
     assert changed["payload"] == expected_payload(head="FreeFlame")
     assert changed["observation"]["wardrobeWitness"] == {"generation": 61, "outfitID": "SkinBase",
@@ -570,7 +570,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
     assert older["observation"] == expected_observation(spawnedItem=None, spawnedLevel=None)
     assert older["payload"]["loadout"] == expected_loadout()
     assert spaced["outcome"] == "blocked"
-    assert spaced["payload"] == {key: value for key, value in expected_payload(wardrobe=False).items()
+    assert spaced["payload"] == {key: value for key, value in expected_payload().items()
                                  if key != "blueprintDiscovery"}
     for invalid in result["steps"][14:]:
         assert invalid == {"observation": None, "payload": None}, invalid

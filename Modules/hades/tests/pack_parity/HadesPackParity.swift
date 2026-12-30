@@ -212,7 +212,7 @@ enum HadesPackParity: MountedPackParityOwner {
     /// The compound editors without a game, then for two effects of a run. Nothing here attaches to a game:
     /// the Worker's own projection (`HadesCatalog.swift`, linked beside this file) adds the effects to what the
     /// installed Worker has just reported.
-    private static func editorLayouts(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
+    private static func editorLayouts(_ journey: MountedPackParity, context: TrainerPackContext, model: TrainerPackModel) throws {
         func check(_ state: String, uses: Bool = false, chaos: Bool = false) {
             var effects = [["title", "currentTrait", "search"],
                            ["currentLevel", "setTraitLevel", "currentRarity", "setTraitRarity", "removeTrait"]]
@@ -363,7 +363,7 @@ enum HadesPackParity: MountedPackParityOwner {
         }
     }
 
-    private static func inventoryAndRecovery(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
+    private static func inventoryAndRecovery(_ journey: MountedPackParity, context: TrainerPackContext, model: TrainerPackModel) throws {
         let directory = journey.home.appendingPathComponent("Library/Application Support/Supergiant Games/Hades")
         let marker = directory.appendingPathComponent("activeProfile")
         let originalMarker = try Data(contentsOf: marker)
@@ -506,7 +506,7 @@ enum HadesPackParity: MountedPackParityOwner {
                                   later: later, laterWindow: laterWindow, otherRow: b)
     }
 
-    private static func save(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>, model: TrainerPackModel) throws {
+    private static func save(_ journey: MountedPackParity, context: TrainerPackContext, model: TrainerPackModel) throws {
         let root = journey.home.appendingPathComponent("Library/Application Support/Supergiant Games/Hades")
         let sourceURL = root.appendingPathComponent("Profile1.sav"), targetURL = root.appendingPathComponent("Profile2.sav")
         let original = try Data(contentsOf: sourceURL), before = try Data(contentsOf: targetURL)
@@ -553,7 +553,7 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.pressSaveControl("host.done", in: appendedRoot)
         journey.wait("actual typed append review receipt") { tool.attachedSheet == nil && save.review.count == 1 && !save.busy }
         let appended = save.review.actions.first { $0.id == appendable.id }
-        if case .object(let pair)? = appended?.value {
+        if let pair = appended?.value?.object {
             journey.require(pair["key"]?.scalarText == "mountedPackProbe" && pair["value"]?.scalarText == "typed-value",
                             "native append key/value lost typed identity")
         } else { journey.fail("actual append receipt did not preserve both typed fields") }

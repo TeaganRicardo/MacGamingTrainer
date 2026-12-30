@@ -179,43 +179,43 @@ static inline bool lop_grindstone_stock(void *item,bool main,const LOPGrindstone
         force=1,toggle=1,inventory_use=1,helpmate=1,target=1;
     int32_t base=0,limit=0,charge=0,wealth=0;
     const void *(*find_common)(const uint64_t*)=(const void*(*)(const uint64_t*))(resident_image+0x136a020);
-    if(!lop_item_field(item,0x38,&common,8)||!common||b->common_info(item)!=common||find_common(&code)!=common||
-       !lop_item_field(common,0x28,&actual,8)||actual!=code||
-       !lop_item_field(common,0x48,cat,2)||cat[0]!=(main?2:10)||cat[1]!=(main?3:10)||
-       !lop_item_field(common,0x12c,&quick,1)||quick!=(main?1:0)||
-       !lop_item_field(common,0x134,&stack,1)||stack||
-       !lop_item_field(common,0x138,&base,4)||base!=99||
-       !lop_item_field(common,0x192,&only,1)||only!=(main?0:1)||
-       !lop_item_field(common,0x1a9,&humanity,1)||humanity||
-       !lop_item_field(common,0x1aa,&changed,1)||changed||
-       !(consume=b->consume_info(item))||!lop_item_field(consume,0x38,&actual,8)||actual!=code||
-       !lop_item_field(consume,0x40,complex,3)||complex[0]!=(main?1:2)||complex[1]!=2||complex[2]!=(main?2:0)||
-       !lop_item_field(consume,0x44,&skill,8)||!skill||skill!=b->find_name(main?"UseItem_Grinder":rule->skill)||
-       !lop_item_field(consume,0x9c,&unconsumable,1)||unconsumable!=(main?1:0)||
-       !lop_item_field(consume,0x9d,&recharge,1)||recharge!=1||
-       !lop_item_field(consume,0xa0,&charge,4)||charge!=1||
-       !lop_item_field(consume,0xa4,&limit,4)||limit!=(main?1:5)||
-       !lop_item_field(consume,0xa8,&buff,8)||(main?buff!=0:(!buff||buff!=b->find_name(rule->buff)))||
-       !lop_item_field(consume,0xb8,&recall,1)||recall||
-       !lop_item_field(consume,0xbc,&wealth,4)||wealth||
-       !lop_item_field(consume,0xc0,&stack_use,1)||stack_use||
-       !lop_item_field(consume,0xd0,&require_weapon,1)||require_weapon!=1||
-       !lop_item_field(consume,0xe8,&force,1)||force||
-       !lop_item_field(consume,0xf4,&toggle,1)||toggle||
-       !lop_item_field(consume,0xf8,&altered,8)||altered||
-       !lop_item_field(consume,0x100,&inventory_use,1)||inventory_use||
-       !lop_item_field(consume,0x101,&helpmate,1)||helpmate||
-       !lop_item_field(consume,0x102,&target,1)||target||
-       !lop_item_field(consume,0x103,&challenge,1)||challenge!=(main?1:0))return false;
+    if(!lop_read_field(item,0x38,&common,8)||!common||b->common_info(item)!=common||find_common(&code)!=common||
+       !lop_read_field(common,0x28,&actual,8)||actual!=code||
+       !lop_read_field(common,0x48,cat,2)||cat[0]!=(main?2:10)||cat[1]!=(main?3:10)||
+       !lop_read_field(common,0x12c,&quick,1)||quick!=(main?1:0)||
+       !lop_read_field(common,0x134,&stack,1)||stack||
+       !lop_read_field(common,0x138,&base,4)||base!=99||
+       !lop_read_field(common,0x192,&only,1)||only!=(main?0:1)||
+       !lop_read_field(common,0x1a9,&humanity,1)||humanity||
+       !lop_read_field(common,0x1aa,&changed,1)||changed||
+       !(consume=b->consume_info(item))||!lop_read_field(consume,0x38,&actual,8)||actual!=code||
+       !lop_read_field(consume,0x40,complex,3)||complex[0]!=(main?1:2)||complex[1]!=2||complex[2]!=(main?2:0)||
+       !lop_read_field(consume,0x44,&skill,8)||!skill||skill!=b->find_name(main?"UseItem_Grinder":rule->skill)||
+       !lop_read_field(consume,0x9c,&unconsumable,1)||unconsumable!=(main?1:0)||
+       !lop_read_field(consume,0x9d,&recharge,1)||recharge!=1||
+       !lop_read_field(consume,0xa0,&charge,4)||charge!=1||
+       !lop_read_field(consume,0xa4,&limit,4)||limit!=(main?1:5)||
+       !lop_read_field(consume,0xa8,&buff,8)||(main?buff!=0:(!buff||buff!=b->find_name(rule->buff)))||
+       !lop_read_field(consume,0xb8,&recall,1)||recall||
+       !lop_read_field(consume,0xbc,&wealth,4)||wealth||
+       !lop_read_field(consume,0xc0,&stack_use,1)||stack_use||
+       !lop_read_field(consume,0xd0,&require_weapon,1)||require_weapon!=1||
+       !lop_read_field(consume,0xe8,&force,1)||force||
+       !lop_read_field(consume,0xf4,&toggle,1)||toggle||
+       !lop_read_field(consume,0xf8,&altered,8)||altered||
+       !lop_read_field(consume,0x100,&inventory_use,1)||inventory_use||
+       !lop_read_field(consume,0x101,&helpmate,1)||helpmate||
+       !lop_read_field(consume,0x102,&target,1)||target||
+       !lop_read_field(consume,0x103,&challenge,1)||challenge!=(main?1:0))return false;
     *common_out=common;*consume_out=consume;return true;
 }
 static inline bool lop_grindstone_owned(void *inventory,void *item,uint64_t code){
     const LOPItemHookBindings *b=&lop_item_native_bindings;
     void *iface=NULL,*vt=NULL,*method=NULL;
     return lop_sel_member(inventory,0x1e8,item)&&b->inventory_has_item(inventory,item)&&
-       lop_sel_unique_stack(inventory,item,code)&&lop_item_field(item,0xa0,&iface,8)&&
-       (uintptr_t)iface==(uintptr_t)inventory+0x28&&lop_item_field(iface,0,&vt,8)&&
-       lop_item_field(vt,0,&method,8)&&method==(void*)(resident_image+0x13624e8);
+       lop_sel_unique_stack(inventory,item,code)&&lop_read_field(item,0xa0,&iface,8)&&
+       (uintptr_t)iface==(uintptr_t)inventory+0x28&&lop_read_field(iface,0,&vt,8)&&
+       lop_read_field(vt,0,&method,8)&&method==(void*)(resident_image+0x13624e8);
 }
 static inline bool lop_grindstone_capture(LOPGrindstoneNativeApproval *s,LOPGrindstoneObservation *o){
     *o=(LOPGrindstoneObservation){0};
@@ -227,23 +227,23 @@ static inline bool lop_grindstone_capture(LOPGrindstoneNativeApproval *s,LOPGrin
     uint8_t use_main=0;
     if(!want||!lop_grindstone_current(s)||!lop_sel_instance(&s->stat,&instance)||
        !lop_sel_native(sys,0x18ed748)||!lop_sel_ptr(sys,0x38,instance)||
-       !lop_item_field(sys,0x180,&inventory,8)||!lop_sel_native(inventory,0x18dc1d0)||
-       !lop_sel_ptr(inventory,0x20,sys)||!lop_item_field(sys,0x188,&equip,8)||!lop_sel_native(equip,0x1960cb0)||
+       !lop_read_field(sys,0x180,&inventory,8)||!lop_sel_native(inventory,0x18dc1d0)||
+       !lop_sel_ptr(inventory,0x20,sys)||!lop_read_field(sys,0x188,&equip,8)||!lop_sel_native(equip,0x1960cb0)||
        !lop_sel_ptr(equip,0x20,sys)||
        !readSelf(resident_image+0x6752898,&asset,8)||!lop_sel_native(asset,0x4909bbc)||
        !readSelf(resident_image+0x6302268,&buff,8)||!lop_sel_native(buff,0x19a36c8)||!lop_sel_ptr(buff,0x38,instance)||
        !lop_sel_native(main,0x18e2cb0)||!lop_grindstone_identity(main)||
-       !lop_item_field(main,0,&vtable,8)||!lop_item_field(vtable,0x310,&method,8)||
+       !lop_read_field(main,0,&vtable,8)||!lop_read_field(vtable,0x310,&method,8)||
        method!=(void*)(resident_image+LOP_GRINDSTONE_CONSUME_RVA)||
-       !lop_item_field(main,0x38,&common,8)||!lop_item_field(common,0x28,&code,8)||code!=want||
+       !lop_read_field(main,0x38,&common,8)||!lop_read_field(common,0x28,&code,8)||code!=want||
        !lop_grindstone_stock(main,true,NULL,code,&o->main_common,&o->main_consume)||
-       !lop_grindstone_owned(inventory,main,code)||!lop_item_field(main,0x60,&use_main,1)||(use_main&1)||
+       !lop_grindstone_owned(inventory,main,code)||!lop_read_field(main,0x60,&use_main,1)||(use_main&1)||
        b->complex_use_main(main)||b->altered_item(main)||
-       !lop_item_field(main,0x50,&weak,sizeof weak)||weak.index<0||weak.serial<=0||
+       !lop_read_field(main,0x50,&weak,sizeof weak)||weak.index<0||weak.serial<=0||
        !(unit=api.ue.weak_get(&weak))||unit==main||!lop_sel_native(unit,0x18e2cb0)||!lop_grindstone_identity(unit)||
-       b->complex_unit(main)!=unit||!lop_item_field(unit,0x58,&back,sizeof back)||back.index<0||back.serial<=0||
+       b->complex_unit(main)!=unit||!lop_read_field(unit,0x58,&back,sizeof back)||back.index<0||back.serial<=0||
        api.ue.weak_get(&back)!=main||((void*(*)(void*))(resident_image+0x1371838))(unit)!=main||
-       b->altered_item(unit)||!lop_item_field(unit,0x38,&common,8)||!lop_item_field(common,0x28,&o->unit_code,8)||
+       b->altered_item(unit)||!lop_read_field(unit,0x38,&common,8)||!lop_read_field(common,0x28,&o->unit_code,8)||
        !o->unit_code)return false;
     o->main_code=code;
     const LOPGrindstoneRule *rule=NULL;
@@ -255,12 +255,12 @@ static inline bool lop_grindstone_capture(LOPGrindstoneNativeApproval *s,LOPGrin
     // Original CheckItemCanUsed reads first byte of GetChosenWeaponItem's
     // 24-byte value (equipment+178); native weapon slots are 1,2,17.
     void *(*get_equip)(void*,uint8_t)=(void*(*)(void*,uint8_t))(resident_image+0x137c20c);
-    if(get_equip(equip,12)!=unit||!lop_item_field(equip,0x178,&o->weapon_slot,1)||
+    if(get_equip(equip,12)!=unit||!lop_read_field(equip,0x178,&o->weapon_slot,1)||
        (o->weapon_slot!=1&&o->weapon_slot!=2&&o->weapon_slot!=17)||
        !(weapon=get_equip(equip,o->weapon_slot))||!lop_sel_native(weapon,0x18e561c)||
        !lop_sel_member(inventory,0x1e8,weapon)||!b->inventory_has_item(inventory,weapon)||
-       !lop_item_field(main,0x40,&o->main_count,4)||o->main_count<0||o->main_count>1||
-       !lop_item_field(unit,0x40,&o->pair.held,4)||o->pair.held<=0)return false;
+       !lop_read_field(main,0x40,&o->main_count,4)||o->main_count<0||o->main_count>1||
+       !lop_read_field(unit,0x40,&o->pair.held,4)||o->pair.held<=0)return false;
     o->objects[LOP_GS_MAIN]=main;o->objects[LOP_GS_UNIT]=unit;o->objects[LOP_GS_SYSTEM]=sys;
     o->objects[LOP_GS_INV]=inventory;o->objects[LOP_GS_EQUIP]=equip;o->objects[LOP_GS_WEAPON]=weapon;
     o->objects[LOP_GS_INSTANCE]=instance;o->objects[LOP_GS_DATA]=s->stat.scope.data;
@@ -283,15 +283,15 @@ static inline bool lop_grindstone_capture(LOPGrindstoneNativeApproval *s,LOPGrin
     return readSelf(resident_image+0x6302268,&cached,8)&&cached==buff&&
        readSelf(resident_image+0x6752898,&cached,8)&&cached==asset&&
        lop_sel_ptr(sys,0x180,inventory)&&lop_sel_ptr(sys,0x188,equip)&&
-       lop_item_field(equip,0x178,&slot,1)&&slot==o->weapon_slot&&
+       lop_read_field(equip,0x178,&slot,1)&&slot==o->weapon_slot&&
        get_equip(equip,12)==unit&&get_equip(equip,slot)==weapon&&
        lop_item_resolve_weak(main,0x50,unit)&&lop_item_resolve_weak(unit,0x58,main)&&!b->complex_use_main(main)&&
        !b->altered_item(main)&&!b->altered_item(unit)&&
        lop_grindstone_stock(main,true,NULL,o->main_code,&mc,&mr)&&mc==o->main_common&&mr==o->main_consume&&
        lop_grindstone_stock(unit,false,rule,o->unit_code,&uc,&ur)&&uc==o->unit_common&&ur==o->unit_consume&&
        lop_grindstone_owned(inventory,main,o->main_code)&&lop_grindstone_owned(inventory,unit,o->unit_code)&&
-       lop_item_field(main,0x40,&main_count,4)&&main_count==o->main_count&&
-       lop_item_field(unit,0x40,&held,4)&&held==o->pair.held&&lop_grindstone_current(s);
+       lop_read_field(main,0x40,&main_count,4)&&main_count==o->main_count&&
+       lop_read_field(unit,0x40,&held,4)&&held==o->pair.held&&lop_grindstone_current(s);
 }
 static inline bool lop_grindstone_same(const LOPGrindstoneObservation *a,const LOPGrindstoneObservation *b){
     return a->pair.system==b->pair.system&&a->pair.main==b->pair.main&&a->pair.unit==b->pair.unit&&
@@ -349,23 +349,20 @@ __attribute__((used)) static int lop_install_grindstone_entry(uintptr_t image,ui
     const uint32_t entry[]={0xa9bc5ff8,0xa90157f6,0xa9024ff4,0xa9037bfd};
     // Actual original high-level virtual ULItem consume call, followed by
     // unchanged native GetConsumeInfo and recharge/skip-removal path.
-    const uint32_t high[]={0xf9400268,0xf9418908,0xaa1303e0,0xaa1503e1,0xd63f0100};
-    const uint32_t recharge[]={0x39427408,0x350000e8};
-    const uint32_t outer[]={0xaa1603e0,0xaa1403e1,0xaa1503e2,0x97fffc6f};
-    // Current exact complex main uses linked unit weak+50 only when not
-    // UseMainInstead; that branch solely reads unit count and decrements once.
-    const uint32_t complex[]={0x7100043f,0x540009ab,0xaa0103f4,0xaa0003f3,0x39418008,0x37000188};
-    const uint32_t weak[]={0x91014275,0xaa1503e0,0x942b3d55,0x34000100};
-    const uint32_t get[]={0xaa1503e0,0x942b3d93,0xaa0003f3,0xaa1503e0,0x942b3d90,0xb9404008};
-    const uint32_t branch[]={0x1400006d};
-    const uint32_t count[]={0x51000501,0xaa1303e0,0xa9437bfd,0xa9424ff4,0xa94157f6,0xa8c45ff8};
-    const uint32_t tail[]={0x17ffcda2};
-    if(!lop_item_exact_words(image,0x1624758,high,5)||!lop_item_exact_words(image,0x16247c8,recharge,2)||
-       !lop_item_exact_words(image,0x1625508,outer,4)||!lop_item_exact_words(image,0x1370720,complex,6)||
-       !lop_item_exact_words(image,0x1370738,weak,4)||!lop_item_exact_words(image,0x1370748,get,6)||
-       !lop_item_exact_words(image,0x1370760,branch,1)||!lop_item_exact_words(image,0x1370914,count,6)||
-       !lop_item_exact_words(image,0x137092c,tail,1))return INSTALL_RESTART_REQUIRED;
-    return lop_item_pinned_install(image,LOP_GRINDSTONE_CONSUME_RVA,entry,(uintptr_t)lop_grindstone_low_entry,
+    const LOPCodeWitness witnesses[]={
+        {0x1624758,5,{0xf9400268,0xf9418908,0xaa1303e0,0xaa1503e1,0xd63f0100}},
+        {0x16247c8,2,{0x39427408,0x350000e8}},
+        {0x1625508,4,{0xaa1603e0,0xaa1403e1,0xaa1503e2,0x97fffc6f}},
+        // Current complex main uses linked weak+50 only when not
+        // UseMainInstead; that branch reads unit count and decrements once.
+        {0x1370720,6,{0x7100043f,0x540009ab,0xaa0103f4,0xaa0003f3,0x39418008,0x37000188}},
+        {0x1370738,4,{0x91014275,0xaa1503e0,0x942b3d55,0x34000100}},
+        {0x1370748,6,{0xaa1503e0,0x942b3d93,0xaa0003f3,0xaa1503e0,0x942b3d90,0xb9404008}},
+        {0x1370760,1,{0x1400006d}},
+        {0x1370914,6,{0x51000501,0xaa1303e0,0xa9437bfd,0xa9424ff4,0xa94157f6,0xa8c45ff8}},
+        {0x137092c,1,{0x17ffcda2}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
+    return lop_pinned_install(image,LOP_GRINDSTONE_CONSUME_RVA,entry,(uintptr_t)lop_grindstone_low_entry,
        &lop_grindstone_low_resume,&lop_grindstone_low_installed,deadline);
 }
 #endif

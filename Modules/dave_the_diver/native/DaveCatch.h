@@ -120,16 +120,10 @@ static const struct mach_header_64 *gameAssembly(void) {
         const char *name = path ? strrchr(path, '/') : NULL;
         if (!h || !name || strcmp(name, "/GameAssembly.dylib") ||
             h->magic != MH_MAGIC_64 || h->filetype != MH_DYLIB || h->cputype != CPU_TYPE_ARM64) continue;
-        const uint8_t *p = (const uint8_t *)(h + 1), *end = p + h->sizeofcmds;
-        bool verified = false;
-        for (uint32_t j = 0; j < h->ncmds; j++) {
-            const struct load_command *lc = (const void *)p;
-            if ((size_t)(end - p) < sizeof(*lc) || lc->cmdsize < sizeof(*lc) || lc->cmdsize > (size_t)(end - p)) return NULL;
-            if (lc->cmd == LC_UUID && lc->cmdsize == sizeof(struct uuid_command))
-                verified = !memcmp(((const struct uuid_command *)lc)->uuid, uuid, sizeof(uuid));
-            p += lc->cmdsize;
-        }
-        return verified ? h : NULL;
+        uint32_t expected[] = {CPU_TYPE_ARM64, MH_DYLIB};
+        uint8_t actual[16];
+        return mgtMachOFindUUID(mgtReadLoadedImage, h, UINTPTR_MAX - (uintptr_t)h, expected, 1, actual) == MGT_MACHO_OK &&
+               !memcmp(actual, uuid, sizeof(uuid)) ? h : NULL;
     }
     return NULL;
 }

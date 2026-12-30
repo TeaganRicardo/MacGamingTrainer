@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 
 private extension TrainerModuleVersion {
-    init<Module: FixtureWorkbench>(_ version: String, makeContext: @escaping @MainActor () -> TrainerGameContext<Module>) {
+    init<Module: FixtureWorkbench>(_ version: String, makeContext: @escaping @MainActor () -> FixtureGameContext<Module>) {
         self.init(id: Module.descriptor.id, version: version, presentationKeyPrefix: Module.presentationKeyPrefix) {
-            AnyTrainerGameContext(makeContext(), version: version)
+            makeContext()
         }
     }
 }
@@ -99,7 +99,7 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     var built = 0
     weak var stopping: TrainerBackendSession?
     func game<Spec: GameSpec>(_ spec: Spec.Type, _ version: String) -> TrainerModuleVersion {
-        TrainerModuleVersion(version) { () -> TrainerGameContext<SetModule<Spec>> in
+        TrainerModuleVersion(version) { () -> FixtureGameContext<SetModule<Spec>> in
             built += 1
             check(stopping?.isStarted != true, "the next version was built beside the old worker")
             let session = TrainerBackendSession(
@@ -108,18 +108,18 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
                     try TrainerTargetOwnership.acquire(directory: folder.appendingPathComponent("owners"),
                         processName: Spec.id, bundleIdentifier: "")
                 })
-            return TrainerGameContext(
+            return FixtureGameContext(
                 session: session, backendScriptURL: worker,
                 logSink: TrainerLogSink(url: folder.appendingPathComponent(UUID().uuidString)),
                 targetMonitor: TrainerTargetProcessMonitor(snapshot: {
                     observed[Spec.id] ?? TrainerTargetObservation(isRunning: false, launchGeneration: 0)
                 }),
-                startsBackendOnDemand: true,
+                startsBackendOnDemand: true, version: version,
                 makeModel: { SetModel(services: $0, version: version) })
         }
     }
-    func context<Spec: GameSpec>(_ spec: Spec.Type) -> TrainerGameContext<SetModule<Spec>> {
-        guard let found = application.context(id: Spec.id)?.typed(as: SetModule<Spec>.self) else { fail("missing \(Spec.id)") }
+    func context<Spec: GameSpec>(_ spec: Spec.Type) -> FixtureGameContext<SetModule<Spec>> {
+        guard let found = application.context(id: Spec.id) as? FixtureGameContext<SetModule<Spec>> else { fail("missing \(Spec.id)") }
         return found
     }
     func departing<Spec: GameSpec>(_ spec: Spec.Type) -> Departed {

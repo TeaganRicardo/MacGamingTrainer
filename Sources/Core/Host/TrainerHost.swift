@@ -5,16 +5,16 @@ import SwiftUI
 /// The page frame does not observe the Host context, which publishes several
 /// times per setting edit: each redraw would update every control on the page.
 /// A view that shows Host state observes it itself.
-struct TrainerHostView<Module: TrainerGameWorkbench>: View {
+struct TrainerHostView<Model: TrainerHostModel>: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    private let context: TrainerGameContext<Module>
+    private let context: TrainerGameContext
     // Only a legacy `ObservableObject` model publishes here.
-    @ObservedObject private var model: Module.Model
+    @ObservedObject private var model: Model
 
-    init(context: TrainerGameContext<Module>) {
+    init(context: TrainerGameContext, model: Model) {
         self.context = context
-        _model = ObservedObject(wrappedValue: context.model)
+        _model = ObservedObject(wrappedValue: model)
     }
 
     var body: some View {
@@ -23,10 +23,10 @@ struct TrainerHostView<Module: TrainerGameWorkbench>: View {
                 let management = TrainerManagementGroupSource(changes: context.objectWillChange) {
                     context.managementGroups(localization: localization, theme: theme)
                 }
-                if let search = Module.resolvedWorkbenchSearch(model: model, management: management) {
+                if let search = context.resolvedWorkbenchSearch(management: management) {
                     TrainerHostWorkbenchSearch(catalog: search)
                 }
-                Module.makeContent(model: model)
+                context.presentation.content()
                     .environment(\.trainerManagementGroups, management)
             }
             .frame(minWidth: theme.contentMinWidth, maxWidth: .infinity, minHeight: theme.contentMinHeight, alignment: .topLeading)
@@ -43,13 +43,13 @@ struct TrainerHostView<Module: TrainerGameWorkbench>: View {
 
 /// Observe selection directly. Passing a new navigate closure through the
 /// environment invalidates every section button on each status publication.
-struct TrainerHostSidebarSections<Module: TrainerGameWorkbench>: View {
+struct TrainerHostSidebarSections: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    let context: TrainerGameContext<Module>
+    let context: TrainerGameContext
     @ObservedObject var navigation: TrainerSectionNavigation
 
     var body: some View {
-        let sections = Module.workbenchSections(model: context.model)
+        let sections = context.presentation.sections()
         let selectedSection = navigation.selection
         TrainerHostSidebarSectionStack(feedback: context.feedback, diagnostics: context.services.diagnostics) {
             if !sections.isEmpty {
@@ -63,7 +63,7 @@ struct TrainerHostSidebarSections<Module: TrainerGameWorkbench>: View {
                             || (selectedSection == nil && section.id == sections.first?.id),
                         compact: true
                     ) {
-                        if let catalog = Module.workbenchSearch(model: context.model) {
+                        if let catalog = context.presentation.search() {
                             catalog.selectSection(section, navigate: navigation.navigate(to:))
                         } else {
                             section.onSelect?()
@@ -150,15 +150,6 @@ extension TrainerWorkbenchSearchCatalog {
     }
 }
 
-extension TrainerGameWorkbench {
-    @MainActor package static func resolvedWorkbenchSearch(
-        model: Model, management: TrainerManagementGroupSource
-    ) -> TrainerWorkbenchSearchCatalog? {
-        workbenchSearch(model: model)?.includingManagement(from: management)
-            .revealingSections(workbenchSections(model: model))
-    }
-}
-
 package struct TrainerHostWorkbenchSearch: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerNavigateToSection) private var navigate
@@ -188,16 +179,16 @@ package struct TrainerHostWorkbenchSearch: View {
     }
 }
 
-struct TrainerHostSidebarCard<Module: TrainerGameWorkbench>: View {
+struct TrainerHostSidebarCard: View {
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @ObservedObject private var context: TrainerGameContext<Module>
-    private var model: Module.Model { context.model }
+    @ObservedObject private var context: TrainerGameContext
+    private var model: any TrainerHostModel { context.hostModel }
     private var targetMonitor: TrainerTargetProcessMonitor { context.targetMonitor }
     let selected: Bool
     let onSelect: () -> Void
 
-    init(context: TrainerGameContext<Module>, selected: Bool, onSelect: @escaping () -> Void) {
+    init(context: TrainerGameContext, selected: Bool, onSelect: @escaping () -> Void) {
         _context = ObservedObject(wrappedValue: context)
         self.selected = selected
         self.onSelect = onSelect

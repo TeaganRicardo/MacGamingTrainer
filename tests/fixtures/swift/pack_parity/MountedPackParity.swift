@@ -70,15 +70,15 @@ final class MountedPackParity {
         fail("timed out: \(message)" + (details.map { "\n" + $0() } ?? ""))
     }
 
-    func context(_ id: String) -> TrainerGameContext<TrainerPackGame> {
-        guard let context = application.context(id: id)?.typed(as: TrainerPackGame.self) else {
+    func context(_ id: String) -> TrainerPackContext {
+        guard let context = application.context(id: id) as? TrainerPackContext else {
             fail("missing verified standalone context: \(id)")
         }
         return context
     }
 
     @discardableResult
-    func select(_ id: String, revisiting: Bool = false) -> TrainerGameContext<TrainerPackGame> {
+    func select(_ id: String, revisiting: Bool = false) -> TrainerPackContext {
         activeGame = revisiting ? "\(id) again" : id
         let value = context(id)
         application.selectedGameID = id
@@ -392,7 +392,7 @@ final class MountedPackParity {
 }
 
 extension MountedPackParity {
-    func checkSaveQuitVeto(_ context: TrainerGameContext<TrainerPackGame>,
+    func checkSaveQuitVeto(_ context: TrainerPackContext,
                            first: TrainerSaveEditorModel, firstWindow: NSWindow, row a: TrainerSaveEditorRow,
                            later: TrainerSaveEditorModel, laterWindow: NSWindow, otherRow b: TrainerSaveEditorRow) {
         first.updateTextDraft("first unsent draft", row: a, workspace: first.workspaceID)
@@ -435,7 +435,7 @@ extension MountedPackParity {
         require(window.makeFirstResponder(field), "could not focus actual typed Save editor")
         field.insertText(text, replacementRange: NSRange(location: 0, length: field.string.utf16.count))
     }
-    func checkTypedSaveCancellation(_ context: TrainerGameContext<TrainerPackGame>, save: TrainerSaveEditorModel,
+    func checkTypedSaveCancellation(_ context: TrainerPackContext, save: TrainerSaveEditorModel,
                                     tool: NSWindow, appendable: TrainerSaveEditorRow) {
         save.detail(appendable.id, baseline: appendable.baselineGeneration)
         wait("native Advanced typed editor mounted") { tool.attachedSheet?.contentView != nil && save.editingRow?.id == appendable.id }
@@ -483,7 +483,7 @@ extension MountedPackParity {
         draft.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     }
 
-    static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerGameContext<TrainerPackGame>,
+    static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerPackContext,
                                       localization: TrainerLocalizationStore, alternate: TrainerPresentationLanguage,
                                       expected: [String]) {
         let actions = context.managementGroups(localization: localization).flatMap(\.actions)

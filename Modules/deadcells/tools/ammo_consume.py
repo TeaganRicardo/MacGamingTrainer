@@ -1,5 +1,7 @@
 """Preserve equipped ranged ammunition without assigning recovery credit to free shots."""
 
+from opcode_patch import instruction
+
 BASE_CONSUME_AMMO = 1845
 BULLET_SHOOT_FROM_WEAPON = 1741
 DUAL_BOW_SHOOT = 35307
@@ -16,13 +18,6 @@ _AMMO_CLASSES = (
     (15735, 3860), (15738, 3863), (15742, 3867), (15757, 3882), (15763, 3888), (15766, 3891), (15778, 3903),
     (15793, 3918), (15796, 3921), (15798, 3923), (15811, 3936), (15831, 3956), (15837, 3962), (15844, 3969),
 )
-
-
-def _shape(operation):
-    return operation.op, {
-        name: [entry.value for entry in value.value] if isinstance(value.value, list) else value.value
-        for name, value in operation.df.items()
-    }
 
 
 def _equipped(emit, stock, weapon, game_class, game, hero, owner, item, manager, current):
@@ -209,38 +204,38 @@ def install_ammo_guards(code, encode, enabled_global):
     offhand = code.fn(OFFHAND_DEBIT)
     if (
         len(debit.ops) != 840
-        or _shape(debit.ops[143]) != ("Field", {"dst": 10, "obj": 9, "field": 6})
-        or _shape(debit.ops[145]) != ("JSLt", {"a": 24, "b": 10, "offset": 2})
-        or _shape(debit.ops[299]) != ("JAlways", {"offset": 1})
-        or _shape(debit.ops[301]) != ("SetField", {"obj": 9, "field": 6, "src": 28})
+        or instruction(debit.ops[143]) != ("Field", {"dst": 10, "obj": 9, "field": 6})
+        or instruction(debit.ops[145]) != ("JSLt", {"a": 24, "b": 10, "offset": 2})
+        or instruction(debit.ops[299]) != ("JAlways", {"offset": 1})
+        or instruction(debit.ops[301]) != ("SetField", {"obj": 9, "field": 6, "src": 28})
         or len(link.ops) != 289
-        or _shape(link.ops[284]) != ("JFalse", {"cond": 32, "offset": 2})
-        or _shape(link.ops[286]) != ("SetThis", {"field": 150, "src": 15})
+        or instruction(link.ops[284]) != ("JFalse", {"cond": 32, "offset": 2})
+        or instruction(link.ops[286]) != ("SetThis", {"field": 150, "src": 15})
         or len(volley.ops) != 747
-        or _shape(volley.ops[378]) != ("JSGte", {"a": 7, "b": 6, "offset": 352})
-        or _shape(volley.ops[379]) != ("Call1", {"dst": 31, "fun": BASE_CONSUME_AMMO, "arg0": 0})
-        or _shape(volley.ops[433]) != ("CallMethod", {"dst": 2, "field": 125, "args": [50, 0, 51, 52, 53]})
-        or _shape(volley.ops[730]) != ("JAlways", {"offset": -354})
+        or instruction(volley.ops[378]) != ("JSGte", {"a": 7, "b": 6, "offset": 352})
+        or instruction(volley.ops[379]) != ("Call1", {"dst": 31, "fun": BASE_CONSUME_AMMO, "arg0": 0})
+        or instruction(volley.ops[433]) != ("CallMethod", {"dst": 2, "field": 125, "args": [50, 0, 51, 52, 53]})
+        or instruction(volley.ops[730]) != ("JAlways", {"offset": -354})
         or len(shrapnel.ops) != 984
-        or _shape(shrapnel.ops[274]) != ("JFalse", {"cond": 46, "offset": 708})
-        or _shape(shrapnel.ops[298]) != ("JSGte", {"a": 6, "b": 18, "offset": 684})
-        or _shape(shrapnel.ops[299]) != ("Mov", {"dst": 13, "src": 6})
-        or _shape(shrapnel.ops[301]) != ("Call1", {"dst": 23, "fun": BASE_CONSUME_AMMO, "arg0": 0})
-        or _shape(shrapnel.ops[601]) != ("CallMethod", {"dst": 2, "field": 125, "args": [67, 0, 68, 69, 70]})
-        or _shape(shrapnel.ops[982]) != ("JAlways", {"offset": -687})
+        or instruction(shrapnel.ops[274]) != ("JFalse", {"cond": 46, "offset": 708})
+        or instruction(shrapnel.ops[298]) != ("JSGte", {"a": 6, "b": 18, "offset": 684})
+        or instruction(shrapnel.ops[299]) != ("Mov", {"dst": 13, "src": 6})
+        or instruction(shrapnel.ops[301]) != ("Call1", {"dst": 23, "fun": BASE_CONSUME_AMMO, "arg0": 0})
+        or instruction(shrapnel.ops[601]) != ("CallMethod", {"dst": 2, "field": 125, "args": [67, 0, 68, 69, 70]})
+        or instruction(shrapnel.ops[982]) != ("JAlways", {"offset": -687})
         or len(frost_main.ops) != 351
-        or _shape(frost_main.ops[0]) != ("Call1", {"dst": 3, "fun": BASE_CONSUME_AMMO, "arg0": 0})
-        or _shape(frost_main.ops[31]) != ("CallMethod", {"dst": 2, "field": 125, "args": [16, 0, 18, 19, 20]})
+        or instruction(frost_main.ops[0]) != ("Call1", {"dst": 3, "fun": BASE_CONSUME_AMMO, "arg0": 0})
+        or instruction(frost_main.ops[31]) != ("CallMethod", {"dst": 2, "field": 125, "args": [16, 0, 18, 19, 20]})
         or len(frost_off.ops) != 582
-        or _shape(frost_off.ops[0]) != ("Call1", {"dst": 3, "fun": OFFHAND_DEBIT, "arg0": 0})
-        or _shape(frost_off.ops[462]) != ("Call1", {"dst": 66, "fun": OFFHAND_GET_MAIN, "arg0": 0})
-        or _shape(frost_off.ops[468]) != ("CallMethod", {"dst": 2, "field": 125, "args": [34, 66, 67, 68, 69]})
+        or instruction(frost_off.ops[0]) != ("Call1", {"dst": 3, "fun": OFFHAND_DEBIT, "arg0": 0})
+        or instruction(frost_off.ops[462]) != ("Call1", {"dst": 66, "fun": OFFHAND_GET_MAIN, "arg0": 0})
+        or instruction(frost_off.ops[468]) != ("CallMethod", {"dst": 2, "field": 125, "args": [34, 66, 67, 68, 69]})
         or len(offhand.ops) != 831
-        or _shape(offhand.ops[0]) != ("Call1", {"dst": 2, "fun": OFFHAND_GET_MAIN, "arg0": 0})
-        or _shape(offhand.ops[147]) != ("Field", {"dst": 11, "obj": 1, "field": 6})
-        or _shape(offhand.ops[149]) != ("JSLt", {"a": 24, "b": 11, "offset": 2})
-        or _shape(offhand.ops[301]) != ("JAlways", {"offset": 1})
-        or _shape(offhand.ops[303]) != ("SetField", {"obj": 1, "field": 6, "src": 27})
+        or instruction(offhand.ops[0]) != ("Call1", {"dst": 2, "fun": OFFHAND_GET_MAIN, "arg0": 0})
+        or instruction(offhand.ops[147]) != ("Field", {"dst": 11, "obj": 1, "field": 6})
+        or instruction(offhand.ops[149]) != ("JSLt", {"a": 24, "b": 11, "offset": 2})
+        or instruction(offhand.ops[301]) != ("JAlways", {"offset": 1})
+        or instruction(offhand.ops[303]) != ("SetField", {"obj": 1, "field": 6, "src": 27})
         or code.global_types[enabled_global].value != 7
         or any(code.global_types[index].value != kind for index, kind in (*_AMMO_CLASSES, _FROST_MAIN, _FROST_OFF))
     ):

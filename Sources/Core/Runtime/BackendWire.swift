@@ -433,6 +433,27 @@ enum BackendOutcomeRecovery {
 /// Open module data retains signed and unsigned 64-bit integers without a Double round trip.
 /// The request tokenizer also distinguishes integer tokens from 1.0 and 1e0.
 typealias BackendFields = [String: BackendValue]
+extension TrainerJSON {
+    /// Codable validates the schema; opaque wire values keep their original
+    /// token kind at the corresponding coding path.
+    private static let exactSource = CodingUserInfoKey(rawValue: "mgt.exactSource")!
+    static func decode<T: Decodable>(_ type: T.Type, exact object: Any) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.userInfo[exactSource] = object
+        return try decoder.decode(type, from: JSONSerialization.data(withJSONObject: object, options: [.fragmentsAllowed]))
+    }
+
+    fileprivate static func exactValue(at decoder: Decoder) throws -> BackendValue? {
+        guard var value = decoder.userInfo[exactSource] else { return nil }
+        for key in decoder.codingPath {
+            if let fields = value as? [String: Any], let field = fields[key.stringValue] { value = field }
+            else if let items = value as? [Any], let index = key.intValue, items.indices.contains(index) { value = items[index] }
+            else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Exact JSON field missing")) }
+        }
+        return try BackendValue(value)
+    }
+}
+
 enum BackendValue: Codable, Equatable {
     case null, bool(Bool), integer(Int64), unsigned(UInt64), real(Double)
     case decimal(Decimal)
@@ -441,6 +462,7 @@ enum BackendValue: Codable, Equatable {
     case string(String), object(BackendFields), array([Self])
 
     init(from decoder: Decoder) throws {
+        if let exact = try TrainerJSON.exactValue(at: decoder) { self = exact; return }
         let value = try decoder.singleValueContainer()
         if value.decodeNil() { self = .null }
         else if let flag = try? value.decode(Bool.self) { self = .bool(flag) }
@@ -483,7 +505,10 @@ enum BackendValue: Codable, Equatable {
             else { throw CocoaError(.propertyListWriteInvalid) }
         case let number as NSNumber:
             if CFGetTypeID(number) == CFBooleanGetTypeID() { self = .bool(number.boolValue) }
-            else if CFNumberIsFloatType(unsafeBitCast(number, to: CFNumber.self)) { self = .real(number.doubleValue) }
+            else if CFNumberIsFloatType(unsafeBitCast(number, to: CFNumber.self)) {
+                guard number.doubleValue.isFinite else { throw CocoaError(.propertyListWriteInvalid) }
+                self = .real(number.doubleValue)
+            }
             else if let value = Int64(exactly: number) { self = .integer(value) }
             else if let value = UInt64(exactly: number) { self = .unsigned(value) }
             else { throw CocoaError(.propertyListWriteInvalid) }

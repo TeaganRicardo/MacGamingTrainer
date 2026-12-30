@@ -71,7 +71,7 @@ struct WorkbenchPreviewHost {
         let monitor = TrainerTargetProcessMonitor {
             TrainerTargetObservation(isRunning: true, launchGeneration: 0, processIdentifier: 42, runningProcessIdentifiers: [42])
         }
-        let context = TrainerGameContext<TrainerPackGame>(identity: pack.identity, session: session,
+        let context = TrainerPackContext(identity: pack.identity, session: session,
             targetMonitor: monitor, localization: localization, startsBackendOnDemand: true,
             makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands,
                                           services: $0, defaults: InMemoryDefaults()) })

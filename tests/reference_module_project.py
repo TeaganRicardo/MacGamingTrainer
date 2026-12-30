@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 
 from swift_build import ROOT
 from fixture_worker_build import build_fixture_worker
@@ -37,15 +35,3 @@ def build_reference_worker(
                          scratch=checkout / ".build" / "reference-fixture")
     module = checkout / "Modules" / game_id
     stage_worker_localizations(module / "module.json", module)
-
-
-def tool(checkout: Path, name: str, *arguments: str | Path, check: bool = True) -> subprocess.CompletedProcess[str]:
-    completed = subprocess.run(
-        [sys.executable, "-B", checkout / "Tools" / name, *arguments],
-        cwd=checkout,
-        text=True,
-        capture_output=True,
-    )
-    if check and completed.returncode:
-        raise AssertionError(completed.stdout + completed.stderr)
-    return completed

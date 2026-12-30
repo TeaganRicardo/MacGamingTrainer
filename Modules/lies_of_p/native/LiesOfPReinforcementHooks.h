@@ -122,7 +122,7 @@ static inline uint64_t lop_reinforce_live(void *object){
 }
 static inline bool lop_reinforce_named(void *object,const char *key){
     uint64_t actual=0,want=lop_item_native_find(key);
-    return want&&lop_item_field(object,0x18,&actual,8)&&actual==want;
+    return want&&lop_read_field(object,0x18,&actual,8)&&actual==want;
 }
 // Actual serialized forge CallbackReinforced verified complete VM721
 // (981-byte serialized script, 26 statements, PAK s5). It first closes the
@@ -143,40 +143,40 @@ static inline bool lop_reinforce_frame(void *frame,void *system,bool after,LOPRe
     int32_t script_count=0,dim=0,size=0,off=0,bound=0;uint32_t node_flags=0,native_flags=0;
     uint8_t owner_tag=0,call=0,var=0,end=0;
     uintptr_t native_entry=0;
-    if(!frame||!system||!lop_item_field(frame,0x10,&node,8)||!lop_sel_native(node,0x1cf09bc)||
-       !lop_item_field(frame,0x18,&widget,8)||!lop_sel_header(widget,&cls)||!lop_reinforce_live(widget)||
+    if(!frame||!system||!lop_read_field(frame,0x10,&node,8)||!lop_sel_native(node,0x1cf09bc)||
+       !lop_read_field(frame,0x18,&widget,8)||!lop_sel_header(widget,&cls)||!lop_reinforce_live(widget)||
        !lop_sel_native(cls,0x335c4cc)||!lop_reinforce_named(cls,"UIW_BladeReinforced_C")||
-       !lop_item_field(cls,0x20,&pkg,8)||!lop_sel_native(pkg,0x1db7550)||
+       !lop_read_field(cls,0x20,&pkg,8)||!lop_sel_native(pkg,0x1db7550)||
        !lop_reinforce_named(pkg,"/Game/UI/Widget/Forge/UIW_BladeReinforced")||
        !lop_reinforce_named(node,"CallbackReinforced")||!lop_sel_ptr(node,0x20,cls)||
-       !lop_item_field(node,0xb0,&node_flags,4)||(node_flags&0x400u)||
-       !lop_item_field(node,0x60,&script,8)||!script||!lop_item_field(node,0x68,&script_count,4)||script_count!=721||
-       !lop_item_field(frame,0x20,&code,8)||!code||
-       !lop_item_field(frame,0x88,&native,8)||!lop_sel_native(native,0x1cf09bc)||
-       !lop_reinforce_named(native,"ReinforceBlade")||!lop_item_field(native,0x20,&native_owner,8)||
+       !lop_read_field(node,0xb0,&node_flags,4)||(node_flags&0x400u)||
+       !lop_read_field(node,0x60,&script,8)||!script||!lop_read_field(node,0x68,&script_count,4)||script_count!=721||
+       !lop_read_field(frame,0x20,&code,8)||!code||
+       !lop_read_field(frame,0x88,&native,8)||!lop_sel_native(native,0x1cf09bc)||
+       !lop_reinforce_named(native,"ReinforceBlade")||!lop_read_field(native,0x20,&native_owner,8)||
        !lop_sel_ptr(system,0x10,native_owner)||!lop_sel_native(system,0x18ed748)||
-       !lop_item_field(native,0xb0,&native_flags,4)||!(native_flags&0x400u)||
-       !lop_item_field(native,0xd8,&native_entry,8)||native_entry!=resident_image+LOP_REINFORCE_EXEC)return false;
+       !lop_read_field(native,0xb0,&native_flags,4)||!(native_flags&0x400u)||
+       !lop_read_field(native,0xd8,&native_entry,8)||native_entry!=resident_image+LOP_REINFORCE_EXEC)return false;
     uintptr_t begin=(uintptr_t)script,at=(uintptr_t)code;
     if(at<begin)return false;
     uintptr_t relative=at-begin;
     bool paired=relative==(after?0x117u:0x10du);
     if(!paired&&relative!=(after?0x264u:0x25au))return false;
     size_t pos=paired?0x10du:0x25au;
-    if(!lop_item_field(script,pos-9,&call,1)||call!=0x1c||
-       !lop_item_field(script,pos-8,&function_arg,8)||function_arg!=native||
-       !lop_item_field(script,pos,&var,1)||var!=1||
-       !lop_item_field(script,pos+1,&arg,8)||!arg||
-       !lop_item_field(script,pos+9,&end,1)||end!=0x16||
-       !lop_item_field(arg,8,&arg_class,8)||arg_class!=(void*)(resident_image+0x64ce2f0)||
-       !lop_item_field(arg,0x10,&arg_owner,8)||arg_owner!=cls||
-       !lop_item_field(arg,0x18,&owner_tag,1)||owner_tag!=1||
-       !lop_item_field(arg,0x34,&dim,4)||dim!=1||!lop_item_field(arg,0x38,&size,4)||size!=8||
-       !lop_item_field(arg,0x4c,&off,4)||!lop_item_field(cls,0x58,&bound,4)||
+    if(!lop_read_field(script,pos-9,&call,1)||call!=0x1c||
+       !lop_read_field(script,pos-8,&function_arg,8)||function_arg!=native||
+       !lop_read_field(script,pos,&var,1)||var!=1||
+       !lop_read_field(script,pos+1,&arg,8)||!arg||
+       !lop_read_field(script,pos+9,&end,1)||end!=0x16||
+       !lop_read_field(arg,8,&arg_class,8)||arg_class!=(void*)(resident_image+0x64ce2f0)||
+       !lop_read_field(arg,0x10,&arg_owner,8)||arg_owner!=cls||
+       !lop_read_field(arg,0x18,&owner_tag,1)||owner_tag!=1||
+       !lop_read_field(arg,0x34,&dim,4)||dim!=1||!lop_read_field(arg,0x38,&size,4)||size!=8||
+       !lop_read_field(arg,0x4c,&off,4)||!lop_read_field(cls,0x58,&bound,4)||
        bound<8||bound>0x100000||off<0x28||off>bound-8)return false;
     uint64_t key=lop_item_native_find(paired?"SelectedWeapon":"SelectedBlade"),name=0;
-    if(!key||!lop_item_field(arg,0x28,&name,8)||name!=key||
-       !lop_item_field(widget,(size_t)off,&item,8)||!item||
+    if(!key||!lop_read_field(arg,0x28,&name,8)||name!=key||
+       !lop_read_field(widget,(size_t)off,&item,8)||!item||
        !lop_sel_native(item,paired?0x18e561c:0x18e2cb0)||!lop_reinforce_live(item))return false;
     *out=(LOPReinforceFrame){widget,node,native,script,arg,item,paired};return true;
 }
@@ -213,8 +213,8 @@ static inline bool lop_reinforce_ui(LOPReinforceScope *s,LOPReinforceObservation
     void *widget=o->frame.widget;
     if(!lop_sel_instance(&s->stat,&instance)||!readSelf(resident_image+0x63021d8,&ui,8)||
        !lop_sel_native(ui,0x19b892c)||!lop_sel_ptr(ui,0x38,instance)||
-       !lop_item_field(ui,0x1e8,&visible,1)||visible!=1||
-       !lop_item_field(ui,0x1d8,&mw,sizeof mw)||mw.index<0||mw.serial<=0||
+       !lop_read_field(ui,0x1e8,&visible,1)||visible!=1||
+       !lop_read_field(ui,0x1d8,&mw,sizeof mw)||mw.index<0||mw.serial<=0||
        !(main=api.ue.weak_get(&mw))||!lop_sel_bp(main,SEL_MAIN)||!lop_sel_visible(main)||
        !((bool(*)(const void*))(resident_image+0x32c3218))(main)||
        ((void*(*)(const void*))(resident_image+0x32bfddc))(main)!=s->stat.scope.world||
@@ -232,18 +232,18 @@ static inline bool lop_reinforce_ui(LOPReinforceScope *s,LOPReinforceObservation
 // no modifying arrays, granting currency/materials or using locker stock.
 static inline bool lop_reinforce_material(LOPReinforceObservation *o,void *inventory){
     LOPSelArray items={0};
-    if(!lop_item_field(inventory,0x1e8,&items,sizeof items)||
+    if(!lop_read_field(inventory,0x1e8,&items,sizeof items)||
        items.count<1||items.count>4096||items.capacity<items.count||items.capacity>8192||
        !items.data||items.data>UINTPTR_MAX-(size_t)items.count*8)return false;
     void *found=NULL;int32_t held=0;
     for(int32_t i=0;i<items.count;++i){
         void *item=NULL,*common=NULL;uint64_t code=0;
         if(!readSelf(items.data+(size_t)i*8,&item,8)||!lop_reinforce_live(item)||
-           !lop_item_native_kind(item,LOP_ITEM_KIND_ITEM)||!lop_item_field(item,0x38,&common,8)||!common||
-           !lop_item_field(common,0x28,&code,8))return false;
+           !lop_item_native_kind(item,LOP_ITEM_KIND_ITEM)||!lop_read_field(item,0x38,&common,8)||!common||
+           !lop_read_field(common,0x28,&code,8))return false;
         if(code!=o->material)continue;
         if(found||common!=o->material_common||!lop_sel_native(item,0x18e2cb0)||
-           !lop_item_field(item,0x40,&held,4)||held<1||held>99)return false;
+           !lop_read_field(item,0x40,&held,4)||held<1||held>99)return false;
         found=item;
     }
     if(!found||held<o->need||((int32_t(*)(void*,uint64_t))(resident_image+0x1364a70))(inventory,o->material)!=held)return false;
@@ -260,7 +260,7 @@ static inline bool lop_reinforce_capture(LOPReinforceScope *s,bool after,LOPRein
        !lop_reinforce_cached_system(cached_system,s->system)||!lop_reinforce_current(s)||
        !lop_reinforce_frame(s->frame,s->system,after,&o->frame)||!lop_reinforce_ui(s,o)||
        !lop_sel_ptr(s->system,0x38,o->objects[LOP_RF_INSTANCE])||
-       !lop_item_field(s->system,0x180,&inventory,8)||!lop_sel_native(inventory,0x18dc1d0)||
+       !lop_read_field(s->system,0x180,&inventory,8)||!lop_sel_native(inventory,0x18dc1d0)||
        !lop_sel_ptr(inventory,0x20,s->system)||!b->inventory_has_item(inventory,o->frame.item)||
        !lop_sel_member(inventory,0x1e8,o->frame.item)||
        !lop_sel_native(data,0x18c010c)||!readSelf(resident_image+0x6752898,&asset,8)||
@@ -272,36 +272,36 @@ static inline bool lop_reinforce_capture(LOPReinforceScope *s,bool after,LOPRein
     void *part=(uint8_t*)o->frame.item+(o->frame.paired?0xa8:0x68);
     int32_t item_count=0,row_grade=0,cap=0;uint8_t category[2]={0},stack=0,once=1;
     uint64_t code=0,table=0,material=0;
-    if(!lop_item_field(o->frame.item,0x40,&item_count,4)||item_count!=1||
-       !lop_item_field(part,0,&o->blade,8)||!o->blade||
-       !lop_item_field(part,8,&o->grade,4)||o->grade<0||
-       !lop_item_field(part,0x18,&o->next,8)||!o->next)return false;
+    if(!lop_read_field(o->frame.item,0x40,&item_count,4)||item_count!=1||
+       !lop_read_field(part,0,&o->blade,8)||!o->blade||
+       !lop_read_field(part,8,&o->grade,4)||o->grade<0||
+       !lop_read_field(part,0x18,&o->next,8)||!o->next)return false;
     o->blade_row=((const void*(*)(void*))(resident_image+(o->frame.paired?0x1368894:0x136df50)))(o->frame.item);
     o->blade_common=o->frame.paired?((const void*(*)(void*))(resident_image+0x13732a0))(o->frame.item):b->common_info(o->frame.item);
     if(!o->blade_row||!o->blade_common||find_common(&o->blade)!=o->blade_common||
-       !lop_item_field(o->blade_row,0x28,&code,8)||code!=o->blade||
-       !lop_item_field(o->blade_row,0xac,&o->table,8)||!o->table)return false;
+       !lop_read_field(o->blade_row,0x28,&code,8)||code!=o->blade||
+       !lop_read_field(o->blade_row,0xac,&o->table,8)||!o->table)return false;
     for(size_t i=0;i<sizeof lop_reinforce_rules/sizeof *lop_reinforce_rules;++i)
         if(lop_item_native_find(lop_reinforce_rules[i].blade)==o->blade){
             o->rule=&lop_reinforce_rules[i];break;
         }
     if(!o->rule||o->grade>=o->rule->cap||lop_item_native_find(o->rule->table)!=o->table||
-       !lop_item_field(o->blade_common,0x28,&code,8)||code!=o->blade||
-       !lop_item_field(o->blade_common,0x48,category,2)||category[0]!=5||
+       !lop_read_field(o->blade_common,0x28,&code,8)||code!=o->blade||
+       !lop_read_field(o->blade_common,0x48,category,2)||category[0]!=5||
        category[1]!=o->rule->category||
-       !lop_item_field(o->blade_common,0x134,&stack,1)||stack!=0||
-       !lop_item_field(o->next,0x28,&table,8)||table!=o->table||
-       !lop_item_field(o->next,0x40,&row_grade,4)||row_grade!=o->grade+1||
-       !lop_item_field(o->next,0xac,&o->material,8)||!o->material||
-       !lop_item_field(o->next,0xb4,&o->need,4)||!lop_item_field(o->next,0xb8,&o->price,4))return false;
+       !lop_read_field(o->blade_common,0x134,&stack,1)||stack!=0||
+       !lop_read_field(o->next,0x28,&table,8)||table!=o->table||
+       !lop_read_field(o->next,0x40,&row_grade,4)||row_grade!=o->grade+1||
+       !lop_read_field(o->next,0xac,&o->material,8)||!o->material||
+       !lop_read_field(o->next,0xb4,&o->need,4)||!lop_read_field(o->next,0xb8,&o->price,4))return false;
     o->recipe=(o->rule->cap==10?lop_blade_material_normal:lop_blade_material_hero)+o->grade;
     if(lop_item_native_find(o->recipe->code)!=o->material||o->recipe->count!=o->need||o->recipe->ergo!=o->price)return false;
     o->material_common=find_common(&o->material);
-    if(!o->material_common||!lop_item_field(o->material_common,0x28,&material,8)||material!=o->material||
-       !lop_item_field(o->material_common,0x48,category,2)||category[0]!=3||category[1]!=8||
-       !lop_item_field(o->material_common,0x134,&stack,1)||stack!=1||
-       !lop_item_field(o->material_common,0x138,&cap,4)||cap!=99||
-       !lop_item_field(o->material_common,0x192,&once,1)||once!=0||
+    if(!o->material_common||!lop_read_field(o->material_common,0x28,&material,8)||material!=o->material||
+       !lop_read_field(o->material_common,0x48,category,2)||category[0]!=3||category[1]!=8||
+       !lop_read_field(o->material_common,0x134,&stack,1)||stack!=1||
+       !lop_read_field(o->material_common,0x138,&cap,4)||cap!=99||
+       !lop_read_field(o->material_common,0x192,&once,1)||once!=0||
        !lop_reinforce_material(o,inventory))return false;
     o->ergo=((int32_t(*)(void*))(resident_image+0x15d1f04))(data);
     if(o->ergo<o->price||o->ergo>LOP_ITEM_ERGO_MAX)return false;
@@ -369,25 +369,21 @@ __attribute__((used,noinline)) static void lop_reinforce_debit_entry(void *syste
 __attribute__((used)) static int lop_install_reinforcement_entries(uintptr_t image,uint64_t deadline){
     if(!MGT_MAILBOX_ON_GAME_THREAD()||!lop_item_bind_native(image))return INSTALL_FAILURE;
     const uint32_t exec[]={0xd10103ff,0xa90157f6,0xa9024ff4,0xa9037bfd};
-    const uint32_t service[]={0xd10243ff,0xa90467fa,0xa9055ff8,0xa90657f6};
     const uint32_t debit[]={0xd10143ff,0xa9015ff8,0xa90257f6,0xa9034ff4};
-    const uint32_t invoke[]={0xf9406ea8,0xaa1603e0,0xaa1303e1,0xaa1403e2,0xd63f0100};
-    const uint32_t route[]={0xf94007e1,0xaa1403e0,0x97f4fe48};
-    const uint32_t material[]={0xf84ac301,0xb940b702,0xaa1403e0,0x97fff15c};
     // Exact sequential original native affordability and separate Ergo cost.
-    const uint32_t held[]={0x97f4e8d1,0xb940b708,0x6b08001f,0x5400012b};
-    const uint32_t ergo[]={0x97fe9dee,0xb940bb08,0x6b08001f,0x5400012a};
-    const uint32_t charge[]={0x9402bb1c,0xb940bb01,0x97feaa9b};
-    if(!lop_item_exact_words(image,LOP_REINFORCE_SERVICE,service,4)||
-       !lop_item_exact_words(image,0x1cef884,invoke,5)||!lop_item_exact_words(image,0x18eacb0,route,3)||
-       !lop_item_exact_words(image,0x162a780,material,4)||!lop_item_exact_words(image,0x162a72c,held,4)||
-       !lop_item_exact_words(image,0x162a74c,ergo,4)||!lop_item_exact_words(image,0x162a798,charge,3))
-        return INSTALL_RESTART_REQUIRED;
-    int r=lop_item_pinned_install(image,LOP_REINFORCE_EXEC,exec,(uintptr_t)lop_reinforce_exec_entry,
-       &lop_reinforce_exec_resume,&lop_reinforce_exec_installed,deadline);
-    if(r)return r;
-    return lop_item_pinned_install(image,LOP_REINFORCE_DEBIT,debit,(uintptr_t)lop_reinforce_debit_entry,
-       &lop_reinforce_debit_resume,&lop_reinforce_debit_installed,deadline);
+    const LOPCodeWitness witnesses[]={
+        {LOP_REINFORCE_SERVICE,4,{0xd10243ff,0xa90467fa,0xa9055ff8,0xa90657f6}},
+        {0x1cef884,5,{0xf9406ea8,0xaa1603e0,0xaa1303e1,0xaa1403e2,0xd63f0100}},
+        {0x18eacb0,3,{0xf94007e1,0xaa1403e0,0x97f4fe48}},
+        {0x162a780,4,{0xf84ac301,0xb940b702,0xaa1403e0,0x97fff15c}},
+        {0x162a72c,4,{0x97f4e8d1,0xb940b708,0x6b08001f,0x5400012b}},
+        {0x162a74c,4,{0x97fe9dee,0xb940bb08,0x6b08001f,0x5400012a}},
+        {0x162a798,3,{0x9402bb1c,0xb940bb01,0x97feaa9b}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
+    const LOPEntryDescriptor entries[]={
+        {LOP_REINFORCE_EXEC, exec, (uintptr_t)lop_reinforce_exec_entry, &lop_reinforce_exec_resume, &lop_reinforce_exec_installed},
+        {LOP_REINFORCE_DEBIT, debit, (uintptr_t)lop_reinforce_debit_entry, &lop_reinforce_debit_resume, &lop_reinforce_debit_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

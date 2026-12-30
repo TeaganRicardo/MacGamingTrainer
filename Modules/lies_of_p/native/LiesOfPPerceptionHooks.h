@@ -30,16 +30,13 @@ typedef struct {
     MGTUnrealWeakObject npc_weak,controller_weak;
 } LOPVisualScope;
 
-static inline bool lop_visual_field(const void *object,size_t off,void *out,size_t size) {
-    uintptr_t p=(uintptr_t)object;
-    return p&&out&&size&&off<=UINTPTR_MAX-p&&size-1<=UINTPTR_MAX-p-off&&readSelf(p+off,out,size);
-}
+#include "Unreal/NativeField.h"
 static inline bool lop_visual_weak_resolves(MGTUnrealWeakObject weak,void *expected) {
     return expected&&weak.index>=0&&weak.serial>0&&api.ue.weak_get(&weak)==expected;
 }
 static inline bool lop_visual_same_npc(LOPVisualScope *s) {
     const void *info=NULL;
-    return lop_visual_field(s->npc,0xf38,&info,sizeof info)&&info&&info==s->npc_info;
+    return lop_read_field(s->npc,0xf38,&info,sizeof info)&&info&&info==s->npc_info;
 }
 static inline bool lop_visual_links(LOPVisualScope *s) {
     MGTUnrealWeakObject controller={-1,0},npc={-1,0},targeting={-1,0},special={-1,0};
@@ -52,25 +49,25 @@ static inline bool lop_visual_links(LOPVisualScope *s) {
     // controller. No foreign/copy or previous possession is eligible.
     if(!s->controller||(uintptr_t)s->controller>UINTPTR_MAX-0x6a0||
        (uintptr_t)s->perception!=(uintptr_t)s->controller+0x6a0||
-       !lop_visual_field(s->perception,0x24,&controller,sizeof controller)||
-       !lop_visual_field(s->perception,0x2c,&npc,sizeof npc)||
+       !lop_read_field(s->perception,0x24,&controller,sizeof controller)||
+       !lop_read_field(s->perception,0x2c,&npc,sizeof npc)||
        controller.index!=s->controller_weak.index||controller.serial!=s->controller_weak.serial||
        npc.index!=s->npc_weak.index||npc.serial!=s->npc_weak.serial||
        !lop_visual_weak_resolves(controller,s->controller)||!lop_visual_weak_resolves(npc,s->npc)||
-       !lop_visual_field(s->controller,0x220,&pawn,sizeof pawn)||pawn!=s->npc||
-       !lop_visual_field(s->controller,0x3d0,&cached_npc,sizeof cached_npc)||cached_npc!=s->npc||
-       !lop_visual_field(s->npc,0x218,&npc_controller,sizeof npc_controller)||npc_controller!=s->controller||
-       !lop_visual_field(s->perception,0x20,&flags,1)||(flags&(8u|32u))!=8u)return false;
+       !lop_read_field(s->controller,0x220,&pawn,sizeof pawn)||pawn!=s->npc||
+       !lop_read_field(s->controller,0x3d0,&cached_npc,sizeof cached_npc)||cached_npc!=s->npc||
+       !lop_read_field(s->npc,0x218,&npc_controller,sizeof npc_controller)||npc_controller!=s->controller||
+       !lop_read_field(s->perception,0x20,&flags,1)||(flags&(8u|32u))!=8u)return false;
     // The controller's native target owner is itself at +0x628; require
     // no entries at all in its native targeting array (do not traverse
     // even stale known targets). Native IsTargetExist additionally checks
     // other retained targets/alarms. Preserve any special ignore/forced
     // target witness used at the end of CheckSenseTargetActor.
-    return lop_visual_field(s->controller,0x628,&targeting,sizeof targeting)&&
+    return lop_read_field(s->controller,0x628,&targeting,sizeof targeting)&&
         lop_visual_weak_resolves(targeting,s->controller)&&
-        lop_visual_field(s->controller,0x670,&existing_count,sizeof existing_count)&&existing_count==0&&
-        lop_visual_field(s->controller,0x678,&special,sizeof special)&&special.index<0&&special.serial==0&&
-        lop_visual_field(s->controller,0x680,&special_flag,1)&&special_flag==0;
+        lop_read_field(s->controller,0x670,&existing_count,sizeof existing_count)&&existing_count==0&&
+        lop_read_field(s->controller,0x678,&special,sizeof special)&&special.index<0&&special.serial==0&&
+        lop_read_field(s->controller,0x680,&special_flag,1)&&special_flag==0;
 }
 static inline bool lop_visual_current(LOPVisualScope *s) {
     return lop_stat_hook_current(&s->local)&&s->local.scope.player==s->target&&
@@ -83,18 +80,18 @@ static inline bool lop_visual_capture(const LOPPerceptionBindings *b,void *perce
        !s||!perception||!target||!lop_stat_lease_current(atomic_load(&active_epoch)))return false;
     void *world=mgt_unreal_world(&api.ue);
     void *player=mgt_unreal_player(&api.ue,world,api.stats.player_class),*component=NULL;
-    if(target!=player||!lop_visual_field(player,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||!component)return false;
+    if(target!=player||!lop_read_field(player,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||!component)return false;
     *s=(LOPVisualScope){.bindings=b,.perception=perception,.target=target};
     LOPEventOwner owner;
     if(!lop_stat_hook_scope(&s->local,component,&owner)||owner.player!=player||
        !lop_event_owner_valid(&api.stats,owner,component)||!lop_stat_hook_current(&s->local)||
-       !lop_visual_field(perception,0x24,&s->controller_weak,sizeof s->controller_weak)||
-       !lop_visual_field(perception,0x2c,&s->npc_weak,sizeof s->npc_weak)||
+       !lop_read_field(perception,0x24,&s->controller_weak,sizeof s->controller_weak)||
+       !lop_read_field(perception,0x2c,&s->npc_weak,sizeof s->npc_weak)||
        s->controller_weak.index<0||s->controller_weak.serial<=0||s->npc_weak.index<0||s->npc_weak.serial<=0)return false;
     s->controller=api.ue.weak_get(&s->controller_weak);s->npc=api.ue.weak_get(&s->npc_weak);
     if(!s->controller||!s->npc||s->npc==player||
        !b->kind(s->controller,LOP_VISUAL_KIND_CONTROLLER)||!b->kind(s->npc,LOP_VISUAL_KIND_NPC)||
-       !lop_visual_links(s)||!lop_visual_field(s->npc,0xf38,&s->npc_info,sizeof s->npc_info)||
+       !lop_visual_links(s)||!lop_read_field(s->npc,0xf38,&s->npc_info,sizeof s->npc_info)||
        !lop_visual_current(s))return false;
     return true;
 }
@@ -137,8 +134,8 @@ static bool lop_visual_native_kind(void *object,LOPVisualKind kind) {
     if(kind==LOP_VISUAL_KIND_NPC)return lop_item_native_kind(object,LOP_ITEM_KIND_NPC);
     if(kind!=LOP_VISUAL_KIND_CONTROLLER)return false;
     uintptr_t vptr=0,raw=0,class_vptr=0;
-    if(!lop_visual_field(object,0,&vptr,sizeof vptr)||!vptr||
-       !lop_visual_field(object,0x10,&raw,sizeof raw)||!raw||!readSelf(raw,&class_vptr,sizeof class_vptr)||
+    if(!lop_read_field(object,0,&vptr,sizeof vptr)||!vptr||
+       !lop_read_field(object,0x10,&raw,sizeof raw)||!raw||!readSelf(raw,&class_vptr,sizeof class_vptr)||
        !class_vptr||!mgt_unreal_identity(&api.ue,object))return false;
     void *actual=api.ue.get_class(object),*expected=((void *(*)(void))(lop_visual_image+0x17f3c80))();
     return expected&&(uintptr_t)actual==raw&&(actual==expected||api.ue.is_child(actual,expected));

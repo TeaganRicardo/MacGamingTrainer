@@ -23,8 +23,7 @@ from module_contract_helpers import (  # noqa: E402
     target_matches_game,
 )
 from module_inventory import discover_module_manifests  # noqa: E402
-import product_support  # noqa: E402
-from product_support import load_selection, swift_module_sources  # noqa: E402
+from native_build_tool import native_run  # noqa: E402
 from swift_module_layout import SWIFT_APP_MODULE, SWIFT_CORE_MODULE  # noqa: E402
 
 
@@ -58,33 +57,32 @@ def check_python_import_boundaries(root: Path) -> list[str]:
     return errors
 
 
-# 1. Swift isolation is the compiler's (`product_support.swift_layout` + `swift_module_sources`).
-selection = load_selection("all")
-normalized = selection.normalized()
-layout = {module["name"]: module for module in normalized["frontend"]["swift"]["modules"]}
-assert list(layout) == [SWIFT_CORE_MODULE, SWIFT_APP_MODULE], list(layout)
+# 1. The native Core App graph owns Swift isolation.
+normalized = json.loads(native_run(ROOT, "product-selection", "all").stdout)
+layout = {m["name"]: m for m in normalized["frontend"]["swift"]["modules"]}
+assert list(layout) == [SWIFT_CORE_MODULE, SWIFT_APP_MODULE]
 assert layout[SWIFT_CORE_MODULE]["dependencies"] == []
 assert layout[SWIFT_APP_MODULE]["dependencies"] == [SWIFT_CORE_MODULE]
-assert normalized == load_selection(":core").normalized()
+assert normalized == json.loads(native_run(ROOT, "product-selection", ":core").stdout)
 assert normalized["id"] == "core-only" and normalized["moduleIDs"] == []
-
-# A pack cannot enter either the diagnostic App or the default App via
-# app.json. Exercise both selectors for each current pack.
-product = product_support.load_product_declaration()
 for game_id in discover_module_manifests(ROOT):
-    with patch.object(product_support, "load_product_declaration", return_value={**product, "modules": [game_id]}):
-        for selector in (game_id, "all"):
-            try:
-                load_selection(selector)
-            except product_support.ManifestError as error:
-                assert "standalone pack has no bundled App frontend" in str(error)
-            else:
-                raise AssertionError(f"standalone pack selected as an App: {game_id} via {selector}")
+    rejected = native_run(ROOT, "product-selection", game_id, check=False)
+    assert rejected.returncode == 2 and "standalone pack has no bundled App frontend" in rejected.stderr
 
-modules_payload = normalized["frontend"]["swift"]["modules"]
-compiled = {m["name"]: srcs for m, srcs in swift_module_sources(modules_payload, ROOT)}
-assert all(src.is_relative_to(ROOT / "Sources" / "Core") for src in compiled[SWIFT_CORE_MODULE])
-assert set(compiled[SWIFT_APP_MODULE]) == {ROOT / "Sources" / "App.swift", ROOT / "Sources" / "ProductMigrations.swift"}
+with tempfile.TemporaryDirectory(prefix="mgt-core-source-layout-") as temporary:
+    root = Path(temporary)
+    plan, lists = root / "plan.json", root / "lists"
+    plan.write_text(json.dumps(normalized))
+    native_run(ROOT, "prepare-swift-inputs", plan, ROOT, lists)
+    compiled = {name: [Path(line) for line in (lists / (name + ".txt")).read_text().splitlines()]
+                for name in layout}
+    assert all(path.is_relative_to(ROOT / "Sources/Core") for path in compiled[SWIFT_CORE_MODULE])
+    assert set(compiled[SWIFT_APP_MODULE]) == {ROOT / "Sources/App.swift", ROOT / "Sources/ProductMigrations.swift"}
+    product = json.loads((ROOT / "app.json").read_text())
+    for game_id in discover_module_manifests(ROOT):
+        (root / "app.json").write_text(json.dumps({**product, "modules": [game_id]}))
+        rejected = native_run(root, "product-selection", "all", check=False)
+        assert rejected.returncode == 2 and "cannot declare bundled modules" in rejected.stderr
 
 # 2. Shared tools stay isolated. Each real
 # module's scoped contract independently checks its imports, data and tests.

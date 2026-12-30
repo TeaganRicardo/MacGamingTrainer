@@ -53,11 +53,7 @@ static inline float lop_attack_speed_ratio(float native,int32_t minimum,int32_t 
     double scaled=(double)native*factor;
     return scaled<lo?lo:scaled>hi?hi:(float)scaled;
 }
-static inline bool lop_attack_speed_field(const void *base,size_t offset,void *out,size_t bytes) {
-    uintptr_t p=(uintptr_t)base;
-    return p && out && bytes && offset<=UINTPTR_MAX-p && bytes-1<=UINTPTR_MAX-p-offset &&
-        readSelf(p+offset,out,bytes);
-}
+#include "Unreal/NativeField.h"
 static inline bool lop_attack_speed_ordinary(uint8_t category) {
     // IsAttackAction's exact ordinary mask includes 2..5. Exclude NPC
     // skill=40 and native data override not positively proved for local
@@ -88,27 +84,27 @@ typedef struct {
 
 static inline bool lop_attack_speed_manager_links(LOPAttackSpeedScope *s) {
     void *object=NULL,*owner=NULL;uint32_t flags=0;
-    return s->manager && lop_attack_speed_field(s->stat.scope.player,0x900,&object,sizeof object) && object==s->manager &&
-        lop_attack_speed_field(s->manager,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner) && owner==s->stat.scope.player &&
-        lop_attack_speed_field(s->manager,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags) &&
+    return s->manager && lop_read_field(s->stat.scope.player,0x900,&object,sizeof object) && object==s->manager &&
+        lop_read_field(s->manager,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner) && owner==s->stat.scope.player &&
+        lop_read_field(s->manager,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags) &&
         (flags&((1u<<24)|(1u<<25)))==(1u<<24);
 }
 static inline bool lop_attack_speed_action_fields(LOPAttackSpeedScope *s,uint32_t *handle,uint8_t *category) {
     void *actor=NULL,*manager=NULL;uint8_t started=0;
     // Native ULActBase::Start checked owner +0x38, manager +0x40;
     // Start sets +0xc0 and writes fresh handle +0x48 before NoticeActionStarted.
-    return s->action && lop_attack_speed_field(s->action,0x38,&actor,sizeof actor) && actor==s->stat.scope.player &&
-        lop_attack_speed_field(s->action,0x40,&manager,sizeof manager) && manager==s->manager &&
-        lop_attack_speed_field(s->action,0xc0,&started,sizeof started) && started==1 &&
-        lop_attack_speed_field(s->action,0x48,handle,sizeof *handle) &&
-        lop_attack_speed_field(s->action,0x68,category,sizeof *category) && lop_attack_speed_ordinary(*category);
+    return s->action && lop_read_field(s->action,0x38,&actor,sizeof actor) && actor==s->stat.scope.player &&
+        lop_read_field(s->action,0x40,&manager,sizeof manager) && manager==s->manager &&
+        lop_read_field(s->action,0xc0,&started,sizeof started) && started==1 &&
+        lop_read_field(s->action,0x48,handle,sizeof *handle) &&
+        lop_read_field(s->action,0x68,category,sizeof *category) && lop_attack_speed_ordinary(*category);
 }
 static inline bool lop_attack_speed_weapon_fields(void *weapon,uintptr_t *data,uint16_t *mode) {
     // Stock GetMotionSpeedRate tests bit1 at +0x398 and reads selected
     // mode's data at +0x3f8; bit0 is IsDroped. Preserve both, don't read or
     // write the rate itself. Missing data or dropped weapon stays native.
-    return weapon && lop_attack_speed_field(weapon,0x398,mode,sizeof *mode) && !(*mode&1) &&
-        lop_attack_speed_field(weapon,0x3f8,data,sizeof *data) && *data;
+    return weapon && lop_read_field(weapon,0x398,mode,sizeof *mode) && !(*mode&1) &&
+        lop_read_field(weapon,0x3f8,data,sizeof *data) && *data;
 }
 static inline bool lop_attack_speed_current(LOPAttackSpeedScope *s) {
     const LOPAttackSpeedBindings *b=s->bindings;
@@ -135,7 +131,7 @@ static inline bool lop_attack_speed_scope(const LOPAttackSpeedBindings *b,void *
     *s=(LOPAttackSpeedScope){.bindings=b,.manager=manager,.action=action};
     void *actor=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class),*component=NULL;
     LOPEventOwner stat_owner;
-    if(!lop_attack_speed_field(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
+    if(!lop_read_field(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
        !component||!lop_stat_hook_scope(&s->stat,component,&stat_owner)||stat_owner.player!=actor||
        !lop_attack_speed_manager_links(s)||!b->kind(manager,LOP_ATTACK_KIND_MANAGER)||
        !b->kind(action,LOP_ATTACK_KIND_ACTION))return false;
@@ -234,8 +230,8 @@ static bool lop_attack_native_kind(void *object,LOPAttackKind kind) {
     // ULActBase has real native/Blueprint derivatives. Verify UObject
     // header and class, then prove weak identity and class hierarchy.
     uintptr_t vptr=0,raw_class=0,class_vptr=0;
-    if(!lop_attack_speed_field(object,0,&vptr,sizeof vptr)||!vptr||
-       !lop_attack_speed_field(object,0x10,&raw_class,sizeof raw_class)||!raw_class||
+    if(!lop_read_field(object,0,&vptr,sizeof vptr)||!vptr||
+       !lop_read_field(object,0x10,&raw_class,sizeof raw_class)||!raw_class||
        !readSelf(raw_class,&class_vptr,sizeof class_vptr)||!class_vptr||
        !mgt_unreal_identity(&api.ue,object))return false;
     void *actual=api.ue.get_class(object),*expected=((void *(*)(void))(lop_attack_speed_image+LOP_ATTACK_ACTION_CLASS_RVA))();
@@ -288,14 +284,10 @@ static inline int lop_install_attack_speed_entries(uintptr_t image,uint64_t dead
         lop_attack_speed_image=image;
     }
     const uint32_t start[]={0xd10183ff,0xa90167fa,0xa9025ff8,0xa90357f6},add[]={0xd10383ff,0x6d062beb,0x6d0723e9,0xa9086ffc};
-    int rc=lop_install_or_verify_entry(image+LOP_ATTACK_START_RVA,start,(uintptr_t)lop_attack_start_entry,
-        &lop_attack_start_resume,atomic_load(&lop_attack_start_installed),deadline);
-    if(rc) return rc;
-    atomic_store(&lop_attack_start_installed,true);
-    rc=lop_install_or_verify_entry(image+LOP_ATTACK_ADD_RVA,add,(uintptr_t)lop_attack_add_entry,
-        &lop_attack_add_resume,atomic_load(&lop_attack_add_installed),deadline);
-    if(!rc) atomic_store(&lop_attack_add_installed,true);
-    return rc;
+    const LOPEntryDescriptor entries[]={
+        {LOP_ATTACK_START_RVA,start,(uintptr_t)lop_attack_start_entry,&lop_attack_start_resume,&lop_attack_start_installed},
+        {LOP_ATTACK_ADD_RVA,add,(uintptr_t)lop_attack_add_entry,&lop_attack_add_resume,&lop_attack_add_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

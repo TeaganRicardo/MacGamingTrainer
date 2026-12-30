@@ -314,7 +314,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         try LiesOfPPackLiveJourney.run(journey, signed: context)
     }
 
-    private static func save(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>,
+    private static func save(_ journey: MountedPackParity, context: TrainerPackContext,
                              model: TrainerPackModel) throws {
         let root = journey.home.appendingPathComponent("Library/Application Support/Neowiz/LiesofP/Saved/SaveGames/10001")
         let sourceURL = root.appendingPathComponent("SaveData-1_Character_1.sav")

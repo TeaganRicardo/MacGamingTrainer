@@ -420,8 +420,8 @@ __attribute__((used)) static uintptr_t lop_abnormal_carcass_resume,lop_abnormal_
                                       lop_abnormal_handle_resume,lop_abnormal_put_on_resume,lop_abnormal_countdown_resume;
 static bool lop_abnormal_native_kind(void *object,uintptr_t rva) {
     uintptr_t raw=0,vptr=0;
-    if(!object||!lop_abnormal_image||!lop_item_field(object,0,&vptr,sizeof vptr)||!vptr ||
-       !lop_item_field(object,0x10,&raw,sizeof raw)||!raw||!mgt_unreal_identity(&api.ue,object))return false;
+    if(!object||!lop_abnormal_image||!lop_read_field(object,0,&vptr,sizeof vptr)||!vptr ||
+       !lop_read_field(object,0x10,&raw,sizeof raw)||!raw||!mgt_unreal_identity(&api.ue,object))return false;
     void *expected=((void *(*)(void))(lop_abnormal_image+rva))(),*actual=api.ue.get_class(object);
     return expected&&actual==(void*)raw&&(actual==expected||api.ue.is_child(actual,expected));
 }
@@ -445,7 +445,7 @@ static inline bool lop_abnormal_bind_native(uintptr_t image) {
     if(!image || image!=resident_image || image>UINTPTR_MAX-LOP_ABNORMAL_EMPTY_PAYLOAD_RVA ||
        (lop_abnormal_image&&lop_abnormal_image!=image)||!lop_item_bind_native(image))return false;
     lop_abnormal_image=image;
-    lop_abnormal_native=(LOPAbnormalBindings){lop_item_field,lop_abnormal_native_kind,lop_abnormal_native_story,
+    lop_abnormal_native=(LOPAbnormalBindings){lop_read_field,lop_abnormal_native_kind,lop_abnormal_native_story,
         lop_item_resolve_weak,lop_abnormal_native_resolve,lop_abnormal_native_world,lop_abnormal_native_manager,
         lop_item_native_find,lop_abnormal_native_common,lop_abnormal_native_empty,lop_abnormal_native_default_payload,lop_abnormal_native_item_origin};
     return true;
@@ -471,9 +471,9 @@ static bool lop_abnormal_native_item_origin(void *item,void *actor,unsigned row,
     LOPItemUseScope s={.bindings=b,.system=system,.item=item};LOPEventOwner owner;
     if(!lop_item_base_scope(&s.stats,&owner)||actor!=owner.player||!b->story(b)||
        !b->kind(system,LOP_ITEM_KIND_SYSTEM)||!b->kind(item,LOP_ITEM_KIND_ITEM)||
-       !lop_item_field(system,0x180,&s.inventory,sizeof s.inventory)||!b->kind(s.inventory,LOP_ITEM_KIND_INVENTORY)||
-       !b->inventory_has_item(s.inventory,item)||!lop_item_field(item,0x38,&s.common,sizeof s.common)||
-       s.common!=b->common_info(item)||!lop_item_field(s.common,0x28,&s.code_id,8)||!(uint32_t)s.code_id)return false;
+       !lop_read_field(system,0x180,&s.inventory,sizeof s.inventory)||!b->kind(s.inventory,LOP_ITEM_KIND_INVENTORY)||
+       !b->inventory_has_item(s.inventory,item)||!lop_read_field(item,0x38,&s.common,sizeof s.common)||
+       s.common!=b->common_info(item)||!lop_read_field(s.common,0x28,&s.code_id,8)||!(uint32_t)s.code_id)return false;
     uint64_t source_buff=0;
     if(b->find_name(lop_abnormal_buff_rules[row-1].self_source_item)!=s.code_id ||
        !(uint32_t)code || b->find_name(lop_abnormal_buff_rules[row-1].code)!=code)return false;
@@ -483,9 +483,9 @@ static bool lop_abnormal_native_item_origin(void *item,void *actor,unsigned row,
     s.system_id=mgt_unreal_identity(&api.ue,system);s.inventory_id=mgt_unreal_identity(&api.ue,s.inventory);s.item_id=mgt_unreal_identity(&api.ue,item);
     s.consume=b->consume_info(item);
     if(!s.system_id||!s.inventory_id||!s.item_id||!s.consume||
-       !lop_item_field(s.consume,0xa8,&source_buff,8)||source_buff!=code||
+       !lop_read_field(s.consume,0xa8,&source_buff,8)||source_buff!=code||
        !lop_item_stock_flags(&s)||b->altered_item(item)||b->complex_use_main(item)||b->complex_unit(item)||
-       !lop_item_use_current(&s)||!lop_item_field(s.consume,0xa8,&source_buff,8)||source_buff!=code||
+       !lop_item_use_current(&s)||!lop_read_field(s.consume,0xa8,&source_buff,8)||source_buff!=code||
        !lop_stat_effect_current(s.stats.binding,LOP_ABNORMAL_DURATION_EFFECT_BIT))return false;
     *proof=s.stats.binding;return true;
 }
@@ -505,8 +505,8 @@ static inline LOPAbnormalApproval lop_abnormal_begin_item_approval(uintptr_t ima
     const LOPItemHookBindings *b=&lop_item_native_bindings;
     void *common=NULL;uint64_t source=0;
     if(b->item_system()!=system||!b->kind(item,LOP_ITEM_KIND_ITEM)||
-       !lop_item_field(item,0x38,&common,sizeof common)||common!=b->common_info(item)||
-       !lop_item_field(common,0x28,&source,8)||!(uint32_t)source)return previous;
+       !lop_read_field(item,0x38,&common,sizeof common)||common!=b->common_info(item)||
+       !lop_read_field(common,0x28,&source,8)||!(uint32_t)source)return previous;
     for(size_t i=0;i<sizeof lop_abnormal_buff_rules/sizeof *lop_abnormal_buff_rules;++i)
         if(b->find_name(lop_abnormal_buff_rules[i].self_source_item)==source) {
             uint64_t expected=b->find_name(lop_abnormal_buff_rules[i].code);
@@ -609,43 +609,37 @@ __attribute__((used,noinline)) static void lop_abnormal_countdown_entry(void *p,
 }
 __attribute__((used)) static int lop_install_abnormal_immunity_entries(uintptr_t image,uint64_t deadline){
     if(!MGT_MAILBOX_ON_GAME_THREAD()||!lop_abnormal_bind_native(image))return INSTALL_FAILURE;
-    const uint32_t carcass[]={0x1e2e1000,0xaa1603e2,0xf9000be4,0x97f8336a};
-    const uint32_t volume[]={0x1e2e1000,0xaa1303e1,0xaa1503e2,0xaa1403e4,0x97f6e387};
-    const uint32_t dying_guard[]={0xf0029e28,0x9101e108,0xf9400101,0x97ffe24e,0x37003f00};
-    if(!lop_item_exact_words(image,0x1441b08,carcass,4)||!lop_item_exact_words(image,0x1495a90,volume,5)||
-       !lop_item_exact_words(image,0x124e958,dying_guard,5))return INSTALL_RESTART_REQUIRED;
+    const LOPCodeWitness witnesses[]={
+        {0x1441b08,4,{0x1e2e1000,0xaa1603e2,0xf9000be4,0x97f8336a}},
+        {0x1495a90,5,{0x1e2e1000,0xaa1303e1,0xaa1503e2,0xaa1403e4,0x97f6e387}},
+        {0x124e958,5,{0xf0029e28,0x9101e108,0xf9400101,0x97ffe24e,0x37003f00}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
     const uint32_t cw[]={0xd10203ff,0xa9026ffc,0xa90367fa,0xa9045ff8},vw[]={0xd101c3ff,0xa9016ffc,0xa90267fa,0xa9035ff8},
         bw[]={0xd10383ff,0x6d0823e9,0xa90967fa,0xa90a5ff8};
-    int result=lop_item_pinned_install(image,LOP_ABNORMAL_CARCASS_RVA,cw,(uintptr_t)lop_abnormal_carcass_entry,
-        &lop_abnormal_carcass_resume,&lop_abnormal_carcass_installed,deadline);
-    if(!result)result=lop_item_pinned_install(image,LOP_ABNORMAL_VOLUME_RVA,vw,(uintptr_t)lop_abnormal_volume_entry,
-        &lop_abnormal_volume_resume,&lop_abnormal_volume_installed,deadline);
-    if(!result)result=lop_item_pinned_install(image,LOP_ABNORMAL_BUILD_RVA,bw,(uintptr_t)lop_abnormal_build_entry,
-        &lop_abnormal_build_resume,&lop_abnormal_build_installed,deadline);
-    return result;
+    const LOPEntryDescriptor entries[]={
+        {LOP_ABNORMAL_CARCASS_RVA, cw, (uintptr_t)lop_abnormal_carcass_entry, &lop_abnormal_carcass_resume, &lop_abnormal_carcass_installed},
+        {LOP_ABNORMAL_VOLUME_RVA, vw, (uintptr_t)lop_abnormal_volume_entry, &lop_abnormal_volume_resume, &lop_abnormal_volume_installed},
+        {LOP_ABNORMAL_BUILD_RVA, bw, (uintptr_t)lop_abnormal_build_entry, &lop_abnormal_build_resume, &lop_abnormal_build_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 __attribute__((used)) static int lop_install_abnormal_duration_entries(uintptr_t image,uint64_t deadline){
     if(!MGT_MAILBOX_ON_GAME_THREAD()||!lop_abnormal_bind_native(image))return INSTALL_FAILURE;
-    const uint32_t approval[]={0xaa1803e1,0xaa1503e2,0xaa1703e3,0xaa1303e4,0x94000153};
-    const uint32_t normal_effect[]={0x39410403,0x9100a3e1,0xaa1303e0,0x14000019};
-    const uint32_t direct_lambda[]={0xaa1703e2,0x94000208};
-    const uint32_t put[]={0xaa1503e0,0xaa1303e1,0x52800002,0x97f082f0};
-    const uint32_t default_payload[]={0xb0029e62,0x91004042,0xaa1403e0,0xaa1303e1};
-    const uint32_t tail[]={0xa9447bfd,0xa9434ff4,0x910143ff,0x17ffad0d};
-    const uint32_t tick[]={0xaa1503e0,0x1e204100,0x97ffdbca};
-    if(!lop_item_exact_words(image,0x16254bc,approval,5)||!lop_item_exact_words(image,0x1625b6c,normal_effect,4)||
-       !lop_item_exact_words(image,0x1625bdc,direct_lambda,2)||!lop_item_exact_words(image,0x16264b4,put,4)||
-       !lop_item_exact_words(image,0x12470e8,default_payload,4)||!lop_item_exact_words(image,0x12470f8,tail,4)||
-       !lop_item_exact_words(image,0x1243b38,tick,3))return INSTALL_RESTART_REQUIRED;
+    const LOPCodeWitness witnesses[]={
+        {0x16254bc,5,{0xaa1803e1,0xaa1503e2,0xaa1703e3,0xaa1303e4,0x94000153}},
+        {0x1625b6c,4,{0x39410403,0x9100a3e1,0xaa1303e0,0x14000019}},
+        {0x1625bdc,2,{0xaa1703e2,0x94000208}},
+        {0x16264b4,4,{0xaa1503e0,0xaa1303e1,0x52800002,0x97f082f0}},
+        {0x12470e8,4,{0xb0029e62,0x91004042,0xaa1403e0,0xaa1303e1}},
+        {0x12470f8,4,{0xa9447bfd,0xa9434ff4,0x910143ff,0x17ffad0d}},
+        {0x1243b38,3,{0xaa1503e0,0x1e204100,0x97ffdbca}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
     const uint32_t hw[]={0x6db733ed,0x6d012beb,0x6d0223e9,0xa9036ffc},pw[]={0xd10183ff,0xa9025ff8,0xa90357f6,0xa9044ff4},
         tw[]={0x6dbd23e9,0xa9014ff4,0xa9027bfd,0x910083fd};
-    int result=lop_item_pinned_install(image,LOP_ABNORMAL_HANDLE_ITEM_RVA,hw,(uintptr_t)lop_abnormal_handle_entry,
-        &lop_abnormal_handle_resume,&lop_abnormal_handle_installed,deadline);
-    if(!result)result=lop_item_pinned_install(image,LOP_ABNORMAL_PUT_ON_RVA,pw,(uintptr_t)lop_abnormal_put_on_entry,
-        &lop_abnormal_put_on_resume,&lop_abnormal_put_on_installed,deadline);
-    if(!result)result=lop_item_pinned_install(image,LOP_ABNORMAL_COUNTDOWN_RVA,tw,(uintptr_t)lop_abnormal_countdown_entry,
-        &lop_abnormal_countdown_resume,&lop_abnormal_countdown_installed,deadline);
-    return result;
+    const LOPEntryDescriptor entries[]={
+        {LOP_ABNORMAL_HANDLE_ITEM_RVA, hw, (uintptr_t)lop_abnormal_handle_entry, &lop_abnormal_handle_resume, &lop_abnormal_handle_installed},
+        {LOP_ABNORMAL_PUT_ON_RVA, pw, (uintptr_t)lop_abnormal_put_on_entry, &lop_abnormal_put_on_resume, &lop_abnormal_put_on_installed},
+        {LOP_ABNORMAL_COUNTDOWN_RVA, tw, (uintptr_t)lop_abnormal_countdown_entry, &lop_abnormal_countdown_resume, &lop_abnormal_countdown_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

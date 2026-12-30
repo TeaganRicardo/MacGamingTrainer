@@ -15,7 +15,7 @@ from command_metadata import load_command_rows  # noqa: E402
 from module_contract_helpers import check_pack_contract, check_supported_build_contract
 from hades_pack_fixture import seal_hades_pack  # noqa: E402
 from module_support import load_manifest  # noqa: E402
-from product_support import load_selection  # noqa: E402
+from native_build_tool import native_run  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
 tables = check_pack_contract("hades", namespace="hades", lua=("backend/runtime.lua",))
@@ -55,7 +55,7 @@ manifest = load_manifest("hades")
 assert manifest.frontend is None
 assert manifest.requirements.swift_worker
 assert "lldbPython" not in manifest.raw["buildRequirements"]
-assert "hades" not in load_selection("all").ids
+assert json.loads(native_run(ROOT, "product-selection", "all").stdout)["moduleIDs"] == []
 with tempfile.TemporaryDirectory(prefix="hades-module-contract-") as directory:
     pack = Path(directory) / "Hades.pack"
     sealed = seal_hades_pack(module, pack)

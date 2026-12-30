@@ -27,7 +27,7 @@ static uint64_t mgt_unreal_identity(const void *ignored,void *obj){(void)ignored
 static bool lop_stat_hook_current(void *raw){LOPStatHookScope *s=raw;return on_thread&&live&&!memcmp(&s->binding,&binding,sizeof binding)&&s->scope.world==&world&&s->scope.player==player;}
 static bool lop_item_base_scope(LOPStatHookScope *s,LOPEventOwner *owner){if(!on_thread||!live)return false;*s=(LOPStatHookScope){binding.epoch,binding,{&world,player}};*owner=(LOPEventOwner){player};return true;}
 static bool lop_stat_effect_current(LOPEventBinding old,uint32_t bit){return on_thread&&live&&!memcmp(&old,&binding,sizeof old)&&(atomic_load(&lop_stat_effects)&bit);}
-static bool lop_item_field(const void *obj,size_t off,void *out,size_t n){
+static bool lop_read_field(const void *obj,size_t off,void *out,size_t n){
     const struct {const void *p;size_t n;} slots[]={{player,sizeof player},{npc,sizeof npc},{component,sizeof component},
       {context,sizeof context},{npcrow,sizeof npcrow},{statsrow,sizeof statsrow},{skillrow,sizeof skillrow},
       {hitinfo,sizeof hitinfo},{copy,sizeof copy},{&damage,sizeof damage}};

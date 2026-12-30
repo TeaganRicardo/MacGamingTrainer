@@ -339,7 +339,7 @@ jobs:
         if: matrix.job.scopes[0] != null
         id: swift-cache
         env:
-          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'Tools/build_inputs.py', 'Tools/manifest_contract.py', 'Tools/module_support.py', 'Tools/module_inventory.py', 'Tools/supported_build.py', 'Tools/numeric_control.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Tools/generate_module_commands.py', 'Tools/product_support.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'Tools/swiftpm_bindings.py', 'Tools/fixture_worker_build.py', 'Tools/swift_worker_sources.py', 'Tools/swift_module_layout.py') }}
+          CORE_INPUTS: ${{ hashFiles('Sources/Core/**', 'Sources/Backend/**', 'Native/CommandMailbox/**', 'Native/ProcessTimeWarp/**', 'Tools/build_inputs.py', 'Tools/manifest_contract.py', 'Tools/module_support.py', 'Tools/module_inventory.py', 'Tools/native_build_tool.py', 'Tools/supported_build.py', 'Tools/build_swift_worker.py', 'Tools/command_metadata.py', 'Package.swift', 'Plugins/GenerateBindings/**', 'Tools/BindingGenerator/**', 'Tools/BuildSupport/**', 'Tools/fixture_worker_build.py', 'Tools/swift_module_layout.py') }}
         run: |
           echo "MGT_FIXTURE_WORKER_CACHE_DIR=$RUNNER_TEMP/swift-test-cache/fixture-workers" >> "$GITHUB_ENV"
           cache_tool="$RUNNER_TEMP/mgt-ci-cache"

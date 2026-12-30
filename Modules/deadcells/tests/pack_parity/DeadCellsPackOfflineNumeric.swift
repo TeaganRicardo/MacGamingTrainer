@@ -7,7 +7,7 @@ import TrainerCore
 /// Worker.
 @MainActor
 enum DeadCellsPackOfflineNumeric {
-    static func run(model: TrainerPackModel, context: TrainerGameContext<TrainerPackGame>,
+    static func run(model: TrainerPackModel, context: TrainerPackContext,
                     localization: TrainerLocalizationStore) {
         let baseline = model.state
         precondition(baseline != nil && !model.connected)

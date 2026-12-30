@@ -1,6 +1,6 @@
 """Positive-gain interception for an exact Dead Cells gameplay asset."""
 
-from crashlink.core import tIndex
+from hl_bytecode import tIndex
 
 HERO_ADD_INFECTION = 1948
 HERO_SET_INFECTION = 1944

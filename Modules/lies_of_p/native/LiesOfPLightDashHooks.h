@@ -78,10 +78,7 @@ static void lop_light_dash_clear(void) {
     lop_light_dash_pending=(LOPLightDashWitness){0};lop_light_dash_observed=(LOPLightDashWitness){0};
     ++lop_light_dash_generation;
 }
-static bool lop_light_dash_read(const void *base,size_t offset,void *out,size_t size) {
-    return base&&(uintptr_t)base<=UINTPTR_MAX-offset&&size<=UINTPTR_MAX-((uintptr_t)base+offset)&&
-        readSelf((uintptr_t)base+offset,out,size);
-}
+#include "Unreal/NativeField.h"
 static bool lop_light_dash_name(uint64_t *out,const char *name) {
     if(!lop_light_dash_image)return false;
     *out=0;
@@ -129,9 +126,9 @@ static bool lop_light_dash_load_names(void) {
 }
 static bool lop_light_dash_child(void *object,uintptr_t base_class) {
     uintptr_t raw_class=0,header=0;
-    if(!lop_light_dash_read(object,0,&header,sizeof header)||!header||
-       !lop_light_dash_read(object,0x10,&raw_class,sizeof raw_class)||!raw_class||
-       !lop_light_dash_read((void*)raw_class,0,&header,sizeof header)||!header||
+    if(!lop_read_span(object,0,&header,sizeof header)||!header||
+       !lop_read_span(object,0x10,&raw_class,sizeof raw_class)||!raw_class||
+       !lop_read_span((void*)raw_class,0,&header,sizeof header)||!header||
        !mgt_unreal_identity(&api.ue,object))return false;
     void *cls=api.ue.get_class(object);
     void *base=((void *(*)(void))(lop_light_dash_image+base_class))();
@@ -140,8 +137,8 @@ static bool lop_light_dash_child(void *object,uintptr_t base_class) {
 static bool lop_light_dash_component(void *actor,void *component,uintptr_t cls,uint64_t *id) {
     void *owner=NULL;uint32_t flags=0;
     if(!(cls==0x17ea3c8?lop_stock_act_manager(actor,component):lop_structural_class(&api,component,cls))||
-       !lop_light_dash_read(component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)||owner!=actor||
-       !lop_light_dash_read(component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)||
+       !lop_read_span(component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)||owner!=actor||
+       !lop_read_span(component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)||
        (flags&((1u<<24)|(1u<<25)))!=(1u<<24))return false;
     *id=mgt_unreal_identity(&api.ue,component);return *id!=0;
 }
@@ -164,8 +161,8 @@ static bool lop_light_dash_current(void *raw) {
     if(s->table) {
         void *actor=NULL;uint64_t command=0,expected=0;
         if(lop_light_dash_resolve(s->table_id)!=s->table||
-           !lop_light_dash_read(s->table,0x38,&actor,sizeof actor)||actor!=s->actor||
-           !lop_light_dash_read(s->table,0x40,&command,sizeof command)||
+           !lop_read_span(s->table,0x38,&actor,sizeof actor)||actor!=s->actor||
+           !lop_read_span(s->table,0x40,&command,sizeof command)||
            !readSelf(lop_light_dash_image+0x6615ff0,&expected,sizeof expected)||!expected||command!=expected)return false;
     }
     return lop_stat_hook_current(&s->stat)&&(atomic_load(&lop_stat_effects)&LOP_LIGHT_DASH_EFFECT);
@@ -197,12 +194,12 @@ static void *lop_light_dash_filter(void *asset,uint64_t name) {
     LOPLightDashArray all,map;
     int32_t free_count=0,buckets=0;
     uintptr_t hashes=0;
-    if(!lop_light_dash_read(asset,0xf0,&all,sizeof all)||!all.data||all.count!=53||all.capacity<53||all.capacity>4096||
-       !lop_light_dash_read(asset,0xa0,&map,sizeof map)||!map.data||map.count<=0||map.count>4096||
+    if(!lop_read_span(asset,0xf0,&all,sizeof all)||!all.data||all.count!=53||all.capacity<53||all.capacity>4096||
+       !lop_read_span(asset,0xa0,&map,sizeof map)||!map.data||map.count<=0||map.count>4096||
        map.capacity<map.count||map.capacity>4096||
-       !lop_light_dash_read(asset,0xd4,&free_count,4)||free_count<0||free_count>=map.count||
-       !lop_light_dash_read(asset,0xe8,&buckets,4)||buckets<=0||buckets>4096||(buckets&(buckets-1))||
-       !lop_light_dash_read(asset,0xe0,&hashes,sizeof hashes))return NULL;
+       !lop_read_span(asset,0xd4,&free_count,4)||free_count<0||free_count>=map.count||
+       !lop_read_span(asset,0xe8,&buckets,4)||buckets<=0||buckets>4096||(buckets&(buckets-1))||
+       !lop_read_span(asset,0xe0,&hashes,sizeof hashes))return NULL;
     if(!hashes) {
         if(buckets>2)return NULL;
         hashes=(uintptr_t)asset+0xd8;
@@ -210,10 +207,10 @@ static void *lop_light_dash_filter(void *asset,uint64_t name) {
     uint32_t hash=((uint32_t (*)(uint32_t))(lop_light_dash_image+0x1c3cd28))((uint32_t)name)+(uint32_t)(name>>32);
     int32_t index=-1;
     uint32_t bucket=hash&(uint32_t)(buckets-1);
-    if(!lop_light_dash_read((void*)hashes,(size_t)bucket*4,&index,4))return NULL;
+    if(!lop_read_span((void*)hashes,(size_t)bucket*4,&index,4))return NULL;
     for(int32_t i=0;i<map.count&&index>=0&&index<map.count;++i) {
         struct {uint64_t name;uintptr_t row;int32_t next,padding;} node;
-        if(!lop_light_dash_read((void*)map.data,(size_t)index*24,&node,sizeof node))return NULL;
+        if(!lop_read_span((void*)map.data,(size_t)index*24,&node,sizeof node))return NULL;
         if(node.name==name) {
             if(node.row<all.data||node.row-all.data>=(uintptr_t)53*0x78||(node.row-all.data)%0x78)return NULL;
             return (void*)node.row;
@@ -224,7 +221,7 @@ static void *lop_light_dash_filter(void *asset,uint64_t name) {
 }
 static bool lop_light_dash_filter_stock(void *row,uint64_t name,unsigned dir,bool heavy,bool light) {
     uint8_t b[0x78];uint64_t code=0;
-    if(dir>=3||!lop_light_dash_read(row,0,b,sizeof b))return false;
+    if(dir>=3||!lop_read_span(row,0,b,sizeof b))return false;
     memcpy(&code,b+0x28,8);if(code!=name)return false;
     static const int32_t priority[]={11,18,33};
     int32_t want[]={priority[dir]+(heavy?2:light?1:0),dir==2?3:1,0,2,2,dir==2?1:2,2,
@@ -242,12 +239,12 @@ static bool lop_light_dash_string(const uint8_t *b,size_t offset,const char *lit
     if(!len)return a.count==0;
     if(!a.data||a.count!=(int32_t)len+1||a.capacity<a.count||a.capacity>4096||len>=96)return false;
     uint16_t v[96];
-    if(!lop_light_dash_read((void*)a.data,0,v,(len+1)*2)||v[len]!=0)return false;
+    if(!lop_read_span((void*)a.data,0,v,(len+1)*2)||v[len]!=0)return false;
     for(size_t i=0;i<len;++i)if(v[i]!=(uint8_t)literal[i])return false;
     return true;
 }
 static bool lop_light_dash_skill_stock(void *from,void *to,unsigned p,unsigned dir,bool heavy) {
-    uint8_t a[0x1f0],b[0x1f0];if(!lop_light_dash_read(from,0,a,sizeof a)||!lop_light_dash_read(to,0,b,sizeof b))return false;
+    uint8_t a[0x1f0],b[0x1f0];if(!lop_read_span(from,0,a,sizeof a)||!lop_read_span(to,0,b,sizeof b))return false;
     uint64_t ac,bc,ag,bg,ak,bk,aa,ba;
     int32_t acs,bcs,ar,br,abl,bbl;
     memcpy(&ac,a+0x28,8);memcpy(&bc,b+0x28,8);
@@ -333,9 +330,9 @@ __attribute__((used,noinline)) static uint64_t lop_light_dash_select_entry(void 
             lop_light_dash_pending=(LOPLightDashWitness){0};lop_light_dash_observed=(LOPLightDashWitness){0};
             generation=++lop_light_dash_generation;
             admitted=lop_light_dash_scope(actor,table,&scope)&&
-                lop_light_dash_read(list,0,&before,sizeof before)&&before.count==LOP_LIGHT_DASH_COUNT&&
+                lop_read_span(list,0,&before,sizeof before)&&before.count==LOP_LIGHT_DASH_COUNT&&
                 before.capacity>=before.count&&before.capacity<=4096&&
-                lop_light_dash_read((void*)before.data,0,rows,sizeof rows)&&lop_light_dash_current(&scope);
+                lop_read_span((void*)before.data,0,rows,sizeof rows)&&lop_light_dash_current(&scope);
         }
     }
     // Native evaluates all original script, direction and priority
@@ -347,8 +344,8 @@ __attribute__((used,noinline)) static uint64_t lop_light_dash_select_entry(void 
         uint64_t chosen=lop_light_dash_choose(original,true,rows,LOP_LIGHT_DASH_COUNT,lop_light_dash_names.rows[p],
             p,(LOPOwnerFence){lop_light_dash_current,&scope},lop_light_dash_pair,&scope);
         if(chosen!=original&&generation==lop_light_dash_generation&&
-            lop_light_dash_read(list,0,&after,sizeof after)&&!memcmp(&before,&after,sizeof before)&&
-            lop_light_dash_read((void*)after.data,0,fresh,sizeof fresh)&&!memcmp(rows,fresh,sizeof rows)&&
+            lop_read_span(list,0,&after,sizeof after)&&!memcmp(&before,&after,sizeof before)&&
+            lop_read_span((void*)after.data,0,fresh,sizeof fresh)&&!memcmp(rows,fresh,sizeof rows)&&
             lop_light_dash_no_script_disable(&scope)&&lop_stat_effect_current(scope.stat.binding,LOP_LIGHT_DASH_EFFECT)&&
             generation==lop_light_dash_generation) {
             lop_light_dash_pending=(LOPLightDashWitness){scope.stat.binding,chosen,scope.act_id,scope.movement_id,generation,0};
@@ -360,9 +357,9 @@ __attribute__((used,noinline)) static uint64_t lop_light_dash_select_entry(void 
 static bool lop_light_dash_action(void *action,LOPLightDashScope *scope,uint64_t *identity,uint64_t *skill,bool *playing) {
     void *actor=NULL,*act=NULL;uint8_t active=0;
     if(!lop_light_dash_child(action,0x17beab8)||
-       !lop_light_dash_read(action,0x38,&actor,sizeof actor)||actor!=scope->actor||
-       !lop_light_dash_read(action,0x40,&act,sizeof act)||act!=scope->act||
-       !lop_light_dash_read(action,0x60,skill,sizeof *skill)||!lop_light_dash_read(action,0xc0,&active,1)||active>1||
+       !lop_read_span(action,0x38,&actor,sizeof actor)||actor!=scope->actor||
+       !lop_read_span(action,0x40,&act,sizeof act)||act!=scope->act||
+       !lop_read_span(action,0x60,skill,sizeof *skill)||!lop_read_span(action,0xc0,&active,1)||active>1||
        !(*identity=mgt_unreal_identity(&api.ue,action))||!lop_light_dash_current(scope))return false;
     *playing=active!=0;return true;
 }
@@ -375,7 +372,7 @@ __attribute__((used,noinline)) static bool lop_light_dash_start_entry(void *acti
         // including a refused/mismatched start; never let it migrate into
         // a later unrelated action with the same skill FName.
         if(actor&&lop_light_dash_child(action,0x17beab8)&&
-           lop_light_dash_read(action,0x38,&actual_actor,sizeof actual_actor)&&actual_actor==actor) {
+           lop_read_span(action,0x38,&actual_actor,sizeof actual_actor)&&actual_actor==actor) {
             candidate=lop_light_dash_pending;lop_light_dash_pending=(LOPLightDashWitness){0};
             lop_light_dash_observed=(LOPLightDashWitness){0};
             if(lop_light_dash_scope(actor,NULL,&scope)&&lop_light_dash_action(action,&scope,&id,&skill,&playing)&&

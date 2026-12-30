@@ -147,9 +147,9 @@ static Object *dispatch(const Method *m, void *instance, void **args, Exception 
     else if (m == a->refresh) { if (!skipRefresh) threshold = 200 + weightOffset; ++refreshes; }
     else if (m == a->overweight) return number(&boolean, stillOverweight);
     else if (m == a->threshold) return decimal(threshold);
-    else if (m == a->set[TIPS] || m == a->set[OTHER_SALES]) {
+    else if (m == metricSet[TIPS] || m == metricSet[OTHER_SALES]) {
         assert(*(int32_t *)args[0] == a->main && o);
-        int *total = m == a->set[TIPS] ? &tips : &sales;
+        int *total = m == metricSet[TIPS] ? &tips : &sales;
         *total += *(int32_t *)args[1];
     } else if (m == a->update) {
         assert(*(int32_t *)args[0] == a->main);
@@ -189,14 +189,14 @@ static void prepare(void) {
         .tool = &toolType, .toolSlot = &toolSlot, .single = &singleType, .remaining = &seconds, .uses = &usesLeft,
         .customer = &manager, .main = 5,
         .object = &sender, .signal = &signalType, .camouflage = 8};
-    gameAPI.get[LOAD_LIMIT] = &getLimit;
-    gameAPI.set[LOAD_LIMIT] = &setMaximum;
-    gameAPI.get[GOLD] = &getGold;
-    gameAPI.set[GOLD] = &setGold;
+    metricGet[LOAD_LIMIT] = &getLimit;
+    metricSet[LOAD_LIMIT] = &setMaximum;
+    metricGet[GOLD] = &getGold;
+    metricSet[GOLD] = &setGold;
     static Method addTips, addSales;
-    gameAPI.set[TIPS] = &addTips;
-    gameAPI.set[OTHER_SALES] = &addSales;
-    gameAPI.set[STAMINA] = &setEnergy;
+    metricSet[TIPS] = &addTips;
+    metricSet[OTHER_SALES] = &addSales;
+    metricSet[STAMINA] = &setEnergy;
     dive.identity = &identify;
     signalManager.type = &signalType;
 #define STUB(field) static Method field; gameAPI.field = &field
@@ -210,6 +210,23 @@ static void prepare(void) {
     STUB(update); STUB(findAll); STUB(length); STUB(at); STUB(customerPlace); STUB(waitFood);
     STUB(waitDrink); STUB(waitSpeed); STUB(setWaitSpeed);
 #undef STUB
+}
+
+static void scalarOwners(void) {
+    // One bound scalar reads and edits its actual object, not another owner.
+    Scene scene = {0};
+    DaveFrame frame = {0};
+    Object first = {.number = 16777217}, second = {.number = 5};
+    metricGet[BEI] = &getGold;
+    metricSet[BEI] = &setGold;
+    assert(!readScalar(&scene, &frame, BEI, &first, 0, 16777216));
+    assert(!scene.owner[BEI] && !(frame.metrics & (1u << BEI)));
+    first.number = 16777216;
+    assert(readScalar(&scene, &frame, BEI, &first, 0, 16777216));
+    assert(scene.owner[BEI] == &first && frame.value[BEI] == 16777216);
+    assert(editActivity(&scene, frame, BEI, 15) && first.number == 15 && second.number == 5);
+    assert(readScalar(&scene, &frame, BEI, &second, 0, 16777216));
+    assert(editActivity(&scene, frame, BEI, 9) && second.number == 9 && first.number == 15);
 }
 
 static void cargo(Scene *scene) {
@@ -505,6 +522,7 @@ int main(void) {
     checkManagedMethodMetadata();
     prepare();
     saveIdentity();
+    scalarOwners();
     Scene scene = {.loot = allocate(NULL), .save = allocate(NULL), .signal = &signalManager, .player = &player,
                    .movement = allocate(NULL), .grater = allocate(NULL), .staminaMax = 73};
     scene.owner[GOLD] = allocate(NULL);

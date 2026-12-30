@@ -48,7 +48,7 @@ static uint64_t mgt_unreal_identity(int *unused,void *p) {
     return p==&actor?actor_id:p==drop?3:0;
 }
 static bool lop_item_identity_is(void *p,uint64_t id) {return id && mgt_unreal_identity(&api.ue,p)==id;}
-static bool lop_item_field(const void *obj,size_t offset,void *out,size_t size) {
+static bool lop_read_field(const void *obj,size_t offset,void *out,size_t size) {
     size_t limit=obj==drop?sizeof drop:obj==death?sizeof death:0;
     if (!limit || offset>=limit || size>limit-offset) return false;
     memcpy(out,(const unsigned char *)obj+offset,size);
@@ -78,7 +78,7 @@ static uintptr_t mismatch;
 static unsigned installs;
 static FILE *binary;
 static bool lop_item_bind_native(uintptr_t image) {return image==IMAGE;}
-static bool lop_item_exact_words(uintptr_t image,uintptr_t rva,const uint32_t *words,size_t count) {
+static bool lop_exact_words(uintptr_t image,uintptr_t rva,const uint32_t *words,size_t count) {
     assert(image==IMAGE && count>0 && count<=6);
     if (rva==mismatch) return false;
     if (binary) {
@@ -88,15 +88,16 @@ static bool lop_item_exact_words(uintptr_t image,uintptr_t rva,const uint32_t *w
     }
     return true;
 }
-static int lop_item_pinned_install(uintptr_t image,uintptr_t rva,const uint32_t *words,uintptr_t wrapper,
+static int lop_pinned_install(uintptr_t image,uintptr_t rva,const uint32_t *words,uintptr_t wrapper,
                                    uintptr_t *resume,atomic_bool *installed,uint64_t deadline) {
     assert(image==IMAGE && deadline && resume);
-    assert(lop_item_exact_words(image,rva,words,4));
+    assert(lop_exact_words(image,rva,words,4));
     assert(!memcmp((const void *)wrapper,words,16));  // exact 4 displaced operations
     ++installs;
     atomic_store(installed,true);
     return 0;
 }
+#include "../../native/Unreal/HookDescriptors.h"
 #endif
 
 #include "../../native/LiesOfPDropRateHooks.h"
@@ -127,10 +128,10 @@ static void test_entries(int argc,char **argv,uintptr_t fp) {
     assert(!lop_install_drop_rate_entries(IMAGE,1) && installs==2 && lop_drop_rate_hooks_ready());
     if (binary) {
         // Additional untouched nested-set draws, quantity/stack operations.
-        assert(lop_item_exact_words(IMAGE,0x161806c,(const uint32_t[]){0x94000787},1));
-        assert(lop_item_exact_words(IMAGE,0x161a1f8,(const uint32_t[]){0x94ccfe18},1));
-        assert(lop_item_exact_words(IMAGE,0x161a33c,(const uint32_t[]){0x94ccfdc7},1));
-        assert(lop_item_exact_words(IMAGE,0x161a3fc,(const uint32_t[]){0xb9406be8,0x1b197d08,0xb9006be8},3));
+        assert(lop_exact_words(IMAGE,0x161806c,(const uint32_t[]){0x94000787},1));
+        assert(lop_exact_words(IMAGE,0x161a1f8,(const uint32_t[]){0x94ccfe18},1));
+        assert(lop_exact_words(IMAGE,0x161a33c,(const uint32_t[]){0x94ccfdc7},1));
+        assert(lop_exact_words(IMAGE,0x161a3fc,(const uint32_t[]){0xb9406be8,0x1b197d08,0xb9006be8},3));
         fclose(binary); binary=NULL;
         puts("lies_of_p_drop_rate_image_words_ok");
     }

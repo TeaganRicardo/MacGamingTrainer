@@ -29,7 +29,7 @@ enum DeadCellsPackAssertions {
         fail("Timed out: " + message)
     }
 
-    static func run(home: URL, context: TrainerGameContext<TrainerPackGame>,
+    static func run(home: URL, context: TrainerPackContext,
                     localization: TrainerLocalizationStore, defaults: UserDefaults,
                     control: (String) -> NativeAccessibilityControl?, text: (String) -> Bool) throws {
         let model = context.model
@@ -171,7 +171,7 @@ enum DeadCellsPackAssertions {
         context.toolWindows.closeAll()
         wait("the offline Workshop window closes") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
         DeadCellsPackOfflineNumeric.run(model: model, context: context, localization: localization)
-        DeadCellsPackNativeLayout.run(model: model, context: context, localization: localization)
+        DeadCellsPackNativeLayout.run(home: home, model: model, context: context, localization: localization)
         try DeadCellsPackLiveJourney.run(home: home, signed: context, localization: localization)
     }
 }

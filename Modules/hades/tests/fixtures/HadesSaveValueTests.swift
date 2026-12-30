@@ -124,9 +124,7 @@ final class FixtureContracts: XCTestCase {
             guard let envelope = try TrainerJSON.object(with: Data(input.utf8)) as? [String: Any],
                   let result = envelope["result"] as? [String: Any] else { XCTFail("wire depth \(depth)"); continue }
             let projected = HadesSavePack.reply(result, domain: "advanced", language: "en")
-            let data = try JSONSerialization.data(withJSONObject: projected)
-            var row = try JSONDecoder().decode(Detail.self, from: data).row
-            row.attachWireFields(projected["row"] as! [String: Any])
+            let row = try TrainerJSON.decode(Detail.self, exact: projected).row
             let prefill = row.sheetText(nil)
             guard let original = try? HadesSavePack.toLua(row.value!.anyObject),
                   let unchanged = typedWire(prefill), let edited = TrainerSaveEditorJSONValue.parseJSON(
