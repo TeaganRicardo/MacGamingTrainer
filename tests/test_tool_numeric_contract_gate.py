@@ -520,6 +520,8 @@ def check_failed_binding_bootstrap(root, tools, path, base_env):
         'chmod +x "$2"\n'
         'exit 42\n'
     )
+    (tools / "BuildSupport").mkdir()
+    (tools / "BuildSupport/run.sh").write_text('[[ "$1" == --tool-path ]]\n')
     for gate in ("generate_module_commands.sh", "validate_game_module.sh"):
         (tools / gate).write_text('[[ "$MGT_BINDING_TOOL" == */binding-tool ]]\n')
     workflow = (ROOT / ".github/workflows/build2-macos.yml").read_text()
