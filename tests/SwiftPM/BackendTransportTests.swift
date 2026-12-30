@@ -147,19 +147,18 @@ final class BackendTransportTests: XCTestCase {
     @MainActor
     func testOfflineDiagnosticSummaryLeavesOpaqueReportUntouched() async throws {
         let worker = try XCTUnwrap(Bundle.module.url(forResource: "backend_client_peer", withExtension: "py", subdirectory: "Fixtures"))
-        for mode in ["nested", "flat", "legacy", "passive"] {
+        for mode in ["nested", "flat", "legacy", "passive", "passive-flat"] {
             let probe = try Probe(worker: worker, game: "offline-diagnostics-\(mode)")
             var receipt: BackendReply?
             // An installed Pack can declare a different read-only diagnostics command.
-            let command = mode == "passive" ? "fixture_observe" : "diagnostics"
+            let command = mode.hasPrefix("passive") ? "fixture_observe" : "diagnostics"
             probe.client.send(command, operation: "diagnostics", reply: { receipt = $0 })
             let completed = await transportWait(transportWaitBudget) { receipt != nil }
             await probe.stopAndWait()
             XCTAssertTrue(completed)
             let result = try XCTUnwrap(receipt)
             XCTAssertTrue(result.success)
-            let summary = mode == "flat" ? result.decodeManagementResult(BackendDiagnosticSummary.self)
-                : result.decodeManagementResult(BackendDiagnosticSummary.Nested.self)?.diagnostics
+            let summary = result.decodeManagementResult(BackendDiagnosticSummary.self)
             // Legacy rows remain typed with an empty ID; Core synthesizes
             // presentation identity without adding an ID to the raw evidence.
             let check = try XCTUnwrap(summary?.checks.first)
@@ -168,7 +167,8 @@ final class BackendTransportTests: XCTestCase {
             XCTAssertEqual(check.name, "profile.label")
             XCTAssertEqual(check.status, "unknown")
             XCTAssertEqual(check.detailArguments, ["2"])
-            let raw = try XCTUnwrap(mode == "flat" ? result.result : result.result?["diagnostics"] as? [String: Any])
+            let raw = try XCTUnwrap(mode.hasSuffix("flat") ? result.result : result.result?["diagnostics"] as? [String: Any])
+            if mode == "nested" { XCTAssertNotNil(raw["diagnostics"]) }
             let rows = try XCTUnwrap(raw["checks"] as? [[String: Any]])
             XCTAssertEqual(rows.count, 1)
             XCTAssertEqual(rows.first?["id"] as? String, mode == "legacy" ? nil : "profile_store")

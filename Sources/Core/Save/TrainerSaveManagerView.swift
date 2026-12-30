@@ -137,8 +137,11 @@ struct TrainerSaveManagerView: View {
 
             if let usage = model.storageUsage {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(localization.localized("host.save.usage.total", arguments: [String(usage.snapshotCount), bytes(usage.snapshotBytes)]))
-                    Text(localization.localized("host.save.usage.automatic", arguments: [String(usage.automaticCount), bytes(usage.automaticBytes), String(usage.protectedCount), bytes(usage.protectedBytes)]))
+                    Text(localization.localized(usage.snapshotCount == 1 ? "host.save.usage.totalOne" : "host.save.usage.total",
+                                                arguments: [String(usage.snapshotCount), bytes(usage.snapshotBytes)]))
+                    Text(localization.localized(usage.automaticCount == 1 ? "host.save.usage.automaticOne" : "host.save.usage.automatic",
+                                                arguments: [String(usage.automaticCount), bytes(usage.automaticBytes),
+                                                            String(usage.protectedCount), bytes(usage.protectedBytes)]))
                     Text(localization.localized("host.save.usage.recovery", arguments: [String(usage.recoveryCount), bytes(usage.recoveryBytes)]))
                     if usage.interruptedCount > 0 {
                         Text(localization.localized("host.save.usage.interrupted", arguments: [String(usage.interruptedCount), bytes(usage.interruptedBytes)]))
@@ -346,7 +349,8 @@ struct TrainerSaveManagerView: View {
                             Text(snapshot.createdAt.replacingOccurrences(of: "T", with: " "))
                             Text("·")
                         }
-                        Text(localization.localized("host.save.fileCount", arguments: [String(snapshot.fileCount)]))
+                        Text(localization.localized(snapshot.fileCount == 1 ? "host.save.fileCountOne" : "host.save.fileCount",
+                                                    arguments: [String(snapshot.fileCount)]))
                         Text("·")
                         Text(snapshot.storageBytes.map(bytes) ?? localization.localized("host.save.usage.sizeUnknown"))
                     }

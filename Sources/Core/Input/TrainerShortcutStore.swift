@@ -151,7 +151,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
     /// A pack declares its released namespace/version. Historical aliases
     /// cannot reach outside that namespace or override a canonical binding.
     /// An alias whose chord another action already uses is not imported and
-    /// stays stored until its chord is free or the player resets the shortcuts.
+    /// stays stored until its chord is free or the player replaces the layout.
     package init(orderedActions: [Action], defaultLayout: [Action: HotkeyChord], lockedActions: [Action: HotkeyChord],
                  moduleID: String, defaults: UserDefaults, storageVersion: Int, actionPrefix: String,
                  aliases: [String: Action], retired: [String], storageAllowed: Bool = true, allowPersistence: Bool = true) {
@@ -316,9 +316,10 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
             patch[action] = proposed
         }
 
-        if isCurrentPayload || completeLegacyLayouts.contains(where: { layout in
+        let replacesLayout = isCurrentPayload || completeLegacyLayouts.contains { layout in
             !layout.isEmpty && layout.allSatisfy { values[$0] != nil }
-        }) {
+        }
+        if replacesLayout {
             overrides = patch
         } else {
             // An unversioned or empty shortcut section (for example, legacy
@@ -337,6 +338,9 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
 
         rebuild()
         persist()
+        // An alias blocked by the old layout may now have a free chord. It
+        // belongs to that layout and must not reappear on the next launch.
+        if replacesLayout { storage.discardLegacy() }
         return .applied
     }
 

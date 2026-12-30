@@ -144,6 +144,18 @@ final class ModuleResourceTests: XCTestCase {
         XCTAssertEqual(reads, 2)
     }
 
+    func testLiteralAndMissingPlaceholderHandling() {
+        let plain = "e\u{301} 🧭 100% }"
+        let rendered = TrainerModuleStringTable.substitute(plain, arguments: ["value"], dropUnfilled: true) { _, _ in
+            XCTFail("a literal string should not resolve arguments")
+            return ""
+        }
+        XCTAssertTrue(rendered.utf8.elementsEqual(plain.utf8))
+        XCTAssertEqual(TrainerModuleStringTable.substitute("{0} {2} {01}", arguments: []), "{0} {2} {01}")
+        XCTAssertEqual(TrainerModuleStringTable.substitute("{0} {2} {01}", arguments: [], dropUnfilled: true), "  {01}")
+        XCTAssertEqual(TrainerModuleStringTable.substitute("\u{0600}{0}", arguments: ["ok"]), "\u{0600}ok")
+    }
+
     func testStringTablesResolveArgumentsWithoutReinterpretingPlaceholders() throws {
         try withResources { root in
             let table = TrainerModuleStringTable(

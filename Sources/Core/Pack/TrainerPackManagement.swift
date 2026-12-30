@@ -9,7 +9,10 @@ struct TrainerPackManagement {
     fileprivate(set) var profileWarning: TrainerTextToken?
 
     var diagnosticsPresented = false
-    var checks: [TrainerDiagnosticCheck] = []
+    /// An empty report is valid. A nil report means the latest checks
+    /// could not be read, so an earlier pass must not remain on screen.
+    var diagnosticReport: [TrainerDiagnosticCheck]? = []
+    var checks: [TrainerDiagnosticCheck] { diagnosticReport ?? [] }
 
     let saveRecovery = TrainerSaveRecoveryState()
 
@@ -32,16 +35,17 @@ extension TrainerPackModel {
     func applyManagementReply(_ reply: BackendReply) {
         let command = BackendManagementCommand(rawValue: reply.command)
         let passive = workbench.management?.diagnostics?.passive?.live.command
-        if command == .diagnostics || reply.command == passive {
-            if let report = reply.decodeManagementResult(BackendDiagnosticSummary.Nested.self) {
-                // An independent report also belongs to the observation it was asked for.
-                guard services.session.acceptsCurrentReply(reply) else { return }
-                management.checks = report.diagnostics.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
-                return
+        // A passive route can also be the ordinary status command.
+        // A status reply without a report leaves the last checks alone.
+        if command == .diagnostics || (reply.command == passive && reply.hasDiagnosticReport) {
+            guard reply.success, services.session.acceptsCurrentReply(reply) else { return }
+            // The shared decoder accepts both a flat legacy report and
+            // a nested one. Never count a subset as the complete result.
+            management.diagnosticReport = reply.decodeManagementResult(BackendDiagnosticSummary.self).flatMap { report in
+                let checks = report.checks.compactMap(TrainerDiagnosticCheck.init(wire:))
+                return checks.count == report.checks.count ? checks : nil
             }
-            // The passive command can also be the ordinary read-only status
-            // command without diagnostics. That is not a diagnostics receipt.
-            if command == .diagnostics { return }
+            return
         }
         guard let command else { return }
         if let answer = reply.decodeManagementResult(ProfileReply.self) {
@@ -102,10 +106,15 @@ extension TrainerPackModel {
 
     /// The Host may not have noticed yet that the game started, so it looks once more.
     private func performMaintenance(_ entry: GamePackWorkbench.Management.Maintenance, generation: UInt64) {
-        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
+        let stillAllowed: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return generation == self.controlGeneration(entry.id) && self.unavailableReason(entry) == nil
+        }
+        guard stillAllowed() else { return }
         services.refreshTargetPresence()
-        guard generation == controlGeneration(entry.id), unavailableReason(entry) == nil else { return }
-        send(entry.action, with: binding(entry.id), operation: entry.title)
+        guard stillAllowed() else { return }
+        // A launch can begin while this command waits behind a read.
+        send(entry.action, with: binding(entry.id), operation: entry.title, canDispatch: stillAllowed)
     }
 
     func cancelMaintenance() { if management.confirming != nil { management.confirming = nil } }
@@ -169,7 +178,17 @@ extension TrainerPackModel {
         guard issue(request.command, afterBarrier: true) == nil else { return }
         services.session.send(commandName: request.command, using: commands, connected: connected,
                               params: request.params.mapValues(\.foundation), operation: operation,
-                              announceSuccess: false, reply: reply)
+                              announceSuccess: false, reply: { [weak self] answer in
+            self?.finishDiagnostics(answer)
+            reply?(answer)
+        })
+    }
+
+    /// Unlike a routine poll, an explicit refresh must account for a
+    /// successful passive reply that omitted the report entirely.
+    func finishDiagnostics(_ reply: BackendReply) {
+        guard reply.success, services.session.acceptsCurrentReply(reply), !reply.hasDiagnosticReport else { return }
+        management.diagnosticReport = nil
     }
 
     func exportDiagnostics(saveHandler: TrainerDiagnosticsService.ExportSaveHandler? = nil) {
@@ -235,13 +254,15 @@ struct TrainerPackDiagnostics: View {
 
     var body: some View {
         let status = model.status
+        let issue = model.management.diagnosticReport == nil
+            ? localization.localized("host.diagnostics.unreadable") : ""
         TrainerDiagnosticsView(
             labels: .init(localization: localization, explanation: localization.string(help)),
             checks: model.management.checks.map {
                 TrainerDiagnosticEntry(check: $0, localization: localization, replacesNativeDetailOnChange: true)
             },
             busy: status.busy, canRefresh: model.issue(.diagnostics) == nil, canExport: model.issue(.diagnostics) == nil,
-            error: status.error.isEmpty ? "" : localization.string(status.errorText),
+            error: status.error.isEmpty ? issue : localization.string(status.errorText),
             actions: .init(refresh: model.runDiagnostics, export: { model.exportDiagnostics() },
                            dismiss: { model.management.diagnosticsPresented = false })
         )

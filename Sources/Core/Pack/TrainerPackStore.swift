@@ -45,6 +45,20 @@ package struct TrainerPackStore: Sendable {
         func isSameContent(as other: Candidate) -> Bool {
             fingerprint == other.fingerprint && manifest == other.manifest
         }
+
+        /// Install into the same item that the Host would open. For equal
+        /// versions keep the active folder, even across a same-version
+        /// update. If it was renamed, follow the content already in use.
+        func ranksBelow(_ other: Candidate, current: Version?) -> Bool {
+            let order = manifest.packVersion.compare(other.manifest.packVersion, options: .numeric)
+            if order != .orderedSame { return order == .orderedAscending }
+            guard let current else { return false }
+            func rank(_ offer: Candidate) -> Int {
+                if offer.item.utf8.elementsEqual(current.item.utf8) { return 2 }
+                return offer.fingerprint == current.fingerprint ? 1 : 0
+            }
+            return rank(self) < rank(other)
+        }
     }
 
     /// Core's own verified copy of one version.
@@ -63,7 +77,7 @@ package struct TrainerPackStore: Sendable {
 
         package static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.manifest == rhs.manifest && lhs.fingerprint == rhs.fingerprint
-                && lhs.item == rhs.item && lhs.directory == rhs.directory
+                && lhs.item.utf8.elementsEqual(rhs.item.utf8) && lhs.directory == rhs.directory
         }
     }
 
@@ -134,8 +148,12 @@ package struct TrainerPackStore: Sendable {
         var generation: UUID? = nil
 
         func sameState(as other: Record) -> Bool {
-            schemaVersion == other.schemaVersion && version == other.version && item == other.item
+            schemaVersion == other.schemaVersion && version == other.version && item.utf8.elementsEqual(other.item.utf8)
                 && onTrial == other.onTrial && previous == other.previous
+        }
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.generation == rhs.generation && lhs.sameState(as: rhs)
         }
     }
 
@@ -156,6 +174,16 @@ package struct TrainerPackStore: Sendable {
     private struct Archive: Error {}
     /// What the player wants to remove is no longer in its place.
     private struct Replaced: Error {}
+
+    /// A Host can finish staging one drop after a later drop or removal.
+    /// Only requests from that same Host have a comparable order.
+    struct Request: Sendable {
+        final class History: Sendable {
+            fileprivate let committed = Mutex([String: Int]())
+        }
+        let number: Int
+        let history: History
+    }
 
     static let itemExtension = "mgtpack"
     private static let fingerprintLength = 16
@@ -234,23 +262,33 @@ package struct TrainerPackStore: Sendable {
 
     /// Put a pack from anywhere into the folder, replacing the same game's item.
     /// The previous item stays until the new one is complete and verified.
-    func install(from source: URL) throws {
+    func install(from source: URL, request: Request? = nil) throws {
         let source = source.standardizedFileURL
         guard !isArchive(source) else { throw Archive() }
         let offered = try candidate(at: source, item: source.lastPathComponent)
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A drop from the installed list must never overwrite a neighbour.
+        // Compare parent directories so an alias or a simultaneous change
+        // to the dropped item cannot turn it into an external update.
+        if !source.lastPathComponent.hasPrefix("."),
+           let parent = try look(at: source.deletingLastPathComponent().resolvingSymlinksInPath()),
+           let device = parent.device, let file = parent.file,
+           let root = try look(at: directory.resolvingSymlinksInPath()),
+           root.device == device, root.file == file { return }
         let incoming = directory.appendingPathComponent(".incoming-\(UUID().uuidString)", isDirectory: true)
         defer { try? files.removeItem(at: incoming) }
         try copyVerified(offered, to: incoming)
-        try withItemMutation {
+        let id = offered.manifest.id
+        try withItemMutation(for: id, request: request) {
             // The player may have renamed items, so a name does not say which game it holds.
             let listed = try items()
-            let owners = Dictionary(uniqueKeysWithValues: listed.map { ($0.name, (try? $0.result.get())?.manifest.id) })
-            let id = offered.manifest.id
-            let ownerMatch: String? = owners.filter { $0.value == id }.keys.min()
+            let matches = listed.compactMap { try? $0.result.get() }.filter { $0.manifest.id == id }
+            let current = matches.count == 1 ? nil : lastActive(id: id)?.version
+            let ownerMatch = matches.max { $0.ranksBelow($1, current: current) }?.item
             var damagedOwner: String?
-            if ownerMatch == nil, let recorded = lastActive(id: id)?.version.item,
-               owners.keys.contains(recorded), owners[recorded].flatMap({ $0 }) == nil {
+            if ownerMatch == nil, let recorded = current?.item,
+               let item = listed.first(where: { $0.name.utf8.elementsEqual(recorded.utf8) }),
+               case .failure = item.result {
                 let path = directory.appendingPathComponent(recorded).path
                 if GamePackValidator.nodeKind(atPath: path) == .directory { damagedOwner = recorded }
             }
@@ -272,8 +310,8 @@ package struct TrainerPackStore: Sendable {
             let destination = directory.appendingPathComponent(name, isDirectory: true)
             // The player dropped the installed item onto its own App.
             guard destination.resolvingSymlinksInPath() != source.resolvingSymlinksInPath() else { return }
-            if let expected = listed.first(where: { $0.name == name }), let current = try item(name) {
-                guard sameItem(expected, current) else { throw Replaced() }
+            if let expected = listed.first(where: { $0.name.utf8.elementsEqual(name.utf8) }) {
+                guard try verifiedURL(expected) != nil else { throw Replaced() }
                 _ = try files.replaceItemAt(destination, withItemAt: incoming)
             } else {
                 // For a previously free name never replace a node that
@@ -283,13 +321,40 @@ package struct TrainerPackStore: Sendable {
         }
     }
 
-    /// Remove an item unless another one has taken its place since it was listed.
     func remove(_ listed: Item) throws {
-        try withItemMutation {
-            guard let current = try item(listed.name) else { return }
-            guard listed.removalTarget == current.removalTarget, sameItem(listed, current) else { throw Replaced() }
-            try files.removeItem(at: directory.appendingPathComponent(listed.name, isDirectory: true))
+        try remove([listed])
+    }
+
+    /// Check the entire reviewed set before deleting its first copy. The
+    /// lease serializes Core writers. Finder can still change a later target,
+    /// so repeat its identity check immediately before each removal.
+    func remove(_ listed: [Item], for gameID: String? = nil, request: Request? = nil) throws {
+        guard !listed.isEmpty else { return }
+        try withItemMutation(for: gameID, request: request) {
+            let present = listed.count == 1 ? listed : try listed.filter { try verifiedURL($0) != nil }
+            for target in present {
+                if let url = try verifiedURL(target) { try files.removeItem(at: url) }
+            }
         }
+    }
+
+    private func verifiedURL(_ listed: Item) throws -> URL? {
+        let url = directory.appendingPathComponent(listed.name, isDirectory: true)
+        guard let current = try item(listed.name) else {
+            // A missing copy can only satisfy removal. A file or link at its old
+            // path is a replacement even if it is no longer a listed Pack.
+            guard try look(at: url) == nil else { throw Replaced() }
+            return nil
+        }
+        guard listed.removalTarget == current.removalTarget, sameItem(listed, current), try hasName(listed.name, at: url),
+              try look(at: url) == listed.trace else { throw Replaced() }
+        return url
+    }
+
+    /// A path lookup can resolve a renamed file with different UTF-8 bytes.
+    /// Read the directory entry's spelling before replacing or removing it.
+    private func hasName(_ name: String, at url: URL) throws -> Bool {
+        try url.resourceValues(forKeys: [.nameKey]).name?.utf8.elementsEqual(name.utf8) == true
     }
 
     private func sameItem(_ listed: Item, _ current: Item) -> Bool {
@@ -301,10 +366,18 @@ package struct TrainerPackStore: Sendable {
     }
 
     /// One transaction for App-originated folder item changes across processes.
-    private func withItemMutation<T>(_ body: () throws -> T) throws -> T {
+    private func withItemMutation(for id: String?, request: Request?, _ body: () throws -> Void) throws {
         let lock = active.appendingPathComponent(".leases/items.lock")
         let lease = try VersionLease(lock, exclusive: true, blocking: true)
-        return try withExtendedLifetime(lease, body)
+        try withExtendedLifetime(lease) {
+            guard let id, let request else { return try body() }
+            try request.history.committed.withLock { latest in
+                // Sources in a single drop share a number and run in order.
+                guard latest[id, default: 0] <= request.number else { return }
+                try body()
+                latest[id] = request.number
+            }
+        }
     }
 
     private func copyVerified(_ candidate: Candidate, to destination: URL) throws {

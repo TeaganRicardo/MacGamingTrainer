@@ -46,6 +46,7 @@ final class TrainerSectionScroll: ObservableObject {
     private var targets: [String: Target] = [:]
     private var pending: Pending?
     private var active: Jump?
+    private var alignedSection: (id: String, offset: CGFloat)?
     private var layoutCheckScheduled = false
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
@@ -66,6 +67,7 @@ final class TrainerSectionScroll: ObservableObject {
         viewportProbe = probe
         applyViewportVisibility()
         updateInputMonitoring()
+        if let alignedSection { targetDidLayout(alignedSection.id) }
     }
 
     /// Opacity and hit testing do not stop AppKit from tracking tooltips.
@@ -100,6 +102,7 @@ final class TrainerSectionScroll: ObservableObject {
     func detachViewport(_ probe: NSView) {
         guard viewportProbe === probe else { return }
         viewportProbe = nil
+        alignedSection = nil
         let cancelled = pending
         pending = nil
         cancelActive()
@@ -114,11 +117,12 @@ final class TrainerSectionScroll: ObservableObject {
     func unregister(_ view: NSView, id: String) {
         guard targets[id]?.view === view else { return }
         targets.removeValue(forKey: id)
+        if alignedSection?.id == id { alignedSection = nil }
         if active?.target === view { cancelActive() }
     }
 
     func targetDidLayout(_ id: String) {
-        guard pending?.request.destination == id, !layoutCheckScheduled else { return }
+        guard pending?.request.destination == id || alignedSection?.id == id, !layoutCheckScheduled else { return }
         layoutCheckScheduled = true
         // Native layout callbacks can run within a SwiftUI update. Consume the
         // latest request afterwards, once its newly revealed target has a frame.
@@ -126,10 +130,12 @@ final class TrainerSectionScroll: ObservableObject {
             guard let self else { return }
             self.layoutCheckScheduled = false
             self.startIfReady()
+            self.realignIfNeeded()
         }
     }
 
     func scroll(_ request: TrainerSectionNavigation.Request, navigation: TrainerSectionNavigation) {
+        alignedSection = nil
         cancelActive()
         pending = Pending(request: request, navigation: navigation)
         updateInputMonitoring()
@@ -162,7 +168,7 @@ final class TrainerSectionScroll: ObservableObject {
         self.pending = nil
         let duration = TrainerMotion.duration(.selection)
         if duration == 0 || scroll.contentView.bounds.origin == destination {
-            setOffset(destination, in: scroll)
+            align(request.destination, at: destination, in: scroll)
             pending.navigation.didFinishScroll(request)
             updateInputMonitoring()
             return
@@ -195,8 +201,12 @@ final class TrainerSectionScroll: ObservableObject {
         let progress = min(1, max(0, progress))
         let point = NSPoint(x: jump.origin.x + (destination.x - jump.origin.x) * progress,
                             y: jump.origin.y + (destination.y - jump.origin.y) * progress)
-        setOffset(point, in: scroll)
-        if progress == 1 { retire(jump) }
+        if progress == 1 {
+            align(request.destination, at: destination, in: scroll)
+            retire(jump)
+        } else {
+            setOffset(point, in: scroll)
+        }
     }
 
     private func finish(_ request: TrainerSectionNavigation.Request) {
@@ -205,7 +215,7 @@ final class TrainerSectionScroll: ObservableObject {
         jump.animation.stop()
         if let scroll = jump.scroll, let target = jump.target,
            let destination = destination(of: target, in: scroll) {
-            setOffset(destination, in: scroll)
+            align(request.destination, at: destination, in: scroll)
         }
         retire(jump)
     }
@@ -215,6 +225,24 @@ final class TrainerSectionScroll: ObservableObject {
         let constrained = clip.constrainBoundsRect(NSRect(origin: point, size: clip.bounds.size)).origin
         clip.scroll(to: constrained)
         scroll.reflectScrolledClipView(clip)
+    }
+
+    private func align(_ id: String, at point: NSPoint, in scroll: NSScrollView) {
+        setOffset(point, in: scroll)
+        alignedSection = (id, scroll.contentView.bounds.minY)
+    }
+
+    /// Localized content above the selected section can change height, even
+    /// on a retained page. Keep its heading in place only until the user scrolls.
+    private func realignIfNeeded() {
+        guard let alignedSection, let target = targets[alignedSection.id]?.view,
+              let scroll = target.enclosingScrollView else { return }
+        guard scroll.contentView.bounds.minY == alignedSection.offset else {
+            self.alignedSection = nil
+            return
+        }
+        guard let point = destination(of: target, in: scroll), point.y != alignedSection.offset else { return }
+        align(alignedSection.id, at: point, in: scroll)
     }
 
     private func cancelActive() {
@@ -298,6 +326,7 @@ private struct TrainerSectionTarget: NSViewRepresentable {
     final class TargetView: NSView {
         weak var owner: TrainerSectionScroll?
         var id = ""
+        override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); owner?.targetDidLayout(id) }
         override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); owner?.targetDidLayout(id) }
         override func layout() { super.layout(); owner?.targetDidLayout(id) }
         override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); owner?.targetDidLayout(id) }

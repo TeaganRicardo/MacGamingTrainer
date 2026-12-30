@@ -622,7 +622,7 @@ final class TrainerPackModel: TrainerHostModel {
         following.runtimeReadiness = nil
         state = nil
         unreadableState = false
-        management.checks = []
+        management.diagnosticReport = []
         retireEdits(keepingAwaiting: keepingAwaiting)
     }
 
@@ -704,7 +704,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         if let statusText { state.status = statusText }
         self.state = state
-        management.checks = []
+        management.diagnosticReport = []
         retireEdits(keepingAwaiting: keepingAwaiting)
     }
 
@@ -1800,11 +1800,19 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    /// A refresh ahead of a queued edit can replace the item it describes.
+    /// Unbound settings retain their existing dispatch policy.
+    private func checkBinding(_ id: String, generation: UInt64) -> (() -> Bool)? {
+        guard !binding(id).isEmpty else { return nil }
+        return { [weak self] in self?.controlGeneration(id) == generation }
+    }
+
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
                         reason: TrainerTextToken?, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
         sendToggleIntent(id, action: action, title: title, desired: !(pendingToggles[id]?.visible ?? chosen),
-                         acknowledged: chosen, reply: reply, failed: failed, completion: completion)
+                         acknowledged: chosen, canDispatch: checkBinding(id, generation: generation),
+                         reply: reply, failed: failed, completion: completion)
     }
 
     private func sendToggleIntent(_ id: String, action: Action, title: String, desired: Bool, acknowledged: Bool,
@@ -1883,6 +1891,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         send(row.action, with: binding(row.id), inputs: values, operation: row.title,
              interaction: repeatableAction(row) ? .repeatableAction : .barrier,
+             canDispatch: checkBinding(row.id, generation: generation),
              reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
         // Editor mutations consume the values they edit, not the selected subject.
@@ -1898,7 +1907,8 @@ final class TrainerPackModel: TrainerHostModel {
         guard generation == controlGeneration(row.id), unavailableReason(row) == nil,
               state?.controls[row.id]?.value != .string(choice),
               choices(row.id).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
-        send(row.action, with: binding(row.id), value: choice, operation: row.title)
+        send(row.action, with: binding(row.id), value: choice, operation: row.title,
+             canDispatch: checkBinding(row.id, generation: generation))
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
@@ -1935,12 +1945,14 @@ final class TrainerPackModel: TrainerHostModel {
     }
     func clear(_ relative: Metric.Relative, title: String, generation: UInt64) {
         guard generation == controlGeneration(relative.clear.id), clearIssue(relative) == nil else { return }
-        send(relative.clear.action, with: binding(relative.clear.id), operation: title, interaction: .queuedEdit)
+        send(relative.clear.action, with: binding(relative.clear.id), operation: title, interaction: .queuedEdit,
+             canDispatch: checkBinding(relative.clear.id, generation: generation))
     }
     func resetNative(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(row.id), case .percent(let percent) = row.kind,
               percent.resetsToNative, unavailableReason(row) == nil, state?.controls[row.id]?.value != .null else { completion?(false); return }
-        send(row.action, with: binding(row.id), value: NSNull(), operation: row.title, interaction: .queuedEdit, reply: reply, completion: completion)
+        send(row.action, with: binding(row.id), value: NSNull(), operation: row.title, interaction: .queuedEdit,
+             canDispatch: checkBinding(row.id, generation: generation), reply: reply, completion: completion)
     }
     func pairedIssue(_ paired: GamePackWorkbench.PairedAction) -> TrainerTextToken? {
         if following.ending { return .busy }
@@ -2170,7 +2182,8 @@ final class TrainerPackModel: TrainerHostModel {
         let request = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledged)
         // The slider already shows the outcome of each step.
         send(row.action, with: binding(row.id), value: BackendValue(number: value).foundation, operation: row.title,
-             interaction: .queuedEdit, announceSuccess: false, reply: reply, failed: failed, completion: { [weak self] success in
+             interaction: .queuedEdit, announceSuccess: false, canDispatch: checkBinding(row.id, generation: generation),
+             reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingSpeed) }
             completion?(success)
@@ -2184,8 +2197,10 @@ final class TrainerPackModel: TrainerHostModel {
                      announceSuccess: Bool = true, canDispatch: (() -> Bool)? = nil, started: (() -> Void)? = nil,
                      reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard number(id)?.bitPattern != value.bitPattern else { completion?(false); return }
+        // Deferred and pre-entry edits supply their own owner checks.
+        let check = canDispatch ?? checkBinding(id, generation: controlGeneration(id))
         send(action, with: binding(id), value: BackendValue(number: value).foundation, operation: operation,
-             interaction: .queuedEdit, announceSuccess: announceSuccess, canDispatch: canDispatch, started: started,
+             interaction: .queuedEdit, announceSuccess: announceSuccess, canDispatch: check, started: started,
              reply: reply, failed: failed, completion: completion)
     }
 

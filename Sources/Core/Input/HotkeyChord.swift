@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// Serializable global-hotkey identity. Modifier bit values intentionally match
@@ -45,9 +46,15 @@ package struct HotkeyChord: Equatable {
     }
 
     package init?(payload: Any) {
+        // Foundation bridges Boolean fields to NSNumber. Treating false as
+        // zero modifiers would turn a malformed chord into a plain key.
+        func integer(_ value: Any?) -> Int? {
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+            return Int(exactly: number)
+        }
         guard let row = payload as? [String: Any],
-              let keyCode = row["keyCode"] as? Int, (0...65535).contains(keyCode),
-              let rawModifiers = row["modifiers"] as? Int, rawModifiers >= 0, rawModifiers <= Int(UInt32.max),
+              let keyCode = integer(row["keyCode"]), (0...65535).contains(keyCode),
+              let rawModifiers = integer(row["modifiers"]), rawModifiers >= 0, rawModifiers <= Int(UInt32.max),
               let stored = row["keyLabel"] as? String,
               !stored.isEmpty, stored.count <= 16 else { return nil }
         let modifiers = UInt32(rawModifiers)

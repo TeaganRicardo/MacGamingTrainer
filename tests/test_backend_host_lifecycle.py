@@ -39,7 +39,10 @@ for raw in sys.stdin:
     if command == 'status' and previous_reply is not None:
         print(json.dumps(previous_reply), flush=True)
     result = {'snapshots':[{'id':'snap-1'}]} if command == 'core.save.list' else {'connected':True}
-    print(json.dumps({**envelope, 'ok':True, 'result':result, 'targetScope': {'kind': 'observation'}}), flush=True)
+    if command == 'fixture_edit':
+        result = {'workbench': {'connected': False, 'controls': {}}, 'edited': req['params']}
+    scope = 'independent' if command == 'fixture_edit' else 'observation'
+    print(json.dumps({**envelope, 'ok':True, 'result':result, 'targetScope': {'kind': scope}}), flush=True)
 '''
 
 
@@ -311,6 +314,7 @@ class BackendHostLifecycle(unittest.TestCase):
             core=True,
                 harness_sources=[
                 binding,
+                ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 harness,
             ],
             output=cls.binary, swiftc=swiftc, cwd=ROOT,
