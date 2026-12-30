@@ -7,7 +7,7 @@ import TrainerCore
 /// deterministic game transport. No real game process or save is involved.
 @MainActor
 enum LiesOfPPackLiveJourney {
-    static func run(_ journey: MountedPackParity, signed: TrainerGameContext<TrainerPackGame>) throws {
+    static func run(_ journey: MountedPackParity, signed: TrainerPackContext) throws {
         let fixture = journey.home
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("scripted-lies-of-p")
@@ -24,7 +24,7 @@ enum LiesOfPPackLiveJourney {
         let process = BackendProcess(executableURL: fixture.appendingPathComponent("pack/worker/lies_of_p-worker"))
         let session = signed.session.mountedFixtureSession(process: process, ownershipDirectory: data.appendingPathComponent("fixture-ownership"))
         defer { session.stop(suppressTerminationError: true) }
-        let context = TrainerGameContext<TrainerPackGame>(
+        let context = TrainerPackContext(
             identity: signed.identity, session: session,
             logSink: TrainerLogSink(url: data.appendingPathComponent("fixture-host.log")), targetMonitor: monitor,
             makeModel: { TrainerPackModel(workbench: signed.model.workbench, commands: signed.model.commands,

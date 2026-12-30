@@ -6,7 +6,7 @@ import TrainerCore
 /// frontend. The original live journey separately proves dispatch admission.
 @MainActor
 enum DeadCellsPackNativeLayout {
-    static func run(model: TrainerPackModel, context: TrainerGameContext<TrainerPackGame>,
+    static func run(model: TrainerPackModel, context: TrainerPackContext,
                     localization: TrainerLocalizationStore) {
         func wait(_ message: String, _ ready: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)

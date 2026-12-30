@@ -14,7 +14,7 @@ package struct TrainerGamePages: View {
         HStack(spacing: 0) {
             TrainerSidebar {
                 ForEach(application.contexts) { context in
-                    context.makeSidebarCard(selected: context.id == application.selectedGameID) { [weak context] in
+                    TrainerHostSidebarCard(context: context, selected: context.id == application.selectedGameID) { [weak context] in
                         // A retained button may outlive the page or a version with the same ID.
                         guard let context, !application.terminationRequested, application.selectedGameID != context.id,
                               application.context(id: context.id) === context else { return }
@@ -35,7 +35,7 @@ package struct TrainerGamePages: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 ForEach(application.contexts.filter { application.mountedGameIDs.contains($0.id) }) { context in
-                    context.content
+                    TrainerRetainedGamePage(context: context).equatable()
                         .opacity(context.id == application.selectedGameID ? 1 : 0)
                         .allowsHitTesting(context.id == application.selectedGameID)
                         .zIndex(context.id == application.selectedGameID ? 1 : 0)
@@ -55,6 +55,13 @@ package struct TrainerGamePages: View {
         .trainerDismissTextEditingOnClickAway()
         .disabled(application.terminationRequested)
     }
+}
+
+/// Coordinator changes concern the shell, not every retained workbench.
+private struct TrainerRetainedGamePage: View, Equatable {
+    let context: TrainerGameContext
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.context === rhs.context }
+    var body: some View { context.content }
 }
 
 /// End the old page's native edit in this window only. Keep keyboard focus on

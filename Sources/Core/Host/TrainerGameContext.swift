@@ -87,10 +87,28 @@ extension View {
     }
 }
 
+/// A page's renderer is independent of its runtime. Production has one Pack
+/// renderer; a deterministic Host test may supply another renderer.
 @MainActor
-package final class TrainerGameContext<Module: TrainerGameWorkbench>: ObservableObject {
+struct TrainerContextPresentation {
+    let content: @MainActor () -> AnyView
+    let sections: @MainActor () -> [TrainerWorkbenchSectionItem]
+    let search: @MainActor () -> TrainerWorkbenchSearchCatalog?
+    let management: @MainActor (TrainerLocalizationStore, TrainerToolWindowActions) -> TrainerManagementCatalog?
+    let backupEditor: (@MainActor (TrainerSaveSnapshot) -> TrainerToolWindowContent)?
+}
+
+@MainActor
+package class TrainerGameContext: ObservableObject, Identifiable {
     let identity: TrainerGameIdentity
-    package let model: Module.Model
+    package nonisolated let descriptor: GameModuleDescriptor
+    package nonisolated var id: String { descriptor.id }
+    package let moduleVersion: String
+    fileprivate var presentationKeyPrefix: String { identity.presentationKeyPrefix }
+    let hostModel: any TrainerHostModel
+    let presentation: TrainerContextPresentation
+    private let makePage: @MainActor (TrainerGameContext) -> AnyView
+    var content: AnyView { makePage(self) }
     let services: TrainerModuleServices
     let session: TrainerBackendSession
     var feedback: TrainerFeedbackCenter { services.feedback }
@@ -114,7 +132,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     private var packVersionLease: TrainerPackStore.VersionLease?
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
-    init(
+    init<Model: TrainerHostModel>(
         identity: TrainerGameIdentity,
         session: TrainerBackendSession,
         backendScriptURL: URL? = nil,
@@ -123,9 +141,13 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         localization: TrainerLocalizationStore? = nil,
         startsBackendOnDemand: Bool = false,
         packVersionLease: TrainerPackStore.VersionLease? = nil,
-        makeModel: (TrainerModuleServices) -> Module.Model
+        version: String = "",
+        makeModel: (TrainerModuleServices) -> Model,
+        makePresentation: (Model) -> TrainerContextPresentation
     ) {
         self.identity = identity
+        self.descriptor = identity.descriptor
+        self.moduleVersion = version
         self.packVersionLease = packVersionLease
         let descriptor = identity.descriptor
         self.backendScriptURL = backendScriptURL
@@ -142,7 +164,10 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             targetObservation: monitor.targetObservation,
             refreshTargetPresence: monitor.refresh
         )
-        model = makeModel(services)
+        let model = makeModel(services)
+        hostModel = model
+        presentation = makePresentation(model)
+        makePage = { AnyView(TrainerHostView(context: $0, model: model)) }
         services.feedback.setIssueProvider(observing: model) { [weak model] in
             model?.hostCurrentIssues ?? []
         }
@@ -234,7 +259,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     /// so starting one leaves the target lifetime and its trust gate alone.
     func startBackendIfNeeded() {
         guard !terminationRequested, startBackend() else { return }
-        model.backendDidStart()
+        hostModel.backendDidStart()
     }
 
     private func startBackend() -> Bool {
@@ -246,10 +271,10 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
                 descriptor: services.descriptor,
                 recoversLostOutcomes: identity.recoversLostOutcomes,
                 backendScriptURL: backendScriptURL,
-                applyPayload: { [weak model] in model?.applyBackendPayload($0) },
-                resetGameState: { [weak model, feedback = services.feedback] in
+                applyPayload: { [weak hostModel] in hostModel?.applyBackendPayload($0) },
+                resetGameState: { [weak hostModel, feedback = services.feedback] in
                     feedback.clearNotice()
-                    model?.backendDidStop()
+                    hostModel?.backendDidStop()
                 },
                 log: { logSink.append($0) },
                 backendLog: { logSink.append($0, source: "BACKEND") },
@@ -260,10 +285,10 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
                 },
                 applyStalePayload: { [weak self] payload, isProcess in
                     if isProcess { self?.connectionPolicy.retainTargetExitRefresh() }
-                    self?.model.applyStaleBackendPayload(payload)
+                    self?.hostModel.applyStaleBackendPayload(payload)
                 },
                 applyDecodedReply: { [weak self] reply in
-                    guard let self, self.model.applyDecodedBackendReply(reply) else { return false }
+                    guard let self, self.hostModel.applyDecodedBackendReply(reply) else { return false }
                     if !reply.isForCurrentTarget, reply.targetScope.isProcess {
                         self.connectionPolicy.retainTargetExitRefresh()
                     }
@@ -274,7 +299,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
                     // needs a restart. Ask now, so that a pending automatic
                     // connect waits for the current state.
                     guard let self, !self.terminationRequested else { return }
-                    self.model.refreshFromHost()
+                    self.hostModel.refreshFromHost()
                 }
             )
             return true
@@ -304,7 +329,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     private func restartBackend(resetRecoveryBudget: Bool) {
         guard backendRestartAllowed else { return }
         if resetRecoveryBudget { connectionPolicy.userWillRestartBackend() }
-        model.backendWillRestart()
+        hostModel.backendWillRestart()
         session.restart()
     }
 
@@ -313,25 +338,25 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     func connectionStatusCard(onLaunch: (@MainActor () -> Void)?) -> TrainerConnectionStatusCard {
         let perform: @MainActor () -> Void = { [weak self] in self?.performCardPrimaryAction(onLaunch: onLaunch) }
         var hostOverride: TrainerHostPrimaryActionState?
-        if let issue = session.targetOwnershipIssue, !model.localDisconnectAvailable {
+        if let issue = session.targetOwnershipIssue, !hostModel.localDisconnectAvailable {
             hostOverride = .unavailable(title: TrainerTextToken(key: "host.liveSession.unavailable"), reason: issue)
         } else if launchPending {
             hostOverride = .action(title: TrainerTextToken(key: "host.launchingGame"), enabled: false)
         }
         return TrainerConnectionStatusCard(
-            connected: model.connected,
+            connected: hostModel.connected,
             backendAvailable: backendStatus.backendAvailable,
-            actionsEnabled: model.hostActionsEnabled,
-            refreshEnabled: model.canRefreshFromHost,
+            actionsEnabled: hostModel.hostActionsEnabled,
+            refreshEnabled: hostModel.canRefreshFromHost,
             restartEnabled: backendRestartAllowed,
             onRefresh: { [weak self] in self?.performCardRefreshAction() },
             onPrimary: perform,
             onRestart: restartBackend,
             targetRunning: services.targetObservation.isRunning,
             onLaunch: onLaunch == nil ? nil : perform,
-            connectionMode: model.connectionMode,
-            localDisconnect: model.localDisconnectAvailable,
-            primaryActionOverride: hostOverride ?? model.primaryConnectionAction,
+            connectionMode: hostModel.connectionMode,
+            localDisconnect: hostModel.localDisconnectAvailable,
+            primaryActionOverride: hostOverride ?? hostModel.primaryConnectionAction,
             onPrimaryOverride: perform
         )
     }
@@ -339,20 +364,20 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     private var launchPending: Bool { services.launch.isPending && !services.targetObservation.isRunning }
 
     private func performCardPrimaryAction(onLaunch: (@MainActor () -> Void)?) {
-        if model.localDisconnectAvailable {
+        if hostModel.localDisconnectAvailable {
             performConnectionAction()
             return
         }
-        guard !terminationRequested, backendStatus.backendAvailable, model.hostActionsEnabled, !launchPending,
-              session.targetOwnershipIssue == nil, model.connectionMode != .offlineOnly else { return }
-        if let override = model.primaryConnectionAction {
+        guard !terminationRequested, backendStatus.backendAvailable, hostModel.hostActionsEnabled, !launchPending,
+              session.targetOwnershipIssue == nil, hostModel.connectionMode != .offlineOnly else { return }
+        if let override = hostModel.primaryConnectionAction {
             guard case .action(_, true, _, let perform) = override else { return }
             if let perform {
                 perform()
                 return
             }
         }
-        if !model.connected && !services.targetObservation.isRunning, let onLaunch {
+        if !hostModel.connected && !services.targetObservation.isRunning, let onLaunch {
             onLaunch()
         } else {
             performConnectionAction()
@@ -360,33 +385,33 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     }
 
     private func performCardRefreshAction() {
-        guard !terminationRequested, backendStatus.backendAvailable, model.canRefreshFromHost else { return }
+        guard !terminationRequested, backendStatus.backendAvailable, hostModel.canRefreshFromHost else { return }
         if session.targetOwnershipIssue != nil {
             session.refreshTargetOwnership()
             feedback.syncCurrentIssues()
-            if session.hasTargetOwnership { model.targetOwnershipAcquiredFromHost() }
+            if session.hasTargetOwnership { hostModel.targetOwnershipAcquiredFromHost() }
             objectWillChange.send()
         } else {
             targetMonitor.refresh()
-            model.refreshFromHost()
+            hostModel.refreshFromHost()
         }
     }
 
     func performConnectionAction() {
-        guard !terminationRequested, model.hostActionsEnabled else { return }
-        if model.localDisconnectAvailable {
+        guard !terminationRequested, hostModel.hostActionsEnabled else { return }
+        if hostModel.localDisconnectAvailable {
             connectionPolicy.userWillDisconnect()
-            model.disconnectFromHost()
+            hostModel.disconnectFromHost()
             return
         }
         guard backendStatus.backendAvailable,
-              session.targetOwnershipIssue == nil, model.connectionMode != .offlineOnly else { return }
-        if model.connected {
+              session.targetOwnershipIssue == nil, hostModel.connectionMode != .offlineOnly else { return }
+        if hostModel.connected {
             connectionPolicy.userWillDisconnect()
-            model.disconnectFromHost()
+            hostModel.disconnectFromHost()
         } else {
             connectionPolicy.userWillConnect()
-            model.connectFromHost(reason: .manual)
+            hostModel.connectFromHost(reason: .manual)
         }
     }
 
@@ -397,7 +422,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         if !terminationRequested, !status.busy, !saveManager.unconfirmedWrites.isEmpty { return nil }
         if !status.backendAvailable { return .init(key: "host.backend.error.unavailable") }
         if !status.protocolCompatible { return .init(key: "host.backend.error.protocolMismatch") }
-        if terminationRequested || !model.canAcceptManagementActionsFromHost {
+        if terminationRequested || !hostModel.canAcceptManagementActionsFromHost {
             return .init(key: "host.backend.error.unavailable")
         }
         return nil
@@ -422,20 +447,16 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     func backupEditor(
         localization: TrainerLocalizationStore, theme: TrainerTheme = .standard
     ) -> (@MainActor (TrainerSaveSnapshot) -> TrainerToolWindowContent)? {
-        guard let open = Module.managedBackupEditor,
+        guard let open = presentation.backupEditor,
               resolvedManagementCatalog(localization: localization, theme: theme)?.saveEditor != nil else { return nil }
-        return { snapshot in open(self.model, snapshot) }
+        return open
     }
 
     package func resolvedManagementCatalog(
         localization: TrainerLocalizationStore,
         theme: TrainerTheme = .standard
     ) -> TrainerManagementCatalog? {
-        var catalog = Module.makeManagementCatalog(
-            model: model,
-            localization: localization,
-            toolWindows: toolWindows.actions(localization: localization, theme: theme)
-        ) ?? TrainerManagementCatalog()
+        var catalog = presentation.management(localization, toolWindows.actions(localization: localization, theme: theme)) ?? TrainerManagementCatalog()
         if let refresh = catalog.refresh {
             catalog.refresh = TrainerManagementAction(.refreshStatus, localization: localization,
                 searchAliasKeys: refresh.searchAliasKeys, searchUnavailableReason: { refresh.searchUnavailableReason },
@@ -479,7 +500,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         let management = TrainerManagementGroupSource(changes: objectWillChange) { [weak self] in
             self?.managementGroups(localization: localization, theme: theme) ?? []
         }
-        return Module.resolvedWorkbenchSearch(model: model, management: management)
+        return resolvedWorkbenchSearch(management: management)
     }
 
     func registerPresentation(_ localization: TrainerLocalizationStore) {
@@ -526,14 +547,14 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
     }
 
     /// An `@Observable` model never publishes `objectWillChange`. Track only
-    /// the `TrainerHostModel` requirements, so state that only the module page
+    /// the Host lifecycle requirements, so state that only the module page
     /// shows never reaches the Host, and a host-state change reconciles as a
     /// legacy publish does.
     private func trackHostState() {
         withObservationTracking {
-            _ = (model.connected, model.connectionStatus, model.connectionDetailText, model.hostActionsEnabled,
-                 model.canRefreshFromHost, model.canAcceptManagementActionsFromHost, model.connectionMode,
-                 model.primaryConnectionAction, model.localDisconnectAvailable, model.hostCurrentIssues, model.launchActionFromHost, services.launch.isPending)
+            _ = (hostModel.connected, hostModel.connectionStatus, hostModel.connectionDetailText, hostModel.hostActionsEnabled,
+                 hostModel.canRefreshFromHost, hostModel.canAcceptManagementActionsFromHost, hostModel.connectionMode,
+                 hostModel.primaryConnectionAction, hostModel.localDisconnectAvailable, hostModel.hostCurrentIssues, hostModel.launchActionFromHost, services.launch.isPending)
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -559,9 +580,9 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
                 connectionPolicy.backendBecameUnavailable()
             }
         }
-        if model.connected != previousConnected {
-            previousConnected = model.connected
-            connectionPolicy.connectionChanged(connected: model.connected)
+        if hostModel.connected != previousConnected {
+            previousConnected = hostModel.connected
+            connectionPolicy.connectionChanged(connected: hostModel.connected)
         }
         reconcileAutomaticConnection()
         objectWillChange.send()
@@ -605,7 +626,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             running: observed.isRunning, launchGeneration: observed.launchGeneration,
             allowDiscoveryConnect: false
         )
-        if model.connected { connectionPolicy.retainTargetExitRefresh() }
+        if hostModel.connected { connectionPolicy.retainTargetExitRefresh() }
         notifyTargetLifetime(observed)
         if !lockedStillRunning && (replacement || (launched && !alreadyKnown)) {
             session.targetLifetimeChanged()
@@ -627,7 +648,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             bundleIdentifier: services.descriptor.targetBundleIdentifier,
             processIdentifier: observation.processIdentifier
         ))
-        model.hostTargetLifetimeChanged(observation: observation)
+        hostModel.hostTargetLifetimeChanged(observation: observation)
     }
 
     private func applicationBecameActive() {
@@ -638,7 +659,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             allowDiscoveryConnect: false
         )
         reconcileAutomaticConnection()
-        model.hostDidBecomeActive()
+        hostModel.hostDidBecomeActive()
     }
 
     private func reconcileAutomaticConnection() {
@@ -647,16 +668,16 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         switch connectionPolicy.nextAutomaticAction(
             foreground: NSApp?.isActive == true,
             backendAvailable: status.backendAvailable, busy: status.busy,
-            connected: model.connected, actionsEnabled: model.hostActionsEnabled,
+            connected: hostModel.connected, actionsEnabled: hostModel.hostActionsEnabled,
             recoveryAllowed: backendRestartAllowed, requiresTargetRestart: status.requiresTargetRestart,
-            connectionMode: model.connectionMode
+            connectionMode: hostModel.connectionMode
         ) {
         case .refreshAfterTargetExit:
-            model.refreshFromHost()
+            hostModel.refreshFromHost()
         case .restartBackend:
             restartBackend(resetRecoveryBudget: false)
         case .connect(let targetJustLaunched):
-            model.connectFromHost(reason: .automatic(targetJustLaunched: targetJustLaunched))
+            hostModel.connectFromHost(reason: .automatic(targetJustLaunched: targetJustLaunched))
         case .none:
             break
         }
@@ -670,7 +691,7 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
         if !backendStartAttempted, session.targetOwnershipIssue == nil, hasSettingsToResetOnQuit {
             _ = startBackend()
         }
-        model.beginTerminationFromHost()
+        hostModel.beginTerminationFromHost()
         session.beginTermination()
         toolWindows.setInteractionEnabled(false)
     }
@@ -690,136 +711,40 @@ package final class TrainerGameContext<Module: TrainerGameWorkbench>: Observable
             completion()
         }
         if session.targetOwnershipIssue == nil {
-            model.prepareForTermination(completion: stop)
+            hostModel.prepareForTermination(completion: stop)
         } else {
             stop()
         }
     }
 }
 
+extension TrainerGameContext {
+    func resolvedWorkbenchSearch(management: TrainerManagementGroupSource) -> TrainerWorkbenchSearchCatalog? {
+        presentation.search()?.includingManagement(from: management).revealingSections(presentation.sections())
+    }
+
+    func pageVisibilityChanged(_ visible: Bool) {
+        pageVisibility.setVisible(visible)
+        navigation.setVisible(visible)
+    }
+
+    #if MGT_DEVELOPMENT_WORKER
+    fileprivate func replaceWorker(_ rollback: Bool) async throws {
+        defer { objectWillChange.send() }
+        let times = try await session.replaceDevelopmentWorker(
+            rollback: rollback, workspaceOpen: { self.saveManager.busy || self.toolWindows.hasOpenWindows },
+            willRestart: hostModel.backendWillRestart
+        )
+        hostModel.backendDidStart()
+        services.logSink.append("Development worker replaced: \(times)")
+    }
+    #endif
+}
+
 /// The unknown-outcome lock of a context that has left, with the last game
 /// process it had seen when the lock began.
 struct TrainerRestartLock {
     let process: pid_t?
-}
-
-@MainActor
-package final class AnyTrainerGameContext: ObservableObject, Identifiable {
-    package nonisolated let descriptor: GameModuleDescriptor
-    package nonisolated var id: String { descriptor.id }
-    /// Empty for a module built into the App.
-    package let moduleVersion: String
-    fileprivate let presentationKeyPrefix: String
-    let content: AnyView
-    private let sidebarCard: (Bool, @escaping () -> Void) -> AnyView
-    private let setPageVisible: (Bool) -> Void
-    private let storage: Any
-    private let managementGroupsValue: (TrainerLocalizationStore) -> [TrainerManagementGroup]
-    private let connectedValue: () -> Bool
-    private let canTerminateValue: () -> Bool
-    private let terminate: (@escaping () -> Void) -> Void
-    private let readToolCloseStamps: () -> TrainerToolCloseApprovals
-    private let approveWindowClose: (TrainerToolCloseApprovals, @escaping (TrainerToolCloseApprovals?) -> Void) -> Void
-    private let closeWindows: () -> Void
-    private let registerPresentationResolver: (TrainerLocalizationStore) -> Void
-    #if MGT_DEVELOPMENT_WORKER
-    fileprivate let replaceWorker: @MainActor (Bool) async throws -> Void
-    #endif
-    private let startBackend: () -> Void
-    fileprivate let workerIsStarted: () -> Bool
-    fileprivate let runningTargetNeedsRestart: () -> Bool
-    fileprivate let launchIsPending: () -> Bool
-    fileprivate let hasOpenToolWindows: () -> Bool
-    fileprivate let hasUnconfirmedSaveWrite: () -> Bool
-    fileprivate let ownsToolWindow: (NSWindow) -> Bool
-    fileprivate let targetIsRunning: () -> Bool
-    private let backendStatusValue: () -> TrainerBackendStatus
-    fileprivate let restartLock: () -> TrainerRestartLock?
-    fileprivate let inherit: (TrainerRestartLock) -> Void
-    fileprivate let release: (TrainerLocalizationStore) -> Void
-    private var subscription: AnyCancellable?
-
-    package init<Module>(_ context: TrainerGameContext<Module>, version: String = "") {
-        descriptor = context.identity.descriptor
-        moduleVersion = version
-        presentationKeyPrefix = context.identity.presentationKeyPrefix
-        storage = context
-        managementGroupsValue = { context.managementGroups(localization: $0) }
-        content = AnyView(TrainerHostView(context: context))
-        sidebarCard = { selected, onSelect in
-            AnyView(TrainerHostSidebarCard(context: context, selected: selected, onSelect: onSelect))
-        }
-        setPageVisible = { visible in
-            context.pageVisibility.setVisible(visible)
-            context.navigation.setVisible(visible)
-        }
-        connectedValue = { context.model.connected }
-        canTerminateValue = { context.canTerminate }
-        terminate = context.prepareForTermination
-        readToolCloseStamps = { context.toolWindows.closeStamps }
-        approveWindowClose = context.toolWindows.approveApplicationClose
-        closeWindows = context.toolWindows.closeAll
-        suspendInteraction = context.beginTermination
-        registerPresentationResolver = context.registerPresentation
-        startBackend = context.startBackendIfNeeded
-        workerIsStarted = { context.session.isStarted }
-        runningTargetNeedsRestart = { context.runningTargetNeedsRestart }
-        launchIsPending = { context.services.launch.isPending }
-        restartLock = { context.restartLock }
-        hasOpenToolWindows = { context.toolWindows.hasOpenWindows }
-        hasUnconfirmedSaveWrite = { !context.saveManager.unconfirmedWrites.isEmpty }
-        ownsToolWindow = context.toolWindows.owns
-        targetIsRunning = { context.targetMonitor.refresh(); return context.services.targetObservation.isRunning }
-        backendStatusValue = { context.backendStatus }
-        inherit = context.inherit
-        release = context.release
-        #if MGT_DEVELOPMENT_WORKER
-        replaceWorker = { rollback in
-            // Quit may be waiting for a build that failed before any status change.
-            defer { context.objectWillChange.send() }
-            let times = try await context.session.replaceDevelopmentWorker(
-                rollback: rollback,
-                workspaceOpen: { context.saveManager.busy || context.toolWindows.hasOpenWindows },
-                willRestart: context.model.backendWillRestart
-            )
-            context.model.backendDidStart()
-            context.services.logSink.append("Development worker replaced: \(times)")
-        }
-        #endif
-        subscription = context.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
-    }
-
-    var connected: Bool { connectedValue() }
-    var canTerminate: Bool { canTerminateValue() }
-    var backendStatus: TrainerBackendStatus { backendStatusValue() }
-
-    func makeSidebarCard(selected: Bool, onSelect: @escaping () -> Void) -> AnyView {
-        sidebarCard(selected, onSelect)
-    }
-    func pageVisibilityChanged(_ visible: Bool) { setPageVisible(visible) }
-    func startBackendIfNeeded() { startBackend() }
-    func managementGroups(localization: TrainerLocalizationStore) -> [TrainerManagementGroup] {
-        managementGroupsValue(localization)
-    }
-
-    package func typed<Module: TrainerGameWorkbench>(as module: Module.Type) -> TrainerGameContext<Module>? {
-        storage as? TrainerGameContext<Module>
-    }
-
-    func prepareForTermination(completion: @escaping () -> Void) { terminate(completion) }
-    var toolCloseStamps: TrainerToolCloseApprovals { readToolCloseStamps() }
-    func approveClosingToolWindows(
-        keeping previous: TrainerToolCloseApprovals,
-        completion: @escaping (TrainerToolCloseApprovals?) -> Void
-    ) {
-        approveWindowClose(previous, completion)
-    }
-    func closeToolWindows() { closeWindows() }
-    private let suspendInteraction: () -> Void
-    func suspendUserActions() { suspendInteraction() }
-    func registerPresentation(_ localization: TrainerLocalizationStore) {
-        registerPresentationResolver(localization)
-    }
 }
 
 /// One version of a game's module to add while the App runs. Its identity is
@@ -829,7 +754,7 @@ package struct TrainerModuleVersion {
     let id: String
     let version: String
     let presentationKeyPrefix: String
-    let makeContext: () -> AnyTrainerGameContext
+    let makeContext: () -> TrainerGameContext
 }
 
 extension TrainerModuleVersion {
@@ -838,10 +763,8 @@ extension TrainerModuleVersion {
         id = pack.identity.descriptor.id
         version = pack.version
         presentationKeyPrefix = pack.identity.presentationKeyPrefix
-        makeContext = { AnyTrainerGameContext(
-            TrainerGameContext<TrainerPackGame>(pack: pack, defaults: defaults, shortcutStorageAllowed: shortcutStorageAllowed,
-                allowShortcutPersistence: allowShortcutPersistence),
-            version: pack.version) }
+        makeContext = { TrainerPackContext(pack: pack, defaults: defaults, shortcutStorageAllowed: shortcutStorageAllowed,
+            allowShortcutPersistence: allowShortcutPersistence) }
     }
 }
 
@@ -874,7 +797,7 @@ package enum TrainerGameHold: Equatable {
 
 @MainActor
 package final class TrainerApplicationCoordinator: ObservableObject {
-    @Published package private(set) var contexts: [AnyTrainerGameContext]
+    @Published package private(set) var contexts: [TrainerGameContext]
     @Published package var selectedGameID: String? {
         didSet {
             // Cancel pending navigation synchronously, before SwiftUI updates
@@ -900,13 +823,13 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     private var quitAfterChange: (() -> Void)?
     private var restartLocks: [String: TrainerRestartLock] = [:]
     /// Every game on quit, or the one being replaced or removed.
-    private var stoppingContexts: [AnyTrainerGameContext] = []
+    private var stoppingContexts: [TrainerGameContext] = []
     private var terminationCompletion: (() -> Void)?
     private var nextTerminationIndex = 0
     private var finalizingContext = false
     private var finalizationStarted = false
 
-    package init(contexts: [AnyTrainerGameContext], localization: TrainerLocalizationStore) {
+    package init(contexts: [TrainerGameContext], localization: TrainerLocalizationStore) {
         self.contexts = contexts
         self.localization = localization
         contexts.forEach { $0.registerPresentation(localization) }
@@ -918,7 +841,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         contexts.forEach(observe)
     }
 
-    private func observe(_ context: AnyTrainerGameContext) {
+    private func observe(_ context: TrainerGameContext) {
         subscriptions[context.id] = context.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.objectWillChange.send()
             self?.attemptTermination()
@@ -926,7 +849,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     }
 
     /// A game that is shutting down takes no new work.
-    package func context(id: String?) -> AnyTrainerGameContext? {
+    package func context(id: String?) -> TrainerGameContext? {
         contexts.first { $0.id == id && $0.id != stoppingGameID }
     }
 
@@ -959,24 +882,26 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     func hold(on id: String) -> TrainerGameHold? {
         if let refusal = changeRefusal { return refusal == .quitting ? .quitting : .changing }
         guard let game = contexts.first(where: { $0.id == id }) else { return nil }
-        if game.runningTargetNeedsRestart() { return .targetRestartRequired }
-        if game.connected { return .connected }
-        if game.hasUnconfirmedSaveWrite() { return .saveUnconfirmed }
-        if game.hasOpenToolWindows() { return .toolWindow }
-        if !game.canTerminate || game.launchIsPending() { return .busy }
+        if game.runningTargetNeedsRestart { return .targetRestartRequired }
+        if game.hostModel.connected { return .connected }
+        if !game.saveManager.unconfirmedWrites.isEmpty { return .saveUnconfirmed }
+        if game.toolWindows.hasOpenWindows { return .toolWindow }
+        if !game.canTerminate || game.services.launch.isPending { return .busy }
         // The Host window and its sheets show the selected game's page. A tool
         // window belongs to its own game, whichever page is selected. A closed
         // window can stay in this list with its field still active.
         let editing = id == selectedGameID && NSApplication.shared.windows.contains { window in
             (window.isVisible || window.isMiniaturized || NSApplication.shared.isHidden)
                 && (window.firstResponder as? NSTextView)?.isFieldEditor == true
-                && !contexts.contains { $0.ownsToolWindow(window) }
+                && !contexts.contains { $0.toolWindows.owns(window) }
         }
         return editing ? .editing : nil
     }
 
     func targetIsRunning(_ id: String) -> Bool {
-        contexts.first { $0.id == id }?.targetIsRunning() == true
+        guard let context = contexts.first(where: { $0.id == id }) else { return false }
+        context.targetMonitor.refresh()
+        return context.services.targetObservation.isRunning
     }
 
     private var changeRefusal: TrainerGameChangeRefusal? {
@@ -990,7 +915,7 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             prefix: prefix, replacing: contexts.first { $0.id == id }?.presentationKeyPrefix ?? "")
     }
 
-    private func open(_ game: TrainerModuleVersion) -> AnyTrainerGameContext {
+    private func open(_ game: TrainerModuleVersion) -> TrainerGameContext {
         let context = game.makeContext()
         // Before the new worker's greeting, so before any request can reach the game.
         if let lock = restartLocks.removeValue(forKey: game.id) { context.inherit(lock) }
@@ -1008,11 +933,11 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             guard canPresent(game.presentationKeyPrefix, for: id) else { completion(.presentationPrefix); return }
         }
         func stopRefusal() -> TrainerGameChangeRefusal? {
-            if old.runningTargetNeedsRestart() { return .targetRestartRequired }
-            if old.connected { return .connected }
+            if old.runningTargetNeedsRestart { return .targetRestartRequired }
+            if old.hostModel.connected { return .connected }
             // The next version would not know that the game is about to appear, and could open it again.
             // Nor would it know of a save write that the player still has to check.
-            return old.canTerminate && !old.launchIsPending() && !old.hasUnconfirmedSaveWrite() ? nil : .busy
+            return old.canTerminate && !old.services.launch.isPending && old.saveManager.unconfirmedWrites.isEmpty ? nil : .busy
         }
         if let refusal = stopRefusal() { completion(refusal); return }
         changingGames = true
@@ -1040,9 +965,9 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         }
     }
 
-    private func install(_ game: TrainerModuleVersion?, inPlaceOf old: AnyTrainerGameContext) {
+    private func install(_ game: TrainerModuleVersion?, inPlaceOf old: TrainerGameContext) {
         // Its own shutdown requests can also end with an unknown outcome.
-        restartLocks[old.id] = old.restartLock()
+        restartLocks[old.id] = old.restartLock
         subscriptions[old.id] = nil
         old.release(localization)
         let index = contexts.firstIndex { $0 === old }!
@@ -1096,21 +1021,21 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         }
     }
 
-    private func approveClosingToolWindows(of contexts: [AnyTrainerGameContext], completion: @escaping (Bool) -> Void) {
+    private func approveClosingToolWindows(of contexts: [TrainerGameContext], completion: @escaping (Bool) -> Void) {
         var approvals = Array(repeating: TrainerToolCloseApprovals(), count: contexts.count)
 
         func approve(_ index: Int) {
             if index == contexts.count {
                 // Other windows remain usable during a sheet. Recheck them
                 // all before making shutdown irreversible.
-                if !zip(contexts, approvals).allSatisfy({ $0.0.toolCloseStamps == $0.1 }) {
+                if !zip(contexts, approvals).allSatisfy({ $0.0.toolWindows.closeStamps == $0.1 }) {
                     approve(0)
                     return
                 }
                 completion(true)
                 return
             }
-            contexts[index].approveClosingToolWindows(keeping: approvals[index]) { approved in
+            contexts[index].toolWindows.approveApplicationClose(keeping: approvals[index]) { approved in
                 if let approved {
                     approvals[index] = approved
                     approve(index + 1)
@@ -1123,12 +1048,12 @@ package final class TrainerApplicationCoordinator: ObservableObject {
         approve(0)
     }
 
-    private func stop(_ contexts: [AnyTrainerGameContext], completion: @escaping () -> Void) {
+    private func stop(_ contexts: [TrainerGameContext], completion: @escaping () -> Void) {
         stoppingContexts = contexts
         nextTerminationIndex = 0
         finalizationStarted = false
         terminationCompletion = completion
-        contexts.forEach { $0.suspendUserActions() }
+        contexts.forEach { $0.beginTermination() }
         attemptTermination()
     }
 
@@ -1139,10 +1064,10 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             finalizationStarted = true
         }
         guard nextTerminationIndex < stoppingContexts.count else {
-            stoppingContexts.forEach { $0.closeToolWindows() }
+            stoppingContexts.forEach { $0.toolWindows.closeAll() }
             // Quit does not wait for the workers to exit. A game's next version
             // does: it must not start beside the old worker.
-            guard terminationRequested || !stoppingContexts.contains(where: { $0.workerIsStarted() }) else { return }
+            guard terminationRequested || !stoppingContexts.contains(where: { $0.session.isStarted }) else { return }
             let completion = terminationCompletion
             terminationCompletion = nil
             stoppingContexts = []

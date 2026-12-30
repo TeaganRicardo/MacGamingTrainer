@@ -29,7 +29,7 @@ enum DeadCellsPackAssertions {
         fail("Timed out: " + message)
     }
 
-    static func run(home: URL, context: TrainerGameContext<TrainerPackGame>,
+    static func run(home: URL, context: TrainerPackContext,
                     localization: TrainerLocalizationStore, defaults: UserDefaults,
                     control: (String) -> NativeAccessibilityControl?, text: (String) -> Bool) throws {
         let model = context.model

@@ -420,7 +420,7 @@ enum LifecycleJourney {
             }
             let monitor = runningTargetMonitor(for: SupportedSaveTargetModule.descriptor)
             let beforeA = dispatchedApplyStaged
-            var contextA: TrainerGameContext<SupportedSaveTargetModule>? = TrainerGameContext(
+            var contextA: FixtureGameContext<SupportedSaveTargetModule>? = FixtureGameContext(
                 session: session, logSink: fixtureLog(for: SupportedSaveTargetModule.descriptor), targetMonitor: monitor
             )
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
@@ -441,7 +441,7 @@ enum LifecycleJourney {
 
         do {
             let beforeB = dispatchedApplyStaged
-            var contextB: TrainerGameContext<UnsupportedSaveModule>? = TrainerGameContext(
+            var contextB: FixtureGameContext<UnsupportedSaveModule>? = FixtureGameContext(
                 session: session, logSink: fixtureLog(for: UnsupportedSaveModule.descriptor)
             )
             RunLoop.current.run(until: Date().addingTimeInterval(0.25))
@@ -458,7 +458,7 @@ enum LifecycleJourney {
             )
             let freshSession = TrainerBackendSession(client: BackendClient(process: process))
             defer { freshSession.stop() }
-            let contextC = TrainerGameContext<SupportedNoTargetModule>(
+            let contextC = FixtureGameContext<SupportedNoTargetModule>(
                 session: freshSession, backendScriptURL: URL(fileURLWithPath: args[2]),
                 logSink: fixtureLog(for: SupportedNoTargetModule.descriptor)
             )
@@ -474,7 +474,7 @@ enum LifecycleJourney {
         // target exit with supportsSaveManagement=false or backendAvailable=false must not apply.
         do {
             let initBefore = dispatchedApplyStaged
-            var contextD: TrainerGameContext<SupportedSaveTargetModule>? = TrainerGameContext(
+            var contextD: FixtureGameContext<SupportedSaveTargetModule>? = FixtureGameContext(
                 session: session, logSink: fixtureLog(for: SupportedSaveTargetModule.descriptor)
             )
             if !waitUntil(2.0, { dispatchedApplyStaged == initBefore + 1 && !contextD!.saveManager.busy }) {
@@ -519,7 +519,7 @@ enum LifecycleJourney {
                 }
             }
             let monitor = runningTargetMonitor(for: UnsupportedSaveTargetModule.descriptor)
-            var contextE: TrainerGameContext<UnsupportedSaveTargetModule>? = TrainerGameContext(
+            var contextE: FixtureGameContext<UnsupportedSaveTargetModule>? = FixtureGameContext(
                 session: session, logSink: fixtureLog(for: UnsupportedSaveTargetModule.descriptor), targetMonitor: monitor
             )
             RunLoop.current.run(until: Date().addingTimeInterval(0.20))
@@ -552,7 +552,7 @@ enum LifecycleJourney {
             let unavailableSession = TrainerBackendSession(
                 client: BackendClient(process: BackendProcess(executableURL: missingExecutable, argumentsPrefix: []))
             )
-            var contextF: TrainerGameContext<SupportedSaveTargetModule>? = TrainerGameContext(
+            var contextF: FixtureGameContext<SupportedSaveTargetModule>? = FixtureGameContext(
                 session: unavailableSession, backendScriptURL: URL(fileURLWithPath: args[2]),
                 logSink: fixtureLog(for: SupportedSaveTargetModule.descriptor), targetMonitor: monitor
             )
@@ -573,7 +573,7 @@ enum LifecycleJourney {
             let receiptSession = TrainerBackendSession(client: BackendClient(process: BackendProcess(
                 executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-u"], forceKillDelay: 0.10
             )))
-            let context = TrainerGameContext<ReceiptOwnerModule>(
+            let context = FixtureGameContext<ReceiptOwnerModule>(
                 session: receiptSession, backendScriptURL: URL(fileURLWithPath: args[2]),
                 logSink: fixtureLog(for: ReceiptOwnerModule.descriptor)
             )

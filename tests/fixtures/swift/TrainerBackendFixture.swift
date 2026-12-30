@@ -1,5 +1,38 @@
 import Foundation
+import AppKit
+import SwiftUI
 @testable import TrainerCore
+
+/// How one kind of game page presents its model. The host owns the shell,
+/// sidebar sections, header search, issues entry, Save Management, and App
+/// command menu so global chrome and wiring stay uniform.
+protocol TrainerGameWorkbench {
+    associatedtype Model: TrainerHostModel
+    associatedtype ContentView: View
+
+    @MainActor static func makeContent(model: Model) -> ContentView
+    @MainActor static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem]
+    @MainActor static func workbenchSearch(model: Model) -> TrainerWorkbenchSearchCatalog?
+    @MainActor static func makeManagementCatalog(
+        model: Model,
+        localization: TrainerLocalizationStore,
+        toolWindows: TrainerToolWindowActions
+    ) -> TrainerManagementCatalog?
+
+    /// Optional game-owned workbench for a generic verified backup row.
+    @MainActor static var managedBackupEditor: (@MainActor (Model, TrainerSaveSnapshot) -> TrainerToolWindowContent)? { get }
+}
+
+extension TrainerGameWorkbench {
+    @MainActor static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem] { [] }
+    @MainActor static func workbenchSearch(model: Model) -> TrainerWorkbenchSearchCatalog? { nil }
+    @MainActor static func makeManagementCatalog(
+        model: Model,
+        localization: TrainerLocalizationStore,
+        toolWindows: TrainerToolWindowActions
+    ) -> TrainerManagementCatalog? { nil }
+    @MainActor static var managedBackupEditor: (@MainActor (Model, TrainerSaveSnapshot) -> TrainerToolWindowContent)? { nil }
+}
 
 /// Synthetic workbenches let Host tests provide deterministic models and
 /// connections. Installed Packs obtain these inputs from their manifests.
@@ -19,7 +52,27 @@ extension FixtureWorkbench {
     static var presentationKeyPrefix: String { "" }
 }
 
-extension TrainerGameContext where Module: FixtureWorkbench {
+@MainActor
+final class FixtureGameContext<Module: TrainerGameWorkbench>: TrainerGameContext {
+    var model: Module.Model { hostModel as! Module.Model }
+
+    init(identity: TrainerGameIdentity, session: TrainerBackendSession, backendScriptURL: URL? = nil,
+         logSink: TrainerLogSink? = nil, targetMonitor: TrainerTargetProcessMonitor? = nil,
+         localization: TrainerLocalizationStore? = nil, startsBackendOnDemand: Bool = false, version: String = "",
+         makeModel: (TrainerModuleServices) -> Module.Model) {
+        super.init(identity: identity, session: session, backendScriptURL: backendScriptURL, logSink: logSink,
+                   targetMonitor: targetMonitor, localization: localization, startsBackendOnDemand: startsBackendOnDemand, version: version,
+                   makeModel: makeModel) { model in
+            TrainerContextPresentation(content: { AnyView(Module.makeContent(model: model)) },
+                sections: { Module.workbenchSections(model: model) },
+                search: { Module.workbenchSearch(model: model) },
+                management: { Module.makeManagementCatalog(model: model, localization: $0, toolWindows: $1) },
+                backupEditor: Module.managedBackupEditor.map { open in { open(model, $0) } })
+        }
+    }
+}
+
+extension FixtureGameContext where Module: FixtureWorkbench {
     convenience init(
         session: TrainerBackendSession,
         backendScriptURL: URL? = nil,
@@ -27,6 +80,7 @@ extension TrainerGameContext where Module: FixtureWorkbench {
         targetMonitor: TrainerTargetProcessMonitor? = nil,
         localization: TrainerLocalizationStore? = nil,
         startsBackendOnDemand: Bool = false,
+        version: String = "",
         makeModel: ((TrainerModuleServices) -> Module.Model)? = nil
     ) {
         let identity = TrainerGameIdentity(
@@ -39,6 +93,6 @@ extension TrainerGameContext where Module: FixtureWorkbench {
         )
         self.init(identity: identity, session: session, backendScriptURL: backendScriptURL,
                   logSink: logSink, targetMonitor: targetMonitor, localization: localization,
-                  startsBackendOnDemand: startsBackendOnDemand, makeModel: makeModel ?? Module.makeModel)
+                  startsBackendOnDemand: startsBackendOnDemand, version: version, makeModel: makeModel ?? Module.makeModel)
     }
 }

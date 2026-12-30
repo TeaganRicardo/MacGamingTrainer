@@ -267,16 +267,16 @@ struct LocalizationBehaviorTest {
         }
         let coordinatorLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         coordinatorLocalization.language = .en
-        let alphaContext = TrainerGameContext<AlphaModule>(session: TrainerBackendSession(bundledFor: AlphaModule.descriptor),
+        let alphaContext = FixtureGameContext<AlphaModule>(session: TrainerBackendSession(bundledFor: AlphaModule.descriptor),
             logSink: TrainerLogSink(gameID: "alpha", homeDirectory: FileManager.default.temporaryDirectory))
-        let betaContext = TrainerGameContext<BetaModule>(session: TrainerBackendSession(bundledFor: BetaModule.descriptor),
+        let betaContext = FixtureGameContext<BetaModule>(session: TrainerBackendSession(bundledFor: BetaModule.descriptor),
             logSink: TrainerLogSink(gameID: "beta", homeDirectory: FileManager.default.temporaryDirectory))
         defer {
             alphaContext.session.stop(suppressTerminationError: true)
             betaContext.session.stop(suppressTerminationError: true)
         }
         let coordinator = TrainerApplicationCoordinator(
-            contexts: [AnyTrainerGameContext(alphaContext), AnyTrainerGameContext(betaContext)],
+            contexts: [alphaContext, betaContext],
             localization: coordinatorLocalization
         )
         precondition(coordinator.selectedGameID == "alpha", "coordinator selects initial module")

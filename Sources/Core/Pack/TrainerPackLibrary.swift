@@ -498,7 +498,7 @@ package final class TrainerPackLibrary: ObservableObject {
             return
         }
         if !protectedShortcutNamespaces.contains(id) {
-            application.context(id: id)?.typed(as: TrainerPackGame.self)?.model.activateShortcutPersistence(defaults: defaults)
+            (application.context(id: id) as? TrainerPackContext)?.model.activateShortcutPersistence(defaults: defaults)
         }
         endTrial(for: id)
         collectCopies(id)

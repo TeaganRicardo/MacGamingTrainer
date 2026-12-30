@@ -6,7 +6,7 @@ import TrainerCore
 /// native controls, availability, semantic icons and both locale tables.
 @MainActor
 enum DeadCellsPackNavigation {
-    static func run(context: TrainerGameContext<TrainerPackGame>, localization: TrainerLocalizationStore) {
+    static func run(context: TrainerPackContext, localization: TrainerLocalizationStore) {
         let model = context.model
         let search = context.resolvedWorkbenchSearch(localization: localization)!
         let expected: [(String, [String])] = [

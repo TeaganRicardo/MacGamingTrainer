@@ -382,37 +382,6 @@ extension TrainerHostModel {
     package func hostTargetLifetimeChanged(observation: TrainerTargetObservation) {}
 }
 
-/// How one kind of game page presents its model. The host owns the shell,
-/// sidebar sections, header search, issues entry, Save Management, and App
-/// command menu so global chrome and wiring stay uniform.
-package protocol TrainerGameWorkbench {
-    associatedtype Model: TrainerHostModel
-    associatedtype ContentView: View
-
-    @MainActor static func makeContent(model: Model) -> ContentView
-    @MainActor static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem]
-    @MainActor static func workbenchSearch(model: Model) -> TrainerWorkbenchSearchCatalog?
-    @MainActor static func makeManagementCatalog(
-        model: Model,
-        localization: TrainerLocalizationStore,
-        toolWindows: TrainerToolWindowActions
-    ) -> TrainerManagementCatalog?
-
-    /// Optional game-owned workbench for a generic verified backup row.
-    @MainActor static var managedBackupEditor: (@MainActor (Model, TrainerSaveSnapshot) -> TrainerToolWindowContent)? { get }
-}
-
-extension TrainerGameWorkbench {
-    @MainActor package static func workbenchSections(model: Model) -> [TrainerWorkbenchSectionItem] { [] }
-    @MainActor package static func workbenchSearch(model: Model) -> TrainerWorkbenchSearchCatalog? { nil }
-    @MainActor package static func makeManagementCatalog(
-        model: Model,
-        localization: TrainerLocalizationStore,
-        toolWindows: TrainerToolWindowActions
-    ) -> TrainerManagementCatalog? { nil }
-    @MainActor package static var managedBackupEditor: (@MainActor (Model, TrainerSaveSnapshot) -> TrainerToolWindowContent)? { nil }
-}
-
 /// Host identity and presentation resolved from an installed Pack.
 package struct TrainerGameIdentity {
     typealias Text = (_ key: String, _ arguments: [String], _ language: TrainerPresentationLanguage) -> String
