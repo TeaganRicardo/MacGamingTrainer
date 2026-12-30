@@ -230,6 +230,32 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
                                    capture_output=True, text=True, timeout=20)
             assert stale.returncode == 1 and "--disable-build-manifest-caching" in stale.stderr, stale
             assert binding.read_bytes() == prior_binding
+        # A fresh plan with no language inputs must not lose the requirement
+        # itself. A Workbench needs one destination per language, even without
+        # control labels. Duplicate destinations are ambiguous at installation.
+        declaration = declarations[id_]
+        original_declaration = declaration.read_bytes()
+        raw = json.loads(original_declaration)
+        resources = raw["appResources"]
+        english = next(r for r in resources if r["destination"] == planned[-2])
+        other = [r for r in resources if r["destination"] not in planned[-2:]]
+        try:
+            for inventory in (other, "invalid", [*resources, english],
+                              [*resources, dict(english, destination="./" + english["destination"])]):
+                declaration.write_text(json.dumps({**raw, "appResources": inventory}))
+                rejected = subprocess.run(generate, capture_output=True, text=True, timeout=20)
+                assert rejected.returncode == 1 and "localization" in rejected.stderr, rejected
+                assert binding.read_bytes() == prior_binding
+            # An alias alone still names the destination used by the Pack.
+            normalized = [dict(r, destination="./" + r["destination"]) for r in resources]
+            declaration.write_text(json.dumps({**raw, "appResources": normalized}))
+            subprocess.run(planned, check=True, timeout=20)
+            no_workbench = dict(raw, appResources=other)
+            no_workbench.pop("hostCapabilities")
+            declaration.write_text(json.dumps(no_workbench))
+            subprocess.run([*generate, "--localization-inputs"], check=True, timeout=20)
+        finally:
+            declaration.write_bytes(original_declaration)
         # This Worker has no command-level controls. Its two language tables
         # still have to be readable when SwiftPM requests its bindings.
         for table in planned[-2:]:

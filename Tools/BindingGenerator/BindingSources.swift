@@ -196,8 +196,9 @@ enum WorkerBindingLayout {
 
 func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLayout) throws -> String {
     let metadata = try MGTModuleManifestContract.publicMetadata(raw: manifest)
-    // A SwiftPM Worker can declare both language files without any numeric controls.
-    let checkTables = layout == .swiftPM && !MGTProductInputPaths.swiftPMWorkerLocalizations(manifest).isEmpty
+    // A declared Workbench requires both tables, even if neither is listed.
+    let workbench = (manifest["hostCapabilities"] as? [String: Any])?["workbench"]
+    let checkTables = layout == .swiftPM && (workbench != nil || !MGTProductInputPaths.swiftPMWorkerLocalizations(manifest).isEmpty)
     let binding = try commands(module.appendingPathComponent("commands.json"), manifest: manifest, checkWorkerTables: checkTables)
     let configuration = binding.source + """
 

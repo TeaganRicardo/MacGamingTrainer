@@ -18,12 +18,20 @@ enum MGTProductInputPaths {
     ]
     static let backendSources = "Sources/Backend"
 
-    /// Source names are local to each Worker and need not match the installed filenames.
+    /// Match the installed top-level filename. Pack paths can contain
+    /// redundant slashes or dot components, and sources can be aliases.
+    static func localizationResources(_ manifest: [String: Any], named name: String) -> [[String: String]] {
+        let resources = manifest["appResources"] as? [[String: String]] ?? []
+        return resources.filter { entry in
+            guard let path = entry["destination"], !path.hasPrefix("/") else { return false }
+            return path.split(separator: "/").filter { $0 != "." } == [Substring(name)]
+        }
+    }
+
     static func swiftPMWorkerLocalizations(_ manifest: [String: Any]) -> [String] {
-        guard let id = manifest["id"] as? String,
-              let resources = manifest["appResources"] as? [[String: String]] else { return [] }
+        guard let id = manifest["id"] as? String else { return [] }
         return ["en", "zh-CN"].compactMap { language in
-            resources.first { $0["destination"] == "\(id).\(language).json" }?["source"]
+            localizationResources(manifest, named: "\(id).\(language).json").first?["source"]
         }
     }
 

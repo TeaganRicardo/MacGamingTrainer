@@ -89,11 +89,12 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
         }
     }
     if checkWorkerTables || !labels.isEmpty {
-        let resources = manifest["appResources"] as? [[String: String]] ?? []
         let id = try text(manifest["id"], "id")
         for language in ["zh-CN", "en"] {
             let name = "\(id).\(language).json"
-            guard let source = resources.first(where: { $0["destination"] == name })?["source"] else {
+            let files = MGTProductInputPaths.localizationResources(manifest, named: name)
+            try check(files.count <= 1, "Duplicate localization file \(name).")
+            guard let source = files.first?["source"] else {
                 throw GenerationError("Missing localization file \(name).")
             }
             let path = module.appendingPathComponent(source).resolvingSymlinksInPath()
