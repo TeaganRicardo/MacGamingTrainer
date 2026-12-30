@@ -671,6 +671,23 @@ def check_detached_settings(exchange, home):
     assert speed_page["controls"]["gameSpeed"]["value"] == 2.5
     assert speed_page["controls"]["gameSpeed"]["readback"] == {"kind": "setting"}
 
+    # The retired parity capture repeated every detached control in a
+    # second Worker journey. Keep the semantic range/type witnesses here.
+    probes = [(key, True if key in FLAGS else 2.675 if key in ("gameSpeed", "movementSpeed", "damageMultiplier") else 5)
+              for key in LEGACY_DEFAULTS]
+    cases = [request("edit-" + key, "pack_set_desired", control=pack_control(key), value=value)
+             for key, value in probes]
+    cases += [request("refuse-" + key, "pack_set_desired", control=pack_control(key), value=0 if key in FLAGS else True)
+              for key, _ in probes]
+    *replies, final = exchange(*cases, request("all-edits", "pack_status"))
+    expected = LEGACY_DEFAULTS.copy()
+    for (key, value), receipt in zip(probes, replies[:len(probes)], strict=True):
+        expected[key] = 2.67 if type(value) is float else value
+        assert pack_settings(receipt) == migrate_settings(expected), (key, receipt)
+    for receipt in replies[len(probes):]:
+        assert receipt["ok"] is False and receipt["error"]["code"] == "invalid_value", receipt
+    assert pack_settings(final) == migrate_settings(expected)
+
     # Only a complete snapshot seeds a new worker; a refused one leaves it intact.
     seeded, partial, extra, invalid, again = exchange(
         request("seed", "pack_restore", **edited),
