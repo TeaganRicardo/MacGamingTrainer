@@ -79,14 +79,20 @@ from pathlib import Path
 case = os.environ["RUNNER_CASE"]
 state = Path(os.environ["STATE"])
 def stop(*args):
+    if case == "cancel":
+        time.sleep(0.1)
+        assert Path(os.environ["HOME"]).is_dir()
     (state / (name + ".stopped")).touch()
     sys.exit(0)
-signal.signal(signal.SIGTERM, stop)
+signal.signal(signal.SIGTERM, signal.SIG_IGN if case == "serial-stop" else stop)
 with (state / name).open("x") as receipt:
     receipt.write(os.environ["HOME"])
 if case == "cancel":
     signal.alarm(8)
     signal.pause()
+if case == "serial-stop":
+    time.sleep(3)
+    (state / "survived").touch()
 if case.startswith("lost-"):
     signal.alarm(8)
     while not all((state / slot).exists() for slot in ("ordinary", "isolated")):
@@ -109,20 +115,25 @@ if name == "ordinary" and case != "serial":
 if name == case:
     raise SystemExit(255)
 """)
-    for case in ("serial", "overlap", "isolated", "ordinary", "cancel", "lost-isolated", "lost-ordinary"):
+    for case in ("serial", "overlap", "isolated", "ordinary", "cancel", "serial-stop", "lost-isolated", "lost-ordinary"):
         state = work / f"slot-{platform}-{case}"
         state.mkdir()
         command = ["bash", str(tools / f"run_{platform}_checks.sh"), "--scope", "core"]
-        if case != "serial":
+        if case not in ("serial", "serial-stop"):
             command.append("--overlap-offline")
         env = dict(os.environ, PLAN=str(plan), RUNNER_CASE=case, STATE=str(state), GITHUB_STEP_SUMMARY=str(state / "summary"))
         with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
-            if case == "cancel":
+            if case in ("cancel", "serial-stop"):
+                started = names[:2] if case == "cancel" else names[:1]
                 deadline = time.monotonic() + 5
-                while not all((state / name).exists() for name in names[:2]) and time.monotonic() < deadline:
+                while not all((state / name).exists() for name in started) and time.monotonic() < deadline:
                     time.sleep(0.01)
                 proc.terminate()
             output, _ = proc.communicate(timeout=10)
+        if case == "serial-stop":
+            assert proc.returncode == 143 and (state / "ordinary").exists(), output
+            assert not (state / "survived").exists() and not (state / "isolated").exists(), output
+            continue
         if case == "cancel" or case.startswith("lost-"):
             stopped = names[:2] if case == "cancel" else (case.removeprefix("lost-"),)
             deadline = time.monotonic() + 2

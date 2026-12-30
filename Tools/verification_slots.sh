@@ -13,12 +13,25 @@ offline_pid=
 foreground_pid=
 cleanup() {
   trap '' INT TERM
-  local pid
+  local pid attempt
   # A dead leader disappears from the shell job table while its test can
   # still be running. Keep each group until we observe a successful wait.
   for pid in "$offline_pid" "$foreground_pid"; do
     [ -n "$pid" ] || continue
     kill -TERM -- "-$pid" 2>/dev/null || true
+  done
+  # A test may need its private home during shutdown. Wait for each
+  # owned group, not just the shell we can reap. Bound the grace period
+  # even if a child ignores TERM and outlives its coordinator.
+  for ((attempt = 0; attempt < 10; attempt++)); do
+    if [ -n "$offline_pid" ] && ! kill -0 -- "-$offline_pid" 2>/dev/null; then offline_pid=; fi
+    if [ -n "$foreground_pid" ] && ! kill -0 -- "-$foreground_pid" 2>/dev/null; then foreground_pid=; fi
+    [ -n "$offline_pid$foreground_pid" ] || break
+    sleep 0.05
+  done
+  for pid in "$offline_pid" "$foreground_pid"; do
+    [ -n "$pid" ] || continue
+    kill -KILL -- "-$pid" 2>/dev/null || true
   done
   wait || true
   rm -rf -- "$LANE_TMP"
@@ -67,24 +80,26 @@ run_scheduled_tests() {
       printf '%s\n' "$test" >> "$LANE_TMP/$slot" || exit 2
     done <<< "$tests"
   fi
+  # Use a child group even for serial runs. Bash defers traps while
+  # running a synchronous command. A signal can interrupt wait instead.
+  interrupted=0
+  trap 'interrupted=130' INT
+  trap 'interrupted=143' TERM
+  set -m
   if [ -s "$LANE_TMP/offline" ]; then
     echo "$platform offline slot ($scope): $(wc -l < "$LANE_TMP/offline" | tr -d ' ') isolated test(s)."
-    # Give both slots process groups so a cancelled wait can retire their children.
-    # Defer cancellation across the tiny gap between a fork and recording $!.
-    interrupted=0
-    trap 'interrupted=130' INT
-    trap 'interrupted=143' TERM
-    set -m
     run_test_slot offline > "$LANE_TMP/offline.log" 2>&1 &
     offline_pid=$!
-    run_test_slot foreground &
-    foreground_pid=$!
-    set +m
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    [ "$interrupted" = 0 ] || exit "$interrupted"
-    wait "$foreground_pid" || { echo "ERROR: foreground tests interrupted ($scope)" >&2; exit 2; }
-    foreground_pid=
+  fi
+  run_test_slot foreground &
+  foreground_pid=$!
+  set +m
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  [ "$interrupted" = 0 ] || exit "$interrupted"
+  wait "$foreground_pid" || { echo "ERROR: foreground tests interrupted ($scope)" >&2; exit 2; }
+  foreground_pid=
+  if [ -n "$offline_pid" ]; then
     if ! wait "$offline_pid"; then
       cat "$LANE_TMP/offline.log" >&2
       echo "ERROR: isolated tests interrupted ($scope)" >&2
@@ -92,8 +107,6 @@ run_scheduled_tests() {
     fi
     offline_pid=
     cat "$LANE_TMP/offline.log" || exit 2
-  else
-    run_test_slot foreground || exit 2
   fi
   cat "$LANE_TMP/foreground-results" "$LANE_TMP/offline-results" > "$LANE_TMP/test-results" || exit 2
   scheduled_count="$(wc -l < "$LANE_TMP/scheduled-tests" | tr -d ' ')"
