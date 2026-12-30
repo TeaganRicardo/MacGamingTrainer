@@ -32,6 +32,7 @@ package final class TrainerPackLibrary: ObservableObject {
         struct Removal: Hashable {
             let gameID: String?
             let targets: [TrainerPackStore.Item.RemovalTarget]
+            let listingID: UUID?
         }
         let removal: Removal
     }
@@ -59,8 +60,10 @@ package final class TrainerPackLibrary: ObservableObject {
     private var lastRequest = 0
     private let history = TrainerPackStore.Request.History()
     private var items: [TrainerPackStore.Item] = []
-    /// The last look could not list the folder. `items` is what was found before.
-    private var unlisted = false
+    // Keep the last known items through a read failure, but retire their
+    // Remove actions even if the same items reappear on the next scan.
+    @Published private var listingID: UUID? = UUID()
+    var unlisted: Bool { listingID == nil }
     private var launched = false
     private var active: [String: TrainerPackStore.Version] = [:]
     private var records: [String: TrainerPackStore.Record] = [:]
@@ -134,7 +137,7 @@ package final class TrainerPackLibrary: ObservableObject {
         // The player may have made room on the disk.
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
             guard let self else { return }
-            if self.unlisted { self.scan() }
+            self.retryListing()
             guard !self.refused.isEmpty || !self.trials.isEmpty || self.pendingReconcile || self.rows.contains(where: { $0.status.hold == .editing }) else { return }
             self.refused = [:]
             self.reconcile()
@@ -142,6 +145,10 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     // MARK: Player actions
+
+    func retryListing() {
+        if unlisted { scan() }
+    }
 
     private func nextRequest() -> TrainerPackStore.Request {
         lastRequest += 1
@@ -169,7 +176,7 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     package func remove(_ row: Row) {
-        guard rows.contains(row) else { return }
+        guard rows.contains(row), unlisted || row.removal.listingID == listingID else { return }
         let listed = items.filter { item in
             guard let id = row.gameID else { return item.name.utf8.elementsEqual(row.id.utf8) }
             return belongs(item, to: id, named: active[id]?.item)
@@ -221,11 +228,11 @@ package final class TrainerPackLibrary: ObservableObject {
         switch found {
         case .success(let items):
             self.items = items
-            unlisted = false
+            if unlisted { listingID = UUID() }
             refused = [:]
             reconcile()
         case .failure(let error):
-            unlisted = true
+            if !unlisted { listingID = nil }
             logOnce("Modules folder not listed: \(error)")
         }
         // Opening a context can briefly run the main loop. Coalesce any
@@ -581,12 +588,13 @@ package final class TrainerPackLibrary: ObservableObject {
                 }
             } else { status = .removing(hold: hold(id, current, nil)) }
             return Row(id: id, name: current.manifest.displayName, version: current.manifest.packVersion,
-                       status: status, detail: detail, removal: .init(gameID: id, targets: listed.map(\.removalTarget)))
+                       status: status, detail: detail,
+                       removal: .init(gameID: id, targets: listed.map(\.removalTarget), listingID: listingID))
         }
         for item in items where !active.contains(where: {
             $0.value.item.utf8.elementsEqual(item.name.utf8) && belongs(item, to: $0.key, named: $0.value.item)
         }) {
-            let removal = Row.Removal(gameID: nil, targets: [item.removalTarget])
+            let removal = Row.Removal(gameID: nil, targets: [item.removalTarget], listingID: listingID)
             switch item.result {
             case .failure(let problem):
                 next.append(Row(id: item.name, name: item.name, version: nil,

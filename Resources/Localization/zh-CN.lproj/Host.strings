@@ -23,6 +23,7 @@
 "host.modules.showFolder" = "显示模块文件夹";
 "host.modules.starting" = "正在启动…";
 "host.modules.title" = "游戏模块";
+"host.modules.unavailable" = "无法读取模块文件夹，列表可能已过时。请检查访问权限后刷新。";
 "host.modules.updating" = "版本 {0} 已就绪。";
 "host.gameLibrary" = "游戏库";
 "host.language" = "语言";
@@ -67,11 +68,11 @@
 "host.backend.error.unavailable" = "后端未运行或正在停止。";
 "host.backend.error.queueFull" = "后端请求队列已满，请稍后重试。";
 "host.backend.error.sendFailed" = "发送请求失败，后端连接已停止。";
-"host.backend.error.protocolMismatch" = "Backend 协议不兼容，请使用同一发布包重新构建 App。";
+"host.backend.error.protocolMismatch" = "当前应用版本与游戏模块不兼容。请检查两者是否有更新。";
 "host.backend.error.operationFailed" = "操作失败，请查看日志。";
 "host.backend.error.invalidRequest" = "请求无效；请重试或查看日志。";
 "host.backend.error.timeout" = "后端请求超时，后端连接已停止。";
-"host.backend.error.protocolError" = "后端通信协议错误，已停止后端。";
+"host.backend.error.protocolError" = "后端因通信错误已停止。";
 "host.backend.error.outcomeUnknown" = "操作结果不明，未自动重试。再次操作前，请先检查结果和恢复证据。";
 "host.backend.error.targetOutcomeUnknown" = "此游戏操作可能已执行，结果尚未确认，未自动重试。确认结果之前，请勿重复此操作。";
 "host.backend.error.sessionRestartRequired" = "请重启游戏后再连接此会话。";
@@ -166,7 +167,7 @@
 "host.save.retryRestore" = "重试恢复";
 "host.save.restoreTitle" = "恢复存档";
 "host.save.restoreOptions" = "恢复选项";
-"host.save.restoreExplanation" = "Trainer 会按该游戏的存档策略恢复文件。热恢复排队后，可以在游戏运行时重试。";
+"host.save.restoreExplanation" = "部分游戏需退出后才能恢复存档。若显示“重试恢复”，也可在游戏运行时重试。";
 "host.save.preserveCurrent" = "恢复前保留当前存档";
 "host.save.preserveCurrentQueued" = "如果恢复需要排队等待游戏退出，即使未勾选此项，也始终会先保留当前存档。";
 "host.save.operation.refresh" = "刷新存档";
@@ -225,6 +226,7 @@
 "host.logs.clearFailed" = "无法清除已结束会话日志。";
 "host.launchGame" = "启动游戏";
 "host.launchingGame" = "正在等待游戏打开…";
+"host.launchUnconfirmed" = "无法确认游戏是否已启动。请先检查启动器，再决定是否重试。";
 "host.refreshStatus" = "刷新状态";
 "host.disableAll" = "全部关闭";
 "host.hotkeys.help" = "点击可编辑快捷键，再按下新的组合键。Esc 取消捕获；支持 Control / Option / Shift / Command 与数字、字母、方向键、F 键等组合。";
@@ -235,9 +237,9 @@
 "host.hotkeys.registrationFailed" = "部分快捷键注册失败，可能已被系统或其他应用占用：{0}";
 "host.feature.enable" = "启用功能";
 "host.feature.disable" = "关闭功能";
-"host.feature.phase.waiting" = "当前运行环境尚不可用；保持开启并在条件满足时自动生效。";
+"host.feature.phase.waiting" = "此设置会保持开启，满足条件后自动生效。";
 "host.feature.phase.detached" = "已保留开启状态；重新连接后自动恢复。";
-"host.feature.phase.mismatch" = "已请求开启，但运行时尚未确认生效。";
+"host.feature.phase.mismatch" = "已请求开启此功能，但尚未确认它已在游戏中生效。";
 "host.hotkeys.conflict" = "快捷键 {0} 已分配给「{1}」。";
 "host.hotkeys.resetDefaults" = "恢复默认快捷键";
 "host.hotkeys.decreaseGameSpeed" = "降低游戏速度";
@@ -305,8 +307,8 @@
 "host.save.allowAutomaticCleanup" = "允许自动整理";
 
 
-"host.diagnostics.unreadable" = "无法读取最新的诊断结果，请重新运行诊断。";
-"host.diagnostics.empty" = "暂无诊断结果。";
+"host.diagnostics.unreadable" = "无法读取最新的自检结果。请重新运行自检。";
+"host.diagnostics.empty" = "暂无自检结果。";
 "host.diagnostics.failed" = "未通过";
 "host.diagnostics.unknown" = "未知";
 "host.error.logOpen" = "无法打开日志目录，请检查文件访问权限。";
@@ -332,7 +334,7 @@
 "host.saveEditor.jsonHelp" = "输入符合字段格式的合法 JSON 值。";
 "host.saveEditor.editTypedText" = "编辑值";
 "host.saveEditor.typedTextHelp" = "按此游戏自己的带类型格式编辑该值；加入待应用修改前会先检查。";
-"host.saveEditor.unsupportedContract" = "此游戏的存档编辑器与 App 使用的格式不一致。请更新 App 或游戏模块。未打开任何存档。";
+"host.saveEditor.unsupportedContract" = "此游戏的存档编辑器与应用使用的格式不一致。请更新应用或游戏模块。未打开任何存档。";
 "host.saveEditor.applied" = "存档修改已应用并通过校验";
 "host.saveEditor.recoverableBackup" = "可恢复备份";
 "host.saveEditor.loadInGame" = "请在游戏中读取该存档以查看修改后的数值。";
@@ -340,12 +342,12 @@
 "host.saveEditor.runtimeReloaded" = "已验证磁盘中的存档写入，并由游戏重新加载。";
 "host.saveEditor.recovery" = "应用失败且未能完整回滚，恢复证据已保留在：";
 "host.saveEditor.invalidValue" = "请输入符合该字段类型与范围的合法值。";
-"host.saveEditor.invalidResponse" = "Save Editor 后端返回了无法识别的响应。";
-"host.saveEditor.staleBaseline" = "该控件属于较早的文档基线，请刷新后再编辑。";
+"host.saveEditor.invalidResponse" = "存档编辑器无法识别返回的内容。";
+"host.saveEditor.staleBaseline" = "此字段已不是最新状态。请刷新后再编辑。";
 "host.saveEditor.targetChanged" = "本次写入未能核实所选存档槽。草稿已保留。请重新选择写入目标后重试。";
 "host.saveEditor.error" = "存档编辑器错误：{0}";
 
-"host.diagnostics.targetChanged" = "诊断期间游戏进程发生变化，请重新运行诊断。";
+"host.diagnostics.targetChanged" = "自检期间游戏进程发生变化。请重新运行自检。";
 
 "host.saveEditor.discardPrompt.title" = "放弃未保存的修改？";
 "host.saveEditor.discardPrompt.keep" = "继续编辑";
@@ -369,6 +371,7 @@
 "host.workbench.chooseFirst" = "请先选择一项。";
 "host.workbench.nothingToChoose" = "目前没有可选项。";
 "host.workbench.unchanged" = "请先选择不同的值。";
+"host.workbench.requestNotSent" = "此次请求未发送。请检查更新后的设置，再重试。";
 "host.workbench.quitFirst" = "请先退出游戏。";
 "host.workbench.unreadable" = "本应用无法读取游戏模块报告的状态。请更新模块或应用。";
 "host.disclosure.expand" = "展开";
@@ -384,7 +387,7 @@
 "host.profile.load" = "载入";
 "host.profile.empty" = "暂无自定义配置。保存后会出现在这里。";
 "host.diagnostics.title" = "运行自检";
-"host.diagnostics.rerun" = "重新检测";
+"host.diagnostics.rerun" = "重新自检";
 "host.diagnostics.export" = "导出诊断包";
 "host.diagnostics.detail.notRunning" = "游戏未运行";
 "host.diagnostics.detail.unavailable" = "不可用";

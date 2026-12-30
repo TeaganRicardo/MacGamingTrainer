@@ -12,11 +12,9 @@ package final class TrainerGameLaunch {
     private var phase = Phase.idle
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored private let limit: Duration
-    @ObservationIgnored private let expired: @MainActor () -> Void
 
-    init(limit: Duration = .seconds(15), expired: @escaping @MainActor () -> Void = {}) {
+    init(limit: Duration = .seconds(15)) {
         self.limit = limit
-        self.expired = expired
     }
 
     package var isPending: Bool { phase != .idle }
@@ -29,7 +27,7 @@ package final class TrainerGameLaunch {
         return true
     }
 
-    func finish(success: Bool) {
+    func finish(success: Bool, expired: @escaping @MainActor () -> Void = {}) {
         guard isSending else { return }
         guard success, phase == .sending else { phase = .idle; return }
         phase = .awaitingGame

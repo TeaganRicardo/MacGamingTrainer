@@ -22,6 +22,8 @@ package final class TrainerFeedbackCenter: ObservableObject {
     private var suppressStatusErrorPredicate: (@MainActor (TrainerBackendStatus) -> Bool)?
     private var suppressTransientErrorIssue = false
     private var transientBackendError: TrainerTextToken?
+    private var unconfirmedLaunch = false
+    private static let launchWarning = TrainerTextToken(key: "host.launchUnconfirmed")
 
     package init(initialStatus: TrainerBackendStatus = TrainerBackendStatus()) {
         self.backendStatus = initialStatus
@@ -76,6 +78,7 @@ package final class TrainerFeedbackCenter: ObservableObject {
         if let uncertainty = backendStatus.unresolvedOutcome {
             appendCore("unknown-outcome", uncertainty)
         }
+        if unconfirmedLaunch { appendCore("launch", Self.launchWarning) }
         let backendToken = backendStatus.errorText
         if !backendToken.key.isEmpty, backendToken != transientBackendError,
            !issues.contains(where: { $0.text == backendToken }) {
@@ -100,6 +103,18 @@ package final class TrainerFeedbackCenter: ObservableObject {
 
     package func clearNotice() {
         notice = nil
+    }
+
+    /// A recovered Worker cannot confirm whether the launcher opened the game.
+    func setLaunchUnconfirmed(_ active: Bool) {
+        guard unconfirmedLaunch != active else { return }
+        unconfirmedLaunch = active
+        if active {
+            if notice?.tone != .warning { present(Self.launchWarning, tone: .warning) }
+        } else if notice?.text == Self.launchWarning {
+            clearNotice()
+        }
+        syncCurrentIssues()
     }
 
     package func showDetails(for noticeID: UUID? = nil) {
@@ -164,6 +179,10 @@ package final class TrainerFeedbackCenter: ObservableObject {
             let suppressed = suppressNextStatusNotice
             clearStatusSuppression()
             if !suppressed {
+                if unconfirmedLaunch, current.notice == "host.backend.notice.recovered" {
+                    if notice == nil { present(Self.launchWarning, tone: .warning) }
+                    return
+                }
                 let tone: TrainerFeedbackTone = current.notice == "host.backend.notice.completed"
                     ? .success
                     : .information

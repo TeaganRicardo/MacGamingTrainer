@@ -35,6 +35,10 @@ recovery_previews = 0
 backups = ["auto-old", "manual"]
 recovery_reads = 0
 damaged = {"rootId": "main", "relativePath": "Damaged.json"}
+browsing = Path(__file__).stem == "browse"
+browse_attempts = {}
+if browsing:
+    workspace, baseline = "éditeur", "révision"
 
 
 def review():
@@ -44,6 +48,63 @@ def review():
     ]
     return {"baselineGeneration": baseline, "actions": actions,
             "count": len(actions), "effectCount": sum(len(action["effects"]) for action in actions)}
+
+
+def browse_page(params):
+    domain, offset, limit = params["domain"], params["offset"], params["limit"]
+    folder = params.get("navigation", "root")
+    wrong = Path(__file__).with_name("wrong-query")
+    field = wrong.read_text() if wrong.exists() else ""
+    if field in ("group", "repeat"):
+        assert offset == 12
+        if field == "group":
+            offset, limit = 11, limit + 1
+        else:
+            offset = 0
+    total = 0 if params["query"] == "empty" else 30
+    rows = []
+    for index in range(offset, min(offset + limit, total)):
+        name = f"{domain}.{folder}.{params['query']}.{index}"
+        row = {"id": name, "name": name, "englishName": name, "baselineGeneration": baseline,
+               "domain": domain, "owner": "", "ownerId": "entry:" + name, "group": "", "groupId": "",
+               "editable": False, "valueType": "string", "displayValue": "Sample", "operations": [], "choices": []}
+        if params["query"] == "scalar" and index == 0:
+            row.update(name="数量" if params["language"] == "zh-CN" else "Amount", editable=True,
+                       valueType="integer", value=42, displayValue="42", operations=["set"])
+        if domain == "advanced":
+            row["navigation"] = f"folder-{index}"
+            if index == 0 and not params["query"]:
+                row.update(editable=True, valueType="integer", value=42, displayValue="42", operations=["set"],
+                           rowAction={"title": "Sample row action", "operation": "set", "value": 43})
+            if index == 1:
+                row["hasDetail"] = True
+        rows.append(row)
+    page = {"domain": domain if total else None, "workspaceId": workspace, "baselineGeneration": baseline,
+            "rows": rows, "offset": offset, "limit": limit, "total": total}
+    if domain == "advanced":
+        page["breadcrumbs"] = [{"title": "Root", "navigation": "root"}]
+        if folder != "root":
+            page["breadcrumbs"].append({"title": folder, "navigation": folder})
+    if field in ("shrink", "gap"):
+        page.update(total=3 if field == "shrink" else total, limit=0, rows=[], nextOffset=offset)
+    elif field and field not in ("group", "repeat"):
+        import unicodedata
+        if field == "nextOffset":
+            page["nextOffset"] = offset  # Next would open this same page forever.
+        elif field == "offset":
+            page["offset"] = offset + 1  # Skips the requested row.
+        elif field == "total":
+            page["total"] = len(rows) - 1
+        elif field == "domains":
+            page["domains"] = [{"id": "another", "title": "Other"}]
+        else:
+            target = rows[0] if field.startswith("row.") else page
+            key = field.removeprefix("row.")
+            replacement = unicodedata.normalize("NFD", target[key])
+            assert replacement != target[key]
+            target[key] = replacement
+        rows[0]["name"] = "Unverified"
+    return page
 
 
 for line in sys.stdin:
@@ -56,6 +117,9 @@ for line in sys.stdin:
         continue
     command = request["command"]
     params = request.get("params", {})
+    if browsing and command not in {"save_editor_inventory", "save_editor_open", "save_editor_query",
+                                    "save_editor_review", "save_editor_close"}:
+        raise ValueError(command)
     with Path(__file__).with_name("commands.jsonl").open("a") as log:
         log.write(line)
     reply = {"type": "result", "id": request["id"], "gameID": "offline",
@@ -79,6 +143,12 @@ for line in sys.stdin:
         if Path(__file__).with_name("unicode-inventory").exists():
             result["sources"] = slots + [{"rootId": "main", "relativePath": "café.json"}]
             result["recoveryTargets"].append({"rootId": "main", "relativePath": "cassé.json"})
+        spelling = Path(__file__).with_name("file-spelling")
+        if spelling.exists():
+            label = spelling.read_text()
+            filename = "caf\u00e9.json" if label == "Original" else "cafe\u0301.json"
+            files = slots + [{"rootId": "main", "relativePath": filename, "label": label}]
+            result.update(sources=files, targets=files)
         if Path(__file__).with_name("omit-default").exists():
             del result["defaultSource"]
         if params.get("snapshotId") == "source-backup":
@@ -106,6 +176,9 @@ for line in sys.stdin:
         result = {"workspaceId": workspace, "baselineGeneration": baseline,
                   "source": dict(source, kind="currentFile"), "sourceSHA256": "a" * 64, "target": target,
                   "domains": [{"id": "general", "title": "General"}], "review": review()}
+        if browsing:
+            result["domains"] = [{"id": "advanced", "title": "Advanced"}, {"id": "discovery", "title": "Discovery"},
+                                 {"id": "café", "title": "Café"}]
         forged = Path(__file__).with_name("wrong-retarget")
         if command == "save_editor_target" and forged.exists():
             which = forged.read_text()
@@ -120,6 +193,15 @@ for line in sys.stdin:
                 target = previous_target
                 reply.update(ok=False, error={"code": "save_target_changed",
                                               "presentation": "host.saveEditor.targetChanged"})
+    elif command == "save_editor_query" and browsing:
+        result = browse_page(params)
+        key = params["domain"], params["query"]
+        attempt = browse_attempts[key] = browse_attempts.get(key, 0) + 1
+        if key == ("advanced", "") and attempt == 1:
+            del result["baselineGeneration"]  # Initial load returned an unusable page.
+        if (key == ("advanced", "trial") and attempt == 1 or
+                key == ("discovery", "sample") and attempt in (1, 3)):  # Search, domain switch and refresh.
+            reply.update(ok=False, error={"code": "save_query_failed", "presentation": "host.saveEditor.invalidResponse"})
     elif command == "save_editor_query":
         # The pre-Apply refresh must not replace the current page after Apply invalidates it.
         name = "Obsolete" if params["query"] == "old" else "Amount"
@@ -131,6 +213,8 @@ for line in sys.stdin:
                     value="Read-only", displayValue="Read-only", editable=False, operations=[], hasDetail=True)
         payload = dict(row, id="payload", name="Payload", englishName="Payload", valueType="json",
                        value={"level": 3}, displayValue='{"level":3}')
+        if Path(__file__).with_name("unicode-inventory").exists():
+            row["rowAction"] = {"title": "Set amount", "operation": "set", "value": 46 if params["query"] else 45}
         result = {"baselineGeneration": baseline, "rows": [row, note, payload], "total": 3,
                   "offset": 0, "limit": params["limit"]}
     elif command == "save_editor_detail":
@@ -141,7 +225,7 @@ for line in sys.stdin:
         result = review()
     elif command == "save_editor_review":
         result = review()
-        if params["language"] == "zh-CN":
+        if not browsing and params["language"] == "zh-CN":
             translated_reviews += 1
             if translated_reviews == 1:
                 gate = Path(__file__).with_name("hold-review")
@@ -236,15 +320,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     print("core_save_editor_ownership_macos_ok", flush=True)
     for locale in ("en", "zh-CN"):
         shutil.copytree(ROOT / f"Resources/Localization/{locale}.lproj", base / f"{locale}.lproj")
+    browse = base / "browse"
+    browse.mkdir()
+    browse_peer = browse / "browse.py"
+    browse_peer.write_text(PEER)
+    launch_fixture(
+        [str(binary), FixtureWorker(sys.executable), str(browse_peer), "--browse"],
+        journey="native.core_save_editor_browsing", provisional=True, check=True, cwd=browse,
+        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
+    )
     launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(peer)],
         journey="native.core_save_editor_offline", provisional=True, check=True, cwd=base,
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
     )
     commands = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
-    # Only the original window and the new one for unresolved recovery may open.
+    # Only explicit choices and the unresolved-recovery reopen may load another file.
     reads = [r["params"]["source"]["relativePath"] for r in commands if r["command"] == "save_editor_open"]
-    assert reads == ["Slot1.json", "Slot1.json"], reads
+    assert reads == ["Slot1.json", "Slot2.json", "Slot1.json", "Slot1.json", "caf\u00e9.json", "cafe\u0301.json",
+                     "Slot1.json", "Slot1.json"], reads
     details = [r["params"]["entryId"] for r in commands if r["command"] == "save_editor_detail"]
     assert details == ["evidence", "payload"], details
     mutations = [(r["command"], r["params"]) for r in commands
@@ -252,7 +346,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert all(p["workspaceId"] == "editor" and p["baselineGeneration"] == "original" for _, p in mutations)
     # Two failed attempts and one explicit success, never a second write to the blocked target.
     assert [(name, p.get("value", p.get("target", {}).get("relativePath"))) for name, p in mutations] == [
-        ("save_editor_stage", 41),
+        ("save_editor_stage", 41), ("save_editor_target", "cafe\u0301.json"), ("save_editor_target", "Slot1.json"),
         ("save_editor_stage", 46), ("save_editor_apply", None), ("save_editor_target", "Slot2.json"),
         ("save_editor_apply", None), ("save_editor_stage", 58), ("save_editor_target", "Slot1.json"),
         ("save_editor_apply", None),

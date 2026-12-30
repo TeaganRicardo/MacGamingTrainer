@@ -14,6 +14,7 @@ import SwiftUI
         let content = model.windowContent()
         model.open(language: .en)
         wait("initial document") { !model.busy && !model.queryLoading && model.rows.first?.name == "Amount" }
+        let previousAction = model.rows[0]
         precondition(content.canClose() && content.approveClose(.window) { _ in preconditionFailure() })
         precondition(content.approveClose(.application) { _ in preconditionFailure() })
         let cleanRevision = content.closeRevision()
@@ -126,7 +127,10 @@ import SwiftUI
         model.selectTarget("main/Slot1.json", baseline: "original")
         wait("idle retarget") { !model.busy && model.selectedTargetID == "main/Slot1.json" }
 
-        model.stage("amount", operation: "set", value: 46, workspace: model.workspaceID, baseline: "original")
+        // Same workspace, generation and entry ID, but the action value changed.
+        model.performRowAction(previousAction, workspace: model.workspaceID)
+        precondition(!model.busy, "A retained action staged its old value")
+        model.performRowAction(model.rows[0], workspace: model.workspaceID)
         var quit: Bool?
         precondition(!content.canClose() && !content.approveClose(.application) { quit = $0 })
         wait("quit sees newly staged edit") { model.confirmingClose && model.review.count == 1 }
@@ -180,6 +184,203 @@ import SwiftUI
         precondition(!backup.canChooseRepair && backup.recoverySources.isEmpty && backup.recoveryTargets.isEmpty)
     }
 
+    private static func browse(_ model: TrainerSaveEditorModel, peer: URL) throws {
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+        model.pageSize = 12
+        let host = NSHostingView(rootView: TrainerSaveEditorView(model: model)
+            .environmentObject(localization).trainerTheme(.standard))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 920, height: 660),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.close(); model.close() }
+
+        func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+            (view as? T).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) }
+        }
+        func results() -> NSScrollView? {
+            views(NSScrollView.self, in: host).first {
+                ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 100
+            }
+        }
+        func wait(_ label: String, _ ready: () -> Bool) {
+            let deadline = Date().addingTimeInterval(5)
+            // SwiftUI can still apply the accepted page's scroll request on
+            // the next layout pass, before a reader can scroll it manually.
+            var previous = false
+            repeat {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                host.layoutSubtreeIfNeeded()
+                let current = ready()
+                if previous && current { return }
+                previous = current
+            } while Date() < deadline
+            fatalError("\(label): \(model.failures), \(model.rows.first?.name ?? "empty"), \(String(describing: results()?.contentView.bounds))")
+        }
+        func expectTop(_ name: String) {
+            wait("First row of \(name) was not shown") {
+                model.canBrowse && model.failures["query"] == nil && model.rows.first?.name == name &&
+                    abs(results()?.contentView.bounds.minY ?? .infinity) < 1
+            }
+        }
+        func retry(_ domain: String) {
+            wait("Query failure for \(domain)") {
+                model.selectedDomainID == domain && !model.queryLoading && model.failures["query"] != nil
+            }
+            let empty = localization.localized("host.saveEditor.empty")
+            let refresh = localization.localized("host.saveEditor.refreshRows")
+            wait("A failed query displayed a previous page or a false empty result") {
+                results() == nil && namedNativeControl(host, role: "AXStaticText", name: empty) == nil &&
+                    namedNativeControl(host, role: "AXButton", name: localization.localized("host.saveEditor.next")) == nil
+            }
+            precondition(!model.canBrowse && !model.canNextPage && !model.canPreviousPage)
+            precondition(model.rows.isEmpty && model.total == 0 && model.offset == 0)
+            let button = nativeAccessibilityControls(host).first { $0.role == "AXButton" && $0.label == refresh }
+            precondition(button?.enabled == true && button?.press() == true)
+        }
+        func scrollDown() {
+            guard let scroll = results(), let document = scroll.documentView else { fatalError("Missing results") }
+            let clip = scroll.contentView
+            clip.scroll(to: NSPoint(x: 0, y: document.bounds.height - clip.bounds.height - 40))
+            scroll.reflectScrolledClipView(clip)
+            wait("Scrolling the result list") { clip.bounds.minY > 40 }
+        }
+        retry("advanced")
+        expectTop("advanced.root..0")
+        let previousAction = namedNativeControl(host, role: "AXButton", name: "Sample row action")!
+        let previousDetail = namedNativeControl(host, role: "AXButton", name: localization.localized("host.saveEditor.detail"))!
+        precondition(previousAction.enabled && previousDetail.enabled)
+        scrollDown()
+        model.nextPage()
+        expectTop("advanced.root..12")
+        _ = previousAction.press()
+        _ = previousDetail.press()
+        precondition(!model.busy && model.editingRow == nil, "A control still targeted the previous page")
+        scrollDown()
+        let secondPageY = results()!.contentView.bounds.minY
+        localization.language = .zhCN
+        wait("Second page translation") { model.language == .zhCN && model.canBrowse && model.hasCurrentReview }
+        precondition(model.offset == 12 && model.rows.first?.name == "advanced.root..12",
+                     "Changing language reset the reader to the first page")
+        precondition(abs((results()?.contentView.bounds.minY ?? .infinity) - secondPageY) < 1)
+
+        let wrong = peer.deletingLastPathComponent().appendingPathComponent("wrong-query")
+        try Data("workspaceId".utf8).write(to: wrong)
+        localization.language = .en
+        wait("Failed translation") { model.language == .en && !model.queryLoading && model.failures["query"] != nil }
+        precondition(!model.canBrowse && !model.canPreviousPage && !model.canNextPage && model.offset == 12)
+        try FileManager.default.removeItem(at: wrong)
+        let refresh = localization.localized("host.saveEditor.refreshRows")
+        let button = namedNativeControl(host, role: "AXButton", name: refresh)
+        precondition(button?.enabled == true && button?.press() == true)
+        wait("Retry second page translation") { model.canBrowse && model.failures["query"] == nil }
+        precondition(model.offset == 12 && model.canPreviousPage)
+        model.previousPage()
+        expectTop("advanced.root..0")
+
+        model.nextPage()
+        expectTop("advanced.root..12")
+        scrollDown()
+        guard let search = views(NSTextField.self, in: host).first(where: { $0.isEditable }),
+              window.makeFirstResponder(search), let editor = search.currentEditor() as? NSTextView else {
+            fatalError("Missing search field")
+        }
+        editor.insertText("trial", replacementRange: editor.selectedRange())
+        retry("advanced")
+        expectTop("advanced.root.trial.0")
+        precondition(search.currentEditor() === editor && editor.string == "trial")
+        scrollDown()
+        editor.insertText("sample", replacementRange: NSRange(location: 0, length: 5))
+        expectTop("advanced.root.sample.0")
+        precondition(search.currentEditor() === editor && editor.string == "sample")
+
+        scrollDown()
+        model.browse(model.rows.last!, workspace: model.workspaceID)
+        expectTop("advanced.folder-11.sample.0")
+        scrollDown()
+        model.browse(model.breadcrumbs.first!, workspace: model.workspaceID, baseline: model.baselineGeneration)
+        expectTop("advanced.root.sample.0")
+        scrollDown()
+        let y = results()!.contentView.bounds.minY
+        model.query()
+        wait("Same-page refresh") { model.canBrowse }
+        precondition(results()?.contentView.bounds.minY == y && search.currentEditor() === editor)
+        localization.language = .zhCN
+        wait("Translation") { model.language == .zhCN && model.canBrowse && model.hasCurrentReview }
+        precondition(abs((results()?.contentView.bounds.minY ?? .infinity) - y) < 1)
+        precondition(search.currentEditor() === editor && editor.string == "sample" && model.failures.isEmpty)
+        model.selectDomain("discovery")
+        retry("discovery")
+        expectTop("discovery.root.sample.0")
+        scrollDown()
+        model.query()
+        wait("A failed refresh must preserve the accepted page") {
+            model.canBrowse && model.failures["query"] != nil && (results()?.contentView.bounds.minY ?? 0) > 40
+        }
+        model.query()
+        wait("Refreshing the same page after a failure") {
+            model.canBrowse && model.failures["query"] == nil && (results()?.contentView.bounds.minY ?? 0) > 40
+        }
+        model.selectDomain("café")
+        expectTop("café.root.sample.0")
+        for field in ["domain", "row.domain", "domains", "workspaceId", "baselineGeneration", "row.baselineGeneration",
+                      "nextOffset", "offset", "total"] {
+            try Data(field.utf8).write(to: wrong)
+            model.query()
+            wait("Refresh with a mismatched \(field)") { !model.queryLoading }
+            precondition(model.failures["query"]?.key == "host.saveEditor.invalidResponse", "Accepted \(field)")
+            precondition(model.rows.first?.name == "café.root.sample.0" && model.selectedDomain?.title == "Café")
+        }
+        for field in ["repeat", "gap"] {
+            try Data(field.utf8).write(to: wrong)
+            model.nextPage()
+            wait("Next returned a \(field)") { !model.queryLoading }
+            precondition(model.failures["query"]?.key == "host.saveEditor.invalidResponse", "Accepted \(field)")
+            precondition(model.rows.first?.name == "café.root.sample.0" && model.offset == 0 && model.canNextPage)
+        }
+        // A group spanning the requested offset is legal, including more
+        // rows than the limit. A later refresh may remove the tail.
+        try Data("group".utf8).write(to: wrong)
+        model.nextPage()
+        wait("Grouped page") { model.canBrowse && model.offset == 11 && model.nextOffset == 24 }
+        precondition(model.rows.count == 13 && model.canPreviousPage && model.canNextPage)
+        try FileManager.default.removeItem(at: wrong)
+        model.nextPage()
+        wait("Page after a group") { model.canBrowse && model.offset == 24 }
+        localization.language = .en
+        wait("Translated page after a group") { model.language == .en && model.canBrowse && model.offset == 24 }
+        model.previousPage()
+        wait("Translation lost the grouped page history") { model.canBrowse && model.offset == 11 }
+        try Data("shrink".utf8).write(to: wrong)
+        localization.language = .zhCN
+        wait("Shortened results") { model.language == .zhCN && model.canBrowse && model.rows.isEmpty && model.total == 3 }
+        precondition(model.canPreviousPage && !model.canNextPage && model.offset == model.total)
+        try FileManager.default.removeItem(at: wrong)
+        model.previousPage()
+        expectTop("café.root.sample.0")
+        precondition(search.currentEditor() === editor && editor.string == "sample")
+        editor.insertText("empty", replacementRange: NSRange(location: 0, length: 6))
+        wait("An accepted empty page must still show the no-match message") {
+            model.canBrowse && model.failures["query"] == nil && model.rows.isEmpty &&
+                namedNativeControl(host, role: "AXStaticText", name: localization.localized("host.saveEditor.empty")) != nil
+        }
+        // A field editor keeps the completion captured when editing began.
+        // Changing only the label must still validate its draft on focus loss.
+        editor.insertText("scalar", replacementRange: NSRange(location: 0, length: 5))
+        expectTop("数量")
+        let field = views(NSTextField.self, in: host).first { $0.isEditable && $0.stringValue == "42" }!
+        precondition(window.makeFirstResponder(field))
+        let input = field.currentEditor() as! NSTextView
+        input.insertText("invalid", replacementRange: NSRange(location: 0, length: 2))
+        let amount = model.rows[0]
+        wait("Numeric draft") { model.textDraft(amount) == "invalid" }
+        localization.language = .en
+        wait("Translated numeric field") { model.rows.first?.name == "Amount" && model.canBrowse && model.hasCurrentReview }
+        precondition(field.currentEditor() === input && window.makeFirstResponder(nil))
+        wait("Rejection of a translated numeric draft") { model.hasFailedDraft(amount) && model.hasUnsavedDrafts }
+    }
+
     static func main() throws {
         let args = CommandLine.arguments
         let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-I", "-S"])
@@ -200,6 +401,12 @@ import SwiftUI
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
         enableNativeAccessibility()
+        if args.last == "--browse" {
+            try browse(TrainerSaveEditorModel(session: session, offersRecovery: false), peer: URL(fileURLWithPath: args[2]))
+            session.stop()
+            print("core_save_editor_browsing_ok")
+            return
+        }
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
         let recoveryState = TrainerSaveRecoveryState()
@@ -252,8 +459,87 @@ import SwiftUI
                 !model.busy && !model.queryLoading && model.review.actions.map(\.value) == [.int(amount)]
             }
         }
+        @discardableResult
+        func fileMenu(_ view: NSView, _ title: String, _ id: String, choose: Bool = true) -> () -> Void {
+            // Exercise the actual SwiftUI Picker and its enabled native menu
+            // item in AppKit's nested tracking loop, without moving the mouse.
+            var action: (() -> Void)?
+            let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                                                                   object: nil, queue: .main) { notification in
+                MainActor.assumeIsolated {
+                    guard let menu = notification.object as? NSMenu else { return }
+                    RunLoop.main.perform(inModes: [.eventTracking]) {
+                        MainActor.assumeIsolated {
+                            defer { menu.cancelTrackingWithoutAnimation() }
+                            guard let index = menu.items.firstIndex(where: { $0.title == id && $0.isEnabled }) else { return }
+                            if choose {
+                                action = { menu.performActionForItem(at: index) }
+                                action?()
+                                return
+                            }
+                            // Keep the original selector, target and sender. Looking
+                            // up a later item by index can silently test a different
+                            // action, or skip delivery altogether.
+                            let item = menu.items[index], owner = model.fileMenuIdentity
+                            guard let selector = item.action, let target = item.target else { fatalError("No action for \(id)") }
+                            action = {
+                                let current = model.fileMenuIdentity
+                                let source = model.selectedSourceID, destination = model.selectedTargetID
+                                let details = "\(title) \(id), menu \(ObjectIdentifier(menu)), item \(ObjectIdentifier(item)), " +
+                                    "held \(owner), current \(current)"
+                                precondition(item.title.utf8.elementsEqual(id.utf8), "Reused menu item: \(details)")
+                                precondition(NSApp.sendAction(selector, to: target, from: item), "Undelivered action: \(details)")
+                                if owner != current {
+                                    precondition(model.selectedSourceID.utf8.elementsEqual(source.utf8) &&
+                                        model.selectedTargetID.utf8.elementsEqual(destination.utf8) && !model.busy,
+                                        "Retired menu changed the document: \(details), " +
+                                        "source \(Array(source.utf8)) → \(Array(model.selectedSourceID.utf8)), " +
+                                        "loaded \(Array((model.source?.id ?? "").utf8)), target \(destination) → \(model.selectedTargetID), " +
+                                        "busy \(model.busy), query \(model.queryLoading), operation \(session.currentStatus.operation.key)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            // SwiftUI's popup node can decline accessibility activation.
+            // Click only in this fixture's window or its own sheet.
+            guard let question = view.window, question === window || question === window.attachedSheet else {
+                fatalError("missing picker window for \(title)")
+            }
+            var center = NSPoint.zero
+            wait("visible enabled native \(title) picker") {
+                guard question.isVisible, let picker = namedNativeControl(view, role: "AXPopUpButton", name: title),
+                      picker.enabled, !picker.frame.isEmpty else { return false }
+                let rect = question.convertFromScreen(picker.frame)
+                center = NSPoint(x: rect.midX, y: rect.midY)
+                return view.bounds.contains(view.convert(rect, from: nil))
+            }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: question.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                ) else { fatalError("could not create native \(title) picker event") }
+                question.sendEvent(event)
+            }
+            wait("native menu item \(id)") { action != nil }
+            return action!
+        }
+        let readSource = localization.localized("host.saveEditor.readSourcePicker")
+        let writeTarget = localization.localized("host.saveEditor.target")
         func retarget(_ id: String) {
-            model.selectTarget(id, baseline: "original")
+            // Refusal and recovery banners must leave both ends of the
+            // editor reachable in the default window.
+            wait("A warning moved the source or review outside the editor") {
+                guard let source = namedNativeControl(root, role: "AXPopUpButton", name: readSource),
+                      let apply = button() else { return false }
+                return [source, apply].allSatisfy {
+                    !$0.frame.isEmpty && root.bounds.contains(root.convert(window.convertFromScreen($0.frame), from: nil))
+                }
+            }
+            fileMenu(root, writeTarget, id)
             wait("Target \(id) did not release Apply") {
                 model.selectedTargetID == id && !model.recoveryUnresolved && model.recoveryPath == nil
                     && model.failures["apply"] == nil && model.canApply && button()?.enabled == true
@@ -269,6 +555,72 @@ import SwiftUI
         }
 
         wait("Initial amount missing") { field(root)?.stringValue == "12" }
+        // The peer reuses workspace and baseline IDs across this round trip.
+        // An old menu must not read another file or redirect a later edit.
+        let slot1 = "main/Slot1.json", slot2 = "main/Slot2.json"
+        let retiredRead = fileMenu(root, readSource, slot2, choose: false)
+        let retiredTarget = fileMenu(root, writeTarget, slot2, choose: false)
+        let heldRead = fileMenu(root, readSource, slot2, choose: false)
+        let initial = model.fileMenuIdentity
+        model.query()
+        wait("Refresh changed the file menus") { model.canBrowse && !model.queryLoading }
+        precondition(initial == model.fileMenuIdentity)
+        func opened(_ slot: String) {
+            wait("Open \(slot)") {
+                !model.busy && !model.queryLoading && model.source?.id == slot &&
+                    model.selectedSourceID == slot && field(root)?.stringValue == "12"
+            }
+        }
+        heldRead()
+        opened(slot2)
+        fileMenu(root, readSource, slot1)
+        opened(slot1)
+        precondition(initial != model.fileMenuIdentity)
+        retiredRead()
+        precondition(model.selectedSourceID == slot1 && !model.busy)
+        let beforeReopen = fileMenu(root, readSource, slot2, choose: false)
+        let previous = model.fileMenuIdentity
+        model.requestRead()
+        opened(slot1)
+        precondition(previous.document != model.fileMenuIdentity.document && previous.review != model.fileMenuIdentity.review)
+        beforeReopen()
+        precondition(model.selectedSourceID == slot1 && !model.busy)
+        fileMenu(root, readSource, localization.localized("host.saveEditor.chooseSource"))
+        precondition(model.selectedSourceID == slot1 && model.source?.id == slot1)
+        let priorListing = fileMenu(root, writeTarget, slot2, choose: false)
+        model.refreshInventory()
+        wait("Replacement file listing") { !model.busy }
+        priorListing()
+        precondition(!model.busy && model.selectedTargetID == slot1)
+
+        // One path is replaced by a canonically equivalent spelling. The
+        // native selection must distinguish their wire IDs, even on one menu.
+        let replacement = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("file-spelling")
+        let originalID = "main/caf\u{e9}.json", replacementID = "main/cafe\u{301}.json"
+        func listFile(_ name: String) throws {
+            try Data(name.utf8).write(to: replacement)
+            model.refreshInventory()
+            wait("File listing \(name)") { !model.busy && model.targets.last?.label == name }
+        }
+        func pickerLabel(_ role: String) -> String? {
+            namedNativeControl(root, role: "AXPopUpButton", name: role)?.valueText
+        }
+        try listFile("Original")
+        fileMenu(root, readSource, "Original")
+        wait("Open original spelling") {
+            !model.busy && !model.queryLoading && model.source?.id.utf8.elementsEqual(originalID.utf8) == true
+        }
+        try listFile("Replacement")
+        precondition(model.selectedTargetID.isEmpty && pickerLabel(readSource) == localization.localized("host.saveEditor.chooseSource"),
+                     "The picker showed a different file as the loaded source")
+        fileMenu(root, readSource, "Replacement")
+        wait("Open replacement spelling") {
+            !model.busy && !model.queryLoading && model.source?.id.utf8.elementsEqual(replacementID.utf8) == true
+        }
+        fileMenu(root, readSource, slot1)
+        wait("Return to first slot") { !model.busy && !model.queryLoading && model.source?.id == slot1 }
+        precondition(model.selectedTargetID.utf8.elementsEqual(replacementID.utf8))
+
         func editorControl(_ view: NSView, _ key: String) -> NativeAccessibilityControl? {
             namedNativeControl(view, role: "AXButton", name: localization.localized(key))
         }
@@ -306,6 +658,27 @@ import SwiftUI
         wait("Payload did not close") { model.editingRow == nil && window.attachedSheet == nil }
         edit(41)
         wait("First draft unavailable") { button()?.enabled == true }
+        retiredTarget()
+        precondition(!model.busy && model.selectedTargetID.utf8.elementsEqual(replacementID.utf8) && model.canApply)
+        let staged = model.review
+        try listFile("Relabeled")
+        precondition(model.canApply && model.review == staged && pickerLabel(writeTarget) == "Relabeled")
+        let staleApply = button()!
+        for label in ["Original", "Replacement"] {
+            try listFile(label)
+            _ = staleApply.press()
+            precondition(!model.busy && model.selectedTargetID.isEmpty && !model.canApply && model.review == staged
+                         && pickerLabel(writeTarget) == localization.localized("host.saveEditor.chooseTarget"),
+                         "The previous destination was silently reselected")
+        }
+        fileMenu(root, writeTarget, "Replacement")
+        wait("Confirm replacement target") {
+            !model.busy && model.selectedTargetID.utf8.elementsEqual(replacementID.utf8) && model.canApply
+        }
+        precondition(model.review == staged)
+        fileMenu(root, writeTarget, slot1)
+        wait("Return destination to first slot") { !model.busy && model.selectedTargetID == slot1 && model.canApply }
+        try FileManager.default.removeItem(at: replacement)
         let priorApply = button()!
         let priorDiscard = editorControl(root, "host.saveEditor.discardPrompt.discard")!
         let priorRemove = namedNativeControl(root, role: "AXButton", name: "saveEditor.remove.amount")!
@@ -339,6 +712,28 @@ import SwiftUI
             precondition(model.source?.id == "main/Slot1.json" && model.selectedSourceID == "main/Slot1.json"
                          && model.review == draft, "Read Source lost the reviewed file or draft")
         }
+        func retainedReview() -> () -> Void {
+            let apply = button()!
+            let discard = editorControl(root, "host.saveEditor.discardPrompt.discard")!
+            let remove = namedNativeControl(root, role: "AXButton", name: "saveEditor.remove.amount")!
+            return {
+                _ = apply.press()
+                _ = discard.press()
+                _ = remove.press()
+                precondition(!model.busy && model.review == draft, "An action behind the sheet changed the document")
+            }
+        }
+        let behindRead = retainedReview()
+        fileMenu(root, readSource, slot2)
+        wait("Missing question for changed source") { model.confirmingRead && readChoice(readLabel) != nil }
+        behindRead()
+        precondition(!model.canApply && model.selectedSourceID == slot2 && model.source?.id == slot1)
+        var removed: Bool?
+        model.unstage("amount", baseline: "original") { removed = $0 }
+        precondition(removed == false && !model.busy)
+        finishRead(readChoice(localization.localized("host.cancel"))!)
+        precondition(model.canApply)
+
         // Drive the same binding as the native file picker while AppKit
         // still holds a question about the first file.
         let originalRead = askToRead()
@@ -360,7 +755,9 @@ import SwiftUI
         // Presenting and retiring the recovery sheet must leave the editor
         // and its pending changes mounted, even when recovery is unavailable.
         let draftField = field(root)!
+        let behindRecovery = retainedReview()
         let blocked = openRecovery()
+        behindRecovery()
         wait("pending edits did not disable recovery") {
             namedNativeControl(blocked, role: "AXButton",
                                name: localization.localized("host.saveEditor.recovery.preview"))?.enabled == false
@@ -472,47 +869,9 @@ import SwiftUI
             return namedNativeControl(sheet, role: role, name: localization.localized("host.saveEditor.recovery." + suffix))
         }
         func pick(_ role: String, _ id: String) {
-            // Exercise the actual SwiftUI Picker and its enabled native menu
-            // item in AppKit's nested tracking loop, without moving the mouse.
-            var selected = false
-            let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
-                                                                   object: nil, queue: .main) { notification in
-                MainActor.assumeIsolated {
-                    guard let menu = notification.object as? NSMenu else { return }
-                    RunLoop.main.perform(inModes: [.eventTracking]) {
-                        MainActor.assumeIsolated {
-                            defer { menu.cancelTrackingWithoutAnimation() }
-                            guard let index = menu.items.firstIndex(where: { $0.title == id && $0.isEnabled }) else { return }
-                            menu.performActionForItem(at: index)
-                            selected = true
-                        }
-                    }
-                }
-            }
-            defer { NotificationCenter.default.removeObserver(observer) }
-            // SwiftUI's popup node can decline accessibility activation.
-            // Click once in this fixture's own sheet and observe the selection.
-            guard let question = sheet.window, question == window.attachedSheet else {
-                fatalError("missing attached Recovery sheet for \(role)")
-            }
-            var center = NSPoint.zero
-            wait("visible enabled native \(role) picker") {
-                guard question.isVisible, let picker = recoveryControl(role, role: "AXPopUpButton"),
-                      picker.enabled, !picker.frame.isEmpty else { return false }
-                let rect = question.convertFromScreen(picker.frame)
-                center = NSPoint(x: rect.midX, y: rect.midY)
-                return sheet.bounds.contains(sheet.convert(center, from: nil))
-            }
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                guard let event = NSEvent.mouseEvent(
-                    with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: question.windowNumber, context: nil, eventNumber: 0,
-                    clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
-                ) else { fatalError("could not create native \(role) picker event") }
-                question.sendEvent(event)
-            }
+            fileMenu(sheet, localization.localized("host.saveEditor.recovery." + role), id)
             wait("native recovery \(role) selection") {
-                selected && recoveryControl(role, role: "AXPopUpButton")?.valueText == id
+                recoveryControl(role, role: "AXPopUpButton")?.valueText == id
             }
         }
         func selectFiles() {
@@ -527,7 +886,18 @@ import SwiftUI
             pick("target", "main/Damaged.json")
             wait("preview enabled") { model.canPreviewRepair && recoveryControl("preview")?.enabled == true }
         }
+        let sourceMenu = localization.localized("host.saveEditor.recovery.source")
+        let targetMenu = localization.localized("host.saveEditor.recovery.target")
+        let oldSource = fileMenu(sheet, sourceMenu, slot2, choose: false)
+        let oldTarget = fileMenu(sheet, targetMenu, "main/Damaged.json", choose: false)
+        model.refreshRecoveryInventory()
+        wait("Replacement recovery listing") { !model.busy && model.canChooseRepair }
+        oldSource()
+        oldTarget()
+        precondition(model.repairSourceID.isEmpty && model.repairTargetID.isEmpty && !model.canPreviewRepair,
+                     "Old menus repopulated a new recovery listing")
         selectFiles()
+        let beforePreview = fileMenu(sheet, sourceMenu, slot2, choose: false)
         model.confirmRepair() // No write without a preview receipt, even outside the buttons.
         precondition(model.canPreviewRepair)
         func preview() {
@@ -548,6 +918,8 @@ import SwiftUI
                 && recoveryControl("source", role: "AXPopUpButton")?.valueText == "main/Slot1.json"
                 && recoveryControl("target", role: "AXPopUpButton")?.valueText == "main/Damaged.json"
         }
+        beforePreview()
+        precondition(model.repairSourceID == slot1 && model.canPreviewRepair, "Old menu changed the next recovery")
         preview()
         // The peer deliberately reuses the first opaque value. AppKit may
         // retain both old actions even though the visible preview is new.

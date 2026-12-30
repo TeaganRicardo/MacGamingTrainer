@@ -98,13 +98,13 @@ package struct TrainerSaveEditorView: View {
         .onAppear { model.open(language: localization.language) }
         .onChange(of: localization.language) { _, value in model.setLanguage(value) }
         .onChange(of: model.search) { _, _ in model.searchChanged() }
-        .onChange(of: model.selectedSourceID) { _, identifier in
-            guard !identifier.isEmpty, identifier != loadedSourceID else { return }
+        .onChange(of: Data(model.selectedSourceID.utf8)) { _, identifier in
+            guard !identifier.isEmpty, !identifier.elementsEqual(loadedSourceID.utf8) else { return }
             if model.busy {
                 if model.workspaceID != nil { model.selectedSourceID = loadedSourceID }
                 return
             }
-            guard model.sources.contains(where: { $0.id == identifier }) else {
+            guard model.sources.contains(where: { identifier.elementsEqual($0.id.utf8) }) else {
                 model.selectedSourceID = loadedSourceID
                 return
             }
@@ -194,8 +194,7 @@ package struct TrainerSaveEditorView: View {
             subtitle: model.source.map { $0.snapshotId ?? $0.relativePath },
             busy: model.busy || model.queryLoading,
             refreshTitle: text("host.saveEditor.read"),
-            refreshEnabled: !model.busy && !loadedSourceID.isEmpty
-                && model.sources.contains(where: { $0.id == loadedSourceID }),
+            refreshEnabled: !model.busy && model.loadedSourceListed,
             doneTitle: text("host.done"),
             doneEnabled: !model.busy,
             onRefresh: requestCurrentSourceRead,
@@ -206,23 +205,36 @@ package struct TrainerSaveEditorView: View {
     }
 
     private var documentBar: some View {
-        TrainerSaveEditorDocumentBar(
+        // AppKit can finish tracking an old menu after the same paths or
+        // workspace IDs have been reported for a different document.
+        let menu = model.fileMenuIdentity, review = model.reviewIdentity
+        let lifecycle = model.client.backendLifecycleID
+        let current = {
+            menu == model.fileMenuIdentity && review == model.reviewIdentity
+                && lifecycle == model.client.backendLifecycleID
+                && !model.busy && !model.confirmingRead && !model.confirmingClose && !showingRecovery
+        }
+        return TrainerSaveEditorDocumentBar(
             sourceLabel: text("host.saveEditor.readSourcePicker"),
             sourcePlaceholder: text("host.saveEditor.chooseSource"),
-            sourceSelection: $model.selectedSourceID,
+            sourceSelection: Binding(
+                get: { model.selectedSourceID },
+                set: { if current(), !$0.isEmpty { model.selectedSourceID = $0 } }
+            ),
             sources: sourceOptions,
             sourceEnabled: !model.busy,
             sourceRefreshTitle: text("host.saveEditor.refreshFiles"),
-            onRefreshSources: { model.refreshInventory() },
+            onRefreshSources: { if current() { model.refreshInventory() } },
             targetLabel: text("host.saveEditor.target"),
             targetPlaceholder: text("host.saveEditor.chooseTarget"),
             targetSelection: Binding(
                 get: { model.selectedTargetID },
-                set: { model.selectTarget($0, baseline: model.baselineGeneration) }
+                set: { if current() { model.selectTarget($0, baseline: model.baselineGeneration) } }
             ),
             targets: targetOptions,
             targetEnabled: model.canSelectTarget
         )
+        .id(menu)
     }
 
     @ViewBuilder
@@ -251,6 +263,11 @@ package struct TrainerSaveEditorView: View {
         }
     }
 
+    private func refreshRows() {
+        model.query(offset: model.offset)
+        if !model.hasCurrentReview { model.refreshReview() }
+    }
+
     private var workbenchBar: some View {
         TrainerSaveEditorWorkbenchBar(
             search: $model.search,
@@ -262,10 +279,7 @@ package struct TrainerSaveEditorView: View {
         ) {
             domainPicker
         } trailing: {
-            Button {
-                model.query(offset: model.offset)
-                if !model.hasCurrentReview { model.refreshReview() }
-            } label: {
+            Button(action: refreshRows) {
                 TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
@@ -341,7 +355,33 @@ package struct TrainerSaveEditorView: View {
         return model.rows.map { Data($0.ownerId.utf8) }.filter { found.insert($0).inserted }
     }
 
-    private var results: some View {
+    private enum ResultsAnchor { case top }
+
+    private func resultsScroll<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let rows = content()
+        return ScrollViewReader { proxy in
+            ScrollView {
+                rows.id(ResultsAnchor.top)
+            }
+            .onChange(of: model.resultLocation) { _, _ in
+                proxy.scrollTo(ResultsAnchor.top, anchor: .top)
+            }
+        }
+    }
+
+    @ViewBuilder private var results: some View {
+        if model.workspaceID != nil, model.failures["query"] != nil, model.rows.isEmpty {
+            TrainerSecondaryActionButton(
+                title: text("host.saveEditor.refreshRows"), enabled: !model.hasWorkspaceLock,
+                widthRole: .sheet, action: refreshRows
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            resultPage
+        }
+    }
+
+    private var resultPage: some View {
         TrainerSaveEditorResultContainer(
             phase: resultPhase,
             sourcePrompt: text("host.saveEditor.chooseSource"),
@@ -349,7 +389,7 @@ package struct TrainerSaveEditorView: View {
         ) {
             let domainTitle = model.selectedDomain?.title ?? text("host.saveEditor.domain")
             let domainIcon = model.selectedDomain.flatMap { domainIcons[$0.id] } ?? TrainerSemanticIcon.Section.inventory
-            ScrollView {
+            resultsScroll {
                 LazyVStack(alignment: .leading, spacing: theme.pageSpacing) {
                     TrainerSection(title: domainTitle, icon: domainIcon) {
                         ForEach(owners, id: \.self) { ownerID in
@@ -391,10 +431,10 @@ package struct TrainerSaveEditorView: View {
     }
 
     private var paging: some View {
-        let start = model.total == 0 ? 0 : model.offset + 1
-        let end = min(model.total, model.offset + model.rows.count)
+        let summary = model.rows.isEmpty ? "0 / \(model.total)"
+            : "\(model.offset + 1)–\(model.offset + model.rows.count) / \(model.total)"
         return TrainerSaveEditorPagingBar(
-            summary: "\(start)–\(end) / \(model.total)",
+            summary: summary,
             previousTitle: text("host.saveEditor.previous"),
             nextTitle: text("host.saveEditor.next"),
             canPrevious: model.canPreviousPage,
@@ -408,7 +448,8 @@ package struct TrainerSaveEditorView: View {
         let baseline = model.review.baselineGeneration
         let identity = model.reviewIdentity
         let accepts = {
-            model.hasCurrentReview && model.language == localization.language && identity == model.reviewIdentity
+            !showingRecovery && model.editingRow == nil && model.reviewMatchesSelection
+                && model.hasCurrentReview && model.language == localization.language && identity == model.reviewIdentity
         }
         return VStack(alignment: .leading, spacing: theme.controlPadding) {
             TrainerSaveEditorReviewHeader(
@@ -541,6 +582,11 @@ private struct TrainerSaveEditorFieldRow: View {
     private var displayValue: String { pending?.after ?? row.displayValue }
     private var editable: Bool { model.canEdit(row) }
 
+    private func openDetail() {
+        guard model.isCurrentRow(row, workspace: workspace) else { return }
+        model.detail(row.id, baseline: row.baselineGeneration)
+    }
+
     var body: some View {
         let warningHelp = row.warning.flatMap { $0.isEmpty ? nil : $0 } ?? ""
         VStack(alignment: .leading, spacing: 4) {
@@ -558,14 +604,13 @@ private struct TrainerSaveEditorFieldRow: View {
                     }
                 }
                 if row.hasDetail == true && !row.editable {
-                    TrainerSecondaryActionButton(title: text("host.saveEditor.detail"), enabled: model.canBrowse, widthRole: .sheet) {
-                        model.detail(row.id, baseline: row.baselineGeneration)
-                    }
+                    TrainerSecondaryActionButton(title: text("host.saveEditor.detail"), enabled: model.canBrowse,
+                                                 widthRole: .sheet, action: openDetail)
                 }
                 if editable && row.operations.contains("unset") {
                     TrainerOverflowMenu(enabled: editable) {
                         Button(text("host.saveEditor.unset"), role: .destructive) {
-                            model.stage(row.id, operation: "unset", workspace: workspace, baseline: row.baselineGeneration)
+                            model.stage(row, operation: "unset", workspace: workspace)
                         }
                     }
                 }
@@ -622,8 +667,7 @@ private struct TrainerSaveEditorFieldRow: View {
                 }, menuTitle: row.name, toolTip: warningHelp
             ) { value in
                 guard let index = Int(value), row.choices.indices.contains(index) else { return }
-                model.stage(row.id, operation: "set", value: row.choices[index].value.anyObject,
-                            workspace: workspace, baseline: row.baselineGeneration)
+                model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
             }
             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
         } else if !row.choices.isEmpty {
@@ -633,13 +677,7 @@ private struct TrainerSaveEditorFieldRow: View {
                     get: { row.choices.firstIndex(where: { $0.value == effectiveValue }) ?? -1 },
                     set: { index in
                         guard row.choices.indices.contains(index) else { return }
-                        model.stage(
-                            row.id,
-                            operation: "set",
-                            value: row.choices[index].value.anyObject,
-                            workspace: workspace,
-                            baseline: row.baselineGeneration
-                        )
+                        model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
                     }
                 )
             ) {
@@ -659,31 +697,29 @@ private struct TrainerSaveEditorFieldRow: View {
                 enabled: editable,
                 helpText: warningHelp ?? row.name
             ) { newValue in
-                model.stage(
-                    row.id,
-                    operation: "set",
-                    value: newValue,
-                    workspace: workspace,
-                    baseline: row.baselineGeneration
-                )
+                model.stage(row, operation: "set", value: newValue, workspace: workspace)
             }
         } else if (row.valueType == "integer" || row.valueType == "number" || row.valueType == "string"),
                   let scalar = scalarTextOrEmptyIfUnset(effectiveValue) {
             TrainerTextField(
                 title: row.name,
-                text: Binding(get: { model.textDraft(row) ?? scalar },
-                              set: { model.updateTextDraft($0.utf8.elementsEqual(scalar.utf8) ? nil : $0, row: row, workspace: workspace) }),
+                text: Binding(get: { model.textDraft(row) ?? scalar }, set: { text in
+                    guard let current = model.currentScalarRow(row, workspace: workspace) else { return }
+                    model.updateTextDraft(text.utf8.elementsEqual(scalar.utf8) ? nil : text, row: current, workspace: workspace)
+                }),
                 helpText: warningHelp,
                 onEditingChanged: { active in
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: active)
                 },
                 onCommit: { completed in
-                    guard !model.confirmingClose else { return completed.text }
+                    guard !model.confirmingClose, let current = model.currentScalarRow(row, workspace: workspace) else {
+                        return completed.text
+                    }
                     guard completed.changed || !completed.text.utf8.elementsEqual(scalar.utf8) else {
                         return model.textDraft(row) ?? (row.editorText(effectiveValue) ?? "")
                     }
                     return model.commitText(
-                        row,
+                        current,
                         completion: completed,
                         workspace: workspace,
                         localize: localization.string
@@ -702,10 +738,9 @@ private struct TrainerSaveEditorFieldRow: View {
                 title: text(row.typedText ? "host.saveEditor.editTypedText" : "host.saveEditor.editJson"),
                 enabled: editable,
                 widthRole: .sheet,
-                helpText: warningHelp
-            ) {
-                model.detail(row.id, baseline: row.baselineGeneration)
-            }
+                helpText: warningHelp,
+                action: openDetail
+            )
         }
     }
 }

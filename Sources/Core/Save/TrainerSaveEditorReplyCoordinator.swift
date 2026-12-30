@@ -26,7 +26,7 @@ package final class TrainerSaveEditorReplyCoordinator {
         fileprivate let baselineGeneration: String?
     }
 
-    private var epoch = UUID()
+    private(set) var epoch = UUID()
     private(set) var backendGeneration = UUID()
     package private(set) var documentBackendGeneration: UUID?
     private var revisions: [Lane: UInt64] = [:]

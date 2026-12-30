@@ -69,7 +69,12 @@ package final class TrainerModuleServices: ObservableObject {
     package let refreshTargetPresence: @MainActor () -> Void
     package let launch: TrainerGameLaunch
     @Published package internal(set) var targetObservation: TrainerTargetObservation {
-        didSet { if targetObservation.isRunning { launch.gameAppeared() } }
+        didSet {
+            if targetObservation.isRunning {
+                launch.gameAppeared()
+                feedback.setLaunchUnconfirmed(false)
+            }
+        }
     }
     @Published package private(set) var backendStatus: TrainerBackendStatus
     package let backendStatusTransitions = PassthroughSubject<
@@ -81,6 +86,7 @@ package final class TrainerModuleServices: ObservableObject {
          logSink: TrainerLogSink, targetObservation: TrainerTargetObservation,
          feedback: TrainerFeedbackCenter? = nil,
          diagnostics: TrainerDiagnosticsService? = nil,
+         launch: TrainerGameLaunch? = nil,
          refreshTargetPresence: @escaping @MainActor () -> Void = {}) {
         let resolvedFeedback = feedback ?? TrainerFeedbackCenter(initialStatus: session.currentStatus)
         let resolvedDiagnostics = diagnostics ?? TrainerDiagnosticsService(
@@ -93,7 +99,7 @@ package final class TrainerModuleServices: ObservableObject {
         self.diagnostics = resolvedDiagnostics
         saveManager = TrainerSaveManagerModel(session: session)
         self.refreshTargetPresence = refreshTargetPresence
-        launch = TrainerGameLaunch(expired: refreshTargetPresence)
+        self.launch = launch ?? TrainerGameLaunch()
         self.targetObservation = targetObservation
         self._backendStatus = Published(initialValue: session.currentStatus)
         self.statusObserver = session.observeStatus { [weak self] previous, current in
@@ -110,10 +116,17 @@ package final class TrainerModuleServices: ObservableObject {
 
     /// Let `send` open the game once. It must report the request's result.
     /// Nothing is sent while the game runs or an earlier launch is pending.
-    package func launchGame(_ send: (_ completion: @escaping (Bool) -> Void) -> Void) {
+    package func launchGame(afterExpiry: @escaping @MainActor () -> Void = {},
+                            _ send: (_ completion: @escaping (Bool) -> Void) -> Void) {
         refreshTargetPresence()
         guard !targetObservation.isRunning, launch.begin() else { return }
-        send { [launch] success in launch.finish(success: success) }
+        feedback.setLaunchUnconfirmed(false)
+        send { [launch, refreshTargetPresence] success in
+            launch.finish(success: success) {
+                refreshTargetPresence()
+                afterExpiry()
+            }
+        }
     }
 
     package func exportDiagnosticReply(
