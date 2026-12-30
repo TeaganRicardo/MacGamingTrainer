@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "referencePack.section.rewards": "奖励",
+    "referencePack.resetPower": "恢复{0}默认值",
     "referencePack.gold": "金币",
     "referencePack.gifts": "已收到的礼物",
     "referencePack.enabled": "示例开关",

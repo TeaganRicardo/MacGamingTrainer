@@ -20,7 +20,7 @@ final class ReferencePackWorker: WorkerAdapter {
     private static let skills = [("strike", "attack"), ("volley", "attack"), ("block", "defense")]
     private static let charms = ["ember", "frost", "echo"]
     private static let ranges: [String: ClosedRange<Double>] = [
-        "health": 1...100, "arrows": 0...20, "power": 0.25...3, "speed": 0.25...3, "luck": 0...100,
+        "health": 1...100, "arrows": 0...20, "power": 0.25...3, "gameSpeed": 0.25...3, "luck": 0...100,
     ]
     /// Luck has no percentage of its own until the player sets one.
     private static let nativeLuck = -1.0
@@ -30,7 +30,7 @@ final class ReferencePackWorker: WorkerAdapter {
     private var enabled = false
     private var gold: Int64 = 100
     private var gifts: Int64 = 0
-    private var values = ["health": 80, "arrows": 5, "power": 1, "speed": 1, "luck": nativeLuck]
+    private var values = ["health": 80, "arrows": 5, "power": 1, "gameSpeed": 1, "luck": nativeLuck]
     private var slots = ["main": Item(id: "sword"), "side": Item(id: "bow")]
     private var slot = "main"
     private var learned: Set<String> = []
@@ -83,7 +83,10 @@ final class ReferencePackWorker: WorkerAdapter {
             "takeQuality": .init(list: "qualities", selected: .string("plain")),
             "item": .init(choices: items),
         ]
-        for (id, value) in values { controls[id] = .init(value: BackendValue(number: value)) }
+        for (id, value) in values {
+            controls[id] = .init(value: BackendValue(number: value),
+                                 readback: id == "gameSpeed" || id == "power" ? .init(kind: .setting) : nil)
+        }
         controls["health"]?.maximum = BackendValue(number: Self.ranges["health"]!.upperBound)
         controls["arrows"]?.capacity = Int(Self.ranges["arrows"]!.upperBound)
         return WorkbenchState(
@@ -184,7 +187,7 @@ final class ReferencePackWorker: WorkerAdapter {
             )
         case .disableAll:
             enabled = false
-            values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
+            values.merge(["power": 1, "gameSpeed": 1, "luck": Self.nativeLuck]) { $1 }
         default: throw WorkerFailure.invalid("unknown reference-pack command")
         }
         return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .independent)

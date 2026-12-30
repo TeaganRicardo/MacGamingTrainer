@@ -1537,7 +1537,7 @@ private func changes(_ app: Journey, game: String) throws {
     var sounds: [TrainerHotkeyFeedback] = [], steps: [Bool] = []
     available.model.performShortcut("increaseGameSpeed", play: { sounds.append($0) }, receipt: { steps.append($0) })
     app.wait("the unconfirmed speed receipt and read-only reconciliation") {
-        !steps.isEmpty && !available.backendStatus.busy && app.value("speed")?.number == 1.1
+        !steps.isEmpty && !available.backendStatus.busy && app.value("gameSpeed")?.number == 1.1
     }
     guard steps == [false], sounds == [.unconfirmed], count("fixture_speed_unknown") == 1,
           available.backendStatus.outcomeRevision == beforeSpeed &+ 1, !available.backendStatus.requiresTargetRestart,

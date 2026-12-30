@@ -79,7 +79,7 @@ class PackRootResolutionTests(unittest.TestCase):
                     commands.append(dict(name=command, timeoutSeconds=6.0, requiresTrustedTarget=trusted,
                                          supportsOfflineIntent=False, requiresTargetOwnership=ownership))
                 declaration.write_text(json.dumps(commands), encoding="utf-8")
-                for file in [path for path in module.rglob("*") if path.is_file()]:
+                for file in [path for path in module.rglob("*") if path.is_file() and path.suffix != ".icns"]:
                     text = file.read_text(encoding="utf-8")
                     for before, after in changes.items():
                         text = text.replace(before, after)
@@ -194,7 +194,7 @@ class PackRootResolutionTests(unittest.TestCase):
             try trace(request.command)
             enabled = false
             live = false
-            values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
+            values.merge(["power": 1, "gameSpeed": 1, "luck": Self.nativeLuck]) { $1 }
             try Data("disabled".utf8).write(to: fixtureDirectory.appendingPathComponent("fixture-intent-cleared"), options: .atomic)
             let localCrash = fixtureDirectory.appendingPathComponent("fixture-local-reset-crash")
             if FileManager.default.fileExists(atPath: localCrash.path) {
@@ -239,7 +239,7 @@ class PackRootResolutionTests(unittest.TestCase):
                     .asCompletedUnconfirmed.aboutEarlierAction(requestID: "fixture-earlier-edit")
             }"""
             observed["values[field] = value"] = """values[field] = value
-            if fixtureObservedReadiness && field == "speed" {
+            if fixtureObservedReadiness && field == "gameSpeed" {
                 try trace("fixture_speed_unknown")
                 throw WorkerFailure("outcome_unknown", "host.backend.error.outcomeUnknown").asCompletedUnconfirmed
             }"""
@@ -249,8 +249,8 @@ class PackRootResolutionTests(unittest.TestCase):
             if FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-intent-cleared").path),
                params["enabled"] == .bool(true) { try trace("stale_restore") }
 """
-            observed['values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }\n        default:'] = """
-            values.merge(["power": 1, "speed": 1, "luck": Self.nativeLuck]) { $1 }
+            observed['values.merge(["power": 1, "gameSpeed": 1, "luck": Self.nativeLuck]) { $1 }\n        default:'] = """
+            values.merge(["power": 1, "gameSpeed": 1, "luck": Self.nativeLuck]) { $1 }
             if FileManager.default.fileExists(atPath: fixtureDirectory.appendingPathComponent("fixture-reset-crash").path) {
                 try Data("disabled".utf8).write(to: fixtureDirectory.appendingPathComponent("fixture-intent-cleared"), options: .atomic)
                 exit(7)
@@ -346,8 +346,9 @@ class PackRootResolutionTests(unittest.TestCase):
             renamed = source("moved", "3.1.0", {"referencePack.": "movedPack."})
             taking = source("taking", "2.0.0", {"reference_pack": "other_pack", game.name: "mgt-othergame"})
             for name, module in (("moved", renamed), ("taking", taking)):
-                for resource in ("workbench.json", *(path.name for path in module.glob("*_pack.*.json"))):
-                    shutil.copyfile(module / resource, packs / name / resource)
+                for resource in json.loads((module / "module.json").read_bytes())["appResources"]:
+                    if resource["destination"].endswith(".json"):
+                        shutil.copyfile(module / resource["source"], packs / name / resource["destination"])
                 variant(name, module)
 
             harness = tmp / "PackLifecycleJourney"
@@ -420,16 +421,6 @@ class PackRootResolutionTests(unittest.TestCase):
             "categories": [{"id": "data", "title": "referencePack.gold", "icon": "box"}],
             "ruleIcons": {"count": "chart"},
         }
-        # A declared reset is a secondary action on the actual mounted
-        # percent card, not a test-only primary button.
-        power = next(metric for metric in workbench_plan["sections"][0]["groups"][0]["metrics"]
-                     if metric["id"] == "power")
-        power["resetTitle"] = "referencePack.resetPower"
-        for language, title in (("en", "Restore {0} to Default"), ("zh-CN", "恢复{0}默认值")):
-            strings = source / f"reference_pack.{language}.json"
-            table = json.loads(strings.read_text())
-            table["entries"]["referencePack.resetPower"] = title
-            strings.write_text(json.dumps(table, ensure_ascii=False))
         workbench.write_text(json.dumps(workbench_plan))
         commands = source / "commands.json"
         command_plan = json.loads(commands.read_text())

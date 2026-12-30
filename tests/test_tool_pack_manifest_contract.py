@@ -1291,6 +1291,7 @@ done
                     "command": "fixture_passive_status", "params": {"diagnostics": True}}
 
             def optional_roles(plan: dict, _: dict) -> None:
+                plan["shortcuts"]["slots"].remove("disableAll")
                 for name in ("disableAll", "localDisableAll", "quit", "localQuit"):
                     plan["session"].pop(name)
 
@@ -1391,14 +1392,18 @@ done
             self.assertEqual(declared["capabilities"]["workbench"], "workbench.json")
             self.assertIn("workbench_v1", declared["requiredCoreCapabilities"])
             workbench = pack / "workbench.json"
-            original = workbench.read_text(encoding="utf-8")
+            # Exercise implicit shortcut ordering and optional reset labels as well as the starter defaults.
+            implicit = json.loads(workbench.read_bytes())
+            implicit.pop("shortcuts")
+            implicit["sections"][0]["groups"][0]["metrics"][4].pop("resetTitle")
+            original = json.dumps(implicit)
             chinese = pack / "reference_pack.zh-CN.json"
 
             def metric(plan: dict, index: int = 0) -> dict:
                 return plan["sections"][0]["groups"][0]["metrics"][index]
 
             def row(plan: dict, index: int = 0) -> dict:
-                return plan["sections"][1]["groups"][0]["rows"][index]
+                return own(plan, ("enabled", "addGold")[index])
 
             def own(plan: dict, control: str) -> dict:
                 """A row of the new kinds, by its ID."""
@@ -1485,7 +1490,7 @@ done
                 "referencePack.noMetricTerm is not in both string tables":
                     lambda plan: metric(plan)["searchTerms"].append("referencePack.noMetricTerm"),
                 "referencePack.noRowTerm is not in both string tables":
-                    lambda plan: own(plan, "speed").update(searchTerms=["referencePack.noRowTerm"]),
+                    lambda plan: own(plan, "gameSpeed").update(searchTerms=["referencePack.noRowTerm"]),
                 # Offline requests are checked like the connected ones.
                 "enabled uses the undeclared command save": lambda plan: row(plan)["action"]["offline"].update(command="save"),
                 "enabled sends value twice": lambda plan: row(plan)["action"]["offline"].update(params={"value": True}),
@@ -1508,7 +1513,7 @@ done
                 "luck needs a reset value": lambda plan: own(plan, "luck")["percent"].pop("reset"),
                 "luck has invalid bounds": lambda plan: own(plan, "luck")["percent"].update(minimum=101),
                 "Unknown workbench percent for select": lambda plan: own(plan, "slot").update(percent={"minimum": 0, "maximum": 1}),
-                "Unknown workbench shortcut for speed": lambda plan: own(plan, "speed").update(shortcut=True),
+                "Unknown workbench shortcut for speed": lambda plan: own(plan, "gameSpeed").update(shortcut=True),
                 "Unknown workbench retainsSelection for select": lambda plan: own(plan, "slot").update(retainsSelection=True),
                 "Unknown workbench repeatable for select": lambda plan: own(plan, "slot").update(repeatable=True),
                 "addGold repeatable actions cannot be destructive": lambda plan: own(plan, "addGold").update(repeatable=True, destructive=True),
@@ -1517,10 +1522,10 @@ done
                 "Unknown workbench sorted for action": lambda plan: own(plan, "setLevel").update(sorted=True),
                 "Unknown workbench destructive for select": lambda plan: own(plan, "slot").update(destructive=True),
                 "slot needs a valueParam": lambda plan: own(plan, "slot")["action"].pop("valueParam"),
-                "speed needs a group of its own": lambda plan: plan["sections"][1]["groups"][0]["rows"].append(
+                "gameSpeed needs a group of its own": lambda plan: plan["sections"][1]["groups"][0]["rows"].append(
                     plan["sections"][1]["groups"].pop(1)["rows"][0]),
                 "declare game speed once": lambda plan: plan["sections"][1]["groups"].append(
-                    {"kind": "rows", "rows": [{**own(plan, "speed"), "id": "secondSpeed"}]}),
+                    {"kind": "rows", "rows": [{**own(plan, "gameSpeed"), "id": "secondSpeed"}]}),
                 "disableAll is the name of a shortcut of Core": lambda plan: row(plan, 1).update(id="disableAll"),
                 "layoutVersion is the name of a shortcut of Core": lambda plan: row(plan, 1).update(id="layoutVersion"),
                 "declare at most 100 shortcuts": lambda plan: plan["sections"][1]["groups"][0]["rows"].extend(
@@ -1714,13 +1719,13 @@ done
 
             for low, high in [(0, 1000), (10, 500)]:
                 declared = json.loads(original)
-                own(declared, "speed")["percent"] = {"minimum": low, "maximum": high, "step": None, "factor": True, "reset": 1}
+                own(declared, "gameSpeed")["percent"] = {"minimum": low, "maximum": high, "step": None, "factor": True, "reset": 1}
                 metric(declared, 4)["edit"]["percent"]["step"] = None
                 reseal(workbench, json.dumps(declared))
                 self.run_tool("verify-pack", pack)
-            own(declared, "speed")["percent"] = {"minimum": 10, "maximum": 500, "step": None, "factor": True, "reset": 0}
+            own(declared, "gameSpeed")["percent"] = {"minimum": 10, "maximum": 500, "step": None, "factor": True, "reset": 0}
             reseal(workbench, json.dumps(declared))
-            verify_refused("speed has a speed reset outside its editable range.")
+            verify_refused("gameSpeed has a speed reset outside its editable range.")
             declared = json.loads(original)
             own(declared, "luck")["percent"]["reset"] = None
             own(declared, "luck")["pairedAction"] = {"id": "pairedLuck", "button": "referencePack.gold", "shortcut": True, "shortcutTitle": "referencePack.health", "action": {"command": "status"}}
