@@ -77,11 +77,11 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     let row = model.workbench.rows[0]
     func report(blocked: Bool = false, owner: String? = nil, selected: String? = "A",
                 latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false,
-                subject: [String: Any]? = nil) {
+                subject: [String: Any]? = nil, other: String = "B") {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
             "pick": ["latched": latched],
-            "choice": ["choices": includeB ? [["id": "A"], ["id": "B"]] : [["id": "A"]]],
+            "choice": ["choices": includeB ? [["id": "A"], ["id": other]] : [["id": "A"]]],
             "subject": subject ?? ["value": "A", "choices": [["id": "A"], ["id": "B"]]],
             "current": ["value": 12, "maximum": 21], "maximum": ["value": 21], "multiplier": ["value": 1],
             "relative": ["value": 1], "clear": [:], "cleanup": [:],
@@ -154,23 +154,23 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     }
     guard let select = model.workbench.rows.first(where: { $0.id == "subject" }) else { fail("missing select row") }
     func queuedSelection(_ choices: [[String: Any]], value: String = "A", refused: Bool = false,
-                         owner: String? = "same", replacement: String? = "same") -> Int {
-        report(owner: owner)
+                         owner: String? = "same", replacement: String? = "same", pick: String = "B") -> Int {
+        report(owner: owner, subject: ["value": "A", "choices": [["id": "A"], ["id": pick]]])
         let generation = model.controlGeneration(select.id)
         let before = edits().count
         var subject: [String: Any] = ["choices": choices, "value": value]
         if refused { subject["issue"] = ["key": "stub.disabled"] }
         session.send("read", operation: "fixture.read", interaction: .observation,
                      reply: { _ in report(owner: replacement, subject: subject) })
-        model.select("B", in: select, generation: generation)
+        model.select(pick, in: select, generation: generation)
         guard waitUntil(waitBudget, { session.hasNothingPending }),
               (owner == replacement) == (generation == model.controlGeneration(select.id)) else {
             fail("queued selection changed owner or did not settle")
         }
         let delivered = edits().dropFirst(before)
-        guard delivered.allSatisfy({ $0["value"] as? String == "B" && $0["item"] as? String == owner }) else {
-            fail("wrong queued selection: \(delivered)")
-        }
+        guard delivered.allSatisfy({
+            ($0["value"] as? String)?.utf8.elementsEqual(pick.utf8) == true && $0["item"] as? String == owner
+        }) else { fail("wrong queued selection: \(delivered)") }
         return delivered.count
     }
     let a = ["id": "A"], b = ["id": "B"]
@@ -180,11 +180,38 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         queuedSelection([a, b], owner: nil), queuedSelection([a, b], owner: nil, replacement: nil),
     ]
     guard selections == [1, 0, 0, 0, 0, 0, 1] else { fail("queued selection remained stale: \(selections)") }
+    // Canonically equivalent replacements can be the only change in a report.
+    let composed = "é", decomposed = "e\u{301}"
+    let encoded = [a, ["id": decomposed]]
+    let oldSelection = queuedSelection(encoded, pick: composed)
+    let freshSelection = queuedSelection(encoded, pick: decomposed)
 
     // A read can replace the pick or reverse the button without changing its
     // binding. A submitted explicit choice survives the normal draft reset.
     guard let pick = model.workbench.rows.first(where: { $0.id == "pick" }),
           let input = pick.inputs.first else { fail("missing action picker") }
+    func encodedPick(draft: Bool, fresh: Bool) -> Int {
+        model.dropDrafts(of: pick.id)
+        report(owner: "same", selected: draft ? "A" : composed, other: composed)
+        if draft { model.choose(composed, for: input, in: pick, generation: model.inputGeneration(input, in: pick)) }
+        let intent = model.actionIntent(pick), generation = model.controlGeneration(pick.id)
+        guard intent.picks[input.id]?.utf8.elementsEqual(composed.utf8) == true else { fail("missing initial option") }
+        report(owner: "same", selected: draft ? "A" : decomposed, other: decomposed)
+        if draft, model.actionIntent(pick).picks[input.id] != "A" { fail("retired draft claimed a new option") }
+        if fresh { model.choose(decomposed, for: input, in: pick, generation: model.inputGeneration(input, in: pick)) }
+        let before = edits().count
+        model.perform(pick, intent: fresh ? model.actionIntent(pick) : intent, generation: generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("encoded action did not settle") }
+        let delivered = edits().dropFirst(before)
+        if fresh, !delivered.allSatisfy({ ($0["picked"] as? String)?.utf8.elementsEqual(decomposed.utf8) == true }) {
+            fail("fresh action sent a retired option ID")
+        }
+        return delivered.count
+    }
+    let identities = [oldSelection, freshSelection, encodedPick(draft: false, fresh: false),
+                      encodedPick(draft: true, fresh: false), encodedPick(draft: true, fresh: true)]
+    guard identities == [0, 1, 0, 0, 1] else { fail("stale wire selection: \(identities)") }
+
     func queuedPick(draft: Bool = false, fallback: Bool = false, refresh: @escaping () -> Void) -> [String] {
         report(owner: "same", fallback: fallback)
         let generation = model.controlGeneration(pick.id)
