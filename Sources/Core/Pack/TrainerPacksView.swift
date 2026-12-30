@@ -25,6 +25,9 @@ package struct TrainerPacksView: View {
             EmptyView()
         } content: {
             VStack(alignment: .leading, spacing: theme.sheetSpacing) {
+                if library.unlisted {
+                    TrainerInlineNotice(color: theme.warning) { Text(localization.localized("host.modules.unavailable")) }
+                }
                 if let notice = library.notice {
                     TrainerInlineNotice(color: theme.warning) { Text(localization.string(notice)) }
                 }
@@ -41,8 +44,8 @@ package struct TrainerPacksView: View {
                         .help(row.detail ?? "")
                         Spacer(minLength: 0)
                         TrainerSecondaryActionButton(title: localization.localized("host.modules.remove"),
-                                                     enabled: !row.status.isRemoving, role: .destructive) {
-                            guard active, !row.status.isRemoving else { return }
+                                                     enabled: !library.unlisted && !row.status.isRemoving, role: .destructive) {
+                            guard active, !library.unlisted, !row.status.isRemoving else { return }
                             library.remove(row)
                         }
                         .accessibilityIdentifier("host.modules.remove.\(row.id)")
@@ -57,6 +60,12 @@ package struct TrainerPacksView: View {
                 TrainerSecondaryActionButton(title: localization.localized("host.modules.showFolder")) {
                     guard active else { return }
                     library.showFolder()
+                }
+                if library.unlisted {
+                    TrainerSecondaryActionButton(title: localization.localized("host.refresh")) {
+                        guard active else { return }
+                        library.retryListing()
+                    }
                 }
                 Spacer(minLength: 0)
                 TrainerPrimaryActionButton(title: localization.localized("host.done"), action: done)

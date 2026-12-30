@@ -737,10 +737,11 @@ private func holdCopy(_ directory: URL) throws {
 }
 
 @MainActor
-private func withPacksSheet(_ app: Journey, retainingRemoveID: String? = nil, _ inspect: (NSView) -> Void) {
+private func withPacksSheet(_ app: Journey, retainingRemoveID: String? = nil,
+                            _ inspect: (NSView) throws -> Void) rethrows {
     // This journey simulates multiple process restarts in one run. Drain
     // the dismissed AppKit sheet before retiring its library and copy leases.
-    autoreleasepool {
+    try autoreleasepool {
         enableNativeAccessibility()
         let host = NSHostingView(rootView: Color.clear
             .modifier(TrainerPacksPresentation(library: app.library))
@@ -788,7 +789,7 @@ private func withPacksSheet(_ app: Journey, retainingRemoveID: String? = nil, _ 
         } else {
             sheet = open()
         }
-        inspect(sheet)
+        try inspect(sheet)
         guard namedNativeControl(sheet, role: "AXButton", name: done)?.press() == true else {
             fail("Missing Modules Done button")
         }
@@ -882,10 +883,50 @@ private func coldStart(_ packs: URL) throws {
     }
     let games = app.application.contexts.map { ObjectIdentifier($0) }
     // The names can be read, but not what they stand for.
-    try allow(0o600)
-    app.install("damaged")
-    app.wait("the items that cannot be read") { unlisted() }
-    try allow(0o755)
+    try withPacksSheet(app) { sheet in
+        let strings = app.localization
+        func remove(_ id: String) -> NativeAccessibilityControl? {
+            namedNativeControl(sheet, role: "AXButton", name: "host.modules.remove." + id)
+        }
+        @MainActor func refresh() -> NativeAccessibilityControl? {
+            namedNativeControl(sheet, role: "AXButton", name: strings.localized("host.refresh"))
+        }
+        @MainActor func warning() -> Bool {
+            namedNativeControl(sheet, role: "AXStaticText", name: strings.localized("host.modules.unavailable")) != nil
+        }
+        guard let original = remove(Journey.other), original.enabled, let reviewed = app.row(Journey.other),
+              !warning(), refresh() == nil else { fail("Unexpected Modules controls before a failed scan") }
+        try allow(0o600)
+        app.install("damaged")
+        app.wait("the items that cannot be read") { unlisted() && app.library.notice != nil }
+        let notice = app.library.notice
+        for language in [TrainerPresentationLanguage.zhCN, .en] {
+            strings.language = language
+            app.wait("localized folder warning and disabled removals in \(language)") {
+                sheet.layoutSubtreeIfNeeded()
+                return warning() && refresh()?.enabled == true &&
+                    remove(Journey.game)?.enabled == false && remove(Journey.other)?.enabled == false
+            }
+        }
+        let disabled = remove(Journey.other)!
+        _ = original.press()
+        guard app.library.notice == notice else { fail("Retained Remove acted on an unreadable folder") }
+        try allow(0o755)
+        guard refresh()?.press() == true else { fail("Could not retry the listing") }
+        app.wait("recovered Modules actions") {
+            sheet.layoutSubtreeIfNeeded()
+            return !warning() && refresh() == nil && remove(Journey.other)?.enabled == true
+        }
+        // Even an identical listing needs newly reviewed actions. Removal
+        // clears the earlier drop notice synchronously before touching disk.
+        _ = original.press()
+        _ = disabled.press()
+        app.library.remove(reviewed)
+        guard app.library.notice == notice, app.status(Journey.other) == .installed,
+              remove(Journey.other)?.object !== original.object else {
+            fail("A previous listing could remove a game after the folder recovered")
+        }
+    }
     guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("Unreadable items removed a game") }
     // Nor does a removal that was waiting go on from what the folder held before.
     let item = store.directory.appendingPathComponent("reference_pack.mgtpack")

@@ -23,6 +23,7 @@
 "host.modules.showFolder" = "Show Modules Folder";
 "host.modules.starting" = "Starting…";
 "host.modules.title" = "Game Modules";
+"host.modules.unavailable" = "The Modules folder couldn’t be read. The list may be out of date. Check access, then refresh.";
 "host.modules.updating" = "Version {0} is ready.";
 "host.gameLibrary" = "Game Library";
 "host.language" = "Language";
