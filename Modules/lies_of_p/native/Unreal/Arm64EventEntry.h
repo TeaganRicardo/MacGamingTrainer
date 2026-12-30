@@ -10,6 +10,51 @@
 #include <mach/arm/thread_status.h>
 
 #if defined(__arm64__) || defined(__aarch64__)
+// A complete suspended-peer set is the same authority for code and data
+// patches. Keep the enumeration and guaranteed release in one place.
+typedef struct {
+    thread_act_t self, threads[512];
+    mach_msg_type_number_t count;
+    bool complete, overflow;
+} LOPPatchPeers;
+
+static inline void lop_suspend_peers(LOPPatchPeers *peers, uint64_t deadline) {
+    *peers=(LOPPatchPeers){.self=mach_thread_self()};
+    for(unsigned pass=0; pass<8 && !peers->complete && !peers->overflow &&
+        mgt_mailbox_monotonic_ns()<deadline; ++pass) {
+        thread_act_array_t list=NULL;
+        mach_msg_type_number_t size=0;
+        if(task_threads(mach_task_self(),&list,&size)!=KERN_SUCCESS) break;
+        peers->complete=true;
+        for(mach_msg_type_number_t i=0;i<size;++i) {
+            bool known=list[i]==peers->self;
+            for(mach_msg_type_number_t j=0;!known && j<peers->count;++j) known=list[i]==peers->threads[j];
+            if(!known) {
+                peers->complete=false;
+                if(peers->count==sizeof peers->threads/sizeof peers->threads[0]) peers->overflow=true;
+                else if(thread_suspend(list[i])==KERN_SUCCESS) {
+                    peers->threads[peers->count++]=list[i];
+                    continue;
+                }
+            }
+            mach_port_deallocate(mach_task_self(),list[i]);
+        }
+        vm_deallocate(mach_task_self(),(vm_address_t)list,(vm_size_t)size*sizeof(thread_act_t));
+    }
+}
+
+static inline bool lop_resume_peers(const LOPPatchPeers *peers) {
+    bool resumed=true;
+    for(mach_msg_type_number_t i=0;i<peers->count;++i) {
+        kern_return_t rc=thread_resume(peers->threads[i]);
+        if(rc!=KERN_SUCCESS && rc!=KERN_TERMINATED && rc!=MACH_SEND_INVALID_DEST) resumed=false;
+        mach_port_deallocate(mach_task_self(),peers->threads[i]);
+    }
+    mach_port_deallocate(mach_task_self(),peers->self);
+    if(!resumed) process_tainted=1;
+    return resumed;
+}
+
 static inline int lop_install_pinned_entry(uintptr_t entry, const uint8_t original[16],
                                           uintptr_t wrapper, uintptr_t *resume, uint64_t deadline) {
     MGTPatchPages pages;
@@ -27,38 +72,13 @@ static inline int lop_install_pinned_entry(uintptr_t entry, const uint8_t origin
     if (!now) return INSTALL_FAILURE;
     if (deadline > now + UINT64_C(3000000000)) deadline = now + UINT64_C(3000000000);
     while (mgt_mailbox_monotonic_ns() < deadline) {
-        thread_act_t self = mach_thread_self();
-        thread_act_t suspended[512];
-        mach_msg_type_number_t count = 0;
-        bool complete = false, overflow = false;
-        // Re-enumerate until a whole pass consists only of the caller and
-        // suspended peers. A newly observed/exiting peer must be resolved
-        // before any target page permission is changed.
-        for (unsigned pass = 0; pass < 8 && !complete && !overflow; ++pass) {
-            thread_act_array_t list = NULL;
-            mach_msg_type_number_t size = 0;
-            if (task_threads(mach_task_self(), &list, &size) != KERN_SUCCESS) break;
-            complete = true;
-            for (mach_msg_type_number_t i = 0; i < size; ++i) {
-                bool known = list[i] == self;
-                for (mach_msg_type_number_t j = 0; !known && j < count; ++j) known = list[i] == suspended[j];
-                if (!known) {
-                    complete = false;
-                    if (count == sizeof suspended / sizeof suspended[0]) overflow = true;
-                    else if (thread_suspend(list[i]) == KERN_SUCCESS) {
-                        suspended[count++] = list[i];
-                        continue;
-                    }
-                }
-                mach_port_deallocate(mach_task_self(), list[i]);
-            }
-            vm_deallocate(mach_task_self(), (vm_address_t)list, (vm_size_t)size * sizeof(thread_act_t));
-        }
-        bool safe = complete && !overflow;
-        for (mach_msg_type_number_t i = 0; i < count && safe; ++i) {
+        LOPPatchPeers peers;
+        lop_suspend_peers(&peers,deadline);
+        bool safe = peers.complete && !peers.overflow;
+        for (mach_msg_type_number_t i = 0; i < peers.count && safe; ++i) {
             arm_thread_state64_t state;
             mach_msg_type_number_t n = ARM_THREAD_STATE64_COUNT;
-            kern_return_t rc = thread_get_state(suspended[i], ARM_THREAD_STATE64, (thread_state_t)&state, &n);
+            kern_return_t rc = thread_get_state(peers.threads[i], ARM_THREAD_STATE64, (thread_state_t)&state, &n);
             if (rc == KERN_TERMINATED || rc == MACH_SEND_INVALID_DEST) continue;
             if (rc != KERN_SUCCESS) { safe = false; break; }
             uintptr_t pc = (uintptr_t)arm_thread_state64_get_pc(state);
@@ -77,15 +97,8 @@ static inline int lop_install_pinned_entry(uintptr_t entry, const uint8_t origin
             else if (mgt_mailbox_monotonic_ns() >= deadline) result = INSTALL_NOT_READY;
             else result = mgtPatchCode(entry, patch, original, sizeof patch);
         }
-        bool resumed = true;
-        for (mach_msg_type_number_t i = 0; i < count; ++i) {
-            kern_return_t rc = thread_resume(suspended[i]);
-            if (rc != KERN_SUCCESS && rc != KERN_TERMINATED && rc != MACH_SEND_INVALID_DEST) resumed = false;
-            mach_port_deallocate(mach_task_self(), suspended[i]);
-        }
-        mach_port_deallocate(mach_task_self(), self);
-        if (!resumed) { process_tainted = 1; return INSTALL_RESTART_REQUIRED; }
-        if (overflow) return INSTALL_FAILURE;
+        if (!lop_resume_peers(&peers)) return INSTALL_RESTART_REQUIRED;
+        if (peers.overflow) return INSTALL_FAILURE;
         if (safe) return result;
         struct timespec pause = {0, 500000};
         nanosleep(&pause,NULL);
@@ -127,28 +140,10 @@ static inline int lop_install_pinned_slots(const LOPPinnedSlot *slots,size_t cou
     uint64_t now=mgt_mailbox_monotonic_ns();
     if(!now || now>=deadline) return INSTALL_NOT_READY;
     if(deadline>now+UINT64_C(3000000000)) deadline=now+UINT64_C(3000000000);
-    thread_act_t self=mach_thread_self(), suspended[512];
-    mach_msg_type_number_t used=0;
-    bool complete=false,overflow=false;
-    for(unsigned pass=0;pass<8 && !complete && !overflow && mgt_mailbox_monotonic_ns()<deadline;++pass) {
-        thread_act_array_t list=NULL;
-        mach_msg_type_number_t size=0;
-        if(task_threads(mach_task_self(),&list,&size)!=KERN_SUCCESS) break;
-        complete=true;
-        for(mach_msg_type_number_t i=0;i<size;++i) {
-            bool known=list[i]==self;
-            for(mach_msg_type_number_t j=0;!known && j<used;++j) known=list[i]==suspended[j];
-            if(!known) {
-                complete=false;
-                if(used==sizeof suspended/sizeof suspended[0]) overflow=true;
-                else if(thread_suspend(list[i])==KERN_SUCCESS) { suspended[used++]=list[i]; continue; }
-            }
-            mach_port_deallocate(mach_task_self(),list[i]);
-        }
-        vm_deallocate(mach_task_self(),(vm_address_t)list,(vm_size_t)size*sizeof(thread_act_t));
-    }
+    LOPPatchPeers peers;
+    lop_suspend_peers(&peers,deadline);
     int result=INSTALL_NOT_READY;
-    if(complete && !overflow && mgt_mailbox_monotonic_ns()<deadline) {
+    if(peers.complete && !peers.overflow && mgt_mailbox_monotonic_ns()<deadline) {
         result=0;
         for(size_t i=0;i<count && !result;++i) {
             uintptr_t observed;
@@ -170,15 +165,8 @@ static inline int lop_install_pinned_slots(const LOPPinnedSlot *slots,size_t cou
             }
         }
     }
-    bool resumed=true;
-    for(mach_msg_type_number_t i=0;i<used;++i) {
-        kern_return_t rc=thread_resume(suspended[i]);
-        if(rc!=KERN_SUCCESS && rc!=KERN_TERMINATED && rc!=MACH_SEND_INVALID_DEST) resumed=false;
-        mach_port_deallocate(mach_task_self(),suspended[i]);
-    }
-    mach_port_deallocate(mach_task_self(),self);
-    if(!resumed) { process_tainted=1; return INSTALL_RESTART_REQUIRED; }
-    return overflow?INSTALL_FAILURE:result;
+    if(!lop_resume_peers(&peers)) return INSTALL_RESTART_REQUIRED;
+    return peers.overflow?INSTALL_FAILURE:result;
 }
 
 #endif
