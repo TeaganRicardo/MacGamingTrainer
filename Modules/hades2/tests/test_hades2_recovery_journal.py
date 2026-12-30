@@ -1,3 +1,4 @@
+# mgt-portable: isolated
 """Hades II recovery journal: version 1 migration, newer-version refusal, and the one keyed row a retained receipt may settle."""
 from pathlib import Path
 import os

@@ -3,10 +3,27 @@ import hashlib
 import json
 import os
 import struct
+import threading
 from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION
 from headless_worker import stage_worker_localizations
 
 from fixtures.hades2_save import document
+
+_MANIFEST_LOCK = threading.Lock()
+_MANIFEST_CACHE: dict[tuple[str, int, int], GameModuleManifest] = {}
+
+
+def _cached_manifest(manifest_path):
+    resolved = manifest_path.resolve()
+    info = resolved.stat()
+    key = (str(resolved), info.st_mtime_ns, info.st_size)
+    with _MANIFEST_LOCK:
+        cached = _MANIFEST_CACHE.get(key)
+        if cached is not None:
+            return cached
+        loaded = GameModuleManifest.load(resolved)
+        _MANIFEST_CACHE[key] = loaded
+        return loaded
 
 
 def probe_environment(manifest):
@@ -18,7 +35,7 @@ def probe_environment(manifest):
 
 
 def stage(base, kind, module):
-    selected = GameModuleManifest.load(module / "module.json")
+    selected = _cached_manifest(module / "module.json")
     (base / "fixture-hello.json").write_text(json.dumps({
         "hostVersion": HOST_PROTOCOL_VERSION, "moduleVersion": selected.module_protocol_version,
         "gameJSON": json.dumps(selected.public_metadata()),
