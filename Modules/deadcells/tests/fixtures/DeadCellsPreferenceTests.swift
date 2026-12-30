@@ -96,7 +96,10 @@ final class DeadCellsPreferenceTests: XCTestCase {
         let workbench = try declaration()
         var controls: [String: GamePackWorkbench.Percent] = [:]
         for entry in metrics(workbench) {
-            if let edit = entry.edit, case let .percent(percent) = edit.bounds { controls[entry.id] = percent }
+            if let edit = entry.edit, case let .percent(percent) = edit.bounds {
+                XCTAssertEqual(entry.resetTitle, "deadcells.resetMultiplier")
+                controls[entry.id] = percent
+            }
         }
         XCTAssertEqual(Set(controls.keys), Set(["movementSpeed", "damageMultiplier", "cellsMultiplier"]))
         let chanceRows = workbench.rows.compactMap { row -> (String, GamePackWorkbench.Percent)? in

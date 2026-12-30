@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "deadcells.resetMultiplier": "重置为 100%",
     "deadcells.pack.equipmentLevel": "等级 {0}",
     "deadcells.pack.equipmentCopy": "#{0}",
     "deadcells.pack.quality.1": "+",
