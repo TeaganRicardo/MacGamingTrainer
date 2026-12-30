@@ -68,21 +68,24 @@ def _check_portable_driver(work: Path) -> None:
     (tools / "compile_binding_tool.sh").write_text('echo ready > "$2"\n')
     # Hold the first worker until the third scope runs. The other worker must
     # be able to take it after the second finishes, even on a failed check.
-    (tools / "run_linux_checks.sh").write_text("""
+    (tools / "run_linux_checks.sh").write_text(r"""
 set -eu
 [[ "$1" == --scope && "$(cat "$MGT_BINDING_TOOL")" == ready ]]
 cd "$RUNNER_TEMP"
-slot=first
-if ! mkdir "$slot" 2>/dev/null; then slot=second; mkdir "$slot"; fi
-trap 'rmdir "$slot"' EXIT
-mkdir "seen-$2"
-if [[ "$2" == slow ]]; then
+wait_for() {
   for ((tick=0; tick<300; tick++)); do
-    [[ ! -d seen-next ]] || exit 0
+    [[ ! -e "seen-$1" ]] || return 0
     sleep 0.01
   done
-  exit 2
-fi
+  return 2
+}
+printf 'start %s\n' "$2" >> events
+: > "seen-$2"
+case "$2" in
+  slow) wait_for next ;;
+  early) wait_for slow ;;
+esac
+printf 'finish %s\n' "$2" >> events
 [[ "$2" != "$FAIL_SCOPE" ]] || exit 255
 """)
     scopes = ["slow", "early", "next", "last"]
@@ -107,6 +110,19 @@ fi
             assert not ran and not summary.exists()
             continue
         assert ran == {s for s, value in zip(scopes, lint) if value == "success"}
+        # Append one event per transition. No worker needs to claim or
+        # remove a slot directory while another is starting.
+        events = (job / "events").read_text().splitlines()
+        active: set[str] = set()
+        for event in events:
+            phase, scope = event.split()
+            if phase == "start":
+                assert scope not in active and len(active) < 2, events
+                active.add(scope)
+            else:
+                assert phase == "finish" and scope in active, events
+                active.remove(scope)
+        assert not active and len(events) == 2 * len(ran), events
         records = summary.read_text().splitlines()
         assert len(records) == len(scopes)
         for s in scopes:
