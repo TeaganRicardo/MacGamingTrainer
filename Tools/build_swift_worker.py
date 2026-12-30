@@ -22,9 +22,12 @@ def worker_inputs(game_id: str) -> tuple[list[Path], str]:
 def build_worker(game_id: str, output: Path, *, optimize: bool = True, target: str | None = None,
                  typecheck: bool = False, compiler: str = "swiftc", direct: bool = False,
                  source_overrides: Mapping[str, str] | None = None) -> None:
-    """Use cached native builds unless explicit instrumentation is requested."""
-    if not (direct or target or typecheck or compiler != "swiftc" or source_overrides):
-        build_fixture_worker(ROOT, game_id, output, optimize=optimize)
+    """Use cached native builds unless explicit direct/release instrumentation is requested."""
+    if not (direct or target or typecheck or compiler != "swiftc") and (not source_overrides or not optimize):
+        if source_overrides:
+            build_fixture_worker(ROOT, game_id, output, optimize=optimize, source_overrides=source_overrides)
+        else:
+            build_fixture_worker(ROOT, game_id, output, optimize=optimize)
         return
     command = ["bash", BUILD_TOOL, "build-swift-worker", ROOT, game_id, output, "--compiler", compiler]
     if not optimize:

@@ -184,7 +184,28 @@ enum BuildFixtureWorkers {
         if fm.fileExists(atPath: path.path) { try fm.removeItem(at: path) }
     }
 
-    private static func build(root: URL, id: String, output requested: URL, mode: String, scratch: URL) throws {
+    private static func resolveEffectiveSources(_ sources: [URL], overrides: [String: URL]) throws -> [URL] {
+        var effective = sources
+        for (name, replacement) in overrides.sorted(by: { $0.key < $1.key }) {
+            let indices = effective.indices.filter { effective[$0].lastPathComponent == name }
+            guard indices.count == 1 else {
+                throw BuildToolError("Expected one worker source named '\(name)', found \(indices.count)")
+            }
+            effective[indices[0]] = replacement
+        }
+        return effective
+    }
+
+    private static func stagedRelativePath(for canonical: URL, under root: URL) -> String {
+        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        if canonical.path.hasPrefix(prefix) {
+            return String(canonical.path.dropFirst(prefix.count))
+        }
+        return "external/" + canonical.lastPathComponent
+    }
+
+    private static func build(root: URL, id: String, output requested: URL, mode: String, scratch: URL,
+                              sourceOverrides: [String: URL] = [:]) throws {
         let start = clock(), root = root.resolvingSymlinksInPath().standardizedFileURL
         let manifest = try MGTBuildManifest.loadModule(root: root, id: id)
         let fixtureDir = scratch.appendingPathComponent(mode)
@@ -207,9 +228,16 @@ enum BuildFixtureWorkers {
             if errno != EINTR { throw BuildToolError("Cannot acquire incremental Worker lock") }
         }
         let source = try DirectWorkers.inputs(root: root, id: id)
+        let effective = try resolveEffectiveSources(source.sources, overrides: sourceOverrides)
+        let stagedData = try effective.map { try Data(contentsOf: $0) }
+        // Stage sources at stable cache-local paths so debug --source-override
+        // variants reuse the validated incremental object graph and only
+        // recompile the overridden file(s) and their compiler-tracked dependents.
+        let stagedRoot = cache.appendingPathComponent("sources")
+        let stagedFiles = source.sources.map { stagedRoot.appendingPathComponent(stagedRelativePath(for: $0, under: root)) }
+        guard Set(stagedFiles).count == stagedFiles.count else { throw BuildToolError("Worker staged filenames collide") }
         let generated = cache.appendingPathComponent("WorkerBinding.swift")
-        try writeChanged(Data(source.binding.utf8), to: generated)
-        let files = source.sources + [generated]
+        let files = stagedFiles + [generated]
         let optimization = mode == "release" ? ["-O"] : ["-Onone", "-DDEBUG", "-g"]
         // A changed header can retain both size and mtime. A cold rebuild
         // drops the private Clang module cache together with the objects.
@@ -226,14 +254,22 @@ enum BuildFixtureWorkers {
         let flags = DirectWorkers.baseFlags(root: root) + optimization + moduleCache + linkFlags
             + ["-incremental", "-enable-batch-mode", "-j", "4", "-c"]
         let config = try configuration(root: root, flags: flags, declarations: declarations)
-        let inputs = try hashes(files)
         let record = cache.appendingPathComponent("build.json")
         // Old or interrupted records are cache misses, never trusted artifacts.
         let previous = (try? JSONDecoder().decode(Record.self, from: Data(contentsOf: record)))
+        let cold = previous?.config != config || previous?.inputs.map(\.path) != files.map(\.path)
+        if cold {
+            try remove(objects)
+            try remove(stagedRoot)
+        }
+        for (target, data) in zip(stagedFiles, stagedData) {
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try writeChanged(data, to: target)
+        }
+        try writeChanged(Data(source.binding.utf8), to: generated)
+        let inputs = try hashes(files)
         let oldHashes = Dictionary(uniqueKeysWithValues: (previous?.inputs ?? []).map { ($0.path, $0.hash) })
         let changed = Set(inputs.filter { oldHashes[$0.path] != $0.hash }.map(\.path))
-        let cold = previous?.config != config || previous?.inputs.map(\.path) != inputs.map(\.path)
-        if cold { try remove(objects) }
         try fm.createDirectory(at: objects, withIntermediateDirectories: true)
         let paths = files.map { objects.appendingPathComponent($0.deletingPathExtension().lastPathComponent + ".o") }
         guard Set(paths).count == paths.count else { throw BuildToolError("Worker object filenames collide") }
@@ -267,8 +303,11 @@ enum BuildFixtureWorkers {
         }
         let binary = try hash(linked ? candidate : output)
         let current = try DirectWorkers.inputs(root: root, id: id)
+        let currentEffective = try resolveEffectiveSources(current.sources, overrides: sourceOverrides)
         guard current.sources == source.sources, current.binding == source.binding,
-              try configuration(root: root, flags: flags, declarations: declarations) == config, try hashes(files) == inputs else {
+              try configuration(root: root, flags: flags, declarations: declarations) == config,
+              try hashes(currentEffective).map(\.hash) == inputs.dropLast().map(\.hash),
+              try hashes(files) == inputs else {
             throw BuildToolError("Worker inputs changed during the build; run it again.")
         }
         // Prepare the receipt before publication. No fallible cache write
@@ -297,8 +336,22 @@ enum BuildFixtureWorkers {
 
     static func run(_ command: String, _ args: [String]) throws -> Bool {
         guard command == "build-fixture-worker" else { return false }
-        guard args.count == 5, ["debug", "release"].contains(args[3]) else {
-            throw BuildToolError("build-fixture-worker ROOT ID OUTPUT debug|release SCRATCH")
+        let usage = "build-fixture-worker ROOT ID OUTPUT debug|release SCRATCH [--source-override NAME PATH]..."
+        guard args.count >= 5, ["debug", "release"].contains(args[3]) else {
+            throw BuildToolError(usage)
+        }
+        var overrides: [String: URL] = [:]
+        var options = args.dropFirst(5).makeIterator()
+        while let option = options.next() {
+            switch option {
+            case "--source-override":
+                guard let name = options.next(), let path = options.next(), overrides[name] == nil else {
+                    throw BuildToolError(usage)
+                }
+                overrides[name] = URL(fileURLWithPath: path).standardizedFileURL
+            default:
+                throw BuildToolError(usage)
+            }
         }
         let root = URL(fileURLWithPath: args[0]).standardizedFileURL
         let output = URL(fileURLWithPath: args[2]).standardizedFileURL
@@ -313,7 +366,7 @@ enum BuildFixtureWorkers {
         defer { free(physicalPath) }
         let scratch = URL(fileURLWithPath: String(cString: physicalPath), isDirectory: true)
         guard fm.changeCurrentDirectoryPath(root.path) else { throw BuildToolError("Cannot enter checkout: \(root.path)") }
-        try build(root: root, id: args[1], output: output, mode: args[3], scratch: scratch)
+        try build(root: root, id: args[1], output: output, mode: args[3], scratch: scratch, sourceOverrides: overrides)
         return true
     }
 }
