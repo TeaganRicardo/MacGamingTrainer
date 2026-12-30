@@ -57,7 +57,7 @@ private struct Entrypoint {
     init(_ path: String) throws {
         self.path = path
         let source = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
-        let lines = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let lines = source.split(maxSplits: 2, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let index = (lines.first?.hasPrefix("#!") == true) ? 1 : 0
         if lines.indices.contains(index), lines[index].hasPrefix("# mgt-test:") {
             let fields = lines[index].dropFirst("# mgt-test:".count).split(whereSeparator: \.isWhitespace)

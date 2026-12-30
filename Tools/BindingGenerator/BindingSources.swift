@@ -90,7 +90,7 @@ func flagProperty(_ signature: String, _ matches: [String], total: Int, value: B
     return ["", "    \(signature) {", "        switch self {", "        case \(matches.joined(separator: ", ")): return \(value)", "        default: return \(!value)", "        }", "    }"]
 }
 /// The Worker and pack.json must use the same validated source rows.
-func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws
+func commands(_ url: URL, manifest: [String: Any], worker: Bool = true, localizations: LocalizationCheck = .commandLabels) throws
     -> (enumName: String, source: String, rows: [[String: Any]]) {
     guard let spec = manifest["commandContract"] as? [String: Any], spec["metadata"] as? String == "commands.json",
           let rows = try MGTMetadataJSON.decode(Data(contentsOf: url)) as? [[String: Any]], !rows.isEmpty else {
@@ -102,7 +102,7 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws
         guard matches(try text(test, "portableNumericTest"), #"\Atest_[A-Za-z0-9_]+\.py\z"#) else { throw GenerationError("Invalid portable numeric entry") }
     }
     guard url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw GenerationError("Command metadata must not use symlinks") }
-    try validateControls(rows, manifest: manifest, module: url.deletingLastPathComponent())
+    try validateControls(rows, manifest: manifest, module: url.deletingLastPathComponent(), localizations: localizations)
     let frontend = manifest["frontend"] as? [String: Any] ?? [:]
     // A pack that declares its workbench has no Swift frontend to name.
     let defaultEnum: String
@@ -190,12 +190,25 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws
     return (enumName, lines.joined(separator: "\n"), rows)
 }
 enum WorkerBindingLayout {
-    case flattened, swiftPM
+    case flattened
+    case swiftPM(planned: Bool)
 }
 
 func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLayout) throws -> String {
     let metadata = try MGTModuleManifestContract.publicMetadata(raw: manifest)
-    let binding = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
+    let localizations: LocalizationCheck
+    switch layout {
+    case .flattened:
+        localizations = .commandLabels
+    case .swiftPM(let planned):
+        // A declared Workbench requires both tables, even if neither is listed.
+        if (manifest["hostCapabilities"] as? [String: Any])?["workbench"] != nil {
+            localizations = planned ? .workbench : .workerTables
+        } else {
+            localizations = MGTProductInputPaths.workerLocalizationSources(manifest).isEmpty ? .commandLabels : .workerTables
+        }
+    }
+    let binding = try commands(module.appendingPathComponent("commands.json"), manifest: manifest, localizations: localizations)
     let configuration = binding.source + """
 
     typealias SelectedWorkerCommand = \(binding.enumName)
@@ -211,7 +224,7 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
     }
 
     """
-    guard layout == .swiftPM else { return configuration }
+    guard case .swiftPM = layout else { return configuration }
     return configuration + """
 
     import TrainerBackendCore
@@ -224,13 +237,24 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
     """
 }
 
-func generate(root: URL, target: URL) throws -> [String: Data] {
+func generate(root: URL, target: URL, localizationInputs: [String]?) throws -> [String: Data] {
     guard target.lastPathComponent == "worker" else {
         throw GenerationError("Binding generation requires a Worker directory.")
     }
     let module = target.deletingLastPathComponent()
-    let manifest = try object(module.appendingPathComponent("module.json"))
-    let worker = try workerBinding(manifest: manifest, module: module, layout: .swiftPM)
+    let declaration = module.appendingPathComponent("module.json")
+    let manifest: [String: Any]
+    do { manifest = try object(declaration) }
+    catch { throw GenerationError("Cannot read Worker declaration \(declaration.path). \(error)") }
+    if let localizationInputs {
+        // A cached native SwiftPM plan can retain obsolete file dependencies
+        // after a manifest edit. Don't let a later translation edit go unseen.
+        let sources = MGTProductInputPaths.swiftPMWorkerLocalizations(manifest)
+        guard sources.elementsEqual(localizationInputs, by: { $0.utf8.elementsEqual($1.utf8) }) else {
+            throw GenerationError("SwiftPM has stale localization inputs for \(module.lastPathComponent). Rebuild with --disable-build-manifest-caching.")
+        }
+    }
+    let worker = try workerBinding(manifest: manifest, module: module, layout: .swiftPM(planned: localizationInputs != nil))
     var result = ["WorkerBinding.swift": Data(worker.utf8)]
     for source in try MGTProductInputPaths.swiftPMWorkerSources(root) {
         result[source.lastPathComponent] = try Data(contentsOf: source)

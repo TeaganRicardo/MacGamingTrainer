@@ -379,8 +379,14 @@ def _read_phase(phase_file: Path | None) -> str:
         return ""
 
 
-def _report_tail(label: str, text: str | bytes | None) -> None:
-    body = _redact(_tail(text))
+def _report_tail(label: str, text: str | bytes | None, *, include_start: bool = False) -> None:
+    if include_start and text and len(text) > DIAGNOSTIC_TAIL_CHARACTERS:
+        # Swift reports the cause before the stack trace. Avoid losing it
+        # when a checked subprocess fails with captured output.
+        half = DIAGNOSTIC_TAIL_CHARACTERS // 2
+        body = _redact(_tail(text[:half]) + "\n" + _tail(text, half))
+    else:
+        body = _redact(_tail(text))
     if not body.strip():
         return
     print(f"{label}:\n{body}", file=sys.stderr, flush=True)
@@ -661,7 +667,8 @@ def run_watchdog(argv: Sequence[str | FixtureWorker], *, budget: FixtureBudget,
                      f"returncode={process.returncode}{step}{completion}")
     _record_timing(budget, elapsed, "completed", env)
     result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
-    if check:
+    if check and result.returncode:
+        _report_tail("macos_fixture_watchdog_stderr", stderr, include_start=True)
         result.check_returncode()
     return result
 

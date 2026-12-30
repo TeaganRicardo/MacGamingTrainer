@@ -32,11 +32,26 @@ next scope in plan order. A failed lint skips its scope and fails the job.
 Other scopes still run and report their own results. Missing or mismatched
 lint receipts fail verification before tests start.
 
+A Linux job with one scope uses its second slot for tests whose first line
+is `# mgt-portable: isolated`. These tests must read the checkout without
+modifying it, use no shared build products, and work in a fresh `HOME` and
+`TMPDIR`. The runner checks the same full plan and reports failures from
+both slots. Local runs remain serial unless passed `--overlap-offline`.
+
+Each Mac job for Packs covers up to five owners. When a partial batch has
+room for tests from other Packs and grouping them saves a runner, CI runs
+those tests on the same Mac. Only the selected products are built and
+mounted. Core and shared checks keep their own job.
+
 The macOS runner runs tests serially by default. CI uses `--overlap-offline`
 to run one [listed headless test](../../Tools/run_macos_checks.sh) at a time
 alongside the foreground tests. Each background test gets a private `HOME`
 and `TMPDIR`. Required native numeric journeys stay in the foreground and
 must report their completion marker. A failure in either slot fails the scope.
+
+Both runners use [the same slot lifecycle](../../Tools/verification_slots.sh).
+Each scheduled test needs one matching result. On cancellation the runner
+stops both process groups, including children of a lost coordinator.
 
 | Scope | Behavior and inputs |
 | --- | --- |

@@ -899,7 +899,8 @@ def check_macos_offline_slot(root: Path) -> None:
     tools = root / "Tools"
     tools.mkdir()
     runner = tools / "run_macos_checks.sh"
-    runner.write_bytes((Path(__file__).resolve().parents[1] / "Tools" / runner.name).read_bytes())
+    for script in (runner, tools / "verification_slots.sh"):
+        script.write_bytes((REPO / "Tools" / script.name).read_bytes())
     (tools / "test_platform.sh").write_text(
         'case " $* " in\n'
         '  *" --native-numeric-coverage "*)\n'
@@ -1385,6 +1386,17 @@ def check_independent_pack_routes(root: Path) -> None:
     mixed = planned(root, private, "--artifacts")
     assert "mounted pack parity" in mixed["reason"] and labels not in mixed["reason"], mixed
 
+    # Both plans must find a Unicode capital Kelvin sign in a textual
+    # reference, while a NUL anywhere disqualifies a binary namesake.
+    source = "Modules/gamma/tests/kelvinprobe.py"
+    write(source, "value = 1")
+    write("Modules/alpha/tests/pack_parity/prepare.py", 'fixture = "KelvinProbe"')
+    write("Modules/beta/tests/pack_parity/data.bin", "kelvinprobe\0")
+    prior = commit()
+    write(source, "value = 2")
+    commit()
+    check(prior, packs=("alpha",), scopes=("alpha", "gamma"))
+
 
 def check_core_independence(root: Path) -> None:
     """Full Core is fixed-cost in owner builds/journeys, even at 100 Packs."""
@@ -1435,6 +1447,30 @@ def check_core_independence(root: Path) -> None:
         assert len(verification["macos_jobs"]) == 1 + count // 5
         for job in verification["macos_jobs"][1:]:
             assert job["scopes"] == job["packs"] and not job["app"] and not job["preview"]
+        if count == 10:
+            # One product and four test-only owners fit on the same Mac.
+            # The shared scope stays independent, even when the producer sorts last.
+            producer, *peers = reversed(existing[-5:])
+            write("tests/test_core.py", MAC + "# shared change\n")
+            write(f"Modules/{producer}/data/editor.json", '{"revision":2}')
+            for peer in peers:
+                write(f"Modules/{peer}/tests/test_worker.py", MAC + "# test change\n")
+            commit()
+            plan = planned(root, end, "--verify-plan")
+            jobs = plan["macos_jobs"]
+            assert len(jobs) == 2 and jobs[0]["scopes"] == ["core"], jobs
+            assert jobs[1]["packs"] == [producer] and sorted(jobs[1]["scopes"]) == existing[-5:], jobs
+
+            # A sixth owner must get another slot without becoming a producer.
+            write(f"Modules/{existing[1]}/tests/test_worker.py", MAC + "# one more\n")
+            mixed = commit()
+            jobs = planned(root, end, "--verify-plan")["macos_jobs"]
+            assert len(jobs) == 3 and jobs[0]["scopes"] == ["core"], jobs
+            assert [job["packs"] for job in jobs] == [[], [producer], []], jobs
+            assert jobs[1]["scopes"] == [producer] and len(jobs[2]["scopes"]) == 5, jobs
+            assert sorted(scope for job in jobs[1:] for scope in job["scopes"]) == [existing[1], *existing[-5:]]
+            assert all(len(job["scopes"]) <= 5 for job in jobs)
+            end = mixed
         base = end
     release = planned(root, base, "--macos-plan", core_release=True, event="workflow_dispatch")
     assert release["app"] and release["packs"] == release["pack_batches"] == []

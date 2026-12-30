@@ -18,6 +18,45 @@ enum MGTProductInputPaths {
     ]
     static let backendSources = "Sources/Backend"
 
+    /// Match the installed top-level filename. Pack paths can contain
+    /// redundant slashes or dot components, and sources can be aliases.
+    static func localizationResources(_ manifest: [String: Any], named name: String) -> [[String: String]] {
+        let resources = manifest["appResources"] as? [[String: String]] ?? []
+        return resources.filter { entry in
+            guard let path = entry["destination"], !path.hasPrefix("/") else { return false }
+            return path.split(separator: "/").filter { $0 != "." } == [Substring(name)]
+        }
+    }
+
+    static func supportedBuildResource(_ source: String) -> String? {
+        let prefix = "@supportedBuild/"
+        return source.hasPrefix(prefix) ? String(source.dropFirst(prefix.count)) : nil
+    }
+
+    static func workerLocalizationSources(_ manifest: [String: Any]) -> [String] {
+        guard let id = manifest["id"] as? String else { return [] }
+        return ["en", "zh-CN"].compactMap { language in
+            localizationResources(manifest, named: "\(id).\(language).json").first?["source"]
+        }
+    }
+
+    static func swiftPMWorkerLocalizations(_ manifest: [String: Any]) -> [String] {
+        // SwiftPM plans every Worker. Omit unusable hints here and let the
+        // selected generator diagnose them against the actual Pack directory.
+        func relative(_ path: String?) -> String? {
+            guard let path, !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0") else { return nil }
+            let parts = path.split(separator: "/").filter { $0 != "." }
+            guard !parts.isEmpty, !parts.contains("..") else { return nil }
+            return parts.joined(separator: "/")
+        }
+        let build = manifest["supportedBuild"] as? [String: Any]
+        return workerLocalizationSources(manifest).compactMap { source in
+            guard let file = supportedBuildResource(source) else { return relative(source) }
+            guard let base = relative(build?["referenceDirectory"] as? String), let path = relative(file) else { return nil }
+            return base + "/" + path
+        }
+    }
+
     static func sourceFiles(root: URL, directory: URL, allowExternalDirectory: Bool = false,
                             tracked: ([String]) throws -> String) throws -> [URL] {
         let fm = FileManager.default

@@ -277,7 +277,9 @@ def worker_contract_sources(game: str, directory: Path, adapters: Sequence[str])
     files = json.loads(subprocess.check_output([
         "bash", ROOT / "Tools/BuildSupport/run.sh", "prepare-worker-inputs", ROOT, game, binding,
     ]))
-    inputs = {Path(file) for file in files}
+    # Foundation and Python can spell the same checkout differently
+    # (notably /tmp and /private/tmp). Match actual compiler inputs to ROOT.
+    inputs = {Path(file).resolve(strict=True) for file in files}
     wire = sorted(path for path in inputs if path.is_relative_to(ROOT / "Sources/Core"))
     backend = ROOT / "Sources/Backend"
     state = [backend / "WorkerAdapter.swift",
