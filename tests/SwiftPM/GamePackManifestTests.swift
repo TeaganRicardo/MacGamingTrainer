@@ -382,6 +382,42 @@ final class GamePackManifestTests: XCTestCase {
         XCTAssertNil(table.rule(for: "invented_command"))
     }
 
+    func testResourceCatalogPreservesExactIntegerParameters() throws {
+        let declaration = #"""
+        {"id":"items","title":"items","icon":"chest","catalog":"resources.json",
+         "count":{"minimum":0.5,"maximum":9999},"action":{"command":"set","valueParam":"count"}}
+        """#
+        let editor = try JSONDecoder().decode(GamePackWorkbench.ResourceEditor.self, from: Data(declaration.utf8))
+        XCTAssertEqual(editor.count.minimum, 0.5)
+
+        func parameters(_ fields: String) throws -> [String: GamePackWorkbench.Constant] {
+            let catalog = #"""
+            {"groups":[{"id":"c","names":{"en":"Currency","zh-CN":"货币"}}],
+             "items":[{"id":"coins","group":"c","names":{"en":"Coin 1.50","zh-CN":"金币"},
+                       "params":{\#(fields)}}]}
+            """#
+            return try GamePackWorkbench.ResourceCatalog.validated(Data(catalog.utf8), editor: editor).items[0].params
+        }
+        for value in [Int.min, -9_007_199_254_740_993, 0, 9_007_199_254_740_993, Int.max] {
+            XCTAssertEqual(try parameters(#""item":\#(value)"#), ["item": .integer(value)])
+        }
+        XCTAssertEqual(try parameters(#""item":-0,"flag":true,"store":"1e3""#),
+                       ["item": .integer(0), "flag": .bool(true), "store": .string("1e3")])
+        for token in ["0.5", "-0.0", "1e0", "1E+3", "-1e-1", "1.0000000000000000000000001",
+                      "9007199254740993.0", "9223372036854775808", "-9223372036854775809"] {
+            XCTAssertThrowsError(try parameters(#""valid":3,"item":\#(token)"#), token) { error in
+                XCTAssertTrue(String(describing: error).contains("parameters must use exact integer tokens"), token)
+            }
+        }
+        for token in ["01", "+1", "1e", "NaN", "null", "[1.0]", #"{"key":1}"#, #"{"params":{"key":0.5}}"#] {
+            XCTAssertThrowsError(try parameters(#""item":\#(token)"#), token)
+        }
+        XCTAssertThrowsError(try parameters(#""item":1,"i\u0074em":2"#)) { error in
+            XCTAssertTrue(String(describing: error).contains("Duplicate JSON key 'item'"))
+        }
+        XCTAssertThrowsError(try parameters(#""item":1,"#))
+    }
+
     func testManifestSchemaAndStructuralRefusals() throws {
         let temp = try makeTempDirectory(prefix: "mgt-pack-refusal-")
         defer { try? FileManager.default.removeItem(at: temp) }

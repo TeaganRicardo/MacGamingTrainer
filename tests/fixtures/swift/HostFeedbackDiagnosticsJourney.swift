@@ -24,6 +24,29 @@ final class StubModuleModel: TrainerHostModel, ObservableObject {
 }
 
 struct StubModule: FixtureWorkbench {
+    @MainActor static func offlinePack() -> TrainerPackModel {
+        let root = FileManager.default.temporaryDirectory
+        let process = BackendProcess(executableURL: root.appendingPathComponent("missing-worker"))
+        let services = TrainerModuleServices(
+            descriptor: descriptor,
+            session: TrainerBackendSession(client: BackendClient(process: process)),
+            logSink: TrainerLogSink(gameID: "stub", homeDirectory: root),
+            targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+        )
+        let declaration = #"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+         "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
+           {"kind":"toggle","id":"enabled","title":"stub.enabled","icon":"shield","shortcut":true,
+            "action":{"command":"set_enabled","valueParam":"value"}},
+           {"kind":"action","id":"pick","title":"stub.pick","icon":"gift","button":"stub.add","shortcut":true,
+            "inputs":[{"kind":"choice","id":"item","title":"stub.item","param":"item"}],"action":{"command":"apply"}}
+         ]}]}]}
+        """#
+        return TrainerPackModel(workbench: try! JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+                                commands: try! TrainerCommandAdmissionTable(packCommands: []),
+                                services: services, defaults: InMemoryDefaults())
+    }
+
     static let descriptor = GameModuleDescriptor(
         id: "stub",
         displayName: "Stub Game",

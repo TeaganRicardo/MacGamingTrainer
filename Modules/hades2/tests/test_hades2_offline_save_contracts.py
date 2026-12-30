@@ -14,6 +14,7 @@ from hades2_save_edit_transactions import exercise as transactions
 from hades2_save_fixture_build import compile_journey_worker
 from hades2_save_history_scaling import exercise as history_scaling
 from hades2_save_investigation import exercise as investigation
+from hades2_save_provider import exercise as provider
 from hades2_save_staged_actions import exercise as staged
 from hades2_save_workspace import exercise as workspace
 
@@ -21,7 +22,7 @@ from hades2_save_workspace import exercise as workspace
 CASES = (
     ("advanced_contract", advanced), ("core_contract", core_contract), ("edit_transactions", transactions),
     ("history_scaling", history_scaling), ("investigation", investigation),
-    ("staged_actions", staged), ("workspace", workspace),
+    ("save_provider", provider), ("staged_actions", staged), ("workspace", workspace),
 )
 
 

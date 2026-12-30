@@ -334,7 +334,11 @@ final class Router {
             let sharedInputs = inputs.filter { owner($0) == nil && !coreAppInput($0) }
             let reason: String
             if app && packs.isEmpty { reason = "Core App-only build inputs" }
-            else if !sharedInputs.isEmpty && !packs.isEmpty {
+            else if app && producers.packs.isEmpty {
+                // Only a mounted test needs the Pack candidates. Naming a
+                // co-edited Core file as their producer would misdirect triage.
+                reason = "Core App build and mounted pack parity inputs changed"
+            } else if !sharedInputs.isEmpty && !packs.isEmpty {
                 if app && Set(packs) == independent {
                     reason = "shared or unknown ownership in \(sharedInputs[0])"
                 } else {
@@ -477,7 +481,7 @@ final class Router {
         if touched.isEmpty { return ([], "documentation-only change") }
         let scopes = allScopes.filter(touched.contains)
         if scopes.isEmpty { return (allScopes, "full suite for unresolved test ownership") }
-        if scopes == allScopes, let shared = buildPaths.first(where: { owner($0) == nil && !coreAppInput($0) }) {
+        if scopes == allScopes, !artifacts.producerPacks.isEmpty, let shared = buildPaths.first(where: { owner($0) == nil && !coreAppInput($0) }) {
             return (scopes, "full suite for shared or unknown ownership in \(shared)")
         }
         return (scopes, "isolated scopes (\(scopes.joined(separator: ", ")))")

@@ -4,29 +4,6 @@ import Foundation
 
 @MainActor
 enum HostHotkeyHoldJourney {
-    private static func offlinePack() -> TrainerPackModel {
-        let root = FileManager.default.temporaryDirectory
-        let process = BackendProcess(executableURL: root.appendingPathComponent("missing-worker"))
-        let services = TrainerModuleServices(
-            descriptor: StubModule.descriptor,
-            session: TrainerBackendSession(client: BackendClient(process: process)),
-            logSink: TrainerLogSink(gameID: "stub", homeDirectory: root),
-            targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0)
-        )
-        let declaration = #"""
-        {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
-         "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
-           {"kind":"toggle","id":"enabled","title":"stub.enabled","icon":"shield","shortcut":true,
-            "action":{"command":"set_enabled","valueParam":"value"}},
-           {"kind":"action","id":"pick","title":"stub.pick","icon":"gift","button":"stub.add","shortcut":true,
-            "inputs":[{"kind":"choice","id":"item","title":"stub.item","param":"item"}],"action":{"command":"apply"}}
-         ]}]}]}
-        """#
-        return TrainerPackModel(workbench: try! JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
-                                commands: try! TrainerCommandAdmissionTable(packCommands: []),
-                                services: services, defaults: InMemoryDefaults())
-    }
-
     private final class Peer {
         var observed = 100
         var generation: UInt64 = 1
@@ -56,7 +33,7 @@ enum HostHotkeyHoldJourney {
             (.milliseconds(20), .milliseconds(15))
         }
         precondition(adapter.installStatus == noErr, "test could not install app-target Carbon handler")
-        let model = offlinePack()
+        let model = StubModule.offlinePack()
         let shortcut = model.shortcutBinding(model.shortcuts.entries[0])
         let peer = Peer()
         func binding(_ step: Int) -> HotkeyBinding {

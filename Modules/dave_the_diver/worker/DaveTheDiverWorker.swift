@@ -64,6 +64,9 @@ final class DaveTheDiverWorker: WorkerAdapter {
             case .prepare, .restore: return try live.prepare(restore: action == .restore)
             case .launch: return try live.launch()
             case .connect: return try live.connect(until: deadline)
+            // Pack 1.0.0 advertised this read on module protocol 4. Keep it
+            // callable without a save scan while disconnected. The Workbench
+            // refreshes with status and never schedules scene polls.
             case .observeScene: return live.observeScene()
             case .resetDesired: return try live.resetDesired()
             case .observeItems: return try live.observeItems()

@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from generate_game_binding import generate_module_sources  # noqa: E402,I001
 from module_contract_helpers import (  # noqa: E402
     check_module_test_isolation,
     check_single_module_production_isolation,
@@ -89,20 +88,10 @@ for game_id in discover_module_manifests(ROOT):
             else:
                 raise AssertionError(f"standalone pack selected as an App: {game_id} via {selector}")
 
-with tempfile.TemporaryDirectory(prefix="mgt-swift-sources-") as tmp_gen:
-    gen_dir = Path(tmp_gen)
-    generate_module_sources(selection.modules, gen_dir)
-    modules_payload = normalized["frontend"]["swift"]["modules"]
-    compiled = {m["name"]: srcs for m, srcs in swift_module_sources(modules_payload, ROOT, gen_dir)}
-    assert all(
-        src.is_relative_to(ROOT / "Sources" / "Core") or src.is_relative_to(gen_dir / SWIFT_CORE_MODULE)
-        for src in compiled[SWIFT_CORE_MODULE]
-    )
-    assert all(
-        src in {ROOT / "Sources" / "App.swift", ROOT / "Sources" / "ProductMigrations.swift"}
-        or src.is_relative_to(gen_dir / SWIFT_APP_MODULE)
-        for src in compiled[SWIFT_APP_MODULE]
-    )
+modules_payload = normalized["frontend"]["swift"]["modules"]
+compiled = {m["name"]: srcs for m, srcs in swift_module_sources(modules_payload, ROOT)}
+assert all(src.is_relative_to(ROOT / "Sources" / "Core") for src in compiled[SWIFT_CORE_MODULE])
+assert set(compiled[SWIFT_APP_MODULE]) == {ROOT / "Sources" / "App.swift", ROOT / "Sources" / "ProductMigrations.swift"}
 
 # 2. Shared tools stay isolated. Each real
 # module's scoped contract independently checks its imports, data and tests.

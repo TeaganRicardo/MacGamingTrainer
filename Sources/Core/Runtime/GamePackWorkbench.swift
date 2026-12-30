@@ -885,25 +885,38 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             groups = try f.decode([Category].self, forKey: .groups)
             items = try f.decode([Item].self, forKey: .items)
         }
+
+        private static func parameterTokensAreExact(_ data: Data) throws -> Bool {
+            // If every number in the catalog is an integer token, every
+            // parameter is exact without building a node for every JSON value.
+            // Use the indexed path for other numbers and detailed parse errors.
+            if let tokens = try? TrainerJSON.numberTokens(with: data, rejectTrailingCommas: true),
+               tokens.allSatisfy({ Int($0) != nil }) { return true }
+
+            let (index, ranges) = try TrainerJSON.indexEncodedNumbers(data, uniqueKeys: true)
+            for case .object(let fields) in index.nodes {
+                guard let field = fields["params"], case .object(let params) = index.nodes[field] else { continue }
+                for slot in params.values {
+                    guard case .number(let ordinal) = index.nodes[slot] else { continue }
+                    let range = ranges[ordinal]
+                    let token = String(decoding: data.dropFirst(range.lowerBound).prefix(range.count), as: UTF8.self)
+                    if Int(token) == nil { return false }
+                }
+            }
+            return true
+        }
+
         static func validated(_ data: Data, editor: ResourceEditor) throws -> Self {
             func require(_ valid: Bool, _ detail: String) throws {
                 if !valid { throw GamePackValidationError.invalidField("Pack resource catalog \(editor.id): \(detail).") }
             }
             try require(!data.contains(0) && String(data: data, encoding: .utf8) != nil, "must be UTF-8 JSON")
-            let index: TrainerJSON.NumberIndex, ranges: [Range<Int>]
+            let exact: Bool
             do {
                 _ = try JSONSerialization.jsonObject(with: data)
-                (index, ranges) = try TrainerJSON.indexEncodedNumbers(data, uniqueKeys: true)
+                exact = try parameterTokensAreExact(data)
             } catch { throw GamePackValidationError.invalidField("Pack resource catalog \(editor.id) is malformed: \(error).") }
-            for case .object(let fields) in index.nodes {
-                if let slot = fields["params"], case .object(let params) = index.nodes[slot] {
-                    for case .number(let ordinal) in params.values.map({ index.nodes[$0] }) {
-                        let range = ranges[ordinal]
-                        try require(Int(String(decoding: data.dropFirst(range.lowerBound).prefix(range.count), as: UTF8.self)) != nil,
-                                    "parameters must use exact integer tokens")
-                    }
-                }
-            }
+            try require(exact, "parameters must use exact integer tokens")
             let catalog: Self
             do { catalog = try JSONDecoder().decode(Self.self, from: data) }
             catch { throw GamePackValidationError.invalidField("Pack resource catalog \(editor.id) is malformed: \(error).") }

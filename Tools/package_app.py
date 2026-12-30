@@ -18,21 +18,33 @@ ROOT = TOOLS_DIR.parent
 HOST_LANGUAGES = ("en", "zh-CN")
 
 
-def prepare_swift_inputs(manifest_path: Path, root: Path, generated_dir: Path, lists_dir: Path) -> list[str]:
+def prepare_swift_inputs(manifest_path: Path, root: Path, lists_dir: Path) -> list[str]:
     """Write per-module Swift source lists and return TSV lines of `(name, role, dependencies)`."""
     root = Path(root)
     tools_path = str(root / "Tools")
     if tools_path not in sys.path:
         sys.path.insert(0, tools_path)
-    from product_support import swift_module_sources
+    from product_support import app_platform, swift_module_sources
+    from swift_module_layout import SWIFT_PACKAGE_NAME
 
+    selection = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    if (not isinstance(selection, dict) or selection.get("id") != "core-only" or "pythonModuleIDs" in selection
+            or any(selection.get(key) != [] for key in ("moduleIDs", "swiftWorkerIDs", "modules", "appResources"))):
+        raise ValueError("Expected an empty Core App inventory")
+    requirements = selection.get("buildRequirements")
+    if (not isinstance(requirements, dict) or requirements.get("processTimeWarp") is not False
+            or requirements.get("debuggerEntitlement") is not False or requirements.get("entitlements") != []):
+        raise ValueError("Invalid core-only build requirements")
+    frontend = selection.get("frontend")
+    if not isinstance(frontend, dict):
+        raise ValueError("Expected a Core App frontend")
+    app_platform(frontend)
+    swift = frontend.get("swift")
+    if not isinstance(swift, dict) or swift.get("packageName") != SWIFT_PACKAGE_NAME:
+        raise ValueError("Invalid core-only Swift package")
+    modules = swift_module_sources(swift.get("modules"), root)
     lists = Path(lists_dir)
     lists.mkdir(parents=True, exist_ok=True)
-    layout = json.loads(Path(manifest_path).read_text(encoding="utf-8"))["frontend"]["swift"]["modules"]
-    roles = [module["role"] for module in layout]
-    if roles[-1:] != ["app"] or roles.count("app") != 1:
-        raise ValueError("The Swift layout must end with exactly one App module.")
-    modules = swift_module_sources(layout, root, Path(generated_dir))
     lines = []
     for module, sources in modules:
         name = module["name"]
@@ -199,7 +211,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_swift = subparsers.add_parser("prepare-swift-inputs")
     p_swift.add_argument("manifest", type=Path)
     p_swift.add_argument("root", type=Path)
-    p_swift.add_argument("generated", type=Path)
     p_swift.add_argument("lists", type=Path)
 
     p_loc = subparsers.add_parser("verify-host-localization")
@@ -224,7 +235,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "prepare-swift-inputs":
-            for line in prepare_swift_inputs(args.manifest, args.root, args.generated, args.lists):
+            for line in prepare_swift_inputs(args.manifest, args.root, args.lists):
                 print(line)
         elif args.command == "verify-host-localization":
             verify_host_localization(args.source_root, args.resources)
