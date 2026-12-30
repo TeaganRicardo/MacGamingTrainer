@@ -628,18 +628,21 @@ private func checkEditorReviews(_ session: TrainerBackendSession, commands: Trai
         texts: ["stub.values", "stub.pair", "stub.first", "stub.second", "stub.level", "stub.grade", "stub.take", "stub.review"])
     let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
     let first = workbench.rows[0], second = workbench.rows[1]
-    func report(_ level: Int, owner: String = "A", previous: String? = nil,
+    func report(_ level: Int, owner: String = "A", staleVariant: String? = nil,
+                stalePermission: String? = nil, staleAction: String? = nil,
                 left: String = "common", right: String = "common") {
         let controls: [String: Any] = [
             "first": ["selected": owner, "choices": [["id": owner]]], "second": ["selected": "B", "choices": [["id": "B"]]],
-            "levelA": ["variants": [previous ?? owner: ["value": 2]]], "levelB": ["variants": ["B": ["value": level]]],
+            "levelA": ["variants": [staleVariant ?? owner: ["value": 2]]], "levelB": ["variants": ["B": ["value": level]]],
             "gradeA": ["variants": [owner: ["selected": left, "choices": [["id": left]]]]],
             "gradeB": ["variants": ["B": ["selected": right, "choices": [["id": right]]]]],
-            "takeA": ["binding": ["owner": "same"], "allowedSubjects": [owner]],
+            "takeA": ["binding": ["owner": "same"], "allowedSubjects": [stalePermission ?? owner],
+                      "subjectActions": [staleAction ?? owner: ["hidden": false]]],
             "takeB": ["binding": ["owner": "same"], "allowedSubjects": ["B"]],
         ]
         model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
-        guard (model.state != nil) == (previous == nil) else { fail("wrong settings owner admission") }
+        let valid = staleVariant == nil && stalePermission == nil && staleAction == nil
+        guard (model.state != nil) == valid else { fail("wrong settings owner admission") }
     }
     // Capture exactly the values held by a rendered editor button.
     typealias Button = (row: TrainerPackModel.Row, intent: TrainerPackModel.ActionIntent, generation: UInt64)
@@ -693,7 +696,10 @@ private func checkEditorReviews(_ session: TrainerBackendSession, commands: Trai
         model.type("6", for: field, in: first, generation: revision)
         guard press(stale).isEmpty, press(button(first)) == [2] else { fail("a previous editor survived a subject round trip") }
     }
-    report(2, owner: decomposed, previous: composed)
+    report(2, owner: decomposed, staleVariant: composed)
+    report(2, owner: decomposed, stalePermission: composed)
+    report(2, owner: decomposed, staleAction: composed)
+    report(2, owner: decomposed)
 }
 
 @MainActor

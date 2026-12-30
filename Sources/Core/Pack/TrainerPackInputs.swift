@@ -727,15 +727,21 @@ extension WorkbenchState {
                 variant.choices ?? variant.list.flatMap { lists?[$0] } ?? []
             } ?? [])
         }
-        func knownIDs(_ id: String) -> Set<Choice.Identity> {
-            Set(allChoices(id).map { Choice.Identity(group: nil, id: $0.id) })
+        // Variants and actions can share a large parent menu. Index its
+        // exact wire IDs once per input for this report only.
+        var idsByInput: [String: Set<Data>] = [:]
+        func knownIDs(_ id: String) -> Set<Data> {
+            if let ids = idsByInput[id] { return ids }
+            let ids = Set(allChoices(id).map { Data($0.id.utf8) })
+            idsByInput[id] = ids
+            return ids
         }
         for (id, control) in controls {
             if let variants = control.variants {
                 guard let input = scoped[id], let parent = input.dependsOn else { throw fail("unscoped variants for \(id)") }
                 guard control.inputEnabled == nil else { throw fail("unscoped freeze for \(id)") }
                 let known = knownIDs(parent)
-                guard variants.keys.allSatisfy({ known.contains(.init(group: nil, id: $0)) }) else { throw fail("unknown variant owner for \(id)") }
+                guard variants.keys.allSatisfy({ known.contains(Data($0.utf8)) }) else { throw fail("unknown variant owner for \(id)") }
                 for (owner, variant) in variants {
                     if variant.omitted == true, !input.optional || variant.value != nil || variant.selected != nil || variant.choices != nil || variant.list != nil {
                         throw fail("invalid omitted input \(id)")
@@ -775,7 +781,7 @@ extension WorkbenchState {
             if control.allowedSubjects != nil || control.subjectActions != nil {
                 guard let subject = editorActions[id]?.subjectInput else { throw fail("unexpected subject permissions for \(id)") }
                 let known = knownIDs(subject), allowed = control.allowedSubjects ?? []
-                func reported(_ id: String) -> Bool { known.contains(.init(group: nil, id: id)) }
+                func reported(_ id: String) -> Bool { known.contains(Data(id.utf8)) }
                 guard Set(allowed).count == allowed.count, allowed.allSatisfy(reported),
                       control.subjectActions?.keys.allSatisfy(reported) != false else {
                     throw fail("unknown action subject for \(id)")
