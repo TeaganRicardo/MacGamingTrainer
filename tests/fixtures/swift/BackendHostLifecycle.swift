@@ -44,6 +44,9 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         "action":{"command":"fixture_edit","valueParam":"value"}},
        {"kind":"action","id":"claim","title":"stub.claim","icon":"gift","button":"stub.claim",
         "action":{"command":"fixture_edit"}},
+       {"kind":"action","id":"pick","title":"stub.pick","icon":"gift","button":"stub.add",
+        "inputs":[{"kind":"choice","id":"choice","title":"stub.item","param":"picked"}],
+        "action":{"command":"fixture_edit"}},
        {"kind":"select","id":"subject","title":"stub.subject","icon":"gift",
         "action":{"command":"fixture_edit","valueParam":"value"}},
        {"kind":"percent","id":"rate","title":"stub.rate","icon":"gift",
@@ -72,16 +75,27 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         commands: commands, services: services, defaults: InMemoryDefaults())
     let key = model.shortcutBinding(model.shortcuts.entries[0])
     let row = model.workbench.rows[0]
-    func report(blocked: Bool = false, owner: String? = nil) {
+    func report(blocked: Bool = false, owner: String? = nil, selected: String? = "A",
+                latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false) {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
+            "pick": ["latched": latched],
+            "choice": ["choices": includeB ? [["id": "A"], ["id": "B"]] : [["id": "A"]]],
             "subject": ["value": "A", "choices": [["id": "A"], ["id": "B"]]],
             "current": ["value": 12, "maximum": 21], "maximum": ["value": 21], "multiplier": ["value": 1],
             "relative": ["value": 1], "clear": [:], "cleanup": [:],
         ]
         if blocked { controls["enabled"]?["issue"] = ["key": "stub.disabled"] }
-        if let owner { for id in controls.keys { controls[id]?["binding"] = ["item": owner] } }
+        if let selected { controls["choice"]?["selected"] = selected }
+        if fallback {
+            controls["pick"]?["latched"] = true
+            controls["choice"]?["selected"] = "retired"
+            controls["choice"]?["value"] = "A"
+        }
+        if refused { controls["pick"]?["issue"] = ["key": "stub.disabled"] }
+        if let owner { for id in controls.keys where id != "choice" { controls[id]?["binding"] = ["item": owner] } }
         model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
+        guard model.state != nil else { fail("invalid queue fixture report") }
     }
     report(blocked: true)
     let queued = key.captureOwner()
@@ -137,6 +151,45 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
             behindRead(factor.id) { model.setMultiplier(factor, to: 1.3, title: row.title, generation: $0) }
         }
     }
+    // A read can replace the pick or reverse the button without changing its
+    // binding. A submitted explicit choice survives the normal draft reset.
+    guard let pick = model.workbench.rows.first(where: { $0.id == "pick" }),
+          let input = pick.inputs.first else { fail("missing action picker") }
+    func queuedPick(draft: Bool = false, fallback: Bool = false, refresh: @escaping () -> Void) -> [String] {
+        report(owner: "same", fallback: fallback)
+        let generation = model.controlGeneration(pick.id)
+        if draft { model.choose("B", for: input, in: pick, generation: model.inputGeneration(input, in: pick)) }
+        let intent = model.actionIntent(pick)
+        guard intent.picks[input.id] == (draft ? "B" : "A"), intent.latched == fallback else { fail("missing original intent") }
+        let before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in refresh() })
+        var done = [Bool]()
+        model.perform(pick, intent: intent, generation: generation, completion: { done.append($0) })
+        guard waitUntil(waitBudget, { session.hasNothingPending }), generation == model.controlGeneration(pick.id) else {
+            fail("same-owner action changed generation or did not settle")
+        }
+        let delivered = edits().dropFirst(before)
+        guard done == [!delivered.isEmpty] else { fail("wrong queued action receipt: \(done)") }
+        return delivered.compactMap { $0["picked"] as? String }
+    }
+    let picks = [
+        queuedPick { report(owner: "same") },
+        queuedPick { report(owner: "same", selected: "B") },
+        queuedPick { report(owner: "same", selected: nil) },
+        queuedPick { report(owner: "same", latched: true) },
+        queuedPick { report(owner: "same", refused: true) },
+        queuedPick(draft: true) { report(owner: "same") },
+        queuedPick(draft: true) { report(owner: "same", includeB: false) },
+        queuedPick(fallback: true) { report(owner: "same", fallback: true) },
+        queuedPick {
+            model.choose("B", for: input, in: pick, generation: model.inputGeneration(input, in: pick))
+            report(owner: "same")
+        },
+    ]
+    guard picks == [["A"], [], [], [], [], ["B"], [], ["A"], ["A"]], model.actionIntent(pick).picks[input.id] == "B" else {
+        fail("queued pick outlived its action or replaced a new draft: \(picks)")
+    }
+
     guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
     for metric in metrics {
         behindRead(metric.id) { model.set(metric, to: metric.style == .vital ? 14 : 1.1, generation: $0) }

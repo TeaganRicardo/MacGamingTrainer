@@ -1889,10 +1889,14 @@ final class TrainerPackModel: TrainerHostModel {
                 retainedChoiceValues[input.preferenceKey] = chosen
             }
         }
+        // Re-evaluate the submitted choices only if an earlier receipt can
+        // change them before dispatch. Immediate actions already checked them.
+        let current = services.session.hasNothingPending
+            ? checkBinding(row.id, generation: generation)
+            : checkAction(row, generation: generation)
         send(row.action, with: binding(row.id), inputs: values, operation: row.title,
              interaction: repeatableAction(row) ? .repeatableAction : .barrier,
-             canDispatch: checkBinding(row.id, generation: generation),
-             reply: reply, failed: failed, completion: completion)
+             canDispatch: current, reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
         // Editor mutations consume the values they edit, not the selected subject.
         // Acquisition inputs have no changed fields and intentionally stay as typed.

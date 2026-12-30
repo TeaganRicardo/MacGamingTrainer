@@ -158,6 +158,16 @@ extension TrainerPackModel {
         return groupedChoices(input, in: row).filter { $0.group != nil && marker($0) }
     }
 
+    /// A retired suggestion can fall back to the current reading, then to
+    /// the group's single marked default. Rendering and delivery must agree.
+    private func suggestedChoice(_ selected: BackendValue?, _ value: BackendValue?, options: [BackendValue],
+                                 defaults: () -> [Choice]) -> BackendValue? {
+        if let explicit = [selected, value].compactMap({ $0 }).first(where: options.contains) { return explicit }
+        let marked = defaults()
+        guard marked.count == 1, options.contains(.string(marked[0].id)) else { return nil }
+        return .string(marked[0].id)
+    }
+
     /// What the action would send for an input: the player's pick, else what the Worker reports.
     /// The input shows the same, so an option that is hidden or refused is neither shown as picked nor sent.
     func value(of input: Input, in row: Row) -> BackendValue? {
@@ -187,11 +197,10 @@ extension TrainerPackModel {
                     }
                 }
             }
-            if let explicit = [draft.map(BackendValue.string), control?.selected, control?.value]
-                .compactMap({ $0 }).first(where: options.contains) { return explicit }
-            let defaults = groupMarkers(input, in: row) { $0.selected == true }
-            guard defaults.count == 1, options.contains(.string(defaults[0].id)) else { return nil }
-            return .string(defaults[0].id)
+            if let draft, options.contains(.string(draft)) { return .string(draft) }
+            return suggestedChoice(control?.selected, control?.value, options: options) {
+                groupMarkers(input, in: row) { $0.selected == true }
+            }
         case .number(let count):
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
             guard let draft else {
@@ -213,23 +222,78 @@ extension TrainerPackModel {
     }
 
     func actionIntent(_ row: Row) -> ActionIntent {
+        actionIntent(row) { input in
+            let value = value(of: input, in: row)
+            return choices(input, in: row).first { .string($0.id) == value }
+        }
+    }
+
+    private func actionIntent(_ row: Row, resolving choice: (Input) -> Choice?) -> ActionIntent {
         guard case .action(let fallback, let inputs) = row.kind else { preconditionFailure("Expected an action row") }
         let control = state?.controls[row.id]
         var picks: [String: String] = [:]
         var owner: Choice?, last: Choice?
         for input in inputs where input.kind == .choice {
-            let value = value(of: input, in: row)
-            last = choices(input, in: row).first { .string($0.id) == value }
+            last = choice(input)
             picks[input.id] = last?.id
             // Only one picker can change the button. The last picker owns the plan.
             if last?.decides == true { owner = last }
         }
         let reviewButton = reviewedAdjustments.contains(row.id) ? row.confirmAdjustment.map { TrainerTextToken(key: $0) } : nil
-        let subject = selectedSubjectAction(row)
+        let subject = row.subjectInput.flatMap { picks[$0] }.flatMap { control?.subjectActions?[$0] }
         return ActionIntent(picks: picks, button: reviewButton ?? subject?.button?.token ?? control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
                             buttonNames: reviewButton == nil ? subject?.buttonNames : nil,
                             destructive: subject?.destructive ?? (row.destructive || owner?.destructive == true),
                             latched: reviewButton != nil || (subject?.latched ?? control?.latched ?? last?.latched ?? false))
+    }
+
+    /// A queued action owns its submitted picks. The form may already have
+    /// cleared them, or the player may be preparing a different request.
+    func checkAction(_ row: Row, generation: UInt64) -> () -> Bool {
+        let submitted = actionIntent(row)
+        let local = Set(row.inputs.filter {
+            drafts[$0.id] != nil || ($0.retainChoice && retainedChoiceValues[$0.preferenceKey] != nil)
+        }.map(\.id))
+        let omitted = Set(row.inputs.filter { inputOmitted($0, in: row) }.map(\.id))
+        return { [weak self] in
+            guard let self, generation == self.controlGeneration(row.id), let state = self.state,
+                  let action = state.controls[row.id], action.issue == nil else { return false }
+            if let subject = row.subjectInput {
+                guard let id = submitted.picks[subject], action.admitsSubject(id) else { return false }
+            }
+            var choices: [String: Choice] = [:]
+            var group: String?
+            for input in row.inputs {
+                guard let report = state.controls[input.id] else { return false }
+                let parent = input.dependsOn.flatMap { submitted.picks[$0] }
+                let variant = parent.flatMap { report.variants?[$0] }
+                guard omitted.contains(input.id) == (variant?.omitted == true) else { return false }
+                if omitted.contains(input.id) {
+                    if input.kind == .choice { group = nil }
+                    continue
+                }
+                guard input.dependsOn == nil || variant != nil, report.issue == nil, variant?.issue == nil else { return false }
+                guard input.kind == .choice else { continue }
+                let all = variant.map { $0.choices ?? $0.list.flatMap { state.lists?[$0] } ?? [] }
+                    ?? state.choices(input.id)
+                let options = all.filter { $0.group == nil || $0.group == (parent ?? group) }
+                guard let id = submitted.picks[input.id], let choice = options.first(where: { $0.id.utf8.elementsEqual(id.utf8) }),
+                      choice.isEnabled else { return false }
+                let selected = variant == nil ? report.selected : variant?.selected
+                let value = variant == nil ? report.value : variant?.value
+                let frozen = (variant?.inputEnabled ?? report.inputEnabled) == false
+                if frozen {
+                    guard value?.sameWireIdentity(as: .string(id)) == true else { return false }
+                } else if !local.contains(input.id), choice.inputEnabled != false {
+                    let available = options.filter(\.isEnabled).map { BackendValue.string($0.id) }
+                    let preferred = self.suggestedChoice(selected, value, options: available) { options.filter { $0.selected == true } }
+                    guard preferred?.sameWireIdentity(as: .string(id)) == true else { return false }
+                }
+                choices[input.id] = choice
+                group = id
+            }
+            return self.actionIntent(row) { choices[$0.id] } == submitted
+        }
     }
 
     /// The number an input starts with, as text.
