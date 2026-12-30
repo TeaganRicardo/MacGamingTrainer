@@ -4,11 +4,8 @@ import Foundation
 /// but owns the coordination that previously lived in the built-in SwiftUI page.
 final class DeadCellsPackSession {
     typealias Fields = [String: Any]
-    private var wardrobe = OwnerBoundObservation<DeadCellsLivePresenter.WardrobeOwner, Fields>()
-    private var live: Fields? {
-        didSet { if live?["phase"] as? String != "ready" { wardrobe.bind(nil) } }
-    }
-    private var metricPreEntry: Fields?
+    private var live: DeadCellsLiveState?
+    private var metricPreEntry: MetricPreEntry?
     private var detached = false
     private var descriptions: [String: [String: String]] = [:]
     private var loadedDescriptions = false
@@ -22,8 +19,8 @@ final class DeadCellsPackSession {
 
     init(loadDescriptions: @escaping () throws -> [String: [String: String]]) { self.loadDescriptions = loadDescriptions }
 
-    private var ready: Bool { !detached && live?["phase"] as? String == "ready" }
-    private var waiting: Bool { !detached && live?["phase"] as? String == "waiting" }
+    private var ready: Bool { !detached && live?.phase == .ready }
+    private var waiting: Bool { !detached && live?.phase == .waiting }
 
     private func workbench(_ prefs: DeadCellsPreferences) -> DeadCellsPackWorkbench {
         DeadCellsPackWorkbench(live: detached ? nil : live, desired: prefs.desired,
@@ -31,28 +28,13 @@ final class DeadCellsPackSession {
                                descriptions: descriptions, statusKey: statusKey, preEntry: metricPreEntry)
     }
 
-    /// Keep the native wardrobe witness and the catalogue choices together, as
-    /// the built-in model did. The presenter omits unchanged large choice lists.
-    private func observe(_ reply: WorkerReply) {
-        guard var next = reply.payload["live"] as? Fields else { return }
-        let phase = next["phase"] as? String
+    private func observe(_ reply: DeadCellsLiveState) {
         refusal = nil
-        let owner = DeadCellsLivePresenter.WardrobeOwner(next)
-        wardrobe.bind(owner)
-        if let owner {
-            let prior = wardrobe.value(for: owner)
-            var choices: Fields = [:]
-            for key in ["outfitSelection", "headSelection"] {
-                if next[key] == nil { next[key] = prior?[key] }
-                choices[key] = next[key]
-            }
-            wardrobe.publish(choices, for: owner)
-        }
-        live = next
-        metricPreEntry = next["metricPreEntry"] as? Fields
-        if phase == "stopped" { detached = false }
-        statusKey = phase == "waiting" ? "deadcells.status.waiting" : nil
-        if phase == "ready", !loadedDescriptions {
+        live = reply
+        metricPreEntry = reply.preEntry
+        if reply.phase == .stopped { detached = false }
+        statusKey = reply.phase == .waiting ? "deadcells.status.waiting" : nil
+        if reply.phase == .ready, !loadedDescriptions {
             // A missing optional game description does not make live controls unavailable.
             if let read = try? loadDescriptions() {
                 descriptions = read
@@ -100,16 +82,14 @@ final class DeadCellsPackSession {
         return report(prefs, extra: reply.payload, scope: ready ? nil : .independent)
     }
 
-    func errorState(_ reply: WorkerReply?, prefs: DeadCellsPreferences) -> WorkerErrorObservation? {
+    func errorState(_ reply: DeadCellsLiveState?, prefs: DeadCellsPreferences) -> WorkerErrorObservation? {
         guard let reply, !detached else { return endedWait == nil ? nil : report(prefs, scope: detached ? .independent : nil).errorObservation }
         // A known unusable route is not a new observation. The controller's
         // retired snapshot cannot erase the same-process refusal and revive
         // a waiting/read loop. Passive status still checks whether that
         // process exists; a later real Connect may observe a new owner.
         if let failure = endedWait, failure.code == "restart_required", !failure.outcomeUnknown {
-            let reported = (reply.payload["live"] as? Fields)?["pid"] as? Int
-            let previous = live?["pid"] as? Int
-            if let pid = refusal?.pid ?? (reported ?? previous).flatMap({ Int32(exactly: $0) }) {
+            if let pid = refusal?.pid ?? reply.pid ?? live?.pid {
                 refusal = (pid, failure)
                 live = nil; statusKey = nil
                 return report(prefs, scope: .process(Int(pid))).errorObservation
@@ -119,10 +99,10 @@ final class DeadCellsPackSession {
             // A genuine unresolved execution ended the wait without an
             // observable route. Retain that retirement; only completed
             // uncertainty can keep an unavailable live report for rereading.
-            return report(prefs, scope: .init(evidence: reply.target)).errorObservation
+            return report(prefs, scope: reply.scope).errorObservation
         }
         observe(reply)
-        return report(prefs, scope: .init(evidence: reply.target)).errorObservation
+        return report(prefs, scope: reply.scope).errorObservation
     }
 
     private func refreshUnresolved(_ controller: DeadCellsLiveController?) throws {
@@ -130,7 +110,7 @@ final class DeadCellsPackSession {
     }
 
     private func send(_ controller: DeadCellsLiveController?, _ command: String, _ params: Fields,
-                      requestID: String, prefs: inout DeadCellsPreferences) throws -> WorkerReply {
+                      requestID: String, prefs: inout DeadCellsPreferences) throws -> DeadCellsLiveState {
         guard let controller else { throw WorkerFailure("not_connected", "deadcells.status.connectionUnavailable") }
         do {
             let reply = try controller.dispatch(command, params: params, requestID: requestID, preferences: &prefs)
@@ -169,13 +149,13 @@ final class DeadCellsPackSession {
     private func observeGame(_ controller: DeadCellsLiveController?, attaching: Bool, requestID: String,
                              prefs: inout DeadCellsPreferences) throws -> WorkerReply {
         guard controller != nil else { live = nil; detached = false; return report(prefs) }
-        let reply: WorkerReply
+        let reply: DeadCellsLiveState
         do {
             reply = try send(controller, attaching ? "live_state" : "live_observe", [:], requestID: requestID, prefs: &prefs)
         } catch let failure as WorkerFailure where waiting && (failure.outcomeUnknown || failure.code == "restart_required") {
             // A page that still waits would ask this process again at every signal.
             // Core itself keeps the reason of an unknown outcome.
-            if !failure.outcomeUnknown, let pid = (live?["pid"] as? Int).flatMap(Int32.init(exactly:)) { refusal = (pid, failure) }
+            if !failure.outcomeUnknown, let pid = live?.pid { refusal = (pid, failure) }
             live = nil; statusKey = nil; endedWait = failure
             throw failure
         }
@@ -183,7 +163,7 @@ final class DeadCellsPackSession {
         // acknowledged durable settings to this exact run through the existing
         // journaled preference command; a failed apply remains unknown.
         if ready, prefs.preferencesPending,
-           let pid = live?["pid"] as? Int, let runID = live?["runId"] as? Int {
+           let pid = live?.pid, let runID = live?.observation?.runID {
             if unresolved.contains(where: \.affectsPreferences) {
                 // A replacement Worker may restore the old desired plan,
                 // but it must not automatically repeat one that might have
@@ -194,7 +174,7 @@ final class DeadCellsPackSession {
                              requestID: requestID, prefs: &prefs)
             }
         }
-        return report(prefs, scope: .init(evidence: reply.target))
+        return report(prefs, scope: reply.scope)
     }
 
     func perform(_ request: WorkerInvocation, controller: DeadCellsLiveController?,
@@ -218,10 +198,10 @@ final class DeadCellsPackSession {
         case "pack_launch":
             try ensureEmpty(params)
             let reply = try send(controller, "live_launch", [:], requestID: request.id, prefs: &prefs)
-            return report(prefs, scope: .init(evidence: reply.target))
+            return report(prefs, scope: reply.scope)
         case "pack_disconnect", "pack_quit":
             try ensureEmpty(params)
-            let priorPID = live?["pid"] as? Int
+            let priorPID = live?.pid
             if ready && (request.command != "pack_quit" || workbench(prefs).hasActiveEffects) {
                 do {
                     _ = try send(controller, "live_disable", [:], requestID: request.id, prefs: &prefs)
@@ -239,7 +219,7 @@ final class DeadCellsPackSession {
                 endedWait = cleanupWarning("host.backend.error.effectsUnconfirmed")
             }
             releaseLocal(controller)
-            return report(prefs, scope: priorPID.map { .process($0) } ?? .observation)
+            return report(prefs, scope: priorPID.map { .process(Int($0)) } ?? .observation)
         case "pack_local_disconnect":
             try ensureEmpty(params)
             releaseLocal(controller)
@@ -270,11 +250,7 @@ final class DeadCellsPackSession {
             prefs.resetDesired()
             controller?.invalidateObservation()
             metricPreEntry = nil
-            if let old = live {
-                var retired: Fields = ["phase": "unavailable", "rows": []]
-                retired["pid"] = old["pid"]
-                live = retired
-            }
+            if let old = live { live = .unavailable(pid: old.pid) }
             endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
             return report(prefs, scope: .independent)
         case "pack_reset_desired":
@@ -282,7 +258,7 @@ final class DeadCellsPackSession {
             guard !ready else { throw DeadCellsPreferences.invalid }
             // Cancelling a future plan must not queue a write of defaults.
             prefs.resetDesired()
-            if !unresolved.isEmpty || live?["phase"] as? String == "unavailable" {
+            if !unresolved.isEmpty || live?.phase == .unavailable {
                 endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
             }
             return report(prefs, scope: .independent)
@@ -408,10 +384,10 @@ final class DeadCellsPackSession {
             // The group only narrows the picker; do not send it to the game.
             let (_, params) = try only(["id", "group"], "live_mutation", ["action": "add"], ownerKeys: run)
             guard let identifier = inputs["id"] as? String, let group = inputs["group"] as? String,
-                  let choice = (live?["mutationChoices"] as? [Fields])?.first(where: { $0["id"] as? String == identifier }) else {
+                  let choice = live?.presentation?.mutationChoices.first(where: { $0.id == identifier }) else {
                 throw DeadCellsPreferences.invalid
             }
-            let category = (choice["category"] as? String ?? "").lowercased()
+            let category = (choice.category ?? "").lowercased()
             let actual = ["brutality", "tactics", "survival"].contains(category) ? category : "general"
             guard actual == group else { throw DeadCellsPreferences.invalid }
             return ("live_mutation", params.filter { $0.key != "group" })
@@ -444,8 +420,8 @@ final class DeadCellsPackSession {
             return try only(["runeId"], "live_grant_rune", ownerKeys: profile)
         case "unlockBlueprint", "unlockOutfit":
             guard let identifier = inputs["id"] as? String,
-                  let choices = (live?["blueprintDiscovery"] as? Fields)?["choices"] as? [Fields],
-                  choices.contains(where: { $0["id"] as? String == identifier && $0["category"] as? String == (id == "unlockBlueprint" ? "gear" : "outfit") }) else { throw DeadCellsPreferences.invalid }
+                  let choices = live?.presentation?.blueprintChoices,
+                  choices.contains(where: { $0.id == identifier && $0.category == (id == "unlockBlueprint" ? "gear" : "outfit") }) else { throw DeadCellsPreferences.invalid }
             return try only(["id"], "live_blueprint_discovery", ["action": "discover"], ownerKeys: profile)
         case "collectorProgress": return try only([], "live_complete_collector", ownerKeys: profile + ["menuID", "id"])
         default: throw DeadCellsPreferences.invalid

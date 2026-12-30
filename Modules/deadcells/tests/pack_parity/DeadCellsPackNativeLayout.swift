@@ -6,7 +6,7 @@ import TrainerCore
 /// frontend. The original live journey separately proves dispatch admission.
 @MainActor
 enum DeadCellsPackNativeLayout {
-    static func run(model: TrainerPackModel, context: TrainerGameContext<TrainerPackGame>,
+    static func run(home: URL, model: TrainerPackModel, context: TrainerGameContext<TrainerPackGame>,
                     localization: TrainerLocalizationStore) {
         func wait(_ message: String, _ ready: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)
@@ -20,10 +20,12 @@ enum DeadCellsPackNativeLayout {
         let baseline = model.state
         let desired = baseline?.settings?.mapValues(\.foundation) ?? [:]
         precondition(baseline != nil && !model.connected)
-        func report(_ live: [String: Any]) {
-            let projection = DeadCellsPackWorkbench(live: live, desired: desired, waiting: false,
-                                                    descriptions: [:], statusKey: nil)
-            model.applyBackendPayload(["workbench": projection.report])
+        let reports = try! JSONSerialization.jsonObject(with: Data(contentsOf:
+            home.appendingPathComponent("DeadCellsPackFixtures/layout-reports.json"))) as! [String: [String: Any]]
+        func report(_ name: String) {
+            var projection = reports[name]!
+            projection["settings"] = desired
+            model.applyBackendPayload(["workbench": projection])
         }
         func popup(_ root: NSView, _ id: String) -> NSPopUpButton? {
             if let field = root as? NSPopUpButton, field.accessibilityIdentifier() == id { return field }
@@ -47,31 +49,19 @@ enum DeadCellsPackNativeLayout {
             .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
         window.contentView = progression
         func menu() -> NSPopUpButton? { popup(progression, "trainer.input.unlockRuneChoice") }
-        let ready: [String: Any] = ["phase": "ready", "pid": 4242, "runId": 91, "rows": [[String: Any]]()]
-        report(ready)
+        report("noRunes")
         wait("missing runes must leave a disabled dash") {
             progression.layoutSubtreeIfNeeded()
             return menu()?.isEnabled == false && menuTitle(menu()) == "—"
         }
         let initialHeight = progression.fittingSize.height
-        var empty = ready
-        empty["permanentRunes"] = ["profileGeneration": 50, "grants": [[String: Any]]()]
-        report(empty)
+        report("emptyGrants")
         wait("empty grants must leave the same disabled dash") {
             progression.layoutSubtreeIfNeeded()
             return menu()?.isEnabled == false && menuTitle(menu()) == "—"
         }
         precondition(abs(progression.fittingSize.height - initialHeight) <= 1)
-        var mixed = ready
-        mixed["permanentRunes"] = ["profileGeneration": 50, "grants": [
-            ["id": "vine", "available": true, "owned": false, "active": false,
-             "choice": ["id": "VineRune", "title": "Vine Rune", "category": "rune"]],
-            ["id": "teleport", "available": true, "owned": true, "active": false,
-             "choice": ["id": "TeleportRune", "title": "Teleportation Rune", "category": "rune"]],
-            ["id": "ram", "available": false, "owned": false, "active": false,
-             "choice": ["id": "RamRune", "title": "Ram Rune", "category": "rune"]],
-        ]]
-        report(mixed)
+        report("grants")
         wait("mixed runes show three choices and a real owned profile") {
             progression.layoutSubtreeIfNeeded()
             return menu()?.isEnabled == true && menu()?.numberOfItems == 3
@@ -102,13 +92,7 @@ enum DeadCellsPackNativeLayout {
         let gearEditor = NSHostingView(rootView: TrainerPackChoiceEditor(model: model, editor: editor)
             .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
         window.contentView = gearEditor
-        var inventory = ready
-        var equipment: [[String: Any]] = [
-            ["slot": "weapon1", "token": 71, "itemId": "QuickSword", "level": 3, "quality": 1],
-            ["slot": "skill1", "token": 72, "itemId": "WolfTrap", "level": 6, "quality": 0],
-        ]
-        inventory["equipment"] = equipment
-        report(inventory)
+        report("equipment")
         wait("mounted equipment subject picker and level reading") {
             gearEditor.layoutSubtreeIfNeeded()
             return popup(gearEditor, "trainer.input.equippedSlot")?.numberOfItems == 2
@@ -125,9 +109,7 @@ enum DeadCellsPackNativeLayout {
         let oldIntent = model.actionIntent(gearLevel)
         model.type("9", for: levelInput, in: gearLevel, generation: oldLevel)
         precondition(model.value(of: levelInput, in: gearLevel)?.number == 9)
-        equipment[1]["token"] = 73; equipment[1]["level"] = 7
-        inventory["equipment"] = equipment
-        report(inventory)
+        report("replacement")
         precondition(model.controlGeneration(gearLevel.id) != oldOwner)
         model.choose("skill1", for: slotInput, in: gearLevel, generation: oldSelection)
         model.type("9", for: levelInput, in: gearLevel, generation: oldLevel)
@@ -141,15 +123,7 @@ enum DeadCellsPackNativeLayout {
         let equip = NSHostingView(rootView: TrainerPackAcquisition(model: model, row: acquisition)
             .frame(width: 760).environmentObject(localization).trainerTheme(.standard))
         window.contentView = equip
-        let populated: [String: Any] = [
-            "phase": "ready", "pid": 4242, "runId": 92, "rows": [[String: Any]](),
-            "encounter": ["sceneId": 37],
-            "spawnChoices": [
-                ["id": "QuickSword", "title": "Balanced Blade", "category": "weapon"],
-                ["id": "WolfTrap", "title": "Wolf Trap", "category": "skill"],
-            ],
-        ]
-        report(populated)
+        report("acquisition")
         func action() -> NativeAccessibilityControl? {
             nativeAccessibilityControls(equip).first { $0.identifier == "trainer.action.acquireEquipment" }
         }
@@ -185,8 +159,7 @@ enum DeadCellsPackNativeLayout {
         })
         precondition(abs(equip.fittingSize.height - height) <= 1)
         model.search("", for: item, names: localization)
-        var absent = populated; absent["spawnChoices"] = [[String: Any]]()
-        report(absent)
+        report("noAcquisition")
         wait("no equipment choices leaves a disabled dash") {
             equip.layoutSubtreeIfNeeded()
             return popup(equip, itemID)?.isEnabled == false && menuTitle(popup(equip, itemID)) == "—"

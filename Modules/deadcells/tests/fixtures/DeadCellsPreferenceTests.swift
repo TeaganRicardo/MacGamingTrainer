@@ -19,8 +19,8 @@ final class DeadCellsPreferenceTests: XCTestCase {
         }
     }
 
-    private func report(live: [String: Any]?, desired: [String: Any],
-                        preEntry: [String: Any]? = nil) throws -> WorkbenchState {
+    private func report(live: DeadCellsLiveState?, desired: [String: Any],
+                        preEntry: MetricPreEntry? = nil) throws -> WorkbenchState {
         let projection = DeadCellsPackWorkbench(live: live, desired: desired, waiting: false,
                                                 descriptions: [:], statusKey: nil, preEntry: preEntry)
         return try JSONDecoder().decode(WorkbenchState.self, from: JSONSerialization.data(withJSONObject: projection.report))
@@ -32,8 +32,8 @@ final class DeadCellsPreferenceTests: XCTestCase {
         ]
         let desired = Dictionary(uniqueKeysWithValues: fields.map { ($0.0, $0.1 as Any) })
         let offline = try report(live: nil, desired: desired)
-        let live: [String: Any] = ["phase": "ready", "pid": 1234, "runId": 12,
-                                   "rows": fields.map { ["id": $0.0, "value": $0.1] }]
+        let observedValues = Dictionary(uniqueKeysWithValues: fields.map { ($0.0, DeadCellsLiveValue.number($0.1)) })
+        let live = deadCellsFixtureState(pid: 1234, run: 12, values: observedValues)
         let observed = try report(live: live, desired: desired)
         let workbench = try declaration()
         for (id, factor, expected) in fields {
@@ -52,13 +52,11 @@ final class DeadCellsPreferenceTests: XCTestCase {
             XCTAssertNil(field.receiptFactor(true))
             XCTAssertNil(field.receiptFactor("1.25"))
             XCTAssertNil(field.receiptFactor(nil))
-            var missing = live
-            missing["rows"] = fields.filter { $0.0 != id }.map { ["id": $0.0, "value": $0.1] }
+            let missing = deadCellsFixtureState(pid: 1234, run: 12, values: observedValues.filter { $0.key != id })
             // An observed run's missing field must not consume the detached preference.
             XCTAssertNil(try report(live: missing, desired: desired).controls[id]?.value)
         }
-        var replacement = live
-        replacement["pid"] = 1235; replacement["runId"] = 13
+        let replacement = deadCellsFixtureState(pid: 1235, run: 13, values: observedValues)
         let next = try report(live: replacement, desired: desired)
         for (id, _, _) in fields {
             XCTAssertNotEqual(observed.controls[id]?.binding, next.controls[id]?.binding)
@@ -67,7 +65,7 @@ final class DeadCellsPreferenceTests: XCTestCase {
         // the first owner nor lend a provisional grant to selected equipment.
         let grant = UUID()
         let waiting = try report(live: nil, desired: DeadCellsPreferences.defaults,
-                                 preEntry: ["token": grant.uuidString, "phase": "awaitingOwner"])
+                                 preEntry: .init(token: grant, phase: .awaitingOwner))
         let values = ["health", "cells", "gold", "flasks", "brutality", "tactics", "survival", "curse",
                       "scrollFragments", "levelTime", "extraJumps"]
         let locks = ["brutalityLock", "tacticsLock", "survivalLock", "curseLock", "scrollFragmentsLock"]
@@ -80,11 +78,10 @@ final class DeadCellsPreferenceTests: XCTestCase {
         for id in ["ammo", "ammoSecondary", "malaise", "bossStemCells", "damageMultiplierLock"] {
             XCTAssertNil(waiting.controls[id]?.preEntry, id)
         }
-        let native: [String: Any] = ["phase": "ready", "pid": 1234, "runId": 12, "metricOwner": 71,
-                                     "rows": [["id": "curseCounter", "value": 0]],
-                                     "metricLocks": ["curseCounter": 0]]
+        let native = deadCellsFixtureState(pid: 1234, run: 12, values: ["curseCounter": .integer(0)],
+                                           metricOwner: 71, locks: ["curseCounter": 0])
         let ready = try report(live: native, desired: DeadCellsPreferences.defaults,
-                               preEntry: ["token": grant.uuidString, "phase": "eligibleOwner"])
+                               preEntry: .init(token: grant, phase: .eligibleOwner))
         XCTAssertEqual(ready.controls["curse"]?.preEntry?.token, grant)
         XCTAssertEqual(ready.controls["curseLock"]?.preEntry?.token, grant)
         XCTAssertEqual(ready.controls["curse"]?.binding?["metricOwner"]?.number, 71)

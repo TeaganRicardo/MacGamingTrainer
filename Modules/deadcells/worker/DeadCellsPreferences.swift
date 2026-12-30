@@ -63,9 +63,8 @@ struct DeadCellsPreferences {
         return observation()
     }
 
-    func observation(live: Fields? = nil, independent: Bool = false) -> WorkerReply {
-        var payload: Fields = ["connected": false, "desired": desired]
-        payload["live"] = live
+    func observation(independent: Bool = false) -> WorkerReply {
+        let payload: Fields = ["connected": false, "desired": desired]
         return WorkerReply(payload, target: ["kind": independent ? "independent" : "observation"])
     }
 
