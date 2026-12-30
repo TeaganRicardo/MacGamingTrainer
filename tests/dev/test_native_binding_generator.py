@@ -16,6 +16,7 @@ from module_inventory import discover_module_ids  # noqa: E402
 
 
 def generated(root, target, scratch):
+    root, target = root.resolve(), target.resolve()
     binding = scratch / "direct-binding.swift"
     paths = json.loads(native_run(root, "prepare-worker-inputs", root, "--module-dir", target.parent, binding).stdout)
     aliases = """

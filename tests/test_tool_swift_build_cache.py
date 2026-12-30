@@ -495,20 +495,18 @@ class SwiftWorkerRouteTests(unittest.TestCase):
     def test_default_routes_to_the_indexed_worker_product(self):
         output = Path("fixture-worker")
         with (
-            mock.patch.object(build_swift_worker, "load_manifest") as legacy_manifest,
             mock.patch.object(build_swift_worker, "build_fixture_worker") as native,
-            mock.patch.object(build_swift_worker, "worker_inputs") as direct,
+            mock.patch.object(build_swift_worker.subprocess, "run") as direct,
         ):
             build_swift_worker.build_worker("fixture", output)
         native.assert_called_once_with(build_swift_worker.ROOT, "fixture", output, optimize=True)
         direct.assert_not_called()
-        legacy_manifest.assert_not_called()
 
     def test_failed_cached_build_is_not_retried_with_another_compiler(self):
         with (
             mock.patch.object(build_swift_worker, "build_fixture_worker",
                               side_effect=subprocess.CalledProcessError(1, ["build-fixture-worker"])),
-            mock.patch.object(build_swift_worker, "worker_inputs") as direct,
+            mock.patch.object(build_swift_worker.subprocess, "run") as direct,
         ):
             with self.assertRaises(subprocess.CalledProcessError):
                 build_swift_worker.build_worker("fixture", Path("worker"))

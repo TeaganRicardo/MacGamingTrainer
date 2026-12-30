@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple, Union
 
-from native_build_tool import ROOT, native_run
+if __package__:
+    from .native_build_tool import ROOT, native_run
+else:
+    from native_build_tool import ROOT, native_run
 
 
 # Host protocol covers only the JSONL envelope and request semantics. Each game

@@ -381,6 +381,10 @@ def test_indexed_file_replaced_by_directory():
         assert invalid.returncode == 2 and "regular file" in invalid.stderr and name in invalid.stderr, invalid.stderr
 
         paths[0].rmdir()
+        os.mkfifo(paths[0])
+        invalid = native_run(checkout, "validate-module", MODULE_ID, check=False)
+        assert invalid.returncode == 2 and "regular file" in invalid.stderr and name in invalid.stderr, invalid.stderr
+        paths[0].unlink()
         paths[0].write_text('{"fixture": true}\n', encoding="utf-8")
         paths[1].unlink()
         paths[1].mkdir()
@@ -406,7 +410,7 @@ def test_declared_lua_is_in_packaging_inventory():
         script.parent.mkdir()
         script.write_text("-- inert fixture\n", encoding="utf-8")
         invalid = native_run(checkout, "validate-module", MODULE_ID, check=False)
-        assert invalid.returncode == 2 and "tracked Lua build input" in invalid.stderr, invalid.stderr
+        assert invalid.returncode == 2 and "tracked Lua build input" in invalid.stderr and "scripts/fixture.lua" in invalid.stderr, invalid.stderr
         subprocess.run(["git", "-C", str(checkout), "add", str(script)], check=True)
         native_run(checkout, "validate-module", MODULE_ID)
 

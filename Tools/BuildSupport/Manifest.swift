@@ -42,8 +42,10 @@ extension MGTModuleManifestContract {
     static func resolved(_ base: URL, _ value: Any?, _ field: String, directory: Bool = false) throws -> URL {
         let rel = try relative(value, field)
         let path = base.appendingPathComponent(rel).resolvingSymlinksInPath().standardizedFileURL
-        var isDir: ObjCBool = false
-        try check(within(path, base) && fm.fileExists(atPath: path.path, isDirectory: &isDir) && isDir.boolValue == directory, "\(field) must exist inside its module.")
+        let kind = try? fm.attributesOfItem(atPath: path.path)[.type] as? FileAttributeType
+        let expected: FileAttributeType = directory ? .typeDirectory : .typeRegular
+        try check(within(path, base) && kind == expected,
+                  "\(field) must be a \(directory ? "directory" : "regular file") inside its module: \(rel).")
         return path
     }
     static func repoRelative(_ path: URL, _ root: URL) -> String {
@@ -230,8 +232,8 @@ extension MGTModuleManifestContract {
             try check(rel.hasSuffix(".lua") && !lua.contains(rel), "luaScripts must contain unique Lua destinations.")
             guard let source = resourceSources[rel] else { throw MGTManifestError("Lua script must name an appResources destination.") }
             let file = module.appendingPathComponent(source)
-            try check(file.path == file.resolvingSymlinksInPath().path && file.pathExtension == "lua" && !source.split(separator: "/").contains("__pycache__"), "Lua resource must be a tracked Lua build input.")
-            try check(try tracked(root: root, path: repoRelative(file, root)), "Lua resource must be a tracked Lua build input.")
+            try check(file.path == file.resolvingSymlinksInPath().path && file.pathExtension == "lua" && !source.split(separator: "/").contains("__pycache__"), "Lua resource must be a tracked Lua build input: \(source).")
+            try check(try tracked(root: root, path: repoRelative(file, root)), "Lua resource must be a tracked Lua build input: \(source).")
             lua.append(rel)
         }
         if !lua.isEmpty { buildReq["luaScripts"] = lua }
