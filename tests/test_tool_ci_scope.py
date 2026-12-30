@@ -1601,6 +1601,7 @@ def check_linux_event_policy(root: Path) -> None:
             cwd=checkout, env={**os.environ, "GITHUB_EVENT_NAME": event, "PUSH_BEFORE": before, "MACOS_TRUSTED_HEAD": "true",
                            "GITHUB_SHA": sha or subprocess.check_output(
                                ["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip(), "MGT_CI_FULL": str(int(full)),
+                           "MGT_CI_CORE_RELEASE": "0",
                            "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)},
             capture_output=True, text=True, timeout=45,
         )
