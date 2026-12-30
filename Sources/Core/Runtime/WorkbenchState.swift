@@ -125,7 +125,15 @@ struct WorkbenchState: Codable, Equatable {
 
     /// One option of a picker, in the order the Worker lists it.
     struct Choice: Codable, Equatable {
-        struct Identity: Hashable { let group: String?; let id: String }
+        struct Identity: Hashable {
+            let group: String?
+            let id: String
+
+            static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.id.utf8.elementsEqual(rhs.id.utf8)
+                    && Control.sameValue(lhs.group.map(BackendValue.string), rhs.group.map(BackendValue.string))
+            }
+        }
         var identity: Identity { .init(group: group, id: id) }
 
         var id: String
@@ -170,6 +178,17 @@ struct WorkbenchState: Codable, Equatable {
         /// A verified build-static catalog definition may remain visible while
         /// a native scene is retired. This does not carry action authority.
         var browsable: Bool?
+
+        /// A report can replace an opaque ID without changing the displayed text.
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.identity == rhs.identity && lhs.names == rhs.names && lhs.title == rhs.title
+                && lhs.detail == rhs.detail && lhs.detailNames == rhs.detailNames && lhs.enabled == rhs.enabled
+                && lhs.help == rhs.help && lhs.searchTerms == rhs.searchTerms && lhs.section == rhs.section
+                && lhs.sectionNames == rhs.sectionNames && lhs.menu == rhs.menu && lhs.warnings == rhs.warnings
+                && lhs.count == rhs.count && lhs.button == rhs.button && lhs.destructive == rhs.destructive
+                && lhs.latched == rhs.latched && lhs.selected == rhs.selected && lhs.inputEnabled == rhs.inputEnabled
+                && lhs.repeatable == rhs.repeatable && lhs.browsable == rhs.browsable
+        }
 
         init(id: String, names: [String: String]? = nil, title: Text? = nil, detail: [Text]? = nil,
              detailNames: [String: [String]]? = nil, group: String? = nil, enabled: Bool? = nil, help: [String: String]? = nil,

@@ -42,6 +42,10 @@ final class SaveManagementSafetyTests: XCTestCase {
         try service.listState()["pendingRestore"] as? SaveObject
     }
 
+    private func observeQueue(_ service: CoreSaveService) throws -> String {
+        try XCTUnwrap(pending(service)?["observationId"] as? String)
+    }
+
     private func leftovers(_ service: CoreSaveService) throws -> [SaveObject] {
         try XCTUnwrap(service.listState()["leftovers"] as? [SaveObject])
     }
@@ -91,8 +95,102 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(retention["policyValid"] as? Bool, false)
         XCTAssertEqual(retention["overBudget"] as? Bool, false)
         expect("newer_format", "host.save.error.newerPolicy") { try f.configure() }
+        let owner = try f.service.ownRestore()
+        defer { _ = flock(owner.fd, LOCK_UN) }
+        expect("newer_format", "host.save.error.newerPolicy") { try f.configure() }
         XCTAssertEqual(try Data(contentsOf: f.policy), future)
         XCTAssertEqual(try f.rows().count, 3)
+    }
+
+    private final class ResolutionHook: SaveProvider {
+        var action: (() throws -> Void)?
+        func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
+            let once = action
+            action = nil
+            try once?()
+            return declared.map(\.key)
+        }
+    }
+
+    // Resolving a legacy rollback calls the provider after reading the
+    // policy but before retiring the first eligible snapshot.
+    private func prepareLegacyRollback(_ f: Fixture) throws {
+        let files = f.service.transactions.appendingPathComponent(".rollback-policy/files")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: f.home.appendingPathComponent("fixture"), to: files.appendingPathComponent("main"))
+    }
+
+    func testPolicyCannotChangeBehindAnEvictionDecision() throws {
+        let replacements = [
+            "relaxed": Data("{\"schemaVersion\":1,\"maxCount\":2,\"maxBytes\":1048576}".utf8),
+            "policy_newer": Data("{\"schemaVersion\":2}".utf8),
+            "policy_invalid": Data("?".utf8)
+        ]
+        for scenario in ["plain", "queued", "relaxed", "policy_newer", "policy_invalid"] {
+            let hook = ResolutionHook()
+            let f = try Fixture(home, "policy-\(scenario)", hot: true, provider: hook)
+            let peer = try stopped(f)
+            let limit = scenario == "queued" ? 2 : 1
+            var pending: Data?
+            if scenario == "queued" {
+                let pin = try XCTUnwrap(f.replace(2)["previousSnapshotId"] as? String)
+                _ = try f.service.restore(pin, preserve: true)
+                pending = try Data(contentsOf: f.service.staged)
+            }
+            try f.configure(limit)
+            let originalPolicy = try Data(contentsOf: f.policy)
+            let old = try XCTUnwrap(f.replace(3)["previousSnapshotId"] as? String)
+            let latest = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit") { try f.service.resolve() }
+
+            try prepareLegacyRollback(f)
+            let external = replacements[scenario]
+            hook.action = {
+                if let external {
+                    try external.write(to: f.policy, options: .atomic)
+                } else {
+                    self.expect("save_busy", "host.save.error.busy") {
+                        _ = try peer.manage(.retention(maxCount: limit + 1, maxBytes: 1_048_576))
+                    }
+                }
+            }
+            let result = f.service.afterSuccessfulEdit(latest.id)
+            XCTAssertNil(hook.action)
+            XCTAssertEqual(result["deletedIds"] as? [String], external == nil ? [old] : [])
+            XCTAssertEqual(result["warning"] as? String, scenario.hasPrefix("policy_") ? scenario : "")
+            XCTAssertEqual(try Data(contentsOf: f.policy), external ?? originalPolicy)
+            try f.assertNoStagedPolicy()
+            if external == nil {
+                _ = try peer.manage(.retention(maxCount: limit + 1, maxBytes: 1_048_576))
+                XCTAssertEqual(try f.rows().count, limit)
+            }
+            XCTAssertEqual(try? Data(contentsOf: f.service.staged), pending)
+        }
+    }
+
+    func testRetentionCountsProtectionAfterRecoveryResolution() throws {
+        for protectFirst in [true, false] {
+            let hook = ResolutionHook()
+            let f = try Fixture(home, "late-pin-\(protectFirst)", provider: hook)
+            try f.configure(2)
+            let first = try XCTUnwrap(f.replace(3)["previousSnapshotId"] as? String)
+            let second = try XCTUnwrap(f.replace(4)["previousSnapshotId"] as? String)
+            let latest = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit") { try f.service.resolve() }
+            try prepareLegacyRollback(f)
+            let pin = protectFirst ? first : second
+            hook.action = {
+                // An older Worker can still publish protection independently.
+                let selected = try f.service.snapshot(pin)
+                var manifest = selected.manifest
+                manifest["protected"] = true
+                try writeSaveJSON(manifest, at: selected.directory.appendingPathComponent("manifest.json"))
+            }
+            let result = f.service.afterSuccessfulEdit(latest.id)
+            XCTAssertNil(hook.action)
+            XCTAssertEqual(result["deletedIds"] as? [String], [])
+            let rows = try f.rows()
+            XCTAssertEqual(Set(rows.keys), [first, second, latest.id])
+            XCTAssertEqual(rows[pin]?["protected"] as? Bool, true)
+        }
     }
 
     func testNewerQueuedRestoreIsRefusedUnchanged() throws {
@@ -190,6 +288,126 @@ final class SaveManagementSafetyTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: service.staged), marker)
             XCTAssertEqual(try Data(contentsOf: claim), intent)
         }
+    }
+
+    func testCancellationBindsQueuedRestoreAndAllInterruptedClaims() throws {
+        let f = try Fixture(home, "queue-review", hot: true)
+        let first = try f.service.backup(), second = try f.service.backup()
+        let service = try stopped(f)
+        _ = try f.service.restore(first.id, preserve: true)
+        let initial = try observeQueue(service)
+        _ = try f.service.restore(second.id, preserve: true)
+        let queued = try Data(contentsOf: service.staged)
+        func stale(_ observation: String?) {
+            expect("staged_changed", "host.save.error.stagedChanged") {
+                _ = try service.manage(.cancelStaged(observationID: observation))
+            }
+            XCTAssertEqual(try? Data(contentsOf: service.staged), queued)
+        }
+        stale(initial)
+        stale(nil) // An older Host listed this queue before its bare request.
+
+        let beforeClaim = try observeQueue(service)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-one.json")
+        let other = service.saveRoot.appendingPathComponent(".staged-restore-applying-two.json")
+        try queued.write(to: claim)
+        stale(beforeClaim)
+        let beforeSecond = try observeQueue(service)
+        try Data("{".utf8).write(to: other)
+        stale(beforeSecond)
+        let beforeEdit = try observeQueue(service)
+        try Data("?".utf8).write(to: other)
+        stale(beforeEdit)
+        let beforeRemoval = try observeQueue(service)
+        try FileManager.default.removeItem(at: claim)
+        stale(beforeRemoval)
+        let beforeReplacement = try observeQueue(service)
+        try Data("?".utf8).write(to: other, options: .atomic)
+        stale(beforeReplacement)
+        XCTAssertEqual(try Data(contentsOf: other), Data("?".utf8))
+
+        let current = try observeQueue(service)
+        stale(beforeReplacement)
+        let reply = try service.manage(.cancelStaged(observationID: current))
+        let operation = try XCTUnwrap(reply["operation"] as? SaveObject)
+        XCTAssertEqual(operation["cancelled"] as? Bool, true)
+        XCTAssertEqual(operation["observationId"] as? String, current)
+        XCTAssertNil(try saveStat(other))
+        XCTAssertNil(try saveStat(service.staged))
+    }
+
+    func testManualRetryAndCancelRejectAnIdenticalRestagedRestore() throws {
+        let f = try Fixture(home, "same-queue-review", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        _ = try f.service.restore(backup.id, preserve: true)
+        let service = try stopped(f)
+        let previous = try observeQueue(service)
+        let bytes = try Data(contentsOf: service.staged)
+        // Staging the same backup twice in one second can produce identical bytes.
+        try bytes.write(to: service.staged, options: .atomic)
+        for action: TrainerSaveRequest in [
+            .applyStaged(id: backup.id, observationID: previous), .applyStaged(id: backup.id),
+            .cancelStaged(observationID: previous), .cancelStaged
+        ] {
+            expect("staged_changed", "host.save.error.stagedChanged") { _ = try service.manage(action) }
+            XCTAssertEqual(try service.live(f.key).data(), f.value(7))
+            XCTAssertEqual(try Data(contentsOf: service.staged), bytes)
+        }
+        let current = try observeQueue(service)
+        let restarted = try stopped(f)
+        expect("staged_changed", "host.save.error.stagedChanged") {
+            _ = try restarted.manage(.cancelStaged(observationID: current))
+        }
+        let reply = try service.manage(.applyStaged(id: backup.id, observationID: current))
+        let operation = try XCTUnwrap(reply["operation"] as? SaveObject)
+        XCTAssertEqual(operation["applied"] as? Bool, true)
+        XCTAssertEqual(operation["observationId"] as? String, current)
+        XCTAssertEqual(try service.live(f.key).data(), f.value(1))
+        XCTAssertNil(try saveStat(service.staged))
+    }
+
+    func testQueueReviewSurvivesIncidentalObservationButNotAnUnreadableClaim() throws {
+        try XCTSkipIf(geteuid() == 0, "root ignores file permissions")
+        let f = try Fixture(home, "unchanged-queue-review", hot: true)
+        let backup = try f.service.backup()
+        _ = try f.service.restore(backup.id, preserve: true)
+        let service = try stopped(f)
+        let initial = try observeQueue(service)
+        XCTAssertEqual(try observeQueue(service), initial)
+        let incidental = try service.manage(.openFolder(id: backup.id))
+        XCTAssertEqual((incidental["pendingRestore"] as? SaveObject)?["observationId"] as? String, initial)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-incomplete.json")
+        try Data(contentsOf: service.staged).write(to: claim)
+        XCTAssertEqual(chmod(claim.path, 0), 0)
+        let incomplete = try XCTUnwrap(pending(service))
+        XCTAssertEqual(incomplete["unreadable"] as? Bool, true)
+        XCTAssertNil(incomplete["observationId"])
+        expect("staged_unreadable", "host.save.error.stagedUnreadable") {
+            _ = try service.manage(.cancelStaged(observationID: initial))
+        }
+        try FileManager.default.removeItem(at: claim)
+        expect("staged_changed", "host.save.error.stagedChanged") { _ = try service.manage(.cancelStaged) }
+        let fresh = try observeQueue(service)
+        XCTAssertNotEqual(initial, fresh)
+        _ = try service.manage(.openFolder(id: nil))
+        _ = try service.manage(.cancelStaged(observationID: fresh))
+        XCTAssertNil(try saveStat(service.staged))
+    }
+
+    func testFirstLegacyCancellationCannotBeReplayedAfterTheQueueEmpties() throws {
+        let f = try Fixture(home, "legacy-cancel-review", hot: true)
+        let first = try f.service.backup(), second = try f.service.backup()
+        _ = try f.service.restore(first.id, preserve: true)
+        let service = try stopped(f)
+        let cleared = try service.manage(.cancelStaged)
+        XCTAssertTrue(cleared["pendingRestore"] is NSNull)
+        XCTAssertEqual((cleared["operation"] as? SaveObject)?["cancelled"] as? Bool, true)
+        _ = try f.service.restore(second.id, preserve: true)
+        expect("staged_changed", "host.save.error.stagedChanged") { _ = try service.manage(.cancelStaged) }
+        XCTAssertEqual(try pending(service)?["snapshotId"] as? String, second.id)
+        _ = try service.manage(.cancelStaged)
+        XCTAssertNil(try saveStat(service.staged))
     }
 
     #if canImport(Darwin)
@@ -320,6 +538,36 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertTrue(checked)
         XCTAssertEqual(try pending(owner)?["snapshotId"] as? String, replacement.id)
         XCTAssertEqual(try pending(owner)?["indeterminate"] as? Bool, false)
+    }
+
+    func testDirectHotRetryUsesTheQueueJustStagedAfterAnEmptyList() throws {
+        final class Gate: SaveProvider {
+            var busy = true
+            func restoreBusy(files: [SaveFile]) throws -> Bool { busy }
+        }
+        let f = try Fixture(home, "direct-hot-retry", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        let spec = SaveManagement(roots: f.service.spec.roots, hotBackup: true, restorePolicy: "hotPreferred", stagedRestore: true)
+        let gate = Gate()
+        let owner = try CoreSaveService(gameID: f.service.gameID, spec: spec, dataDirectory: f.service.dataDirectory,
+                                        home: f.home, provider: gate, running: { true })
+        XCTAssertNil(try pending(owner))
+        XCTAssertEqual(try owner.restore(backup.id, preserve: true)["staged"] as? Bool, true)
+        expect("save_busy", "host.save.error.busy") { _ = try owner.applyStaged(expected: backup.id) }
+        XCTAssertEqual(try owner.live(f.key).data(), f.value(7))
+        gate.busy = false
+        let applied = try owner.applyStaged(expected: backup.id)
+        XCTAssertEqual(applied["applied"] as? Bool, true)
+        XCTAssertEqual(try owner.live(f.key).data(), f.value(1))
+        XCTAssertNil(try pending(owner))
+
+        // The startup path runs without a user review or a prior list.
+        try f.value(8).write(to: f.service.live(f.key).url)
+        _ = try f.service.restore(backup.id, preserve: true)
+        let startup = try stopped(f)
+        XCTAssertEqual(try startup.applyStaged(expected: nil)["applied"] as? Bool, true)
+        XCTAssertEqual(try startup.live(f.key).data(), f.value(1))
     }
 
     func testImmediateCommitKeepsAReplacedMarkerEvenWithIdenticalBytes() throws {
@@ -482,6 +730,103 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: marker), Data("keep".utf8))
         _ = try service.manage(.delete(id: listed))
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testSnapshotMetadataAndRetentionOwnTheSameDecision() throws {
+        let f = try Fixture(home, "metadata-owner")
+        try f.configure()
+        let peer = try stopped(f)
+        let pin = try XCTUnwrap(f.replace(2)["previousSnapshotId"] as? String)
+        let next = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit") { try f.service.resolve() }
+        _ = try f.service.updateSnapshot(pin) { metadata in
+            // A second Worker arrives after validation but before publication.
+            let competing: [TrainerSaveRequest] = [
+                .rename(id: pin, name: "other"), .protect(id: pin, protected: true), .delete(id: pin)
+            ]
+            for action in competing {
+                expect("save_busy", "host.save.error.busy") { _ = try peer.manage(action) }
+            }
+            let result = peer.afterSuccessfulEdit(next.id)
+            XCTAssertEqual(result["deletedIds"] as? [String], [])
+            XCTAssertEqual(result["warning"] as? String, "recovery_pending")
+            metadata["protected"] = true
+        }
+        XCTAssertEqual(try peer.snapshot(pin).manifest["protected"] as? Bool, true)
+        XCTAssertEqual(try peer.snapshot(next.id).manifest["retentionEligible"] as? Bool, false)
+        XCTAssertEqual(peer.afterSuccessfulEdit(next.id)["deletedIds"] as? [String], [])
+        XCTAssertEqual(try peer.read(f.key, snapshotID: pin), f.value(1))
+        _ = try peer.manage(.protect(id: pin, protected: false))
+        _ = try f.replace(3)
+        XCTAssertNil(try f.rows()[pin])
+    }
+
+    func testRetirementRechecksTheProtectedPinBeforeDeletion() throws {
+        let f = try Fixture(home, "late-protection")
+        let pin = try XCTUnwrap(f.replace(2)["previousSnapshotId"] as? String)
+        let reviewed = try f.service.openSnapshot(pin)
+        XCTAssertEqual(reviewed.item.manifest["protected"] as? Bool, false)
+        _ = try stopped(f).manage(.protect(id: pin, protected: true))
+        expect("save_busy", "host.save.error.busy") {
+            _ = try f.service.deleteSnapshot(pin, reviewed: reviewed)
+        }
+        XCTAssertEqual(try f.service.snapshot(pin).manifest["protected"] as? Bool, true)
+        XCTAssertEqual(try f.service.read(f.key, snapshotID: pin), f.value(1))
+    }
+
+    func testMetadataPublicationRejectsReplacedOrRemovedBackup() throws {
+        let f = try Fixture(home, "replaced-metadata")
+        let future = Data("{\"schemaVersion\":2,\"opaque\":\"keep\"}".utf8)
+        for change in ["newer", "same-bytes", "in-place", "directory", "removed"] {
+            let item = try f.service.backup()
+            let manifest = item.directory.appendingPathComponent("manifest.json")
+            let original = try Data(contentsOf: manifest)
+            XCTAssertThrowsError(try f.service.updateSnapshot(item.id) { metadata in
+                switch change {
+                case "newer": try future.write(to: manifest, options: .atomic)
+                case "same-bytes": try original.write(to: manifest, options: .atomic)
+                case "in-place": try future.write(to: manifest)
+                case "directory":
+                    try FileManager.default.moveItem(at: item.directory, to: home.appendingPathComponent("original"))
+                    try FileManager.default.createDirectory(at: item.directory, withIntermediateDirectories: false)
+                    try future.write(to: manifest)
+                default: try FileManager.default.removeItem(at: item.directory)
+                }
+                metadata["displayName"] = "stale"
+            }, change)
+            if change == "removed" {
+                XCTAssertFalse(FileManager.default.fileExists(atPath: item.directory.path))
+            } else {
+                XCTAssertEqual(try Data(contentsOf: manifest), change == "same-bytes" ? original : future, change)
+            }
+        }
+    }
+
+    func testGeneratedLookupRequiresExactDirectoryName() throws {
+        let service = try Fixture(home, "snapshot-ownership").service
+        let id = "snap-20261201-120000-abcdef01"
+        let sibling = service.snapshots.appendingPathComponent(id.replacingOccurrences(of: "abcdef", with: "ABCDEF"))
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        let marker = sibling.appendingPathComponent("recovery")
+        try Data("keep".utf8).write(to: marker)
+        func rejectAlias() {
+            expect("save_not_found", "host.save.error.notFound") { _ = try service.snapshot(id) }
+            expect("save_not_found", "host.save.error.notFound") { _ = try service.manage(.openFolder(id: id)) }
+            expect("save_not_found", "host.save.error.notFound") { _ = try service.manage(.delete(id: id)) }
+        }
+        rejectAlias()
+        XCTAssertEqual(try service.inventoryFolder(sibling.lastPathComponent).lastPathComponent, sibling.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: marker), Data("keep".utf8))
+        let other = home.appendingPathComponent("unrelated")
+        try FileManager.default.moveItem(at: sibling, to: other)
+        let requested = service.snapshots.appendingPathComponent(id)
+        try FileManager.default.createSymbolicLink(at: requested, withDestinationURL: other)
+        rejectAlias()
+        XCTAssertEqual(try Data(contentsOf: other.appendingPathComponent("recovery")), Data("keep".utf8))
+        try FileManager.default.removeItem(at: requested)
+        try FileManager.default.createDirectory(at: requested, withIntermediateDirectories: false)
+        XCTAssertEqual(try service.inventoryFolder(id).lastPathComponent, id)
+        _ = try service.manage(.delete(id: id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: requested.path))
     }
 
     func testPartialRestoreInventoryCannotAuthorizeSnapshotDeletion() throws {

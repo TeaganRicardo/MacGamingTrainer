@@ -50,6 +50,28 @@ import SwiftUI
         precondition(!model.busy && model.repairPlan == nil && model.canPreviewRepair,
                      "A superseded live preview could confirm another window's backup")
         precondition(backup.repairPlan?.reviewID == backupPlan.reviewID)
+        // A failed listing retires the selection even when no workspace
+        // was opened and the next successful listing has the same paths.
+        let invalidInventory = peer.deletingLastPathComponent().appendingPathComponent("bad-inventory")
+        try Data("malformed".utf8).write(to: invalidInventory)
+        backup.refreshInventory()
+        wait("Malformed backup inventory") { !backup.busy && backup.failures["inventory"] != nil }
+        backup.confirmRepair()
+        precondition(!backup.busy && backup.repairPlan == nil && !backup.canChooseRepair)
+        precondition(backup.recoverySources.isEmpty && backup.recoveryTargets.isEmpty)
+        try FileManager.default.removeItem(at: invalidInventory)
+        backup.refreshInventory()
+        wait("Fresh backup inventory") { !backup.busy && backup.canChooseRepair && !backup.recoveryTargets.isEmpty }
+        precondition(backup.repairSourceID.isEmpty && backup.repairTargetID.isEmpty && backup.repairPlan == nil)
+
+        // Both requests are issued on this main-actor turn. The earlier
+        // asynchronous preview must not repopulate a later listing.
+        backup.selectRepairSource("main/Slot1.json")
+        backup.selectRepairTarget("main/Damaged.json")
+        backup.previewRepair()
+        backup.refreshInventory()
+        wait("Replacement backup inventory") { !backup.busy && backup.canChooseRepair }
+        precondition(backup.recovery.prepared == nil && backup.repairSourceID.isEmpty && backup.repairTargetID.isEmpty)
         backup.beginRepair()
         model.beginRepair()
 
@@ -150,8 +172,12 @@ import SwiftUI
         precondition(quit == true && window == nil && model.workspaceID == "editor")
         content.onClose()
         wait("discard releases only the workspace") { model.workspaceID == nil && !session.currentStatus.busy }
-        precondition(model.review.count == 0)
+        precondition(model.review.count == 0 && !model.canChooseRepair && model.recoveryTargets.isEmpty)
+        let backend = session.lifecycleID
+        precondition(backup.canChooseRepair && backup.workspaceID == nil)
         session.stop()
+        wait("Worker stopped") { session.lifecycleID != backend }
+        precondition(!backup.canChooseRepair && backup.recoverySources.isEmpty && backup.recoveryTargets.isEmpty)
     }
 
     static func main() throws {
@@ -544,6 +570,12 @@ import SwiftUI
         _ = cancel.press()
         _ = cancelledConfirm.press()
         precondition(!model.busy && model.repairPlan?.confirmationID == reopenedPreview)
+        let sibling = TrainerSaveEditorModel(session: session, snapshotID: "source-backup", repairState: recoveryState)
+        sibling.refreshInventory()
+        wait("Backup sees the same damaged slot") { !sibling.busy && !sibling.recoveryTargets.isEmpty }
+        sibling.selectRepairSource("main/Slot1.json")
+        sibling.selectRepairTarget("main/Damaged.json")
+        precondition(sibling.canPreviewRepair)
         let gate = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("hold-manager-read")
         try Data().write(to: gate)
         precondition(recoveryControl("confirm")?.press() == true)
@@ -558,6 +590,14 @@ import SwiftUI
         }
         precondition(!manager.canDelete("manual") && manager.snapshots.map(\.id) == ["auto-edit", "manual"])
         precondition(model.repairReceipt?.previousSnapshotID == "pre-recovery" && manager.unconfirmedWrites.isEmpty)
+        wait("Sibling retires the repaired slot while the receipt is visible") {
+            !sibling.busy && sibling.recoveryInventoryFailure == nil && sibling.sourceIssues.isEmpty
+                && sibling.recoveryTargets.isEmpty && sibling.repairTargetID.isEmpty
+        }
+        precondition(!sibling.canPreviewRepair && !sibling.recoverySources.isEmpty)
+        sibling.close()
+        // The next scenario starts with a new damaged slot at the same path.
+        try FileManager.default.removeItem(at: gate.deletingLastPathComponent().appendingPathComponent("repaired"))
         manager.refresh()
         wait("Recovery Done control") {
             sheet.layoutSubtreeIfNeeded()
@@ -615,9 +655,30 @@ import SwiftUI
         }
         openAcknowledgement()
         let review = other.attachedSheet!.contentView!
+        let refused = omittedDefault.deletingLastPathComponent().appendingPathComponent("bad-inventory")
+        try Data("refused".utf8).write(to: refused)
         precondition(namedNativeControl(review, role: "AXButton", name: acknowledge)?.press() == true)
         wait("Recovery acknowledged") { !reopened.busy && !reopened.repairUnconfirmed }
         precondition(reopened.repairSourceID.isEmpty && reopened.repairTargetID.isEmpty)
+        let refresh = localization.localized("host.saveEditor.refreshFiles")
+        let busyMessage = localization.localized("host.save.error.busy")
+        wait("Recovery offers a retry after rejected inventory") {
+            review.layoutSubtreeIfNeeded()
+            return reopened.recoveryInventoryFailure?.key == "host.save.error.busy"
+                && namedNativeControl(review, role: "AXStaticText", name: busyMessage) != nil
+                && namedNativeControl(review, role: "AXButton", name: refresh)?.enabled == true
+        }
+        reopened.selectRepairSource("main/Slot1.json")
+        reopened.selectRepairTarget("main/Damaged.json")
+        reopened.previewRepair()
+        precondition(!reopened.busy && !reopened.canChooseRepair && !reopened.canPreviewRepair)
+        precondition(reopened.recoverySources.isEmpty && reopened.recoveryTargets.isEmpty)
+        let retry = namedNativeControl(review, role: "AXButton", name: refresh)!
+        try FileManager.default.removeItem(at: refused)
+        precondition(retry.press())
+        wait("Recovery inventory retry") { !reopened.busy && reopened.canChooseRepair && !reopened.recoveryTargets.isEmpty }
+        _ = retry.press()
+        precondition(!reopened.busy && reopened.repairSourceID.isEmpty && reopened.repairTargetID.isEmpty)
         wait("Review cancel control") {
             review.layoutSubtreeIfNeeded()
             return namedNativeControl(review, role: "AXButton", name: localization.localized("host.cancel"))?.enabled == true
@@ -635,8 +696,75 @@ import SwiftUI
         reopened.confirmRepair()
         reopened.previewRepair()
         precondition(reopened.repairReceipt == nil && !reopened.canPreviewRepair && !reopened.canApply)
+
+        // Clear Status in Manager acknowledges the same review as the
+        // Recovery sheet. Both open Editors must refresh their own lists.
+        openAcknowledgement()
+        let pending = other.attachedSheet!.contentView!
+        let backup = TrainerSaveEditorModel(session: session, snapshotID: "source-backup", repairState: recoveryState)
+        backup.refreshInventory()
+        wait("Second Editor still held for review") { !backup.busy && !backup.recoveryTargets.isEmpty && backup.repairUnconfirmed }
+        let status = windows.open(id: "manager-review", title: "Manager", localization: localization, theme: .standard) {
+            manager.windowContent()
+        }
+        let statusRoot = status.contentView!
+        let clear = localization.localized("host.clearStatus")
+        wait("Manager can acknowledge the shared review") {
+            statusRoot.layoutSubtreeIfNeeded()
+            return !manager.busy && manager.unconfirmedWrites.count == 1
+                && namedNativeControl(statusRoot, role: "AXButton", name: clear)?.enabled == true
+        }
+        try Data("refused".utf8).write(to: refused)
+        precondition(namedNativeControl(statusRoot, role: "AXButton", name: clear)?.press() == true)
+        wait("Manager acknowledgment invalidates both inventories") {
+            pending.layoutSubtreeIfNeeded()
+            return manager.unconfirmedWrites.isEmpty && !reopened.repairUnconfirmed
+                && backup.recoveryInventoryFailure?.key == "host.save.error.busy"
+                && reopened.recoveryInventoryFailure?.key == "host.save.error.busy"
+                && namedNativeControl(pending, role: "AXButton", name: refresh)?.enabled == true
+        }
+        precondition(!reopened.canChooseRepair && !backup.canChooseRepair)
+        backup.close()
+        status.performClose(nil)
+        FixtureSheetGesture.parentClick.send(toSheetOf: other)
+        wait("Review dismissed") { other.attachedSheet == nil }
         other.performClose(nil)
         wait("Reopened workspace released") { reopened.workspaceID == nil && !session.currentStatus.busy }
+
+        // With no default source, Recovery is available before a document
+        // opens. The mounted controls must still follow the Worker lifetime.
+        try FileManager.default.removeItem(at: refused)
+        let picker = windows.open(id: "backup", title: "Editor", localization: localization, theme: .standard) {
+            backup.windowContent()
+        }
+        let backupRoot = picker.contentView!
+        wait("Recovery without an open document") {
+            backupRoot.layoutSubtreeIfNeeded()
+            return backup.workspaceID == nil && !backup.busy && !backup.recoveryTargets.isEmpty
+                && namedNativeControl(backupRoot, role: "AXButton", name: recoveryTitle)?.enabled == true
+        }
+        precondition(namedNativeControl(backupRoot, role: "AXButton", name: recoveryTitle)?.press() == true)
+        wait("Backup recovery sheet") { picker.attachedSheet?.contentView != nil }
+        let selection = picker.attachedSheet!.contentView!
+        let previewName = localization.localized("host.saveEditor.recovery.preview")
+        backup.selectRepairSource("main/Slot1.json")
+        backup.selectRepairTarget("main/Damaged.json")
+        wait("Backup Preview enabled") {
+            selection.layoutSubtreeIfNeeded()
+            return namedNativeControl(selection, role: "AXButton", name: previewName)?.enabled == true
+        }
+        let oldPreview = namedNativeControl(selection, role: "AXButton", name: previewName)!
         session.stop()
+        wait("Worker exit withdraws Preview without a document") {
+            selection.layoutSubtreeIfNeeded()
+            return !backup.canPreviewRepair && backup.recoveryInventoryFailure?.key == "host.save.error.backendUnavailable"
+                && namedNativeControl(selection, role: "AXButton", name: previewName)?.enabled != true
+                && namedNativeControl(selection, role: "AXButton", name: refresh)?.enabled == true
+        }
+        _ = oldPreview.press()
+        precondition(!backup.busy && backup.repairPlan == nil)
+        FixtureSheetGesture.parentClick.send(toSheetOf: picker)
+        wait("Close backup sheet") { picker.attachedSheet == nil }
+        picker.performClose(nil)
     }
 }

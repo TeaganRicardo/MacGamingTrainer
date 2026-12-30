@@ -42,6 +42,7 @@ package struct TrainerNumberField: View {
             accessibilityIdentifier: accessibilityIdentifier,
             onEditingChanged: onEditingChanged, onCommit: onCommit,
             alignment: alignment == .leading ? .left : (alignment == .trailing ? .right : .center))
+            .trainerLocalizedFields(localization)
             .frame(width: width)
             .disabled(!enabled)
     }

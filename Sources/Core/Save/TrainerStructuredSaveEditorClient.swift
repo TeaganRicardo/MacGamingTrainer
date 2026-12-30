@@ -65,7 +65,13 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         self.closeTimeout = closeTimeout
         requests.observeBackendGeneration(session.lifecycleID)
         lifecycleObserver = session.observeLifecycle { [weak self] generation in
-            guard let self, self.requests.observeBackendGeneration(generation) else { return }
+            guard let self else { return }
+            guard self.requests.observeBackendGeneration(generation) else {
+                // Recovery can show a file list without an open document.
+                // Its controls also depend on the current Worker lifetime.
+                self.objectWillChange.send()
+                return
+            }
             self.activeLocks.removeAll()
             self.onLifecycleExpired?()
         }

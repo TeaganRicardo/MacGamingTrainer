@@ -299,6 +299,28 @@ final class CoreSaveService {
     let dataDirectory: URL
     let running: () throws -> Bool
     var retentionWarning = ""
+    var observedQueue: StagedReview?
+
+    // The displayed snapshot and second-resolution time cannot distinguish a
+    // re-stage of that snapshot, or identify every interrupted claim. Record
+    // the files actually read, including a damaged but readable claim, without
+    // keeping a descriptor or the full contents for every claim in the Worker.
+    final class StagedReview {
+        var id: String?
+        var markers = [Data: String]()
+
+        func record(_ url: URL, _ file: FileHandle, _ bytes: Data) throws {
+            var info = stat()
+            guard fstat(file.fileDescriptor, &info) == 0 else { throw savePOSIXError() }
+            #if os(Linux)
+            let change = info.st_ctim
+            #else
+            let change = info.st_ctimespec
+            #endif
+            markers[Data(url.lastPathComponent.utf8)] =
+                "\(info.st_dev):\(info.st_ino):\(change.tv_sec):\(change.tv_nsec):\(saveHash(bytes))"
+        }
+    }
 
     init(gameID: String, spec: SaveManagement, dataDirectory: URL, home: URL,
          provider: any SaveProvider = DefaultSaveProvider(), running: @escaping () throws -> Bool) throws {

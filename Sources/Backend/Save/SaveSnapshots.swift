@@ -11,6 +11,10 @@ struct SaveSnapshot {
     var id: String { directory.lastPathComponent }
     var row: SaveObject { Self.summary(directory, metadata: manifest, error: nil) }
 
+    static func isGeneratedID(_ id: String) -> Bool {
+        id.wholeMatch(of: #/snap-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}/#) != nil
+    }
+
     static func summary(_ root: URL, metadata: SaveObject, error: Error?) -> SaveObject {
         let verified = error == nil ? metadata : [:]
         let name = try? displayName(metadata["displayName"])
@@ -193,14 +197,40 @@ extension CoreSaveService {
         }
     }
 
-    func snapshot(_ id: String) throws -> SaveSnapshot {
-        guard id.wholeMatch(of: #/snap-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}/#) != nil else {
+    // Keep both descriptors until a metadata change or automatic removal
+    // commits. A replacement can have the same name and identical bytes.
+    struct OpenSnapshot {
+        let item: SaveSnapshot
+        let folder: SaveDirectory
+        let manifest: FileHandle
+        let original: Data
+
+        func verify() throws {
+            defer { withExtendedLifetime(manifest) {} }
+            try folder.verify()
+            var observed = stat()
+            guard fstat(manifest.fileDescriptor, &observed) == 0 else { throw savePOSIXError() }
+            guard observed.matches(try saveStat(folder.url.appendingPathComponent("manifest.json"))),
+                  try folder.read("manifest.json") == original else {
+                throw SaveFailure.busy("Backup metadata changed.")
+            }
+        }
+    }
+
+    func snapshot(_ id: String) throws -> SaveSnapshot { try openSnapshot(id).item }
+
+    func openSnapshot(_ id: String) throws -> OpenSnapshot {
+        guard SaveSnapshot.isGeneratedID(id) else {
             throw SaveFailure.request("Invalid snapshot ID.")
         }
         let root = try inventoryFolder(id)
         do {
-            let metadata = try BackendFiles.json(SaveDirectory(root: root).read("manifest.json"))
-            return try SaveSnapshot(directory: root, gameID: gameID, metadata: metadata)
+            let folder = try SaveDirectory(root: root)
+            let manifest = try folder.openFile("manifest.json")
+            let data = try manifest.readToEnd() ?? Data()
+            try folder.verify()
+            let item = try SaveSnapshot(directory: root, gameID: gameID, metadata: BackendFiles.json(data))
+            return OpenSnapshot(item: item, folder: folder, manifest: manifest, original: data)
         } catch let failure as SaveFailure where failure.code == "newer_format" {
             throw failure
         } catch where error is SaveFailure || error is BackendStorageError {

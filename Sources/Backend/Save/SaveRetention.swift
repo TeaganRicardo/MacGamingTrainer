@@ -69,16 +69,27 @@ extension CoreSaveService {
 
     private func persistRetention(_ policy: BackupPolicy) throws -> SaveObject {
         _ = try ensureStorage(create: true)
-        var document = policy.fields
-        document["schemaVersion"] = 1
-        try writeSaveJSON(document, at: policyURL) {
-            guard let info = try saveStat(self.policyURL) else { return }
+        let directory = try SaveDirectory(root: saveRoot)
+        func checkDestination() throws {
+            try directory.verify()
+            guard let info = try saveStat(policyURL) else { return }
             guard info.saveKind == S_IFREG else { throw SaveFailure.invalid("Unsafe backup policy.") }
-            let raw = try SaveDirectory(root: self.saveRoot).read(self.policyURL.lastPathComponent)
+            let raw = try directory.read(policyURL.lastPathComponent)
             // Explicit configuration may repair malformed settings but never downwrites a future version.
             if let prior = try? BackendFiles.json(raw), isNewerPolicy(prior) {
                 throw SaveFailure.newer("host.save.error.newerPolicy", "\(prior["schemaVersion"]!)")
             }
+        }
+        try checkDestination()
+        var document = policy.fields
+        document["schemaVersion"] = 1
+        // Only publication must exclude a cleanup using the previous limits.
+        // A pending restore need not be read, changed or cancelled.
+        var owner: SaveDirectory?
+        defer { if let owner { _ = flock(owner.fd, LOCK_UN) } }
+        try writeSaveJSON(document, at: policyURL) {
+            owner = try ownRestore()
+            try checkDestination()
         }
         retentionWarning = ""
         return policy.fields
@@ -120,27 +131,26 @@ extension CoreSaveService {
         var deleted = [String]()
         retentionWarning = ""
         do {
-            _ = try updateSnapshot(id) { manifest in
+            // Marking this checkpoint and deciding which others to retire
+            // must not interleave with another Worker's rename or protection.
+            let owner = try ownRestore()
+            defer { _ = flock(owner.fd, LOCK_UN) }
+            _ = try updateSnapshot(id, ownedBy: owner) { manifest in
                 guard manifest["origin"] as? String == "automaticPreEdit" else {
                     throw SaveFailure.invalid("Wrong checkpoint origin.")
                 }
                 manifest["retentionEligible"] = true
             }
             let policy = policy()
-            let owner = try ownRestore()
-            defer { _ = flock(owner.fd, LOCK_UN) }
             let staged = try stagedState()
-            let rows = try snapshotRows().filter(eligible)
-            let sizes = rows.compactMap { $0["storageBytes"] as? Int }
-            // The backups that a newer version's queued restore needs are unknown here.
-            let unresolvedRestore = staged.pending?["indeterminate"] as? Bool == true
-                || staged.pending?["newerSchemaVersion"] != nil
-            if !policy.valid { retentionWarning = policy.warning }
-            else if try unresolvedRestore || !unresolved().isEmpty {
-                retentionWarning = "recovery_pending"
-            } else if sizes.count != rows.count { retentionWarning = "usage_unavailable" }
-            else if !rows.contains(where: { $0["id"] as? String == id }) { retentionWarning = "cleanup_failed" }
-            else {
+
+            func trim() throws {
+                // Resolve recovery first. Protection can change during a
+                // provider callback, and blocked cleanup needs no full scan.
+                let rows = try snapshotRows().filter(eligible)
+                let sizes = rows.compactMap { $0["storageBytes"] as? Int }
+                guard sizes.count == rows.count else { retentionWarning = "usage_unavailable"; return }
+                guard rows.contains(where: { $0["id"] as? String == id }) else { retentionWarning = "cleanup_failed"; return }
                 func order(_ row: SaveObject) -> (UInt64, String) {
                     (UInt64(row["createdAtNs"] as! String) ?? 0, row["id"] as! String)
                 }
@@ -149,13 +159,27 @@ extension CoreSaveService {
                     guard count > 1, policy.exceeded(count, bytes) else { break }
                     let old = row["id"] as! String
                     if old == id || staged.ids.contains(old) { continue }
-                    guard try eligible(snapshot(old).row) else { continue }
-                    _ = try deleteSnapshot(old)
-                    deleted.append(old)
+                    let reviewed = try openSnapshot(old)
+                    if eligible(reviewed.item.row) {
+                        // The file may have been replaced outside this Worker
+                        // during recovery checks or snapshot verification.
+                        let current = self.policy()
+                        guard current.valid else { retentionWarning = current.warning; break }
+                        guard current.exceeded(count, bytes) else { break }
+                        _ = try deleteSnapshot(old, reviewed: reviewed)
+                        deleted.append(old)
+                    }
+                    // A newly protected copy also left the eligible budget.
                     count -= 1
                     bytes -= row["storageBytes"] as! Int
                 }
             }
+            // The backups that a newer version's queued restore needs are unknown here.
+            let unresolvedRestore = staged.pending?["indeterminate"] as? Bool == true
+                || staged.pending?["newerSchemaVersion"] != nil
+            if !policy.valid { retentionWarning = policy.warning }
+            else if try unresolvedRestore || !unresolved().isEmpty { retentionWarning = "recovery_pending" }
+            else { try trim() }
         } catch let failure as SaveFailure where failure.code == "save_busy" {
             retentionWarning = "recovery_pending"
         } catch {

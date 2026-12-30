@@ -206,7 +206,7 @@ enum BatchDeleteJourney {
         let pending: Fields = ["snapshotId": id, "preserveCurrent": true, "canRetryWhileRunning": true]
         for (command, operation, expectedNotice) in receipts {
             try list(command == "apply" ? ["pendingRestore": pending] : [:])
-            try respond(["operation": operation])
+            try respond(command == "apply" ? ["beforeWrite": pending, "operation": operation] : ["operation": operation])
             switch command {
             case "restore": model.restore(id: id, preserveCurrent: true)
             case "apply": model.retryStaged(reviewID: model.pendingReviewID)
@@ -311,7 +311,7 @@ enum BatchDeleteJourney {
         guard waitUntil(2, { button("host.clearStatus")?.enabled == true }) else { fail("interruption not actionable") }
         _ = cancel.press()
         if model.busy { fail("a retired Cancel cleared an interruption") }
-        try respond(["operation": ["cancelled": false]])
+        try respond(["pendingRestore": ["indeterminate": true], "operation": ["cancelled": false]])
         guard button("host.clearStatus")?.press() == true, waitUntil(2, { !model.busy }),
               model.notice.isEmpty, model.unconfirmedWrites.isEmpty else { fail("cancel no-op announced a write") }
 
@@ -325,6 +325,72 @@ enum BatchDeleteJourney {
         let attempts = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
         if model.busy || attempts != ["core.save.apply_staged next", "core.save.cancel_staged None"] {
             fail("unexpected queued writes: \(attempts)")
+        }
+
+        // An older Worker has no observation IDs. A visible change at the
+        // last list invalidates the request, even for Unicode-equivalent IDs.
+        try Data().write(to: log)
+        try list(queued("caf\u{e9}"))
+        try respond(queued("cafe\u{301}"))
+        model.cancelStaged(reviewID: model.pendingReviewID)
+        guard waitUntil(2, { !model.busy }), model.error == "host.save.error.stagedChanged" else {
+            fail("a legacy cancellation followed a different backup")
+        }
+        try list(queued("same"))
+        var newPins = queued("same")
+        newPins["pendingRestoreSnapshotIds"] = ["same", "rollback"]
+        try respond(newPins)
+        model.retryStaged(reviewID: model.pendingReviewID)
+        guard waitUntil(2, { !model.busy }), model.error == "host.save.error.stagedChanged",
+              try Data(contentsOf: log).isEmpty else { fail("a legacy retry ignored a changed pin set") }
+
+        let a = String(repeating: "a", count: 32), b = String(repeating: "b", count: 32)
+        func observed(_ value: Any) -> Fields {
+            var fields = queued("same")
+            fields["pendingRestore"] = ["snapshotId": "same", "preserveCurrent": true,
+                                        "canRetryWhileRunning": true, "observationId": value]
+            return fields
+        }
+        try list(observed(a))
+        waitForQueue("same")
+        let previous = model.pendingReviewID
+        var changed = observed(b)
+        changed["rejectObservation"] = true
+        try respond(changed)
+        guard button("host.cancel")?.press() == true, waitUntil(2, { !model.busy }),
+              model.error == "host.save.error.stagedChanged", model.pendingReviewID != previous,
+              model.unconfirmedWrites.isEmpty else { fail("a rejected guarded cancellation was retried or lost") }
+        waitForQueue("same")
+        model.cancelStaged(reviewID: previous)
+        if model.busy { fail("a fresh queue inherited its predecessor's approval") }
+        try respond(["operation": ["cancelled": true, "observationId": b]])
+        guard button("host.cancel")?.press() == true, waitUntil(2, { !model.busy }),
+              model.notice == "host.save.notice.pendingCancelled", model.pendingRestore == nil else {
+            fail("a fresh guarded cancellation was not confirmed")
+        }
+
+        for retry in [true, false] {
+            try list(observed(a))
+            let operation: Fields = retry ? ["applied": false, "observationId": b] : ["cancelled": true]
+            try respond(["operation": operation])
+            if retry { model.retryStaged(reviewID: model.pendingReviewID) }
+            else { model.cancelStaged(reviewID: model.pendingReviewID) }
+            guard waitUntil(2, { !model.busy }), model.unconfirmedWrites.count == 1,
+                  model.pendingReviewID == nil, model.notice.isEmpty else {
+                fail("a broken observation echo confirmed a guarded request")
+            }
+            model.acknowledgeUnconfirmedWrite(id: model.unconfirmedWrites[0].id)
+        }
+        for bad in [observed(NSNull()), observed(1), observed(""), observed(a + "x"), queued("same")] {
+            try list(bad)
+            guard model.pendingReviewID == nil, model.pendingRestore?.unreadable == true else {
+                fail("missing or malformed observation ID re-enabled legacy requests")
+            }
+        }
+        let guarded = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
+        if guarded != ["core.save.cancel_staged None \(a)", "core.save.cancel_staged None \(b)",
+                       "core.save.apply_staged same \(a)", "core.save.cancel_staged None \(a)"] {
+            fail("guarded request downgraded, retried, or changed subject: \(guarded)")
         }
     }
 }

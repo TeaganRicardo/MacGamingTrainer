@@ -100,6 +100,13 @@ private extension TrainerSaveRequest {
         func empty() throws {
             guard fields.isEmpty else { throw SaveFailure.request("Unexpected save parameters.") }
         }
+        func observation() throws -> String? {
+            guard let token = field(.observationId) else { return nil }
+            guard case .string(let value) = token, Self.validObservationID(value) else {
+                throw SaveFailure.request("Invalid restore queue observation.")
+            }
+            return value
+        }
         func integer(_ field: BackendValue?) -> Int? {
             switch field {
             case let .integer(n): return Int(exactly: n)
@@ -147,10 +154,11 @@ private extension TrainerSaveRequest {
             }
             self = .restore(id: try id(), preserveCurrent: preserve)
         case .cancelStaged:
-            try empty()
-            self = .cancelStaged
+            let token = try observation()
+            guard fields.count == (token == nil ? 0 : 1) else { throw SaveFailure.request("Unexpected cancel parameters.") }
+            self = .cancelStaged(observationID: token)
         case .applyStaged:
-            self = .applyStaged(id: fields.isEmpty ? nil : try id())
+            self = .applyStaged(id: fields.isEmpty ? nil : try id(), observationID: try observation())
         }
     }
 }

@@ -29,6 +29,12 @@ final class TrainerSaveManagerModel: ObservableObject {
     // unique, supported rows from a current listing can authorize backup changes.
     private var reviewableSnapshots: [String: TrainerSaveSnapshot] = [:]
     private var reviewableLeftovers: [String: UUID] = [:]
+    private enum QueueReview: Equatable {
+        case observed(String)
+        case legacy(Data)
+    }
+    private var queueReview: QueueReview?
+    private var requiresQueueObservation = false
     private let session: TrainerBackendSession
     private var activeRequestTokens: Set<UUID> = []
     private var acknowledgementCallbacks: [UUID: () -> Void] = [:]
@@ -42,6 +48,7 @@ final class TrainerSaveManagerModel: ObservableObject {
         lifecycleObserver = session.observeLifecycle { [weak self] generation in
             guard let self else { return }
             self.requests.observeBackendGeneration(generation)
+            self.requiresQueueObservation = false
             self.invalidateInventory()
             self.observationWarning = "host.save.warning.workerChanged"
         }
@@ -80,7 +87,12 @@ final class TrainerSaveManagerModel: ObservableObject {
     private func invalidateInventory() {
         reviewableSnapshots.removeAll()
         reviewableLeftovers.removeAll()
+        clearQueueReview()
+    }
+
+    private func clearQueueReview() {
         pendingReviewID = nil
+        queueReview = nil
     }
 
     func refresh(preservingFeedback: Bool = false) {
@@ -234,13 +246,20 @@ final class TrainerSaveManagerModel: ObservableObject {
     func cancelStaged(reviewID: UUID?) {
         guard !busy, let reviewID, reviewID == pendingReviewID,
               let pendingRestore, !pendingRestore.unreadable, pendingRestore.newerSchemaVersion == nil else { return }
-        request(
-            .cancelStaged,
-            operation: "host.save.operation.cancelPending",
-            successNotice: nil
-        ) { [weak self] reply in
-            guard reply.success, reply.save?.operation?["cancelled"] == .bool(true) else { return }
-            self?.setNotice("host.save.notice.pendingCancelled")
+        withQueueReview { [weak self] observation in
+            self?.request(
+                .cancelStaged(observationID: observation),
+                operation: "host.save.operation.cancelPending",
+                successNotice: nil
+            ) { [weak self] reply in
+                guard reply.success else {
+                    if reply.failure?.outcomeUnknown != true { self?.refresh(preservingFeedback: true) }
+                    return
+                }
+                if reply.save?.operation?["cancelled"] == .bool(true) {
+                    self?.setNotice("host.save.notice.pendingCancelled")
+                }
+            }
         }
     }
 
@@ -248,16 +267,41 @@ final class TrainerSaveManagerModel: ObservableObject {
         guard !busy, let reviewID, reviewID == pendingReviewID,
               let pendingRestore, !pendingRestore.blocksRestore, pendingRestore.canRetryWhileRunning,
               let id = pendingRestore.snapshotID else { return }
-        applyStaged(snapshotID: id)
+        withQueueReview { [weak self] observation in
+            self?.applyStaged(snapshotID: id, observationID: observation)
+        }
+    }
+
+    private func withQueueReview(_ perform: @escaping (String?) -> Void) {
+        guard let review = queueReview else { return }
+        clearQueueReview()
+        switch review {
+        case let .observed(id):
+            perform(id)
+        case .legacy:
+            // An older Worker rejects a guarded Cancel. Re-list right before
+            // the legacy request and refuse any visible change. Only a Worker
+            // with observation IDs can close the gap after this second list.
+            request(.list, operation: "host.save.operation.refresh", successNotice: nil,
+                    writesToDisk: false) { [weak self] reply in
+                guard let self, reply.success, self.error.isEmpty else { return }
+                guard self.pendingReviewID != nil, self.queueReview == review else {
+                    self.setError("host.save.error.stagedChanged")
+                    return
+                }
+                self.clearQueueReview()
+                perform(nil)
+            }
+        }
     }
 
     // The Host also checks automatically on startup and target exit,
     // before a Manager window has observed any queue.
     func applyStagedIfPossible() { applyStaged(snapshotID: nil) }
 
-    private func applyStaged(snapshotID: String?) {
+    private func applyStaged(snapshotID: String?, observationID: String? = nil) {
         request(
-            .applyStaged(id: snapshotID),
+            .applyStaged(id: snapshotID, observationID: observationID),
             operation: "host.save.operation.applyPending",
             successNotice: nil
         ) { [weak self] reply in
@@ -266,7 +310,13 @@ final class TrainerSaveManagerModel: ObservableObject {
                 self.pendingRestore = TrainerPendingRestore(wire: [
                     "snapshotId": .string(id), "stagedAt": .string(pending.stagedAt), "indeterminate": .bool(true),
                 ])
-                self.pendingReviewID = UUID()
+                // The failed write may have created a new applying claim.
+                // Its Clear Status button needs an actual observation.
+                self.refresh(preservingFeedback: true)
+                return
+            }
+            if !reply.success, snapshotID != nil, reply.failure?.outcomeUnknown != true {
+                self.refresh(preservingFeedback: true)
                 return
             }
             guard let operation = reply.save?.operation,
@@ -411,7 +461,7 @@ final class TrainerSaveManagerModel: ObservableObject {
         switch request {
         case .delete(let snapshotID), .protect(let snapshotID, _), .rename(let snapshotID, _):
             reviewableSnapshots[snapshotID] = nil
-        case .restore, .applyStaged, .cancelStaged:
+        case .restore, .applyStaged, .cancelStaged(_):
             invalidateInventory()
         default: break
         }
@@ -458,10 +508,12 @@ final class TrainerSaveManagerModel: ObservableObject {
             return matches("name", name, in: operation) && operation["deleted"] == .bool(true)
         case let .restore(id, _):
             return confirmsRestore(operation, id: id, allowStaging: true)
-        case .cancelStaged:
+        case let .cancelStaged(observation):
+            if let observation, !matches("observationId", observation, in: operation) { return false }
             guard case .bool = operation["cancelled"] else { return false }
             return true
-        case let .applyStaged(expected):
+        case let .applyStaged(expected, observation):
+            if let observation, !matches("observationId", observation, in: operation) { return false }
             if operation["applied"] == .bool(false) {
                 return operation["restore"] == nil || operation["restore"] == .null
             }
@@ -558,6 +610,23 @@ final class TrainerSaveManagerModel: ObservableObject {
         return TrainerPendingRestore(wire: fields) ?? unreadable
     }
 
+    private func reviewForQueue(_ pending: BackendValue, ids: [String]?) -> QueueReview? {
+        guard case .object(let fields) = pending else { return nil }
+        if let token = fields["observationId"] {
+            // Never downgrade this Worker after a malformed or missing token.
+            requiresQueueObservation = true
+            guard case .string(let id) = token, TrainerSaveRequest.validObservationID(id) else { return nil }
+            return .observed(id)
+        }
+        guard !requiresQueueObservation else { return nil }
+        // Preserve exact legacy spelling and all claim metadata, including
+        // IDs that Swift String equality would consider canonically equivalent.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let pins = ids.map { BackendValue.array($0.map(BackendValue.string)) } ?? .null
+        return (try? encoder.encode([pending, pins])).map(QueueReview.legacy)
+    }
+
     private func consume(_ reply: BackendReply, for request: TrainerSaveRequest) {
         guard reply.success else {
             guard let failure = reply.failure else {
@@ -614,10 +683,18 @@ final class TrainerSaveManagerModel: ObservableObject {
         if let paths = result.recoveryPaths {
             recoveryPaths = paths.compactMap { TrainerSavePathValidator.validatedLocalURL(for: $0)?.path }
         }
-        if result.snapshots != nil { pendingReviewID = nil }
+        if result.snapshots != nil || result.pendingRestore != nil { clearQueueReview() }
         if let pending = result.pendingRestore {
             pendingRestore = Self.pendingObservation(pending)
-            if !stale && current && pendingRestore != nil { pendingReviewID = UUID() }
+            let review = reviewForQueue(pending, ids: result.pendingRestoreSnapshotIds)
+            if let restore = pendingRestore, !restore.unreadable, restore.newerSchemaVersion == nil {
+                if review == nil {
+                    pendingRestore = TrainerPendingRestore(wire: ["unreadable": .bool(true)])
+                } else if !stale && current && complete && result.snapshots != nil {
+                    queueReview = review
+                    pendingReviewID = UUID()
+                }
+            }
             if pending == .null && result.pendingRestoreSnapshotIds == nil {
                 pendingRestoreSnapshotIDs.removeAll()
             }

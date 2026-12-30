@@ -151,7 +151,11 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             menu.delegate = context.coordinator.descriptionHover
             menu.autoenablesItems = false
             populateMenu(menu, with: entries, coordinator: context.coordinator, controlEnabled: enabled)
+            // AppKit implicitly checks the first item when no top-level item
+            // is selected, including when only a submenu has a selection.
+            let selection = menu.items.firstIndex { $0.state == .on } ?? -1
             button.menu = menu
+            if button.indexOfSelectedItem != selection { button.selectItem(at: selection) }
             context.coordinator.lastEntries = entries
             context.coordinator.lastMenuEnabled = enabled
             context.coordinator.lastSelectionIdentity = selectionIdentity

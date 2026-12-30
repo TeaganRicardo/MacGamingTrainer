@@ -6,6 +6,121 @@ private enum AlphaPageProbe: PageProbeID { static let id = "alpha_ui_fixture" }
 private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 
 @MainActor
+private func verifyLocalizedNumberRejection() {
+    final class Values: ObservableObject {
+        @Published var draft = "100"
+        @Published var unavailable = false
+        var attempts: [String] = []
+        var accepted: [Double] = []
+    }
+    // Like a raw metric, this field has no localized title or placeholder
+    // that would otherwise force its native view to refresh.
+    struct FixedMetric: View {
+        @State private var draft = "1"
+        let names: TrainerLocalizationStore
+        var body: some View {
+            TrainerTextField(title: "—", text: $draft, onCommit: { edit in
+                let bounds = 0...10
+                guard let value = TrainerCountField.integer(edit.text, bounds: bounds) else {
+                    return edit.rejected(TrainerCountField.rejection(bounds), localization: names)
+                }
+                return String(value)
+            })
+        }
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        @EnvironmentObject var names: TrainerLocalizationStore
+        let percent: GamePackWorkbench.Percent
+        var body: some View {
+            VStack {
+                FixedMetric(names: names).trainerLocalizedFields(names)
+                TrainerNumberField(numeric: .percent(percent.field), text: $values.draft, placeholder: "100",
+                                   enabled: !values.unavailable, onCommit: { edit in
+                    values.attempts.append(edit.text)
+                    return edit.finished(showing: "100", localization: names, parse: percent.parse) {
+                        values.accepted.append($0)
+                    }
+                })
+                .environment(\.trainerUnavailableFieldHelp, values.unavailable ? names.string("host.readback.unavailable") : nil)
+            }
+        }
+    }
+    let declaration = Data(#"{"minimum":10,"maximum":500,"factor":true}"#.utf8)
+    let percent = try! JSONDecoder().decode(GamePackWorkbench.Percent.self, from: declaration)
+    let values = Values(), names = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(values: values, percent: percent).environmentObject(names))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 240, height: 100),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func number(_ title: String, in view: NSView) -> TrainerTextField.Field? {
+        if let field = view as? TrainerTextField.Field, field.placeholderString == title { return field }
+        return view.subviews.lazy.compactMap { number(title, in: $0) }.first
+    }
+    waitWindow(host, message: "mounted numeric editors") { number("100", in: host) != nil && number("—", in: host) != nil }
+    let field = number("100", in: host)!, metric = number("—", in: host)!
+    func enter(_ text: String, in field: NSTextField) -> NSTextView {
+        guard window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+            fail("could not focus numeric editor")
+        }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        return editor
+    }
+    let correction = TrainerTextToken(key: "host.percent.legacyFactor", arguments: ["200"])
+    let english = names.string(correction)
+    let countRange = TrainerCountField.rejection(0...10)
+    enter("11", in: metric).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    enter("２ｘ", in: field).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    waitWindow(host, message: "full-width factor rejected with a percent correction") {
+        field.presentation == .invalid && field.toolTip == english && english.contains("200%")
+            && metric.toolTip == names.string(countRange)
+    }
+    names.language = .zhCN
+    let chinese = names.string(correction)
+    waitWindow(host, message: "rejection follows the current language") {
+        field.toolTip == chinese && chinese != english && chinese.contains("200%")
+            && metric.toolTip == names.string(countRange)
+    }
+    values.unavailable = true
+    waitWindow(host, message: "unavailable reason supersedes earlier validation") {
+        !field.isEnabled && field.toolTip == names.string("host.readback.unavailable")
+    }
+    let replacement = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    host.rootView = Panel(values: values, percent: percent).environmentObject(replacement)
+    waitWindow(host, message: "the unavailable reason follows the new localization store") {
+        !field.isEnabled && field.toolTip == replacement.string("host.readback.unavailable")
+    }
+    values.unavailable = false
+    waitWindow(host, message: "re-enabling restores the localized correction") {
+        field.isEnabled && field.presentation == .invalid && field.toolTip == english && field.stringValue == "２ｘ"
+    }
+    let editor = enter("５６", in: field)
+    replacement.language = .zhCN
+    waitWindow(host, message: "language changes preserve the active draft") {
+        field.toolTip == chinese && field.currentEditor() === editor && editor.string == "５６"
+    }
+    editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    check(field.toolTip == chinese && values.draft == "２ｘ" && values.attempts == ["２ｘ"] && values.accepted.isEmpty,
+          "Escape restores the same error in the new language without replaying validation")
+    enter("２００％", in: field).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    waitWindow(host, message: "valid correction clears feedback and completes once") {
+        field.toolTip == nil && values.draft == "100" && values.accepted == [2] && values.attempts == ["２ｘ", "２００％"]
+    }
+    values.unavailable = true
+    waitWindow(host, message: "a valid value still explains why editing is unavailable") {
+        field.toolTip == replacement.string("host.readback.unavailable")
+    }
+    values.unavailable = false
+    waitWindow(host, message: "re-enabling the valid field leaves old errors cleared") {
+        field.isEnabled && field.toolTip == nil && field.stringValue == "100" && values.accepted == [2]
+    }
+}
+
+@MainActor
 private func verifyMetricReflow() {
     final class Values: ObservableObject {
         @Published var pointSize: CGFloat = 14
@@ -182,10 +297,11 @@ private func verifyNativeVisibilityOwnership() {
 
 @MainActor
 private func verifyPopupRefresh() {
-    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true) -> some View {
-        TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]),
-            entries: [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)],
-            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, onSelect: { _ in })
+    var selections: [String] = []
+    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true,
+                 entries: [TrainerPopupMenuEntry] = [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)]) -> some View {
+        TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]), entries: entries,
+            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, onSelect: { selections.append($0) })
             .disabled(!enabled).frame(width: 200, height: 40)
     }
     func popup(in view: NSView) -> TrainerPopupDescriptionButton? {
@@ -222,6 +338,22 @@ private func verifyPopupRefresh() {
             && (cell.menuItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
                 == .disabledControlTextColor
     }
+    let first = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "First"), enabled: true, selected: false)
+    let second = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second"), enabled: true, selected: true)
+    host.rootView = control("empty", title: "Choose", entries: [first])
+    waitWindow(host, message: "unselected popup has no implicit first choice") {
+        button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
+    }
+    host.rootView = control("nested", entries: [first, .submenu(label: .init(primary: "More"), enabled: true, entries: [second])])
+    waitWindow(host, message: "only the selected child carries a checkmark") {
+        button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
+            && button.menu?.items.last?.submenu?.items.first?.state == .on
+    }
+    host.rootView = control("flat", entries: [first, second])
+    waitWindow(host, message: "top-level selection matches the declared item") {
+        button.indexOfSelectedItem == 1 && button.menu?.items.map(\.state) == [.off, .on]
+    }
+    check(selections.isEmpty, "refreshing popup state delivered a user selection")
 }
 
 @MainActor
@@ -232,11 +364,13 @@ private func verifyPackPickerRefresh() {
                    Choice(id: "b", names: ["en": "Reward 2", "zh-CN": "奖励2"])]
     var picked: [String] = []
     func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String? = "a",
-                sorted: Bool = true, onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
+                sorted: Bool = true, reason: String? = nil, ownerGroup: String? = nil,
+                onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
         TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
-                          identifier: "rewards", generation: owner, onIdentity: onIdentity,
+                          identifier: "rewards", generation: owner, reason: reason, ownerGroup: ownerGroup, onIdentity: onIdentity,
                           onSelect: { picked.append(name + "." + $0) })
             .environmentObject(strings)
+            .disabled(reason != nil)
     }
     func popup(in view: NSView) -> NSPopUpButton? {
         if let popup = view as? NSPopUpButton { return popup }
@@ -285,6 +419,38 @@ private func verifyPackPickerRefresh() {
     waitWindow(host, message: "same identities with new availability and help") {
         button.menu?.items.first?.isEnabled == false && button.menu?.items.first?.toolTip == "暂不可用"
     }
+    guard let native = button as? TrainerPopupDescriptionButton else { fail("missing native picker help") }
+    let reason = strings.string("host.readback.unavailable")
+    host.rootView = picker(changed, "unavailable", selected: "b", reason: reason)
+    waitWindow(host, message: "unavailable selected option without a description falls back to the reason") {
+        !native.isEnabled && native.descriptionText == reason
+    }
+    host.rootView = picker(changed, "described", selected: "a", reason: reason)
+    waitWindow(host, message: "an option's own description still takes precedence") {
+        !native.isEnabled && native.descriptionText == "暂不可用"
+    }
+    host.rootView = picker(changed, "available", selected: "b")
+    waitWindow(host, message: "re-enabled picker drops the previous reason") {
+        native.isEnabled && native.descriptionText == nil
+    }
+    for (old, new) in [("é", "e\u{301}"), ("e\u{301}", "é")] {
+        for grouped in [false, true] {
+            let option = Choice(id: grouped ? "same" : new, names: ["zh-CN": "新选项"],
+                                group: grouped ? new : nil, help: ["zh-CN": "说明"])
+            host.rootView = picker([option], "same title", selected: grouped ? "same" : old,
+                                   ownerGroup: grouped ? old : nil)
+            waitWindow(host, message: "a different ID or group cannot select the replacement") {
+                let title = (native.cell as? NSPopUpButtonCell)?.menuItem?.title
+                return native.menu?.items.first?.state == .off && native.descriptionText == nil
+                    && title == strings.localized("host.workbench.choose")
+            }
+            host.rootView = picker([option], "same title", selected: option.id, ownerGroup: option.group)
+            waitWindow(host, message: "the current identity restores title, help and checkmark") {
+                let title = (native.cell as? NSPopUpButtonCell)?.menuItem?.title
+                return native.menu?.items.first?.state == .on && native.descriptionText == "说明" && title == "新选项"
+            }
+        }
+    }
     let grouped = [
         Choice(id: "before"),
         Choice(id: "ten", names: ["zh-CN": "奖励10"], sectionNames: ["zh-CN": "组一"], menu: ["zh-CN": "类型"]),
@@ -300,6 +466,29 @@ private func verifyPackPickerRefresh() {
     }
     var label = "奖励10"
     check(strings.registerModulePresentation(prefix: "fixture.", resolver: { _, _, _ in label }), "picker resolver")
+    var sections = grouped
+    sections[3].title = .init("fixture.other")
+    sections.append(Choice(id: "third", names: ["zh-CN": "奖励3"], sectionNames: ["zh-CN": "组二"], menu: ["zh-CN": "类型"]))
+    func submenuItems() -> [NSMenuItem]? { button.menu?.item(withTitle: "类型")?.submenu?.items }
+    host.rootView = picker(sections, "two sorted headings")
+    waitWindow(host, message: "each heading sorts its own choices") {
+        submenuItems()?.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "奖励3", "奖励10"]
+    }
+    label = "奖励1"
+    sections[4].enabled = false
+    sections[4].help = ["zh-CN": "暂不可用"]
+    host.rootView = picker(sections, "updated headings", selected: "other")
+    waitWindow(host, message: "reused order has fresh availability while the other heading reorders") {
+        guard let items = submenuItems(),
+              items.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "奖励1", "奖励3"] else { return false }
+        return !items[1].isEnabled && items[1].toolTip == "暂不可用" && items[4].state == .on
+    }
+    sections.remove(at: 4)
+    host.rootView = picker(sections, "smaller headings")
+    waitWindow(host, message: "a singleton first heading leaves the other order intact") {
+        submenuItems()?.map(\.title) == ["组一", "奖励10", "组二", "奖励1", "奖励3"]
+    }
+    label = "奖励10"
     let dynamic = [Choice(id: "a", title: .init("fixture.a")), choices[1]]
     host.rootView = picker(dynamic, "dynamic")
     waitWindow(host, message: "module-provided option") { button.menu?.items.map(\.title) == ["奖励2", "奖励10"] }
@@ -463,12 +652,17 @@ private func verifyLargeSearchResults() {
     let field = TrainerWorkbenchSearchField(
         text: Binding(get: { query.text }, set: { query.text = $0 }),
         placeholder: "Search", clearLabel: "Clear", emptyLabel: "Empty",
-        search: { $0 == "all" ? rows : [rows[0]] },
+        search: { text in
+            if text == "first" { return [rows[0]] }
+            if text == "last" { return [rows.last!] }
+            return rows
+        },
         title: { row in
             rendered.insert(row.id)
             return "Item \(row.id)"
         },
         detail: { _ in "Inventory" }, icon: { _ in .declared("controls") },
+        isAvailable: { query.available || $0.id == rows.last!.id },
         onNavigate: { _ in fail("scrolling a result should not navigate") }
     )
     let host = NSHostingView(rootView: field.trainerTheme(.standard))
@@ -501,6 +695,18 @@ private func verifyLargeSearchResults() {
     waitWindow(host, message: "narrowing a scrolled catalog exposed its one result") {
         guard let document = resultViewport()?.documentView else { return false }
         return document.bounds.height <= clip.bounds.height && clip.bounds.minY == 0
+    }
+
+    // Broadening the query inserts disabled rows above the only navigable
+    // result. Return must still have a visible destination.
+    rendered.removeAll()
+    query.available = false
+    query.text = "last"
+    waitWindow(host, message: "selected the isolated last result") { rendered.contains(rows.last!.id) }
+    query.text = "all"
+    waitWindow(host, message: "the selection stayed visible after broadening the query") {
+        guard let document = scroll.documentView, document.bounds.height > clip.bounds.height else { return false }
+        return clip.bounds.maxY >= document.bounds.height - 1
     }
 }
 
@@ -558,6 +764,7 @@ func verifyRetainedHostPages() {
     check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "s", "English duration unit changed")
     check(TrainerStatMetricUnit.count.suffix(using: localization).isEmpty, "Count must remain unitless")
     check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
+    verifyLocalizedNumberRejection()
     verifyMetricReflow()
     verifyLocalizedMetricLayout()
     localization.language = .zhCN
