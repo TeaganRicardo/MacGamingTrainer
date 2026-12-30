@@ -1,6 +1,9 @@
 /* An owned, unshared slot models an incompatible older or newer peer.
  * The incompatible header must not claim, settle or acknowledge a request,
  * write caller outputs, or turn a refused operation into a lease mutation. */
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE 1
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include "MailboxExports.h"
 #include "Arm64BootstrapArgs.h"
