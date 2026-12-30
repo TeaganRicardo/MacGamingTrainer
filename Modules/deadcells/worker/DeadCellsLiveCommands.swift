@@ -42,22 +42,9 @@ final class DeadCellsLiveController {
     private static let targetChanged: Set<String> = [
         "stale_scene", "stale_metric_owner", "stale_item", "outfit_unavailable", "head_unavailable",
     ]
-    /// overlay_fields.py EDITABLE: the overlay operation each editable live field writes.
-    private static let editableOperations: [String: Int32] = [
-        "money": 1, "cells": 2, "debt": 3, "life": 4, "healings": 6,
-        "tacticTier": 7, "brutalityTier": 8, "survivalTier": 9, "curseCounter": 10,
-        "heroInfection": 11, "gameTimeS": 12, "stopGameTime": 13, "lifeLock": 14, "gameSpeed": 15,
-        "unlimitedJumps": 121, "invincible": 125, "noSkillCooldowns": 127, "noKnockback": 128,
-        "unlimitedFlasks": 126, "oneHitKills": 130, "invisible": 131, "rapidFire": 129,
-        "infiniteGold": 136, "infiniteCells": 137, "infiniteAmmo": 134,
-        "blueprintDropChance": 143, "scrollFragments": 48, "freeMovement": 144, "movementSpeed": 153,
-        "damageMultiplier": 154, "cellsMultiplier": 155, "equipmentDropChance": 156,
-        "extraFoodDropChance": 157, "extraGemDropChance": 158, "ignoreDoorConditions": 159,
-        "extraJumps": 169, "revealHidden": 170,
-    ]
     private static let invalid = WorkerFailure("invalid_value", "deadcells.error.invalidValue")
     private static let waiting = WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
-    private static let decimalScale = 100.0
+    private static let decimalScale = DeadCellsLiveWrite.decimalScale
     private static let blueprintChanceShift = 17
     private static let dropChanceBits = 7
     private static let dropChanceMask = (1 << 7) - 1
@@ -541,7 +528,7 @@ final class DeadCellsLiveController {
     private func setMetricLock(_ params: [String: Any], preferences: inout DeadCellsPreferences) throws -> WorkerReply {
         let observation = try requireObservedRun(params["runId"])
         guard let field = params["lockField"] as? String, let enabled = Self.bool(params["value"]),
-              observation.metricLocks?[field] != nil, let operation = Self.editableOperations[field],
+              observation.metricLocks?[field] != nil, let operation = DeadCellsLiveFields.editableOperations[field],
               let observed = observation.fieldValue(field) else { throw Self.invalid }
         let factor = DeadCellsMetricLocks.factors.contains(field)
         let owner: Int32? = factor ? nil : observation.metricOwner
@@ -594,14 +581,12 @@ final class DeadCellsLiveController {
 
     private func change(_ fieldID: String, _ raw: Any?,
                         preferences: inout DeadCellsPreferences) throws -> WorkerReply {
-        guard let operation = Self.editableOperations[fieldID],
-              let field = DeadCellsLiveFields.fields.first(where: { $0.id == fieldID }),
-              let value = Self.liveValue(field, raw) else { throw Self.invalid }
+        guard let write = DeadCellsLiveWrite(fieldID, raw: raw) else { throw Self.invalid }
         let observation = try requireReady()
         let run = Int32(observation.runID)
         let before = observation.fieldValue(fieldID)
-        let decimal = field.kind == .number
-        let (argument, expected) = Self.argument(value)
+        let decimal = DeadCellsLiveFields.fields.first(where: { $0.id == fieldID })?.kind == .number
+        let (operation, argument, expected) = (write.operation, write.argument, write.expected)
         let expectedLock = observation.metricLocks?[fieldID].flatMap { previous -> Int? in
             guard let wire = DeadCellsMetricLocks.wire(fieldID, expected.json) else { return nil }
             let armed = DeadCellsMetricLocks.factors.contains(fieldID)
@@ -1095,35 +1080,6 @@ final class DeadCellsLiveController {
 
     private static func boolSetting(_ desired: DeadCellsPreferences.Fields, _ name: String) -> Bool {
         DeadCellsPreferences.desiredKey(forLiveField: name).flatMap { bool(desired[$0]) } ?? false
-    }
-
-    private static func liveValue(_ field: DeadCellsLiveField, _ raw: Any?) -> DeadCellsLiveValue? {
-        switch field.kind {
-        case .boolean:
-            guard let flag = bool(raw) else { return nil }
-            return .boolean(flag)
-        case .integer:
-            guard let value = BackendFiles.integer(raw), let low = field.minimum?.integer,
-                  let high = field.maximum?.integer, (low...high).contains(value),
-                  let exact = Int32(exactly: value) else { return nil }
-            return .integer(exact)
-        case .number:
-            guard let value = number(raw), value.isFinite, let low = field.minimum?.number,
-                  let high = field.maximum?.number, low <= value, value <= high else { return nil }
-            return .number(value)
-        }
-    }
-
-    private static func argument(_ value: DeadCellsLiveValue) -> (Int32, DeadCellsLiveValue) {
-        switch value {
-        case .integer(let raw):
-            return (raw, .integer(raw))
-        case .boolean(let flag):
-            return (flag ? 1 : 0, .boolean(flag))
-        case .number(let number):
-            let hundredths = Int32(exactly: (number * decimalScale).rounded(.toNearestOrEven)) ?? 0
-            return (hundredths, .number(Double(hundredths) / decimalScale))
-        }
     }
 
     private static func confirmValue(_ observation: DeadCellsLiveObservation, field: String,

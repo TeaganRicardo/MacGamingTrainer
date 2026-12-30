@@ -3,6 +3,15 @@ import Darwin
 import Foundation
 import MGTMailboxClient
 
+/// Read the requested slice from the packaged image without loading it.
+func packagedImageUUID(at url: URL, cpu: cpu_type_t, filetype: UInt32 = UInt32(MH_DYLIB)) -> UUID? {
+    var raw = UUID().uuid
+    let readable = withUnsafeMutableBytes(of: &raw) {
+        mgtRdvReadFileUuid(url.path, UInt32(cpu), filetype, $0.bindMemory(to: UInt8.self).baseAddress)
+    }
+    return readable != 0 ? UUID(uuid: raw) : nil
+}
+
 /// The adapter maps these transport facts to its own presentation and journal.
 enum MailboxFailure: Error, Equatable {
     case notSent(Int32)
@@ -77,12 +86,8 @@ struct MailboxEndpoint {
         guard path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) else {
             throw MailboxFailure.notSent(ENAMETOOLONG)
         }
-        var uuid = MGTMailboxRdvRequest().dylib_uuid
-        guard withUnsafeMutableBytes(of: &uuid, { bytes in
-            mgtRdvReadFileUuid(helperFile.path, UInt32(cpu), UInt32(MH_DYLIB),
-                               bytes.bindMemory(to: UInt8.self).baseAddress)
-        }) != 0 else { throw MailboxFailure.incompatible }
-        self.helper = UUID(uuid: uuid)
+        guard let helper = packagedImageUUID(at: helperFile, cpu: cpu) else { throw MailboxFailure.incompatible }
+        self.helper = helper
         self.pid = pid
         self.game = game
         self.isCurrent = isCurrent

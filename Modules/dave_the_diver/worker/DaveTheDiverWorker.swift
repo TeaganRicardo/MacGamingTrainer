@@ -41,9 +41,6 @@ final class DaveTheDiverWorker: WorkerAdapter {
             payload["workbench"] = report.mapValues(\.foundation)
             reply = WorkerReply(payload, target: reply.target)
         }
-        if request.command == SelectedWorkerCommand.diagnostics.rawValue {
-            return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
-        }
         return reply.wireResponse
     }
 

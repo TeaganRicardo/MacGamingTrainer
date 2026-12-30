@@ -12,19 +12,13 @@ Reproduction order matters: this is the RED fixture for the defect.  Before the
 fix the variant assertions fail because only ``WeaponCast`` was gated.
 """
 
-import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import ASSERT_HELPERS, run_resident_cases
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("cast recast runtime behavior tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -138,23 +132,7 @@ if not string.find(encodedStatus, '"castVariantWeapons":["WeaponCastProjectile"'
   error("ASSERTION FAILED: castVariantWeapons was not encoded as a JSON array", 0)
 end
 
-local function fail(message) error("ASSERTION FAILED: " .. message, 0) end
-local function check(value, message) if not value then fail(message) end end
-local function eq(actual, expected, message)
-  if actual ~= expected then
-    fail(message .. ": expected=" .. tostring(expected) .. " actual=" .. tostring(actual))
-  end
-end
-local function contains(value, needle)
-  return string.find(tostring(value), needle, 1, true) ~= nil
-end
-local function expectError(needle, fn)
-  local ok, message = pcall(fn)
-  if ok then fail("expected error containing " .. needle) end
-  if not contains(message, needle) then
-    fail("wrong error: expected '" .. needle .. "' got '" .. tostring(message) .. "'")
-  end
-end
+''' + ASSERT_HELPERS + r'''
 
 local function setTraits(...)
   CurrentRun.Hero.Traits = { ... }
@@ -305,21 +283,4 @@ end
 print("hades2_cast_recast_variants_runtime_ok")
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-cast-recast-runtime-") as td:
-    td = Path(td)
-    harness = td / "cast_recast_runtime.lua"
-    harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-
-    proc = subprocess.run(
-        [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    if proc.returncode != 0:
-        print(proc.stdout)
-        print(proc.stderr)
-        raise SystemExit(proc.returncode)
-    assert "hades2_cast_recast_variants_runtime_ok" in proc.stdout, proc.stdout
-    print(proc.stdout.strip())
+run_resident_cases("hades2_cast_recast_variants_runtime_ok", [(HARNESS,)])

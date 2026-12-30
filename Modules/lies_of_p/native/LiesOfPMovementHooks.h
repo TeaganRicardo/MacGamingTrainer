@@ -297,14 +297,8 @@ static bool lop_movement_verify_words(uintptr_t image,const LOPMovementWord *wor
 }
 static inline int lop_movement_install_entry(uintptr_t image,uintptr_t rva,const uint32_t words[4],uintptr_t entry,
                                                uintptr_t *resume,atomic_bool *installed,uint64_t deadline) {
-    uint8_t patch[16],observed[16];
-    if(atomic_load(installed)) {
-        mgtArm64AbsoluteJump(patch,entry);
-        return readSelf(image+rva,observed,sizeof observed) && !memcmp(patch,observed,sizeof observed)?0:INSTALL_RESTART_REQUIRED;
-    }
-    uint8_t original[16];memcpy(original,words,sizeof original);
-    int result=lop_install_pinned_entry(image+rva,original,entry,resume,deadline);
-    if(!result)atomic_store(installed,true);
+    int result=lop_install_or_verify_entry(image+rva,words,entry,resume,atomic_load(installed),deadline);
+    if(!result) atomic_store(installed,true);
     return result;
 }
 static inline int lop_install_movement_entries(uintptr_t image,uint64_t deadline) {

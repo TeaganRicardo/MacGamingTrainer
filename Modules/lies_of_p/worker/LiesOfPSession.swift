@@ -49,18 +49,43 @@ struct LiesOfPEventCapabilities: OptionSet {
 /// explicit lock carries the policy across a native owner replacement.
 struct LiesOfPMultiplier {
     let id: String
+    let command: SelectedWorkerCommand
+    let storageKey: String
     let capability: LiesOfPEventCapabilities
     let setting: WritableKeyPath<LiesOfPSettings, Double>
-    let reading: KeyPath<LiesOfPObservation, Double?>
+    let reading: WritableKeyPath<LiesOfPObservation, Double?>
+    var bounds: ClosedRange<Double> {
+        switch capability {
+        case .ergoGain: 1...10
+        case .enemyAnimation: 0.25...1
+        default: LiesOfPSettings.speeds
+        }
+    }
+    var errorKey: String {
+        switch capability {
+        case .ergoGain: "liesOfP.error.ergoGain"
+        case .enemyAnimation: "liesOfP.error.enemyAnimationFactor"
+        default: "liesOfP.error.factor"
+        }
+    }
+    func accepts(_ factor: Double) -> Bool {
+        bounds.contains(factor) && (factor * 100).rounded() / 100 == factor
+    }
+    func acceptsNative(_ factor: Float) -> Bool {
+        // Ergo reports its native factor, while the other fields report the exact input grid.
+        (Float(bounds.lowerBound)...Float(bounds.upperBound)).contains(factor)
+            && (capability == .ergoGain || (factor * 100).rounded() / 100 == factor)
+    }
 
+    // Order is native Apply words 12–18. Storage, wire, receipt and UI share these identities.
     static let all: [Self] = [
-        .init(id: "ergoGainMultiplier", capability: .ergoGain, setting: \.ergoGain, reading: \.ergoGainFactor),
-        .init(id: "damageMultiplier", capability: .damage, setting: \.damageFactor, reading: \.damageFactor),
-        .init(id: "defenseMultiplier", capability: .defense, setting: \.defenseFactor, reading: \.defenseFactor),
-        .init(id: "movementSpeedMultiplier", capability: .movement, setting: \.movementFactor, reading: \.movementFactor),
-        .init(id: "perfectGuardMultiplier", capability: .perfectGuard, setting: \.guardFactor, reading: \.guardFactor),
-        .init(id: "attackSpeedMultiplier", capability: .attackSpeed, setting: \.attackSpeedFactor, reading: \.attackSpeedFactor),
-        .init(id: "enemyAnimationMultiplier", capability: .enemyAnimation, setting: \.enemyAnimationFactor, reading: \.enemyAnimationFactor),
+        .init(id: "ergoGainMultiplier", command: .setErgoGain, storageKey: "ergoGain", capability: .ergoGain, setting: \.ergoGain, reading: \.ergoGainFactor),
+        .init(id: "damageMultiplier", command: .setDamageMultiplier, storageKey: "damageFactor", capability: .damage, setting: \.damageFactor, reading: \.damageFactor),
+        .init(id: "defenseMultiplier", command: .setDefenseMultiplier, storageKey: "defenseFactor", capability: .defense, setting: \.defenseFactor, reading: \.defenseFactor),
+        .init(id: "movementSpeedMultiplier", command: .setMovementMultiplier, storageKey: "movementFactor", capability: .movement, setting: \.movementFactor, reading: \.movementFactor),
+        .init(id: "perfectGuardMultiplier", command: .setPerfectGuardMultiplier, storageKey: "guardFactor", capability: .perfectGuard, setting: \.guardFactor, reading: \.guardFactor),
+        .init(id: "attackSpeedMultiplier", command: .setAttackSpeedMultiplier, storageKey: "attackSpeedFactor", capability: .attackSpeed, setting: \.attackSpeedFactor, reading: \.attackSpeedFactor),
+        .init(id: "enemyAnimationMultiplier", command: .setEnemyAnimationMultiplier, storageKey: "enemyAnimationFactor", capability: .enemyAnimation, setting: \.enemyAnimationFactor, reading: \.enemyAnimationFactor),
     ]
     static let mask = all.reduce(UInt32(0)) { $0 | $1.capability.rawValue }
 }
@@ -109,12 +134,10 @@ struct LiesOfPSettings: Equatable {
     var boosts = Array(repeating: 0, count: attributeIDs.count)
 
     static let speeds = 0.25...3.0
-    static let ergoGains = 1.0...10.0
     /// Every non-neutral Apply is scoped to the last confirmed player if present.
     var needsPlayerBinding: Bool {
-        mask != 0 || !factorLocks.isEmpty || criticalRate != nil || speed != 1 || ergoGain != 1 ||
-        damageFactor != 1 || defenseFactor != 1 || movementFactor != 1 ||
-        guardFactor != 1 || attackSpeedFactor != 1 || enemyAnimationFactor != 1
+        mask != 0 || !factorLocks.isEmpty || criticalRate != nil || speed != 1
+            || LiesOfPMultiplier.all.contains { self[keyPath: $0.setting] != 1 }
     }
 
     var mask: UInt32 {
@@ -198,14 +221,6 @@ extension LiesOfPSettings {
 
     /// Old stored preferences remain intact, but an unproved effect never
     /// goes to the live native apply command or pretends to be active.
-    static func validErgoGain(_ factor: Double) -> Bool {
-        ergoGains.contains(factor) && (factor * 100).rounded() / 100 == factor
-    }
-
-    static func validEnemyAnimationFactor(_ factor: Double) -> Bool {
-        (0.25...1.0).contains(factor) && (factor * 100).rounded() / 100 == factor
-    }
-
     func nativeProjection(_ capabilities: LiesOfPEventCapabilities) -> Self {
         var admitted = self
         for resource in LiesOfPResource.all where !capabilities.contains(resource.eventCapability) {
@@ -213,13 +228,9 @@ extension LiesOfPSettings {
         }
         admitted.factorLocks.formIntersection(capabilities)
         if !capabilities.contains(.gameSpeed) { admitted.speed = 1 }
-        if !capabilities.contains(.ergoGain) { admitted.ergoGain = 1 }
-        if !capabilities.contains(.damage) { admitted.damageFactor = 1 }
-        if !capabilities.contains(.defense) { admitted.defenseFactor = 1 }
-        if !capabilities.contains(.movement) { admitted.movementFactor = 1 }
-        if !capabilities.contains(.perfectGuard) { admitted.guardFactor = 1 }
-        if !capabilities.contains(.attackSpeed) { admitted.attackSpeedFactor = 1 }
-        if !capabilities.contains(.enemyAnimation) { admitted.enemyAnimationFactor = 1 }
+        for factor in LiesOfPMultiplier.all where !capabilities.contains(factor.capability) {
+            admitted[keyPath: factor.setting] = 1
+        }
         admitted.weightPenalty = false // never route a stateful weight action through pure Apply
         if !capabilities.contains(.criticalRate) { admitted.criticalRate = nil }
         // Retain old attribute choices for round-trips without sending legacy buffs.
@@ -229,7 +240,8 @@ extension LiesOfPSettings {
 
     var fields: BackendFields {
         let attributes = Dictionary(uniqueKeysWithValues: zip(Self.attributeIDs, boosts.map { BackendValue.integer(Int64($0)) }))
-        var values: BackendFields = ["speed": .init(number: speed), "ergoGain": .init(number: ergoGain), "damageFactor": .init(number: damageFactor), "defenseFactor": .init(number: defenseFactor), "movementFactor": .init(number: movementFactor), "guardFactor": .init(number: guardFactor), "attackSpeedFactor": .init(number: attackSpeedFactor), "enemyAnimationFactor": .init(number: enemyAnimationFactor), "weightPenalty": .bool(weightPenalty), "attributes": .object(attributes)]
+        var values: BackendFields = ["speed": .init(number: speed), "weightPenalty": .bool(weightPenalty), "attributes": .object(attributes)]
+        for factor in LiesOfPMultiplier.all { values[factor.storageKey] = .init(number: self[keyPath: factor.setting]) }
         if !factorLocks.isEmpty { values["factorLocks"] = .integer(Int64(factorLocks.rawValue)) }
         values["criticalRate"] = criticalRate.map { .integer(Int64($0)) } ?? .null
         for resource in LiesOfPResource.all { values[resource.id] = .bool(self[keyPath: resource.setting]) }
@@ -242,7 +254,7 @@ extension LiesOfPSettings {
         let optionalChoices=Set(["invulnerability","consumables","pulseCells","visualConcealment","retainDeathErgo","oneHitOrdinary","lightDash","preventEnvironmentalBuildup","holdConsumableBuffs","ordinaryStagger","keepReinforcementMaterials","keepSpecialGrindstone","dropRate100","flight"])
         let absent=optionalChoices.filter { fields[$0] == nil }
         let missingWeight = fields["weightPenalty"] == nil
-        let absentFactors = ["ergoGain","damageFactor","defenseFactor","movementFactor","guardFactor","attackSpeedFactor","enemyAnimationFactor"].filter { fields[$0] == nil }
+        let absentFactors = LiesOfPMultiplier.all.filter { fields[$0.storageKey] == nil }
         let baseCount = LiesOfPResource.all.count + 10 - absent.count - absentFactors.count
         if let bits = fields["factorLocks"] {
             guard let raw = bits.liesOfPCount(in: 0...Int(LiesOfPMultiplier.mask)),
@@ -258,27 +270,10 @@ extension LiesOfPSettings {
               case .object(let attributes)? = fields["attributes"], attributes.count == Self.attributeIDs.count,
               let value = fields["speed"]?.number, Self.validSpeed(value) else { return nil }
         speed = value
-        if !absentFactors.contains("ergoGain") {
-            guard let factor=fields["ergoGain"]?.number, Self.validErgoGain(factor) else { return nil }
-            ergoGain=factor
-        }
-        if !absentFactors.contains("damageFactor") {
-            guard let factor=fields["damageFactor"]?.number, Self.validSpeed(factor) else { return nil };damageFactor=factor
-        }
-        if !absentFactors.contains("defenseFactor") {
-            guard let factor=fields["defenseFactor"]?.number, Self.validSpeed(factor) else { return nil };defenseFactor=factor
-        }
-        if !absentFactors.contains("movementFactor") {
-            guard let factor=fields["movementFactor"]?.number, Self.validSpeed(factor) else { return nil };movementFactor=factor
-        }
-        if !absentFactors.contains("guardFactor") {
-            guard let factor=fields["guardFactor"]?.number, Self.validSpeed(factor) else { return nil };guardFactor=factor
-        }
-        if !absentFactors.contains("attackSpeedFactor") {
-            guard let factor=fields["attackSpeedFactor"]?.number, Self.validSpeed(factor) else { return nil };attackSpeedFactor=factor
-        }
-        if !absentFactors.contains("enemyAnimationFactor") {
-            guard let factor=fields["enemyAnimationFactor"]?.number, Self.validEnemyAnimationFactor(factor) else { return nil };enemyAnimationFactor=factor
+        for factor in LiesOfPMultiplier.all {
+            guard let stored = fields[factor.storageKey] else { continue }
+            guard let value = stored.number, factor.accepts(value) else { return nil }
+            self[keyPath: factor.setting] = value
         }
         if !missingWeight {
             guard case .bool(let chosen)? = fields["weightPenalty"] else { return nil };weightPenalty=chosen

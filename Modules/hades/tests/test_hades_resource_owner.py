@@ -6,7 +6,6 @@ so no Hero is bound between ``StartNewRun`` and that room, or during map loads.
 A run or a death-area room proves that GameState is a loaded save.
 """
 
-import ast
 import json
 from pathlib import Path
 import subprocess
@@ -14,15 +13,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
-from hades_native_lua_fixture import resident_revision_source  # noqa: E402
+from hades_native_lua_fixture import RUNTIME_FIXTURE, resident_revision_source  # noqa: E402
 from lua_runtime_support import require_lua52  # noqa: E402
 
-# Reuse the native-shaped engine fixture without importing/executing its tests.
-module = ast.parse((ROOT / 'Modules/hades/tests/test_hades_runtime.py').read_text())
-fixture = next(ast.literal_eval(node.value) for node in module.body
-               if isinstance(node, ast.Assign) and any(
-                   isinstance(target, ast.Name) and target.id == 'harness' for target in node.targets))
-fixture = fixture.split('\nlocal runtime = assert(load(SOURCE))()', 1)[0]
 
 journey = r'''
 function AddResource(name, amount, source)
@@ -143,7 +136,7 @@ print("hades_resource_owner_ok")
 
 source, _ = resident_revision_source()
 result = subprocess.run([require_lua52('Hades resource owner'), '-'],
-                        input='local SOURCE=' + json.dumps(source) + '\n' + fixture + journey,
+                        input='local SOURCE=' + json.dumps(source) + '\n' + RUNTIME_FIXTURE + journey,
                         capture_output=True, text=True)
 assert result.returncode == 0, result.stdout + '\n' + result.stderr
 assert result.stdout.strip().endswith('hades_resource_owner_ok'), result.stdout

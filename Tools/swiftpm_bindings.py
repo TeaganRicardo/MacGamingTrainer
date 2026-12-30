@@ -17,7 +17,7 @@ def generated(target: Path) -> dict[str, bytes]:
     raw = read_module_manifest(path)
     manifest = GameModuleManifest.from_declaration(path, raw, layout="source")
     spec = parse_command_contract(raw)
-    commands = render_manifest_commands(path, raw, spec, worker=True)
+    commands = render_manifest_commands(path, raw, spec)
     binding = worker_binding(manifest, spec.enum_name, commands)
     # The transport and Save layer use each executable's concrete configuration.
     # Share the portable storage API without exposing the selected game to Core.

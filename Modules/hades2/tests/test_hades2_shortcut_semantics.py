@@ -51,28 +51,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-native-controls-") as tempor
             FIXTURES / "DeclaredHades2Shortcuts.swift",
             FIXTURES / "ShortcutSemantics.swift",
             FIXTURES / "InvincibilityShortcutMigration.swift",
+            FIXTURES / "InstalledShortcutAliases.swift",
             FIXTURES / "WorkbenchNavigation.swift",
             main,
         ],
-        methods=["testShortcuts", "testInvincibilityMigration", "testNavigation"],
+        methods=["testShortcuts", "testInvincibilityMigration", "testNavigation", "testInstalledAliases"],
         inputs={"LABELS": labels, "WORKBENCH": ROOT / "Modules/hades2/workbench.json", "COMMANDS": ROOT / "Modules/hades2/commands.json"}, cwd=ROOT,
-    )
-
-    # The installed pack's own store, behind the App's start-up preparation.
-    installed = directory / "installed.swift"
-    installed.write_text("""import XCTest
-final class FixtureContracts: XCTestCase {
-    func testInstalledAliases() { installedShortcutAliases() }
-}
-""")
-    run_offline_xctest("hades2_installed_shortcuts",
-        core=True,
-        test_sources=[
-            ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-            ROOT / "Sources/ProductMigrations.swift",
-            FIXTURES / "DeclaredHades2Shortcuts.swift",
-            FIXTURES / "InstalledShortcutAliases.swift",
-            installed,
-        ],
-        methods=["testInstalledAliases"], inputs={"WORKBENCH": ROOT / "Modules/hades2/workbench.json"}, cwd=ROOT,
     )

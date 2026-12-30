@@ -17,8 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from command_metadata import parse_command_contract
 from module_inventory import discover_module_ids
-from package_app import app_build_identity, prepare_swift_inputs
-from verify_module_build import _verify_linked_host_modules
 
 
 
@@ -33,24 +31,6 @@ def test_app_publication_transaction():
             check=True, timeout=60,
         )
         subprocess.run([executable], check=True, timeout=30)
-
-
-def test_core_only_verifier_selectors():
-    # The canonical archive identity must resolve the explicit empty selection
-    # without game discovery, just as the original :core selector does.
-    import contextlib
-    import io
-    from verify_module_build import main
-
-    with TemporaryDirectory(prefix="mgt-empty-verifier-") as temporary:
-        diagnostics = []
-        for selector in ("core-only", ":core"):
-            stderr = io.StringIO()
-            with contextlib.redirect_stderr(stderr):
-                assert main([selector, "--dist-dir", temporary]) == 2
-            diagnostics.append(stderr.getvalue())
-        assert diagnostics[0] == diagnostics[1], diagnostics
-        assert "Expected built app is missing or not a real app directory" in diagnostics[0], diagnostics
 
 
 def test_core_link_inputs():
@@ -271,25 +251,6 @@ def test_pack_fixture_link_inputs():
             assert build.call_count == before + 4
 
 
-def test_linked_host_modules():
-    def check_output(command, *, text, input=None):
-        if command[1] == "nm":
-            assert command == ["xcrun", "nm", "-arch", command[3], "-gUj", "Host"]
-            return command[3]
-        assert command == ["xcrun", "swift-demangle", "--compact"] and text
-        names = ["ExampleA", "ExampleB"] if input == "x86_64" else ["ExampleA"]
-        return "\n".join(f"nominal type descriptor for {name}.{name}GameModuleBinding" for name in names)
-
-    with patch("verify_module_build.subprocess.check_output", side_effect=check_output):
-        _verify_linked_host_modules(Path("Host"), ["arm64"], {"ExampleA"})
-        _verify_linked_host_modules(Path("Host"), ["x86_64"], {"ExampleA", "ExampleB"})
-        for arch, expected in (("x86_64", {"ExampleA"}), ("arm64", {"ExampleA", "ExampleB"})):
-            try:
-                _verify_linked_host_modules(Path("Host"), [arch], expected)
-            except ValueError as error:
-                assert f"Host module selection mismatch ({arch})" in str(error)
-            else:
-                raise AssertionError(f"Accepted an incorrect linked Host selection for {arch}")
 
 
 def test_static_development_package():
@@ -387,39 +348,6 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
         assert not (tools / "invocations").exists() and not output.exists()
 
 
-def test_build_identity_checkout_states():
-    selection = {"id": MODULE_ID, "moduleIDs": [MODULE_ID]}
-    with TemporaryDirectory(prefix="mgt-build-identity-") as temporary:
-        base = Path(temporary).resolve()
-        unknown = app_build_identity(base, selection)
-        assert unknown["sourceRevision"] == unknown["sourceState"] == unknown["origin"] == "unknown"
-        source = base / "source"
-        source.mkdir()
-        index_project(source)
-        nested = source / "not-the-checkout-root"
-        nested.mkdir()
-        assert app_build_identity(nested, selection)["sourceRevision"] == "unknown"
-        tracked = source / "tracked"
-        tracked.write_text("one")
-        subprocess.run(["git", "-C", str(source), "add", "tracked"], check=True)
-        subprocess.run(["git", "-C", str(source), "-c", "user.name=fixture",
-                        "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
-                        "commit", "-qm", "fixture"], check=True)
-        clean = app_build_identity(source, selection)
-        assert clean["sourceState"] == "clean" and len(clean["sourceRevision"]) in [40, 64]
-        assert app_build_identity(source, selection) == clean
-        tracked.write_text("two")
-        dirty = app_build_identity(source, selection)
-        assert dirty["sourceState"] == "dirty" and dirty["sourceRevision"] == clean["sourceRevision"]
-        assert set(dirty) == {"sourceRevision", "sourceState", "origin", "productSelection", "moduleIDs"}
-        subprocess.run(["git", "-C", str(source), "add", "tracked"], check=True)
-        assert app_build_identity(source, selection)["sourceState"] == "dirty"
-        subprocess.run(["git", "-C", str(source), "restore", "--source=HEAD", "--staged", "--worktree", "tracked"],
-                       check=True)
-        (source / "new-source").write_text("untracked")
-        assert app_build_identity(source, selection)["sourceState"] == "dirty"
-
-
 def index_project(checkout):
     subprocess.run(["git", "init", "-q", str(checkout)], check=True)
     subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
@@ -455,9 +383,11 @@ def test_indexed_file_replaced_by_directory():
         paths[0].write_text('{"fixture": true}\n', encoding="utf-8")
         paths[1].unlink()
         paths[1].mkdir()
-        invalid = tool(checkout, "package_app.py", "stage-source-tree", checkout,
-                       checkout / "Resources/Extra", base / "export", check=False)
-        assert invalid.returncode == 1 and "regular file" in invalid.stderr, invalid.stderr
+        native = compile_build_tool(base / "build-tool")
+        invalid = subprocess.run([native, "stage-source-tree", checkout,
+                                  checkout / "Resources/Extra", base / "export"],
+                                 capture_output=True, text=True)
+        assert invalid.returncode == 2 and "regular file" in invalid.stderr, invalid.stderr
         assert "nested/fixture.json" in invalid.stderr, invalid.stderr
 
 
@@ -543,7 +473,6 @@ def test_command_codegen_without_legacy_backend() -> None:
         modules = bare / "Modules"
         sources = [*sorted((ROOT / "Modules").glob("*/module.json")),
                    ROOT / "ContractFixtures/reference_module/module.json", ROOT / "ContractFixtures/reference_pack/module.json"]
-        checked_in = {}
         pure = {}
         for manifest in sources:
             raw = json.loads(manifest.read_text())
@@ -551,14 +480,8 @@ def test_command_codegen_without_legacy_backend() -> None:
             module.mkdir(parents=True)
             contract = parse_command_contract(raw)
             assert contract is not None
-            if "frontend" in raw:
-                frontend = Path(raw["frontend"]["sourceDirectory"])
-                filename = contract.enum_name + ".generated.swift"
-                target = module / frontend / "Generated" / filename
-                target.parent.mkdir(parents=True)
-                checked_in[target] = (manifest.parent / frontend / "Generated" / filename).read_bytes()
-            else:
-                pure[raw["id"]] = contract.enum_name
+            assert "frontend" not in raw
+            pure[raw["id"]] = contract.enum_name
             shutil.copyfile(manifest, module / "module.json")
             shutil.copyfile(manifest.with_name("commands.json"), module / "commands.json")
             locale_files = {f'{raw["id"]}.{language}.json' for language in ("zh-CN", "en")}
@@ -575,7 +498,6 @@ def test_command_codegen_without_legacy_backend() -> None:
 
         result = generate("--all")
         assert result.returncode == 0, result.stderr
-        assert {path: path.read_bytes() for path in checked_in} == checked_in
         assert generate("--check").returncode == 0
         for game, command in pure.items():
             # The Worker contract is generated by the native tool in the real
@@ -736,18 +658,21 @@ def test_native_direct_inputs_and_worker_routes():
             )
             assert refused.returncode == 2 and "requires a Swift worker" in refused.stderr, refused
             assert not denial.exists() and not rejected_resources.exists()
-        old_lists, source_lists = case / "expected-lists", case / "source-lists"
-        expected = oracle(ROOT, "package_app.py", "prepare-swift-inputs", manifest, ROOT, old_lists)
+        source_lists = case / "source-lists"
         actual = call(ROOT, "prepare-swift-inputs", manifest, ROOT, source_lists)
-        assert actual == expected
+        assert actual.splitlines() == ["TrainerCore\tcore\t", "TrainerApp\tapp\tTrainerCore"]
         assert set(source_lists.iterdir()) == {source_lists / "TrainerApp.txt", source_lists / "TrainerCore.txt"}
         # Foundation can spell the macOS temporary directory as /var or
         # /tmp while pathlib spells it /private/var or /private/tmp.
         def inputs(path):
             return [Path(line).resolve(strict=True) for line in path.read_text().splitlines()]
 
-        for path in source_lists.iterdir():
-            assert inputs(path) == inputs(old_lists / path.name)
+        expected_core = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--", "Sources/Core"]
+        ).split(b"\0")
+        assert set(inputs(source_lists / "TrainerCore.txt")) == {
+            (ROOT / os.fsdecode(path)).resolve(strict=True) for path in expected_core if path.endswith(b".swift")
+        }
         assert inputs(source_lists / "TrainerApp.txt") == [
             (ROOT / "Sources/App.swift").resolve(strict=True),
             (ROOT / "Sources/ProductMigrations.swift").resolve(strict=True),
@@ -778,13 +703,6 @@ def test_native_direct_inputs_and_worker_routes():
         for change in changes:
             rejected_plan.write_text(json.dumps({**selected, **change}))
             call(ROOT, "prepare-swift-inputs", rejected_plan, ROOT, rejected_lists, success=False)
-            assert not rejected_lists.exists(), change
-            try:
-                prepare_swift_inputs(rejected_plan, ROOT, rejected_lists)
-            except ValueError:
-                pass
-            else:
-                raise AssertionError(f"Python planner accepted an invalid Core plan: {change}")
             assert not rejected_lists.exists(), change
         first = discover_module_ids(ROOT)[0]
         call(ROOT, "product-selection", ":core", "--swift-worker", first, success=False)
@@ -841,7 +759,7 @@ from module_support import ROOT, load_manifest
 from generate_module_commands import render_commands
 m=load_manifest('reference_fixture')
 files=shared_worker_sources()+[p for p in runtime_source_files(ROOT, ROOT/m.module_directory/'worker') if p.suffix=='.swift']
-print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.runtime, m.command_contract.enum_name, render_commands(m.id, worker=True))}))
+print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.runtime, m.command_contract.enum_name, render_commands(m.id))}))
 '''], cwd=exported, text=True)
         expected_worker = json.loads(receipt)
         actual_files = [arg for arg in release if arg.endswith(".swift") and not arg.endswith("/WorkerBinding.swift")]
@@ -955,13 +873,10 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
 
 if __name__ == "__main__":
     test_app_publication_transaction()
-    test_core_only_verifier_selectors()
     test_native_direct_inputs_and_worker_routes()
     test_core_link_inputs()
     test_pack_fixture_link_inputs()
-    test_linked_host_modules()
     test_static_development_package()
-    test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()
     test_swift_build_data_does_not_require_a_python_package()

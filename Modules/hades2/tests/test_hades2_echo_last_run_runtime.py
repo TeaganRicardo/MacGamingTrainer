@@ -1,17 +1,11 @@
 
 from pathlib import Path
-import subprocess
-import tempfile
-import textwrap
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import COPY_HELPERS, ASSERT_HELPERS, run_resident_cases
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("Echo previous-run exact acquisition runtime tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -86,18 +80,7 @@ UnitSetData = {
 }
 CodexOrdering = { OlympianGods = {}, Order = {} }
 
-local function deepCopy(value)
-  if type(value) ~= "table" then return value end
-  local result = {}
-  for key, item in pairs(value) do result[key] = deepCopy(item) end
-  return result
-end
-DeepCopyTable = deepCopy
-ShallowCopyTable = function(value)
-  local result = {}
-  for key, item in pairs(value or {}) do result[key] = item end
-  return result
-end
+''' + COPY_HELPERS + r'''
 
 TraitData = {
   ZeusBoon = {
@@ -273,23 +256,7 @@ M.session = SessionState
 M.run = CurrentRun
 M.hero = CurrentRun.Hero
 
-local function fail(message) error("ASSERTION FAILED: " .. message, 0) end
-local function check(value, message) if not value then fail(message) end end
-local function eq(actual, expected, message)
-  if actual ~= expected then
-    fail(message .. ": expected=" .. tostring(expected) .. " actual=" .. tostring(actual))
-  end
-end
-local function contains(value, needle)
-  return string.find(tostring(value), needle, 1, true) ~= nil
-end
-local function expectError(needle, fn)
-  local ok, message = pcall(fn)
-  if ok then fail("expected error containing " .. needle) end
-  if not contains(message, needle) then
-    fail("wrong error; expected '" .. needle .. "', got '" .. tostring(message) .. "'")
-  end
-end
+''' + ASSERT_HELPERS + r'''
 local function status(includeCatalogs)
   return M.dispatch("status", { includeCatalogs = includeCatalogs ~= false })
 end
@@ -494,22 +461,4 @@ check(HeroHasTrait("ZeusBoon"), "disable_all removed one-shot Echo previous-run 
 print("hades2_echo_last_run_runtime_ok")
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-echo-last-run-") as td:
-    td = Path(td)
-    harness = td / "echo_last_run_runtime.lua"
-    harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-    for scenario in ("normal", "package-owner"):
-        proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        if proc.returncode != 0:
-            print(scenario)
-            print(proc.stdout)
-            print(proc.stderr)
-            raise SystemExit(proc.returncode)
-        assert "hades2_echo_last_run_runtime_ok" in proc.stdout, proc.stdout
-        print(scenario + ": " + proc.stdout.strip())
+run_resident_cases("hades2_echo_last_run_runtime_ok", ((HARNESS, scenario) for scenario in ("normal", "package-owner")))

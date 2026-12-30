@@ -1,5 +1,10 @@
 import Foundation
 
+private let fixtureSetEnabled = TrainerCommandRule(name: "set_enabled", timeoutSeconds: 6,
+    requiresTrustedTarget: true, requiresTargetOwnership: true, supportsOfflineIntent: true)
+private let fixtureDiagnostics = TrainerCommandRule(name: "diagnostics", timeoutSeconds: 6,
+    requiresTrustedTarget: false, requiresTargetOwnership: false, supportsOfflineIntent: false)
+
 func fail(_ message: String) -> Never {
     fputs("FAIL: \(message)\n", stderr)
     exit(1)
@@ -1436,15 +1441,15 @@ private func checkSessionRecovery(args: [String]) throws {
             fail("work admitted by the first reply status escaped unknown-outcome cancellation")
         }
         let tainted = session.currentStatus
-        if tainted.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: false) != nil
-            || tainted.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: true)?.key
+        if tainted.admissionIssue(for: fixtureSetEnabled, connected: false) != nil
+            || tainted.admissionIssue(for: fixtureSetEnabled, connected: true)?.key
                 != "host.backend.admission.targetRestartRequired"
-            || tainted.admissionIssue(for: ReferenceFixtureCommand.diagnostics, connected: true) != nil {
+            || tainted.admissionIssue(for: fixtureDiagnostics, connected: true) != nil {
             fail("admission disagreed with what an unknown outcome lets the session send")
         }
         var offlineDone: Bool?
         session.send(
-            ReferenceFixtureCommand.setEnabled,
+            fixtureSetEnabled,
             connected: false,
             params: ["value": true],
             operation: "offline intent",
@@ -1459,7 +1464,7 @@ private func checkSessionRecovery(args: [String]) throws {
         var connectedDone: Bool?
         var connectedStarted = false
         session.send(
-            ReferenceFixtureCommand.setEnabled,
+            fixtureSetEnabled,
             connected: true,
             params: ["value": false],
             operation: "connected intent",
@@ -1548,12 +1553,12 @@ private func checkSessionRecovery(args: [String]) throws {
             resetGameState: {}, log: { _ in })
         let status = nonOwner.currentStatus
         if status.targetOwnershipIssue?.key != "host.liveSession.occupied"
-            || status.admissionIssue(for: ReferenceFixtureCommand.setEnabled, connected: false) != status.targetOwnershipIssue
-            || status.admissionIssue(for: ReferenceFixtureCommand.diagnostics, connected: false) != nil {
+            || status.admissionIssue(for: fixtureSetEnabled, connected: false) != status.targetOwnershipIssue
+            || status.admissionIssue(for: fixtureDiagnostics, connected: false) != nil {
             fail("a second Host was offered durable intent or refused a local read")
         }
         var nonOwnerDone: Bool?
-        nonOwner.send(ReferenceFixtureCommand.setEnabled, connected: false, params: ["value": true],
+        nonOwner.send(fixtureSetEnabled, connected: false, params: ["value": true],
             operation: "second Host intent", completion: { nonOwnerDone = $0 })
         if nonOwnerDone != false { fail("a second Host sent a durable intent") }
         nonOwner.stop()

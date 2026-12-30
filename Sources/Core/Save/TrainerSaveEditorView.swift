@@ -718,12 +718,9 @@ private struct TrainerSaveEditorFieldRow: View {
                     guard completed.changed || !completed.text.utf8.elementsEqual(scalar.utf8) else {
                         return model.textDraft(row) ?? (row.editorText(effectiveValue) ?? "")
                     }
-                    return model.commitText(
-                        current,
-                        completion: completed,
-                        workspace: workspace,
-                        localize: localization.string
-                    )
+                    return model.commitText(current, text: completed.text, workspace: workspace) { token in
+                        completed.rejected(message: localization.string(token), restoring: completed.text)
+                    }
                 }
             )
             .frame(width: row.valueType == "string" ? 280 : 155)

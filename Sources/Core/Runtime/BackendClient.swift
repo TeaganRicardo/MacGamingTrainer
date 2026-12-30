@@ -157,7 +157,6 @@ final class BackendClient {
     var canHandOff: Bool { !hasInFlightRequest && queue.isEmpty && !deliveringReply }
     #endif
     var hasInFlightRequest: Bool { current != nil }
-    var negotiatedProtocol: BackendProtocolExpectation? { negotiated }
     var negotiatedHostProtocolVersion: Int? { negotiated?.hostProtocolVersion }
     var negotiatedModuleProtocolVersion: Int? { negotiated?.moduleProtocolVersion }
     var capabilities: Set<String> { negotiatedCapabilities }
@@ -165,42 +164,6 @@ final class BackendClient {
         greetingVerified ? negotiatedCapabilities.contains(BackendProtocolCapability.lifecycleEventsV1) : nil
     }
     var queuedRequestCount: Int { queue.count }
-
-    func start(
-        scriptURL: URL,
-        expectation: BackendProtocolExpectation,
-        onRequestStarted: @escaping (TrainerTextToken, Bool) -> Void,
-        onReply: @escaping (inout BackendReply) -> Void,
-        onProtocolMismatch: @escaping (BackendFailure) -> Void,
-        onStderr: @escaping (String) -> Void,
-        onLog: @escaping (String) -> Void,
-        onTermination: @escaping (Int32, String) -> Void,
-        onClientError: @escaping (BackendFailure, Bool) -> Void,
-        onScopedStderr: ((String, String?) -> Void)? = nil,
-        onGreetingDrained: (() -> Void)? = nil,
-        onLifecycleEvent: ((BackendLifecycleEvent) -> Void)? = nil,
-        onLifecycleCapability: ((Bool) -> Void)? = nil
-    ) throws {
-        try start(
-            scriptURL: scriptURL,
-            requirement: BackendProtocolRequirement(
-                gameID: expectation.gameID,
-                hostProtocolRange: expectation.hostProtocolRange,
-                moduleProtocolVersion: expectation.moduleProtocolVersion
-            ),
-            onRequestStarted: onRequestStarted,
-            onReply: onReply,
-            onProtocolMismatch: onProtocolMismatch,
-            onStderr: onStderr,
-            onLog: onLog,
-            onTermination: onTermination,
-            onClientError: onClientError,
-            onScopedStderr: onScopedStderr,
-            onGreetingDrained: onGreetingDrained,
-            onLifecycleEvent: onLifecycleEvent,
-            onLifecycleCapability: onLifecycleCapability
-        )
-    }
 
     func start(
         scriptURL: URL,
@@ -779,35 +742,34 @@ final class BackendClient {
 
     private func requestTimedOut(id: String) {
         guard !terminalFailureReported, let request = current, request.id == id else { return }
-        terminalFailureReported = true
-        let outstanding = takeOutstandingRequests()
-        let failure = BackendFailure(
+        terminateWithFailure(BackendFailure(
             code: "backend_timeout",
             presentation: "host.backend.error.timeout",
             diagnostic: "request=\(request.command) id=\(request.id) timeout=\(String(format: "%.1f", request.timeout))s",
             recoveryPath: nil,
             presentationArguments: [],
             outcomeUnknown: request.mayHaveMutated
-        )
-        onClientError?(failure, true)
-        process.stop()
-        complete(outstanding, success: false, failure: failure, activeID: request.id)
+        ))
     }
 
     private func protocolViolation(_ message: String) {
         guard !terminalFailureReported else { return }
-        terminalFailureReported = true
-        let outcomeUnknown = current.map { $0.mayHaveMutated } ?? false
-        let activeID = current?.id
-        let outstanding = takeOutstandingRequests()
-        let failure = BackendFailure(
+        terminateWithFailure(BackendFailure(
             code: "backend_protocol_error",
             presentation: "host.backend.error.protocolError",
             diagnostic: message,
             recoveryPath: nil,
             presentationArguments: [],
-            outcomeUnknown: outcomeUnknown
-        )
+            outcomeUnknown: current.map { $0.mayHaveMutated } ?? false
+        ))
+    }
+
+    /// Both a timeout and malformed receipt retire the same actual in-flight
+    /// request. Unsent followers retain the existing not-sent classification.
+    private func terminateWithFailure(_ failure: BackendFailure) {
+        terminalFailureReported = true
+        let activeID = current?.id
+        let outstanding = takeOutstandingRequests()
         onClientError?(failure, true)
         process.stop()
         complete(outstanding, success: false, failure: failure, activeID: activeID)

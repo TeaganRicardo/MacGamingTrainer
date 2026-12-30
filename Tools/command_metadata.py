@@ -33,21 +33,16 @@ def parse_command_contract(manifest: dict) -> CommandContractSpec | None:
     if not isinstance(raw, dict):
         raise CommandMetadataError("commandContract must be an object.")
     extra = set(raw) - {
-        "metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest", "sharedNumericEditorInventory",
+        "metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest",
     }
     if extra:
         raise CommandMetadataError(f'commandContract contains unknown keys: {", ".join(sorted(extra))}.')
     metadata = raw.get("metadata")
     if metadata != "commands.json":
         raise CommandMetadataError("commandContract.metadata must be commands.json.")
-    default_enum = "PackCommand"
     if "frontend" in manifest:
-        frontend = manifest["frontend"]
-        swift_module = frontend.get("swiftModule") if isinstance(frontend, dict) else None
-        if not isinstance(swift_module, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", swift_module):
-            raise CommandMetadataError("frontend.swiftModule must be a Swift module identifier.")
-        default_enum = f"{swift_module}Command"
-    enum_name = raw.get("enumName", default_enum)
+        raise CommandMetadataError("Standalone Packs cannot declare a Swift frontend.")
+    enum_name = raw.get("enumName", "PackCommand")
     if not isinstance(enum_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", enum_name):
         raise CommandMetadataError("commandContract.enumName must be a Swift type identifier.")
     timeout = raw.get("defaultTimeoutSeconds", 6.0)

@@ -135,18 +135,19 @@ final class ReferenceSaveArchiveTests: XCTestCase {
             "reportExtension": [wide, empty]]
         let malformedOptional: SaveObject = ["profiles": [false, empty], "loadedProfile": empty, "shortcuts": "legacy"]
         let identity = BackendProtocolExpectation(gameID: "reference_fixture", hostProtocolVersion: 1, moduleProtocolVersion: 1)
-        let cases: [(MixedWorkerManagementResponse.Layout, SaveObject)] = [
-            (.profileLoad, profile), (.profileLoad, malformedOptional),
-            (.diagnostics, ["diagnostics": diagnostic, "connected": false, "outside": wide]),
-            (.diagnostics, ["diagnostics": empty]),
-        ]
-        for (layout, original) in cases {
+        let cases: [SaveObject] = [profile, malformedOptional,
+            ["diagnostics": diagnostic, "connected": false, "outside": wide], ["diagnostics": empty]]
+        for original in cases {
             let reply = WorkerReply(original, target: ["kind": "process", "pid": 42])
-            let legacy = try reply.wireResponse.encode(id: "fixture", identity: identity)
-            let typed = try MixedWorkerManagementResponse(reply: reply, layout: layout).encode(id: "fixture", identity: identity)
-            let oldBody = try BackendFiles.json(legacy), newBody = try BackendFiles.json(typed)
-            XCTAssertEqual(try JSONSerialization.data(withJSONObject: oldBody, options: .sortedKeys),
-                           try JSONSerialization.data(withJSONObject: newBody, options: .sortedKeys))
+            let envelope = try BackendFiles.json(reply.wireResponse.encode(id: "fixture", identity: identity))
+            XCTAssertEqual(envelope["id"] as? String, "fixture")
+            XCTAssertEqual(envelope["ok"] as? Bool, true)
+            let scope = try XCTUnwrap(envelope["targetScope"] as? SaveObject)
+            XCTAssertEqual(scope["kind"] as? String, "process")
+            XCTAssertEqual(BackendFiles.integer(scope["pid"]), 42)
+            let result = try XCTUnwrap(envelope["result"] as? SaveObject)
+            XCTAssertEqual(try JSONSerialization.data(withJSONObject: original, options: .sortedKeys),
+                           try JSONSerialization.data(withJSONObject: result, options: .sortedKeys))
         }
         let state = try XCTUnwrap(WorkerReply(["v": wide], target: ["kind": "process", "pid": 42]).errorObservation)
         XCTAssertEqual(state.fields["v"], .unsigned(wide))
@@ -513,7 +514,7 @@ final class ReferenceSaveArchiveTests: XCTestCase {
                 let check: [String: Any] = ["id": "protocol", "name": "protocol", "ok": true, "detail": "ok",
                                             "detailArguments": [String(report.identity.hostProtocolVersion)]]
                 let reply = WorkerReply(["diagnostics": report.make(checks: [check], state: [:])])
-                return MixedWorkerManagementResponse(reply: reply, layout: .diagnostics)
+                return reply.wireResponse
             }
 
             func close() {}

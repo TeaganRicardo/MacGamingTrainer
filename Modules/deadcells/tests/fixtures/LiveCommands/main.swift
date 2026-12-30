@@ -43,10 +43,6 @@ final class FakeRoute: DeadCellsLiveRoute {
         return .ready(pid: pid, receipt: receipt)
     }
 
-    func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
-        throw WorkerFailure("operation_failed", "host.backend.error.operationFailed")
-    }
-
     func perform(_ request: DeadCellsLiveRequest,
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
         sequence += 1
