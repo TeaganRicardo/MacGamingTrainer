@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from command_metadata import parse_command_contract
 from module_inventory import discover_module_ids
-from package_app import app_build_identity, prepare_swift_inputs
 
 
 
@@ -349,39 +348,6 @@ def test_product_typecheck_entry(native: Path, work: Path, empty_checkout: Path)
         assert not (tools / "invocations").exists() and not output.exists()
 
 
-def test_build_identity_checkout_states():
-    selection = {"id": MODULE_ID, "moduleIDs": [MODULE_ID]}
-    with TemporaryDirectory(prefix="mgt-build-identity-") as temporary:
-        base = Path(temporary).resolve()
-        unknown = app_build_identity(base, selection)
-        assert unknown["sourceRevision"] == unknown["sourceState"] == unknown["origin"] == "unknown"
-        source = base / "source"
-        source.mkdir()
-        index_project(source)
-        nested = source / "not-the-checkout-root"
-        nested.mkdir()
-        assert app_build_identity(nested, selection)["sourceRevision"] == "unknown"
-        tracked = source / "tracked"
-        tracked.write_text("one")
-        subprocess.run(["git", "-C", str(source), "add", "tracked"], check=True)
-        subprocess.run(["git", "-C", str(source), "-c", "user.name=fixture",
-                        "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
-                        "commit", "-qm", "fixture"], check=True)
-        clean = app_build_identity(source, selection)
-        assert clean["sourceState"] == "clean" and len(clean["sourceRevision"]) in [40, 64]
-        assert app_build_identity(source, selection) == clean
-        tracked.write_text("two")
-        dirty = app_build_identity(source, selection)
-        assert dirty["sourceState"] == "dirty" and dirty["sourceRevision"] == clean["sourceRevision"]
-        assert set(dirty) == {"sourceRevision", "sourceState", "origin", "productSelection", "moduleIDs"}
-        subprocess.run(["git", "-C", str(source), "add", "tracked"], check=True)
-        assert app_build_identity(source, selection)["sourceState"] == "dirty"
-        subprocess.run(["git", "-C", str(source), "restore", "--source=HEAD", "--staged", "--worktree", "tracked"],
-                       check=True)
-        (source / "new-source").write_text("untracked")
-        assert app_build_identity(source, selection)["sourceState"] == "dirty"
-
-
 def index_project(checkout):
     subprocess.run(["git", "init", "-q", str(checkout)], check=True)
     subprocess.run(["git", "-C", str(checkout), "add", "-A"], check=True)
@@ -417,9 +383,11 @@ def test_indexed_file_replaced_by_directory():
         paths[0].write_text('{"fixture": true}\n', encoding="utf-8")
         paths[1].unlink()
         paths[1].mkdir()
-        invalid = tool(checkout, "package_app.py", "stage-source-tree", checkout,
-                       checkout / "Resources/Extra", base / "export", check=False)
-        assert invalid.returncode == 1 and "regular file" in invalid.stderr, invalid.stderr
+        native = compile_build_tool(base / "build-tool")
+        invalid = subprocess.run([native, "stage-source-tree", checkout,
+                                  checkout / "Resources/Extra", base / "export"],
+                                 capture_output=True, text=True)
+        assert invalid.returncode == 2 and "regular file" in invalid.stderr, invalid.stderr
         assert "nested/fixture.json" in invalid.stderr, invalid.stderr
 
 
@@ -698,18 +666,21 @@ def test_native_direct_inputs_and_worker_routes():
             )
             assert refused.returncode == 2 and "requires a Swift worker" in refused.stderr, refused
             assert not denial.exists() and not rejected_resources.exists()
-        old_lists, source_lists = case / "expected-lists", case / "source-lists"
-        expected = oracle(ROOT, "package_app.py", "prepare-swift-inputs", manifest, ROOT, old_lists)
+        source_lists = case / "source-lists"
         actual = call(ROOT, "prepare-swift-inputs", manifest, ROOT, source_lists)
-        assert actual == expected
+        assert actual.splitlines() == ["TrainerCore\tcore\t", "TrainerApp\tapp\tTrainerCore"]
         assert set(source_lists.iterdir()) == {source_lists / "TrainerApp.txt", source_lists / "TrainerCore.txt"}
         # Foundation can spell the macOS temporary directory as /var or
         # /tmp while pathlib spells it /private/var or /private/tmp.
         def inputs(path):
             return [Path(line).resolve(strict=True) for line in path.read_text().splitlines()]
 
-        for path in source_lists.iterdir():
-            assert inputs(path) == inputs(old_lists / path.name)
+        expected_core = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files", "-z", "--", "Sources/Core"]
+        ).split(b"\0")
+        assert set(inputs(source_lists / "TrainerCore.txt")) == {
+            (ROOT / os.fsdecode(path)).resolve(strict=True) for path in expected_core if path.endswith(b".swift")
+        }
         assert inputs(source_lists / "TrainerApp.txt") == [
             (ROOT / "Sources/App.swift").resolve(strict=True),
             (ROOT / "Sources/ProductMigrations.swift").resolve(strict=True),
@@ -740,13 +711,6 @@ def test_native_direct_inputs_and_worker_routes():
         for change in changes:
             rejected_plan.write_text(json.dumps({**selected, **change}))
             call(ROOT, "prepare-swift-inputs", rejected_plan, ROOT, rejected_lists, success=False)
-            assert not rejected_lists.exists(), change
-            try:
-                prepare_swift_inputs(rejected_plan, ROOT, rejected_lists)
-            except ValueError:
-                pass
-            else:
-                raise AssertionError(f"Python planner accepted an invalid Core plan: {change}")
             assert not rejected_lists.exists(), change
         first = discover_module_ids(ROOT)[0]
         call(ROOT, "product-selection", ":core", "--swift-worker", first, success=False)
@@ -921,7 +885,6 @@ if __name__ == "__main__":
     test_core_link_inputs()
     test_pack_fixture_link_inputs()
     test_static_development_package()
-    test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
     test_declared_lua_is_in_packaging_inventory()
     test_swift_build_data_does_not_require_a_python_package()
