@@ -72,17 +72,11 @@ if __name__ == "__main__":
     print("hades2_live_trait_management_ok")
 
 # Executable resident-runtime behavior coverage belongs to this feature owner.
-import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, terminal_case_sources
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import run_resident_cases, terminal_case_sources
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("resident-runtime behavior tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -1949,22 +1943,4 @@ TERMINAL_CASES = [
     ('-- If native EquipKeepsake mutates then acknowledges late, restore persistent', '-- A new run/death reset receives native durable Arcana state again.'),
 ]
 
-with tempfile.TemporaryDirectory(prefix="mgt-live-trait-runtime-") as td:
-    td = Path(td)
-    for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_live_trait_runtime_behavior_ok'):
-        harness = td / "live_trait_runtime_behavior.lua"
-        harness.write_text(textwrap.dedent(source), encoding="utf-8")
-
-        proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        if proc.returncode != 0:
-            print(proc.stdout)
-            print(proc.stderr)
-            raise SystemExit(proc.returncode)
-        assert "hades2_live_trait_runtime_behavior_ok" in proc.stdout, proc.stdout
-        print(proc.stdout.strip())
+run_resident_cases("hades2_live_trait_runtime_behavior_ok", ((source,) for source in terminal_case_sources(HARNESS, TERMINAL_CASES, "hades2_live_trait_runtime_behavior_ok")))

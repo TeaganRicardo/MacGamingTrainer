@@ -1,17 +1,11 @@
 
-import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, terminal_case_sources
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import run_resident_cases, terminal_case_sources
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("Selene Hex owner lifecycle runtime tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -741,26 +735,6 @@ TERMINAL_CASES = [
     ('-- A game callback that mutates and then fails acknowledgement leaves a coherent', '-- A talent target captured from the previous Hex becomes stale'),
 ]
 
-with tempfile.TemporaryDirectory(prefix="mgt-selene-runtime-") as td:
-    td = Path(td)
-    cases = [(source, "normal") for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_selene_runtime_ok')]
-    cases.extend((HARNESS, scenario) for scenario in (
-        "spell-teardown-owner", "spell-teardown-map", "spell-add-owner", "talent-add-owner", "talent-level-owner",
-    ))
-    for source, scenario in cases:
-        harness = td / "selene_runtime.lua"
-        harness.write_text(textwrap.dedent(source), encoding="utf-8")
-        proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        if proc.returncode != 0:
-            print(scenario)
-            print(proc.stdout)
-            print(proc.stderr)
-            raise SystemExit(proc.returncode)
-        assert "hades2_selene_runtime_ok" in proc.stdout, proc.stdout
-        print(scenario + ": " + proc.stdout.strip())
+cases = [(source, "normal") for source in terminal_case_sources(HARNESS, TERMINAL_CASES, "hades2_selene_runtime_ok")]
+cases.extend((HARNESS, scenario) for scenario in ("spell-teardown-owner", "spell-teardown-map", "spell-add-owner", "talent-add-owner", "talent-level-owner"))
+run_resident_cases("hades2_selene_runtime_ok", cases)

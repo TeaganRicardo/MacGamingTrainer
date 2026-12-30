@@ -1,17 +1,11 @@
 
-import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import run_resident_cases
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("Chaos mounted-lifecycle runtime behavior tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -319,22 +313,5 @@ eq(fromLootCalls, beforeUnknownFromLoot + 1, "outcome-unknown request replayed e
 print("hades2_chaos_management_runtime_ok")
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-chaos-management-") as td:
-    td = Path(td)
-    harness = td / "chaos_management.lua"
-    harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-    proc = subprocess.run(
-        [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    if proc.returncode != 0:
-        print(proc.stdout)
-        print(proc.stderr)
-        raise SystemExit(proc.returncode)
-    if "hades2_chaos_management_runtime_ok" not in proc.stdout:
-        raise SystemExit(proc.stdout)
-
+run_resident_cases("hades2_chaos_management_runtime_ok", [(HARNESS,)])
 print("hades2_chaos_management_ok")

@@ -1,17 +1,11 @@
 
-import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import run_resident_cases
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("Chaos exact-acquisition runtime behavior tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -522,24 +516,5 @@ eq(calls.add, beforeUnknown + 1, "Chaos outcome-unknown request replayed")
 print("hades2_chaos_exact_acquisition_runtime_ok")
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-chaos-exact-") as td:
-    td = Path(td)
-    harness = td / "chaos_exact.lua"
-    harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-    for scenario in ("normal", "pair-owner", "pair-run-after-add", "pair-session-map-after-add", "pair-hero-after-processing"):
-        proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        if proc.returncode != 0:
-            print(scenario)
-            print(proc.stdout)
-            print(proc.stderr)
-            raise SystemExit(proc.returncode)
-        if "hades2_chaos_exact_acquisition_runtime_ok" not in proc.stdout:
-            raise SystemExit(proc.stdout)
-
+run_resident_cases("hades2_chaos_exact_acquisition_runtime_ok", ((HARNESS, scenario) for scenario in ("normal", "pair-owner", "pair-run-after-add", "pair-session-map-after-add", "pair-hero-after-processing")))
 print("hades2_chaos_exact_acquisition_ok")
