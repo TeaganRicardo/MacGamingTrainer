@@ -103,17 +103,36 @@ struct TrainerPackPicker: View {
     let title: String
     let choices: [WorkbenchState.Choice]
     let sorted: Bool
-    let selected: BackendValue?
+    private let selected: WorkbenchState.Choice.Identity?
     let identifier: String
     let generation: UInt64
-    var empty = "—"
+    let empty: String
     /// Shown on the closed control when no option brings its own description.
-    var reason: String?
-    var ownerGroup: String?
-    var onIdentity: ((WorkbenchState.Choice.Identity) -> Void)?
+    let reason: String?
+    private let ownerGroup: Data?
+    let onIdentity: ((WorkbenchState.Choice.Identity) -> Void)?
     let onSelect: (String) -> Void
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var menuCache = MenuCache()
+
+    init(title: String, choices: [WorkbenchState.Choice], sorted: Bool, selected: BackendValue?, identifier: String,
+         generation: UInt64, empty: String = "—", reason: String? = nil, ownerGroup: String? = nil,
+         onIdentity: ((WorkbenchState.Choice.Identity) -> Void)? = nil, onSelect: @escaping (String) -> Void) {
+        self.title = title
+        self.choices = choices
+        self.sorted = sorted
+        self.identifier = identifier
+        self.generation = generation
+        self.empty = empty
+        self.reason = reason
+        self.onIdentity = onIdentity
+        self.onSelect = onSelect
+        // SwiftUI must also notice replacement by a canonically equivalent
+        // string when every other property on the picker stays the same.
+        self.ownerGroup = ownerGroup.map { Data($0.utf8) }
+        if case .string(let id) = selected { self.selected = .init(group: ownerGroup, id: id) }
+        else { self.selected = nil }
+    }
 
     /// A Worker-supplied list can contain hundreds of localized names. Keep
     /// its last projection while the picker is mounted. Resolve string-table
@@ -183,12 +202,18 @@ struct TrainerPackPicker: View {
 
     private struct MenuIdentity: Hashable {
         let generation: UInt64
-        let ownerGroup: String?
+        let ownerGroup: Data?
         let choices: [WorkbenchState.Choice.Identity]
     }
 
+    private var selectedChoice: WorkbenchState.Choice? {
+        guard let selected else { return nil }
+        if selected.group != nil { return choices.first { $0.identity == selected } }
+        return choices.first { $0.id.utf8.elementsEqual(selected.id.utf8) }
+    }
+
     var body: some View {
-        let current = choices.first { .string($0.id) == selected && (ownerGroup == nil || $0.group == ownerGroup) }
+        let current = selectedChoice
         let groupedKeys = Set(choices.map(\.id)).count != choices.count
         let hasDescription = current?.help?[localization.language.rawValue]?.isEmpty == false
         TrainerNestedPopupButton(

@@ -364,9 +364,10 @@ private func verifyPackPickerRefresh() {
                    Choice(id: "b", names: ["en": "Reward 2", "zh-CN": "奖励2"])]
     var picked: [String] = []
     func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String? = "a",
-                sorted: Bool = true, reason: String? = nil, onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
+                sorted: Bool = true, reason: String? = nil, ownerGroup: String? = nil,
+                onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
         TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
-                          identifier: "rewards", generation: owner, reason: reason, onIdentity: onIdentity,
+                          identifier: "rewards", generation: owner, reason: reason, ownerGroup: ownerGroup, onIdentity: onIdentity,
                           onSelect: { picked.append(name + "." + $0) })
             .environmentObject(strings)
             .disabled(reason != nil)
@@ -431,6 +432,24 @@ private func verifyPackPickerRefresh() {
     host.rootView = picker(changed, "available", selected: "b")
     waitWindow(host, message: "re-enabled picker drops the previous reason") {
         native.isEnabled && native.descriptionText == nil
+    }
+    for (old, new) in [("é", "e\u{301}"), ("e\u{301}", "é")] {
+        for grouped in [false, true] {
+            let option = Choice(id: grouped ? "same" : new, names: ["zh-CN": "新选项"],
+                                group: grouped ? new : nil, help: ["zh-CN": "说明"])
+            host.rootView = picker([option], "same title", selected: grouped ? "same" : old,
+                                   ownerGroup: grouped ? old : nil)
+            waitWindow(host, message: "a different ID or group cannot select the replacement") {
+                let title = (native.cell as? NSPopUpButtonCell)?.menuItem?.title
+                return native.menu?.items.first?.state == .off && native.descriptionText == nil
+                    && title == strings.localized("host.workbench.choose")
+            }
+            host.rootView = picker([option], "same title", selected: option.id, ownerGroup: option.group)
+            waitWindow(host, message: "the current identity restores title, help and checkmark") {
+                let title = (native.cell as? NSPopUpButtonCell)?.menuItem?.title
+                return native.menu?.items.first?.state == .on && native.descriptionText == "说明" && title == "新选项"
+            }
+        }
     }
     let grouped = [
         Choice(id: "before"),
