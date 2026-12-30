@@ -116,7 +116,9 @@ OverwriteTableKeys( QuestData, {
             conditions = repr(detail["definitions"])
             assert "UnlockGameStateRequirements" in conditions and "CompleteGameStateRequirements" in conditions
             assert "DynamicNativeRequirement" in conditions and "dynamic" in conditions
-            assert "LaterStage" in conditions and "selected by native runtime" in conditions
+            assert "LaterStage" in conditions and "chosen by the game" in conditions
+            localized = detail_for(context_id, language="zh-CN")
+            assert not localized["canStage"] and "由游戏选择" in repr(localized["definitions"])
             assert "recorded" in conditions and "QuestLogUnlocked" in conditions
             assert detail["sourceProvenance"]["buildVerification"] == "unverified"
             person = next(g for g in query(domain="entities", scope="story", search="摩罗斯", language="zh-CN")["entities"]

@@ -49,6 +49,17 @@ func saveProvider() throws {
         let (_, grouped) = Hades2SaveEntityPage.group(duplicateTitles, search: "same", offset: 0, limit: 10)
         precondition(ids(grouped) == ["weapon:Dagger", "weapon:Torch"], "display labels merged or reordered stable IDs")
         precondition(grouped.flatMap(fields).count == 2)
+
+        let ranked = [row("cross", "A", aliases: ["silver", "莲花"]),
+                      row("alias", "B", aliases: ["SILVER 莲花 bloom"]),
+                      row("inside", "C Silver 莲花"),
+                      row("prefix", "Silver 莲花 D"), row("exact", "Silver 莲花"),
+                      row("split", "E", aliases: ["sil", "ver 莲花"])]
+        let (_, matches) = Hades2SaveEntityPage.group(ranked, search: "silver 莲花", offset: 0, limit: 10)
+        precondition(ids(matches) == ["exact", "prefix", "inside", "alias", "cross"].map { "entry:" + $0 })
+        let (rankedTotal, middle) = Hades2SaveEntityPage.group(ranked, search: "silver 莲花", offset: 2, limit: 2)
+        precondition(rankedTotal == 5 && ids(middle) == ["entry:inside", "entry:alias"])
+        precondition(matches.flatMap(fields).allSatisfy { $0["_search"] == nil && $0["chineseName"] == nil })
     }
 
     checkEntityPagination()

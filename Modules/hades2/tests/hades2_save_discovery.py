@@ -145,12 +145,13 @@ def exercise(worker):
         assert all(item["state"] == "ambiguous" and not item["editable"]
                    and item["reasonCode"] == "ambiguousOwner" and item["readOnlyReason"]
                    for item in ambiguous_resources)
-        assert any(
-            item["path"] == ["GameState", "Resources", "MetaCurrency"]
-            for item in ambiguous_workspace.query(
-                domain="discover", search="灰烬", language="en"
-            )["items"]
-        )
+        for language, status, cause in (("en", "read-only", "duplicate"), ("zh-CN", "只读", "重复")):
+            found = ambiguous_workspace.query(domain="discover", search="灰烬", language=language)
+            rows = [item for item in found["items"] if item["path"] == ["GameState", "Resources", "MetaCurrency"]]
+            assert len(rows) == 2 and {row["value"] for row in rows} == {123, 456}
+            for row in rows:
+                reason = row["readOnlyReason"].lower()
+                assert not row["editable"] and status in reason and cause in reason, reason
         safe_sibling = ambiguous_workspace.query(
             domain="discover", search="GiftPoints", language="en"
         )

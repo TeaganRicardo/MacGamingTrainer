@@ -168,6 +168,9 @@ final class Hades2SaveCodec: SaveEditorCodec {
     // a fresh baseline, so a later Apply cannot apply the same deltas twice.
     struct Document {
         var file: Hades2SaveDocument
+        // Only read from the pinned original. Decode, including a verified
+        // Apply, gives the next baseline its own empty record projection.
+        let historyPages = Hades2SaveHistory.Pages()
         var headerEdits = [Range<Int>: Data]()
         var nameEdits = 0
         var removedName: Int?

@@ -88,7 +88,7 @@ extension WorkerSave where Codec == Hades2SaveCodec {
                     throw WorkerFailure("invalid_request", "hades2.saveEditor.error.typedLuaConflict")
                 }
                 var page = try codec.project(document.file, params: input, pendingCount: pendingCount,
-                                             language: input["language"] as! String)
+                                             language: input["language"] as! String, historyPages: document.historyPages)
                 page["baselineGeneration"] = generation
                 return page
             }

@@ -35,19 +35,8 @@ enum Hades2SaveEntityPage {
                     return visible && ((row["value"] as? NSNumber)?.doubleValue ?? 0) != 0
                 }) else { continue }
             } else {
-                var terms = [key.lowercased(), primary]
-                for field in entries {
-                    for name in ["name", "id", "rawId", "englishName", "chineseName", "group", "hostName", "entityName"] {
-                        if let text = field[name] as? String { terms.append(text.lowercased()) }
-                    }
-                    terms += (field["_search"] as? [String] ?? []).map { $0.lowercased() }
-                }
-                // Existing scene IDs can be visually equal and byte-distinct.
-                guard words.allSatisfy({ word in terms.contains { $0.range(of: word, options: .literal) != nil } }) else { continue }
-                if primary.utf8.elementsEqual(search.utf8) { rank = 0 }
-                else if primary.utf8.starts(with: search.utf8) { rank = 1 }
-                else if primary.range(of: search, options: .literal) != nil { rank = 2 }
-                else if terms.contains(where: { $0.utf8.starts(with: search.utf8) }) { rank = 3 }
+                guard let result = searchRank(search, words: words, primary: primary, key: key, entries: entries) else { continue }
+                rank = result
             }
             ranked.append((rank, primary, key))
         }
@@ -70,6 +59,33 @@ enum Hades2SaveEntityPage {
             return ["id": key, "name": title, "items": fields]
         }
         return (ranked.count, selected)
+    }
+
+    /// A phrase in the title or at the start of any alias already supplies
+    /// every word. Other matches may span fields, but never join two terms.
+    private static func searchRank(_ search: String, words: [String], primary: String,
+                                   key: String, entries: [SaveObject]) -> Int? {
+        if primary.utf8.elementsEqual(search.utf8) { return 0 }
+        if primary.utf8.starts(with: search.utf8) { return 1 }
+        if primary.range(of: search, options: .literal) != nil { return 2 }
+
+        // A word is whitespace-delimited. Its match cannot cross a newline.
+        var corpus = primary
+        func matchesPrefix(_ term: String) -> Bool {
+            let text = term.lowercased()
+            if text.utf8.starts(with: search.utf8) { return true }
+            corpus.append("\n")
+            corpus.append(text)
+            return false
+        }
+        if matchesPrefix(key) { return 3 }
+        for field in entries {
+            for name in ["name", "id", "rawId", "englishName", "chineseName", "group", "hostName", "entityName"] {
+                if let text = field[name] as? String, matchesPrefix(text) { return 3 }
+            }
+            for alias in field["_search"] as? [String] ?? [] where matchesPrefix(alias) { return 3 }
+        }
+        return words.allSatisfy { corpus.range(of: $0, options: .literal) != nil } ? 4 : nil
     }
 
     static func meaningful(_ value: Any?) -> Bool {
