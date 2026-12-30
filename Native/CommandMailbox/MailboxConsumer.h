@@ -278,37 +278,34 @@ __attribute__((unused)) static int prefixMatches(uintptr_t address, const char *
     return 1;
 }
 
+#include "MailboxImageUUID.h"
+
+static inline int mgtReadLoadedImage(const void *base, uint64_t offset, void *bytes, size_t length) {
+    return readSelf((uintptr_t)base + offset, bytes, length);
+}
+
 /* Accept only the loaded 64-bit executable of the given CPU type whose
  * LC_UUID is the supported build, with every RVA up to highest_rva in range. */
 __attribute__((unused)) static int mgtMailboxVerifyImage(uintptr_t base, uint32_t cputype, uintptr_t highest_rva,
                                  const uint8_t expected_uuid[16], const char *requirement,
                                  char *output, size_t capacity) {
-    uint32_t header[8];
-    if (base == 0 || base > UINTPTR_MAX - highest_rva - sizeof(void *)
-        || !readSelf(base, header, sizeof(header)) || header[0] != UINT32_C(0xfeedfacf)
-        || header[1] != cputype || header[3] != 2
-        || header[5] > 65536 || header[4] > header[5] / 8)
+    uint32_t identity[] = {cputype, 2};
+    uint8_t uuid[16];
+    int status = base == 0 || base > UINTPTR_MAX - highest_rva - sizeof(void *) ? MGT_MACHO_HEADER :
+        mgtMachOFindUUID(mgtReadLoadedImage, (const void *)base, UINTPTR_MAX - base, identity, 1, uuid);
+    switch (status) {
+    case MGT_MACHO_HEADER:
         return failure(output, capacity, INSTALL_FAILURE, "Unsupported " MGT_MAILBOX_IMAGE_NAME " executable header");
-    uintptr_t cursor = base + sizeof(header), end = cursor + header[5];
-    int uuid_matches = 0;
-    for (uint32_t index = 0; index < header[4]; ++index) {
-        uint32_t command[2];
-        if (cursor > end || end - cursor < sizeof(command)
-            || !readSelf(cursor, command, sizeof(command))
-            || command[1] < sizeof(command) || command[1] > end - cursor)
-            return failure(output, capacity, INSTALL_FAILURE, "Invalid " MGT_MAILBOX_IMAGE_NAME " image load commands");
-        if (command[0] == 0x1b) {
-            uint8_t uuid[16];
-            if (command[1] != sizeof(command) + sizeof(uuid)
-                || !readSelf(cursor + sizeof(command), uuid, sizeof(uuid)))
-                return failure(output, capacity, INSTALL_FAILURE, "Invalid " MGT_MAILBOX_IMAGE_NAME " image UUID command");
-            uuid_matches = memcmp(uuid, expected_uuid, sizeof(uuid)) == 0;
-        }
-        cursor += command[1];
+    case MGT_MACHO_COMMAND:
+        return failure(output, capacity, INSTALL_FAILURE, "Invalid " MGT_MAILBOX_IMAGE_NAME " image load commands");
+    case MGT_MACHO_UUID:
+        return failure(output, capacity, INSTALL_FAILURE, "Invalid " MGT_MAILBOX_IMAGE_NAME " image UUID command");
+    default:
+        return status == MGT_MACHO_OK && memcmp(uuid, expected_uuid, sizeof(uuid)) == 0 ? 0 :
+            failure(output, capacity, INSTALL_FAILURE, requirement);
     }
-    if (!uuid_matches) return failure(output, capacity, INSTALL_FAILURE, requirement);
-    return 0;
 }
+
 #endif
 
 static int producerAlive(uint32_t pid) {

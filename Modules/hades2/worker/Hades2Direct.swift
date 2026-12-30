@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The first connection to a running Hades II: Core's arm64 Mach bootstrap with
@@ -31,7 +32,7 @@ enum Hades2Direct {
         let helper = module.appendingPathComponent("native/libMGTCommandMailbox.dylib")
         let query = module.appendingPathComponent("native/libMGTNativeEffectQuery.dylib").resolvingSymlinksInPath()
         guard query.path.utf8.count < ArgsLayout.queryPathCapacity,
-              let queryUUID = Arm64MachBootstrap.packagedDylibUUID(at: query) else {
+              let queryUUID = packagedImageUUID(at: query, cpu: CPU_TYPE_ARM64) else {
             throw DirectBootstrapRefusal.incompatible("Missing or unreadable Hades II native query helper")
         }
         let declaredUUID = try BackendFiles.supportedBuildUUID(at: WorkerConfiguration.manifestURL)

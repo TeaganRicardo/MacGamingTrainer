@@ -111,11 +111,8 @@ enum RosettaDirectBootstrap {
                                 until end: ContinuousClock.Instant) throws {
         let incompatible = Refusal.incompatible
         let helper = plan.helper.resolvingSymlinksInPath()
-        var packaged = UUID().uuid
-        let readable = withUnsafeMutableBytes(of: &packaged) {
-            mgtRdvReadFileUuid(helper.path, UInt32(CPU_TYPE_X86_64), UInt32(MH_DYLIB), $0.bindMemory(to: UInt8.self).baseAddress)
-        }
-        guard readable != 0, plan.arguments.count <= 6 else { throw incompatible }
+        guard let packaged = packagedImageUUID(at: helper, cpu: CPU_TYPE_X86_64),
+              plan.arguments.count <= 6 else { throw incompatible }
 
         try debugger.attach(until: end.advanced(by: .seconds(-15)))
         guard request.isCurrent else { throw Refusal.notConnected() }
@@ -178,7 +175,7 @@ enum RosettaDirectBootstrap {
         guard try call(dlopen, [scratch, UInt64(RTLD_NOW | RTLD_LOCAL)]) != 0,
               let image = try debugger.images(end).first(where: {
                   URL(fileURLWithPath: $0.path).resolvingSymlinksInPath() == helper
-              }), try debugger.images(at: [image.address], end).first?.uuid == UUID(uuid: packaged) else { throw incompatible }
+              }), try debugger.images(at: [image.address], end).first?.uuid == packaged else { throw incompatible }
         let bootstrap = try debugger.export(plan.bootstrap, in: image.address, end)
         try debugger.write(scratch, socket, end)
         var stringCursor = 256
