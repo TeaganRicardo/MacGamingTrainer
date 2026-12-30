@@ -23,6 +23,7 @@
 "host.modules.showFolder" = "Show Modules Folder";
 "host.modules.starting" = "Starting…";
 "host.modules.title" = "Game Modules";
+"host.modules.unavailable" = "The Modules folder couldn’t be read. The list may be out of date. Check access, then refresh.";
 "host.modules.updating" = "Version {0} is ready.";
 "host.gameLibrary" = "Game Library";
 "host.language" = "Language";
@@ -67,11 +68,11 @@
 "host.backend.error.unavailable" = "The backend is not running or is stopping.";
 "host.backend.error.queueFull" = "The backend request queue is full. Try again later.";
 "host.backend.error.sendFailed" = "Sending failed. The backend connection was stopped.";
-"host.backend.error.protocolMismatch" = "The backend protocol is incompatible. Rebuild the app from the same release package.";
+"host.backend.error.protocolMismatch" = "This version of the app is incompatible with the game module. Check both for updates.";
 "host.backend.error.operationFailed" = "The operation failed. Check the log.";
 "host.backend.error.invalidRequest" = "The request is invalid. Try again or check the log.";
 "host.backend.error.timeout" = "The backend request timed out. The backend connection was stopped.";
-"host.backend.error.protocolError" = "A backend communication protocol error occurred. The backend was stopped.";
+"host.backend.error.protocolError" = "The backend stopped after a communication error.";
 "host.backend.error.outcomeUnknown" = "The operation outcome is unknown and was not retried. Check its result and recovery evidence before repeating it.";
 "host.backend.error.targetOutcomeUnknown" = "The game operation may have executed; its outcome is unknown and it was not retried. Do not repeat it until its outcome is established.";
 "host.backend.error.sessionRestartRequired" = "Restart the game before reconnecting to this session.";
@@ -166,7 +167,7 @@
 "host.save.retryRestore" = "Retry Restore";
 "host.save.restoreTitle" = "Restore Save";
 "host.save.restoreOptions" = "Restore Options";
-"host.save.restoreExplanation" = "Trainer restores the save files according to the game's save policy. When a live restore is queued, you can retry it while the game is open.";
+"host.save.restoreExplanation" = "Some games require you to quit before restoring a save. If you see Retry Restore, you can try again with the game open.";
 "host.save.preserveCurrent" = "Preserve Current Save Before Restore";
 "host.save.preserveCurrentQueued" = "If the restore is queued until the game exits, the current save is always kept first, even with this unchecked.";
 "host.save.operation.refresh" = "Refresh Saves";
@@ -225,6 +226,7 @@
 "host.logs.clearFailed" = "Could not clear completed log history.";
 "host.launchGame" = "Launch Game";
 "host.launchingGame" = "Waiting for the game to open…";
+"host.launchUnconfirmed" = "Couldn’t confirm that the game opened. Check the launcher before trying again.";
 "host.refreshStatus" = "Refresh Status";
 "host.disableAll" = "Disable All";
 "host.hotkeys.help" = "Select an editable shortcut, then press a new key combination. Esc cancels capture; Control / Option / Shift / Command with numbers, letters, arrow keys, and function keys are supported.";
@@ -235,9 +237,9 @@
 "host.hotkeys.registrationFailed" = "Some hotkeys could not be registered because they may already be used by the system or another app: {0}";
 "host.feature.enable" = "Enable Feature";
 "host.feature.disable" = "Disable Feature";
-"host.feature.phase.waiting" = "The current runtime cannot apply this yet; it stays on and takes effect automatically once available.";
+"host.feature.phase.waiting" = "This setting will stay on and take effect automatically when available.";
 "host.feature.phase.detached" = "The enabled state is retained and restores automatically after reconnecting.";
-"host.feature.phase.mismatch" = "Enable was requested, but the runtime has not confirmed it yet.";
+"host.feature.phase.mismatch" = "The game hasn’t confirmed whether this feature is active.";
 "host.hotkeys.conflict" = "Shortcut {0} is already assigned to “{1}”.";
 "host.hotkeys.resetDefaults" = "Restore Default Shortcuts";
 "host.hotkeys.decreaseGameSpeed" = "Decrease Game Speed";
@@ -305,7 +307,7 @@
 "host.save.allowAutomaticCleanup" = "Allow Automatic Cleanup";
 
 
-"host.diagnostics.unreadable" = "The App couldn’t read the latest diagnostic results. Run diagnostics again.";
+"host.diagnostics.unreadable" = "The app couldn’t read the latest results. Run diagnostics again.";
 "host.diagnostics.empty" = "No diagnostic results yet.";
 "host.diagnostics.failed" = "Failed";
 "host.diagnostics.unknown" = "Unknown";
@@ -340,8 +342,8 @@
 "host.saveEditor.runtimeReloaded" = "The save was verified on disk and reloaded by the game.";
 "host.saveEditor.recovery" = "Apply failed and could not roll back cleanly. Recovery evidence is preserved at:";
 "host.saveEditor.invalidValue" = "Enter a valid value within this field's allowed type and range.";
-"host.saveEditor.invalidResponse" = "Received an unexpected response from the Save Editor backend.";
-"host.saveEditor.staleBaseline" = "This field belongs to an earlier document baseline. Refresh before editing.";
+"host.saveEditor.invalidResponse" = "The Save Editor couldn’t read the response.";
+"host.saveEditor.staleBaseline" = "This field is out of date. Refresh before editing.";
 "host.saveEditor.targetChanged" = "The selected save slot could not be verified for this write. Your draft is still available. Select a write target again to retry.";
 "host.saveEditor.error" = "Save Editor error: {0}";
 
@@ -369,6 +371,7 @@
 "host.workbench.chooseFirst" = "Choose an option first.";
 "host.workbench.nothingToChoose" = "There is nothing to choose from right now.";
 "host.workbench.unchanged" = "Choose a different value first.";
+"host.workbench.requestNotSent" = "The request wasn’t sent. Check the updated settings and try again.";
 "host.workbench.quitFirst" = "Quit the game first.";
 "host.workbench.unreadable" = "This App cannot read the state that the game module reported. Update the module or the App.";
 "host.disclosure.expand" = "Expand";

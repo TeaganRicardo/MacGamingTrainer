@@ -334,6 +334,7 @@ extension TrainerPackModel {
     /// Requests already sent still settle, and the Host sends `session.quit` itself.
     func beginTerminationFromHost() {
         following.ending = true
+        services.feedback.setLaunchUnconfirmed(false)
         retirePendingMetricIntents()
         cancelActionQuestion()
         retireMaintenance()

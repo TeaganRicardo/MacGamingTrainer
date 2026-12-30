@@ -73,6 +73,10 @@ extension TrainerPackModel {
         }
         guard services.admitShortcut(id, unavailable: shortcutIssue(entry), play: play) else { receipt?(false); return }
         let owner = services.targetObservation
+        let queuedOwner: (() -> Bool)? = switch entry.target {
+        case .row(let row), .speed(let row, _): queuedEditOwner(row.id)
+        default: nil
+        }
         let expectedToggle: Bool?
         if case .row(let row) = entry.target, row.kind == .toggle { expectedToggle = !togglePresentation(row).enabled }
         else { expectedToggle = nil }
@@ -80,6 +84,7 @@ extension TrainerPackModel {
         var failureSound: TrainerHotkeyFeedback?
         let failed: (BackendFailure) -> Void = { [weak self] failure in
             guard let self, owner == self.services.targetObservation else { return }
+            if failure.code == "backend_cancelled", queuedOwner?() == false { retired = true; return }
             failureSound = WorkbenchState.ShortcutFeedback.isUnconfirmed(failure) ? .unconfirmed : .rejected
         }
         let received: (BackendReply) -> Void = { [weak self] reply in

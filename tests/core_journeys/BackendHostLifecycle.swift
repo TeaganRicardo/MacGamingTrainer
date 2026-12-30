@@ -81,7 +81,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     func report(blocked: Bool = false, owner: String? = nil, selected: String? = "A",
                 latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false,
                 subject: [String: Any]? = nil, other: String = "B",
-                update: (id: String, fields: [String: Any])? = nil, connected: Bool = false) {
+                update: (id: String, fields: [String: Any])? = nil, withoutReading: String? = nil,
+                connected: Bool = false) {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
             "pick": ["latched": latched],
@@ -99,6 +100,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
         if refused { controls["pick"]?["issue"] = ["key": "stub.disabled"] }
         if let update { controls[update.id]?.merge(update.fields) { _, new in new } }
+        if let withoutReading { controls[withoutReading]?["value"] = nil }
         if let owner { for id in controls.keys where id != "choice" { controls[id]?["binding"] = ["item": owner] } }
         model.applyBackendPayload(["workbench": ["connected": connected, "controls": controls]])
         guard model.state != nil else { fail("invalid queue fixture report") }
@@ -113,6 +115,30 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     let fresh = key.captureOwner()
     guard model.unavailableReason(row) == nil, !queued(), fresh() else {
         fail("key pressed during a refusal ran when the control recovered, or a fresh press stayed disabled")
+    }
+
+    // Only a cancellation that still belongs to the same control gets feedback.
+    enum Refresh { case refusal, replacement, disconnect, observation, teardown, warning }
+    for event in [Refresh.refusal, .replacement, .disconnect, .observation, .teardown, .warning] {
+        report(owner: "same", connected: event == .disconnect)
+        feedback.removeAll()
+        services.feedback.clearNotice()
+        let before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false, reply: { _ in
+            if event == .teardown { model.following.ending = true }
+            if event == .observation { session.invalidateTargetObservation() }
+            if event == .warning { services.feedback.present("stub.specific", tone: .warning) }
+            report(blocked: true, owner: event == .replacement ? "other" : "same")
+        })
+        model.performShortcut(key.actionID, play: { feedback.append($0) })
+        guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before else {
+            fail("refused shortcut reached the Worker")
+        }
+        model.following.ending = false
+        let expected = event == .refusal ? "host.workbench.requestNotSent" : event == .warning ? "stub.specific" : nil
+        guard services.feedback.notice?.text.key == expected, feedback == (expected == nil ? [] : [.rejected]) else {
+            fail("incorrect shortcut cancellation feedback after \(event)")
+        }
     }
 
     // A read can refuse a control or change its owner before a queued edit
@@ -162,6 +188,33 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
     }
     guard let select = model.workbench.rows.first(where: { $0.id == "subject" }) else { fail("missing select row") }
+    // The control can keep its binding but lose the reading required for editing.
+    func refreshed(_ id: String, to value: Any?, edit: (UInt64) -> Void) -> Int {
+        report(owner: "same")
+        let before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in
+            if let value { report(owner: "same", update: (id, ["value": value])) }
+            else { report(owner: "same", withoutReading: id) }
+        })
+        edit(model.controlGeneration(id))
+        guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("missing-reading edit did not settle") }
+        return edits().count - before
+    }
+    guard let speed = model.workbench.speed, let factor = row.multiplier,
+          let rate = model.workbench.rows.first(where: { $0.id == "rate" }) else { fail("fixture controls missing") }
+    let writes = [
+        refreshed(row.id, to: nil) { model.toggle(row, generation: $0) },
+        refreshed(row.id, to: 1) { model.toggle(row, generation: $0) },
+        refreshed(speed.id, to: nil) { model.set(speed, to: 1.1, generation: $0) },
+        refreshed(factor.id, to: nil) { model.setMultiplier(factor, to: 1.3, title: row.title, generation: $0) },
+        refreshed(rate.id, to: nil) { model.set(rate, to: 1.1, generation: $0) },
+        refreshed(rate.id, to: nil) { model.resetNative(rate, generation: $0) },
+        refreshed(rate.id, to: NSNull()) { model.resetNative(rate, generation: $0) },
+        refreshed(rate.id, to: NSNull()) { model.set(rate, to: 1.1, generation: $0) },
+        refreshed(select.id, to: nil) { model.select("B", in: select, generation: $0) },
+    ]
+    guard writes == [0, 0, 0, 0, 0, 0, 0, 1, 1] else { fail("queued edits lost their readings: \(writes)") }
+
     func queuedSelection(_ choices: [[String: Any]], value: String = "A", refused: Bool = false,
                          owner: String? = "same", replacement: String? = "same", pick: String = "B",
                          initial: String = "A") -> Int {
@@ -236,7 +289,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         let intent = model.actionIntent(pick)
         guard intent.picks[input.id] == (draft ? "B" : "A"), intent.latched == fallback else { fail("missing original intent") }
         let before = edits().count
-        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in refresh() })
+        services.feedback.clearNotice()
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false, reply: { _ in refresh() })
         var done = [Bool]()
         model.perform(pick, intent: intent, generation: generation, completion: { done.append($0) })
         guard waitUntil(waitBudget, { session.hasNothingPending }), generation == model.controlGeneration(pick.id) else {
@@ -244,6 +298,9 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
         let delivered = edits().dropFirst(before)
         guard done == [!delivered.isEmpty] else { fail("wrong queued action receipt: \(done)") }
+        guard (services.feedback.notice?.text.key == "host.workbench.requestNotSent") == delivered.isEmpty else {
+            fail("wrong queued action cancellation notice")
+        }
         return delivered.compactMap { $0["picked"] as? String }
     }
     let picks = [
@@ -265,6 +322,18 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     }
 
     try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
+    try checkEditorReviews(session, commands: commands, services: services, edits: edits)
+
+    model.dropDrafts(of: pick.id)
+    report(owner: "same", other: composed)
+    let menu = model.inputGeneration(input, in: pick)
+    model.choose(composed, for: input, in: pick, generation: menu)
+    report(owner: "same", other: decomposed)
+    report(owner: "same", other: composed)
+    model.choose(composed, for: input, in: pick, generation: menu)
+    guard model.actionIntent(pick).picks[input.id] == "A" else { fail("retired draft or menu selection returned") }
+    model.choose(composed, for: input, in: pick, generation: model.inputGeneration(input, in: pick))
+    guard model.actionIntent(pick).picks[input.id] == composed else { fail("the fresh menu could not pick a returned option") }
 
     guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
     func limited(_ id: String, to fields: [String: Any], value: Double, edit: (UInt64) -> Void) -> Int {
@@ -469,6 +538,171 @@ private func checkQueuedVariants(_ session: TrainerBackendSession, commands: Tra
 }
 
 @MainActor
+private func checkLaunchFeedback(_ session: TrainerBackendSession, descriptor: GameModuleDescriptor, root: URL) throws {
+    // The peer only echoes fixture_edit. No application or launcher is opened.
+    let absent = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+    let seen = TrainerTargetObservation(isRunning: true, launchGeneration: 1)
+    let launch = TrainerGameLaunch(limit: .milliseconds(30))
+    var atFinalCheck: (() -> Void)?
+    let services = TrainerModuleServices(descriptor: descriptor, session: session,
+        logSink: TrainerLogSink(gameID: descriptor.id, homeDirectory: root), targetObservation: absent, launch: launch,
+        refreshTargetPresence: { if !launch.isPending { atFinalCheck?() } })
+    let commands = try TrainerCommandAdmissionTable(packCommands: [
+        "fixture_edit", "fixture_launch_lost", "fixture_launch_declined", "status",
+    ].map { name in
+        TrainerCommandRule(name: name, timeoutSeconds: name == "fixture_launch_lost" ? 0.20 : requestTimeout,
+                           requiresTrustedTarget: false, requiresTargetOwnership: name != "status", supportsOfflineIntent: false)
+    })
+    func model(_ command: String) throws -> TrainerPackModel {
+        let declaration = #"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"},"launch":{"command":"\#(command)"},
+          "disconnect":{"command":"fixture_edit"}},"sections":[]}
+        """#
+        return TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+            commands: commands, services: services, defaults: InMemoryDefaults())
+    }
+    let feedback = services.feedback
+    let warning = "host.launchUnconfirmed"
+    func warns() -> Bool { feedback.currentIssues.contains { $0.text.key == warning } }
+    func submit(_ model: TrainerPackModel, during: () -> Void = {}) {
+        feedback.clearNotice()
+        model.launchActionFromHost?()
+        guard launch.isSending else { fail("synthetic launch was not submitted") }
+        during()
+        guard waitUntil(waitBudget, { !launch.isPending && session.hasNothingPending }) else {
+            fail("launch feedback kept the game pending")
+        }
+    }
+    let accepted = try model("fixture_edit")
+    submit(accepted)
+    guard warns(), feedback.notice?.text.key == warning else { fail("missing launch expiry warning") }
+    accepted.disconnectFromHost()
+    guard waitUntil(waitBudget, { session.hasNothingPending }), !warns(), feedback.notice == nil else {
+        fail("user disconnect retained an expired launch")
+    }
+    submit(accepted) { services.targetObservation = seen }
+    guard !warns() else { fail("late acceptance reported an unconfirmed launch") }
+    services.targetObservation = absent
+    submit(accepted) { atFinalCheck = { [weak services] in services?.targetObservation = seen } }
+    atFinalCheck = nil
+    guard !warns() else { fail("launch warning preceded its final target check") }
+    services.targetObservation = absent
+    submit(accepted) { session.invalidateTargetObservation() }
+    guard !warns() else { fail("launch expiry reached a replacement observation") }
+    submit(accepted) { feedback.present("stub.specific", tone: .warning) }
+    guard warns(), feedback.notice?.text.key == "stub.specific" else { fail("expiry overwrote a warning") }
+    try submit(model("fixture_launch_declined"))
+    guard !warns(), feedback.notice?.text.key == "stub.declined" else { fail("definite launch refusal was hidden") }
+    let lost = try model("fixture_launch_lost")
+    submit(lost)
+    guard waitUntil(waitBudget, { session.currentStatus.notice == "host.backend.notice.recovered" && session.isRunning }),
+          warns(), feedback.notice?.text.key == warning else { fail("Worker recovery hid the launch uncertainty") }
+    services.targetObservation = seen
+    guard !warns(), feedback.notice == nil else { fail("an observed game retained the launch warning") }
+}
+
+@MainActor
+private func checkEditorReviews(_ session: TrainerBackendSession, commands: TrainerCommandAdmissionTable,
+                                services: TrainerModuleServices, edits: () -> [[String: Any]]) throws {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"editor","editor":{
+       "id":"pair","title":"stub.pair","icon":"gift",
+       "inputs":[{"kind":"choice","id":"first","title":"stub.first","param":"subject"},
+                 {"kind":"choice","id":"second","title":"stub.second","param":"subject"},
+                 {"kind":"number","id":"levelA","title":"stub.level","param":"level","dependsOn":"first",
+                  "count":{"minimum":1,"maximum":10}},
+                 {"kind":"number","id":"levelB","title":"stub.level","param":"level","dependsOn":"second",
+                  "count":{"minimum":1,"maximum":10}},
+                 {"kind":"choice","id":"gradeA","title":"stub.grade","param":"grade","dependsOn":"first"},
+                 {"kind":"choice","id":"gradeB","title":"stub.grade","param":"grade","dependsOn":"second"}],
+       "actions":[{"id":"takeA","button":"stub.take","confirmAdjustment":"stub.review","subject":"first",
+                   "inputIDs":["first","levelA","gradeA"],"action":{"command":"fixture_edit"}},
+                  {"id":"takeB","button":"stub.take","confirmAdjustment":"stub.review","subject":"second",
+                   "inputIDs":["second","levelB","gradeB"],"action":{"command":"fixture_edit"}}],
+       "layout":{"header":["levelA","levelB","gradeA","gradeB"],"rows":[["first","takeA"],["second","takeB"]],
+                 "settingsSubject":"first","confirmSettingsChange":true}
+    }},{"kind":"management"}]}]}
+    """#
+    let workbench = try GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"], prefix: "stub.",
+        texts: ["stub.values", "stub.pair", "stub.first", "stub.second", "stub.level", "stub.grade", "stub.take", "stub.review"])
+    let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+    let first = workbench.rows[0], second = workbench.rows[1]
+    func report(_ level: Int, owner: String = "A", staleVariant: String? = nil,
+                stalePermission: String? = nil, staleAction: String? = nil,
+                left: String = "common", right: String = "common") {
+        let controls: [String: Any] = [
+            "first": ["selected": owner, "choices": [["id": owner]]], "second": ["selected": "B", "choices": [["id": "B"]]],
+            "levelA": ["variants": [staleVariant ?? owner: ["value": 2]]], "levelB": ["variants": ["B": ["value": level]]],
+            "gradeA": ["variants": [owner: ["selected": left, "choices": [["id": left]]]]],
+            "gradeB": ["variants": ["B": ["selected": right, "choices": [["id": right]]]]],
+            "takeA": ["binding": ["owner": "same"], "allowedSubjects": [stalePermission ?? owner],
+                      "subjectActions": [staleAction ?? owner: ["hidden": false]]],
+            "takeB": ["binding": ["owner": "same"], "allowedSubjects": ["B"]],
+        ]
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
+        let valid = staleVariant == nil && stalePermission == nil && staleAction == nil
+        guard (model.state != nil) == valid else { fail("wrong settings owner admission") }
+    }
+    // Capture exactly the values held by a rendered editor button.
+    typealias Button = (row: TrainerPackModel.Row, intent: TrainerPackModel.ActionIntent, generation: UInt64)
+    func button(_ row: TrainerPackModel.Row) -> Button {
+        (row, model.actionIntent(row), model.controlGeneration(row.id))
+    }
+    func press(_ button: Button) -> [Int] {
+        let before = edits().count
+        model.perform(button.row, intent: button.intent, generation: button.generation, keepingInputs: true)
+        guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("settings request did not settle") }
+        return edits().dropFirst(before).map { $0["level"] as? Int ?? -1 }
+    }
+    report(7)
+    guard press(button(second)).isEmpty, model.actionIntent(second).button.key == "stub.review" else { fail("missing review") }
+    let reviewedSeven = button(second)
+    report(9)
+    guard press(reviewedSeven).isEmpty, press(button(second)) == [9] else { fail("confirmation sent a different level") }
+    guard press(button(first)).isEmpty, press(button(first)) == [2] else { fail("unchanged review was lost") }
+    let ordinary = button(first), field = first.inputs[1]
+    model.type("6", for: field, in: first, generation: model.inputGeneration(field, in: first))
+    guard press(ordinary) == [6] else { fail("ordinary action did not follow the player's edit") }
+
+    // A rendered callback expires with its inputs. An already submitted
+    // request owns its values even when the player starts another edit.
+    let submitted = button(first), before = edits().count
+    session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+    model.perform(first, intent: submitted.intent, generation: submitted.generation, keepingInputs: true)
+    model.activateSettings(for: second)
+    guard waitUntil(waitBudget, { session.hasNothingPending }),
+          edits().dropFirst(before).map({ $0["level"] as? Int }) == [6] else { fail("a later edit cancelled a submitted level") }
+    model.activateSettings(for: first)
+
+    let composed = "é", decomposed = "e\u{301}"
+    model.type("2", for: field, in: first, generation: model.inputGeneration(field, in: first))
+    report(2, left: composed, right: decomposed)
+    guard press(button(second)).isEmpty, press(button(second)) == [2],
+          (edits().last?["grade"] as? String)?.utf8.elementsEqual(decomposed.utf8) == true else {
+        fail("a different grade skipped review or used the old wire ID")
+    }
+    report(2, owner: composed)
+    guard press(button(first)) == [2] else { fail("unchanged settings need no review") }
+    for replacement in [decomposed, "other"] {
+        let revision = model.inputGeneration(field, in: first)
+        model.type("4", for: field, in: first, generation: revision)
+        let stale = button(first)
+        report(2, owner: composed)
+        guard model.value(of: field, in: first)?.numberText == "4" else { fail("matching owner lost its draft") }
+        report(2, owner: replacement)
+        guard model.value(of: field, in: first)?.numberText == "2" else { fail("another subject inherited a draft") }
+        report(2, owner: composed)
+        model.type("6", for: field, in: first, generation: revision)
+        guard press(stale).isEmpty, press(button(first)) == [2] else { fail("a previous editor survived a subject round trip") }
+    }
+    report(2, owner: decomposed, staleVariant: composed)
+    report(2, owner: decomposed, stalePermission: composed)
+    report(2, owner: decomposed, staleAction: composed)
+    report(2, owner: decomposed)
+}
+
+@MainActor
 private func checkReplyCallbacks(args: [String]) throws {
     if args.count != 4 { fail("expected python + worker + receipt vectors") }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[3]))
@@ -631,6 +865,7 @@ private func checkReplyCallbacks(args: [String]) throws {
     try checkQueuedPackControls(session, descriptor: descriptor, root: URL(fileURLWithPath: args[2]).deletingLastPathComponent()) {
         applied.compactMap { $0["edited"] as? [String: Any] }
     }
+    try checkLaunchFeedback(session, descriptor: descriptor, root: URL(fileURLWithPath: args[2]).deletingLastPathComponent())
     session.stop()
     _ = waitUntil(waitBudget) { !session.isStarted }
 

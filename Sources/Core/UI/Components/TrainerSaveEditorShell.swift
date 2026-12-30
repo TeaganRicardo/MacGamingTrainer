@@ -4,6 +4,7 @@ import SwiftUI
 package struct TrainerSaveEditorDocumentOption: Identifiable, Equatable {
     package let id: String
     package let title: String
+    fileprivate var byteID: Data { Data(id.utf8) }
 
     package init(id: String, title: String) {
         self.id = id
@@ -107,9 +108,18 @@ package struct TrainerSaveEditorDocumentPicker: View {
     }
 
     private var picker: some View {
-        Picker(label, selection: $selection) {
-            Text(placeholder).tag("")
-            ForEach(options) { option in Text(option.title).tag(option.id) }
+        // String tags equate different on-disk spellings. A file absent
+        // from the listing must not check a replacement or swallow its click.
+        let selected = Binding<Data>(
+            get: {
+                let id = Data(selection.utf8)
+                return options.contains { $0.id.utf8.elementsEqual(id) } ? id : Data()
+            },
+            set: { selection = String(decoding: $0, as: UTF8.self) }
+        )
+        return Picker(label, selection: selected) {
+            Text(placeholder).tag(Data())
+            ForEach(options, id: \.byteID) { option in Text(option.title).tag(option.byteID) }
         }
         .labelsHidden()
         .trainerPicker(.form, state: enabled ? .interactive : .unavailable)
@@ -294,9 +304,11 @@ package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: V
 
     private var splitWorkspace: some View {
         VStack(spacing: 0) {
+            // Both lists scroll. Let their viewports shrink when recovery
+            // notices need room, keeping the file pickers and Apply visible.
             results
                 .id(identity)
-                .frame(minHeight: 300, idealHeight: hasReview ? 445 : 610, maxHeight: .infinity)
+                .frame(minHeight: 96, idealHeight: hasReview ? 445 : 610, maxHeight: .infinity)
 
             if showsPaging {
                 Divider()
@@ -309,11 +321,10 @@ package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: V
                 if hasReview {
                     Divider()
                     review
-                        .frame(height: 240)
                         .transition(.opacity)
                 }
             }
-            .frame(height: hasReview ? 241 : 0, alignment: .top)
+            .frame(minHeight: hasReview ? 120 : 0, maxHeight: hasReview ? 241 : 0, alignment: .top)
             .clipped()
             .allowsHitTesting(hasReview && !busy)
         }

@@ -177,7 +177,7 @@ package final class TrainerSaveRecoveryState: ObservableObject {
 
 package struct TrainerSaveRecoveryDraft {
     package init() {}
-    fileprivate let id = UUID()
+    fileprivate(set) var id = UUID()
     package var sourceID = ""
     package var targetID = ""
     package var prepared: (plan: TrainerSaveRecoveryPlan, lifecycle: UUID, revision: UUID)?
@@ -252,6 +252,8 @@ package extension TrainerRecoverableSaveDocument {
 
     func resetRepairPlan() {
         guard !busy else { return }
+        // Returning to the same pair of files starts a new selection.
+        recovery.id = UUID()
         recovery.prepared = nil
         recovery.failure = nil
     }

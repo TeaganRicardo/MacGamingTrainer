@@ -119,9 +119,9 @@ final class HostStateTests: XCTestCase {
     @MainActor
     func testLaunchCanBeRetriedWhenNoGameAppears() async throws {
         var expirations = 0
-        let launch = TrainerGameLaunch(limit: .milliseconds(20), expired: { expirations += 1 })
+        let launch = TrainerGameLaunch(limit: .milliseconds(20))
         XCTAssertTrue(launch.begin())
-        launch.finish(success: true)
+        launch.finish(success: true) { expirations += 1 }
         for _ in 0..<500 where launch.isPending { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(launch.isPending)
         XCTAssertEqual(expirations, 1)
