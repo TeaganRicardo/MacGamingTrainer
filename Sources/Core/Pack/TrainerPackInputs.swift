@@ -174,20 +174,20 @@ extension TrainerPackModel {
         return (grouped ?? groupedChoices(input, in: row)).filter { $0.group != nil && marker($0) }
     }
 
-    /// Local intent survives a form reset. Availability and group markers
-    /// always come from the latest report, including for submitted actions.
-    private struct ChoiceDraft {
+    /// Local intent survives a form reset. Bounds, availability and group
+    /// markers always come from the latest report, including for queued actions.
+    private struct InputDraft {
         let draft: String?
         let retained: String?
         let found: Set<Choice.Identity>?
     }
 
-    private func choiceDraft(_ input: Input) -> ChoiceDraft {
+    private func inputDraft(_ input: Input) -> InputDraft {
         .init(draft: drafts[input.id], retained: retainedChoiceValues[input.preferenceKey], found: searches[input.id]?.found)
     }
 
     private func choiceValue(_ input: Input, in row: Row, control: WorkbenchState.Control?,
-                             grouped: [Choice], form: ChoiceDraft) -> BackendValue? {
+                             grouped: [Choice], form: InputDraft) -> BackendValue? {
         let options = grouped.compactMap { $0.isEnabled && form.found?.contains($0.identity) != false ? $0.id : nil }
         func accepts(_ value: BackendValue) -> Bool {
             guard case .string(let id) = value else { return false }
@@ -221,21 +221,25 @@ extension TrainerPackModel {
         return .string(defaults[0].id)
     }
 
+    private func numberValue(_ count: GamePackWorkbench.Count, control: WorkbenchState.Control?,
+                             draft: String?) -> BackendValue? {
+        guard let control, let start = control.start, let text = start.numberText, count.holds(start) else { return nil }
+        if control.inputEnabled != false, let draft {
+            return (try? count.parse(draft, floor: control.minimum, ceiling: control.ceiling)).map(BackendValue.init(number:))
+        }
+        return (try? count.parse(text, floor: control.minimum, ceiling: control.ceiling,
+                                 locale: Locale(identifier: "en_US_POSIX"))) == nil ? nil : start
+    }
+
     /// What the action would send for an input: the player's pick, else what the Worker reports.
     /// The input shows the same, so an option that is hidden or refused is neither shown as picked nor sent.
     func value(of input: Input, in row: Row) -> BackendValue? {
         let control = resolvedInput(input, in: row)
         switch input.kind {
         case .choice:
-            return choiceValue(input, in: row, control: control, grouped: groupedChoices(input, in: row), form: choiceDraft(input))
+            return choiceValue(input, in: row, control: control, grouped: groupedChoices(input, in: row), form: inputDraft(input))
         case .number(let count):
-            let draft = control?.inputEnabled == false ? nil : drafts[input.id]
-            guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
-            guard let draft else {
-                return (try? count.parse(text, floor: control?.minimum, ceiling: control?.ceiling,
-                                         locale: Locale(identifier: "en_US_POSIX"))) == nil ? nil : start
-            }
-            return (try? count.parse(draft, floor: control?.minimum, ceiling: control?.ceiling)).map(BackendValue.init(number:))
+            return numberValue(count, control: control, draft: drafts[input.id])
         }
     }
 
@@ -275,13 +279,11 @@ extension TrainerPackModel {
                             latched: reviewButton != nil || (subject?.latched ?? control?.latched ?? last?.latched ?? false))
     }
 
-    /// A queued action owns its submitted picks. The form may already have
+    /// A queued action owns its submitted inputs. The form may already have
     /// cleared them, or the player may be preparing a different request.
-    func checkAction(_ row: Row, generation: UInt64) -> () -> Bool {
+    func checkAction(_ row: Row, generation: UInt64, sending values: BackendFields) -> () -> Bool {
         let submitted = actionIntent(row)
-        let fields = row.inputs.map { input in
-            (input, inputOmitted(input, in: row), input.kind == .choice ? choiceDraft(input) : nil)
-        }
+        let fields = row.inputs.map { ($0, inputOmitted($0, in: row), inputDraft($0)) }
         return { [weak self] in
             guard let self, generation == self.controlGeneration(row.id), let state = self.state,
                   let action = state.controls[row.id], action.issue == nil else { return false }
@@ -298,7 +300,14 @@ extension TrainerPackModel {
                 }
                 guard report.issue == nil, let control = self.resolvedInput(input, owner: owner),
                       control.issue == nil else { return false }
-                guard let form else { continue }
+                if case .number(let count) = input.kind {
+                    // A reading may change between 6 and 6.0. Preserve the
+                    // actual number including the sign of a reported zero.
+                    guard let sent = values[input.param]?.number,
+                          let current = self.numberValue(count, control: control, draft: form.draft)?.number,
+                          current.bitPattern == sent.bitPattern else { return false }
+                    continue
+                }
                 let grouped = self.groupedChoices(input, in: row, submitted: submitted.picks)
                 let value = self.choiceValue(input, in: row, control: control, grouped: grouped, form: form)
                 guard let id = submitted.picks[input.id], value?.sameWireIdentity(as: .string(id)) == true,

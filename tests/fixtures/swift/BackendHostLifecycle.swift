@@ -299,21 +299,24 @@ private func checkQueuedVariants(_ session: TrainerBackendSession, commands: Tra
      "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"editor","editor":{
        "id":"options","title":"stub.options","icon":"gift",
        "inputs":[{"kind":"choice","id":"family","title":"stub.family","param":"family"},
-                 {"kind":"choice","id":"grade","title":"stub.grade","param":"grade","dependsOn":"family"}],
+                 {"kind":"choice","id":"grade","title":"stub.grade","param":"grade","dependsOn":"family"},
+                 {"kind":"number","id":"level","title":"stub.level","param":"level","dependsOn":"family",
+                  "optional":true,"count":{"minimum":1,"maximum":10}}],
        "actions":[{"id":"apply","button":"stub.apply","action":{"command":"fixture_edit"},
-                   "inputIDs":["family","grade"],"subject":"family"}],
-       "layout":{"rows":[["family","grade","apply"]]}
+                   "inputIDs":["family","grade","level"],"subject":"family"}],
+       "layout":{"rows":[["family","grade","level","apply"]]}
      }}]}]}
     """#
     let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
         commands: commands, services: services, defaults: InMemoryDefaults())
     let row = model.workbench.rows[0], grade = row.inputs[1]
-    func report(_ options: [[String: Any]], frozen: String? = nil) {
+    func report(_ options: [[String: Any]], frozen: String? = nil, level: [String: Any] = ["value": 2]) {
         var variant: [String: Any] = ["choices": options]
         if let frozen { variant["inputEnabled"] = false; variant["value"] = frozen }
         let controls: [String: Any] = [
             "family": ["selected": "fruit", "choices": [["id": "fruit"]]],
             "grade": ["variants": ["fruit": variant]],
+            "level": ["variants": ["fruit": level]],
             "apply": ["binding": ["owner": "same"], "allowedSubjects": ["fruit"]],
         ]
         model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
@@ -355,6 +358,48 @@ private func checkQueuedVariants(_ session: TrainerBackendSession, commands: Tra
     check("A", [forcedA, b], draft: true)
     check("B", [a, b], frozen: "B")
     check("A", [a, b], frozen: "A")
+
+    // A pending action owns the value that was typed, even after its draft
+    // clears. The refreshed floor, ceiling and frozen reading still apply.
+    let level = row.inputs[2]
+    let open = ["value": 2, "minimum": 1, "ceiling": 8]
+    let fixed: [String: Any] = ["value": 2, "inputEnabled": false]
+    func queuedLevel(_ next: [String: Any], from previous: [String: Any]? = nil, draft: String? = nil,
+                     editing: String? = nil) -> [Int] {
+        model.dropDrafts(of: row.id)
+        report([suggestedA, b], level: previous ?? open)
+        func type(_ text: String) {
+            model.type(text, for: level, in: row, generation: model.inputGeneration(level, in: row))
+            guard model.value(of: level, in: row)?.numberText == text else { fail("missing level draft") }
+        }
+        if let draft { type(draft) }
+        let generation = model.controlGeneration(row.id), before = edits().count
+        guard model.unavailableReason(row) == nil else { fail("level unavailable before refresh") }
+        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in
+            report([suggestedA, b], level: next)
+            if let editing { type(editing) }
+        })
+        model.perform(row, intent: model.actionIntent(row), generation: generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), model.controlGeneration(row.id) == generation else {
+            fail("queued level lost its owner")
+        }
+        if let editing, model.value(of: level, in: row)?.numberText != editing { fail("queued action consumed a later draft") }
+        return edits().dropFirst(before).map {
+            guard let level = $0["level"] as? Int else { fail("missing submitted level") }
+            return level
+        }
+    }
+    let levels = [
+        queuedLevel(open, draft: "6"), queuedLevel(["value": 7, "minimum": 7], draft: "6"),
+        queuedLevel(["value": 2, "ceiling": 5], draft: "6"),
+        queuedLevel(["value": 4, "ceiling": 6], draft: "6", editing: "3"),
+        queuedLevel(["value": 4]), queuedLevel(fixed, from: fixed),
+        queuedLevel(["value": 3, "inputEnabled": false], from: fixed), queuedLevel(fixed, draft: "6"),
+        queuedLevel(["value": 6, "inputEnabled": false], draft: "6"),
+        queuedLevel(["value": 6.0, "inputEnabled": false], draft: "6"),
+        queuedLevel(["omitted": true], draft: "6"),
+    ]
+    guard levels == [[6], [], [], [6], [], [2], [], [], [6], [6], []] else { fail("stale queued level: \(levels)") }
 }
 
 @MainActor

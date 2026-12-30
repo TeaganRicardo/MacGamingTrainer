@@ -1877,9 +1877,9 @@ final class TrainerPackModel: TrainerHostModel {
             completion?(false)
             return
         }
-        var values: [String: Any] = [:]
+        var values: BackendFields = [:]
         for input in row.inputs where !inputOmitted(input, in: row) {
-            values[input.param] = value(of: input, in: row)?.foundation
+            values[input.param] = value(of: input, in: row)
         }
         reviewedAdjustments.remove(row.id)
         adjustedInputs.subtract(row.inputs.map(\.id))
@@ -1889,12 +1889,12 @@ final class TrainerPackModel: TrainerHostModel {
                 retainedChoiceValues[input.preferenceKey] = chosen
             }
         }
-        // Re-evaluate the submitted choices only if an earlier receipt can
+        // Re-evaluate the submitted inputs only if an earlier receipt can
         // change them before dispatch. Immediate actions already checked them.
         let current = services.session.hasNothingPending
             ? checkBinding(row.id, generation: generation)
-            : checkAction(row, generation: generation)
-        send(row.action, with: binding(row.id), inputs: values, operation: row.title,
+            : checkAction(row, generation: generation, sending: values)
+        send(row.action, with: binding(row.id), inputs: values.mapValues(\.foundation), operation: row.title,
              interaction: repeatableAction(row) ? .repeatableAction : .barrier,
              canDispatch: current, reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
