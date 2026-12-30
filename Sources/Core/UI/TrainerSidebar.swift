@@ -182,10 +182,11 @@ struct TrainerSidebarCard<Actions: View>: View {
         .background {
             if selected {
                 GeometryReader { geometry in
-                    // As a card near the bottom opens, the scrollable area also grows.
-                    // Ignore height changes inside the first screen and subpoint motion.
+                    // Revealing the last card can require more scrolling as it
+                    // opens or the window shrinks. Ignore subpoint motion.
                     let frame = geometry.frame(in: .named(TrainerSidebarSelection.stack))
-                    let overflow = max(0, frame.maxY - theme.contentMinHeight)
+                    let height = geometry.bounds(of: .scrollView)?.height ?? theme.contentMinHeight
+                    let overflow = max(0, frame.maxY - height)
                     Color.clear.preference(key: TrainerSidebarSelection.self,
                         value: .init(id: descriptor.id, top: frame.minY.rounded(), overflow: overflow.rounded()))
                 }

@@ -234,7 +234,6 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
     waitWindow(host, message: "large sidebar limits the window minimum") {
         abs(window.contentMinSize.height - height) < 1
     }
-    window.setContentSize(NSSize(width: originalSize.width, height: height))
     func visible(_ id: String) -> Bool {
         let viewport = window.convertToScreen(host.convert(host.bounds, to: nil))
         let controls = nativeAccessibilityControls(host)
@@ -249,6 +248,15 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
             application.selectedGameID = id
             pump(TrainerMotion.duration(.disclosure))
             waitWindow(host, message: "expanded sidebar card for \(id) in \(language)") { visible(id) }
+            if id == last {
+                pump(TrainerMotion.duration(.disclosure))
+                for size in [NSSize(width: originalSize.width, height: height), originalSize] {
+                    window.setContentSize(size)
+                    waitWindow(host, message: "last sidebar section at \(size.height) in \(language)") {
+                        abs(host.bounds.height - size.height) < 1 && visible(id)
+                    }
+                }
+            }
         }
     }
     // Browsing the other cards must not cause a selection or snap back.
