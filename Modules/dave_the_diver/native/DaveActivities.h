@@ -82,6 +82,52 @@ static void property(DaveMetric key, Class *owner, Class *type, const char *get,
     if (owner && type) bindProperty(key, owner, type, gameAPI.empty, get, set);
 }
 
+// Bind each plain scalar to the same physical object used for its readback.
+typedef enum { SCALAR_NONE, SCALAR_FLOAT, SCALAR_COUNT, SCALAR_BALANCE } ScalarKind;
+static ScalarKind scalarKind(DaveMetric key) {
+    switch (key) {
+        case AIR: case CAPACITY: case SWIM: case DEPTH: case HIT_GRACE: case BREATH_TIME:
+        case LOOT_PRICE: case CARGO_PRICE: case SERVING: return SCALAR_FLOAT;
+        case ROUNDS: case DRONES: case TRAPS: case CHARM: case TIPS: case OTHER_SALES: return SCALAR_COUNT;
+        case GOLD: case BEI: case FLAME: case FOLLOWERS: case RESEARCH: case TRUST: case LIKES: return SCALAR_BALANCE;
+        default: return SCALAR_NONE;
+    }
+}
+
+static void recordOwned(Scene *s, DaveFrame *f, DaveMetric key, Object *owner, float value) {
+    s->owner[key] = owner;
+    daveRecord(f, key, value);
+}
+
+static bool readScalar(Scene *s, DaveFrame *f, DaveMetric key, Object *owner, double low, double high) {
+    if (!owner || !metricSet[key]) return false;
+    ScalarKind kind = scalarKind(key);
+    double value;
+    if (kind == SCALAR_FLOAT) {
+        float number;
+        if (!readValue(metricGet[key], owner, &number, sizeof(number)) || !isfinite(number)) return false;
+        value = number;
+    } else {
+        int32_t count;
+        if (!(kind == SCALAR_BALANCE ? integerProperty(owner, metricGet[key], &count) :
+              kind == SCALAR_COUNT && readValue(metricGet[key], owner, &count, sizeof(count)))) return false;
+        value = count;
+    }
+    if (!(value >= low && value <= high)) return false;
+    recordOwned(s, f, key, owner, (float)value);
+    return true;
+}
+
+static bool writeScalar(Scene *s, DaveMetric key, float value) {
+    Object *owner = s->owner[key];
+    switch (scalarKind(key)) {
+        case SCALAR_FLOAT: return setValue(metricSet[key], owner, &value);
+        case SCALAR_COUNT: return setValue(metricSet[key], owner, &(int32_t){(int32_t)value});
+        case SCALAR_BALANCE: return setInteger(owner, metricSet[key], (int32_t)value);
+        default: return false;
+    }
+}
+
 #include "DaveProtection.h"
 #include "DaveTime.h"
 
@@ -250,12 +296,7 @@ static void readBalances(Scene *scene, DaveFrame *f) {
     for (size_t i = 0; i < sizeof(balances) / sizeof(*balances); i++) {
         DaveMetric key = balances[i];
         Object *owner = key == LIKES ? sushi : key == FOLLOWERS ? sns : player;
-        int32_t amount;
-        if (metricSet[key] && integerProperty(owner, metricGet[key], &amount) &&
-            amount >= 0 && amount <= 16777216) {
-            scene->owner[key] = owner;
-            daveRecord(f, key, amount);
-        }
+        (void)readScalar(scene, f, key, owner, 0, 16777216);
     }
 }
 

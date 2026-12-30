@@ -212,6 +212,23 @@ static void prepare(void) {
 #undef STUB
 }
 
+static void scalarOwners(void) {
+    // One bound scalar reads and edits its actual object, not another owner.
+    Scene scene = {0};
+    DaveFrame frame = {0};
+    Object first = {.number = 16777217}, second = {.number = 5};
+    metricGet[BEI] = &getGold;
+    metricSet[BEI] = &setGold;
+    assert(!readScalar(&scene, &frame, BEI, &first, 0, 16777216));
+    assert(!scene.owner[BEI] && !(frame.metrics & (1u << BEI)));
+    first.number = 16777216;
+    assert(readScalar(&scene, &frame, BEI, &first, 0, 16777216));
+    assert(scene.owner[BEI] == &first && frame.value[BEI] == 16777216);
+    assert(editActivity(&scene, frame, BEI, 15) && first.number == 15 && second.number == 5);
+    assert(readScalar(&scene, &frame, BEI, &second, 0, 16777216));
+    assert(editActivity(&scene, frame, BEI, 9) && second.number == 9 && first.number == 15);
+}
+
 static void cargo(Scene *scene) {
     DaveFrame f = {.actor = 1, .profile = 1, .region = DIVING, .value = {[LOAD_LIMIT] = 185}};
     readAccessory(scene, &f);
@@ -505,6 +522,7 @@ int main(void) {
     checkManagedMethodMetadata();
     prepare();
     saveIdentity();
+    scalarOwners();
     Scene scene = {.loot = allocate(NULL), .save = allocate(NULL), .signal = &signalManager, .player = &player,
                    .movement = allocate(NULL), .grater = allocate(NULL), .staminaMax = 73};
     scene.owner[GOLD] = allocate(NULL);

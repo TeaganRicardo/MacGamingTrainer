@@ -163,7 +163,7 @@ static void readWeapon(Scene *scene, DaveFrame *frame) {
     scene->gun = gun;
     frame->weapon = ((uint64_t)instance << 32) | model;
     frame->base_rounds = base;
-    daveRecord(frame, ROUNDS, rounds);
+    recordOwned(scene, frame, ROUNDS, gun, rounds);
     daveRecord(frame, MAGAZINE, base + extra);
     if (ruleReady(DAVE_AMMO)) frame->supported |= DAVE_AMMO;
 }
@@ -191,27 +191,17 @@ static DaveFrame sampleDive(Scene *scene) {
     scene->breath = breath;
     frame.region = DIVING;
     frame.actor = ((uint64_t)actor << 32) | gauge;
-    daveRecord(&frame, AIR, hp);
-    daveRecord(&frame, CAPACITY, maximum);
+    recordOwned(scene, &frame, AIR, breath, hp);
+    recordOwned(scene, &frame, CAPACITY, breath, maximum);
     frame.protected = (depleting ? 0 : DAVE_OXYGEN) | (immune ? DAVE_DAMAGE : 0);
     readGuards(player, &frame);
     for (DaveMetric key = DRONES; key <= BREATH_TIME; key++) {
         if (scene->locks && !(key == DRONES && (scene->locks & DAVE_DRONES)) &&
             !(key == TRAPS && (scene->locks & DAVE_TRAPS))) continue;
-        if (!metricGet[key] || !metricSet[key]) continue;
-        if (key == DRONES || key == TRAPS) {
-            int32_t count;
-            if (readValue(metricGet[key], player, &count, sizeof(count)) && count >= 0) {
-                daveRecord(&frame, key, count);
-                DaveFlags bit = key == DRONES ? DAVE_DRONES : DAVE_TRAPS;
-                if (ruleReady(bit)) frame.supported |= bit;
-            }
-        } else {
-            float value;
-            Object *owner = key == BREATH_TIME ? breath : player;
-            if (readValue(metricGet[key], owner, &value, sizeof(value)) && isfinite(value))
-                daveRecord(&frame, key, value);
-        }
+        DaveFlags supply = key == DRONES ? DAVE_DRONES : key == TRAPS ? DAVE_TRAPS : 0;
+        Object *owner = key == BREATH_TIME ? breath : player;
+        if (readScalar(scene, &frame, key, owner, supply ? 0 : -INFINITY, INFINITY) &&
+            supply && ruleReady(supply)) frame.supported |= supply;
     }
     if (!scene->locks || (scene->locks & DAVE_AMMO)) readWeapon(scene, &frame);
     return frame;
@@ -279,21 +269,7 @@ static bool editDive(DaveFrame expected, DaveMetric key, float value) {
     DaveFrame frame = sample(&scene);
     if (!frame.actor || !sameMetricOwner(key, frame, expected) ||
         !(frame.metrics & (1u << key)) || (frame.readOnly & (1u << key))) return false;
-    if (key >= LOAD_LIMIT) return editActivity(&scene, frame, key, value);
-    if (key == ROUNDS || key == MAGAZINE) {
-        if (!scene.gun || frame.weapon != expected.weapon) return false;
-        int32_t amount = (int32_t)value;
-        if (key == ROUNDS) return setValue(metricSet[ROUNDS], scene.gun, &amount);
-        amount -= frame.base_rounds;
-        return amount >= 0 && metricSet[MAGAZINE] && setValue(metricSet[MAGAZINE], scene.gun, &amount);
-    }
-    if (!metricSet[key]) return false;
-    if (key == DRONES || key == TRAPS) {
-        int32_t count = (int32_t)value;
-        return setValue(metricSet[key], scene.player, &count);
-    }
-    Object *owner = key == AIR || key == CAPACITY || key == BREATH_TIME ? scene.breath : scene.player;
-    return setValue(metricSet[key], owner, &value);
+    return editActivity(&scene, frame, key, value);
 }
 
 static bool updateEffects(DaveFrame expected, DaveFlags mask) {

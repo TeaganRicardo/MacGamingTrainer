@@ -50,31 +50,16 @@ static void bindRestaurant(const Image *game, const Image *core, Class *object) 
 
 static void readServiceValues(Scene *s, DaveFrame *f, Object *staff) {
     const Activity *a = &gameAPI;
-    float serving;
-    s->owner[SERVING] = member(staff, "m_Data", a->staffData);
-    if (s->owner[SERVING] && metricSet[SERVING] &&
-        readValue(metricGet[SERVING], s->owner[SERVING], &serving, sizeof(serving)) &&
-        isfinite(serving) && serving >= 0) daveRecord(f, SERVING, serving);
-
-    int32_t charm;
-    if (s->owner[SERVING] && metricSet[CHARM] &&
-        readValue(metricGet[CHARM], s->owner[SERVING], &charm, sizeof(charm)) && charm >= 0 && charm <= 9999) {
-        s->owner[CHARM] = s->owner[SERVING];
-        daveRecord(f, CHARM, charm);
-    }
+    Object *staffData = member(staff, "m_Data", a->staffData);
+    (void)readScalar(s, f, SERVING, staffData, 0, INFINITY);
+    (void)readScalar(s, f, CHARM, staffData, 0, 9999);
 
     // get_TodayData creates a report when missing. Only use an already live
     // report, and reject pending edits if the day rolls over mid-service.
     Object *today = member(existing(a->analytics), "m_TodayData", a->today);
     if (today && unpack(call(a->hash, NULL, (void *[]){today}), a->integer, &f->report, sizeof(f->report)) && f->report) {
-        for (DaveMetric key = TIPS; key <= OTHER_SALES; key++) {
-            int32_t amount;
-            if (metricSet[key] && readValue(metricGet[key], today, &amount, sizeof(amount)) &&
-                amount >= 0 && amount <= 16777216) {
-                s->owner[key] = today;
-                daveRecord(f, key, amount);
-            }
-        }
+        for (DaveMetric key = TIPS; key <= OTHER_SALES; key++)
+            (void)readScalar(s, f, key, today, 0, 16777216);
     }
 }
 

@@ -81,7 +81,7 @@ static void readCargo(Scene *s, DaveFrame *f) {
     }
     if (s->locks) return;
     for (DaveMetric key = LOOT_PRICE; key <= CARGO_PRICE; key++) {
-        if (metricSet[key] && readFloat(box, metricGet[key], &value)) daveRecord(f, key, value);
+        (void)readScalar(s, f, key, box, -INFINITY, INFINITY);
     }
 }
 
@@ -145,15 +145,11 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
     switch (key) {
         case GOLD:
             if ((f.readOnly & (1u << GOLD)) || !s->owner[GOLD] ||
-                !setInteger(s->owner[GOLD], metricSet[GOLD], (int32_t)value)) return false;
+                !writeScalar(s, GOLD, value)) return false;
             if (s->goldPanel && a->refreshGold && flag(s->goldPanel, dive.enabled, true))
                 (void)invoke(a->refreshGold, s->goldPanel, NULL);
             return true;
-        case BEI: case FLAME: case FOLLOWERS: case RESEARCH: case TRUST: case LIKES:
-            return setInteger(s->owner[key], metricSet[key], (int32_t)value);
         case LOAD_LIMIT: return setLimit(s->loot, f.value[LOAD_LIMIT], value);
-        case LOOT_PRICE: case CARGO_PRICE: return setValue(metricSet[key], s->loot, &value);
-        case SERVING: return setValue(metricSet[key], s->owner[key], &value);
         case ITEMS: return changeUses(s, (int32_t)value);
         case POWER: return changePower(s, f, value);
         case BATTERY: {
@@ -162,10 +158,6 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
                 !(seconds >= 0 && seconds <= s->batteryDuration)) return false;
             engine.field_set_value(s->owner[key], a->remaining, &seconds);
             return true;
-        }
-        case CHARM: {
-            int32_t points = (int32_t)value;
-            return setValue(metricSet[key], s->owner[key], &points);
         }
         case TIPS: case OTHER_SALES: case WASABI: {
             int32_t place = a->main;
@@ -178,7 +170,11 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
             float absolute = value * s->staminaMax;
             return setValue(metricSet[key], s->movement, &absolute);
         }
-        default: return false;
+        case MAGAZINE: {
+            int32_t extra = (int32_t)value - f.base_rounds;
+            return s->gun && extra >= 0 && setValue(metricSet[key], s->gun, &extra);
+        }
+        default: return s->owner[key] && writeScalar(s, key, value);
     }
 }
 
