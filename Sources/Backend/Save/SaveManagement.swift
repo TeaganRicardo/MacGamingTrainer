@@ -37,27 +37,6 @@ struct SaveManagementResult {
 extension CoreSaveService {
     var staged: URL { BackendDataLayout.stagedRestore(in: dataDirectory) }
 
-    // The displayed snapshot and second-resolution time cannot distinguish a
-    // re-stage of that snapshot, or identify every interrupted claim. Record
-    // the files actually read, including a damaged but readable claim, without
-    // keeping a descriptor or the full contents for every claim in the Worker.
-    final class StagedReview {
-        fileprivate var id: String?
-        fileprivate var markers = [Data: String]()
-
-        fileprivate func record(_ url: URL, _ file: FileHandle, _ bytes: Data) throws {
-            var info = stat()
-            guard fstat(file.fileDescriptor, &info) == 0 else { throw savePOSIXError() }
-            #if os(Linux)
-            let change = info.st_ctim
-            #else
-            let change = info.st_ctimespec
-            #endif
-            markers[Data(url.lastPathComponent.utf8)] =
-                "\(info.st_dev):\(info.st_ino):\(change.tv_sec):\(change.tv_nsec):\(saveHash(bytes))"
-        }
-    }
-
     private func requireCurrentQueue(_ id: String?, _ current: StagedReview) throws {
         // Legacy bare calls have no prior observation on a new Worker.
         if id == nil && observedQueue == nil { return }
