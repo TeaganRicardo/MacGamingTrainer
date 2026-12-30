@@ -128,8 +128,7 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
                                                          "supportedBuild.referenceDirectory", directory: true)
                 path = try MGTBuildManifest.resolved(root, file, "supported localization \(name)")
             } else {
-                path = module.appendingPathComponent(source).resolvingSymlinksInPath()
-                try check(path.path.hasPrefix(module.resolvingSymlinksInPath().path + "/"), "Localization escapes module")
+                path = try MGTBuildManifest.resolved(module, source, "localization \(name)")
             }
             do {
                 let entries = try localizations.entries(at: path)

@@ -250,6 +250,27 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             normalized = [dict(r, destination="./" + r["destination"]) for r in resources]
             declaration.write_text(json.dumps({**raw, "appResources": normalized}))
             subprocess.run(planned, check=True, timeout=20)
+            # A selected Worker's declared language inputs follow the same
+            # relative-source contract as the Pack, even if a noncanonical
+            # spelling would happen to find a real table inside the module.
+            for source, valid in (("./" + english["source"], True),
+                                  ("worker/../" + english["source"], False),
+                                  ("/" + english["source"], False)):
+                changed = [dict(r, source=source) if r == english else r for r in resources]
+                declaration.write_text(json.dumps(dict(raw, appResources=changed)))
+                # SwiftPM omits invalid hints for unselected Workers. Even
+                # with that exact plan the selected generator must refuse.
+                selected_plan = planned if valid else [*planned[:-2], planned[-1]]
+                strict = native_validate(id_, "--json")
+                for command in (generate, selected_plan):
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+                    if valid:
+                        assert strict.returncode == result.returncode == 0, (strict, result)
+                    else:
+                        assert strict.returncode == 2 and "appResources.source" in strict.stderr, strict
+                        assert result.returncode == 1 and "localization" in result.stderr, result
+                        assert "--disable-build-manifest-caching" not in result.stderr, result
+                        assert binding.read_bytes() == prior_binding
             no_workbench = dict(raw, appResources=other)
             no_workbench.pop("hostCapabilities")
             declaration.write_text(json.dumps(no_workbench))

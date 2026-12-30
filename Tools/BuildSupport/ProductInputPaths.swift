@@ -51,7 +51,7 @@ enum MGTProductInputPaths {
         }
         let build = manifest["supportedBuild"] as? [String: Any]
         return workerLocalizationSources(manifest).compactMap { source in
-            guard let file = supportedBuildResource(source) else { return source }
+            guard let file = supportedBuildResource(source) else { return relative(source) }
             guard let base = relative(build?["referenceDirectory"] as? String), let path = relative(file) else { return nil }
             return base + "/" + path
         }
