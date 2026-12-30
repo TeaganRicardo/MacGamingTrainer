@@ -5,8 +5,6 @@ import subprocess
 import tempfile
 import textwrap
 
-from lua_runtime_support import require_lua52
-
 # Route harness dispatch through the production JSON boundary.
 RESIDENT_DISPATCH_CONTRACT = Path(__file__).resolve().parent / "fixtures/resident_dispatch_contract.lua"
 
@@ -37,6 +35,8 @@ def run_resident_cases(marker, cases):
     Cases contain (source, *arguments); no game state or terminal-trust reset
     is shared between scenarios.
     """
+    from lua_runtime_support import require_lua52
+
     root = Path(__file__).resolve().parents[3]
     lua = require_lua52(marker)
     runtime = root / "Modules/hades2/runtime/hades.lua"
