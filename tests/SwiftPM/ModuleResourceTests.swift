@@ -3,9 +3,9 @@ import XCTest
 @testable import TrainerCore
 
 final class ModuleResourceTests: XCTestCase {
-    private func withResources(_ run: (URL) throws -> Void) throws {
+    private func withResources(_ run: (URL, GamePackLocation) throws -> Void) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let alpha = root.appendingPathComponent("Resources/Modules/alpha")
+        let alpha = root.appendingPathComponent("Alpha.mgtpack")
         try FileManager.default.createDirectory(at: alpha, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         try Data(#"{"entries":{}}"#.utf8).write(to: root.appendingPathComponent("flat_only.json"))
@@ -13,31 +13,49 @@ final class ModuleResourceTests: XCTestCase {
             "en": ["alpha.title": "Title", "alpha.onlyEn": "EN", "alpha.banner": "Hello - {0} [{2}]"],
             "zh-CN": ["alpha.title": "标题", "alpha.banner": "你好 - {0} [{2}]"],
         ]
+        let resources = texts.keys.sorted().map { "alpha.\($0).json" }
+        let workerPath = "worker/alpha-worker"
+        let worker = alpha.appendingPathComponent(workerPath)
+        try FileManager.default.createDirectory(at: worker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: worker)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: worker.path)
         for (language, entries) in texts {
             let bytes = try JSONSerialization.data(withJSONObject: ["entries": entries])
             try bytes.write(to: alpha.appendingPathComponent("alpha.\(language).json"))
         }
-        try run(root)
+        let files = try (resources + [workerPath]).sorted().map { path in
+            let data = try Data(contentsOf: alpha.appendingPathComponent(path))
+            return GamePackManifest.FileEntry(path: path, sha256: try GamePackValidator.sha256Hex(of: data), bytes: Int64(data.count))
+        }
+        let manifest = GamePackManifest(
+            packSchemaVersion: GamePackManifest.currentSchemaVersion,
+            id: "alpha", displayName: "Alpha", packVersion: "1.0.0", moduleProtocolVersion: 1,
+            hostProtocolRange: GamePackValidator.defaultCoreHostRange,
+            requiredCoreCapabilities: ["file_channel_v1"],
+            worker: .init(path: workerPath, architectures: ["arm64"], sha256: files.first(where: { $0.path == workerPath })!.sha256,
+                          signingIdentifier: "com.example.mgt.alpha-worker"),
+            targetApplication: .init(processName: "Alpha Fixture", bundleIdentifier: "com.example.mgt.alpha"),
+            steamAppId: nil, saveManagement: nil, supportedBuild: nil,
+            capabilities: .init(recoversLostOutcomes: false, quitResetSettingsPaths: [], presentationKeyPrefix: "alpha."),
+            commands: [], resources: resources, files: files)
+        try JSONEncoder().encode(manifest).write(to: alpha.appendingPathComponent("pack.json"))
+        try run(root, GamePackLocation.loadStandalonePack(at: alpha))
     }
 
     func testResourcesStayWithinTheirModuleNamespace() throws {
-        try withResources { root in
-            func resource(_ id: String, _ path: String) -> URL? {
-                GamePackLocation.bundled(moduleID: id, contentsURL: root).resourceURL(relativePath: path)
+        try withResources { root, location in
+            XCTAssertNotNil(location.resourceURL(relativePath: "alpha.en.json"))
+            for path in ["../escape/a.json", "../b.json", "flat_only.json", "../Beta.mgtpack/alpha.en.json"] {
+                XCTAssertNil(location.resourceURL(relativePath: path))
             }
-
-            XCTAssertNotNil(resource("alpha", "alpha.en.json"))
-            XCTAssertNil(resource("../escape", "a.json"))
-            XCTAssertNil(resource("alpha", "../b.json"))
-            XCTAssertNil(resource("alpha", "flat_only.json"))
-            XCTAssertNil(resource("beta", "alpha.en.json"))
-            let folder = root.appendingPathComponent("Resources/Modules/alpha")
-            let directory = folder.appendingPathComponent("folder.json")
+            let folder = location.rootURL
+            let directory = folder.appendingPathComponent("alpha.en.json")
+            try FileManager.default.removeItem(at: directory)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            XCTAssertNil(resource("alpha", "folder.json"))
-            let link = folder.appendingPathComponent("alias.json")
-            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder.appendingPathComponent("alpha.en.json"))
-            XCTAssertNil(resource("alpha", "alias.json"))
+            XCTAssertNil(location.resourceURL(relativePath: "alpha.en.json"))
+            try FileManager.default.removeItem(at: directory)
+            try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: root.appendingPathComponent("flat_only.json"))
+            XCTAssertNil(location.resourceURL(relativePath: "alpha.en.json"))
         }
     }
 
@@ -103,11 +121,11 @@ final class ModuleResourceTests: XCTestCase {
     }
 
     func testUnsupportedTableDoesNotLoadOrDisableOtherLanguages() throws {
-        try withResources { root in
-            let path = root.appendingPathComponent("Resources/Modules/alpha/alpha.en.json")
+        try withResources { _, location in
+            let path = location.rootURL.appendingPathComponent("alpha.en.json")
             let newer = Data(#"{"schemaVersion":2,"entries":{"alpha.title":"Unsupported title"}}"#.utf8)
             try newer.write(to: path)
-            let table = TrainerModuleStringTable(packLocation: .bundled(moduleID: "alpha", contentsURL: root))
+            let table = TrainerModuleStringTable(packLocation: location)
             XCTAssertEqual(table.string("alpha.title", language: .en), "alpha.title")
             XCTAssertEqual(table.string("alpha.title", language: .zhCN), "标题")
             XCTAssertFalse(table.hasKey("alpha.title"))
@@ -136,8 +154,8 @@ final class ModuleResourceTests: XCTestCase {
     }
 
     func testStringTablesResolveArgumentsWithoutReinterpretingPlaceholders() throws {
-        try withResources { root in
-            let table = TrainerModuleStringTable(packLocation: .bundled(moduleID: "alpha", contentsURL: root))
+        try withResources { _, location in
+            let table = TrainerModuleStringTable(packLocation: location)
             XCTAssertTrue(table.hasKey("alpha.title"))
             XCTAssertFalse(table.hasKey("alpha.onlyEn"))
             XCTAssertEqual(table.string("alpha.banner", language: .en, arguments: ["alpha.title", "Ignored"]),

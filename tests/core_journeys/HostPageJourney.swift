@@ -225,7 +225,7 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
                 quitResetSettingsPaths: [], recoversLostOutcomes: false, presentationKeyPrefix: "",
                 presentationText: { key, _, _ in key })
             return FixtureGameContext<SidebarPage>(identity: identity,
-                session: TrainerBackendSession(bundledFor: descriptor), targetMonitor: TrainerTargetProcessMonitor(snapshot: {
+                session: TrainerBackendSession.unavailableFixture(), targetMonitor: TrainerTargetProcessMonitor(snapshot: {
                     TrainerTargetObservation(isRunning: false, launchGeneration: 0)
                 }), startsBackendOnDemand: true) { _ in LifecycleStubModel() }
         }
@@ -879,9 +879,9 @@ func verifyRetainedHostPages() {
     verifyLocalizedMetricLayout()
     localization.language = .zhCN
     let alpha = FixtureGameContext<ProbeModule<AlphaPageProbe>>(
-        session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor))
+        session: TrainerBackendSession.unavailableFixture())
     let beta = FixtureGameContext<ProbeModule<BetaPageProbe>>(
-        session: TrainerBackendSession(bundledFor: ProbeModule<BetaPageProbe>.descriptor))
+        session: TrainerBackendSession.unavailableFixture())
     let application = TrainerApplicationCoordinator(contexts: [alpha, beta], localization: localization)
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -1028,7 +1028,7 @@ func verifyRetainedHostPages() {
           "a removed sidebar button selected an absent game")
     let replacement = TrainerModuleVersion(id: a, version: "2", presentationKeyPrefix: "") {
         FixtureGameContext<ProbeModule<AlphaPageProbe>>(
-            session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor), version: "2")
+            session: TrainerBackendSession.unavailableFixture(), version: "2")
     }
     check(application.addGame(replacement) == nil, "sidebar game refused reinstallation")
     waitWindow(host, message: "replacement sidebar game") { sidebarButton() != nil }

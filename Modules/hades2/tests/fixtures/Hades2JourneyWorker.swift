@@ -3,7 +3,10 @@ import Foundation
 /// The native UI talks to the shipping JSONL router, codec and transaction engine.
 enum WorkerConfiguration {
     static let manifestURL = URL(fileURLWithPath: CommandLine.arguments[1])
-    static let base = manifestURL.deletingLastPathComponent()
+    // The standalone Pack is immutable; its authored save/test observations
+    // belong to the separate disposable fixture directory.
+    static let base = ProcessInfo.processInfo.environment["MGT_SAVE_JOURNEY_FIXTURE"]
+        .map { URL(fileURLWithPath: $0) } ?? manifestURL.deletingLastPathComponent()
     private static let hello = try! BackendFiles.json(Data(contentsOf: base.appendingPathComponent("fixture-hello.json")))
     static let identity = BackendProtocolExpectation(gameID: "hades2",
         hostProtocolVersion: hello["hostVersion"] as! Int, moduleProtocolVersion: hello["moduleVersion"] as! Int)

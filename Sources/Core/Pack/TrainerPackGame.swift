@@ -118,9 +118,7 @@ package struct TrainerGamePack {
     init(verifying directory: URL, name: String?, versionLease: TrainerPackStore.VersionLease?) throws {
         self.versionLease = versionLease
         location = try GamePackLocation.loadStandalonePack(at: directory)
-        guard let manifest = location.manifest else {
-            throw GamePackValidationError.missingFile(GamePackManifest.fileName)
-        }
+        let manifest = location.manifest
         guard let declared = location.workbench else {
             throw GamePackValidationError.invalidField("Pack does not declare a workbench.")
         }

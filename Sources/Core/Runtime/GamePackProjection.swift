@@ -30,7 +30,6 @@ extension GamePackManifest {
             targetExecutablePathSuffix: targetApplication.executablePathSuffix ?? "",
             expectedHostProtocolRange: intersection,
             expectedModuleProtocolVersion: moduleProtocolVersion,
-            swiftWorker: true,
             supportsSaveManagement: saveManagement != nil
         )
     }
