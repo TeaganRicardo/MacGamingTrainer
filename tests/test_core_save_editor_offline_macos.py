@@ -36,6 +36,7 @@ backups = ["auto-old", "manual"]
 recovery_reads = 0
 damaged = {"rootId": "main", "relativePath": "Damaged.json"}
 browsing = Path(__file__).stem == "browse"
+browse_attempts = {}
 
 
 def review():
@@ -50,8 +51,9 @@ def review():
 def browse_page(params):
     domain, offset, limit = params["domain"], params["offset"], params["limit"]
     folder = params.get("navigation", "root")
+    total = 0 if params["query"] == "empty" else 30
     rows = []
-    for index in range(offset, min(offset + limit, 30)):
+    for index in range(offset, min(offset + limit, total)):
         name = f"{domain}.{folder}.{params['query']}.{index}"
         row = {"id": name, "name": name, "englishName": name, "baselineGeneration": baseline,
                "domain": domain, "owner": "", "ownerId": "entry:" + name, "group": "", "groupId": "",
@@ -59,7 +61,7 @@ def browse_page(params):
         if domain == "advanced":
             row["navigation"] = f"folder-{index}"
         rows.append(row)
-    page = {"domain": domain, "baselineGeneration": baseline, "rows": rows, "offset": offset, "limit": limit, "total": 30}
+    page = {"domain": domain, "baselineGeneration": baseline, "rows": rows, "offset": offset, "limit": limit, "total": total}
     if domain == "advanced":
         page["breadcrumbs"] = [{"title": "Root", "navigation": "root"}]
         if folder != "root":
@@ -148,6 +150,13 @@ for line in sys.stdin:
                                               "presentation": "host.saveEditor.targetChanged"})
     elif command == "save_editor_query" and browsing:
         result = browse_page(params)
+        key = params["domain"], params["query"]
+        attempt = browse_attempts[key] = browse_attempts.get(key, 0) + 1
+        if key == ("advanced", "") and attempt == 1:
+            del result["baselineGeneration"]  # Initial load returned an unusable page.
+        if (key == ("advanced", "trial") and attempt == 1 or
+                key == ("discovery", "sample") and attempt in (1, 3)):  # Search, domain switch and refresh.
+            reply.update(ok=False, error={"code": "save_query_failed", "presentation": "host.saveEditor.invalidResponse"})
     elif command == "save_editor_query":
         # The pre-Apply refresh must not replace the current page after Apply invalidates it.
         name = "Obsolete" if params["query"] == "old" else "Amount"

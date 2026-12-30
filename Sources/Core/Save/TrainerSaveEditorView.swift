@@ -251,6 +251,11 @@ package struct TrainerSaveEditorView: View {
         }
     }
 
+    private func refreshRows() {
+        model.query(offset: model.offset)
+        if !model.hasCurrentReview { model.refreshReview() }
+    }
+
     private var workbenchBar: some View {
         TrainerSaveEditorWorkbenchBar(
             search: $model.search,
@@ -262,10 +267,7 @@ package struct TrainerSaveEditorView: View {
         ) {
             domainPicker
         } trailing: {
-            Button {
-                model.query(offset: model.offset)
-                if !model.hasCurrentReview { model.refreshReview() }
-            } label: {
+            Button(action: refreshRows) {
                 TrainerGlyph(.refresh)
             }
             .buttonStyle(.borderless)
@@ -355,7 +357,19 @@ package struct TrainerSaveEditorView: View {
         }
     }
 
-    private var results: some View {
+    @ViewBuilder private var results: some View {
+        if model.workspaceID != nil, model.failures["query"] != nil, model.rows.isEmpty {
+            TrainerSecondaryActionButton(
+                title: text("host.saveEditor.refreshRows"), enabled: !model.hasWorkspaceLock,
+                widthRole: .sheet, action: refreshRows
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            resultPage
+        }
+    }
+
+    private var resultPage: some View {
         TrainerSaveEditorResultContainer(
             phase: resultPhase,
             sourcePrompt: text("host.saveEditor.chooseSource"),

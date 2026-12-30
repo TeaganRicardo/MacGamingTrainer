@@ -573,12 +573,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             self.textDrafts = [:]
             self.retiredDrafts = []
             self.draftOwners = [:]
-            self.rows = []
-            self.total = 0
-            self.offset = 0
-            self.nextOffset = 0
-            self.pageHistory = []
-            self.acceptedPageScope = nil
+            self.clearPage()
             self.search = ""
             self.dismissDetail()
             self.client.updateRecovery(
@@ -639,11 +634,24 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         }
     }
 
+    /// Retire results and their paging controls together. The document and
+    /// its drafts are independent of the page the reader is browsing.
+    private func clearPage() {
+        rows = []
+        total = 0
+        offset = 0
+        pageLimit = pageSize
+        nextOffset = 0
+        pageHistory = []
+        acceptedPageScope = nil
+    }
+
     package func selectDomain(_ domainID: String) {
         guard selectedDomainID != domainID else { return }
         selectedDomainID = domainID
         navigation = nil
         breadcrumbs = []
+        clearPage()
         query()
     }
 
@@ -712,9 +720,12 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         )
     }
 
-    private func restoreAcceptedNavigation(_ scope: PageScope) {
+    private func rejectQuery(_ scope: PageScope) {
         guard currentPageScope == scope, let accepted = acceptedPageScope, accepted.domainID == scope.domainID else { return }
         navigation = accepted.navigation
+        // A failed page turn or refresh can keep showing the accepted page.
+        // A failed search cannot present it as matching the new text.
+        if accepted.search != scope.search { clearPage() }
     }
 
     package func query(offset requestedOffset: Int = 0, historyOnSuccess: [Int]? = nil) {
@@ -740,26 +751,18 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             lock: .none,
             lane: .query,
             onFailed: { [weak self] in
-                self?.restoreAcceptedNavigation(scope)
+                self?.rejectQuery(scope)
             },
             onFinished: { [weak self] in self?.pendingPage = nil }
         ) { [weak self] result in
             guard let self else { return }
-            guard let payload: QueryPayload = TrainerStructuredSaveEditorClient.decode(QueryPayload.self, from: result) else {
-                self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
-                self.restoreAcceptedNavigation(scope)
-                return
-            }
-            guard self.currentPageScope == scope,
+            guard let payload = TrainerStructuredSaveEditorClient.decode(QueryPayload.self, from: result),
+                  self.currentPageScope == scope,
                   payload.baselineGeneration == baseline,
-                  payload.rows.allSatisfy({ $0.baselineGeneration == baseline }) else {
+                  payload.rows.allSatisfy({ $0.baselineGeneration == baseline }),
+                  let rawRows = result["rows"] as? [[String: Any]], rawRows.count == payload.rows.count else {
                 self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
-                self.restoreAcceptedNavigation(scope)
-                return
-            }
-            guard let rawRows = result["rows"] as? [[String: Any]], rawRows.count == payload.rows.count else {
-                self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
-                self.restoreAcceptedNavigation(scope)
+                self.rejectQuery(scope)
                 return
             }
             let rawBreadcrumbs = result["breadcrumbs"] as? [[String: Any]] ?? []
@@ -771,7 +774,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                   result["breadcrumbs"] == nil || result["breadcrumbs"] is [[String: Any]],
                   scope.navigation == nil || crumbs.last?.navigation != nil else {
                 self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
-                self.restoreAcceptedNavigation(scope)
+                self.rejectQuery(scope)
                 return
             }
             if let updatedDomains = payload.domains, !updatedDomains.isEmpty { self.domains = updatedDomains }
@@ -1171,7 +1174,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             self.activeEdits = []
             self.navigation = nil
             self.breadcrumbs = []
-            self.acceptedPageScope = nil
+            self.clearPage()
             self.client.bind(workspaceID: workspaceID, baselineGeneration: receipt.baselineGeneration)
             self.receipt = receipt
             if let source = self.source, source.snapshotId == nil, source.id == receipt.target.id {
@@ -1187,7 +1190,6 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             )
             self.editRevision += 1
             self.dismissDetail()
-            self.pageHistory = []
             self.query()
         }
     }
@@ -1208,18 +1210,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         domains = []
         selectedDomainID = nil
         search = ""
-        rows = []
+        clearPage()
         navigation = nil
         breadcrumbs = []
         textDrafts = [:]
         retiredDrafts = []
         draftOwners = [:]
         retainsDrafts = false
-        total = 0
-        offset = 0
-        nextOffset = 0
-        pageHistory = []
-        acceptedPageScope = nil
         review = .empty
         currentReviewID = nil
         failures = [:]

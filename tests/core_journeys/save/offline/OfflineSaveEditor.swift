@@ -216,9 +216,24 @@ import SwiftUI
         }
         func expectTop(_ name: String) {
             wait("First row of \(name) was not shown") {
-                model.canBrowse && model.rows.first?.name == name &&
+                model.canBrowse && model.failures["query"] == nil && model.rows.first?.name == name &&
                     abs(results()?.contentView.bounds.minY ?? .infinity) < 1
             }
+        }
+        func retry(_ domain: String) {
+            wait("Query failure for \(domain)") {
+                model.selectedDomainID == domain && !model.queryLoading && model.failures["query"] != nil
+            }
+            let empty = localization.localized("host.saveEditor.empty")
+            let refresh = localization.localized("host.saveEditor.refreshRows")
+            wait("A failed query displayed a previous page or a false empty result") {
+                results() == nil && namedNativeControl(host, role: "AXStaticText", name: empty) == nil &&
+                    namedNativeControl(host, role: "AXButton", name: localization.localized("host.saveEditor.next")) == nil
+            }
+            precondition(!model.canBrowse && !model.canNextPage && !model.canPreviousPage)
+            precondition(model.rows.isEmpty && model.total == 0 && model.offset == 0)
+            let button = nativeAccessibilityControls(host).first { $0.role == "AXButton" && $0.label == refresh }
+            precondition(button?.enabled == true && button?.press() == true)
         }
         func scrollDown() {
             guard let scroll = results(), let document = scroll.documentView else { fatalError("Missing results") }
@@ -227,6 +242,7 @@ import SwiftUI
             scroll.reflectScrolledClipView(clip)
             wait("Scrolling the result list") { clip.bounds.minY > 40 }
         }
+        retry("advanced")
         expectTop("advanced.root..0")
         scrollDown()
         model.nextPage()
@@ -240,7 +256,12 @@ import SwiftUI
               window.makeFirstResponder(search), let editor = search.currentEditor() as? NSTextView else {
             fatalError("Missing search field")
         }
-        editor.insertText("sample", replacementRange: editor.selectedRange())
+        editor.insertText("trial", replacementRange: editor.selectedRange())
+        retry("advanced")
+        expectTop("advanced.root.trial.0")
+        precondition(search.currentEditor() === editor && editor.string == "trial")
+        scrollDown()
+        editor.insertText("sample", replacementRange: NSRange(location: 0, length: 5))
         expectTop("advanced.root.sample.0")
         precondition(search.currentEditor() === editor && editor.string == "sample")
 
@@ -260,7 +281,23 @@ import SwiftUI
         precondition(abs((results()?.contentView.bounds.minY ?? .infinity) - y) < 1)
         precondition(search.currentEditor() === editor && editor.string == "sample" && model.failures.isEmpty)
         model.selectDomain("discovery")
+        retry("discovery")
         expectTop("discovery.root.sample.0")
+        scrollDown()
+        model.query()
+        wait("A failed refresh must preserve the accepted page") {
+            model.canBrowse && model.failures["query"] != nil && (results()?.contentView.bounds.minY ?? 0) > 40
+        }
+        model.query()
+        wait("Refreshing the same page after a failure") {
+            model.canBrowse && model.failures["query"] == nil && (results()?.contentView.bounds.minY ?? 0) > 40
+        }
+        precondition(search.currentEditor() === editor && editor.string == "sample")
+        editor.insertText("empty", replacementRange: NSRange(location: 0, length: 6))
+        wait("An accepted empty page must still show the no-match message") {
+            model.canBrowse && model.failures["query"] == nil && model.rows.isEmpty &&
+                namedNativeControl(host, role: "AXStaticText", name: localization.localized("host.saveEditor.empty")) != nil
+        }
     }
 
     static func main() throws {
@@ -282,13 +319,13 @@ import SwiftUI
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        enableNativeAccessibility()
         if args.last == "--browse" {
             browse(TrainerSaveEditorModel(session: session, offersRecovery: false))
             session.stop()
             print("core_save_editor_browsing_ok")
             return
         }
-        enableNativeAccessibility()
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
         let recoveryState = TrainerSaveRecoveryState()
