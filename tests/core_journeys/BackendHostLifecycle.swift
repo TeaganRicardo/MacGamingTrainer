@@ -117,6 +117,30 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         fail("key pressed during a refusal ran when the control recovered, or a fresh press stayed disabled")
     }
 
+    // Only a cancellation that still belongs to the same control gets feedback.
+    enum Refresh { case refusal, replacement, disconnect, observation, teardown, warning }
+    for event in [Refresh.refusal, .replacement, .disconnect, .observation, .teardown, .warning] {
+        report(owner: "same", connected: event == .disconnect)
+        feedback.removeAll()
+        services.feedback.clearNotice()
+        let before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false, reply: { _ in
+            if event == .teardown { model.following.ending = true }
+            if event == .observation { session.invalidateTargetObservation() }
+            if event == .warning { services.feedback.present("stub.specific", tone: .warning) }
+            report(blocked: true, owner: event == .replacement ? "other" : "same")
+        })
+        model.performShortcut(key.actionID, play: { feedback.append($0) })
+        guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before else {
+            fail("refused shortcut reached the Worker")
+        }
+        model.following.ending = false
+        let expected = event == .refusal ? "host.workbench.requestNotSent" : event == .warning ? "stub.specific" : nil
+        guard services.feedback.notice?.text.key == expected, feedback == (expected == nil ? [] : [.rejected]) else {
+            fail("incorrect shortcut cancellation feedback after \(event)")
+        }
+    }
+
     // A read can refuse a control or change its owner before a queued edit
     // starts. Count only what actually reached the fixture Worker.
     var completions: [Bool] = []
@@ -265,7 +289,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         let intent = model.actionIntent(pick)
         guard intent.picks[input.id] == (draft ? "B" : "A"), intent.latched == fallback else { fail("missing original intent") }
         let before = edits().count
-        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in refresh() })
+        services.feedback.clearNotice()
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false, reply: { _ in refresh() })
         var done = [Bool]()
         model.perform(pick, intent: intent, generation: generation, completion: { done.append($0) })
         guard waitUntil(waitBudget, { session.hasNothingPending }), generation == model.controlGeneration(pick.id) else {
@@ -273,6 +298,9 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
         let delivered = edits().dropFirst(before)
         guard done == [!delivered.isEmpty] else { fail("wrong queued action receipt: \(done)") }
+        guard (services.feedback.notice?.text.key == "host.workbench.requestNotSent") == delivered.isEmpty else {
+            fail("wrong queued action cancellation notice")
+        }
         return delivered.compactMap { $0["picked"] as? String }
     }
     let picks = [

@@ -1825,12 +1825,43 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    /// Feedback for an unsent edit belongs only to the control that queued it.
+    func queuedEditOwner(_ id: String) -> (() -> Bool)? {
+        guard !services.session.hasNothingPending else { return nil }
+        let generation = controlGeneration(id), target = services.targetObservation
+        let worker = services.session.lifecycleID, observation = services.session.currentTargetObservationID
+        return { [weak self] in
+            guard let self, !self.following.ending, self.state?.controls[id] != nil else { return false }
+            return self.controlGeneration(id) == generation && self.services.targetObservation == target
+                && self.services.session.lifecycleID == worker
+                && self.services.session.canFollowUpObservation(admittedObservation: observation)
+        }
+    }
+
+    private func reportingCancelledEdit(_ id: String, check: @escaping () -> Bool, failed: ((BackendFailure) -> Void)?)
+        -> (check: () -> Bool, failed: ((BackendFailure) -> Void)?) {
+        guard let current = queuedEditOwner(id) else { return (check, failed) }
+        let prior = services.feedback.notice?.id
+        var refused = false
+        return ({
+            // A transport cancellation need not have consulted this edit at all.
+            refused = !check()
+            return !refused
+        }, { [weak self] failure in
+            defer { failed?(failure) }
+            guard refused, failure.code == "backend_cancelled", current(), let self,
+                  self.status.error.isEmpty, self.status.unresolvedOutcome == nil else { return }
+            if let notice = self.services.feedback.notice, notice.id != prior, case .warning = notice.tone { return }
+            self.services.feedback.present("host.workbench.requestNotSent", tone: .warning)
+        })
+    }
+
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
                         reason: TrainerTextToken?, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
+        let edit = reportingCancelledEdit(id, check: checkBinding(id, generation: generation, reading: .toggle), failed: failed)
         sendToggleIntent(id, action: action, title: title, desired: !(pendingToggles[id]?.visible ?? chosen),
-                         acknowledged: chosen, canDispatch: checkBinding(id, generation: generation, reading: .toggle),
-                         reply: reply, failed: failed, completion: completion)
+                         acknowledged: chosen, canDispatch: edit.check, reply: reply, failed: edit.failed, completion: completion)
     }
 
     private func sendToggleIntent(_ id: String, action: Action, title: String, desired: Bool, acknowledged: Bool,
@@ -1912,9 +1943,10 @@ final class TrainerPackModel: TrainerHostModel {
         let current = services.session.hasNothingPending
             ? checkBinding(row.id, generation: generation)
             : checkAction(row, generation: generation, sending: values)
+        let edit = reportingCancelledEdit(row.id, check: current, failed: failed)
         send(row.action, with: binding(row.id), inputs: values.mapValues(\.foundation), operation: row.title,
              interaction: repeatableAction(row) ? .repeatableAction : .barrier,
-             canDispatch: current, reply: reply, failed: failed, completion: completion)
+             canDispatch: edit.check, reply: reply, failed: edit.failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
         // Editor mutations consume the values they edit, not the selected subject.
         // Acquisition inputs have no changed fields and intentionally stay as typed.
@@ -2224,11 +2256,11 @@ final class TrainerPackModel: TrainerHostModel {
         }
         guard newestSpeed(row) != value else { completion?(false); return }
         let request = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledged)
+        let edit = reportingCancelledEdit(row.id, check: checkBinding(row.id, generation: generation, reading: .number), failed: failed)
         // The slider already shows the outcome of each step.
         send(row.action, with: binding(row.id), value: BackendValue(number: value).foundation, operation: row.title,
-             interaction: .queuedEdit, announceSuccess: false,
-             canDispatch: checkBinding(row.id, generation: generation, reading: .number),
-             reply: reply, failed: failed, completion: { [weak self] success in
+             interaction: .queuedEdit, announceSuccess: false, canDispatch: edit.check,
+             reply: reply, failed: edit.failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingSpeed) }
             completion?(success)
