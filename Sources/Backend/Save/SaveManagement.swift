@@ -244,7 +244,9 @@ extension CoreSaveService {
             review.id = id
             markers.pending?["observationId"] = id
         }
-        observedQueue = markers.pending == nil ? nil : review
+        // An empty list is an observation, too. A duplicate bare Cancel
+        // must not consume a new request after the first Cancel succeeded.
+        observedQueue = review
         return SaveManagementObservation(snapshots: rows, retention: retention.policy, storageUsage: retention.usage,
             pendingRestore: markers.pending, pendingRestoreSnapshotIds: markers.ids.sorted(),
             recoveryPaths: recovery.map(\.savePhysicalPath), leftovers: leftoverRows,

@@ -395,6 +395,21 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertNil(try saveStat(service.staged))
     }
 
+    func testFirstLegacyCancellationCannotBeReplayedAfterTheQueueEmpties() throws {
+        let f = try Fixture(home, "legacy-cancel-review", hot: true)
+        let first = try f.service.backup(), second = try f.service.backup()
+        _ = try f.service.restore(first.id, preserve: true)
+        let service = try stopped(f)
+        let cleared = try service.manage(.cancelStaged)
+        XCTAssertTrue(cleared["pendingRestore"] is NSNull)
+        XCTAssertEqual((cleared["operation"] as? SaveObject)?["cancelled"] as? Bool, true)
+        _ = try f.service.restore(second.id, preserve: true)
+        expect("staged_changed", "host.save.error.stagedChanged") { _ = try service.manage(.cancelStaged) }
+        XCTAssertEqual(try pending(service)?["snapshotId"] as? String, second.id)
+        _ = try service.manage(.cancelStaged)
+        XCTAssertNil(try saveStat(service.staged))
+    }
+
     #if canImport(Darwin)
     func testInterruptedCancellationCannotReplaySupersededQueue() throws {
         for freezeQueue in [true, false] {
