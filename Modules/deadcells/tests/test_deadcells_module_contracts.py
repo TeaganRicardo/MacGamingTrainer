@@ -64,6 +64,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-runtime-inventory-") as w
                     "--pack-dir", pack, "--worker", worker_rel], cwd=ROOT, check=True)
     subprocess.run([tool, "verify-pack", pack], cwd=ROOT, check=True)
     assert not tuple(pack.rglob("live_boot_patch.json"))
+    assert not (pack / "data/workshop").exists()
+    assert "fileTransform" not in json.loads((pack / "workbench.json").read_bytes())["management"]
     assert (pack / overlay).read_bytes() == (module_dir / overlay).read_bytes()
 
 # A changed overlay must change the in-game library too, or a reconnect would keep the old one.
@@ -72,7 +74,8 @@ assert f'DC_DIRECT_OVERLAY_SHA256 "{overlay_sha}"' in (module_dir / "native/Dire
 
 # 2. The same module-owned command rows drive native Worker codegen and pack admission.
 commands = {row["name"]: row for row in load_command_rows(module_dir / "module.json")}
-assert {"item_description_catalog", "workshop_catalog", "export_workshop"} <= commands.keys()
+assert "item_description_catalog" in commands
+assert not {"workshop_catalog", "export_workshop"} & commands.keys()
 save_editor = {"save_editor_" + verb for verb in (
     "inventory", "open", "target", "query", "detail", "stage", "unstage", "review", "cancel", "apply", "close",
 )}
@@ -87,7 +90,7 @@ for name in save_editor:
 assert not {"status", "set_desired", "restore_desired", "disable_all"} & commands.keys()
 assert not any(name.startswith("live_") for name in commands)
 assert {name for name, row in commands.items() if row.get("pureObservation")} == {
-    "pack_status", "diagnostics", "list_profiles", "item_description_catalog", "workshop_catalog",
+    "pack_status", "diagnostics", "list_profiles", "item_description_catalog",
     "save_editor_inventory", "save_editor_open", "save_editor_query", "save_editor_detail", "save_editor_review",
 }
 assert {name for name in commands if name.startswith("pack_")} == {

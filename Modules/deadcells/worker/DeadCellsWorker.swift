@@ -6,7 +6,6 @@ typealias SelectedWorkerAdapter = DeadCellsWorker
 final class DeadCellsWorker: WorkerAdapter {
     private let diagnosticReport = WorkerDiagnosticsReport()
     private let saves: WorkerSave<DeadCellsEditor>
-    private let workshop: DeadCellsWorkshop
     private let profiles: ProfileStore
     private let archive: () -> URL
     private let packSession: DeadCellsPackSession
@@ -37,7 +36,6 @@ final class DeadCellsWorker: WorkerAdapter {
         let module = WorkerConfiguration.manifestURL.deletingLastPathComponent()
         let editor = try DeadCellsEditor(directory: module.appendingPathComponent("data/editor"))
         saves = try WorkerSave(dataDirectory: dataDirectory, codec: editor, provider: DeadCellsSaveProvider())
-        workshop = try DeadCellsWorkshop(rulesURL: module.appendingPathComponent("data/workshop/rules.json"))
         profiles = ProfileStore(root: dataDirectory.appendingPathComponent("profiles"), versions: 1...3,
                                 payloadKey: "features", gameID: "deadcells",
                                 futureError: { _, _ in
@@ -89,8 +87,6 @@ final class DeadCellsWorker: WorkerAdapter {
         case .itemDescriptionCatalog:
             guard params.isEmpty else { throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand") }
             return WorkerReply(["itemDescriptions": try DeadCellsDescriptions.read(archive())])
-        case .workshopCatalog: return try workshop.catalog(params)
-        case .exportWorkshop: return try workshop.export(params)
         default:
             throw WorkerFailure("invalid_command", "deadcells.error.invalidCommand")
         }

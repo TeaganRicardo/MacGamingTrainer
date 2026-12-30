@@ -16,7 +16,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKER = ROOT / "Modules/deadcells/worker"
-WORKSHOP = WORKER / "Workshop"
+CATALOG = WORKER / "Catalog"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import translations_mo  # noqa: E402
 from offline_xctest import run_offline_xctest  # noqa: E402
@@ -437,7 +437,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
         Path(__file__).with_name("fixtures") / "ObservationProjection.swift",
         WORKER / "DeadCellsLiveFields.swift", WORKER / "DeadCellsLiveObservation.swift",
         WORKER / "DeadCellsLivePayload.swift", WORKER / "DeadCellsLiveReceipt.swift",
-        WORKSHOP / "DeadCellsLiveCatalog.swift",
+        CATALOG / "DeadCellsLiveCatalog.swift",
         ROOT / "Sources/Core/Runtime/BackendWire.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         ROOT / "Sources/Backend/WorkerAdapter.swift", ROOT / "Sources/Backend/State/BackendFiles.swift",
     ]
@@ -578,9 +578,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-live-observation-") as pa
     if sys.platform == "darwin":
         # Keep the actual PAK decoding/verification in the original 20-second
         # executable invocation, separate from the native in-memory vectors.
-        archive_sources = sources + [WORKSHOP / name for name in (
+        archive_sources = sources + [CATALOG / name for name in (
             "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
-            "CastleDatabase.swift", "WorkshopRule.swift",
+            "CastleDatabase.swift",
         )]
         build_probe("deadcells_observation_decoder", flags=(),
                               harness_sources=[main, *archive_sources], output=binary)

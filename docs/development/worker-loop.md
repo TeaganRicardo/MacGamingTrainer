@@ -48,3 +48,5 @@ The tool prints one JSON report and exits with 0 for success, 1 if the Worker re
 - `steps` holds every request and reply, including the greeting and a status before and after your commands. If you reuse a request `id`, `sameReceipt` says whether the two replies match. That alone doesn't prove the command ran once.
 - `stateDiff` compares the two statuses. A missing side means the field was absent, which differs from `null`, `false` and `0`.
 - Times are in milliseconds. `startupThroughHelloMs` covers the start through the greeting, `warmMs` the commands and both statuses.
+
+To compare standalone fixture-cache build and start times, run `python3 tests/measure_worker_loop.py --samples 20 --clean-samples 3`. Compare results only from the same machine and toolchain.

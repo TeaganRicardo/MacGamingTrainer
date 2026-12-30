@@ -1,4 +1,4 @@
-"""Replay Dead Cells Save, settings, profile and Workshop contracts with only prebuilt Swift artifacts."""
+"""Replay Dead Cells Save, settings and profile contracts with only prebuilt Swift artifacts."""
 
 import base64
 import hashlib
@@ -272,162 +272,6 @@ def check_interrupted_target_scope(exchange, roots, app_id, home):
     }
 
 
-def pak(content, version, name=b"data.cdb"):
-    stamp = bytes(64) if version else b""
-    directory = stamp + bytes.fromhex("000101000000") + bytes((len(name),)) + name + bytes((2 if version else 0,))
-    directory += struct.pack("<QII" if version else "<III", 0, len(content), zlib.adler32(content)) + b"DATA"
-    return struct.pack("<3sBII", b"PAK", version, 12 + len(directory), len(content)) + directory + content
-
-
-def check_workshop(exchange, home):
-    document = b'{"sheets":[{"name":"hero","lines":[{"props":{"heroLife":%d,"opaque":null}}]}]}'
-    destination = home / "exports"
-    existing = destination / "Dead Cells Trainer existing"
-    existing.mkdir(parents=True)
-    sentinel = existing / "res.pak"
-    sentinel.write_bytes(b"untouched")
-    metadata = b'{"name":"Mac Gaming Trainer","category":"Gameplay","visibility":"Private"}\n'
-    folders = {existing}
-    for version, (original, doubled) in enumerate((
-        (9223372036854775809, 18446744073709551618),
-        (1000000000000000000000000000000000000000000000009, 2000000000000000000000000000000000000000000000018),
-    )):
-        source = home / f"source-{version}.pak"
-        before = pak(document % original, version)
-        edited = document % doubled + b"\n"
-        source.write_bytes(before)
-        export = request("export", "export_workshop", source=str(source), destination=str(destination),
-                         changes={"health": 2})
-        catalog, exported, replayed = exchange(request("catalog", "workshop_catalog", source=str(source)),
-                                               export, export)
-        assert {row["id"] for row in result(catalog)["rules"]} == {"health"}, catalog
-        assert exported == replayed and result(exported)["changed"] == {"health": 1}, exported
-        assert result(exported)["sourcePath"] == str(source)
-        folder = Path(result(exported)["folder"])
-        assert folder.parent == destination and folder not in folders and folder.name.startswith("Dead Cells Trainer ")
-        assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-        assert {file.name for file in folder.iterdir()} == {"res.pak", "settings.json"}
-        assert (folder / "res.pak").read_bytes() == pak(edited, 0)
-        assert (folder / "settings.json").read_bytes() == metadata
-        folders.add(folder)
-        assert set(destination.iterdir()) == folders
-        assert source.read_bytes() == before and sentinel.read_bytes() == b"untouched"
-
-    # Permit the first file but exceed the path limit on settings.json.
-    # Neither a public partial export nor a hidden staging directory can remain.
-    interrupted = home / "interrupted"
-    length = os.pathconf(home, "PC_PATH_MAX") - len("/.Dead Cells Trainer XXXXXX/settings.json") + 2
-    while length - len(os.fsencode(interrupted)) > 190:
-        interrupted /= "x" * 100
-    interrupted /= "y" * (length - len(os.fsencode(interrupted)) - 1)
-    interrupted.mkdir(parents=True)
-    failed, = exchange(request("interrupted-export", "export_workshop", source=str(source),
-                               destination=str(interrupted), changes={"health": 2}))
-    refusal(failed, "workshop_export_failed", "deadcells.workshop.exportFailed")
-    assert not list(interrupted.iterdir()) and set(destination.iterdir()) == folders
-    assert source.read_bytes() == before and sentinel.read_bytes() == b"untouched"
-
-
-def check_composed_workshop_export(exchange, home):
-    # Independent bytes for the mixed wide-array, loot carry, masks and clear
-    # cases still compared against the legacy exporter in the outer journey.
-    document = (
-        b'{"sheets":[{"name":"weapon","lines":[{"strikeChain":[{"power":[%d,%d,-1,-0.0]}]}]},'
-        b'{"name":"level","lines":[{"baseLootLevel":%d,"nextLevels":'
-        b'[{"gates":%d},{"gates":%d},{"gates":%d},{"gates":%d},{"gates":0}]}]},'
-        b'{"name":"difficulty","lines":[{"exitsLocked":%s,"carriedInfection":%s},'
-        b'{"exitsLocked":%s},{"opaque":null}]}]}'
-    )
-    wide = 1427247692705959881058285969449495136382746624  # 2**150
-    # Clear only bits 0–8, preserving bit 9, signed wide values and opaque fields.
-    original = document % (25, 9223372036854775809, 9223372036854775807,
-                           wide + 1023, -wide + 1023, wide + 15, wide + 512, b"true", b"null", b"null")
-    expected = document % (50, 18446744073709551618, 9223372036854775808,
-                           wide + 512, -wide + 512, wide, wide + 512, b"false", b"0", b"0")
-    source = home / "composed.pak"
-    source.write_bytes(pak(original, 1))
-    invalid = home / "nested-null.pak"
-    invalid_bytes = pak(original.replace(b'"exitsLocked":null', b'"exitsLocked":[null]'), 1)
-    invalid.write_bytes(invalid_bytes)
-    destination = home / "composed-exports"
-    destination.mkdir()
-
-    def catalog(name, path):
-        return request(name, "workshop_catalog", source=str(path))
-
-    def export(name, path, changes):
-        return request(name, "export_workshop", source=str(path), destination=str(destination), changes=changes)
-
-    clear = {"openDifficultyExits": True, "removeCarriedMalaise": True}
-    masks = {"runeGates": True, "bossGates": True}
-    changes = {"weaponDamage": 2, "startingLootLevel": 1, **clear, **masks}
-    offered, malformed, failed = exchange(
-        catalog("composed-catalog", source), catalog("nested-null-catalog", invalid),
-        export("composed-malformed", invalid, changes),
-    )
-    assert {row["id"] for row in result(offered)["rules"]} == changes.keys()
-    refusal(malformed, "workshop_read_failed", "deadcells.workshop.readFailed")
-    refusal(failed, "workshop_export_failed", "deadcells.workshop.exportFailed")
-    assert not list(destination.iterdir()) and invalid.read_bytes() == invalid_bytes
-    exported, = exchange(export("composed-export", source, changes))
-    receipt = result(exported)
-    assert receipt["changed"] == {"weaponDamage": 1, "startingLootLevel": 1, "runeGates": 3, "bossGates": 2,
-                                  "openDifficultyExits": 2, "removeCarriedMalaise": 1}, exported
-    folder = Path(receipt["folder"])
-    output = folder / "res.pak"
-    assert output.read_bytes() == pak(expected + b"\n", 0)
-    readback, no_effect = exchange(catalog("composed-readback", output),
-                                   export("composed-no-effect", output, {**clear, **masks}))
-    assert {row["id"] for row in result(readback)["rules"]} == {"weaponDamage", "startingLootLevel"}
-    refusal(no_effect, "workshop_export_failed", "deadcells.workshop.exportFailed")
-    assert set(destination.iterdir()) == {folder}
-    assert source.read_bytes() == pak(original, 1) and invalid.read_bytes() == invalid_bytes
-    assert output.read_bytes() == pak(expected + b"\n", 0)
-
-
-def check_workshop_numeric_operands(exchange, home):
-    # Put the wide leaf first this time. Integer multiplication retains the low
-    # bits, whereas a fractional factor promotes the operand to binary64.
-    document = (
-        b'{"sheets":[{"name":"weapon","lines":[{"strikeChain":[{"power":[%d,%d,%d,%d,0,-1,-0.0]}]}]},'
-        b'{"name":"level","lines":[{"baseLootLevel":%d}]}]}'
-    )
-    original = pak(document % (2**150 + 9, 25, 27, 1, 2**63 - 2), 1)
-    source = home / "wide-first.pak"
-    source.write_bytes(original)
-    destination = home / "numeric-exports"
-    destination.mkdir()
-
-    def export(name, scale, offset):
-        reply, = exchange(request(name, "export_workshop", source=str(source), destination=str(destination),
-                                  changes={"weaponDamage": scale, "startingLootLevel": offset}))
-        assert source.read_bytes() == original
-        return reply
-
-    offered, = exchange(request("wide-first-catalog", "workshop_catalog", source=str(source)))
-    assert {row["id"] for row in result(offered)["rules"]} == {"weaponDamage", "startingLootLevel"}
-
-    # A valid sibling rule must not turn an invalid operand into a partial export.
-    for name, scale, offset in (("boolean-scale", True, 1), ("fractional-add", 2, 1.5)):
-        refusal(export(name, scale, offset), "workshop_export_failed", "deadcells.workshop.exportFailed")
-        assert not list(destination.iterdir())
-
-    # Halfway cases round to even in both directions; positive power stays at least one.
-    outputs = {}
-    for name, scale, offset, expected in (
-        ("double", 2, 12, (2**151 + 18, 50, 54, 2, 2**63 + 10)),
-        ("halve", 0.5, 1, (2**149, 12, 14, 1, 2**63 - 1)),
-    ):
-        receipt = result(export(name, scale, offset))
-        assert receipt["changed"] == {"weaponDamage": 1, "startingLootLevel": 1}, receipt
-        folder = Path(receipt["folder"])
-        assert folder.parent == destination and folder not in outputs
-        outputs[folder] = pak(document % expected + b"\n", 0)
-        assert set(destination.iterdir()) == outputs.keys()
-        for published, archive in outputs.items():
-            assert (published / "res.pak").read_bytes() == archive
-
-
 def translations_mo(messages, byte_order):
     strings = bytearray()
     sources, translations = [], []
@@ -485,6 +329,21 @@ def check_data_descriptions(exchange, home):
         "FixtureHead": {"en": "A warm light.", "zh-CN": "备用文本。"},
     }
     refusal(extra, "invalid_command", "deadcells.error.invalidCommand")
+    assert archive.read_bytes() == raw
+
+    # A prior exported folder is user-owned. Removing this feature must neither
+    # read nor modify it, even if an older client sends the retired commands.
+    previous = home / "existing-export"
+    previous.mkdir()
+    (previous / "res.pak").write_bytes(raw)
+    (previous / "settings.json").write_bytes(b'{"name":"Existing user export"}')
+    preserved = {file: file.read_bytes() for file in previous.iterdir()}
+    retired = exchange(request("retired-catalog", "workshop_catalog", source=str(archive)),
+                       request("retired-export", "export_workshop", source=str(archive),
+                               destination=str(previous.parent), changes={"health": 2}))
+    for reply in retired:
+        refusal(reply, "invalid_command", "deadcells.error.invalidCommand")
+    assert {file: file.read_bytes() for file in previous.iterdir()} == preserved
     assert archive.read_bytes() == raw
 
     for kind, damaged in (
@@ -979,65 +838,6 @@ def check_corrupt_profile_replacement(exchange, home):
     assert json.loads(broken.read_bytes())["features"]["gameSpeed"] == 1.75
     assert wrong_name.read_bytes() == original
 
-def check_workshop_rules(exchange, home):
-    data = {"sheets": [
-        {"name": "hero", "lines": [{
-            "id": "Beheaded", "props": {"heroLife": 100, "runSpd": 0.25},
-            "skills": [
-                {"skill": "DodgeRoll", "cooldown": 0.4, "props": {"power": 0.8}},
-                {"skill": "HealFlask", "cooldown": 0.5, "props": {"power": 0.6}},
-                {"skill": "JumpBeheaded", "props": {"power": 0.4}},
-            ],
-        }]},
-        {"name": "weapon", "lines": [{"item": "TestBlade", "strikeChain": [{"power": [25, 35], "coolDown": 0.25}]}]},
-        {"name": "item", "lines": [{"id": "TestFlame", "group": 3, "castCD": 12, "name": "Test Flame"},
-                                   {"id": "TestOther", "group": 8, "castCD": 12, "name": "Test Other"}]},
-        {"name": "difficulty", "lines": [{"goldRatio": 1, "cellDropMultiplier": 2, "fountainLockLevel": 3}]},
-        {"name": "blueprintDrop", "lines": [{"chance": 0.2}]},
-        {"name": "level", "lines": [{"tripleUps": 1, "doubleUps": 0}, {"tripleUps": 0, "doubleUps": 0}]},
-    ]}
-    source = home / "rules.pak"
-    raw = pak(json.dumps(data).encode(), 0)
-    source.write_bytes(raw)
-    destination = home / "rule-exports"
-    destination.mkdir()
-    changes = {"health": 2.0, "flaskHealing": 2, "rollCooldown": 0.5, "jumpStrength": 1.5, "weaponDamage": 3,
-               "skillCooldown": 0.5, "cells": 4, "openFountains": True, "blueprintDrops": 8, "normalScrolls": 2}
-
-    def export(name, edits):
-        return request(name, "export_workshop", source=str(source), destination=str(destination), changes=edits)
-
-    catalog, exported, *refused = exchange(
-        request("rules-catalog", "workshop_catalog", source=str(source)), export("rules-export", changes),
-        export("rules-unchanged", {"health": 1}), export("rules-unknown", {"not_a_rule": 3}),
-        export("rules-no-values", {"health": 2, "gravity": 1.5}),
-    )
-    assert {"health", "cells", "weaponDamage", "skillCooldown", "normalScrolls"} <= {
-        row["id"] for row in result(catalog)["rules"]
-    }, catalog
-    assert set(result(exported)["changed"]) == set(changes), exported
-    folder = Path(result(exported)["folder"])
-    archive = (folder / "res.pak").read_bytes()
-    _, _, start, size = struct.unpack_from("<3sBII", archive)
-    content = archive[start:start + size]
-    assert archive == pak(content, 0), archive[:start]
-    sheets = {sheet["name"]: sheet["lines"] for sheet in json.loads(content)["sheets"]}
-    assert sheets["hero"][0]["props"] == {"heroLife": 200, "runSpd": 0.25}
-    dodge, flask, jump = sheets["hero"][0]["skills"]
-    assert dodge == {"skill": "DodgeRoll", "cooldown": 0.2, "props": {"power": 0.8}}, dodge
-    assert flask == {"skill": "HealFlask", "cooldown": 0.5, "props": {"power": 1.0}}, flask
-    assert abs(jump["props"]["power"] - 0.6) < 1e-8, jump
-    assert sheets["weapon"][0]["strikeChain"][0]["power"] == [75, 105]
-    assert [row["castCD"] for row in sheets["item"]] == [6, 12]
-    assert sheets["difficulty"][0]["cellDropMultiplier"] == 8 and sheets["difficulty"][0]["fountainLockLevel"] == 0
-    assert sheets["blueprintDrop"][0]["chance"] == 1 and [row["tripleUps"] for row in sheets["level"]] == [3, 0]
-    # No effect and an unknown rule are refused. The last export is refused only because this
-    # source has no gravity value to change, even though its health change is valid.
-    for reply in refused:
-        refusal(reply, "workshop_export_failed", "deadcells.workshop.exportFailed")
-    assert set(destination.iterdir()) == {folder} and source.read_bytes() == raw
-
-
 def main(root, worker):
     manifest = json.loads((root / "module.json").read_bytes())
     scratch = root / "tmp"
@@ -1045,7 +845,7 @@ def main(root, worker):
     claimed = 0
 
     def session(name):
-        # A separate home keeps each group's saves, profiles and exports apart.
+        # A separate home keeps each group's saves and profiles apart.
         home = root / name
         home.mkdir()
 
@@ -1065,9 +865,6 @@ def main(root, worker):
 
     exchange, roots, home = session("home")
     check_saves(exchange, roots, manifest["steamAppId"], home)
-    check_workshop(exchange, home)
-    check_composed_workshop_export(exchange, home)
-    check_workshop_numeric_operands(exchange, home)
     check_data_descriptions(exchange, home)
     exchange, roots, home = session("members")
     check_backup_members(exchange, roots, manifest["steamAppId"])
@@ -1076,7 +873,6 @@ def main(root, worker):
     exchange, _, home = session("settings")
     check_recovered_settings(exchange)
     check_detached_settings(exchange, home)
-    check_workshop_rules(exchange, home)
     exchange, _, home = session("profile-files")
     check_profile_files(exchange, home)
     exchange, _, home = session("corrupt-profile-replacement")
