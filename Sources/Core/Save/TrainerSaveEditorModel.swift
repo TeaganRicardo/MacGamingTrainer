@@ -76,6 +76,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let domain: String?
         let domains: [TrainerSaveEditorDomain]?
         let rows: [TrainerSaveEditorRow]
+        let breadcrumbs: [TrainerSaveEditorBreadcrumb]?
         let total: Int
         let offset: Int
         let limit: Int
@@ -622,7 +623,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             } else {
                 self.selectedDomainID = summary.domains.first?.id
             }
-            self.acceptReview(summary.review, wire: result["review"] as? [String: Any], language: requestedLanguage)
+            self.acceptReview(summary.review, language: requestedLanguage)
             self.retainsDrafts = summary.retainsDrafts == true
             self.navigation = nil
             self.breadcrumbs = []
@@ -841,19 +842,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             guard let payload = TrainerStructuredSaveEditorClient.decode(QueryPayload.self, from: result),
                   self.currentPageScope == scope,
                   payload.matches(workspace: workspaceID, baseline: baseline, requestedDomain: scope.domainID,
-                                  requestedOffset: pageOffset),
-                  let rawRows = result["rows"] as? [[String: Any]], rawRows.count == payload.rows.count else {
+                                  requestedOffset: pageOffset) else {
                 self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 self.rejectQuery(scope)
                 return
             }
-            let rawBreadcrumbs = result["breadcrumbs"] as? [[String: Any]] ?? []
-            let crumbs = rawBreadcrumbs.compactMap { row -> TrainerSaveEditorBreadcrumb? in
-                guard let title = row["title"] as? String else { return nil }
-                return .init(title: title, navigation: row["navigation"].flatMap(TrainerSaveEditorNavigation.init(raw:)))
-            }
-            guard crumbs.count == rawBreadcrumbs.count,
-                  result["breadcrumbs"] == nil || result["breadcrumbs"] is [[String: Any]],
+            let crumbs = payload.breadcrumbs ?? []
+            guard result["breadcrumbs"] == nil || result["breadcrumbs"] is [[String: Any]],
                   scope.navigation == nil || crumbs.last?.navigation != nil else {
                 self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 self.rejectQuery(scope)
@@ -863,11 +858,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             let observedNavigation = crumbs.last?.navigation
             self.navigation = observedNavigation
             self.breadcrumbs = crumbs
-            self.rows = zip(payload.rows, rawRows).map { row, raw in
-                var row = row
-                row.attachWireFields(raw)
-                return row
-            }
+            self.rows = payload.rows
             self.total = payload.total
             self.offset = min(payload.offset, payload.total)
             self.pageLimit = payload.limit
@@ -897,12 +888,10 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 self.failures["detail"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 return
             }
-            var row = detail.row
-            if let raw = result["row"] as? [String: Any] { row.attachWireFields(raw) }
             guard self.editingRow == nil else { return }
             self.detailID = UUID()
             self.sheetDraftDirty = false
-            self.editingRow = row
+            self.editingRow = detail.row
         }
     }
 
@@ -1314,14 +1303,12 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             failures[scope] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
             return false
         }
-        acceptReview(decoded, wire: result, language: language)
+        acceptReview(decoded, language: language)
         return true
     }
 
-    private func acceptReview(_ decoded: TrainerSaveEditorReview, wire: [String: Any]?, language: TrainerPresentationLanguage) {
-        var next = decoded
-        if let wire { next.attachWireFields(wire) }
-        review = next
+    private func acceptReview(_ decoded: TrainerSaveEditorReview, language: TrainerPresentationLanguage) {
+        review = decoded
         currentReviewID = language == self.language ? UUID() : nil
         if hasCurrentReview { failures.removeValue(forKey: "review") }
     }

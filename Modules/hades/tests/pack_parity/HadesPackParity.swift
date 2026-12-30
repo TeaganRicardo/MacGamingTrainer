@@ -553,7 +553,7 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.pressSaveControl("host.done", in: appendedRoot)
         journey.wait("actual typed append review receipt") { tool.attachedSheet == nil && save.review.count == 1 && !save.busy }
         let appended = save.review.actions.first { $0.id == appendable.id }
-        if case .object(let pair)? = appended?.value {
+        if let pair = appended?.value?.object {
             journey.require(pair["key"]?.scalarText == "mountedPackProbe" && pair["value"]?.scalarText == "typed-value",
                             "native append key/value lost typed identity")
         } else { journey.fail("actual append receipt did not preserve both typed fields") }

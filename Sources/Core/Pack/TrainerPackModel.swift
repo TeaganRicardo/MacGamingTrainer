@@ -849,56 +849,19 @@ final class TrainerPackModel: TrainerHostModel {
             report = raw
         }
         do {
-            // Without fragments, a report that is not an object raises past `catch`.
-            let data = try JSONSerialization.data(withJSONObject: report, options: [.fragmentsAllowed])
-            var next = try JSONDecoder().decode(WorkbenchState.self, from: data)
-            // Codable validates the report's structure. Retain original wire
-            // values and binding parameters rather than reinterpreting them
-            // through Foundation's integral-Double/negative-zero JSON spelling.
+            var next = try TrainerJSON.decode(WorkbenchState.self, exact: report)
             let controls = (report as! [String: Any])["controls"] as! [String: [String: Any]]
-            func exact(_ decoded: BackendValue?, _ key: String, in raw: [String: Any]) throws -> BackendValue? {
-                guard decoded != nil else { return nil }
-                return try BackendValue(raw[key]!)
-            }
             for (id, raw) in controls {
-                var control = next.controls[id]!
-                func bound(_ decoded: BackendValue?, _ key: String, error: String) throws -> BackendValue? {
-                    let value = try exact(decoded, key, in: raw)
-                    if let value, value.numberText == nil {
-                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: error))
-                    }
-                    return value
+                // A null setting and an omitted native reading are distinct.
+                if raw["value"] is NSNull { next.controls[id]!.value = .null }
+                let control = next.controls[id]!
+                if let readback = control.readback, let value = readback.value,
+                   readback.kind != .configured || value.numberText == nil {
+                    throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid reported coefficient for \(id)"))
                 }
-                if let value = raw["value"] { control.value = try BackendValue(value) }
-                control.selected = try exact(control.selected, "selected", in: raw)
-                if var reported = control.readback, reported.value != nil {
-                    let value = try BackendValue((raw["readback"] as! [String: Any])["value"]!)
-                    guard reported.kind == .configured, value.numberText != nil else {
-                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid reported coefficient for \(id)"))
-                    }
-                    reported.value = value
-                    control.readback = reported
+                if [control.ceiling, control.minimum, control.maximum].compactMap({ $0 }).contains(where: { $0.numberText == nil }) {
+                    throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid reported bounds for \(id)"))
                 }
-                control.ceiling = try bound(control.ceiling, "ceiling", error: "invalid ceiling for \(id)")
-                control.minimum = try bound(control.minimum, "minimum", error: "the minimum of \(id) is not a number")
-                control.maximum = try bound(control.maximum, "maximum", error: "the maximum of \(id) is not a number")
-                if let rawVariants = raw["variants"] as? [String: [String: Any]] {
-                    for (owner, wire) in rawVariants {
-                        var variant = control.variants![owner]!
-                        variant.value = try exact(variant.value, "value", in: wire)
-                        variant.selected = try exact(variant.selected, "selected", in: wire)
-                        variant.minimum = try exact(variant.minimum, "minimum", in: wire)
-                        variant.ceiling = try exact(variant.ceiling, "ceiling", in: wire)
-                        control.variants![owner] = variant
-                    }
-                }
-                if control.binding != nil {
-                    control.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
-                }
-                if control.selectionOwner != nil {
-                    control.selectionOwner = try (raw["selectionOwner"] as! [String: Any]).mapValues(BackendValue.init)
-                }
-                next.controls[id] = control
             }
             if !currentResourceReadings {
                 next.connected = connected
@@ -915,15 +878,6 @@ final class TrainerPackModel: TrainerHostModel {
             for editor in workbench.resourceEditors where currentResourceReadings {
                 guard var report = next.controls[editor.id]?.resource else { continue }
                 let raw = controls[editor.id]!["resource"] as! [String: Any]
-                let rawItems = raw["items"] as! [String: [String: Any]]
-                for (id, values) in rawItems {
-                    if let rawValue = values["value"], report.items[id]!.value != nil {
-                        report.items[id]!.value = try BackendValue(rawValue)
-                    }
-                    if let binding = values["binding"] as? [String: Any] {
-                        report.items[id]!.binding = try binding.mapValues(BackendValue.init)
-                    }
-                }
                 let catalog = try reconcileResourceCatalog(editor, report: &report, raw: raw, catalogs: &catalogs, evidence: &catalogEvidence, owner: owner)
                 if let catalog, !Set(report.items.keys).isSubset(of: Set(catalog.items.map(\.id))) {
                     if editor.catalog != nil || raw["catalog"] != nil { throw resourceError(editor, "unknown item ID") }
@@ -933,9 +887,6 @@ final class TrainerPackModel: TrainerHostModel {
                     report.refreshNeeded = true
                 }
                 next.controls[editor.id]!.resource = report
-            }
-            if next.settings != nil {
-                next.settings = try ((report as! [String: Any])["settings"] as! [String: Any]).mapValues(BackendValue.init)
             }
             try next.check(for: workbench)
             let metricGrantReport = acceptingMetricGrants ? next : nil
