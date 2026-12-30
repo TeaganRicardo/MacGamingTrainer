@@ -337,22 +337,53 @@ static inline void lop_clear_optional_admission(void) {
     lop_current_reinforce_verified=false;lop_reinforce_invalidate();
     lop_current_grindstone_verified=false;lop_grindstone_invalidate();
 }
-static inline int lop_optional_install_result(int result,bool previously_installed,bool *ready) {
+static inline int lop_optional_install_result(int result,bool has_installed_entry,bool *ready) {
     *ready=result==0;
-    if(result&&(previously_installed||process_tainted)) {
-        // Losing exact verification of an already-patched resident is a
-        // restart fence across future connects, never a stale capability.
+    if(result&&(has_installed_entry||process_tainted)) {
+        // Neither a partial install nor a failed recheck is safe to retry.
         process_tainted=1;return INSTALL_RESTART_REQUIRED;
     }
     return 0; // initial known refusal: that optional feature is unavailable
 }
-// Sample the pre-install witness before invoking the installer. Groups that
-// explicitly fence a new partial install also recheck after the call.
+// A failed group may have installed its first entry during this very call.
+// Use the same resident witness on both sides of admission.
 static inline int lop_verify_optional_group(uint64_t deadline,int (*install)(uintptr_t,uint64_t),
-                                            bool previous,bool (*partial_after)(void),bool *verified) {
+                                            bool (*resident)(void),bool *verified) {
+    bool previous=resident();
     int result=install?install(resident_image,deadline):INSTALL_RESTART_REQUIRED;
-    return lop_optional_install_result(result,previous||(partial_after&&partial_after()),verified);
+    return lop_optional_install_result(result,previous||resident(),verified);
 }
+
+#if (defined(__arm64__) || defined(__aarch64__)) && !defined(MGT_LOP_DIRECT_FIXTURE)
+static inline bool lop_ergo_resident(void) { return atomic_load(&lop_enemy_ergo_installed); }
+static inline bool lop_durability_bp_resident(void) { return lop_durability_bp_installed; }
+static inline bool lop_guard_resident(void) { return atomic_load(&lop_guard_installed); }
+static inline bool lop_weight_resident(void) { return lop_weight_installed; }
+static inline bool lop_visual_resident(void) { return atomic_load(&lop_visual_installed); }
+static inline bool lop_invul_resident(void) { return lop_invul_installed; }
+static inline bool lop_abnormal_invul_resident(void) { return lop_abnormal_invul_installed; }
+static inline bool lop_items_partially_installed(void) {
+    return atomic_load(&lop_item_approval_installed)||atomic_load(&lop_item_consume_installed);
+}
+static inline bool lop_durability_partially_installed(void) {
+    return lop_durability_normal_installed||lop_durability_abnormal_installed;
+}
+static inline bool lop_damage_partially_installed(void) {
+    return lop_damage_base_installed||lop_damage_slots_installed;
+}
+static inline bool lop_movement_partially_installed(void) {
+    return atomic_load(&lop_movement_apply_installed)||atomic_load(&lop_movement_stat_installed);
+}
+static inline bool lop_attack_speed_partially_installed(void) {
+    return atomic_load(&lop_attack_start_installed)||atomic_load(&lop_attack_add_installed);
+}
+static inline bool lop_light_dash_partially_installed(void) {
+    return lop_light_dash_select_installed||lop_light_dash_start_installed;
+}
+static inline int lop_install_death_group(uintptr_t image,uint64_t deadline) {
+    return lop_install_death_ergo_entries(image,deadline,lop_death_desired_current);
+}
+#endif
 
 static inline float lop_ergo_desired(void) {
     uint32_t bits=atomic_load(&lop_ergo_desired_bits);float f;memcpy(&f,&bits,sizeof f);return f;
@@ -931,42 +962,39 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         int hooks=lop_install_lifecycle_entries(resident_image,deadline);
         if(!hooks) hooks=lop_install_consume_entry(resident_image,deadline);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_enemy_ergo_entry,
-            atomic_load(&lop_enemy_ergo_installed),NULL,&lop_current_ergo_verified);
+            lop_ergo_resident,&lop_current_ergo_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_item_debit_entries,
-            atomic_load(&lop_item_approval_installed)||atomic_load(&lop_item_consume_installed),NULL,&lop_current_items_verified);
+            lop_items_partially_installed,&lop_current_items_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_durability_direct_entries,
-            lop_durability_normal_installed||lop_durability_abnormal_installed,NULL,&lop_current_durability_verified);
+            lop_durability_partially_installed,&lop_current_durability_verified);
         if(!hooks&&lop_current_durability_verified) hooks=lop_verify_optional_group(deadline,lop_install_durability_bp_entry,
-            lop_durability_bp_installed,NULL,&lop_current_durability_bp_verified);
+            lop_durability_bp_resident,&lop_current_durability_bp_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_damage_entries,
-            lop_damage_base_installed||lop_damage_slots_installed,NULL,&lop_current_damage_verified);
+            lop_damage_partially_installed,&lop_current_damage_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_movement_entries,
-            atomic_load(&lop_movement_apply_installed)||atomic_load(&lop_movement_stat_installed),NULL,&lop_current_movement_verified);
+            lop_movement_partially_installed,&lop_current_movement_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_guard_entry,
-            atomic_load(&lop_guard_installed),NULL,&lop_current_guard_verified);
+            lop_guard_resident,&lop_current_guard_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_attack_speed_entries,
-            atomic_load(&lop_attack_start_installed)||atomic_load(&lop_attack_add_installed),NULL,&lop_current_attack_speed_verified);
+            lop_attack_speed_partially_installed,&lop_current_attack_speed_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_weight_entry,
-            lop_weight_installed,NULL,&lop_current_weight_verified);
+            lop_weight_resident,&lop_current_weight_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_visual_entry,
-            atomic_load(&lop_visual_installed),NULL,&lop_current_visual_verified);
-        if(!hooks) {
-            bool previous=lop_death_ergo_partially_installed();
-            int optional=lop_install_death_ergo_entries(resident_image,deadline,lop_death_desired_current);
-            hooks=lop_optional_install_result(optional,previous,&lop_current_death_verified);
-        }
+            lop_visual_resident,&lop_current_visual_verified);
+        if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_death_group,
+            lop_death_ergo_partially_installed,&lop_current_death_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_invul_entry,
-            lop_invul_installed,NULL,&lop_current_invul_verified);
+            lop_invul_resident,&lop_current_invul_verified);
         if(!hooks&&lop_current_invul_verified&&lop_current_death_verified) hooks=lop_verify_optional_group(deadline,lop_install_abnormal_invul_entry,
-            lop_abnormal_invul_installed,NULL,&lop_current_abnormal_invul_verified);
+            lop_abnormal_invul_resident,&lop_current_abnormal_invul_verified);
         if(!hooks&&lop_current_invul_verified&&lop_current_abnormal_invul_verified&&lop_current_death_verified) hooks=lop_verify_optional_group(deadline,lop_install_invulnerability_death_entries,
-            lop_invulnerability_death_partially_installed(),lop_invulnerability_death_partially_installed,&lop_current_invul_death_verified);
+            lop_invulnerability_death_partially_installed,&lop_current_invul_death_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_light_dash_entries,
-            lop_light_dash_select_installed||lop_light_dash_start_installed,NULL,&lop_current_light_dash_verified);
+            lop_light_dash_partially_installed,&lop_current_light_dash_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_abnormal_immunity_entries,
-            lop_abnormal_immunity_partially_installed(),NULL,&lop_current_abnormal_immunity_verified);
+            lop_abnormal_immunity_partially_installed,&lop_current_abnormal_immunity_verified);
         if(!hooks&&lop_current_items_verified) hooks=lop_verify_optional_group(deadline,lop_install_abnormal_duration_entries,
-            lop_abnormal_duration_partially_installed(),NULL,&lop_current_abnormal_duration_verified);
+            lop_abnormal_duration_partially_installed,&lop_current_abnormal_duration_verified);
         if(!hooks) {
             bool dependencies=lop_current_invul_verified&&lop_current_abnormal_invul_verified&&
                 lop_current_death_verified&&lop_current_invul_death_verified&&
@@ -974,26 +1002,25 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
             bool previous=lop_inv_status_partially_installed();
             if(dependencies||previous) {
                 hooks=lop_verify_optional_group(deadline,dependencies?lop_install_invincible_status_entries:NULL,
-                    previous,lop_inv_status_partially_installed,&lop_current_inv_status_verified);
+                    lop_inv_status_partially_installed,&lop_current_inv_status_verified);
             }
         }
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_groggy_entries,
-            lop_groggy_partially_installed(),NULL,&lop_current_groggy_verified);
+            lop_groggy_partially_installed,&lop_current_groggy_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_critical_entries,
-            lop_critical_partially_installed(),lop_critical_partially_installed,&lop_current_critical_verified);
+            lop_critical_partially_installed,&lop_current_critical_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_drop_rate_entries,
-            lop_drop_rate_partially_installed(),lop_drop_rate_partially_installed,&lop_current_drop_rate_verified);
+            lop_drop_rate_partially_installed,&lop_current_drop_rate_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_flight_entries,
-            lop_flight_partially_installed(),lop_flight_partially_installed,&lop_current_flight_verified);
+            lop_flight_partially_installed,&lop_current_flight_verified);
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_enemy_anim_entries,
-            lop_enemy_anim_partially_installed(),NULL,&lop_current_enemy_anim_verified);
+            lop_enemy_anim_partially_installed,&lop_current_enemy_anim_verified);
 #if !defined(MGT_LOP_RUNTIME_FIXTURE)
         if(!hooks) hooks=lop_verify_optional_group(deadline,lop_install_reinforcement_entries,
-            lop_reinforce_partially_installed(),lop_reinforce_partially_installed,&lop_current_reinforce_verified);
+            lop_reinforce_partially_installed,&lop_current_reinforce_verified);
         if(!hooks&&(lop_current_items_verified||lop_grindstone_partially_installed())) {
-            bool previous=lop_grindstone_partially_installed();
             hooks=lop_verify_optional_group(deadline,lop_current_items_verified?lop_install_grindstone_entry:NULL,
-                previous,lop_grindstone_partially_installed,&lop_current_grindstone_verified);
+                lop_grindstone_partially_installed,&lop_current_grindstone_verified);
         }
 #endif
         if(hooks) {

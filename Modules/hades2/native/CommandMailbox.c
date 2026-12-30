@@ -405,8 +405,9 @@ static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t ca
     if (result != 0) return result;
     /* An App in another folder must not add a second copy of the library in use. */
     void *installer = (void *)cached_query_installer;
+    void *query = NULL;
     if (installer == NULL) {
-        void *query = dlopen(args->query_library_path, RTLD_NOW | RTLD_LOCAL);
+        query = dlopen(args->query_library_path, RTLD_NOW | RTLD_LOCAL);
         if (query == NULL) {
             const char *detail = dlerror();
             return failure(output, capacity, INSTALL_FAILURE, detail != NULL ? detail : "Cannot load native query library");
@@ -415,11 +416,16 @@ static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t ca
     }
     Dl_info info;
     if (installer == NULL || !dladdr(installer, &info) || info.dli_saddr != installer || info.dli_fbase == NULL)
-        return failure(output, capacity, INSTALL_FAILURE, "Native query installer is unavailable");
-    result = verifyDylibUuid(info.dli_fbase, args->expected_query_uuid, output, capacity);
-    if (result != 0) return result;
-    result = verifyQueryInstaller((uintptr_t)installer, output, capacity);
-    if (result != 0) return result;
+        result = failure(output, capacity, INSTALL_FAILURE, "Native query installer is unavailable");
+    else
+        result = verifyDylibUuid(info.dli_fbase, args->expected_query_uuid, output, capacity);
+    if (result == 0) result = verifyQueryInstaller((uintptr_t)installer, output, capacity);
+    if (result != 0) {
+        // Only the new acquisition belongs to this attempt. Once verified,
+        // the cached installer needs its image even if a later step refuses.
+        if (query != NULL) dlclose(query);
+        return result;
+    }
 #ifdef MGT_HADES2_DIRECT_FIXTURE
     if (access("refuse", F_OK) == 0)
         return failure(output, capacity, INSTALL_FAILURE, "Fixture refused direct install");

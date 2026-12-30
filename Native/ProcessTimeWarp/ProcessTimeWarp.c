@@ -308,10 +308,6 @@ MGT_EXPORT int MGTTimeWarpInstall(const char *image_names, size_t length, double
         unlock_install();
         return -5;
     }
-    if (set_speed_continuous(speed) != 0) {
-        unlock_install();
-        return -1;
-    }
 
     /* Publish an immutable filter while callbacks may read it. Failed installs
      * unpublish and drain readers before allowing a later retry to replace it. */
@@ -337,16 +333,25 @@ MGT_EXPORT int MGTTimeWarpInstall(const char *image_names, size_t length, double
         atomic_store_explicit(&image_filter_published, false, memory_order_release);
         while (atomic_load_explicit(&image_filter_readers, memory_order_acquire) != 0) {}
 
+        if (atomic_load_explicit(&binding_failure, memory_order_acquire)) {
+            unlock_install();
+            return -7;
+        }
         /* A callback that began before publication was disabled may have bound
          * a hook while we drained it. Preserve that successful install. */
         if (atomic_load_explicit(&hook_mask, memory_order_acquire) == 0) {
-            set_speed_continuous(1.0);
             unlock_install();
             return -3;
         }
         atomic_store_explicit(&image_filter_published, true, memory_order_release);
     }
 
+    /* A failed first admission has no clock history. Start accumulating
+     * offset only once a binding receipt proves the clock is in use. */
+    if (set_speed_continuous(speed) != 0) {
+        unlock_install();
+        return -7;
+    }
     atomic_store_explicit(&installed, true, memory_order_release);
     unlock_install();
     return 0;

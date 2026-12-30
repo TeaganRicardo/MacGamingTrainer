@@ -177,7 +177,19 @@ static void fixtureTick(void *unused) {
 }
 
 int fixtureDirectStart(const char *path, char *diagnostic, size_t capacity) {
+    const char *gate = getenv("MGT_DAVE_FIXTURE_INIT");
+    if (gate) {
+        FILE *entered = fopen(gate, "w");
+        assert(entered);
+        fclose(entered);
+        for (int i = 0; i < 2000 && access(gate, F_OK) == 0; ++i) usleep(10000);
+    }
     int status = fixtureStart(path, diagnostic, capacity);
+    if (gate && status == 0) {
+        FILE *completed = fopen(getenv("MGT_DAVE_FIXTURE_STARTED"), "w");
+        assert(completed);
+        fclose(completed);
+    }
     if (status != 0) return status;
     // Normal cold fixtures rely entirely on the shipped mailbox events.
     // Only the explicit upkeep fault needs to inject a simulated game frame.
