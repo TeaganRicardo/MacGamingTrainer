@@ -54,8 +54,76 @@ def check_runners(work: Path) -> None:
                 assert f"{platform}_checks_ok" in result.stdout
                 count = 0 if case == "empty" else 1
                 assert f"executed {count} of {count} scheduled" in result.stdout
+    _check_portable_slot(work)
     _check_portable_driver(work)
     _check_native_driver(work)
+
+
+def _check_portable_slot(work: Path) -> None:
+    tools = work / "Tools"
+    names = ("ordinary", "isolated", "last")
+    plan = work / "plan"
+    plan.write_text("".join(f"{name}.py\n" for name in names))
+    (tools / "test_platform.sh").write_text('[[ "$*" == *--native-numeric-coverage* ]] || cat "$PLAN"\n')
+    (tools / "generate_module_commands.sh").write_text('cmp "$PLAN" "${!#}"\n')
+    for name in names:
+        header = "# mgt-portable: isolated\n" if name == "isolated" else ""
+        (work / f"{name}.py").write_text(header + """
+import os, signal, sys, time
+from pathlib import Path
+name = Path(__file__).stem
+case = os.environ["RUNNER_CASE"]
+state = Path(os.environ["STATE"])
+def stop(*args):
+    (state / (name + ".stopped")).touch()
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stop)
+with (state / name).open("x") as receipt:
+    receipt.write(os.environ["HOME"])
+if case == "cancel":
+    signal.alarm(8)
+    signal.pause()
+if case == "kill-slot" and name == "isolated":
+    assert os.getppid() == os.getpgrp()
+    os.kill(os.getppid(), signal.SIGTERM)
+if name == "ordinary" and case != "serial":
+    deadline = time.monotonic() + 5
+    while not (state / "isolated").exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert (state / "isolated").exists()
+if name == case:
+    raise SystemExit(255)
+""")
+    for case in ("serial", "overlap", "isolated", "ordinary", "cancel", "kill-slot"):
+        state = work / ("slot-" + case)
+        state.mkdir()
+        command = ["bash", str(tools / "run_linux_checks.sh"), "--scope", "core"]
+        if case != "serial":
+            command.append("--overlap-offline")
+        env = dict(os.environ, PLAN=str(plan), RUNNER_CASE=case, STATE=str(state), GITHUB_STEP_SUMMARY=str(state / "summary"))
+        with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+            if case == "cancel":
+                deadline = time.monotonic() + 5
+                while not all((state / name).exists() for name in names[:2]) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                proc.terminate()
+            output, _ = proc.communicate(timeout=10)
+        if case == "cancel":
+            deadline = time.monotonic() + 2
+            while not all((state / f"{name}.stopped").exists() for name in names[:2]) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert proc.returncode == 143 and all((state / f"{name}.stopped").exists() for name in names[:2]), output
+            assert not (state / "last").exists()
+            continue
+        if case == "kill-slot":
+            assert proc.returncode == 2 and "linux_checks_ok" not in output, output
+            continue
+        homes = [(state / name).read_text() for name in names]
+        assert len(set(homes)) == (1 if case == "serial" else 2) and homes[0] == homes[2], homes
+        assert all(not Path(home).exists() for home in homes)
+        assert proc.returncode == int(case in names) and "executed 3 of 3 scheduled" in output, output
+        if case in names:
+            assert f"FAILED: {case}.py" in output, output
 
 
 def _check_portable_driver(work: Path) -> None:
@@ -71,6 +139,7 @@ def _check_portable_driver(work: Path) -> None:
     (tools / "run_linux_checks.sh").write_text(r"""
 set -eu
 [[ "$1" == --scope && "$(cat "$MGT_BINDING_TOOL")" == ready ]]
+if [[ "$2" == single ]]; then [[ "$3" == --overlap-offline ]]; else [[ "$#" == 2 ]]; fi
 cd "$RUNNER_TEMP"
 wait_for() {
   for ((tick=0; tick<300; tick++)); do
@@ -88,8 +157,8 @@ esac
 printf 'finish %s\n' "$2" >> events
 [[ "$2" != "$FAIL_SCOPE" ]] || exit 255
 """)
-    scopes = ["slow", "early", "next", "last"]
-    for case in ("passed", "early", "lint", "truncated", "swapped"):
+    for case in ("passed", "single", "early", "lint", "truncated", "swapped"):
+        scopes = ["single"] if case == "single" else ["slow", "early", "next", "last"]
         job = work / ("portable " + case)
         job.mkdir()
         lint = ["failure" if case == "lint" and s == "early" else "success" for s in scopes]
@@ -102,9 +171,9 @@ printf 'finish %s\n' "$2" >> events
         summary = job / "summary"
         result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=work, text=True,
                                 env=dict(os.environ, RUNNER_TEMP=str(job), GITHUB_STEP_SUMMARY=str(summary),
-                                         LANE_SCOPES=json.dumps(scopes), FAIL_SCOPE=case),
+                                         LANE_SCOPES=json.dumps(scopes), FAIL_SCOPE="early" if case == "early" else ""),
                                 capture_output=True, timeout=15)
-        assert result.returncode == int(case != "passed"), (case, result)
+        assert result.returncode == int(case not in {"passed", "single"}), (case, result)
         ran = {p.name[5:] for p in job.glob("seen-*")}
         if case in ("truncated", "swapped"):
             assert not ran and not summary.exists()
