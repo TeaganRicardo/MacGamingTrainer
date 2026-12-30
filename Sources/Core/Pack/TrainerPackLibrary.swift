@@ -668,8 +668,9 @@ final class TrainerFolderWatcher {
         init(_ folder: URL) {
             // FSEvents can use /private/var for a folder opened as /var.
             // Resolve the root once, since a deleted item no longer resolves.
-            let canonical = try? folder.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath
-            hiddenPrefixes = [folder.path + "/.", (canonical ?? folder.path) + "/."]
+            let resolved = folder.resolvingSymlinksInPath()
+            let canonical = try? resolved.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath
+            hiddenPrefixes = [folder.path + "/.", resolved.path + "/.", (canonical ?? resolved.path) + "/."]
         }
 
         func needsScan(_ path: String, flags: FSEventStreamEventFlags) -> Bool {

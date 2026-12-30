@@ -452,6 +452,11 @@ private func launchListing(_ packs: URL) throws {
     try Data().write(to: entry("f.zip"))
     try Data().write(to: entry("notes.txt"))
     try files.createSymbolicLink(at: entry("link"), withDestinationURL: entry("a"))
+    let alias = TrainerFolderWatcher.Listing(entry("link"))
+    let target = try entry("a").resourceValues(forKeys: [.canonicalPathKey]).canonicalPath ?? entry("a").path
+    guard !alias.needsScan(target + "/.active/local", flags: 0),
+          alias.needsScan(target + "/visible/.active", flags: 0)
+    else { fail("A linked Modules directory lost the boundary of its listing") }
 
     func check() throws -> [TrainerPackStore.Item] {
         let serial = try TrainerPackStore(directory: directory).items()
