@@ -147,9 +147,9 @@ static Object *dispatch(const Method *m, void *instance, void **args, Exception 
     else if (m == a->refresh) { if (!skipRefresh) threshold = 200 + weightOffset; ++refreshes; }
     else if (m == a->overweight) return number(&boolean, stillOverweight);
     else if (m == a->threshold) return decimal(threshold);
-    else if (m == a->set[TIPS] || m == a->set[OTHER_SALES]) {
+    else if (m == metricSet[TIPS] || m == metricSet[OTHER_SALES]) {
         assert(*(int32_t *)args[0] == a->main && o);
-        int *total = m == a->set[TIPS] ? &tips : &sales;
+        int *total = m == metricSet[TIPS] ? &tips : &sales;
         *total += *(int32_t *)args[1];
     } else if (m == a->update) {
         assert(*(int32_t *)args[0] == a->main);
@@ -189,14 +189,14 @@ static void prepare(void) {
         .tool = &toolType, .toolSlot = &toolSlot, .single = &singleType, .remaining = &seconds, .uses = &usesLeft,
         .customer = &manager, .main = 5,
         .object = &sender, .signal = &signalType, .camouflage = 8};
-    gameAPI.get[LOAD_LIMIT] = &getLimit;
-    gameAPI.set[LOAD_LIMIT] = &setMaximum;
-    gameAPI.get[GOLD] = &getGold;
-    gameAPI.set[GOLD] = &setGold;
+    metricGet[LOAD_LIMIT] = &getLimit;
+    metricSet[LOAD_LIMIT] = &setMaximum;
+    metricGet[GOLD] = &getGold;
+    metricSet[GOLD] = &setGold;
     static Method addTips, addSales;
-    gameAPI.set[TIPS] = &addTips;
-    gameAPI.set[OTHER_SALES] = &addSales;
-    gameAPI.set[STAMINA] = &setEnergy;
+    metricSet[TIPS] = &addTips;
+    metricSet[OTHER_SALES] = &addSales;
+    metricSet[STAMINA] = &setEnergy;
     dive.identity = &identify;
     signalManager.type = &signalType;
 #define STUB(field) static Method field; gameAPI.field = &field

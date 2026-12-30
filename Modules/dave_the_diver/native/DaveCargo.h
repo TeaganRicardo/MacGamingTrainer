@@ -15,8 +15,8 @@ static bool changeLimit(Object *box, float limit, float offset) {
     const Activity *a = &gameAPI;
     float base = limit - offset, current, threshold;
     return box && isfinite(base) && isfinite(offset) &&
-        setValue(a->setOffset, box, &offset) && setValue(a->set[LOAD_LIMIT], box, &base) &&
-        invoke(a->refresh, box, NULL) && readFloat(box, a->get[LOAD_LIMIT], &current) &&
+        setValue(a->setOffset, box, &offset) && setValue(metricSet[LOAD_LIMIT], box, &base) &&
+        invoke(a->refresh, box, NULL) && readFloat(box, metricGet[LOAD_LIMIT], &current) &&
         matches(LOAD_LIMIT, current, limit) && readFloat(box, a->threshold, &threshold) && threshold >= 0;
 }
 
@@ -69,8 +69,8 @@ static void readCargo(Scene *s, DaveFrame *f) {
     float value, offset, threshold;
     if ((!s->locks || (s->locks & DAVE_WEIGHT)) && a->refresh &&
         readFloat(box, a->threshold, &threshold) && threshold >= 0 &&
-        readFloat(box, a->get[LOAD_LIMIT], &value) && value > 0) {
-        if (a->set[LOAD_LIMIT] && a->setOffset && readFloat(box, a->limitOffset, &offset))
+        readFloat(box, metricGet[LOAD_LIMIT], &value) && value > 0) {
+        if (metricSet[LOAD_LIMIT] && a->setOffset && readFloat(box, a->limitOffset, &offset))
             daveRecord(f, LOAD_LIMIT, value);
         bool overweight;
         if (ruleReady(DAVE_WEIGHT) && readValue(a->overweight, box, &overweight, sizeof(overweight)) &&
@@ -81,7 +81,7 @@ static void readCargo(Scene *s, DaveFrame *f) {
     }
     if (s->locks) return;
     for (DaveMetric key = LOOT_PRICE; key <= CARGO_PRICE; key++) {
-        if (a->set[key] && readFloat(box, a->get[key], &value)) daveRecord(f, key, value);
+        if (metricSet[key] && readFloat(box, metricGet[key], &value)) daveRecord(f, key, value);
     }
 }
 
@@ -145,15 +145,15 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
     switch (key) {
         case GOLD:
             if ((f.readOnly & (1u << GOLD)) || !s->owner[GOLD] ||
-                !setInteger(s->owner[GOLD], a->set[GOLD], (int32_t)value)) return false;
+                !setInteger(s->owner[GOLD], metricSet[GOLD], (int32_t)value)) return false;
             if (s->goldPanel && a->refreshGold && flag(s->goldPanel, dive.enabled, true))
                 (void)invoke(a->refreshGold, s->goldPanel, NULL);
             return true;
         case BEI: case FLAME: case FOLLOWERS: case RESEARCH: case TRUST: case LIKES:
-            return setInteger(s->owner[key], a->set[key], (int32_t)value);
+            return setInteger(s->owner[key], metricSet[key], (int32_t)value);
         case LOAD_LIMIT: return setLimit(s->loot, f.value[LOAD_LIMIT], value);
-        case LOOT_PRICE: case CARGO_PRICE: return setValue(a->set[key], s->loot, &value);
-        case SERVING: return setValue(a->set[key], s->owner[key], &value);
+        case LOOT_PRICE: case CARGO_PRICE: return setValue(metricSet[key], s->loot, &value);
+        case SERVING: return setValue(metricSet[key], s->owner[key], &value);
         case ITEMS: return changeUses(s, (int32_t)value);
         case POWER: return changePower(s, f, value);
         case BATTERY: {
@@ -165,36 +165,38 @@ static bool editActivity(Scene *s, DaveFrame f, DaveMetric key, float value) {
         }
         case CHARM: {
             int32_t points = (int32_t)value;
-            return setValue(a->set[key], s->owner[key], &points);
+            return setValue(metricSet[key], s->owner[key], &points);
         }
         case TIPS: case OTHER_SALES: case WASABI: {
             int32_t place = a->main;
             int32_t delta = (int32_t)value - (int32_t)f.value[key];
             void *args[] = {&place, &delta};
             if (key == WASABI) return invoke(a->update, s->grater, args);
-            return invoke(a->set[key], s->owner[key], args);
+            return invoke(metricSet[key], s->owner[key], args);
         }
         case STAMINA: {
             float absolute = value * s->staminaMax;
-            return setValue(a->set[key], s->movement, &absolute);
+            return setValue(metricSet[key], s->movement, &absolute);
         }
         default: return false;
     }
+}
+
+static const DaveFlags sceneRules[] = {
+    DAVE_TOOLS, DAVE_CATCH, DAVE_MENU, DAVE_WASABI, DAVE_AMMO,
+    DAVE_DRONES, DAVE_TRAPS, DAVE_STAMINA, DAVE_PERFECT_SERVICE
+};
+
+static bool setSceneRule(DaveFlags bit, bool enable) {
+    return bit == DAVE_PERFECT_SERVICE ? setPerfectService(enable) : setRule(bit, enable);
 }
 
 static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
     bool changedOwner = effects.actor != f.actor || effects.profile != f.profile;
     // Release every scene rule before any cleanup that might fail.
     bool released = true;
-    if (changedOwner || !(mask & DAVE_TOOLS)) released &= setRule(DAVE_TOOLS, false);
-    if (changedOwner || !(mask & DAVE_CATCH)) released &= setRule(DAVE_CATCH, false);
-    if (changedOwner || !(mask & DAVE_MENU)) released &= setRule(DAVE_MENU, false);
-    if (changedOwner || !(mask & DAVE_WASABI)) released &= setRule(DAVE_WASABI, false);
-    if (changedOwner || !(mask & DAVE_AMMO)) released &= setRule(DAVE_AMMO, false);
-    if (changedOwner || !(mask & DAVE_DRONES)) released &= setRule(DAVE_DRONES, false);
-    if (changedOwner || !(mask & DAVE_TRAPS)) released &= setRule(DAVE_TRAPS, false);
-    if (changedOwner || !(mask & DAVE_STAMINA)) released &= setRule(DAVE_STAMINA, false);
-    if (changedOwner || !(mask & DAVE_PERFECT_SERVICE)) released &= setPerfectService(false);
+    for (size_t i = 0; i < sizeof(sceneRules) / sizeof(*sceneRules); ++i)
+        if (changedOwner || !(mask & sceneRules[i])) released &= setSceneRule(sceneRules[i], false);
     if (changedOwner || !(mask & DAVE_WEIGHT)) {
         bool restored = setRule(DAVE_WEIGHT, false);
         // Re-evaluate the actual load only for the same diver. The next
@@ -243,16 +245,9 @@ static bool applyEffects(Scene *s, DaveFrame f, DaveFlags mask) {
             return false;
         }
     }
-    if ((changed & mask & DAVE_TOOLS) && !setRule(DAVE_TOOLS, true)) return false;
-    // Completing a fight can award the first catch synchronously.
-    if ((changed & mask & DAVE_CATCH) && !setRule(DAVE_CATCH, true)) return false;
-    if ((changed & mask & DAVE_MENU) && !setRule(DAVE_MENU, true)) return false;
-    if ((changed & mask & DAVE_WASABI) && !setRule(DAVE_WASABI, true)) return false;
-    if ((changed & mask & DAVE_AMMO) && !setRule(DAVE_AMMO, true)) return false;
-    if ((changed & mask & DAVE_DRONES) && !setRule(DAVE_DRONES, true)) return false;
-    if ((changed & mask & DAVE_TRAPS) && !setRule(DAVE_TRAPS, true)) return false;
-    if ((changed & mask & DAVE_STAMINA) && !setRule(DAVE_STAMINA, true)) return false;
-    if ((changed & mask & DAVE_PERFECT_SERVICE) && !setPerfectService(true)) return false;
+    // Install Catch before finishing the harpoon fight, which can award a catch synchronously.
+    for (size_t i = 0; i < sizeof(sceneRules) / sizeof(*sceneRules); ++i)
+        if ((changed & mask & sceneRules[i]) && !setSceneRule(sceneRules[i], true)) return false;
     if ((mask & DAVE_HARPOON) && f.harpoonFight && !finishHarpoon(s->player)) {
         if (changed & mask & DAVE_CATCH) (void)setRule(DAVE_CATCH, false);
         return false;

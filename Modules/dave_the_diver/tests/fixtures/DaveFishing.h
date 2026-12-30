@@ -104,7 +104,7 @@ static Object *serviceDispatch(const Method *m, void *target, void **args, Excep
         assert(*(int *)args[0] == gameAPI.main);
         return allocate(&graterType);
     }
-    if (m == gameAPI.get[WASABI]) return number(&integer, portions);
+    if (m == metricGet[WASABI]) return number(&integer, portions);
     if (m == gameAPI.nowRank) return allocate(&cookStarEntity);
     if (m->owner == &snsSingleton && !strcmp(m->name, "get_Instance")) return allocate(&snsType);
     if (m->owner == &cookStar && !strcmp(m->name, "get_WasabiAmount")) return number(&integer, 3);

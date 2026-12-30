@@ -15,7 +15,6 @@ typedef struct {
     const Method *operation, *open, *move, *moveData, *grater, *update, *nowRank, *portions;
     const Method *limitOffset, *setOffset, *refresh, *threshold, *overweight, *player;
     const Method *findAll, *length, *at, *waitFood, *waitDrink, *waitSpeed, *setWaitSpeed, *customerPlace, *staffPlace;
-    const Method *get[METRIC_COUNT], *set[METRIC_COUNT];
     int32_t lobby, restaurant, title, main, camouflage;
     bool rooms, dining, hasSignal, places;
 } Activity;
@@ -55,13 +54,6 @@ static Object *member(Object *owner, const char *name, Class *expected) {
     return field ? engine.field_get_value_object(field, owner) : NULL;
 }
 
-static bool invoke(const Method *m, Object *target, void **args) {
-    if (!m) return false;
-    Exception *error = NULL;
-    engine.runtime_invoke(m, target, args, &error);
-    return !error;
-}
-
 static bool unpack(Object *box, Class *type, void *out, size_t size) {
     if (!box || engine.object_get_class(box) != type) return false;
     void *value = engine.object_unbox(box);
@@ -87,9 +79,7 @@ static bool setInteger(Object *owner, const Method *setter, int32_t number) {
 }
 
 static void property(DaveMetric key, Class *owner, Class *type, const char *get, const char *set) {
-    if (!owner || !type) return;
-    gameAPI.get[key] = method(owner, get, false, type, NULL);
-    gameAPI.set[key] = method(owner, set, false, gameAPI.empty, type);
+    if (owner && type) bindProperty(key, owner, type, gameAPI.empty, get, set);
 }
 
 #include "DaveProtection.h"
@@ -202,7 +192,7 @@ static void readGold(Scene *scene, DaveFrame *f, Object *player) {
     Object *info = call(a->gameInfo, scene->save, NULL);
     bool blueHole = info && flag(info, a->isJungle, false);
     int32_t amount, displayed;
-    bool wallet = blueHole && integerProperty(player, a->get[GOLD], &amount) &&
+    bool wallet = blueHole && integerProperty(player, metricGet[GOLD], &amount) &&
                   amount >= 0 && amount <= 9999999;
     Object *panel = a->zoneGold ? findActive(a->goldPanel) : NULL;
     if (!panel && a->findPanel && a->zoneGold) {
@@ -221,23 +211,25 @@ static void readGold(Scene *scene, DaveFrame *f, Object *player) {
             return;
         }
     } else if (!wallet) return;
-    if (a->set[GOLD]) scene->owner[GOLD] = player;
+    if (metricSet[GOLD]) scene->owner[GOLD] = player;
     else f->readOnly |= 1u << GOLD;
     daveRecord(f, GOLD, amount);
 }
 
 // GetGameSave can return an object on the title screen. Require affirmative
 // loading evidence before using its identity to authorize stored values.
-static bool readSaveIdentity(Scene *scene, DaveFrame *f) {
+static Object *loadedSave(bool *unloaded) {
     const Activity *a = &gameAPI;
     Object *system = existing(a->saveSystem);
     uint8_t loaded;
-    if (!system || !readValue(a->gameLoaded, system, &loaded, sizeof(loaded))) return false;
-    if (loaded != 1) {
-        f->saveUnloaded = loaded == 0;
-        return false;
-    }
-    Object *save = call(a->save, NULL, NULL);
+    if (!system || !readValue(a->gameLoaded, system, &loaded, sizeof(loaded))) return NULL;
+    if (unloaded) *unloaded = loaded == 0;
+    return loaded == 1 ? call(a->save, NULL, NULL) : NULL;
+}
+
+static bool readSaveIdentity(Scene *scene, DaveFrame *f) {
+    const Activity *a = &gameAPI;
+    Object *save = loadedSave(&f->saveUnloaded);
     if (!save) return false;
     Object *hash = call(a->hash, NULL, (void *[]){save});
     if (!unpack(hash, a->integer, &f->profile, sizeof(f->profile)) || !f->profile) return false;
@@ -259,7 +251,7 @@ static void readBalances(Scene *scene, DaveFrame *f) {
         DaveMetric key = balances[i];
         Object *owner = key == LIKES ? sushi : key == FOLLOWERS ? sns : player;
         int32_t amount;
-        if (a->set[key] && integerProperty(owner, a->get[key], &amount) &&
+        if (metricSet[key] && integerProperty(owner, metricGet[key], &amount) &&
             amount >= 0 && amount <= 16777216) {
             scene->owner[key] = owner;
             daveRecord(f, key, amount);

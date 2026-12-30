@@ -90,24 +90,18 @@ static bool bindDive(char *error, size_t size) {
     dive.breath = method(player, "get_BreathHandler", false, handler, NULL);
     dive.surface = method(handler, "get_isAboveSealevel", false, boolean, NULL);
     dive.tutorial = method(handler, "get_IsDoingTutorial", false, boolean, NULL);
-    dive.hp = method(handler, "get_HP", false, single, NULL);
-    dive.maximum = method(handler, "get_MaxHP", false, single, NULL);
+    metricGet[AIR] = method(handler, "get_HP", false, single, NULL);
+    metricGet[CAPACITY] = method(handler, "get_MaxHP", false, single, NULL);
     dive.depleting = method(handler, "get_IsOxygenDepleting", false, boolean, NULL);
     dive.immune = method(handler, "get_ImmuneDamage", false, boolean, NULL);
-    dive.set[AIR] = method(handler, "SetHP", false, empty, single);
-    dive.set[CAPACITY] = method(handler, "SetCustomMaxHP", false, empty, single);
-    dive.get[DRONES] = method(player, "get_AvailableLiftDroneCount", false, integer, NULL);
-    dive.set[DRONES] = method(player, "set_AvailableLiftDroneCount", false, empty, integer);
-    dive.get[TRAPS] = method(player, "get_AvailableCrabTrapCount", false, integer, NULL);
-    dive.set[TRAPS] = method(player, "set_AvailableCrabTrapCount", false, empty, integer);
-    dive.get[SWIM] = method(player, "get_AbilitySpeedParam", false, single, NULL);
-    dive.set[SWIM] = method(player, "set_AbilitySpeedParam", false, empty, single);
-    dive.get[DEPTH] = method(player, "get_DiveMaxDepthParameter", false, single, NULL);
-    dive.set[DEPTH] = method(player, "set_DiveMaxDepthParameter", false, empty, single);
-    dive.get[HIT_GRACE] = method(player, "get_InvicibleDuration", false, single, NULL);
-    dive.set[HIT_GRACE] = method(player, "set_InvicibleDuration", false, empty, single);
-    dive.get[BREATH_TIME] = method(handler, "get_BreathTimeParameter", false, single, NULL);
-    dive.set[BREATH_TIME] = method(handler, "set_BreathTimeParameter", false, empty, single);
+    metricSet[AIR] = method(handler, "SetHP", false, empty, single);
+    metricSet[CAPACITY] = method(handler, "SetCustomMaxHP", false, empty, single);
+    bindProperty(DRONES, player, integer, empty, "get_AvailableLiftDroneCount", "set_AvailableLiftDroneCount");
+    bindProperty(TRAPS, player, integer, empty, "get_AvailableCrabTrapCount", "set_AvailableCrabTrapCount");
+    bindProperty(SWIM, player, single, empty, "get_AbilitySpeedParam", "set_AbilitySpeedParam");
+    bindProperty(DEPTH, player, single, empty, "get_DiveMaxDepthParameter", "set_DiveMaxDepthParameter");
+    bindProperty(HIT_GRACE, player, single, empty, "get_InvicibleDuration", "set_InvicibleDuration");
+    bindProperty(BREATH_TIME, handler, single, empty, "get_BreathTimeParameter", "set_BreathTimeParameter");
     Class *inventory = engine.class_from_name(game, "", "InstanceItemInventory");
     Class *equipment = engine.class_from_name(game, "", "EquipmentType");
     Class *item = engine.class_from_name(game, "", "InstanceItemHandler");
@@ -117,20 +111,20 @@ static bool bindDive(char *error, size_t size) {
         dive.inventory = method(player, "get_CurrentInstanceItemInventory", false, inventory, NULL);
         dive.handler = method(inventory, "GetHandler", false, item, equipment);
         dive.spec = method(dive.gun, "get_GunSpec", false, spec, NULL);
-        dive.ammo = method(dive.gun, "GetAmmo", false, integer, NULL);
+        metricGet[ROUNDS] = method(dive.gun, "GetAmmo", false, integer, NULL);
         dive.base = method(spec, "get_AmmoCount", false, integer, NULL);
-        dive.extra = method(dive.gun, "get_addedMaxAmmo", false, integer, NULL);
-        dive.setAmmo = method(dive.gun, "ForceSetBulletCount", false, empty, integer);
-        dive.set[MAGAZINE] = method(dive.gun, "set_addedMaxAmmo", false, empty, integer);
+        metricGet[MAGAZINE] = method(dive.gun, "get_addedMaxAmmo", false, integer, NULL);
+        metricSet[ROUNDS] = method(dive.gun, "ForceSetBulletCount", false, empty, integer);
+        metricSet[MAGAZINE] = method(dive.gun, "set_addedMaxAmmo", false, empty, integer);
         Field *slot = engine.class_get_field_from_name(equipment, "Gun");
         if (slot && engine.class_from_type(engine.field_get_type(slot)) == equipment && dive.inventory &&
-            dive.handler && dive.spec && dive.ammo && dive.base && dive.extra && dive.setAmmo && dive.set[MAGAZINE]) {
+            dive.handler && dive.spec && metricGet[ROUNDS] && dive.base && metricGet[MAGAZINE] && metricSet[ROUNDS] && metricSet[MAGAZINE]) {
             engine.field_static_get_value(slot, &dive.gunSlot);
             dive.hasGun = true;
         }
     }
-    if (!dive.set[AIR] || !dive.set[CAPACITY] || !dive.find || !dive.identity || !dive.enabled || !dive.initialized || !dive.itemsLoaded ||
-        !dive.breath || !dive.surface || !dive.tutorial || !dive.hp || !dive.maximum ||
+    if (!metricSet[AIR] || !metricSet[CAPACITY] || !dive.find || !dive.identity || !dive.enabled || !dive.initialized || !dive.itemsLoaded ||
+        !dive.breath || !dive.surface || !dive.tutorial || !metricGet[AIR] || !metricGet[CAPACITY] ||
         !dive.depleting || !dive.immune) {
         snprintf(error, size, "Missing Unity diving methods");
         return false;
@@ -163,8 +157,8 @@ static void readWeapon(Scene *scene, DaveFrame *frame) {
     Object *spec = call(dive.spec, gun, NULL);
     uint32_t instance = identity(gun), model = identity(spec);
     int32_t rounds, base, extra;
-    if (!instance || !model || !readValue(dive.ammo, gun, &rounds, sizeof(rounds)) ||
-        !readValue(dive.base, spec, &base, sizeof(base)) || !readValue(dive.extra, gun, &extra, sizeof(extra)) ||
+    if (!instance || !model || !readValue(metricGet[ROUNDS], gun, &rounds, sizeof(rounds)) ||
+        !readValue(dive.base, spec, &base, sizeof(base)) || !readValue(metricGet[MAGAZINE], gun, &extra, sizeof(extra)) ||
         base <= 0 || extra < 0 || base > INT32_MAX - extra || rounds < 0 || rounds > base + extra) return;
     scene->gun = gun;
     frame->weapon = ((uint64_t)instance << 32) | model;
@@ -189,8 +183,8 @@ static DaveFrame sampleDive(Scene *scene) {
     uint32_t actor = identity(player), gauge = identity(breath);
     float hp, maximum;
     bool depleting, immune;
-    if (!actor || !gauge || !readValue(dive.hp, breath, &hp, sizeof(hp)) || !(hp > 0) ||
-        !readValue(dive.maximum, breath, &maximum, sizeof(maximum)) || !(hp <= maximum && isfinite(maximum)) ||
+    if (!actor || !gauge || !readValue(metricGet[AIR], breath, &hp, sizeof(hp)) || !(hp > 0) ||
+        !readValue(metricGet[CAPACITY], breath, &maximum, sizeof(maximum)) || !(hp <= maximum && isfinite(maximum)) ||
         !readValue(dive.depleting, breath, &depleting, sizeof(depleting)) ||
         !readValue(dive.immune, breath, &immune, sizeof(immune))) return frame;
     scene->player = player;
@@ -204,10 +198,10 @@ static DaveFrame sampleDive(Scene *scene) {
     for (DaveMetric key = DRONES; key <= BREATH_TIME; key++) {
         if (scene->locks && !(key == DRONES && (scene->locks & DAVE_DRONES)) &&
             !(key == TRAPS && (scene->locks & DAVE_TRAPS))) continue;
-        if (!dive.get[key] || !dive.set[key]) continue;
+        if (!metricGet[key] || !metricSet[key]) continue;
         if (key == DRONES || key == TRAPS) {
             int32_t count;
-            if (readValue(dive.get[key], player, &count, sizeof(count)) && count >= 0) {
+            if (readValue(metricGet[key], player, &count, sizeof(count)) && count >= 0) {
                 daveRecord(&frame, key, count);
                 DaveFlags bit = key == DRONES ? DAVE_DRONES : DAVE_TRAPS;
                 if (ruleReady(bit)) frame.supported |= bit;
@@ -215,7 +209,7 @@ static DaveFrame sampleDive(Scene *scene) {
         } else {
             float value;
             Object *owner = key == BREATH_TIME ? breath : player;
-            if (readValue(dive.get[key], owner, &value, sizeof(value)) && isfinite(value))
+            if (readValue(metricGet[key], owner, &value, sizeof(value)) && isfinite(value))
                 daveRecord(&frame, key, value);
         }
     }
@@ -283,23 +277,23 @@ static bool editDive(DaveFrame expected, DaveMetric key, float value) {
     for (size_t i = 0; i < SUPPLY_COUNT; i++)
         if (key == supplies[i].field) scene.locks = supplies[i].bit;
     DaveFrame frame = sample(&scene);
-    if (!frame.actor || !sameScene(frame, expected) || !(frame.metrics & (1u << key))) return false;
-    if (!sameSource(key, frame, expected) || (frame.readOnly & (1u << key))) return false;
+    if (!frame.actor || !sameMetricOwner(key, frame, expected) ||
+        !(frame.metrics & (1u << key)) || (frame.readOnly & (1u << key))) return false;
     if (key >= LOAD_LIMIT) return editActivity(&scene, frame, key, value);
     if (key == ROUNDS || key == MAGAZINE) {
         if (!scene.gun || frame.weapon != expected.weapon) return false;
         int32_t amount = (int32_t)value;
-        if (key == ROUNDS) return setValue(dive.setAmmo, scene.gun, &amount);
+        if (key == ROUNDS) return setValue(metricSet[ROUNDS], scene.gun, &amount);
         amount -= frame.base_rounds;
-        return amount >= 0 && dive.set[MAGAZINE] && setValue(dive.set[MAGAZINE], scene.gun, &amount);
+        return amount >= 0 && metricSet[MAGAZINE] && setValue(metricSet[MAGAZINE], scene.gun, &amount);
     }
-    if (!dive.set[key]) return false;
+    if (!metricSet[key]) return false;
     if (key == DRONES || key == TRAPS) {
         int32_t count = (int32_t)value;
-        return setValue(dive.set[key], scene.player, &count);
+        return setValue(metricSet[key], scene.player, &count);
     }
     Object *owner = key == AIR || key == CAPACITY || key == BREATH_TIME ? scene.breath : scene.player;
-    return setValue(dive.set[key], owner, &value);
+    return setValue(metricSet[key], owner, &value);
 }
 
 static bool updateEffects(DaveFrame expected, DaveFlags mask) {
