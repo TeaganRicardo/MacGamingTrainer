@@ -602,6 +602,9 @@ import os
 import sys
 from macos_fixture_policy import launch_fixture
 
+if not __debug__:
+    sys.exit("The test runner disabled Python assertions")
+
 MODE = os.environ["NUMERIC_FIXTURE_MODE"]
 
 def child(code, journey="unbundled.numeric"):
@@ -644,7 +647,9 @@ elif MODE == "verified":
     subprocess.run(["git", "-C", root, "add", "Modules"], check=True)
     linux_only = coverage()
     assert linux_only.returncode == 2 and "unbundled: no tracked macOS test" in linux_only.stderr, linux_only
-    base_env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent), NUMERIC_FIXTURE_MODE="empty")
+    # Both drivers must execute assertions even if the calling shell requests -O.
+    base_env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent), PYTHONOPTIMIZE="1",
+                    NUMERIC_FIXTURE_MODE="empty")
 
     def runner(script, env=base_env):
         return subprocess.run(

@@ -197,9 +197,11 @@ enum HadesPackParity: MountedPackParityOwner {
         }
         journey.changeLanguage(.en)
 
-        nativeShortcutLanes(journey, model: model)
-        try inventoryAndRecovery(journey, context: context, model: model)
-        try save(journey, context: context, model: model)
+        // Drain the closed AppKit windows before the next phase changes the
+        // same observed model. The main workbench stays mounted throughout.
+        autoreleasepool { nativeShortcutLanes(journey, model: model) }
+        try autoreleasepool { try inventoryAndRecovery(journey, context: context, model: model) }
+        try autoreleasepool { try save(journey, context: context, model: model) }
         // The closed save workspace is released first; until then the page refuses Disable All.
         journey.wait("released save workspace") { model.disableAllIssue == nil && settled() }
         model.performShortcut("disableAll", play: { _ in })
@@ -300,9 +302,12 @@ enum HadesPackParity: MountedPackParityOwner {
         let ids = assignments.map(\.0) + ["spawnSpecial"]
         let old = ids.map { ($0, model.shortcuts.store.chord(.init(rawValue: $0))) }
         defer {
+            window.contentView = nil
+            window.close()
+            journey.require(host.window == nil && journey.host.window === journey.window,
+                            "closing the shortcut probe must leave only the main Hades page mounted")
             for (id, chord) in old { journey.require(model.setShortcut(id, chord: chord) == .applied, "restore shortcut " + id) }
             if !expanded { model.expandedSections.remove("values") }
-            window.close()
             journey.changeLanguage(.en)
         }
         for (id, chord) in assignments {

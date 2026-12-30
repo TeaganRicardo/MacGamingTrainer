@@ -24,7 +24,7 @@ ROUTER_SCRATCH = tempfile.TemporaryDirectory(prefix="mgt-native-ci-router-")
 ROUTER = Path(ROUTER_SCRATCH.name) / "router"
 subprocess.run([
     "swiftc", "-whole-module-optimization", "-num-threads", "4", *sorted((REPO / "Tools/CIRouting").glob("*.swift")),
-    *(REPO / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")),
+    *(REPO / "Tools/BuildSupport" / f"{name}.swift" for name in ("Manifest", "ProductInputPaths", "ModuleManifestContract", "MetadataJSON", "SupportedBuild")),
     "-o", ROUTER,
 ], check=True, timeout=90)
 

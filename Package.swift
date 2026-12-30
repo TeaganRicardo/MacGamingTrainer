@@ -23,8 +23,10 @@ let commonTargets: [Target] = [
                       swiftSettings: strict, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")],
                       plugins: bindings),
     .plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: [.product(name: "BindingGenerator", package: "tools")]),
-    .target(name: "TrainerBackendCore", path: "Sources/Backend/State", sources: ["BackendFiles.swift"],
-            swiftSettings: strict, plugins: bindings),
+    // The two links keep this private storage module separate from the
+    // Worker-specific state sources and compile the originals directly.
+    .target(name: "TrainerBackendCore", path: "Plugins/TrainerBackendCore",
+            sources: ["BackendFiles.swift", "TrainerJSON.swift"], swiftSettings: strict),
     .executableTarget(name: "ReferenceFixtureWorker", dependencies: ["TrainerBackendCore"] + native,
                       path: "ContractFixtures/reference_module/worker", swiftSettings: strict, plugins: bindings),
     .plugin(name: "SaveProbeSources", capability: .buildTool(), path: "tests/SwiftPMPlugins/SaveProbeSources"),

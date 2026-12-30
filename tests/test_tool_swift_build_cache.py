@@ -175,6 +175,13 @@ class NativeWorkerRouteTests(unittest.TestCase):
 
 
 class FixtureWorkerBuildTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Only the read-only CLI is shared. Every project and Worker cache is private.
+        tools = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tools.cleanup)
+        cls.tool = compile_build_tool(Path(tools.name) / "tool")
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -249,12 +256,14 @@ class FixtureWorkerBuildTests(unittest.TestCase):
     def product(self, mode="debug"):
         return self.root / "scratch" / GAME / mode / PRODUCT
 
-    def test_development_worker_uses_its_target_and_private_header_cache(self):
-        tool = compile_build_tool(self.root / "tool")
+    def test_development_worker_target_runtime_snapshot_and_private_header_cache(self):
+        module = self.declaration.parent
+        script = module / "resources/example.lua"
+        script.write_text("return 1\n")
         declaration = json.loads(self.declaration.read_bytes())
         declaration["buildRequirements"]["minimumMacOS"] = "14.6"
+        declaration["appResources"].append({"source": "resources/example.lua", "destination": "scripts/example.lua"})
         self.declaration.write_text(json.dumps(declaration))
-        output = self.root / "worker"
         log = self.root / "compiler.jsonl"
         wrapper = self.root / "swiftc"
         wrapper.write_text(f"#!{sys.executable}\n" + r"""
@@ -269,22 +278,39 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
                    COMPILER_LOG=str(log), REAL_COMPILER=shutil.which("swiftc"))
         env.pop("SDKROOT", None)
 
-        def build():
-            result = subprocess.run([tool, "build-development-worker", self.project, GAME, output],
+        def build(output, *options):
+            result = subprocess.run([self.tool, "build-development-worker", self.project, GAME, output, *options],
                                     env=env, capture_output=True, text=True, check=True)
             return json.loads(result.stdout)
 
-        report = build()
+        first = self.root / "first" / "worker"
+        report = build(first, "--snapshot-runtime")
+        self.assertEqual(report["action"], "cold")
+        self.assertEqual(self.read(first), "debug ordinary 1 1")
+        resources = {item["destination"]: module / item["source"] for item in declaration["appResources"]}
+        resources["module.json"] = self.declaration
+        for destination, source in resources.items():
+            with self.subTest(path=destination):
+                self.assertEqual((first.parent / "runtime" / destination).read_bytes(), source.read_bytes())
+
+        output = self.root / "second" / "worker"
+        script.write_text("return 2\n")
+        self.assertEqual(build(output, "--snapshot-runtime")["action"], "relink")
+        self.assertEqual((first.parent / "runtime/scripts/example.lua").read_text(), "return 1\n")
+        self.assertEqual((output.parent / "runtime/scripts/example.lua").read_bytes(), script.read_bytes())
+
+        # Establish an unchanged default invocation before changing only the header.
+        self.assertEqual(build(output)["action"], "no-op")
         self.assertEqual(self.read(output), "debug ordinary 1 1")
         stamp = self.header.stat()
         self.write_header(2)
         os.utime(self.header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-        self.assertEqual(build()["action"], "cold")
+        self.assertEqual(build(output)["action"], "cold")
         self.assertEqual(self.read(output), "debug ordinary 1 2")
         invocations = [json.loads(row) for row in log.read_text().splitlines()]
         compiles = [(args, sdk) for args, sdk in invocations if "-c" in args]
         links = [(args, sdk) for args, sdk in invocations if "-o" in args and "-c" not in args]
-        self.assertEqual((len(compiles), len(links)), (2, 2))
+        self.assertEqual((len(compiles), len(links)), (4, 3))
         for args, _ in compiles:
             with self.subTest(phase="compile"):
                 cache = Path(args[args.index("-module-cache-path") + 1])
@@ -296,28 +322,6 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
                     self.assertEqual(args[args.index("-target") + 1], f"{platform.machine()}-apple-macosx14.6")
                     self.assertEqual(args[args.index("-sdk") + 1], sdk)
 
-    def test_development_snapshot_copies_every_declared_resource(self):
-        tool = compile_build_tool(self.root / "tool")
-        module = self.declaration.parent
-        script = module / "resources/example.lua"
-        script.write_text("return 1\n")
-        raw = json.loads(self.declaration.read_bytes())
-        raw["appResources"].append({"source": "resources/example.lua", "destination": "scripts/example.lua"})
-        self.declaration.write_text(json.dumps(raw))
-        resources = {item["destination"]: module / item["source"] for item in raw["appResources"]}
-        resources["module.json"] = self.declaration
-        args = [tool, "build-development-worker", self.project, GAME]
-        first = self.root / "first" / "worker"
-        subprocess.run([*args, first, "--snapshot-runtime"], check=True)
-        for destination, source in resources.items():
-            with self.subTest(path=destination):
-                self.assertEqual((first.parent / "runtime" / destination).read_bytes(), source.read_bytes())
-        second = self.root / "second" / "worker"
-        script.write_text("return 2\n")
-        subprocess.run([*args, second, "--snapshot-runtime"], check=True)
-        self.assertEqual((first.parent / "runtime/scripts/example.lua").read_text(), "return 1\n")
-        self.assertEqual((second.parent / "runtime/scripts/example.lua").read_bytes(), script.read_bytes())
-
     def test_standalone_worker_target_uses_the_selected_module(self):
         # A standalone export has no app.json: its own floor must win over the
         # build machine. Linux workers remain native unless the caller opts in.
@@ -328,11 +332,10 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         compiler = self.root / "argv-swiftc"
         compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\nprintf "%s" "$SDKROOT" > "$ARGV_LOG.sdk"\n')
         compiler.chmod(0o755)
-        tool = subprocess.check_output(["bash", ROOT / "Tools/BuildSupport/run.sh", "--tool-path"], text=True).strip()
         log, sdk = self.root / "argv", str(self.root / "Standalone.sdk")
 
         def flags(*options, sdk_root=sdk):
-            subprocess.run([tool, "build-swift-worker", self.project, GAME, self.worker / "output",
+            subprocess.run([self.tool, "build-swift-worker", self.project, GAME, self.worker / "output",
                             "--compiler", compiler, "--typecheck", *options], check=True,
                            env=dict(os.environ, ARGV_LOG=str(log), SDKROOT=sdk_root))
             return log.read_text().splitlines()
@@ -355,7 +358,6 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         self.assertEqual(explicit[explicit.index("-target") + 1], "arm64-apple-macosx24.1")
 
     def test_concurrent_app_builds_publish_one_complete_worker_slice(self):
-        tool = compile_build_tool(self.root / "tool")
         batch = self.root / "batch"
         selection = self.root / "selection.json"
         selection.write_text(json.dumps({"swiftWorkerIDs": [GAME], "frontend": {
@@ -378,7 +380,7 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"complete")
         compiler.chmod(0o755)
 
         def assemble(destination):
-            result = subprocess.run([tool, "build-swift-workers", selection, destination, compiler],
+            result = subprocess.run([self.tool, "build-swift-workers", selection, destination, compiler],
                                     env=dict(os.environ, MGT_BUILD_ROOT=str(self.project), MGT_APP_WORKER_BATCH=str(batch)),
                                     timeout=20, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -390,7 +392,7 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"complete")
         compiler.unlink()
         assemble(self.root / "from-cache")
 
-    def test_warm_reuse_and_inputs_change_the_worker(self):
+    def test_fixture_worker_cache_reuse_invalidation_and_recovery(self):
         # The native cache must not change identity when the directory is
         # created beneath an alias and is subsequently accessed directly.
         alias = self.root / "scratch-parent-alias"
@@ -431,13 +433,15 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"complete")
             self.assertEqual(self.read(header_edit), "debug ordinary 2 4")
             native_value = 7
         self.configure_name("alternate")
-        self.assertEqual(self.read(self.build("manifest-input")), f"debug alternate 2 {native_value}")
+        debug = self.build("manifest-input")
+        self.assertEqual(self.read(debug), f"debug alternate 2 {native_value}")
         self.assertEqual(self.read(self.build("optimized", optimize=True)), f"release alternate 2 {native_value}")
         self.assertTrue(self.product("release").is_file())
+        self.check_relink_and_failed_publish(debug, native_value)
         self.assertEqual(self.read(first), "debug ordinary 1 1")
 
-    def test_missing_product_relinks_and_failed_compile_does_not_publish(self):
-        previous = self.build("current").read_bytes()
+    def check_relink_and_failed_publish(self, output, native_value):
+        previous = output.read_bytes()
         artifact = self.product()
         objects = artifact.parent / "incremental/objects"
 
@@ -448,14 +452,14 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"complete")
         before = object_identity()
         self.assertTrue(before)
         artifact.unlink()
-        output = self.build("current")
+        self.build(output.name)
         self.assertEqual(object_identity(), before)
         self.assertEqual(output.read_bytes(), previous)
         self.assertEqual(artifact.read_bytes(), output.read_bytes())
-        self.assertEqual(self.read(output), "debug ordinary 1 1")
+        self.assertEqual(self.read(output), f"debug alternate 2 {native_value}")
         self.source.write_text("let swiftValue: Int = invalidFixtureValue\n")
         with self.assertRaises(subprocess.CalledProcessError):
-            self.build("current")
+            self.build(output.name)
         self.assertEqual(output.read_bytes(), previous)
         failed = self.root / "not-published"
         self.assertFalse(failed.exists())
@@ -463,7 +467,7 @@ Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"complete")
             self.build(failed.name)
         self.assertFalse(failed.exists())
         self.source.write_text("let swiftValue = 3\n")
-        self.assertEqual(self.read(self.build("current")), "debug ordinary 3 1")
+        self.assertEqual(self.read(self.build(output.name)), f"debug alternate 3 {native_value}")
 
 
 class SwiftWorkerRouteTests(unittest.TestCase):

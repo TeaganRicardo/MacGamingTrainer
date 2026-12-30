@@ -54,7 +54,80 @@ def check_runners(work: Path) -> None:
                 assert f"{platform}_checks_ok" in result.stdout
                 count = 0 if case == "empty" else 1
                 assert f"executed {count} of {count} scheduled" in result.stdout
+    _check_portable_driver(work)
     _check_native_driver(work)
+
+
+def _check_portable_driver(work: Path) -> None:
+    workflow = (ROOT / ".github/workflows/build2-macos.yml").read_text()
+    step = workflow.split("      - name: Run portable tests\n", 1)[1].split("\n  backend-contracts:", 1)[0]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+    tools = work / "Tools"
+    (tools / "BuildSupport").mkdir()
+    (tools / "BuildSupport/run.sh").write_text('[[ "$1" == --tool-path ]]\n')
+    (tools / "compile_binding_tool.sh").write_text('echo ready > "$2"\n')
+    # Hold the first worker until the third scope runs. The other worker must
+    # be able to take it after the second finishes, even on a failed check.
+    (tools / "run_linux_checks.sh").write_text(r"""
+set -eu
+[[ "$1" == --scope && "$(cat "$MGT_BINDING_TOOL")" == ready ]]
+cd "$RUNNER_TEMP"
+wait_for() {
+  for ((tick=0; tick<300; tick++)); do
+    [[ ! -e "seen-$1" ]] || return 0
+    sleep 0.01
+  done
+  return 2
+}
+printf 'start %s\n' "$2" >> events
+: > "seen-$2"
+case "$2" in
+  slow) wait_for next ;;
+  early) wait_for slow ;;
+esac
+printf 'finish %s\n' "$2" >> events
+[[ "$2" != "$FAIL_SCOPE" ]] || exit 255
+""")
+    scopes = ["slow", "early", "next", "last"]
+    for case in ("passed", "early", "lint", "truncated", "swapped"):
+        job = work / ("portable " + case)
+        job.mkdir()
+        lint = ["failure" if case == "lint" and s == "early" else "success" for s in scopes]
+        rows = [f"{s}\t{value}\n" for s, value in zip(scopes, lint)]
+        if case == "truncated":
+            rows.pop()
+        elif case == "swapped":
+            rows[1], rows[2] = rows[2], rows[1]
+        (job / "linux-scope-lint.tsv").write_text("".join(rows))
+        summary = job / "summary"
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=work, text=True,
+                                env=dict(os.environ, RUNNER_TEMP=str(job), GITHUB_STEP_SUMMARY=str(summary),
+                                         LANE_SCOPES=json.dumps(scopes), FAIL_SCOPE=case),
+                                capture_output=True, timeout=15)
+        assert result.returncode == int(case != "passed"), (case, result)
+        ran = {p.name[5:] for p in job.glob("seen-*")}
+        if case in ("truncated", "swapped"):
+            assert not ran and not summary.exists()
+            continue
+        assert ran == {s for s, value in zip(scopes, lint) if value == "success"}
+        # Append one event per transition. No worker needs to claim or
+        # remove a slot directory while another is starting.
+        events = (job / "events").read_text().splitlines()
+        active: set[str] = set()
+        for event in events:
+            phase, scope = event.split()
+            if phase == "start":
+                assert scope not in active and len(active) < 2, events
+                active.add(scope)
+            else:
+                assert phase == "finish" and scope in active, events
+                active.remove(scope)
+        assert not active and len(events) == 2 * len(ran), events
+        records = summary.read_text().splitlines()
+        assert len(records) == len(scopes)
+        for s in scopes:
+            line, = [r for r in records if r.startswith(f"Portable lane ({s})")]
+            assert line.endswith("(failure).") == (s == "early" and case != "passed"), line
 
 
 def _check_native_driver(work: Path) -> None:
@@ -81,6 +154,7 @@ def _check_native_driver(work: Path) -> None:
     block = 'echo "$$" > "$RUNNER_TEMP/$role.pid"\nexec sleep 20\n'
     (tools / "run_macos_checks.sh").write_text(
         'echo "$2" >> "$RUNNER_TEMP/scopes"\n'
+        'echo "${MGT_PACK_FIXTURE_CORE:-}" >> "$RUNNER_TEMP/fixture-core"\n'
         'case "$DRIVER_CASE" in\n'
         '  scopes-failed) exit 3 ;;\n'
         '  interrupted) exit 130 ;;\n'
@@ -130,6 +204,7 @@ def _check_native_driver(work: Path) -> None:
         job.mkdir()
         app = job.name.endswith("-app")
         return dict(env, HOME=str(job), TMPDIR=str(scratch), RUNNER_TEMP=str(job), DRIVER_CASE=job.name,
+                    MGT_PACK_FIXTURE_CORE=str(work / "other-job"),
                     MGT_BUILD_OUTPUT_DIR=str(job / "redirect"), MGT_PACKAGING_SDK="fixture",
                     GITHUB_ENV=str(job / "env"), REAL_GIT=real_git, PATH=str(work) + os.pathsep + os.environ["PATH"],
                     GITHUB_STEP_SUMMARY=str(job / "summary"), MAC_JOB=json.dumps({"app": app}),
@@ -141,6 +216,11 @@ def _check_native_driver(work: Path) -> None:
         assert result.returncode == expected, (case, result)
         scopes = ["alpha"] if case == "interrupted" else ["alpha", "beta"]
         assert (job / "scopes").read_text().splitlines() == scopes
+        # Both driver slots and the later mount receive the same private path.
+        entries = (job / "env").read_text().splitlines()
+        location, = [line.split("=", 1)[1] for line in entries if line.startswith("MGT_PACK_FIXTURE_CORE=")]
+        assert Path(location).is_dir() and Path(location).parent == job
+        assert (job / "fixture-core").read_text().splitlines() == [location] * len(scopes)
         if case in ("passed", "scopes-failed"):
             assert (job / "pack-candidates.receipts").read_text() == "MGT_ARTIFACT_RESULT simulated\n"
         if case == "scopes-failed":
@@ -214,6 +294,8 @@ def _check_native_driver(work: Path) -> None:
         assert Path((job / "checkout").read_text().strip()).parent.resolve() == scratch.resolve()
         assert not list(scratch.iterdir()) and worktrees() == before
         assert (job / "MacGamingTrainer.zip").exists() == (expected == 0)
+        assert "MGT_PACK_FIXTURE_CORE=" not in (job / "env").read_text()
+        assert not (job / "fixture-core").read_text().strip()
 
 
 def check_required_gates() -> None:
