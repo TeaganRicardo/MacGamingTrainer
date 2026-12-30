@@ -1385,6 +1385,17 @@ def check_independent_pack_routes(root: Path) -> None:
     mixed = planned(root, private, "--artifacts")
     assert "mounted pack parity" in mixed["reason"] and labels not in mixed["reason"], mixed
 
+    # Both plans must find a Unicode capital Kelvin sign in a textual
+    # reference, while a NUL anywhere disqualifies a binary namesake.
+    source = "Modules/gamma/tests/kelvinprobe.py"
+    write(source, "value = 1")
+    write("Modules/alpha/tests/pack_parity/prepare.py", 'fixture = "KelvinProbe"')
+    write("Modules/beta/tests/pack_parity/data.bin", "kelvinprobe\0")
+    prior = commit()
+    write(source, "value = 2")
+    commit()
+    check(prior, packs=("alpha",), scopes=("alpha", "gamma"))
+
 
 def check_core_independence(root: Path) -> None:
     """Full Core is fixed-cost in owner builds/journeys, even at 100 Packs."""

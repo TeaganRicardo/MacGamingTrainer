@@ -72,11 +72,29 @@ extension Router {
 }
 
 final class SourceIndex {
-    struct Entry {
+    final class Entry {
         let path: String
-        let folded: String
+        private var text: String
         let directories: Set<String>
         let platform: String
+        private var didFold = false
+
+        init(path: String, text: String, directories: Set<String>, platform: String) {
+            self.path = path
+            self.text = text
+            self.directories = directories
+            self.platform = platform
+        }
+
+        // A Pack-local query searches just the test inputs. Fold each blob
+        // only when needed, retaining one copy across both platform plans.
+        var folded: String {
+            if !didFold {
+                text = text.lowercased()
+                didFold = true
+            }
+            return text
+        }
 
         // The path grammar admits only ASCII stems, and the index excludes
         // NUL-containing blobs. Avoid Unicode substring search on every byte
@@ -124,6 +142,7 @@ final class SourceIndex {
         let request = Data(keys.map { $0.object + "\n" }.joined().utf8)
         let data = try router.command(["git", "cat-file", "--batch"], input: request)
         var offset = data.startIndex
+        let nul = Data([0])
         var entries: [Entry] = []
         for (path, object, regular) in keys {
             guard offset < data.endIndex, let end = data[offset...].firstIndex(of: 10) else {
@@ -137,7 +156,7 @@ final class SourceIndex {
             }
             let content = data[(end + 1)..<(end + size + 1)]
             offset = end + size + 2
-            if content.contains(0) { continue }
+            if content.range(of: nul) != nil { continue }
             var text = String(decoding: content, as: UTF8.self)
             if path == "Package.swift" {
                 // Core already owns the ReferenceTests XCTest suite. Its SwiftPM
@@ -156,7 +175,7 @@ final class SourceIndex {
             let directories = !inspect ? [] : path.hasSuffix(".py") ? (python?.directories ?? []) : Self.nonPythonDirectories(text)
             // A symlink blob contains a path, not the target's platform declaration.
             let platform = regular && router.testEntrypoint(path) ? (python?.platform ?? "both") : "both"
-            entries.append(.init(path: path, folded: text.lowercased(), directories: directories, platform: platform))
+            entries.append(.init(path: path, text: text, directories: directories, platform: platform))
         }
         guard offset == data.endIndex else { throw RoutingFailure("unexpected git batch content") }
         self.entries = entries
