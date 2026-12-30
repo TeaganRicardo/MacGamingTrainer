@@ -156,8 +156,9 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     }
     guard let select = model.workbench.rows.first(where: { $0.id == "subject" }) else { fail("missing select row") }
     func queuedSelection(_ choices: [[String: Any]], value: String = "A", refused: Bool = false,
-                         owner: String? = "same", replacement: String? = "same", pick: String = "B") -> Int {
-        report(owner: owner, subject: ["value": "A", "choices": [["id": "A"], ["id": pick]]])
+                         owner: String? = "same", replacement: String? = "same", pick: String = "B",
+                         initial: String = "A") -> Int {
+        report(owner: owner, subject: ["value": initial, "choices": [["id": "A"], ["id": pick]]])
         let generation = model.controlGeneration(select.id)
         let before = edits().count
         var subject: [String: Any] = ["choices": choices, "value": value]
@@ -187,6 +188,10 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     let encoded = [a, ["id": decomposed]]
     let oldSelection = queuedSelection(encoded, pick: composed)
     let freshSelection = queuedSelection(encoded, pick: decomposed)
+    // A canonically equivalent reading does not acknowledge the new wire ID.
+    let afterRefresh = queuedSelection(encoded, value: composed, pick: decomposed)
+    let fromStale = queuedSelection([a, ["id": composed]], value: decomposed, pick: composed, initial: decomposed)
+    guard [afterRefresh, fromStale] == [1, 1] else { fail("wrong ID counted as selected: \(afterRefresh), \(fromStale)") }
 
     // A read can replace the pick or reverse the button without changing its
     // binding. A submitted explicit choice survives the normal draft reset.

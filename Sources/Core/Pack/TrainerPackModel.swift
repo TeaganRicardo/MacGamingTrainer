@@ -1910,7 +1910,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// Even a refresh for the same owner can retire an option or acknowledge it first.
     private func canSelect(_ choice: String, in row: Row, generation: UInt64) -> Bool {
         guard generation == controlGeneration(row.id), let control = state?.controls[row.id],
-              control.issue == nil, control.value != .string(choice) else { return false }
+              control.issue == nil, control.value?.sameWireIdentity(as: .string(choice)) != true else { return false }
         return choices(row.id).contains { $0.isEnabled && $0.id.utf8.elementsEqual(choice.utf8) }
     }
 
