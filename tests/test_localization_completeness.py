@@ -86,6 +86,19 @@ shared_glossary = {
 }
 for key, (english, chinese) in shared_glossary.items():
     assert TABLES["host"]["en"][key] == english and TABLES["host"]["zh-CN"][key] == chinese, key
+
+# Players see these notices next to the localized Save Editor and feature
+# controls. Check vocabulary in context without freezing the entire sentences.
+for language, entries in TABLES["host"].items():
+    assert entries["host.saveEditor.title"] in entries["host.saveEditor.invalidResponse"], language
+    assert entries["host.save.retryRestore"] in entries["host.save.restoreExplanation"], language
+    for key in ("host.feature.phase.waiting", "host.feature.phase.mismatch"):
+        assert not re.search(r"\bruntime\b|运行时", entries[key], re.IGNORECASE), key
+    for key in ("host.backend.error.protocolMismatch", "host.saveEditor.unsupportedContract"):
+        assert ("module" if language == "en" else "游戏模块") in entries[key], key
+        if language == "zh-CN":
+            assert not re.search(r"\b(?:App|Backend|Save Editor)\b", entries[key], re.IGNORECASE), key
+
 # 2. {term:} placeholders belong strictly outside shared Core and reference tables.
 for namespace, tables in TABLES.items():
     for language, entries in tables.items():
