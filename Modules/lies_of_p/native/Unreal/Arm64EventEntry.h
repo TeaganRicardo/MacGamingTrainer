@@ -92,6 +92,22 @@ static inline int lop_install_pinned_entry(uintptr_t entry, const uint8_t origin
     }
     return INSTALL_NOT_READY;
 }
+// Resident ownership is verified from the actual jump, not the earlier install result.
+static inline int lop_verify_installed_entry(uintptr_t entry, uintptr_t wrapper) {
+    uint8_t expected[16], observed[16];
+    mgtArm64AbsoluteJump(expected, wrapper);
+    return readSelf(entry, observed, sizeof observed) && !memcmp(expected, observed, sizeof expected)
+        ? 0 : INSTALL_RESTART_REQUIRED;
+}
+
+static inline int lop_install_or_verify_entry(uintptr_t entry, const uint32_t words[4], uintptr_t wrapper,
+                                              uintptr_t *resume, bool installed, uint64_t deadline) {
+    if (installed) return lop_verify_installed_entry(entry, wrapper);
+    uint8_t original[16];
+    memcpy(original, words, sizeof original);
+    return lop_install_pinned_entry(entry, original, wrapper, resume, deadline);
+}
+
 // A small set of exact native virtual slots is committed under one finite
 // safe interval. Other threads may neither load nor call through the slots
 // during protection changes. No code page or arbitrary per-object vtable

@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 
 /// The Direct consumer's request packets (tools/overlay_fields.py
 /// REQUEST_HEADER: sequence, operation, value, issued run, target).
@@ -66,53 +67,34 @@ enum DeadCellsLiveValue: Codable, Equatable {
 /// back in the same receipt: overlay_fields.py's live_set operation and argument.
 /// Only these factories make one, so every write is in range.
 struct DeadCellsLiveWrite: Equatable {
-    /// overlay_fields.py EDITABLE operations for live_set writes supported by the
-    /// Direct live codec (value fields plus reversible R-class toggles).
-    static let operations: [String: Int32] = [
-        "money": 1, "gameTimeS": 12, "stopGameTime": 13,
-        "invincible": 125, "infiniteGold": 136,
-    ]
+    // The diagnostic status still shows only its limited observed rows.
     static let editableRowFields: Set<String> = ["money", "gameTimeS", "stopGameTime"]
-    static let moneyRange: ClosedRange<Int> = 0...99_999_999
-    static let gameTimeRange: ClosedRange<Double> = 0...604_800
-    /// overlay_fields.py DECIMAL_SCALE: game time travels in hundredths.
     static let decimalScale = 100.0
 
     let field: String
     let operation: Int32
     let argument: Int32
-    /// The receipt value that confirms the write.
     let expected: DeadCellsLiveValue
 
-    private init(_ field: String, argument: Int32, expected: DeadCellsLiveValue) {
-        self.field = field
-        operation = Self.operations[field]!
-        self.argument = argument
-        self.expected = expected
-    }
-
-    static func money(_ value: Int) -> DeadCellsLiveWrite? {
-        guard moneyRange.contains(value), let gold = Int32(exactly: value) else { return nil }
-        return DeadCellsLiveWrite("money", argument: gold, expected: .integer(gold))
-    }
-
-    /// Seconds, rounded to hundredths with ties to even. The
-    /// consumer stores the hundredths over 100, as the overlay does, so the
-    /// receipt carries exactly that binary64.
-    static func gameTime(_ seconds: Double) -> DeadCellsLiveWrite? {
-        guard seconds.isFinite, gameTimeRange.contains(seconds),
-              let hundredths = Int32(exactly: (seconds * decimalScale).rounded(.toNearestOrEven)) else { return nil }
-        return DeadCellsLiveWrite("gameTimeS", argument: hundredths,
-                                  expected: .number(Double(hundredths) / decimalScale))
-    }
-
-    static func stopGameTime(_ stopped: Bool) -> DeadCellsLiveWrite {
-        DeadCellsLiveWrite("stopGameTime", argument: stopped ? 1 : 0, expected: .boolean(stopped))
-    }
-
-    static func toggle(_ field: String, enabled: Bool) -> DeadCellsLiveWrite? {
-        guard field == "invincible" || field == "infiniteGold" else { return nil }
-        return DeadCellsLiveWrite(field, argument: enabled ? 1 : 0, expected: .boolean(enabled))
+    init?(_ id: String, raw: Any?) {
+        guard let op = DeadCellsLiveFields.editableOperations[id],
+              let definition = DeadCellsLiveFields.fields.first(where: { $0.id == id }) else { return nil }
+        field = id; operation = op
+        switch definition.kind {
+        case .boolean:
+            guard let number = raw as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            expected = .boolean(number.boolValue); argument = number.boolValue ? 1 : 0
+        case .integer:
+            guard let value = BackendFiles.integer(raw), let low = definition.minimum?.integer,
+                  let high = definition.maximum?.integer, (low...high).contains(value),
+                  let exact = Int32(exactly: value) else { return nil }
+            expected = .integer(exact); argument = exact
+        case .number:
+            guard let value = BackendFiles.number(raw), let low = definition.minimum?.number,
+                  let high = definition.maximum?.number, (low...high).contains(value),
+                  let exact = Int32(exactly: (value * Self.decimalScale).rounded(.toNearestOrEven)) else { return nil }
+            argument = exact; expected = .number(Double(exact) / Self.decimalScale)
+        }
     }
 
     func confirmed(by receipt: DeadCellsLiveReceipt) -> Bool {
@@ -340,8 +322,6 @@ protocol DeadCellsLiveRoute: AnyObject {
     func observe(attaching: Bool) throws -> DeadCellsLiveRead
     /// Whether this process is still the running game. Nothing reaches the game.
     func runs(_ pid: Int32) -> Bool
-    /// Write one plain field in the observed run and confirm it by readback.
-    func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead
     /// Send one live command packet in the observed run and classify its receipt.
     func perform(_ request: DeadCellsLiveRequest,
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead
