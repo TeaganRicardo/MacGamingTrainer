@@ -190,6 +190,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         fail("queued pick outlived its action or replaced a new draft: \(picks)")
     }
 
+    try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
+
     guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
     for metric in metrics {
         behindRead(metric.id) { model.set(metric, to: metric.style == .vital ? 14 : 1.1, generation: $0) }
@@ -230,6 +232,72 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     let reapproved = approvedDuringRead {}
     let deliveries = [unchanged, launching, running, replaced, reapproved]
     guard deliveries == [1, 0, 0, 0, 1] else { fail("queued maintenance outlived its review: \(deliveries)") }
+}
+
+@MainActor
+private func checkQueuedVariants(_ session: TrainerBackendSession, commands: TrainerCommandAdmissionTable,
+                                 services: TrainerModuleServices, edits: () -> [[String: Any]]) throws {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"editor","editor":{
+       "id":"options","title":"stub.options","icon":"gift",
+       "inputs":[{"kind":"choice","id":"family","title":"stub.family","param":"family"},
+                 {"kind":"choice","id":"grade","title":"stub.grade","param":"grade","dependsOn":"family"}],
+       "actions":[{"id":"apply","button":"stub.apply","action":{"command":"fixture_edit"},
+                   "inputIDs":["family","grade"],"subject":"family"}],
+       "layout":{"rows":[["family","grade","apply"]]}
+     }}]}]}
+    """#
+    let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+        commands: commands, services: services, defaults: InMemoryDefaults())
+    let row = model.workbench.rows[0], grade = row.inputs[1]
+    func report(_ options: [[String: Any]], frozen: String? = nil) {
+        var variant: [String: Any] = ["choices": options]
+        if let frozen { variant["inputEnabled"] = false; variant["value"] = frozen }
+        let controls: [String: Any] = [
+            "family": ["selected": "fruit", "choices": [["id": "fruit"]]],
+            "grade": ["variants": ["fruit": variant]],
+            "apply": ["binding": ["owner": "same"], "allowedSubjects": ["fruit"]],
+        ]
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
+        guard model.state != nil else { fail("invalid scoped choice report") }
+    }
+    let a = ["id": "A"], b = ["id": "B"]
+    let suggestedA: [String: Any] = ["id": "A", "selected": true]
+    let suggestedB: [String: Any] = ["id": "B", "selected": true]
+    let forcedA: [String: Any] = ["id": "A", "inputEnabled": false]
+    let forcedB: [String: Any] = ["id": "B", "inputEnabled": false]
+    func check(_ expected: String?, _ options: [[String: Any]], frozen: String? = nil, draft: Bool = false) {
+        model.dropDrafts(of: row.id)
+        report(draft ? [a, suggestedB] : [suggestedA, b])
+        if draft { model.choose("A", for: grade, in: row, generation: model.inputGeneration(grade, in: row)) }
+        let intent = model.actionIntent(row), generation = model.controlGeneration(row.id)
+        guard intent.picks["grade"] == "A", model.unavailableReason(row) == nil else { fail("missing initial grade") }
+        let before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in report(options, frozen: frozen) })
+        // Keep the submitted form on screen so its refreshed choice can be compared to delivery.
+        model.perform(row, intent: intent, generation: generation, keepingInputs: true)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), model.controlGeneration(row.id) == generation else {
+            fail("variant changed its owner")
+        }
+        let delivered = edits().dropFirst(before)
+        let displayed = model.actionIntent(row).picks[grade.id]
+        guard displayed == expected, delivered.count == (expected == "A" ? 1 : 0),
+              delivered.allSatisfy({ $0["grade"] as? String == "A" }) else {
+            fail("expected grade \(String(describing: expected)), displayed \(String(describing: displayed)), sent \(delivered)")
+        }
+    }
+    check("A", [suggestedA, b])
+    check("B", [a, suggestedB])
+    check(nil, [suggestedA, suggestedB])
+    check(nil, [["id": "A", "selected": true, "enabled": false], b])
+    check("A", [a, suggestedB], draft: true)
+    check("B", [suggestedA, forcedB])
+    check("B", [a, forcedB], draft: true)
+    check(nil, [forcedA, forcedB], draft: true)
+    check("A", [forcedA, b], draft: true)
+    check("B", [a, b], frozen: "B")
+    check("A", [a, b], frozen: "A")
 }
 
 @MainActor

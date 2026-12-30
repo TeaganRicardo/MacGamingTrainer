@@ -70,9 +70,13 @@ extension TrainerPackModel {
     }
 
     func resolvedInput(_ input: Input, in row: Row) -> WorkbenchState.Control? {
+        resolvedInput(input, owner: inputOwner(input, in: row))
+    }
+
+    private func resolvedInput(_ input: Input, owner: String?) -> WorkbenchState.Control? {
         guard let control = state?.controls[input.id] else { return nil }
         guard input.dependsOn != nil else { return control }
-        guard let v = inputVariant(input, in: row), v.omitted != true else { return nil }
+        guard let owner, let v = control.variants?[owner], v.omitted != true else { return nil }
         return .init(value: v.value, issue: v.issue, choices: v.choices ?? v.list.flatMap { state?.lists?[$0] }, selected: v.selected,
                      minimum: v.minimum, ceiling: v.ceiling, inputEnabled: v.inputEnabled)
     }
@@ -92,10 +96,10 @@ extension TrainerPackModel {
         return id
     }
 
-    private func ownedChoices(_ input: Input, in row: Row) -> [Choice] {
+    private func ownedChoices(_ input: Input, owner: String?) -> [Choice] {
         guard input.dependsOn != nil else { return choices(input.id) }
-        guard let owner = inputOwner(input, in: row) else { return [] }
-        return (resolvedInput(input, in: row)?.choices ?? []).map {
+        guard let owner else { return [] }
+        return (resolvedInput(input, owner: owner)?.choices ?? []).map {
             var choice = $0
             choice.group = owner
             return choice
@@ -138,12 +142,13 @@ extension TrainerPackModel {
     }
 
     /// Resolve the group before search so hiding one marker cannot make another unique.
-    private func groupedChoices(_ input: Input, in row: Row) -> [Choice] {
-        let available = ownedChoices(input, in: row)
+    private func groupedChoices(_ input: Input, in row: Row, submitted: [String: String]? = nil) -> [Choice] {
+        let owner = if let submitted { input.dependsOn.flatMap { submitted[$0] } } else { inputOwner(input, in: row) }
+        let available = ownedChoices(input, owner: owner)
         guard available.contains(where: { $0.group != nil }),
               let leader = input.dependsOn.flatMap({ parent in row.inputs.first { $0.id == parent } })
                 ?? row.inputs.prefix(while: { $0 != input }).last(where: { $0.kind == .choice }) else { return available }
-        let group = value(of: leader, in: row)
+        let group = if let submitted { submitted[leader.id].map(BackendValue.string) } else { value(of: leader, in: row) }
         return available.filter { $0.group == nil || group == .string($0.group!) }
     }
 
@@ -153,55 +158,65 @@ extension TrainerPackModel {
         return shown
     }
 
-    private func groupMarkers(_ input: Input, in row: Row, matching marker: (Choice) -> Bool) -> [Choice] {
+    private func groupMarkers(_ input: Input, in row: Row, within grouped: [Choice]? = nil,
+                              matching marker: (Choice) -> Bool) -> [Choice] {
         guard row.inputs.prefix(while: { $0 != input }).contains(where: { $0.kind == .choice }) else { return [] }
-        return groupedChoices(input, in: row).filter { $0.group != nil && marker($0) }
+        return (grouped ?? groupedChoices(input, in: row)).filter { $0.group != nil && marker($0) }
     }
 
-    /// A retired suggestion can fall back to the current reading, then to
-    /// the group's single marked default. Rendering and delivery must agree.
-    private func suggestedChoice(_ selected: BackendValue?, _ value: BackendValue?, options: [BackendValue],
-                                 defaults: () -> [Choice]) -> BackendValue? {
-        if let explicit = [selected, value].compactMap({ $0 }).first(where: options.contains) { return explicit }
-        let marked = defaults()
-        guard marked.count == 1, options.contains(.string(marked[0].id)) else { return nil }
-        return .string(marked[0].id)
+    /// Local intent survives a form reset. Availability and group markers
+    /// always come from the latest report, including for submitted actions.
+    private struct ChoiceDraft {
+        let draft: String?
+        let retained: String?
+        let found: Set<Choice.Identity>?
+    }
+
+    private func choiceDraft(_ input: Input) -> ChoiceDraft {
+        .init(draft: drafts[input.id], retained: retainedChoiceValues[input.preferenceKey], found: searches[input.id]?.found)
+    }
+
+    private func choiceValue(_ input: Input, in row: Row, control: WorkbenchState.Control?,
+                             grouped: [Choice], form: ChoiceDraft) -> BackendValue? {
+        let options = grouped.filter { $0.isEnabled && form.found?.contains($0.identity) != false }
+            .map { BackendValue.string($0.id) }
+        if control?.inputEnabled == false {
+            guard let reported = control?.value else { return nil }
+            return options.contains(reported) ? reported : nil
+        }
+        let frozen = groupMarkers(input, in: row, within: grouped) { $0.inputEnabled == false }
+        if !frozen.isEmpty {
+            guard frozen.count == 1, options.contains(.string(frozen[0].id)) else { return nil }
+            return .string(frozen[0].id)
+        }
+        if input.retainChoice, let previous = form.retained {
+            if input.retainsOwnerChoice {
+                if state?.canRetainSelection(previous, inputID: input.id) == true,
+                   options.contains(.string(previous)) { return .string(previous) }
+            } else if options.contains(.string(previous)) { return .string(previous) }
+            if !input.retainsOwnerChoice, let order = state?.controls[input.id]?.choiceOrder {
+                let legal = options.compactMap { if case .string(let id) = $0 { return id }; return nil }
+                if let next = TrainerOrderedOptionReconciler.resolve(previous: previous, supported: legal, preferredOrder: order).option {
+                    return .string(next)
+                }
+            }
+        }
+        if let explicit = [form.draft.map(BackendValue.string), control?.selected, control?.value]
+            .compactMap({ $0 }).first(where: options.contains) { return explicit }
+        let defaults = groupMarkers(input, in: row, within: grouped) { $0.selected == true }
+        guard defaults.count == 1, options.contains(.string(defaults[0].id)) else { return nil }
+        return .string(defaults[0].id)
     }
 
     /// What the action would send for an input: the player's pick, else what the Worker reports.
     /// The input shows the same, so an option that is hidden or refused is neither shown as picked nor sent.
     func value(of input: Input, in row: Row) -> BackendValue? {
         let control = resolvedInput(input, in: row)
-        let draft = control?.inputEnabled == false ? nil : drafts[input.id]
         switch input.kind {
         case .choice:
-            let options = choices(input, in: row).filter(\.isEnabled).map { BackendValue.string($0.id) }
-            if control?.inputEnabled == false {
-                guard let reported = control?.value else { return nil }
-                return options.contains(reported) ? reported : nil
-            }
-            let frozen = groupMarkers(input, in: row) { $0.inputEnabled == false }
-            if !frozen.isEmpty {
-                guard frozen.count == 1, options.contains(.string(frozen[0].id)) else { return nil }
-                return .string(frozen[0].id)
-            }
-            if input.retainChoice, let previous = retainedChoiceValues[input.preferenceKey] {
-                if input.retainsOwnerChoice {
-                    if state?.canRetainSelection(previous, inputID: input.id) == true,
-                       options.contains(.string(previous)) { return .string(previous) }
-                } else if options.contains(.string(previous)) { return .string(previous) }
-                if !input.retainsOwnerChoice, let order = state?.controls[input.id]?.choiceOrder {
-                    let legal = options.compactMap { if case .string(let id) = $0 { return id }; return nil }
-                    if let next = TrainerOrderedOptionReconciler.resolve(previous: previous, supported: legal, preferredOrder: order).option {
-                        return .string(next)
-                    }
-                }
-            }
-            if let draft, options.contains(.string(draft)) { return .string(draft) }
-            return suggestedChoice(control?.selected, control?.value, options: options) {
-                groupMarkers(input, in: row) { $0.selected == true }
-            }
+            return choiceValue(input, in: row, control: control, grouped: groupedChoices(input, in: row), form: choiceDraft(input))
         case .number(let count):
+            let draft = control?.inputEnabled == false ? nil : drafts[input.id]
             guard let start = control?.start, let text = start.numberText, count.holds(start) else { return nil }
             guard let draft else {
                 return (try? count.parse(text, floor: control?.minimum, ceiling: control?.ceiling,
@@ -251,10 +266,9 @@ extension TrainerPackModel {
     /// cleared them, or the player may be preparing a different request.
     func checkAction(_ row: Row, generation: UInt64) -> () -> Bool {
         let submitted = actionIntent(row)
-        let local = Set(row.inputs.filter {
-            drafts[$0.id] != nil || ($0.retainChoice && retainedChoiceValues[$0.preferenceKey] != nil)
-        }.map(\.id))
-        let omitted = Set(row.inputs.filter { inputOmitted($0, in: row) }.map(\.id))
+        let fields = row.inputs.map { input in
+            (input, inputOmitted(input, in: row), input.kind == .choice ? choiceDraft(input) : nil)
+        }
         return { [weak self] in
             guard let self, generation == self.controlGeneration(row.id), let state = self.state,
                   let action = state.controls[row.id], action.issue == nil else { return false }
@@ -262,35 +276,21 @@ extension TrainerPackModel {
                 guard let id = submitted.picks[subject], action.admitsSubject(id) else { return false }
             }
             var choices: [String: Choice] = [:]
-            var group: String?
-            for input in row.inputs {
+            for (input, omitted, form) in fields {
                 guard let report = state.controls[input.id] else { return false }
-                let parent = input.dependsOn.flatMap { submitted.picks[$0] }
-                let variant = parent.flatMap { report.variants?[$0] }
-                guard omitted.contains(input.id) == (variant?.omitted == true) else { return false }
-                if omitted.contains(input.id) {
-                    if input.kind == .choice { group = nil }
+                let owner = input.dependsOn.flatMap { submitted.picks[$0] }
+                if omitted {
+                    guard let owner, report.variants?[owner]?.omitted == true else { return false }
                     continue
                 }
-                guard input.dependsOn == nil || variant != nil, report.issue == nil, variant?.issue == nil else { return false }
-                guard input.kind == .choice else { continue }
-                let all = variant.map { $0.choices ?? $0.list.flatMap { state.lists?[$0] } ?? [] }
-                    ?? state.choices(input.id)
-                let options = all.filter { $0.group == nil || $0.group == (parent ?? group) }
-                guard let id = submitted.picks[input.id], let choice = options.first(where: { $0.id.utf8.elementsEqual(id.utf8) }),
-                      choice.isEnabled else { return false }
-                let selected = variant == nil ? report.selected : variant?.selected
-                let value = variant == nil ? report.value : variant?.value
-                let frozen = (variant?.inputEnabled ?? report.inputEnabled) == false
-                if frozen {
-                    guard value?.sameWireIdentity(as: .string(id)) == true else { return false }
-                } else if !local.contains(input.id), choice.inputEnabled != false {
-                    let available = options.filter(\.isEnabled).map { BackendValue.string($0.id) }
-                    let preferred = self.suggestedChoice(selected, value, options: available) { options.filter { $0.selected == true } }
-                    guard preferred?.sameWireIdentity(as: .string(id)) == true else { return false }
-                }
+                guard report.issue == nil, let control = self.resolvedInput(input, owner: owner),
+                      control.issue == nil else { return false }
+                guard let form else { continue }
+                let grouped = self.groupedChoices(input, in: row, submitted: submitted.picks)
+                let value = self.choiceValue(input, in: row, control: control, grouped: grouped, form: form)
+                guard let id = submitted.picks[input.id], value?.sameWireIdentity(as: .string(id)) == true,
+                      let choice = grouped.first(where: { $0.id.utf8.elementsEqual(id.utf8) }) else { return false }
                 choices[input.id] = choice
-                group = id
             }
             return self.actionIntent(row) { choices[$0.id] } == submitted
         }
