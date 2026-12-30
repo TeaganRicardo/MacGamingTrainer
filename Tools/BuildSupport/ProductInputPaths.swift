@@ -18,6 +18,15 @@ enum MGTProductInputPaths {
     ]
     static let backendSources = "Sources/Backend"
 
+    /// Source names are local to each Worker and need not match the installed filenames.
+    static func swiftPMWorkerLocalizations(_ manifest: [String: Any]) -> [String] {
+        guard let id = manifest["id"] as? String,
+              let resources = manifest["appResources"] as? [[String: String]] else { return [] }
+        return ["en", "zh-CN"].compactMap { language in
+            resources.first { $0["destination"] == "\(id).\(language).json" }?["source"]
+        }
+    }
+
     static func sourceFiles(root: URL, directory: URL, allowExternalDirectory: Bool = false,
                             tracked: ([String]) throws -> String) throws -> [URL] {
         let fm = FileManager.default

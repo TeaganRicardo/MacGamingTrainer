@@ -224,12 +224,23 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
     """
 }
 
-func generate(root: URL, target: URL) throws -> [String: Data] {
+func generate(root: URL, target: URL, localizationInputs: [String]?) throws -> [String: Data] {
     guard target.lastPathComponent == "worker" else {
         throw GenerationError("Binding generation requires a Worker directory.")
     }
     let module = target.deletingLastPathComponent()
-    let manifest = try object(module.appendingPathComponent("module.json"))
+    let declaration = module.appendingPathComponent("module.json")
+    let manifest: [String: Any]
+    do { manifest = try object(declaration) }
+    catch { throw GenerationError("Cannot read Worker declaration \(declaration.path). \(error)") }
+    if let localizationInputs {
+        // A cached native SwiftPM plan can retain obsolete file dependencies
+        // after a manifest edit. Don't let a later translation edit go unseen.
+        let sources = MGTProductInputPaths.swiftPMWorkerLocalizations(manifest)
+        guard sources.elementsEqual(localizationInputs, by: { $0.utf8.elementsEqual($1.utf8) }) else {
+            throw GenerationError("SwiftPM has stale localization inputs for \(module.lastPathComponent). Rebuild with --disable-build-manifest-caching.")
+        }
+    }
     let worker = try workerBinding(manifest: manifest, module: module, layout: .swiftPM)
     var result = ["WorkerBinding.swift": Data(worker.utf8)]
     for source in try MGTProductInputPaths.swiftPMWorkerSources(root) {

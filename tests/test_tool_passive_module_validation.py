@@ -216,8 +216,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             target_source.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target_source)
         (checkout / "Sources/Backend").mkdir(exist_ok=True)
-        subprocess.run([alternate, checkout, output, "IndependentWorker", target], check=True, timeout=20)
-        assert f"hostProtocolVersion: {new_version}" in (output / "WorkerBinding.swift").read_text()
+        generate = [alternate, checkout, output, "IndependentWorker", target]
+        subprocess.run(generate, check=True, timeout=20)
+        binding = output / "WorkerBinding.swift"
+        assert f"hostProtocolVersion: {new_version}" in binding.read_text()
+        # A stale SwiftPM plan must never acknowledge a Worker while ignoring
+        # future edits to one of its language tables. Refuse before touching output.
+        planned = [*generate, "--localization-inputs", f"{id_}.en.json", f"{id_}.zh-CN.json"]
+        subprocess.run(planned, check=True, timeout=20)
+        prior_binding = binding.read_bytes()
+        for inputs in ([], [planned[-2], "old/zh-CN"], ["old/en", planned[-1]]):
+            stale = subprocess.run([*generate, "--localization-inputs", *inputs],
+                                   capture_output=True, text=True, timeout=20)
+            assert stale.returncode == 1 and "--disable-build-manifest-caching" in stale.stderr, stale
+            assert binding.read_bytes() == prior_binding
     finally:
         owner.write_text(original_owner)
 
