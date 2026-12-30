@@ -289,19 +289,6 @@ class BackendHostLifecycle(unittest.TestCase):
         cls.addClassCleanup(scratch.cleanup)
         folder = Path(scratch.name)
         cls.binary = folder / "Lifecycle"
-        harness = folder / "Lifecycle.swift"
-        # Keep the Swift cases editable in place but compile a single harness.
-        # Diagnostics continue to report the checked-in path and line number.
-        fixtures = [
-            Path("tests/fixtures/swift") / name for name in (
-                "BackendHostLifecycle.swift",
-            )
-        ]
-        harness.write_text("\n".join(
-            f"#sourceLocation(file: {json.dumps(str(path))}, line: 1)\n"
-            + (ROOT / path).read_text(encoding="utf-8") + "#sourceLocation()"
-            for path in fixtures
-        ), encoding="utf-8")
         from command_metadata import parse_command_contract
         from generate_module_commands import render_manifest_commands
         declaration = ROOT / "ContractFixtures/reference_module/module.json"
@@ -312,10 +299,10 @@ class BackendHostLifecycle(unittest.TestCase):
         binding.write_text(render_manifest_commands(declaration, raw, spec, worker=False))
         build_probe("backend_host_lifecycle",
             core=True,
-                harness_sources=[
+            harness_sources=[
                 binding,
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                harness,
+                ROOT / "tests/core_journeys/BackendHostLifecycle.swift",
             ],
             output=cls.binary, swiftc=swiftc, cwd=ROOT,
         )
