@@ -926,7 +926,7 @@ final class TrainerPackModel: TrainerHostModel {
                         // End this press without replacing the text editor.
                         hotkeys.invalidateHeldPresses()
                     }
-                    if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
+                    if (old == nil) != (new == nil) || old?.subject?.identity != new?.subject?.identity
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
                         || !WorkbenchState.Control.sameBinding(old?.selectionOwner, new?.selectionOwner)
                         || old?.preEntry != new?.preEntry

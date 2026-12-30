@@ -328,6 +328,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
 
     try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
     try checkQueuedSubjects(session, commands: commands, services: services, edits: edits)
+    try checkSubjectApprovals(session, commands: commands, services: services, edits: edits)
     try checkEditorReviews(session, commands: commands, services: services, edits: edits)
     try checkQueuedResources(session, commands: commands, services: services, edits: edits)
 
@@ -502,6 +503,56 @@ private func checkQueuedSubjects(_ session: TrainerBackendSession, commands: Tra
           Control(choiceOrder: []) != Control(), Control(variants: [:]) != Control() else {
         fail("lost the order, spelling or presence of opaque action IDs")
     }
+}
+
+@MainActor
+private func checkSubjectApprovals(_ session: TrainerBackendSession, commands: TrainerCommandAdmissionTable,
+                                   services: TrainerModuleServices, edits: () -> [[String: Any]]) throws {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
+       {"kind":"action","id":"remove","title":"stub.item","icon":"gift","button":"stub.remove",
+        "destructive":true,"confirmation":{"title":"stub.item","message":"stub.review"},
+        "action":{"command":"fixture_edit"}}
+     ]},{"kind":"management"}]}]}
+    """#
+    let workbench = try GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"], prefix: "stub.",
+        texts: ["stub.values", "stub.item", "stub.remove", "stub.review"])
+    let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+    let row = workbench.rows[0], first = "café", second = "cafe\u{301}"
+    func report(_ id: String, name: String) {
+        let subject: [String: Any] = ["id": id, "names": ["en": name, "zh-CN": name]]
+        let control: [String: Any] = ["binding": ["owner": "same"], "subject": subject]
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": [row.id: control]]])
+        guard model.state?.controls[row.id]?.subject?.id.utf8.elementsEqual(id.utf8) == true else {
+            fail("wrong displayed subject")
+        }
+    }
+    // Refresh either while the question is open or after approval but
+    // before the queued request reaches the Worker.
+    func approve(_ from: String, _ to: String, queued: Bool = false, roundTrip: Bool = false) -> Int {
+        report(from, name: first)
+        let before = edits().count
+        model.askAction(row, intent: model.actionIntent(row), generation: model.controlGeneration(row.id))
+        guard let asked = model.actionQuestion else { fail("missing subject confirmation") }
+        func refresh() {
+            report(to, name: second)
+            if roundTrip { report(from, name: first) }
+        }
+        if queued { session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in refresh() }) }
+        else { refresh() }
+        let open = model.actionQuestion?.id == asked.id
+        model.answerActionQuestion(asked.id, approved: true)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), model.actionQuestion == nil else {
+            fail("subject confirmation did not settle")
+        }
+        let sent = edits().count - before
+        guard queued || open == (sent == 1) else { fail("question outlived its subject") }
+        return sent
+    }
+    let sent = [approve(first, first), approve(first, second), approve(second, first, roundTrip: true),
+                approve(first, "other"), approve(first, second, queued: true), approve(second, second, queued: true)]
+    guard sent == [1, 0, 0, 0, 0, 1] else { fail("approval followed a replacement subject: \(sent)") }
 }
 
 @MainActor
