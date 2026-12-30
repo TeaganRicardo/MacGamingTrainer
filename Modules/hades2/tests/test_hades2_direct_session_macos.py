@@ -83,7 +83,7 @@ def _compile_fixture(root: Path) -> dict[str, Any]:
     minimum_macos = declaration.requirements.minimum_macos
     supported = manifest["supportedBuild"]
 
-    tag = "".join(ch for ch in root.name[-8:] if ch.isalnum()) or "fixture"
+    tag = "".join(ch for ch in root.name[-7:] if ch.isalnum()) or "fixture"
     process_name = f"H2S{tag}"
     bundle_id = f"com.supergiantgames.macos.hades2.test.{tag.lower()}"
 
@@ -965,6 +965,79 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def rebrand_staged_fixture(scenario: Path, cfg: dict[str, Any], suffix: str) -> dict[str, Any]:
+    """Give a copied fixture its own process name and bundle ID while keeping its Mach-O UUID."""
+    manifest_path = Path(cfg["manifest"])
+    no_app_id_path = Path(cfg["no_app_id_manifest"])
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    old_name = str(manifest["targetApplication"]["processName"])
+    old_bundle_id = str(manifest["targetApplication"]["bundleIdentifier"])
+    new_name = f"{old_name}{suffix}"
+    assert len(new_name) < 15, f"Rebranded fixture process name exceeds BSD comm length: {new_name}"
+    new_bundle_id = f"{old_bundle_id}.{suffix}"
+
+    old_exe = Path(cfg["exe_path"])
+    old_bundle = Path(cfg["app_bundle"])
+    old_install = old_bundle.parent
+    steamapps = old_install.parents[1]
+
+    new_exe_in_old = old_exe.with_name(new_name)
+    old_exe.rename(new_exe_in_old)
+    new_bundle_in_old = old_bundle.with_name(f"{new_name}.app")
+    old_bundle.rename(new_bundle_in_old)
+    new_install = old_install.with_name(new_name)
+    old_install.rename(new_install)
+    new_bundle = new_install / f"{new_name}.app"
+    new_exe = new_bundle / f"Contents/MacOS/{new_name}"
+
+    info_plist = new_bundle / "Contents/Info.plist"
+    info = plistlib.loads(info_plist.read_bytes())
+    info["CFBundleExecutable"] = new_name
+    info["CFBundleIdentifier"] = new_bundle_id
+    info_plist.write_bytes(plistlib.dumps(info))
+
+    acf = steamapps / "appmanifest_1145350.acf"
+    acf.write_text(
+        acf.read_text(encoding="utf-8").replace(f'"installdir"\t"{old_name}"', f'"installdir"\t"{new_name}"'),
+        encoding="utf-8",
+    )
+
+    subprocess.run(
+        [
+            "codesign",
+            "--force",
+            "--sign",
+            "-",
+            "--identifier",
+            new_bundle_id,
+            "--timestamp=none",
+            "--options",
+            "runtime",
+            "--entitlements",
+            str(scenario / "stock-entitlements.plist"),
+            str(new_exe),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(["codesign", "--verify", "--strict", str(new_exe)], check=True, capture_output=True)
+    assert macho_slice_uuid(new_exe, architecture="arm64", require_filetype=MH_EXECUTE, dashed=True) == manifest["supportedBuild"]["uuid"]
+
+    new_sha = hashlib.sha256(new_exe.read_bytes()).hexdigest()
+    for path in (manifest_path, no_app_id_path):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["targetApplication"] = {"processName": new_name, "bundleIdentifier": new_bundle_id}
+        data["supportedBuild"]["originalExecutableSHA256"] = new_sha
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    return {
+        **cfg,
+        "app_bundle": str(new_bundle),
+        "exe_path": str(new_exe),
+        "bundle_id": new_bundle_id,
+    }
+
+
 def main() -> None:
     from hades2_host_delivery_delay import run as delivery
     from hades2_outcome_recovery import run as recovery
@@ -972,30 +1045,55 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="h2s-", dir="/tmp") as tmp:
         root = Path(tmp).resolve()
         # The signed stock app, fixture-specific helper UUIDs and real Worker
-        # are built once. Each scenario gets pristine writable copies and its
-        # own HOME, rendezvous and application preparation/restore history.
+        # are built once. Each concurrent scenario gets a pristine writable
+        # copy with its own process name, bundle ID, HOME and rendezvous dir.
         pristine = root / ("seed-" + root.name[-8:])
         pristine.mkdir()
         original = _compile_fixture(pristine)
 
-        def stage(name):
+        def stage(name: str, suffix: str = "") -> tuple[Path, dict[str, Any]]:
             scenario = root / name
             shutil.copytree(pristine, scenario)
             cfg = {key: str(scenario / Path(value).relative_to(pristine))
                    if key != "bundle_id" else value for key, value in original.items()}
+            if suffix:
+                cfg = rebrand_staged_fixture(scenario, cfg, suffix)
             return scenario, cfg
 
-        scenario, cfg = stage("session")
-        cfg_path = scenario / "config.json"
-        cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
-        launch_fixture(
-            [sys.executable, __file__, "--owned", str(scenario), str(cfg_path)],
-            journey="hades2.direct_session",
-            provisional=True,
-            check=True,
-        )
-        delivery(*stage("delivery"))
-        recovery(*stage("recovery"))
+        def run_session() -> None:
+            scenario, cfg = stage("session")
+            cfg_path = scenario / "config.json"
+            cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+            launch_fixture(
+                [sys.executable, __file__, "--owned", str(scenario), str(cfg_path)],
+                journey="hades2.direct_session",
+                provisional=True,
+                check=True,
+            )
+
+        def run_delivery() -> None:
+            delivery(*stage("delivery", "d"))
+
+        def run_recovery() -> None:
+            rec_root = root / "recovery"
+            rec_root.mkdir()
+            recovery(rec_root, original, stage_lane=lambda lane: stage(f"recovery-{lane}", lane))
+
+        # Wait for every concurrent scenario to finish cleanly before tearing
+        # down the temporary directory, reporting all failures if any occur.
+        tasks = (("session", run_session), ("delivery", run_delivery), ("recovery", run_recovery))
+        with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+            futures = [(name, pool.submit(fn)) for name, fn in tasks]
+            errors: list[tuple[str, BaseException]] = []
+            for name, future in futures:
+                try:
+                    future.result()
+                except BaseException as exc:
+                    errors.append((name, exc))
+        if errors:
+            for name, exc in errors:
+                print(f"FAILED hades2 direct_session sub-suite {name}: {exc}", file=sys.stderr, flush=True)
+            raise errors[0][1]
 
 
 if __name__ == "__main__":

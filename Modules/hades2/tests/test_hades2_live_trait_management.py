@@ -1,3 +1,4 @@
+# mgt-portable: isolated
 import sys
 from pathlib import Path
 
