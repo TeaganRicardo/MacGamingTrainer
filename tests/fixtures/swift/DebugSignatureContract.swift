@@ -109,6 +109,17 @@ func checkDebugSignatureContract(_ root: URL) throws {
         try exact(target, prepared)
         verify(try tree(backups) == before, "unreadable backup was changed")
     }
+    // An independently authored readable record must not obtain mutation
+    // authority by matching the installed identity if its backup is damaged
+    // and another opaque record could own the actual installation.
+    let damaged = backups.appendingPathComponent("signature-99999999-damaged")
+    try fm.createDirectory(at: damaged, withIntermediateDirectories: false)
+    try write(fields, record(damaged))
+    try Data("not the original".utf8).write(to: damaged.appendingPathComponent(target.lastPathComponent))
+    let unreadable = preparation.inspect()
+    verify(unreadable.state == .newer && unreadable.opaqueRecords, "corrupt matching record beside opaque record")
+    try bothRefused("newerRecord", bytes: prepared)
+    try fm.removeItem(at: damaged)
     var legacy = fields
     legacy.removeValue(forKey: "schemaVersion")
     legacy.removeValue(forKey: "installedIdentity")

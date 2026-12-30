@@ -1,5 +1,6 @@
 """Replay Dead Cells Save, settings, profile and Workshop contracts with only prebuilt Swift artifacts."""
 
+import base64
 import hashlib
 import json
 import os
@@ -896,6 +897,28 @@ def check_profile_files(exchange, home):
             *({"kind": "factor", "number": fast[key]} for key in FACTORS),
         ],
     }
+    assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == {
+        **original, current_path.name: current_bytes,
+    }
+
+    # One actual Worker future-profile command journey retains its localized
+    # error mapping and opaque bytes. The shared SDK covers wide version tokens.
+    source_id, copy_id = profile_path("Later").stem, profile_path("Copy").stem
+    source_bytes = original[profile_path("Later").name]
+    exported, copied, duplicate, bad_id = exchange(
+        request("later-export", "manage_newer_profile", action="export", profileId=source_id),
+        request("later-copy", "manage_newer_profile", action="copy", profileId=source_id, name="Copy"),
+        request("later-dup", "manage_newer_profile", action="copy", profileId=source_id, name="Copy"),
+        request("later-bad", "manage_newer_profile", action="export", profileId="../bad"),
+    )
+    assert base64.b64decode(result(exported)["profileBytes"]) == source_bytes, exported
+    copy_entry = next(row for row in result(copied)["profiles"] if row["id"] == copy_id)
+    assert copy_entry["name"] == "Copy" and copy_entry["newerSchemaVersion"] == str(future["Later"]), copy_entry
+    assert json.loads(profile_path("Copy").read_bytes()) == {**json.loads(source_bytes), "name": "Copy"}
+    refusal(duplicate, "profile_write_failed", "deadcells.error.profileWriteFailed")
+    refusal(bad_id, "profile_invalid", "deadcells.error.profileInvalid")
+    deleted, = exchange(request("later-delete", "manage_newer_profile", action="delete", profileId=copy_id))
+    assert not profile_path("Copy").exists() and result(deleted)["profiles"] == expected_profiles, deleted
     assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == {
         **original, current_path.name: current_bytes,
     }
