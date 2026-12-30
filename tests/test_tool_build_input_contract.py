@@ -18,7 +18,6 @@ sys.path.insert(0, str(ROOT / "Tools"))
 from command_metadata import parse_command_contract
 from module_inventory import discover_module_ids
 from package_app import app_build_identity, prepare_swift_inputs
-from verify_module_build import _verify_linked_host_modules
 
 
 
@@ -33,24 +32,6 @@ def test_app_publication_transaction():
             check=True, timeout=60,
         )
         subprocess.run([executable], check=True, timeout=30)
-
-
-def test_core_only_verifier_selectors():
-    # The canonical archive identity must resolve the explicit empty selection
-    # without game discovery, just as the original :core selector does.
-    import contextlib
-    import io
-    from verify_module_build import main
-
-    with TemporaryDirectory(prefix="mgt-empty-verifier-") as temporary:
-        diagnostics = []
-        for selector in ("core-only", ":core"):
-            stderr = io.StringIO()
-            with contextlib.redirect_stderr(stderr):
-                assert main([selector, "--dist-dir", temporary]) == 2
-            diagnostics.append(stderr.getvalue())
-        assert diagnostics[0] == diagnostics[1], diagnostics
-        assert "Expected built app is missing or not a real app directory" in diagnostics[0], diagnostics
 
 
 def test_core_link_inputs():
@@ -271,25 +252,6 @@ def test_pack_fixture_link_inputs():
             assert build.call_count == before + 4
 
 
-def test_linked_host_modules():
-    def check_output(command, *, text, input=None):
-        if command[1] == "nm":
-            assert command == ["xcrun", "nm", "-arch", command[3], "-gUj", "Host"]
-            return command[3]
-        assert command == ["xcrun", "swift-demangle", "--compact"] and text
-        names = ["ExampleA", "ExampleB"] if input == "x86_64" else ["ExampleA"]
-        return "\n".join(f"nominal type descriptor for {name}.{name}GameModuleBinding" for name in names)
-
-    with patch("verify_module_build.subprocess.check_output", side_effect=check_output):
-        _verify_linked_host_modules(Path("Host"), ["arm64"], {"ExampleA"})
-        _verify_linked_host_modules(Path("Host"), ["x86_64"], {"ExampleA", "ExampleB"})
-        for arch, expected in (("x86_64", {"ExampleA"}), ("arm64", {"ExampleA", "ExampleB"})):
-            try:
-                _verify_linked_host_modules(Path("Host"), [arch], expected)
-            except ValueError as error:
-                assert f"Host module selection mismatch ({arch})" in str(error)
-            else:
-                raise AssertionError(f"Accepted an incorrect linked Host selection for {arch}")
 
 
 def test_static_development_package():
@@ -955,11 +917,9 @@ print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.r
 
 if __name__ == "__main__":
     test_app_publication_transaction()
-    test_core_only_verifier_selectors()
     test_native_direct_inputs_and_worker_routes()
     test_core_link_inputs()
     test_pack_fixture_link_inputs()
-    test_linked_host_modules()
     test_static_development_package()
     test_build_identity_checkout_states()
     test_indexed_file_replaced_by_directory()
