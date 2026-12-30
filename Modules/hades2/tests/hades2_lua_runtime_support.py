@@ -51,3 +51,35 @@ def run_resident_cases(marker, cases):
             evidence = " ".join(arguments) + "\n" + result.stdout + result.stderr
             assert result.returncode == 0 and marker in result.stdout, evidence
             print((" ".join(arguments) + ": " if arguments else "") + result.stdout.strip())
+
+
+COPY_HELPERS = r'''local function deepCopy(value)
+  if type(value) ~= "table" then return value end
+  local result = {}
+  for key, item in pairs(value) do result[key] = deepCopy(item) end
+  return result
+end
+DeepCopyTable = deepCopy
+ShallowCopyTable = function(value)
+  local result = {}
+  for key, item in pairs(value or {}) do result[key] = item end
+  return result
+end'''
+
+ASSERT_HELPERS = r'''local function fail(message) error("ASSERTION FAILED: " .. message, 0) end
+local function check(value, message) if not value then fail(message) end end
+local function eq(actual, expected, message)
+  if actual ~= expected then
+    fail(message .. ": expected=" .. tostring(expected) .. " actual=" .. tostring(actual))
+  end
+end
+local function contains(value, needle)
+  return string.find(tostring(value), needle, 1, true) ~= nil
+end
+local function expectError(needle, fn)
+  local ok, message = pcall(fn)
+  if ok then fail("expected error containing " .. needle) end
+  if not contains(message, needle) then
+    fail("wrong error; expected '" .. needle .. "', got '" .. tostring(message) .. "'")
+  end
+end'''
