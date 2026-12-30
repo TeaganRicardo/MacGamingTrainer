@@ -5,14 +5,13 @@
   "packVersion": "1.0.0",
   "protocolVersion": 1,
   "commandContract": {
-    "metadata": "commands.json"
+    "metadata": "commands.json",
+    "enumName": "PackCommand",
+    "defaultTimeoutSeconds": 6.0,
+    "portableNumericTest": "test_reference_pack_numeric.py"
   },
   "buildRequirements": {
     "swiftWorker": true
-  },
-  "app": {
-    "bundleIdentifier": "com.gao.macgamingtrainer.reference-pack",
-    "displayName": "Mac Gaming Trainer - Reference Pack"
   },
   "targetApplication": {
     "processName": "Reference Pack Target",
@@ -22,6 +21,7 @@
     "recoversLostOutcomes": false,
     "quitResetSettingsPaths": [],
     "presentationKeyPrefix": "referencePack.",
+    "sidebarIconResource": "SidebarIcon.icns",
     "workbench": "workbench.json"
   },
   "saveManagement": {
@@ -31,9 +31,10 @@
     "stagedRestore": true
   },
   "appResources": [
+    {"source": "presentation/SidebarIcon.icns", "destination": "SidebarIcon.icns"},
     {"source": "workbench.json", "destination": "workbench.json"},
     {"source": "items.json", "destination": "items.json"},
-    {"source": "reference_pack.en.json", "destination": "reference_pack.en.json"},
-    {"source": "reference_pack.zh-CN.json", "destination": "reference_pack.zh-CN.json"}
+    {"source": "presentation/Localization/reference_pack.en.json", "destination": "reference_pack.en.json"},
+    {"source": "presentation/Localization/reference_pack.zh-CN.json", "destination": "reference_pack.zh-CN.json"}
   ]
 }

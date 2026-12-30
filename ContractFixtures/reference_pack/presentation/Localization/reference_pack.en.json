@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "entries": {
+    "referencePack.section.rewards": "Rewards",
+    "referencePack.resetPower": "Restore {0} to Default",
     "referencePack.gold": "Gold",
     "referencePack.gifts": "Gifts Received",
     "referencePack.enabled": "Sample Switch",

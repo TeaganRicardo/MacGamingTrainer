@@ -481,9 +481,9 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
                    "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}}},
           {"id":"relative","title":"referencePack.speed","icon":"speedometer","style":"stat",
            "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
-                   "action":{"command":"set_value","params":{"field":"speed"},"valueParam":"value"}},
+                   "action":{"command":"set_value","params":{"field":"gameSpeed"},"valueParam":"value"}},
            "relative":{"measurement":"host.readback.settingReported","resetTitle":"host.reset","clearTitle":"host.clear",
-                       "clear":{"id":"clear","action":{"command":"set_value","params":{"field":"speed","value":1}}}}}
+                       "clear":{"id":"clear","action":{"command":"set_value","params":{"field":"gameSpeed","value":1}}}}}
          ]}]}]}
         """#.utf8))
     let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services, defaults: InMemoryDefaults())
@@ -694,9 +694,16 @@ struct DeclaredPackJourney {
               management.contains(where: { $0.id == "refreshStatus" }) else {
             fail("Retired file transform was presented or live management lost")
         }
-        if let search = context.resolvedWorkbenchSearch(localization: localization) {
-            guard !search.search("File Export", localization).contains(where: { $0.id.contains("file-transform") }) else {
-                fail("Retired file transform remains searchable")
+        guard let catalog = context.resolvedWorkbenchSearch(localization: localization),
+              !catalog.search("File Export", localization).contains(where: { $0.id.contains("file-transform") }) else {
+            fail("Missing search catalog or retired file transform remains searchable")
+        }
+        for (id, section, terms) in [("gameSpeed", "common", ["Game Speed", "游戏速度"]),
+                                     ("addGold", "rewards", ["Add Gold", "增加金币"])] {
+            for term in terms {
+                guard catalog.search(term, localization).contains(where: {
+                    $0.id == "control." + id && $0.sectionID == section && $0.canNavigate
+                }) else { fail("Missing bilingual search destination for " + term) }
             }
         }
         let host = NSHostingView(rootView: TrainerGamePages(application: application)
@@ -748,11 +755,11 @@ struct DeclaredPackJourney {
             fail("the initial speed reading did not admit a held shortcut")
         }
         var disabled = report, controls = fields
-        controls["speed"]?["issue"] = ["key": "host.status.restartRequired"]
+        controls["gameSpeed"]?["issue"] = ["key": "host.status.restartRequired"]
         disabled["controls"] = controls
         model.applyBackendPayload([WorkbenchState.payloadKey: disabled])
-        guard !hold.ready(), hold.owner() == nil, model.controlGeneration("speed") == generation,
-              model.number("speed") != nil else {
+        guard !hold.ready(), hold.owner() == nil, model.controlGeneration("gameSpeed") == generation,
+              model.number("gameSpeed") != nil else {
             fail("a refused speed control kept a hold alive or retired the field")
         }
         model.applyBackendPayload(payload)
@@ -807,7 +814,7 @@ struct DeclaredPackJourney {
         wait("the offline speed shortcut receipt") {
             speedSound != nil && speedStep != nil && !context.session.currentStatus.busy
         }
-        guard model.state?.controls["speed"]?.value?.number == 1.1,
+        guard model.state?.controls["gameSpeed"]?.value?.number == 1.1,
               speedSound == .deferred, speedStep == false,
               model.services.feedback.notice?.text.key != "host.hotkeys.speedTarget" else {
             fail("A saved speed intent was not kept separate from a confirmed held step")
@@ -825,11 +832,11 @@ struct DeclaredPackJourney {
         var speedPayload: [String: Any]?
         context.session.send(commandName: "status", connected: false, operation: "host.refreshStatus",
                              announceSuccess: false, reply: { speedPayload = $0.result })
-        let fieldID = "trainer.speed.speed.field"
+        let fieldID = "trainer.speed.gameSpeed.field"
         wait("editable declared speed") {
             speedPayload != nil && context.session.hasNothingPending && field(fieldID, in: host)?.isEnabled == true
         }
-        let original = speedPayload!, owner = model.controlGeneration("speed")
+        let original = speedPayload!, owner = model.controlGeneration("gameSpeed")
         let speedField = field(fieldID, in: host)!
         speedField.scrollToVisible(speedField.bounds)
         guard window.makeFirstResponder(speedField), let editor = speedField.currentEditor() as? NSTextView else {
@@ -843,18 +850,18 @@ struct DeclaredPackJourney {
         }
         var missing = original, speedReport = original[WorkbenchState.payloadKey] as! [String: Any]
         var speedFields = speedReport["controls"] as! [String: [String: Any]]
-        speedFields["speed"]?.removeValue(forKey: "value")
+        speedFields["gameSpeed"]?.removeValue(forKey: "value")
         speedReport["controls"] = speedFields
         missing[WorkbenchState.payloadKey] = speedReport
         for update in [missing, original] {
             observeSpeed(update)
-            guard model.controlGeneration("speed") == owner, speedField === field(fieldID, in: host),
+            guard model.controlGeneration("gameSpeed") == owner, speedField === field(fieldID, in: host),
                   editor === speedField.currentEditor(), editor.string == "0137", context.session.hasNothingPending else {
                 fail("A transient missing coefficient lost the focused speed draft or submitted it")
             }
         }
         var newer = missing, newerReport = speedReport, newerFields = speedFields
-        newerFields["speed"]?["value"] = 1.25
+        newerFields["gameSpeed"]?["value"] = 1.25
         newerReport["controls"] = newerFields
         newer[WorkbenchState.payloadKey] = newerReport
         observeSpeed(newer)
@@ -889,12 +896,12 @@ struct DeclaredPackJourney {
         }
         nextEditor.selectAll(nil)
         nextEditor.insertText("0151", replacementRange: nextEditor.selectedRange())
-        speedFields["speed"] = nil
+        speedFields["gameSpeed"] = nil
         speedReport["controls"] = speedFields
         missing[WorkbenchState.payloadKey] = speedReport
         observeSpeed(missing)
         observeSpeed(original)
-        guard model.controlGeneration("speed") != owner, field(fieldID, in: host)?.stringValue == "110",
+        guard model.controlGeneration("gameSpeed") != owner, field(fieldID, in: host)?.stringValue == "110",
               context.session.hasNothingPending, try valueWrites() == beforeDraft else {
             fail("An unavailable or replacement speed owner received an old draft")
         }

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -18,6 +19,12 @@ class CurrentPackDeclarations(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory(prefix="mgt-admission-")
         self.addCleanup(scratch.cleanup)
         self.build_tool = compile_build_tool(Path(scratch.name) / "mgt-build-tool")
+
+    def test_starter_numeric_worker(self) -> None:
+        starter = ROOT / "ContractFixtures/reference_pack"
+        contract = json.loads((starter / "module.json").read_bytes())["commandContract"]
+        self.assertEqual(contract["portableNumericTest"], "test_reference_pack_numeric.py")
+        subprocess.run([sys.executable, starter / "tests" / contract["portableNumericTest"]], cwd=ROOT, check=True)
 
     def test_current_pack_declarations_without_artifacts(self) -> None:
         subprocess.run([self.build_tool, "validate-pack-declarations", "--all"], cwd=ROOT, check=True)
