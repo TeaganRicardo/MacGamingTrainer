@@ -448,7 +448,8 @@ package struct TrainerSaveEditorView: View {
         let baseline = model.review.baselineGeneration
         let identity = model.reviewIdentity
         let accepts = {
-            model.hasCurrentReview && model.language == localization.language && identity == model.reviewIdentity
+            !showingRecovery && model.editingRow == nil && model.reviewMatchesSelection
+                && model.hasCurrentReview && model.language == localization.language && identity == model.reviewIdentity
         }
         return VStack(alignment: .leading, spacing: theme.controlPadding) {
             TrainerSaveEditorReviewHeader(

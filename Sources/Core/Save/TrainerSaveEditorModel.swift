@@ -391,6 +391,12 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         targets.first { $0.id.utf8.elementsEqual(selectedTargetID.utf8) }
     }
 
+    // The picker changes before the user decides whether to replace the
+    // loaded document. Neither document is approved for action in between.
+    var reviewMatchesSelection: Bool {
+        !confirmingRead && !confirmingClose && source?.id.utf8.elementsEqual(selectedSourceID.utf8) == true
+    }
+
     package var canApply: Bool {
         guard let baselineGeneration else { return false }
         return canEditRows
@@ -403,6 +409,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             && failedDrafts.isEmpty
             && (retainsDrafts || textDrafts.isEmpty)
             && confirmedTarget != nil
+            && reviewMatchesSelection
             && hasCurrentReview
             && review.count > 0
             && review.baselineGeneration.utf8.elementsEqual(baselineGeneration.utf8)
@@ -1101,7 +1108,10 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         baseline: String,
         accepted: @escaping (Bool) -> Void = { _ in }
     ) {
-        guard ownsMutation(workspaceID, baseline) else { return }
+        guard reviewMatchesSelection, ownsMutation(workspaceID, baseline) else {
+            accepted(false)
+            return
+        }
         let entry = Data(id.utf8)
         let requestedLanguage = language
         perform(
@@ -1129,7 +1139,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package func cancel(baseline: String?) {
-        guard !busy, ownsMutation(workspaceID, baseline) else { return }
+        guard !busy, reviewMatchesSelection, ownsMutation(workspaceID, baseline) else { return }
         let requestedLanguage = language
         perform(
             "cancel",

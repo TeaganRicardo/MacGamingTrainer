@@ -601,6 +601,28 @@ import SwiftUI
             precondition(model.source?.id == "main/Slot1.json" && model.selectedSourceID == "main/Slot1.json"
                          && model.review == draft, "Read Source lost the reviewed file or draft")
         }
+        func retainedReview() -> () -> Void {
+            let apply = button()!
+            let discard = editorControl(root, "host.saveEditor.discardPrompt.discard")!
+            let remove = namedNativeControl(root, role: "AXButton", name: "saveEditor.remove.amount")!
+            return {
+                _ = apply.press()
+                _ = discard.press()
+                _ = remove.press()
+                precondition(!model.busy && model.review == draft, "An action behind the sheet changed the document")
+            }
+        }
+        let behindRead = retainedReview()
+        fileMenu(root, readSource, slot2)
+        wait("Missing question for changed source") { model.confirmingRead && readChoice(readLabel) != nil }
+        behindRead()
+        precondition(!model.canApply && model.selectedSourceID == slot2 && model.source?.id == slot1)
+        var removed: Bool?
+        model.unstage("amount", baseline: "original") { removed = $0 }
+        precondition(removed == false && !model.busy)
+        finishRead(readChoice(localization.localized("host.cancel"))!)
+        precondition(model.canApply)
+
         // Drive the same binding as the native file picker while AppKit
         // still holds a question about the first file.
         let originalRead = askToRead()
@@ -622,7 +644,9 @@ import SwiftUI
         // Presenting and retiring the recovery sheet must leave the editor
         // and its pending changes mounted, even when recovery is unavailable.
         let draftField = field(root)!
+        let behindRecovery = retainedReview()
         let blocked = openRecovery()
+        behindRecovery()
         wait("pending edits did not disable recovery") {
             namedNativeControl(blocked, role: "AXButton",
                                name: localization.localized("host.saveEditor.recovery.preview"))?.enabled == false
