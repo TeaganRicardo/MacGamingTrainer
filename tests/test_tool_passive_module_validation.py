@@ -66,6 +66,60 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     assert save_modules
     assert {row["id"] for row in manifest if row.get("saveManagement", {}).get("supported")} == save_modules
 
+    # Exercise both CI routes without calling a module's own test entry point.
+    def product_case(file, change, reason=None):
+        target = first / file
+        original = target.read_bytes()
+        try:
+            value = json.loads(original)
+            change(value)
+            target.write_text(json.dumps(value))
+            for scope in (first.name, "--all"):
+                result = native_validate(scope)
+                if reason is None:
+                    assert result.returncode == 0, result
+                else:
+                    assert result.returncode == 2 and reason in result.stderr, (scope, reason, result)
+        finally:
+            target.write_bytes(original)
+
+    def common(plan):
+        return next(s["groups"] for s in plan["sections"] if s["id"] == "common")
+
+    def power(plan):
+        return next(card for s in plan["sections"] for group in s["groups"]
+                    for card in group.get("metrics", []) if card["id"] == "power")
+
+    product_case("module.json", lambda m: m.update(app={}), "legacy module.json app")
+    product_case("module.json", lambda m: m["hostCapabilities"].pop("sidebarIconResource"), "sidebarIconResource")
+    product_case("workbench.json", lambda w: w["management"].pop("diagnostics"), "management.diagnostics")
+    product_case("commands.json", lambda c: c.remove(next(r for r in c if r["name"] == "diagnostics")),
+                    "diagnostics command")
+    product_case("workbench.json", lambda w: common(w).append(common(w)[0]), "common needs")
+    product_case("workbench.json", lambda w: common(w)[0]["rows"][0].update(kind="action"), "common needs")
+    product_case("workbench.json", lambda w: common(w)[1]["rows"][0].update(id="speed"), "gameSpeed alone")
+    product_case("workbench.json", lambda w: power(w).pop("resetTitle"), "power needs resetTitle")
+    product_case("workbench.json", lambda w: power(w)["edit"]["percent"].pop("reset"), "multiplier reset")
+    for meaning, factor, reason in (("relativeScale", False, "multiplier reset"),
+                                    ("cappedScale", True, "multiplier reset"),
+                                    ("addedPoints", False, None), ("absoluteProbability", True, None)):
+        def without_reset(plan):
+            card = power(plan)
+            card.pop("resetTitle")
+            card["edit"]["percent"] = dict(meaning=meaning, minimum=0, maximum=100, factor=factor)
+        product_case("workbench.json", without_reset, reason)
+
+    for relative, reason in (("data_tools/generate.py", "tools/"), ("scripts/catalog.sh", "tools/"),
+                             ("reference_pack.en.json", "presentation/Localization")):
+        unexpected = first / relative
+        unexpected.parent.mkdir(exist_ok=True)
+        unexpected.touch()
+        try:
+            failed = native_validate(first.name)
+            assert failed.returncode == 2 and reason in failed.stderr, failed
+        finally:
+            unexpected.unlink()
+
     # Core-only selection and the rejection of an embedded independent
     # Worker are exercised by test_native_direct_inputs_and_worker_routes.
     module_id = min(save_modules)
