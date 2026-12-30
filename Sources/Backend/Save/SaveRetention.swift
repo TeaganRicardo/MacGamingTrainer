@@ -69,16 +69,27 @@ extension CoreSaveService {
 
     private func persistRetention(_ policy: BackupPolicy) throws -> SaveObject {
         _ = try ensureStorage(create: true)
-        var document = policy.fields
-        document["schemaVersion"] = 1
-        try writeSaveJSON(document, at: policyURL) {
-            guard let info = try saveStat(self.policyURL) else { return }
+        let directory = try SaveDirectory(root: saveRoot)
+        func checkDestination() throws {
+            try directory.verify()
+            guard let info = try saveStat(policyURL) else { return }
             guard info.saveKind == S_IFREG else { throw SaveFailure.invalid("Unsafe backup policy.") }
-            let raw = try SaveDirectory(root: self.saveRoot).read(self.policyURL.lastPathComponent)
+            let raw = try directory.read(policyURL.lastPathComponent)
             // Explicit configuration may repair malformed settings but never downwrites a future version.
             if let prior = try? BackendFiles.json(raw), isNewerPolicy(prior) {
                 throw SaveFailure.newer("host.save.error.newerPolicy", "\(prior["schemaVersion"]!)")
             }
+        }
+        try checkDestination()
+        var document = policy.fields
+        document["schemaVersion"] = 1
+        // Only publication must exclude a cleanup using the previous limits.
+        // A pending restore need not be read, changed or cancelled.
+        var owner: SaveDirectory?
+        defer { if let owner { _ = flock(owner.fd, LOCK_UN) } }
+        try writeSaveJSON(document, at: policyURL) {
+            owner = try ownRestore()
+            try checkDestination()
         }
         retentionWarning = ""
         return policy.fields
@@ -153,6 +164,11 @@ extension CoreSaveService {
                     if old == id || staged.ids.contains(old) { continue }
                     let reviewed = try openSnapshot(old)
                     guard eligible(reviewed.item.row) else { continue }
+                    // The file may have been replaced outside this Worker
+                    // during recovery checks or snapshot verification.
+                    let current = self.policy()
+                    guard current.valid else { retentionWarning = current.warning; break }
+                    guard current.exceeded(count, bytes) else { break }
                     _ = try deleteSnapshot(old, reviewed: reviewed)
                     deleted.append(old)
                     count -= 1

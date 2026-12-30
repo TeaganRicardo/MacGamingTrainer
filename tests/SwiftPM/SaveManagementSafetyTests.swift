@@ -91,8 +91,71 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(retention["policyValid"] as? Bool, false)
         XCTAssertEqual(retention["overBudget"] as? Bool, false)
         expect("newer_format", "host.save.error.newerPolicy") { try f.configure() }
+        let owner = try f.service.ownRestore()
+        defer { _ = flock(owner.fd, LOCK_UN) }
+        expect("newer_format", "host.save.error.newerPolicy") { try f.configure() }
         XCTAssertEqual(try Data(contentsOf: f.policy), future)
         XCTAssertEqual(try f.rows().count, 3)
+    }
+
+    func testPolicyCannotChangeBehindAnEvictionDecision() throws {
+        final class Resolution: SaveProvider {
+            var action: (() throws -> Void)?
+            func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
+                let once = action
+                action = nil
+                try once?()
+                return declared.map(\.key)
+            }
+        }
+        let replacements = [
+            "relaxed": Data("{\"schemaVersion\":1,\"maxCount\":2,\"maxBytes\":1048576}".utf8),
+            "policy_newer": Data("{\"schemaVersion\":2}".utf8),
+            "policy_invalid": Data("?".utf8)
+        ]
+        for scenario in ["plain", "queued", "relaxed", "policy_newer", "policy_invalid"] {
+            let hook = Resolution()
+            let f = try Fixture(home, "policy-\(scenario)", hot: true, provider: hook)
+            let peer = try stopped(f)
+            let limit = scenario == "queued" ? 2 : 1
+            var pending: Data?
+            if scenario == "queued" {
+                let pin = try XCTUnwrap(f.replace(2)["previousSnapshotId"] as? String)
+                _ = try f.service.restore(pin, preserve: true)
+                pending = try Data(contentsOf: f.service.staged)
+            }
+            try f.configure(limit)
+            let originalPolicy = try Data(contentsOf: f.policy)
+            let old = try XCTUnwrap(f.replace(3)["previousSnapshotId"] as? String)
+            let latest = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit") { try f.service.resolve() }
+
+            // Resolving a legacy rollback calls the provider after reading
+            // the policy but before retiring the first eligible snapshot.
+            let files = f.service.transactions.appendingPathComponent(".rollback-policy/files")
+            try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: f.home.appendingPathComponent("fixture"), to: files.appendingPathComponent("main"))
+            let external = replacements[scenario]
+            hook.action = {
+                if let external {
+                    try external.write(to: f.policy, options: .atomic)
+                } else {
+                    self.expect("save_busy", "host.save.error.busy") {
+                        _ = try peer.manage(.retention(maxCount: limit + 1, maxBytes: 1_048_576))
+                    }
+                }
+            }
+            let result = f.service.afterSuccessfulEdit(latest.id)
+            XCTAssertNil(hook.action)
+            XCTAssertEqual(result["deletedIds"] as? [String], external == nil ? [old] : [])
+            XCTAssertEqual(result["warning"] as? String, scenario.hasPrefix("policy_") ? scenario : "")
+            XCTAssertEqual(try Data(contentsOf: f.policy), external ?? originalPolicy)
+            try f.assertNoStagedPolicy()
+            if external == nil {
+                _ = try peer.manage(.retention(maxCount: limit + 1, maxBytes: 1_048_576))
+                XCTAssertEqual(try f.rows().count, limit)
+            }
+            XCTAssertEqual(try? Data(contentsOf: f.service.staged), pending)
+        }
     }
 
     func testNewerQueuedRestoreIsRefusedUnchanged() throws {
