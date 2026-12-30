@@ -256,17 +256,13 @@ final class GamePackManifestTests: XCTestCase {
         XCTAssertNil(bareTable.rule(for: "load_profile"))
         XCTAssertNil(TrainerCommandRule(rawValue: "status"))
 
-        // Shared defaults opt-in and pack override.
-        let overriddenLoadProfile = makeRule("load_profile", timeout: 12.5, trusted: false, ownership: true, offline: false)
-        let withDefaults = try TrainerCommandAdmissionTable(
-            packCommands: [overriddenLoadProfile],
-            includeSharedDefaults: true
-        )
-        XCTAssertEqual(withDefaults.rule(for: "diagnostics")?.timeoutSeconds, 6.0)
-        XCTAssertEqual(withDefaults.rule(for: "save_editor_open")?.timeoutSeconds, 35.0)
-        XCTAssertEqual(withDefaults.rule(for: "save_editor_close")?.timeoutSeconds, 10.0)
-        XCTAssertEqual(withDefaults.rule(for: "save_editor_apply")?.timeoutSeconds, 30.0)
-        XCTAssertEqual(withDefaults.rule(for: "load_profile"), overriddenLoadProfile)
+        // Shared management names are explicit Pack rules, never implicit defaults.
+        let loadProfile = makeRule("load_profile", timeout: 12.5, trusted: false, ownership: true, offline: false)
+        let declared = try TrainerCommandAdmissionTable(packCommands: [loadProfile])
+        XCTAssertEqual(declared.rule(for: "load_profile"), loadProfile)
+        for name in ["diagnostics", "save_editor_open", "save_editor_close", "save_editor_apply"] {
+            XCTAssertNil(declared.rule(for: name))
+        }
 
         // Strict Decodable refuses extra/build-only fields like "controls".
         let dirtyRuleJSON = Data(

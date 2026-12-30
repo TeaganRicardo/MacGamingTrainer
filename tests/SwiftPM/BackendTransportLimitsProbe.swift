@@ -24,7 +24,7 @@ func checkLargeMessageLifecycle(args: [String]) throws {
     var admissionErrors = 0
     func start(_ name: String) throws {
         try client.start(scriptURL: folder.appendingPathComponent(name),
-            expectation: BackendProtocolExpectation(gameID: "fixture", hostProtocolVersion: 6, moduleProtocolVersion: 1),
+            requirement: BackendProtocolRequirement(gameID: "fixture", hostProtocolRange: BackendHostProtocolRange(exact: 6), moduleProtocolVersion: 1),
             onRequestStarted: { _, _ in }, onReply: { _ in },
             onProtocolMismatch: { _ in check(false, "unexpected protocol mismatch") },
             onStderr: { _ in }, onLog: { _ in }, onTermination: { _, _ in terminated += 1 },

@@ -5,7 +5,7 @@ enum NumericGate {
     private static let components: Set<String> = [
         "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",
         "TrainerPercentageSettingRow", "TrainerVitalMetricCard",
-        "TrainerCounterMetricCard", "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
+        "TrainerCounterMetricCard", "TrainerStatMetricCard",
         "TrainerFeatureMultiplierRow",
     ]
     private static let node = try! NSRegularExpression(pattern:

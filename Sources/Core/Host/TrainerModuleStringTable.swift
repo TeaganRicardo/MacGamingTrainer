@@ -3,36 +3,21 @@ import Foundation
 /// Core JSON localization table loader and `{n}` placeholder formatter for game modules.
 package struct TrainerModuleStringTable {
     private let tables: [TrainerPresentationLanguage: [String: String]]
-    private let resolveArgumentKeys: Bool
-    private let transform: (String, TrainerPresentationLanguage) -> String
-
-    package init(
-        tables: [TrainerPresentationLanguage: [String: String]],
-        resolveArgumentKeys: Bool = true,
-        transform: @escaping (String, TrainerPresentationLanguage) -> String = { text, _ in text }
-    ) {
+    package init(tables: [TrainerPresentationLanguage: [String: String]]) {
         self.tables = tables
-        self.resolveArgumentKeys = resolveArgumentKeys
-        self.transform = transform
     }
 
-    package init(
-        packLocation: GamePackLocation,
-        tablePrefix: String? = nil,
-        resolveArgumentKeys: Bool = true,
-        transform: @escaping (String, TrainerPresentationLanguage) -> String = { text, _ in text }
-    ) {
-        let prefix = tablePrefix ?? packLocation.moduleID
+    package init(packLocation: GamePackLocation) {
         var loaded: [TrainerPresentationLanguage: [String: String]] = [:]
         for language in TrainerPresentationLanguage.allCases {
-            let filename = "\(prefix).\(language.rawValue).json"
+            let filename = "\(packLocation.moduleID).\(language.rawValue).json"
             guard let data = packLocation.resourceData(relativePath: filename),
                   let entries = Self.decodeTable(data) else {
                 continue
             }
             loaded[language] = entries
         }
-        self.init(tables: loaded, resolveArgumentKeys: resolveArgumentKeys, transform: transform)
+        self.init(tables: loaded)
     }
 
     package func string(
@@ -41,9 +26,8 @@ package struct TrainerModuleStringTable {
         arguments: [String] = []
     ) -> String {
         let template = tables[language]?[key] ?? key
-        let transformed = transform(template, language)
-        return Self.substitute(transformed, arguments: arguments, dropUnfilled: true) { _, argument in
-            if resolveArgumentKeys, hasKey(argument) {
+        return Self.substitute(template, arguments: arguments, dropUnfilled: true) { _, argument in
+            if hasKey(argument) {
                 return string(argument, language: language)
             }
             return argument
