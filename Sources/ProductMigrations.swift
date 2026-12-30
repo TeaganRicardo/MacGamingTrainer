@@ -201,7 +201,7 @@ private enum LegacyHades2Shortcuts {
 
     private static func migrateV5Identity(_ defaults: UserDefaults) -> [Action: HotkeyChord] {
         var result: [Action: HotkeyChord] = [:]
-        var used = Set<String>()
+        var used = Set<TrainerHotkeyLayout.PhysicalKey>()
         for action in Action.allCases {
             let value = legacyObject(for: action, in: defaults)
             guard let value,
@@ -214,7 +214,7 @@ private enum LegacyHades2Shortcuts {
 
     private static func migrateV3Digits(_ defaults: UserDefaults) -> [Action: HotkeyChord] {
         var result: [Action: HotkeyChord] = [:]
-        var used = Set<String>()
+        var used = Set<TrainerHotkeyLayout.PhysicalKey>()
         for action in Action.legacyDigitActions {
             guard let digit = legacyObject(for: action, in: defaults) as? Int,
                   digit != legacyV3DefaultDigits[action.rawValue],
@@ -229,7 +229,7 @@ private enum LegacyHades2Shortcuts {
         var result: [Action: HotkeyChord] = [:]
         let currentDefaults = legacyV4DefaultLayout()
         let brokenDefaults = knownBrokenV4MigratedLayout()
-        var used = Set<String>()
+        var used = Set<TrainerHotkeyLayout.PhysicalKey>()
 
         for identity in legacyV4ActionOrder {
             guard let action = Action(rawValue: identity) ?? legacyActionAliases[identity],

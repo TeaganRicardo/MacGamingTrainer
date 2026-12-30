@@ -42,7 +42,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// of the Worker lifetime and the other controls on the page.
     private var bindingRevisions: [String: UInt64] = [:]
     private struct LiveResourceCatalog: Equatable {
-        let version: String
+        let version: Data
         let catalog: GamePackWorkbench.ResourceCatalog?
         var verified = false
         var owner: UInt64 = 0
@@ -52,7 +52,7 @@ final class TrainerPackModel: TrainerHostModel {
     private var liveResourceCatalogs: [String: LiveResourceCatalog] = [:]
     // Version identity is immutable within this current native/Worker owner,
     // including a retired read cache or a return to an earlier version token.
-    private var resourceCatalogEvidence: [String: [String: GamePackWorkbench.ResourceCatalog]] = [:]
+    private var resourceCatalogEvidence: [String: [Data: GamePackWorkbench.ResourceCatalog]] = [:]
     private var resourceRevisions: [String: [String: UInt64]] = [:]
     private var resourceLockRevisions: [String: [String: UInt64]] = [:]
     private var resourceRefreshes: [String: UUID] = [:]
@@ -879,7 +879,7 @@ final class TrainerPackModel: TrainerHostModel {
                 guard var report = next.controls[editor.id]?.resource else { continue }
                 let raw = controls[editor.id]!["resource"] as! [String: Any]
                 let catalog = try reconcileResourceCatalog(editor, report: &report, raw: raw, catalogs: &catalogs, evidence: &catalogEvidence, owner: owner)
-                if let catalog, !Set(report.items.keys).isSubset(of: Set(catalog.items.map(\.id))) {
+                if let catalog, !catalog.containsReadings(report) {
                     if editor.catalog != nil || raw["catalog"] != nil { throw resourceError(editor, "unknown item ID") }
                     // A cache miss must not turn a stale address into a write.
                     catalogs[editor.id]?.verified = false
@@ -926,7 +926,7 @@ final class TrainerPackModel: TrainerHostModel {
                         // End this press without replacing the text editor.
                         hotkeys.invalidateHeldPresses()
                     }
-                    if (old == nil) != (new == nil) || old?.subject?.id != new?.subject?.id
+                    if (old == nil) != (new == nil) || old?.subject?.identity != new?.subject?.identity
                         || !WorkbenchState.Control.sameBinding(old?.binding, new?.binding)
                         || !WorkbenchState.Control.sameBinding(old?.selectionOwner, new?.selectionOwner)
                         || old?.preEntry != new?.preEntry
@@ -1088,13 +1088,14 @@ final class TrainerPackModel: TrainerHostModel {
     private func reconcileResourceCatalog(_ editor: GamePackWorkbench.ResourceEditor,
                                           report: inout WorkbenchState.ResourceObservation, raw: [String: Any],
                                           catalogs: inout [String: LiveResourceCatalog],
-                                          evidence: inout [String: [String: GamePackWorkbench.ResourceCatalog]],
+                                          evidence: inout [String: [Data: GamePackWorkbench.ResourceCatalog]],
                                           owner: UInt64) throws -> GamePackWorkbench.ResourceCatalog? {
         if let staticCatalog = workbench.catalog(for: editor) {
             guard report.catalog == nil, report.catalogVersion == nil else { throw resourceError(editor, "unexpected dynamic catalog") }
             return staticCatalog
         }
-        if let version = report.catalogVersion {
+        if let token = report.catalogVersion {
+            let version = Data(token.utf8)
             guard !version.isEmpty else { throw resourceError(editor, "empty catalog version") }
             if report.catalog != nil {
                 // Preserve the original parameter kinds; JSONSerialization by itself
@@ -1113,7 +1114,7 @@ final class TrainerPackModel: TrainerHostModel {
                 }
                 let data = try JSONSerialization.data(withJSONObject: raw["catalog"]!)
                 let directory = try GamePackWorkbench.ResourceCatalog.validated(data, editor: editor)
-                if let previous = evidence[editor.id]?[version], previous != directory {
+                if let previous = evidence[editor.id]?[version], !previous.matches(directory) {
                     throw resourceError(editor, "catalog changed without a new version")
                 }
                 evidence[editor.id, default: [:]][version] = directory
@@ -1206,7 +1207,7 @@ final class TrainerPackModel: TrainerHostModel {
         if observation.refreshNeeded == true || resourceRefreshes[editor.id] != nil { return .busy }
         if editor.catalog == nil {
             guard let catalog = liveResourceCatalogs[editor.id], catalog.verified, catalog.owner == resourceOwner,
-                  observation.catalogVersion == catalog.version else { return .notReported }
+                  observation.catalogVersion?.utf8.elementsEqual(catalog.version) == true else { return .notReported }
         }
         guard let reading = observation.items[item] else { return observation.missingIssue?.token ?? .notReported }
         if let issue = reading.issue { return issue.token }
@@ -2326,6 +2327,39 @@ final class TrainerPackModel: TrainerHostModel {
                 self?.connectIfNewlyWaiting()
             }
         )
+    }
+}
+
+private extension GamePackWorkbench.ResourceCatalog {
+    func containsReadings(_ report: WorkbenchState.ResourceObservation) -> Bool {
+        guard !report.items.isEmpty else { return true }
+        // Catalog validation guarantees unique IDs. Match each reading once
+        // without building another lookup table on every refresh.
+        var found = 0
+        for item in items {
+            guard let index = report.items.index(forKey: item.id) else { continue }
+            guard item.id.utf8.elementsEqual(report.items[index].key.utf8) else { return false }
+            found += 1
+            if found == report.items.count { return true }
+        }
+        return false
+    }
+
+    /// Ordinary equality is appropriate for display labels. The IDs used to
+    /// look up readings and the parameters sent to the Worker are opaque.
+    func matches(_ other: Self) -> Bool {
+        guard self == other else { return false }
+        return zip(items, other.items).allSatisfy { a, b in
+            guard a.id.utf8.elementsEqual(b.id.utf8) else { return false }
+            return a.params.allSatisfy { key, value in
+                guard let index = b.params.index(forKey: key),
+                      key.utf8.elementsEqual(b.params[index].key.utf8) else { return false }
+                if case let (.string(lhs), .string(rhs)) = (value, b.params[index].value) {
+                    return lhs.utf8.elementsEqual(rhs.utf8)
+                }
+                return true
+            }
+        }
     }
 }
 

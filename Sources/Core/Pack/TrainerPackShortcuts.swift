@@ -76,8 +76,10 @@ struct TrainerPackShortcuts {
                 let raw = table.keys.filter { known.contains($0) || aliasMap[$0] != nil }.sorted()
                 return [raw, raw.map { aliasMap[$0]?.rawValue ?? $0 }]
             }
+            var vacancies = [HotkeyChord]()
+            let defaultsByAction = TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated) { vacancies.append($0) }
             store = TrainerShortcutStore(orderedActions: actions,
-                defaultLayout: TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated), lockedActions: locked,
+                defaultLayout: defaultsByAction, lockedActions: locked, vacancies: vacancies,
                 moduleID: gameID, defaults: defaults, storageVersion: layout.storageVersion, actionPrefix: layout.actionPrefix,
                 aliases: aliasMap, retired: layout.retired, storageAllowed: storageAllowed, allowPersistence: allowPersistence)
         } else {

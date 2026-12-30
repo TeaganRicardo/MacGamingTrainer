@@ -660,21 +660,44 @@ private extension TrainerTargetProcessMonitor {
     }
 }
 
-/// Reports changes anywhere below a folder, once per burst.
+/// Reports changes to the items listed by TrainerPackStore, once per burst.
 final class TrainerFolderWatcher {
+    struct Listing {
+        private let hiddenPrefixes: Set<String>
+
+        init(_ folder: URL) {
+            // FSEvents can use /private/var for a folder opened as /var.
+            // Resolve the root once, since a deleted item no longer resolves.
+            let resolved = folder.resolvingSymlinksInPath()
+            let canonical = try? resolved.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath
+            hiddenPrefixes = [folder.path + "/.", resolved.path + "/.", (canonical ?? resolved.path) + "/."]
+        }
+
+        func needsScan(_ path: String, flags: FSEventStreamEventFlags) -> Bool {
+            if flags & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 { return true }
+            // Only a hidden first component is excluded from the listing.
+            // A visible Pack may contain files with any of these names.
+            return !hiddenPrefixes.contains(where: path.hasPrefix)
+        }
+    }
+
+    private let listing: Listing
     private var stream: FSEventStreamRef?
     private let changed: () -> Void
 
     init(_ folder: URL, changed: @escaping @MainActor () -> Void) {
+        listing = Listing(folder)
         self.changed = { MainActor.assumeIsolated(changed) }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
-        stream = FSEventStreamCreate(nil, { _, info, count, paths, _, _ in
+        stream = FSEventStreamCreate(nil, { _, info, count, paths, flags, _ in
             guard let info else { return }
-            // Core's own copies live below the same folder.
+            let watcher = Unmanaged<TrainerFolderWatcher>.fromOpaque(info).takeUnretainedValue()
             let changedPaths = unsafeBitCast(paths, to: NSArray.self) as? [String] ?? []
-            guard count == 0 || changedPaths.contains(where: { !$0.contains("/.active") && !$0.contains("/.incoming-") }) else { return }
-            Unmanaged<TrainerFolderWatcher>.fromOpaque(info).takeUnretainedValue().changed()
+            guard count == 0 || changedPaths.count != count || changedPaths.indices.contains(where: {
+                watcher.listing.needsScan(changedPaths[$0], flags: flags[$0])
+            }) else { return }
+            watcher.changed()
         }, &context, [folder.path] as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.5,
            FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagFileEvents))
         guard let stream else { return }

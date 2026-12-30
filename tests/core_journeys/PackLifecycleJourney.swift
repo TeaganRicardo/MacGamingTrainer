@@ -429,6 +429,21 @@ private func launchListing(_ packs: URL) throws {
     defer { try? files.removeItem(at: directory) }
     try files.createDirectory(at: directory, withIntermediateDirectories: true)
     func entry(_ name: String) -> URL { directory.appendingPathComponent(name) }
+    // The watcher's decision must agree with the root listing even after
+    // a rename or deletion, when the reported item cannot be resolved.
+    let listing = TrainerFolderWatcher.Listing(directory)
+    let canonical = try directory.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath
+    for root in Set([directory.path, canonical ?? directory.path]) {
+        for hidden in [".DS_Store", ".active/copy", ".incoming-download/work", ".hidden/item"] {
+            let path = root + "/" + hidden
+            guard !listing.needsScan(path, flags: 0),
+                  listing.needsScan(path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))
+            else { fail("Incorrect listing decision for \(hidden)") }
+        }
+        for path in [root, root + "/a", root + "/a/.active-history", root + "/a/.incoming-copy", root + "/a/.hidden"] {
+            guard listing.needsScan(path, flags: 0) else { fail("Missed a visible module change at \(path)") }
+        }
+    }
     for (name, version) in [("d", "v1"), ("b", "other"), ("a", "v1"), ("e", "v2"), (".hidden", "v1")] {
         try files.copyItem(at: packs.appendingPathComponent(version), to: entry(name))
     }
@@ -437,6 +452,11 @@ private func launchListing(_ packs: URL) throws {
     try Data().write(to: entry("f.zip"))
     try Data().write(to: entry("notes.txt"))
     try files.createSymbolicLink(at: entry("link"), withDestinationURL: entry("a"))
+    let alias = TrainerFolderWatcher.Listing(entry("link"))
+    let target = try entry("a").resourceValues(forKeys: [.canonicalPathKey]).canonicalPath ?? entry("a").path
+    guard !alias.needsScan(target + "/.active/local", flags: 0),
+          alias.needsScan(target + "/visible/.active", flags: 0)
+    else { fail("A linked Modules directory lost the boundary of its listing") }
 
     func check() throws -> [TrainerPackStore.Item] {
         let serial = try TrainerPackStore(directory: directory).items()
@@ -820,6 +840,45 @@ private func verifyPendingModule(_ app: Journey, update: String? = nil, hold: St
     }
 }
 
+/// Verify actual viewport reachability before and after new entries arrive.
+@MainActor
+private func verifyLongModuleList(_ app: Journey, _ sheet: NSView, last: NativeAccessibilityControl,
+                                  insertingEarlier archive: URL) throws {
+    func scroller(_ view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap(scroller).first
+    }
+    guard let window = sheet.window, let scroll = scroller(sheet), let document = scroll.documentView else {
+        fail("A long Modules list cannot scroll")
+    }
+    func visible() -> Bool {
+        window.convertToScreen(scroll.convert(scroll.bounds, to: nil)).contains(last.frame)
+    }
+    guard !visible(), document.frame.height > scroll.contentView.bounds.height else {
+        fail("The last module should start outside the viewport")
+    }
+    // This fixture keeps its accessory window non-key. System keyboard
+    // navigation preferences determine which native views Tab can reach.
+    // Instead, verify the actual scroll viewport and retained row after a
+    // Finder-style earlier insertion, without taking the user's keyboard.
+    let height = document.frame.height
+    try Data("PK".utf8).write(to: archive)
+    app.wait("an earlier insertion growing the Modules list") {
+        app.row(archive.lastPathComponent) != nil && document.frame.height > height
+    }
+    window.displayIfNeeded()
+    app.settle(0.02)
+    func scrollTo(_ y: CGFloat) {
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        app.settle(0.02)
+    }
+    scrollTo(0)
+    app.wait("scrolling back to the first modules") { !visible() }
+    scrollTo(document.frame.height - scroll.contentView.bounds.height)
+    app.wait("scrolling to the last module") { visible() }
+}
+
 /// The first trial schedules a check on the main queue. Give it a turn
 /// during the next install, as a target probe can do while opening a page.
 @MainActor
@@ -891,11 +950,23 @@ private func coldStart(_ packs: URL) throws {
         @MainActor func refresh() -> NativeAccessibilityControl? {
             namedNativeControl(sheet, role: "AXButton", name: strings.localized("host.refresh"))
         }
-        @MainActor func warning() -> Bool {
-            namedNativeControl(sheet, role: "AXStaticText", name: strings.localized("host.modules.unavailable")) != nil
+        @MainActor func warning() -> NativeAccessibilityControl? {
+            namedNativeControl(sheet, role: "AXStaticText", name: strings.localized("host.modules.unavailable"))
         }
-        guard let original = remove(Journey.other), original.enabled, let reviewed = app.row(Journey.other),
-              !warning(), refresh() == nil else { fail("Unexpected Modules controls before a failed scan") }
+        guard let window = sheet.window, let original = remove(Journey.other), original.enabled,
+              let reviewed = app.row(Journey.other), warning() == nil, refresh() == nil else {
+            fail("Unexpected Modules controls before a failed scan")
+        }
+        let shortSize = window.frame.size
+        let archives = (10...25).map { store.directory.appendingPathComponent("download-\($0).zip") }
+        for url in archives.dropFirst() { try Data("PK".utf8).write(to: url) }
+        let tail = archives.last!.lastPathComponent
+        app.wait("the additional modules") {
+            sheet.layoutSubtreeIfNeeded()
+            return app.library.rows.count == archives.count + 1 && remove(tail)?.enabled == true
+        }
+        let retained = remove(tail)!
+        try verifyLongModuleList(app, sheet, last: retained, insertingEarlier: archives[0])
         try allow(0o600)
         app.install("damaged")
         app.wait("the items that cannot be read") { unlisted() && app.library.notice != nil }
@@ -904,8 +975,11 @@ private func coldStart(_ packs: URL) throws {
             strings.language = language
             app.wait("localized folder warning and disabled removals in \(language)") {
                 sheet.layoutSubtreeIfNeeded()
-                return warning() && refresh()?.enabled == true &&
-                    remove(Journey.game)?.enabled == false && remove(Journey.other)?.enabled == false
+                guard let warning = warning(),
+                      let done = namedNativeControl(sheet, role: "AXButton", name: strings.localized("host.done")),
+                      let retry = refresh(), retry.enabled else { return false }
+                return window.frame.height <= 670 && [warning, done, retry].allSatisfy { window.frame.contains($0.frame) }
+                    && [Journey.game, Journey.other, tail].allSatisfy { remove($0)?.enabled == false }
             }
         }
         let disabled = remove(Journey.other)!
@@ -915,16 +989,24 @@ private func coldStart(_ packs: URL) throws {
         guard refresh()?.press() == true else { fail("Could not retry the listing") }
         app.wait("recovered Modules actions") {
             sheet.layoutSubtreeIfNeeded()
-            return !warning() && refresh() == nil && remove(Journey.other)?.enabled == true
+            return warning() == nil && refresh() == nil && remove(Journey.other)?.enabled == true
         }
         // Even an identical listing needs newly reviewed actions. Removal
         // clears the earlier drop notice synchronously before touching disk.
         _ = original.press()
         _ = disabled.press()
+        _ = retained.press()
         app.library.remove(reviewed)
         guard app.library.notice == notice, app.status(Journey.other) == .installed,
               remove(Journey.other)?.object !== original.object else {
             fail("A previous listing could remove a game after the folder recovered")
+        }
+        guard remove(tail)?.press() == true else { fail("The refreshed archive cannot be removed") }
+        app.wait("removing the refreshed archive") { app.row(tail) == nil }
+        for url in archives.dropLast() { try FileManager.default.removeItem(at: url) }
+        app.wait("the compact Modules sheet") {
+            guard let button = remove(Journey.other) else { return false }
+            return app.library.rows.count == 2 && window.frame.size == shortSize && window.frame.contains(button.frame)
         }
     }
     guard app.application.contexts.map({ ObjectIdentifier($0) }) == games, app.copies.count == 1 else { fail("Unreadable items removed a game") }

@@ -61,6 +61,30 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     assert report["checks"][1]["id"] == "profile_store" and report["checks"][1]["detailArguments"] == ["1"]
     assert deleted["result"] == {"profiles": []}
     profiles_dir = home / "Library/Application Support/MacGamingTrainer" / MODULE_ID / "profiles"
+    # Older macOS captures used NSEnterCharacter as the keypad Enter
+    # label. The same character on another key is not a usable binding.
+    enter = {"keyCode": 76, "modifiers": 6144, "keyLabel": "\u0003"}
+    legacy = {"_layoutVersion": 1, "toggleFeature": enter, "wrongKey": dict(enter, keyCode=18),
+              "wrongLabel": dict(enter, keyLabel="\u0004")}
+    expected_chords = {"_layoutVersion": 1, "toggleFeature": dict(enter, keyLabel="⌤")}
+    keypad, = worker_exchange(worker, manifest, home, [
+        {"id": "keypad-save", "command": "save_profile", "params": {"name": profile_name, "shortcuts": legacy}},
+    ])
+    assert keypad["ok"], keypad
+    keypad_path, = profiles_dir.glob("*.json")
+    stored = json.loads(keypad_path.read_bytes())
+    # Read a previous capture as it was originally stored, independently
+    # of how the current Worker writes a new Profile.
+    keypad_path.write_text(json.dumps(dict(stored, shortcuts=legacy)))
+    captured_bytes = keypad_path.read_bytes()
+    keypad_load, = worker_exchange(worker, manifest, home, [
+        {"id": "keypad-load", "command": "load_profile", "params": {"name": profile_name}},
+    ])
+    assert keypad_path.read_bytes() == captured_bytes
+    assert keypad_load["result"]["shortcuts"] == expected_chords, keypad_load
+    assert stored["shortcuts"] == expected_chords, stored
+    keypad_path.unlink()
+
     future = profiles_dir / "opaque-future.json"
     future_bytes = json.dumps({"schemaVersion": 9, "name": "Future profile", "updatedAt": "2026-01-01"}).encode()
     future.write_bytes(future_bytes)

@@ -22,6 +22,11 @@ struct TrainerSaveManagerView: View {
     @State private var snapshotsToDelete: [TrainerSaveSnapshot]?
     @State private var leftoverToDelete: TrainerSaveLeftover?
 
+    private enum NoticeTarget: Hashable {
+        case top, retry(UUID?), cancel(UUID?), show, clear(UUID), delete(UUID)
+    }
+    @FocusState private var focusedNotice: NoticeTarget?
+
     private struct Review: Identifiable {
         enum Subject {
             case restore(TrainerSaveSnapshot)
@@ -35,28 +40,17 @@ struct TrainerSaveManagerView: View {
         review != nil || snapshotsToDelete != nil || leftoverToDelete != nil
     }
 
-    var body: some View {
-        TrainerSheetScaffold(title: localization.localized("host.saveManagement"), icon: TrainerSemanticIcon.Tool.saveManagement, width: 780) {
-            if model.busy { TrainerLoadingIndicator() }
-            Button { model.reveal() } label: { Label(localization.localized("host.save.openFolder"), trainerIcon: TrainerSemanticIcon.Tool.saveFolder) }
-                .disabled(model.busy)
-            Button { model.refresh() } label: { Label(localization.localized("host.refresh"), trainerIcon: .refresh) }
-                .disabled(model.busy)
-            Button {
-                guard !reviewing, !model.busy, model.retention?.writtenByNewerVersion == false else { return }
-                review = Review(subject: .retention)
-            } label: {
-                Label(localization.localized("host.save.retention.title"), trainerIcon: TrainerSemanticIcon.Tool.retention)
+    private var statusContent: some View {
+        VStack(alignment: .leading, spacing: theme.sheetSpacing) {
+            if !model.error.isEmpty {
+                TrainerMessageBanner(text: localization.presentation(model.error, arguments: model.errorArguments), icon: .warning, color: theme.warning)
+            } else if !model.notice.isEmpty {
+                TrainerMessageBanner(text: localization.presentation(model.notice, arguments: model.noticeArguments), icon: .success, color: theme.success)
             }
-            // The sheet would show and save this version's defaults over the newer policy.
-            .disabled(model.busy || model.retention?.writtenByNewerVersion != false)
-            TrainerPrimaryActionButton(
-                title: localization.localized("host.save.createBackup"),
-                enabled: !model.busy,
-                widthRole: .sheet,
-                action: { model.backup() }
-            )
-        } content: {
+            if !model.observationWarning.isEmpty {
+                TrainerMessageBanner(text: localization.localized(model.observationWarning), icon: .warning, color: theme.warning)
+            }
+
             if let pending = model.pendingRestore {
                 let reviewID = model.pendingReviewID
                 let color = pending.needsAttention ? theme.warning : theme.deferred
@@ -72,12 +66,16 @@ struct TrainerSaveManagerView: View {
                                 model.retryStaged(reviewID: reviewID)
                             }
                             .disabled(model.busy || reviewID == nil)
+                            .focused($focusedNotice, equals: .retry(reviewID))
+                            .id(NoticeTarget.retry(reviewID))
                         }
                         if pending.newerSchemaVersion == nil && !pending.unreadable {
                             Button(localization.localized(pending.indeterminate ? "host.clearStatus" : "host.cancel")) {
                                 model.cancelStaged(reviewID: reviewID)
                             }
                             .disabled(model.busy || reviewID == nil)
+                            .focused($focusedNotice, equals: .cancel(reviewID))
+                            .id(NoticeTarget.cancel(reviewID))
                         }
                     }
                 }
@@ -101,6 +99,8 @@ struct TrainerSaveManagerView: View {
                         Spacer()
                         Button(localization.localized("host.show")) { model.revealRecoveryCopies() }
                             .disabled(model.busy)
+                            .focused($focusedNotice, equals: .show)
+                            .id(NoticeTarget.show)
                     }
                 }
             }
@@ -122,17 +122,10 @@ struct TrainerSaveManagerView: View {
                         Button(localization.localized("host.clearStatus")) {
                             model.acknowledgeUnconfirmedWrite(id: write.id)
                         }
+                        .focused($focusedNotice, equals: .clear(write.id))
                     }
                 }
-            }
-
-            if !model.error.isEmpty {
-                TrainerMessageBanner(text: localization.presentation(model.error, arguments: model.errorArguments), icon: .warning, color: theme.warning)
-            } else if !model.notice.isEmpty {
-                TrainerMessageBanner(text: localization.presentation(model.notice, arguments: model.noticeArguments), icon: .success, color: theme.success)
-            }
-            if !model.observationWarning.isEmpty {
-                TrainerMessageBanner(text: localization.localized(model.observationWarning), icon: .warning, color: theme.warning)
+                .id(NoticeTarget.clear(write.id))
             }
 
             if let usage = model.storageUsage {
@@ -161,23 +154,73 @@ struct TrainerSaveManagerView: View {
                     TrainerMessageBanner(text: localization.localized("host.save.retention.warning." + retention.warning), icon: .warning, color: theme.warning)
                 }
             }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+
+    var body: some View {
+        TrainerSheetScaffold(title: localization.localized("host.saveManagement"), icon: TrainerSemanticIcon.Tool.saveManagement, width: 780) {
+            if model.busy { TrainerLoadingIndicator() }
+            Button { model.reveal() } label: { Label(localization.localized("host.save.openFolder"), trainerIcon: TrainerSemanticIcon.Tool.saveFolder) }
+                .disabled(model.busy)
+            Button { model.refresh() } label: { Label(localization.localized("host.refresh"), trainerIcon: .refresh) }
+                .disabled(model.busy)
+            Button {
+                guard !reviewing, !model.busy, model.retention?.writtenByNewerVersion == false else { return }
+                review = Review(subject: .retention)
+            } label: {
+                Label(localization.localized("host.save.retention.title"), trainerIcon: TrainerSemanticIcon.Tool.retention)
+            }
+            // The sheet would show and save this version's defaults over the newer policy.
+            .disabled(model.busy || model.retention?.writtenByNewerVersion != false)
+            TrainerPrimaryActionButton(
+                title: localization.localized("host.save.createBackup"),
+                enabled: !model.busy,
+                widthRole: .sheet,
+                action: { model.backup() }
+            )
+        } content: {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    statusContent.id(NoticeTarget.top)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                // Reveal each new result or keyboard target once. A persistent
+                // warning or focus must not pull a manual scroll back.
+                .onChange(of: [model.error, model.notice, model.observationWarning]) { old, new in
+                    if new.contains(where: { !$0.isEmpty && !old.contains($0) }) {
+                        proxy.scrollTo(NoticeTarget.top, anchor: .top)
+                    }
+                }
+                .onChange(of: model.unconfirmedWrites.map(\.id)) { old, new in
+                    if let id = new.last, !old.contains(id) { proxy.scrollTo(NoticeTarget.clear(id)) }
+                }
+                .onChange(of: focusedNotice) { _, control in
+                    if let control { proxy.scrollTo(control) }
+                }
+            }
+            // Keep short summaries compact and leave space for backup history.
+            .frame(maxHeight: 180)
+            .fixedSize(horizontal: false, vertical: true)
 
             TrainerSection(title: localization.localized("host.save.history"), icon: TrainerSemanticIcon.Tool.saveHistory) {
-                if !selectedIDs.isEmpty {
-                    selectionActions
-                }
+                VStack(alignment: .leading, spacing: theme.sectionSpacing) {
+                    if !selectedIDs.isEmpty {
+                        selectionActions
+                    }
 
-                ScrollView {
-                    if model.snapshots.isEmpty {
-                        // A list that could not be read is not an empty one.
-                        if model.error.isEmpty { TrainerEmptyState(text: localization.localized("host.save.empty")) }
-                    } else {
-                        LazyVStack(spacing: 1) {
-                            ForEach(model.snapshots, id: \.byteID) { snapshot in
-                                snapshotRow(snapshot)
+                    ScrollView {
+                        if model.snapshots.isEmpty {
+                            // A list that could not be read is not an empty one.
+                            if model.error.isEmpty { TrainerEmptyState(text: localization.localized("host.save.empty")) }
+                        } else {
+                            LazyVStack(spacing: 1) {
+                                ForEach(model.snapshots, id: \.byteID) { snapshot in
+                                    snapshotRow(snapshot)
+                                }
                             }
+                            .trainerGroupedRows()
                         }
-                        .trainerGroupedRows()
                     }
                 }
                 .frame(minHeight: 320, maxHeight: 540)
@@ -276,8 +319,10 @@ struct TrainerSaveManagerView: View {
                                     leftoverToDelete = item
                                 }
                                 .disabled(!model.canDeleteLeftover(item))
+                                .focused($focusedNotice, equals: .delete(item.id))
                             }
                             .foregroundStyle(.secondary)
+                            .id(NoticeTarget.delete(item.id))
                         }
                     }
                 }

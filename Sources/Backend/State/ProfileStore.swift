@@ -25,11 +25,17 @@ enum ProfileShortcuts {
         let modifierMask = (1 << 8) | (1 << 9) | (1 << 11) | (1 << 12)
         for (action, field) in raw where !retired.contains(action) {
             guard action.range(of: #"\A[A-Za-z][A-Za-z0-9_]{0,63}\z"#, options: .regularExpression) != nil,
-                  let chord = field as? [String: Any], chord.count == 3,
+                  var chord = field as? [String: Any], chord.count == 3,
                   let key = BackendFiles.integer(chord["keyCode"]), (0...65535).contains(key),
                   let modifiers = BackendFiles.integer(chord["modifiers"]), modifiers & ~modifierMask == 0,
-                  let label = chord["keyLabel"] as? String, (1...16).contains(label.unicodeScalars.count),
-                  label.unicodeScalars.allSatisfy({ $0.value >= 32 }) else { continue }
+                  let label = chord["keyLabel"] as? String, (1...16).contains(label.unicodeScalars.count) else { continue }
+            // Match the Host's legacy keypad Enter migration before filtering
+            // control characters. Dropping it would reset the binding on load.
+            if key == 76 && label == "\u{3}" {
+                chord["keyLabel"] = "⌤"
+            } else if !label.unicodeScalars.allSatisfy({ $0.value >= 32 }) {
+                continue
+            }
             result[action] = chord
         }
         return result

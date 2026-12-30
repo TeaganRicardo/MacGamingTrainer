@@ -3,6 +3,7 @@ import SwiftUI
 /// The installed game modules, what each one waits for, and why one was refused.
 package struct TrainerPacksView: View {
     @ObservedObject private var library: TrainerPackLibrary
+    @FocusState private var focusedRemoval: TrainerPackLibrary.Row.Removal?
     private let dismiss: () -> Void
     private let presentationID: UUID
     private var active: Bool { library.isPresented && library.sheetLifetime.accepts(presentationID) }
@@ -20,41 +21,33 @@ package struct TrainerPacksView: View {
         dismiss()
     }
 
+    // A drop or Finder copy can move the focused row. Follow changes of
+    // position while leaving ordinary manual scrolling alone.
+    private var focusedIndex: Int? {
+        guard let focusedRemoval else { return nil }
+        return library.rows.firstIndex { $0.removal == focusedRemoval }
+    }
+
     package var body: some View {
         TrainerSheetScaffold(title: localization.localized("host.modules.title"), icon: .box, width: 620) {
             EmptyView()
         } content: {
-            VStack(alignment: .leading, spacing: theme.sheetSpacing) {
-                if library.unlisted {
-                    TrainerInlineNotice(color: theme.warning) { Text(localization.localized("host.modules.unavailable")) }
-                }
-                if let notice = library.notice {
-                    TrainerInlineNotice(color: theme.warning) { Text(localization.string(notice)) }
-                }
-                // Retire the native Remove button when the item changes in
-                // this presentation, even when its visible labels do not.
-                ForEach(library.rows, id: \.removal) { row in
-                    HStack(spacing: theme.rowContentSpacing) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(row.version.map { row.name + " · " + $0 } ?? row.name).font(.headline)
-                            Text(statusText(row)).font(.caption)
-                                .foregroundStyle(row.status == .installed ? Color.secondary : theme.warning)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .help(row.detail ?? "")
-                        Spacer(minLength: 0)
-                        TrainerSecondaryActionButton(title: localization.localized("host.modules.remove"),
-                                                     enabled: !library.unlisted && !row.status.isRemoving, role: .destructive) {
-                            guard active, !library.unlisted, !row.status.isRemoving else { return }
-                            library.remove(row)
-                        }
-                        .accessibilityIdentifier("host.modules.remove.\(row.id)")
-                    }
-                    .padding(theme.listCardPadding)
-                    .trainerSurface(.panel, cornerRadius: theme.cardCornerRadius)
-                }
-                Text(localization.localized("host.modules.hint")).foregroundStyle(.secondary)
+            if library.unlisted {
+                TrainerInlineNotice(color: theme.warning) { Text(localization.localized("host.modules.unavailable")) }
             }
+            if let notice = library.notice {
+                TrainerInlineNotice(color: theme.warning) { Text(localization.string(notice)) }
+            }
+            if !library.rows.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView { moduleRows }
+                        .onChange(of: focusedIndex) {
+                            if let focusedRemoval { proxy.scrollTo(focusedRemoval) }
+                        }
+                }
+                .layoutPriority(-1)
+            }
+            Text(localization.localized("host.modules.hint")).foregroundStyle(.secondary)
         } footer: {
             HStack(spacing: TrainerTheme.inlineGroupSpacing) {
                 TrainerSecondaryActionButton(title: localization.localized("host.modules.showFolder")) {
@@ -71,11 +64,43 @@ package struct TrainerPacksView: View {
                 TrainerPrimaryActionButton(title: localization.localized("host.done"), action: done)
             }
         }
+        // Size short lists to their rows. On a laptop, let only the list
+        // shrink so the warning, retry and dismissal stay on screen.
+        .frame(maxHeight: 650)
+        .fixedSize(horizontal: false, vertical: true)
         .trainerSheetDoneGestures(perform: done)
         .dropDestination(for: URL.self) { urls, _ in
             guard active, !urls.isEmpty else { return false }
             library.install(urls)
             return true
+        }
+    }
+
+    private var moduleRows: some View {
+        VStack(alignment: .leading, spacing: theme.sheetSpacing) {
+            // Retire the native Remove button when the item changes in
+            // this presentation, even when its visible labels do not.
+            ForEach(library.rows, id: \.removal) { row in
+                HStack(spacing: theme.rowContentSpacing) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.version.map { row.name + " · " + $0 } ?? row.name).font(.headline)
+                        Text(statusText(row)).font(.caption)
+                            .foregroundStyle(row.status == .installed ? Color.secondary : theme.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .help(row.detail ?? "")
+                    Spacer(minLength: 0)
+                    TrainerSecondaryActionButton(title: localization.localized("host.modules.remove"),
+                                                 enabled: !library.unlisted && !row.status.isRemoving, role: .destructive) {
+                        guard active, !library.unlisted, !row.status.isRemoving else { return }
+                        library.remove(row)
+                    }
+                    .focused($focusedRemoval, equals: row.removal)
+                    .accessibilityIdentifier("host.modules.remove.\(row.id)")
+                }
+                .padding(theme.listCardPadding)
+                .trainerSurface(.panel, cornerRadius: theme.cardCornerRadius)
+            }
         }
     }
 
