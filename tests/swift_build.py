@@ -78,7 +78,8 @@ def compile_swift(args: Sequence[str | Path], *, cwd: Path = ROOT, timeout: floa
         raise subprocess.CalledProcessError(code, args)
 
 
-def _generation(command: list[str], plan: dict, *, started_ns: int | None = None) -> str | None:
+def _generation(command: list[str], plan: dict, *, started_ns: int | None = None,
+                hash_products: bool = False) -> str | None:
     """Bind the lane's link plan to this checkout, compiler and compiled outputs."""
     toolchain = [os.environ.get(key) for key in ("DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "SWIFT_EXEC")]
     digest = hashlib.sha256(json.dumps([command, toolchain, plan["target"]], sort_keys=True).encode())
@@ -98,12 +99,20 @@ def _generation(command: list[str], plan: dict, *, started_ns: int | None = None
                 info = path.stat()
                 if max(info.st_mtime_ns, info.st_ctime_ns) >= started_ns:
                     return None
-        for path in [*map(Path, plan["products"]), Path(command[0])]:
+        compiler_path = Path(command[0])
+        for path in [*map(Path, plan["products"]), compiler_path]:
             info = path.stat()
-            if started_ns is not None and path == Path(command[0]) and max(info.st_mtime_ns, info.st_ctime_ns) >= started_ns:
+            if started_ns is not None and path == compiler_path and max(info.st_mtime_ns, info.st_ctime_ns) >= started_ns:
                 return None
+            # The large Pack archive can acquire metadata after the linker
+            # exits. Check both fixture products by content without hashing
+            # the entire SwiftPM object graph for every standalone probe.
+            identity: str | int = info.st_ctime_ns
+            if hash_products and path != compiler_path:
+                with path.open("rb") as binary:
+                    identity = hashlib.file_digest(binary, "sha256").hexdigest()
             digest.update(json.dumps([str(path), info.st_dev, info.st_ino, info.st_size,
-                                      info.st_mtime_ns, info.st_ctime_ns]).encode())
+                                      info.st_mtime_ns, identity]).encode())
     except FileNotFoundError:
         return None
     return digest.hexdigest()
@@ -197,7 +206,7 @@ def instrument_core(directory: Path, compiler_args: list[str], defines: Sequence
     with (output / "session.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if shared and ready.exists():
-            current = _generation(command, plan)
+            current = _generation(command, plan, hash_products=True)
             if current and ready.read_bytes() == current.encode():
                 print("Reusing job-local Pack fixture Core", flush=True)
                 return flags, [str(archive)]
@@ -206,7 +215,7 @@ def instrument_core(directory: Path, compiler_args: list[str], defines: Sequence
         if fixture_session:
             (output / session.name).write_bytes(session.read_bytes() + b"\n" + extension.read_bytes())
         compile_swift(command)
-        if shared and (stamp := _generation(command, plan, started_ns=started)):
+        if shared and (stamp := _generation(command, plan, started_ns=started, hash_products=True)):
             ready.write_bytes(stamp.encode())
     return flags, [str(archive)]
 

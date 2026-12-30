@@ -208,6 +208,20 @@ def test_pack_fixture_link_inputs():
             link()
             link()
             assert build.call_count == 1
+            # Files in a synced checkout may get a metadata update after
+            # linking. A real byte change still invalidates even with the
+            # original size, inode and modification time.
+            for output in (archive, module):
+                before = build.call_count
+                info = output.stat()
+                output.chmod(info.st_mode ^ 0o100)
+                output.chmod(info.st_mode)
+                link()
+                assert build.call_count == before, output
+                output.write_bytes(b"?" * info.st_size)
+                os.utime(output, ns=(info.st_atime_ns, info.st_mtime_ns))
+                link()
+                assert build.call_count == before + 1, output
             for changed in (extension, session, swiftc, archive, module, marker):
                 before = build.call_count
                 changed.write_bytes(b"changed")
