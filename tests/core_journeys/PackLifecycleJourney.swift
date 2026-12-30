@@ -429,6 +429,21 @@ private func launchListing(_ packs: URL) throws {
     defer { try? files.removeItem(at: directory) }
     try files.createDirectory(at: directory, withIntermediateDirectories: true)
     func entry(_ name: String) -> URL { directory.appendingPathComponent(name) }
+    // The watcher's decision must agree with the root listing even after
+    // a rename or deletion, when the reported item cannot be resolved.
+    let listing = TrainerFolderWatcher.Listing(directory)
+    let canonical = try directory.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath
+    for root in Set([directory.path, canonical ?? directory.path]) {
+        for hidden in [".DS_Store", ".active/copy", ".incoming-download/work", ".hidden/item"] {
+            let path = root + "/" + hidden
+            guard !listing.needsScan(path, flags: 0),
+                  listing.needsScan(path, flags: FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs))
+            else { fail("Incorrect listing decision for \(hidden)") }
+        }
+        for path in [root, root + "/a", root + "/a/.active-history", root + "/a/.incoming-copy", root + "/a/.hidden"] {
+            guard listing.needsScan(path, flags: 0) else { fail("Missed a visible module change at \(path)") }
+        }
+    }
     for (name, version) in [("d", "v1"), ("b", "other"), ("a", "v1"), ("e", "v2"), (".hidden", "v1")] {
         try files.copyItem(at: packs.appendingPathComponent(version), to: entry(name))
     }
