@@ -412,6 +412,14 @@ class PackRootResolutionTests(unittest.TestCase):
         workbench = source / "workbench.json"
         workbench_plan = json.loads(workbench.read_text())
         workbench_plan["sections"][1]["groups"].append(editor)
+        # An old v1 independently delivered Pack may retain the former
+        # Workshop declaration. New Core must mount it without surfacing it.
+        workbench_plan["management"]["fileTransform"] = {
+            "labels": "referencePack.file.", "icon": "workshop",
+            "catalog": "status", "export": "set_value",
+            "categories": [{"id": "data", "title": "referencePack.gold", "icon": "box"}],
+            "ruleIcons": {"count": "chart"},
+        }
         # A declared reset is a secondary action on the actual mounted
         # percent card, not a test-only primary button.
         power = next(metric for metric in workbench_plan["sections"][0]["groups"][0]["metrics"]

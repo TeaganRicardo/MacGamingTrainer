@@ -191,15 +191,15 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             }
         }
 
-        /// An offline source file with typed edits, a preview and a separate destination.
-        public struct FileTransform: Decodable, Hashable, Sendable {
-            public struct Category: Decodable, Hashable, Sendable {
-                public let id: String
-                public let title: String
-                public let icon: String
-                public init(id: String, title: String, icon: String) { self.id = id; self.title = title; self.icon = icon }
+        /// Admission-only legacy v1 declaration. The retired tool is not
+        /// exposed to the workbench's runtime or management UI.
+        fileprivate struct LegacyFileTransform: Decodable, Hashable, Sendable {
+            struct Category: Decodable, Hashable, Sendable {
+                let id: String
+                let title: String
+                let icon: String
                 private enum CodingKeys: String, CodingKey, CaseIterable { case id, title, icon }
-                public init(from decoder: Decoder) throws {
+                init(from decoder: Decoder) throws {
                     let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
                     id = try f.decode(String.self, forKey: .id)
                     title = try f.decode(String.self, forKey: .title)
@@ -207,18 +207,14 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 }
             }
 
-            public let labels: String
-            public let icon: String
-            public let catalog: String
-            public let export: String
-            public let categories: [Category]
-            public let ruleIcons: [String: String]
-            public init(labels: String, icon: String, catalog: String, export: String, categories: [Category], ruleIcons: [String: String]) {
-                self.labels = labels; self.icon = icon; self.catalog = catalog; self.export = export
-                self.categories = categories; self.ruleIcons = ruleIcons
-            }
+            let labels: String
+            let icon: String
+            let catalog: String
+            let export: String
+            let categories: [Category]
+            let ruleIcons: [String: String]
             private enum CodingKeys: String, CodingKey, CaseIterable { case labels, icon, catalog, export, categories, ruleIcons }
-            public init(from decoder: Decoder) throws {
+            init(from decoder: Decoder) throws {
                 let f = try decodeStrictContainer(CodingKeys.self, from: decoder)
                 labels = try f.decode(String.self, forKey: .labels)
                 icon = try f.decode(String.self, forKey: .icon)
@@ -227,7 +223,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
                 categories = try f.decode([Category].self, forKey: .categories)
                 ruleIcons = try f.decode([String: String].self, forKey: .ruleIcons)
             }
-            public func key(_ role: String) -> String { labels + role }
+            func key(_ role: String) -> String { labels + role }
             static let roles = ["title", "explanation", "source", "chooseSource", "sourcePrompt", "noSource", "empty",
                                 "edited", "reset", "preview", "export", "readFailed", "previewFailed", "exportFailed",
                                 "percentMeaning.scale", "percentMeaning.chance", "percentMeaning.discount", "percentRange",
@@ -256,7 +252,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
             }
         }
 
-        public let fileTransform: FileTransform?
+        fileprivate let legacyFileTransform: LegacyFileTransform?
         public let maintenance: [Maintenance]
         public let profiles: Sheet?
         public let diagnostics: Diagnostics?
@@ -266,7 +262,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
-            fileTransform = try fields.decodeStrictOptional(FileTransform.self, forKey: .fileTransform)
+            legacyFileTransform = try fields.decodeStrictOptional(LegacyFileTransform.self, forKey: .fileTransform)
             maintenance = try fields.decodeStrictOptional([Maintenance].self, forKey: .maintenance) ?? []
             profiles = try fields.decodeStrictOptional(Sheet.self, forKey: .profiles)
             diagnostics = try fields.decodeStrictOptional(Diagnostics.self, forKey: .diagnostics)
@@ -1419,11 +1415,11 @@ extension GamePackWorkbench {
                 try require(passive.offline == nil, "management.diagnostics.passive has no offline alternative.")
             }
         }
-        if let tool = management?.fileTransform {
+        if let tool = management?.legacyFileTransform {
             try offers("fileTransform", [tool.catalog, tool.export])
             try icon(tool.icon)
             try require(tool.labels.hasSuffix("."), "fileTransform labels needs a localization prefix ending in a dot.")
-            for role in Management.FileTransform.roles { try text(tool.key(role)) }
+            for role in Management.LegacyFileTransform.roles { try text(tool.key(role)) }
             try require(!tool.categories.isEmpty && Set(tool.categories.map(\.id)).count == tool.categories.count,
                         "fileTransform needs distinct categories.")
             for category in tool.categories { try text(category.title); try icon(category.icon) }
@@ -1666,7 +1662,7 @@ extension GamePackWorkbench {
                         if self.management?.diagnostics != nil { others.insert("diagnostics") }
                         if self.management?.profiles != nil { others.formUnion(Management.profileCommands) }
                         if self.management?.saveEditor != nil { others.formUnion(Management.saveEditorCommands + Management.saveRecoveryCommands) }
-                        if let transforms = self.management?.fileTransform { others.formUnion([transforms.catalog, transforms.export]) }
+                        if let transforms = self.management?.legacyFileTransform { others.formUnion([transforms.catalog, transforms.export]) }
                         try require(refreshCommands.isDisjoint(with: others), "\(editor.id) needs a distinct resource refresh command.")
                     }
                 case .editor(let editor):
