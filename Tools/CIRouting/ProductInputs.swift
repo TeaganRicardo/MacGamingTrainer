@@ -215,37 +215,6 @@ private final class ProductTree {
         return result
     }
 
-    /// The file-transform semantics live in Core, but the existing real
-    /// mounted native journey belongs to Packs that actually declare it.
-    /// Resolve the Workbench through its packaged resource destination, not
-    /// a game name or a presumed filename.
-    func workbenchPath(_ id: String) throws -> String? {
-        let directory = "Modules/" + id
-        let manifest = directory + "/module.json"
-        guard files[manifest] != nil else { return nil }
-        let raw = try MGTBuildManifest.object(MGTBuildManifest.decodeJSON(Data(read(manifest).utf8)), manifest)
-        guard let capabilities = try MGTModuleManifestContract.hostCapabilities(raw: raw),
-              let workbench = capabilities["workbench"] else {
-            throw RoutingFailure("missing declared workbench for \(id)")
-        }
-        let destination = try MGTBuildManifest.relative(workbench, "workbench")
-        let resources = try MGTBuildManifest.array(raw["appResources"], "appResources")
-        let sources = try resources.compactMap { value -> String? in
-            let row = try MGTBuildManifest.object(value, "appResources entry")
-            guard try MGTBuildManifest.relative(row["destination"], "destination") == destination else { return nil }
-            return try MGTBuildManifest.resourceSource(row["source"], build: raw["supportedBuild"] as? MGTBuildManifest.Object)
-        }
-        guard sources.count == 1 else { throw RoutingFailure("ambiguous workbench resource for \(id)") }
-        return directory + "/" + sources[0]
-    }
-
-    func declaresFileTransform(_ id: String) throws -> Bool {
-        guard let path = try workbenchPath(id) else { return false }
-        let declaration = try MGTBuildManifest.object(MGTBuildManifest.decodeJSON(Data(read(path).utf8)), path)
-        guard let management = declaration["management"] else { return false }
-        return try MGTBuildManifest.object(management, "management")["fileTransform"] != nil
-    }
-
     func nativePackInputs(_ id: String) throws -> Set<String> {
         let directory = "Modules/" + id
         let manifest = directory + "/module.json"
@@ -272,35 +241,6 @@ private final class ProductTree {
 }
 
 extension Router {
-    /// Do not rebuild unchanged producers merely to exercise the existing
-    /// native file-transform owner journey against changed shared Core code.
-    /// Follow the actual capability across both committed declarations.
-    func capabilityConsumerScopes(base: String, paths: [String]) throws -> Set<String> {
-        let fileTransformInputs: Set<String> = [
-            "Sources/Core/Pack/TrainerFileTransformWindow.swift",
-            "Sources/Core/Pack/TrainerFileTransformEditor.swift",
-            "Sources/Core/Input/TrainerFileTransformCatalog.swift",
-        ]
-        guard !fileTransformInputs.isDisjoint(with: paths) else { return [] }
-        // When no module path changed, HEAD has the identical capability
-        // declarations. Otherwise preserve old and new owners.
-        let refs = paths.contains { $0.hasPrefix("Modules/") } ? [base, "HEAD"] : ["HEAD"]
-        let trees = try refs.map { try ProductTree(self, ref: $0) }
-        for tree in trees {
-            try tree.preload(modules.map { "Modules/" + $0 + "/module.json" })
-            try tree.preload(modules.compactMap { try? tree.workbenchPath($0) })
-        }
-        return Set(modules.filter { id in
-            for tree in trees {
-                // An incomplete/malformed declaration cannot prove absence
-                // of this capability; retain that exact owner's tests.
-                do { if try tree.declaresFileTransform(id) { return true } }
-                catch { return true }
-            }
-            return false
-        })
-    }
-
     /// Which artifacts consume the changed source paths? Test ownership and
     /// mounted compatibility are distinct questions answered by the caller.
     func artifactProducers(base: String, paths: [String]) throws -> (app: Bool, packs: Set<String>) {

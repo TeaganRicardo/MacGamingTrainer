@@ -1624,7 +1624,8 @@ done
             reseal(workbench, json.dumps(sample))
             verify_refused("metric receipt feedback needs percentage bounds")
 
-            # The complete offline tool in a pack with a different ID and two string tables.
+            # A published v1 Pack may still carry the retired declaration;
+            # validate its historical shape without providing an editor.
             sample = json.loads(original)
             tool = {"labels": "referencePack.file.", "icon": "workshop", "catalog": "status", "export": "set_value",
                     "categories": [{"id": "data", "title": "referencePack.gold", "icon": "box"}], "ruleIcons": {"count": "chart"}}

@@ -82,7 +82,7 @@ offline_eligible() {
   local contract
   case "$1" in
     tests/test_backend_request_outcomes.py|tests/test_core_backend_swiftpm.py|\
-    tests/test_delivered_archive_macos.py|tests/test_development_worker_macos.py|\
+    tests/test_delivered_archive_macos.py|\
     tests/test_reference_host_macos.py|tests/test_tool_swift_build_cache_macos.py|\
     Modules/dave_the_diver/tests/test_dave_the_diver_offline_saves.py|\
     Modules/deadcells/tests/test_deadcells_worker_offline.py|\

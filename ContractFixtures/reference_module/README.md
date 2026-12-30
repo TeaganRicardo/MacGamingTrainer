@@ -21,16 +21,10 @@ python3 Tools/run_backend.py --implementation swift --worker "$work/Worker" --sc
 python3 Tools/run_backend.py --implementation swift --worker "$work/Worker" --scenario reference-save
 ```
 
-The scenarios run the real Worker in a disposable home. To exercise the
-incremental Worker builder, edit only that exported worker, then run:
-
-```sh
-bash "$work/Tools/build_swift_worker.sh" reference_fixture --development --output "$work/DevWorker"
-```
-
-The native development builder reports compilation, linking and publication
-separately. A compile failure leaves the last working executable unchanged.
-Worker-only fixtures cannot be selected as a bundled App. Archive and build-input checks use Core-only or independent pack paths.
+The scenarios run the real Worker in a disposable home. For a debug Worker
+use the same builder with `--debug`. A compile failure leaves the last
+working executable unchanged. Archive and product checks use the Core App
+or independent Pack paths.
 
 ## Verification
 
