@@ -12,21 +12,7 @@ enum DavePackParity: MountedPackParityOwner {
         let context = journey.context("dave_the_diver"), model = context.model
         let save = journey.home.appendingPathComponent("Library/Application Support/com.nexon.dave/SteamSData/90001/GameSave_00_GD.sav")
         let original = try Data(contentsOf: save)
-        let identity = context.identity, appearance = identity.presentation()
-        journey.require(identity.descriptor.displayName == "DAVE THE DIVER" && appearance.sidebarIcon(displayScale: 1) != nil,
-                        "declared Dave identity lost its real sidebar icon")
-        let theme = TrainerTheme.standard
-        func headerHeight(_ width: CGFloat) -> CGFloat {
-            let token = TrainerTextToken(key: "host.connectGame")
-            let card = TrainerSidebarCard(descriptor: identity.descriptor, presentation: appearance,
-                connected: false, busy: false, targetRunning: false, operationToken: token,
-                statusToken: token, detailToken: token, selected: false) { EmptyView() }
-                .frame(width: width).trainerTheme(theme).environmentObject(journey.localization)
-            return NSHostingView(rootView: card).fittingSize.height
-        }
-        let normalHeader = headerHeight(theme.sidebarWidth - 2 * theme.sidebarPadding)
-        let wideHeader = headerHeight(theme.sidebarWidth * 2)
-        journey.require(wideHeader > 0 && normalHeader == wideHeader, "Dave header wraps at the product sidebar width")
+        journey.require(context.identity.descriptor.displayName == "DAVE THE DIVER", "unexpected game title")
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
         func settled(_ message: String, _ result: () -> Bool) {
             journey.wait(message) { !context.session.currentStatus.busy && result() }

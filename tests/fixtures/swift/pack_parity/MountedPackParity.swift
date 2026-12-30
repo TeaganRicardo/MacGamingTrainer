@@ -483,6 +483,65 @@ extension MountedPackParity {
         draft.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     }
 
+    /// Run before every current-source owner, even if its own journey checks only game-specific controls.
+    func checkStandardPackBaseline(_ context: TrainerPackContext) {
+        let model = context.model, identity = context.identity, appearance = identity.presentation()
+        for scale: CGFloat in [1, 2] {
+            let icon = appearance.sidebarIcon(displayScale: scale)
+            require(icon?.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil,
+                    "sidebar icon cannot be decoded at scale \(scale)")
+        }
+        let theme = TrainerTheme.standard
+        func headerHeight(_ width: CGFloat) -> CGFloat {
+            let token = TrainerTextToken(key: "host.connectGame")
+            let card = TrainerSidebarCard(descriptor: identity.descriptor, presentation: appearance,
+                connected: false, busy: false, targetRunning: false, operationToken: token,
+                statusToken: token, detailToken: token, selected: false) { EmptyView() }
+                .frame(width: width).trainerTheme(theme).environmentObject(localization)
+            return NSHostingView(rootView: card).fittingSize.height
+        }
+        for language in TrainerPresentationLanguage.allCases {
+            changeLanguage(language)
+            let wide = headerHeight(theme.sidebarWidth * 2)
+            require(wide > 0 && headerHeight(theme.sidebarWidth - 2 * theme.sidebarPadding) == wide,
+                    "sidebar header wraps at product width in \(language)")
+            guard let search = context.resolvedWorkbenchSearch(localization: localization) else {
+                fail("missing workbench search")
+            }
+            let actions = context.managementGroups(localization: localization).flatMap(\.actions).map(\.id)
+            require(actions.contains("diagnostics"), "missing diagnostics in management")
+            Self.checkManagementSearch(search, context: context, localization: localization,
+                                       alternate: language == .en ? .zhCN : .en, expected: actions)
+        }
+        changeLanguage(.en)
+
+        let prior = model.management.diagnosticReport
+        model.management.diagnosticReport = nil
+        model.runDiagnostics()
+        wait("fresh diagnostic report") { !context.session.currentStatus.busy && !model.management.checks.isEmpty }
+        model.management.diagnosticReport = prior
+
+        func checkSpeed(_ factor: Double) -> Bool {
+            let speed = model.state?.controls["gameSpeed"]
+            return !context.session.currentStatus.busy && !model.connected && speed?.value?.number == factor &&
+                speed?.readback?.kind == .setting && speed?.readback?.value == nil
+        }
+        guard let initial = model.state?.controls["gameSpeed"]?.value?.number, checkSpeed(initial) else {
+            fail("initial offline speed must report only its saved setting")
+        }
+        guard let row = model.workbench.rows.first(where: { $0.id == "gameSpeed" }) else { fail("no speed row") }
+        let field = row.speedField
+        let choices = [1.5, 1, field.encodedBounds.lowerBound, field.encodedBounds.upperBound]
+        guard let target = choices.first(where: {
+            $0 != initial && (try? field.parse(field.editable($0), locale: Locale(identifier: "en_US_POSIX"))) == $0
+        }) else { fail("no editable alternative speed") }
+        for factor in [target, initial] {
+            let percent = field.editable(factor)
+            type(percent, in: "trainer.speed.gameSpeed.field")
+            wait("offline speed \(percent)% saved without reporting a live effect") { checkSpeed(factor) }
+        }
+    }
+
     static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerPackContext,
                                       localization: TrainerLocalizationStore, alternate: TrainerPresentationLanguage,
                                       expected: [String]) {
@@ -823,7 +882,9 @@ struct FourPackParityJourney {
         } else {
             let entry = cases[0]
             journey.changeLanguage(.en)
-            journey.select(entry.id)
+            let context = journey.select(entry.id)
+            journey.mark("shared pack checks")
+            journey.checkStandardPackBaseline(context)
             journey.mark("journey begins")
             try autoreleasepool { try entry.run(journey) }
             journey.reportLayouts()
