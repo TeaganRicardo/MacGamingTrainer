@@ -171,13 +171,15 @@ Declare a top-level `shortcuts` once players have shortcuts to keep, so that mov
 
 | Field | Meaning |
 | --- | --- |
-| `slots` | Every shortcut in its released order, with `decreaseGameSpeed`, `increaseGameSpeed` and `disableAll` when offered. `null` keeps a place free |
+| `slots` | Every shortcut in its released order, with `decreaseGameSpeed`, `increaseGameSpeed` and `disableAll` when offered. `null` reserves a place in the default order |
 | `storageVersion` | The version of the stored layout, from 1 |
 | `actionPrefix` | `shortcut.` (default) or `shortcut.action.`, whichever earlier releases of the game stored |
 | `aliases` | Old ID → current ID. The player's key moves along unless another action uses it |
 | `retired` | Old IDs whose stored keys are removed |
 | `legacyProfileDefaults` | Default keys of releases whose profiles stored every key, so that they are not imported as the player's choice: `[{<ID>: {keyCode, modifiers, keyLabel}}]` |
 | `speedPrecision` | `"float32"` if the game reports its speed in single precision. Otherwise Core compares exactly |
+
+If an imported shortcut takes another control's default key, Core keeps the other defaults in place. The displaced control gets the first free key outside reserved slots. A player can still choose a reserved key explicitly. Core assigns one automatically only if every other key in the default bank is taken.
 
 ## Report state
 
