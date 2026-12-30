@@ -281,6 +281,7 @@
               "icon": "burst",
               "tint": "impact",
               "style": "percent",
+              "resetTitle": "hades2.stat.resetMultiplier",
               "edit": {
                 "action": {
                   "command": "set_desired",
@@ -294,6 +295,7 @@
                   "maximum": 10000,
                   "step": null,
                   "factor": true,
+                  "reset": 1,
                   "meaning": "relativeScale"
                 }
               },

@@ -110,7 +110,7 @@ def npc_ids(scripts):
 
 
 def field_meanings(scripts):
-    path = MODULE / "data_tools/source_tables.py"
+    path = MODULE / "tools/source_tables.py"
     spec = spec_from_file_location("hades2_source_tables", path)
     if spec is None or spec.loader is None:
         raise ImportError(f"Cannot load Hades II source table reader: {path}")
