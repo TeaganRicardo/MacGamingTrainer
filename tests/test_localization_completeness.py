@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-localization-roots-") as temporary:
                 resource["source"] = moved.relative_to(pure).as_posix()
         declaration.write_text(json.dumps(pure_raw), encoding="utf-8")
         def scan_pure():
-            check_module_localization("reference_pack", expected_namespace="referencePack", check_swift_cjk=True, root=project)
+            check_module_localization("reference_pack", expected_namespace="referencePack", root=project)
         scan_pure()
         require_missing(pure / "worker/Probe.swift", "referencePack.workerMissing", 'let label = "{key}"', scan_pure)
 

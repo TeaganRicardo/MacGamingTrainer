@@ -311,26 +311,14 @@ __attribute__((used)) static int lop_install_durability_direct_entries(uintptr_t
     lop_durability_image=image;
     const uint32_t nwords[]={0xd10143ff,0xa9015ff8,0xa90257f6,0xa9034ff4};
     const uint32_t awords[]={0xa9be4ff4,0xa9017bfd,0x910043fd,0xaa0103f4};
-    uint8_t original[16],expected[16],observed[16];
-    if(!lop_durability_normal_installed) {
-        memcpy(original,nwords,sizeof original);
-        int result=lop_install_pinned_entry(image+0x13750f0,original,(uintptr_t)lop_durability_normal_entry,&lop_durability_normal_resume,deadline);
-        if(result) return result;
-        lop_durability_normal_installed=true;
-    } else {
-        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_durability_normal_entry);
-        if(!readSelf(image+0x13750f0,observed,sizeof observed)||memcmp(expected,observed,sizeof observed))return INSTALL_RESTART_REQUIRED;
-    }
-    if(!lop_durability_abnormal_installed) {
-        memcpy(original,awords,sizeof original);
-        int result=lop_install_pinned_entry(image+0x13754dc,original,(uintptr_t)lop_durability_abnormal_entry,&lop_durability_abnormal_resume,deadline);
-        if(result) return result;
-        lop_durability_abnormal_installed=true;
-    } else {
-        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_durability_abnormal_entry);
-        if(!readSelf(image+0x13754dc,observed,sizeof observed)||memcmp(expected,observed,sizeof observed))return INSTALL_RESTART_REQUIRED;
-    }
-    return 0;
+    int result=lop_install_or_verify_entry(image+0x13750f0,nwords,(uintptr_t)lop_durability_normal_entry,
+        &lop_durability_normal_resume,lop_durability_normal_installed,deadline);
+    if(result) return result;
+    lop_durability_normal_installed=true;
+    result=lop_install_or_verify_entry(image+0x13754dc,awords,(uintptr_t)lop_durability_abnormal_entry,
+        &lop_durability_abnormal_resume,lop_durability_abnormal_installed,deadline);
+    if(!result) lop_durability_abnormal_installed=true;
+    return result;
 }
 // Loaded native graph provenance and live current UE ownership. We
 // preserve the original exec parser and original debit/out parameter; no
@@ -564,14 +552,10 @@ __attribute__((used)) static int lop_install_durability_bp_entry(uintptr_t image
     if(!MGT_MAILBOX_ON_GAME_THREAD()||!image||image!=lop_durability_image||!lop_durability_direct_hook_ready())return INSTALL_FAILURE;
     uint32_t call;
     if(!readSelf(image+0x18e3ce4,&call,sizeof call)||call!=UINT32_C(0x97ea4503))return INSTALL_RESTART_REQUIRED;
-    uint8_t original[16],actual[16],expected[16];
-    if(lop_durability_bp_installed) {
-        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_durability_bp_entry);
-        return readSelf(image+0x18e3b74,actual,sizeof actual)&&!memcmp(expected,actual,sizeof actual)?0:INSTALL_RESTART_REQUIRED;
-    }
-    const uint32_t words[]={0xd10143ff,0xa90257f6,0xa9034ff4,0xa9047bfd};memcpy(original,words,sizeof original);
-    int result=lop_install_pinned_entry(image+0x18e3b74,original,(uintptr_t)lop_durability_bp_entry,&lop_durability_bp_resume,deadline);
-    if(!result)lop_durability_bp_installed=true;
+    const uint32_t words[]={0xd10143ff,0xa90257f6,0xa9034ff4,0xa9047bfd};
+    int result=lop_install_or_verify_entry(image+0x18e3b74,words,(uintptr_t)lop_durability_bp_entry,
+        &lop_durability_bp_resume,lop_durability_bp_installed,deadline);
+    if(!result) lop_durability_bp_installed=true;
     return result;
 }
 #else

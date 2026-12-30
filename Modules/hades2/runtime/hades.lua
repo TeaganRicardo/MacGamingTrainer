@@ -37,19 +37,6 @@ if __MacGamingTrainerV1 == nil then
     version = 1, revision = residentRevision,
     retainsPendingActions = true,
     -- BEGIN GENERATED DURABLE FEATURE STATE
-    invincibility = false,
-    infiniteHealth = false,
-    infiniteMana = false,
-    infiniteMoney = false,
-    infiniteRerolls = false,
-    instantCastCooldown = false,
-    hexAlwaysReady = false,
-    infiniteAmmo = false,
-    autoMiniGames = false,
-    boonRarityEnabled = false,
-    forceEnableRerolls = false,
-    moneyMultiplierEnabled = false,
-    resourceMultiplierEnabled = false,
     damageMultiplier = 1,
     moneyMultiplier = 2,
     resourceMultiplier = 2,
@@ -86,6 +73,7 @@ if __MacGamingTrainerV1 == nil then
     -- intentionally neither saved nor carried across a resident replacement.
     traitInventoryGeneration = tostring({}),
   }
+  for key, desired in pairs(M.desiredFeatures) do M[key] = desired end
   __MacGamingTrainerV1 = M
   local runtimeState = {}
   runtimeState.preferenceReplayDepth = 0
@@ -10154,23 +10142,7 @@ if __MacGamingTrainerV1 == nil then
       metricOwnerScope = M.metricOwnerScope.snapshot(),
       featureSupport = featureSupportMap,
       gardenScopeToken = gardenScopeToken or jsonNull,
-      -- BEGIN GENERATED DURABLE FEATURE PROJECTION
-      desiredFeatures = {
-        invincibility = M.desiredFeatures.invincibility,
-        infiniteHealth = M.desiredFeatures.infiniteHealth,
-        infiniteMana = M.desiredFeatures.infiniteMana,
-        infiniteMoney = M.desiredFeatures.infiniteMoney,
-        infiniteRerolls = M.desiredFeatures.infiniteRerolls,
-        instantCastCooldown = M.desiredFeatures.instantCastCooldown,
-        hexAlwaysReady = M.desiredFeatures.hexAlwaysReady,
-        infiniteAmmo = M.desiredFeatures.infiniteAmmo,
-        autoMiniGames = M.desiredFeatures.autoMiniGames,
-        boonRarityEnabled = M.desiredFeatures.boonRarityEnabled,
-        forceEnableRerolls = M.desiredFeatures.forceEnableRerolls,
-        moneyMultiplierEnabled = M.desiredFeatures.moneyMultiplierEnabled,
-        resourceMultiplierEnabled = M.desiredFeatures.resourceMultiplierEnabled,
-      },
-      -- END GENERATED DURABLE FEATURE PROJECTION
+      desiredFeatures = shallowCopy(M.desiredFeatures),
       activeFeatures = activeFeatureMap,
       dormantFeatures = dormantFeatureMap,
       invincibility = M.desiredFeatures.invincibility, infiniteHealth = M.desiredFeatures.infiniteHealth,
@@ -14303,26 +14275,14 @@ if __MacGamingTrainerV1 == nil then
     return false
   end
   local function reconcileEconomy(raiseOnError)
-    local desired = M.desiredFeatures.infiniteMoney or M.desiredFeatures.moneyMultiplierEnabled or M.desiredFeatures.resourceMultiplierEnabled
-      or next(M.resourceLocks) ~= nil
-    if not desired then
-      releaseEconomyRuntime()
-      M.featureErrors.economy = nil
-      return true
-    end
-    if M.featureErrors.economy ~= nil and not raiseOnError then return false end
-    local ok, message = nativeOperations.run(nil, "completed", function()
+    local desired = M.desiredFeatures.infiniteMoney or M.desiredFeatures.moneyMultiplierEnabled
+      or M.desiredFeatures.resourceMultiplierEnabled or next(M.resourceLocks) ~= nil
+    return featureAttempt("economy", desired, function()
       installEconomy()
       M.infiniteMoney = M.desiredFeatures.infiniteMoney
       M.moneyMultiplierEnabled = M.desiredFeatures.moneyMultiplierEnabled
       M.resourceMultiplierEnabled = M.desiredFeatures.resourceMultiplierEnabled
-    end)
-    if ok then M.featureErrors.economy = nil; return true end
-    M.featureErrors.economy = tostring(message)
-    if M.terminalActionUnknown then error(message) end
-    runtimeState.protectMutation(releaseEconomyRuntime)
-    if raiseOnError then error(message) end
-    return false
+    end, releaseEconomyRuntime, raiseOnError)
   end
   local function reconcileStat(stat, raiseOnError, preserveActiveOnError)
     local entry = statRegistry[stat]

@@ -1,7 +1,7 @@
 # mgt-test: macos
 """Reach an owned Rosetta process through the production Dead Cells Direct Swift worker path, without an installed game.
 
-Also exercises the owner's hand-run test path (--direct-live-test) against the same
+Also exercises the retained native diagnostic/revert path against the same
 test-built production worker binary."""
 
 import json

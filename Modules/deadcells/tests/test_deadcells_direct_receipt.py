@@ -35,7 +35,6 @@ INFINITE_GOLD = EDITABLE["infiniteGold"][0]
 INDEX = {field.name: index for index, field in enumerate(FIELDS)}
 KINDS = {field.name: field.kind for field in FIELDS}
 READ = ("money", "cells", "debt", "life", "maxLife", "curseCounter", "gameTimeS", "stopGameTime")
-WRITTEN = ("money", "gameTimeS", "stopGameTime", "invincible", "infiniteGold")
 TRAIL = {name: index for index, name in enumerate(("item", "level", "outcome", "detail", "biome", "scene"))}
 TRAIL["revealed"] = 8
 NOT_IN_RUN, MALFORMED, LAYOUT_MISMATCH, EXECUTION_ABORTED, NOT_STARTED = range(5)
@@ -169,10 +168,7 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         self.assertEqual([constants[name] for name in ("outcome", "level", "scene", "revealed")],
                          [TRAIL["outcome"], TRAIL["biome"], TRAIL["scene"], TRAIL["revealed"]])
         self.assertEqual(constants["status"], 0)
-        self.assertEqual(constants["operations"], {name: EDITABLE[name][0] for name in WRITTEN})
-        money, game_time = FIELDS[INDEX["money"]], FIELDS[INDEX["gameTimeS"]]
-        self.assertEqual(constants["moneyRange"], [money.minimum, money.maximum])
-        self.assertEqual(constants["gameTimeRange"], [game_time.minimum, game_time.maximum])
+        self.assertEqual(constants["operations"], {name: entry[0] for name, entry in EDITABLE.items()})
         self.assertEqual(constants["decimalScale"], DECIMAL_SCALE)
         self.assertEqual(len(self.packet(1)), REQUEST_HEADER.size)
         for name, which in (("notInRun", NOT_IN_RUN), ("malformed", MALFORMED), ("layoutMismatch", LAYOUT_MISMATCH),
@@ -249,7 +245,7 @@ class DeadCellsDirectReceiptTests(unittest.TestCase):
         self.assertEqual(self.write("infiniteGold", False), (INFINITE_GOLD, 0))
         for field, value in (("money", -1), ("money", 100_000_000), ("gameTimeS", -0.01), ("gameTimeS", 604800.01),
                              ("gameTimeS", "nan"), ("gameTimeS", "inf"), ("stopGameTime", 1),
-                             ("invincible", 1), ("cells", 5)):
+                             ("invincible", 1), ("maxLife", 5)):
             with self.subTest(field=field, value=value):
                 self.assertIsNone(self.write(field, value))
 

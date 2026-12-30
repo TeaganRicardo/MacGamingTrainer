@@ -89,11 +89,6 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
         }
     }
 
-    func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
-        guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
-        return try keeping(session) { try session.set(write) }
-    }
-
     func perform(_ request: DeadCellsLiveRequest,
                  verdict: @escaping (DeadCellsLiveReceipt) -> DeadCellsLiveVerdict) throws -> DeadCellsLiveRead {
         guard let session, session.isCurrent else { throw WorkerFailure("not_connected", "deadcells.live.ioError") }
@@ -178,12 +173,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     }
 
     private static func supportsExecutable(_ url: URL, game: UUID) -> Bool {
-        var uuid = UUID().uuid
-        let read = withUnsafeMutableBytes(of: &uuid) {
-            mgtRdvReadFileUuid(url.path, UInt32(CPU_TYPE_X86_64), UInt32(MH_EXECUTE),
-                               $0.bindMemory(to: UInt8.self).baseAddress)
-        }
-        return read != 0 && UUID(uuid: uuid) == game
+        packagedImageUUID(at: url, cpu: CPU_TYPE_X86_64, filetype: UInt32(MH_EXECUTE)) == game
     }
 
     private func verifiedInstallation() -> URL? {
@@ -390,31 +380,6 @@ final class DeadCellsLiveSession {
                 try session.observe(previous, for: owner, verifiedReady: false)
             }
             return .waiting(pid: target.lifetime.pid)
-        }
-    }
-
-    /// A value is written only in the run the last read observed. The
-    /// consumer reads it back; a mismatch there is an unknown outcome.
-    func set(_ write: DeadCellsLiveWrite) throws -> DeadCellsLiveRead {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(Self.exchangeSeconds))
-        guard let previous = session.observed, session.ready else {
-            throw WorkerFailure("runtime_not_ready", "deadcells.live.waitingForRun")
-        }
-        let run = previous.runID
-        let scoped = DeadCellsLiveFields.metricOwnerFields.contains(write.field)
-        guard !scoped || previous.metricOwner != nil else { throw Self.disconnected }
-        do {
-            return try exchange("live_set", affectsPreferences: DeadCellsPreferences.tracks(field: write.field), deadline: deadline, packet: {
-                DeadCellsLivePacket.encode(sequence: $0, operation: write.operation, value: write.argument, run: run,
-                                           target: scoped ? previous.metricOwner! : 0)
-            }, verdict: { receipt in
-                // Another run or explicit scope refusal lowers the request to a read.
-                guard receipt.runID == run, receipt.outcome != "stale_metric_owner" else { return .stale }
-                guard !scoped || receipt.metricOwner == previous.metricOwner else { return .contradicted }
-                return write.confirmed(by: receipt) ? .accepted : .contradicted
-            })
-        } catch let refused as Refused {
-            throw refused.refusal.failure
         }
     }
 

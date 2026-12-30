@@ -2,35 +2,46 @@
 import Foundation
 import MGTLinuxWorker
 
-/// Linux development uses the system digest provider, not a second implementation
-/// of SHA-256. Never publish a checksum if the provider fails.
-final class SHA256 {
-    typealias Digest = [UInt8]
+/// Linux development uses the system digest provider, not a second implementation.
+/// Never publish a checksum if the provider fails.
+private final class EVPDigest {
     private let context: OpaquePointer
+    private let length: Int
+    private let name: String
 
-    init() {
-        guard let context = EVP_MD_CTX_new(), EVP_DigestInit_ex(context, EVP_sha256(), nil) == 1 else {
-            fatalError("Could not initialize SHA-256")
+    init(_ algorithm: OpaquePointer?, length: Int, name: String) {
+        guard let context = EVP_MD_CTX_new(), EVP_DigestInit_ex(context, algorithm, nil) == 1 else {
+            fatalError("Could not initialize \(name)")
         }
         self.context = context
+        self.length = length
+        self.name = name
     }
 
     deinit { EVP_MD_CTX_free(context) }
 
-    func update(bufferPointer: UnsafeRawBufferPointer) {
-        guard EVP_DigestUpdate(context, bufferPointer.baseAddress, bufferPointer.count) == 1 else {
-            fatalError("Could not update SHA-256")
+    func update(_ bytes: UnsafeRawBufferPointer) {
+        guard bytes.isEmpty || EVP_DigestUpdate(context, bytes.baseAddress, bytes.count) == 1 else {
+            fatalError("Could not update \(name)")
         }
     }
 
-    func finalize() -> Digest {
-        var bytes = Digest(repeating: 0, count: 32)
+    func finalize() -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: length)
         var size: UInt32 = 0
-        guard EVP_DigestFinal_ex(context, &bytes, &size) == 1, size == bytes.count else {
-            fatalError("Could not finalize SHA-256")
+        guard EVP_DigestFinal_ex(context, &bytes, &size) == 1, size == length else {
+            fatalError("Could not finalize \(name)")
         }
         return bytes
     }
+}
+
+final class SHA256 {
+    typealias Digest = [UInt8]
+    private let digest = EVPDigest(EVP_sha256(), length: 32, name: "SHA-256")
+
+    func update(bufferPointer: UnsafeRawBufferPointer) { digest.update(bufferPointer) }
+    func finalize() -> Digest { digest.finalize() }
 
     static func hash(data: Data) -> Digest {
         let digest = SHA256()
@@ -40,41 +51,13 @@ final class SHA256 {
 }
 
 enum Insecure {
-    /// Linux development uses OpenSSL EVP_sha1() for legacy save container checksums.
+    /// The legacy save container checksum deliberately uses SHA-1.
     struct SHA1 {
         typealias Digest = [UInt8]
+        private let digest = EVPDigest(EVP_sha1(), length: 20, name: "SHA-1")
 
-        private final class Context {
-            let raw: OpaquePointer
-
-            init() {
-                guard let context = EVP_MD_CTX_new(), EVP_DigestInit_ex(context, EVP_sha1(), nil) == 1 else {
-                    fatalError("Could not initialize SHA-1")
-                }
-                raw = context
-            }
-
-            deinit { EVP_MD_CTX_free(raw) }
-        }
-
-        private let context = Context()
-
-        mutating func update(data: Data) {
-            data.withUnsafeBytes { buffer in
-                guard buffer.isEmpty || EVP_DigestUpdate(context.raw, buffer.baseAddress, buffer.count) == 1 else {
-                    fatalError("Could not update SHA-1")
-                }
-            }
-        }
-
-        func finalize() -> Digest {
-            var bytes = Digest(repeating: 0, count: 20)
-            var size: UInt32 = 0
-            guard EVP_DigestFinal_ex(context.raw, &bytes, &size) == 1, size == bytes.count else {
-                fatalError("Could not finalize SHA-1")
-            }
-            return bytes
-        }
+        mutating func update(data: Data) { data.withUnsafeBytes { digest.update($0) } }
+        func finalize() -> Digest { digest.finalize() }
     }
 }
 #endif

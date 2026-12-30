@@ -1,17 +1,11 @@
 
-import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT, terminal_case_sources
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import COPY_HELPERS, ASSERT_HELPERS, run_resident_cases, terminal_case_sources
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("Hammer weapon-owner runtime tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -67,18 +61,7 @@ CurrentRun = {
   BannedTraits = {},
 }
 
-local function deepCopy(value)
-  if type(value) ~= "table" then return value end
-  local result = {}
-  for key, item in pairs(value) do result[key] = deepCopy(item) end
-  return result
-end
-DeepCopyTable = deepCopy
-ShallowCopyTable = function(value)
-  local result = {}
-  for key, item in pairs(value or {}) do result[key] = item end
-  return result
-end
+''' + COPY_HELPERS + r'''
 
 TraitRarityData = {
   RarityValues = { Common = 1, Rare = 2, Epic = 3, Heroic = 4, Legendary = 5, Duo = 5, Perfect = 6 },
@@ -386,23 +369,7 @@ M.session = SessionState
 M.run = CurrentRun
 M.hero = CurrentRun.Hero
 
-local function fail(message) error("ASSERTION FAILED: " .. message, 0) end
-local function check(value, message) if not value then fail(message) end end
-local function eq(actual, expected, message)
-  if actual ~= expected then
-    fail(message .. ": expected=" .. tostring(expected) .. " actual=" .. tostring(actual))
-  end
-end
-local function contains(value, needle)
-  return string.find(tostring(value), needle, 1, true) ~= nil
-end
-local function expectError(needle, fn)
-  local ok, message = pcall(fn)
-  if ok then fail("expected error containing " .. needle) end
-  if not contains(message, needle) then
-    fail("wrong error; expected '" .. needle .. "', got '" .. tostring(message) .. "'")
-  end
-end
+''' + ASSERT_HELPERS + r'''
 
 local function status(includeCatalogs)
   return M.dispatch("status", { includeCatalogs = includeCatalogs ~= false })
@@ -811,24 +778,6 @@ TERMINAL_CASES = [
     ('-- Post-mutation acknowledgement failure is outcome-unknown', 'print("hades2_hammer_runtime_ok")'),
 ]
 
-with tempfile.TemporaryDirectory(prefix="mgt-hammer-runtime-") as td:
-    td = Path(td)
-    cases = [(source, "normal") for source in terminal_case_sources(HARNESS, TERMINAL_CASES, 'hades2_hammer_runtime_ok')]
-    cases.append((HARNESS, "post-add-owner"))
-    for source, scenario in cases:
-        harness = td / "hammer_runtime.lua"
-        harness.write_text(textwrap.dedent(source), encoding="utf-8")
-        proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        if proc.returncode != 0:
-            print(scenario)
-            print(proc.stdout)
-            print(proc.stderr)
-            raise SystemExit(proc.returncode)
-        assert "hades2_hammer_runtime_ok" in proc.stdout, proc.stdout
-        print(scenario + ": " + proc.stdout.strip())
+cases = [(source, "normal") for source in terminal_case_sources(HARNESS, TERMINAL_CASES, "hades2_hammer_runtime_ok")]
+cases.extend((HARNESS, scenario) for scenario in ("post-add-owner",))
+run_resident_cases("hades2_hammer_runtime_ok", cases)

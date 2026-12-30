@@ -131,7 +131,7 @@ final class ReferenceWorker: WorkerAdapter {
             let result = try profileResult(request.command, request.moduleParameters())
             return ProfileResponse(result: result, observation: command == .loadProfile ? sessionObservation : nil)
         case .diagnostics:
-            return MixedWorkerManagementResponse(reply: try observation(["diagnostics": diagnosticReport()]), layout: .diagnostics)
+            return try observation(["diagnostics": diagnosticReport()]).wireResponse
         default: break
         }
         let reply = try dispatch(request.command, params: request.moduleParameters(), requestID: request.id)

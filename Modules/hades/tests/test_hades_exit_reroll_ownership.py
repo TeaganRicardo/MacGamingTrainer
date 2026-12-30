@@ -6,11 +6,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tests"))
-from hades_native_lua_fixture import lua_literal, resident_asset, world_definitions
+from hades_native_lua_fixture import WORLD_FIXTURE, lua_literal, resident_asset, world_definitions
 from lua_runtime_support import require_lua52
-from hades_exit_choices import exit_fixture
-
-fixture = exit_fixture()
 journey = r'''
 local nativeSelected = false
 function IsMetaUpgradeSelected(name)
@@ -64,7 +61,7 @@ for _, case in ipairs({
 end
 print("hades_exit_reroll_ownership_ok")
 '''
-harness = (fixture + journey).replace("RUNTIME", lua_literal(str(resident_asset())))
+harness = (WORLD_FIXTURE + journey).replace("RUNTIME", lua_literal(str(resident_asset())))
 harness = harness.replace("DEFINITIONS", lua_literal(world_definitions()))
 result = subprocess.run([require_lua52("Hades exit reroll ownership"), "-"],
                         input=harness, text=True, capture_output=True)

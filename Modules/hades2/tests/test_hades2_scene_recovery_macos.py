@@ -22,7 +22,7 @@ def main() -> None:
         work = Path(directory)
         binding = work / "SelectedCommand.swift"
         binding.write_text(
-            render_commands("hades2", worker=True) + "\ntypealias SelectedWorkerCommand = Hades2Command\n",
+            render_commands("hades2") + "\ntypealias SelectedWorkerCommand = Hades2Command\n",
             encoding="utf-8",
         )
         binary = work / "Hades2SceneRecoveryContract"

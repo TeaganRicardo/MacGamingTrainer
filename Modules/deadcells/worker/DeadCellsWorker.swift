@@ -65,7 +65,7 @@ final class DeadCellsWorker: WorkerAdapter {
                 }
                 return OfflineProfileMetadataResponse(reply: reply, requiresInventoryOrExport: true)
             case .diagnostics:
-                return MixedWorkerManagementResponse(reply: try profileCommand(action, params), layout: .diagnostics)
+                return try profileCommand(action, params).wireResponse
             default: break
             }
         }

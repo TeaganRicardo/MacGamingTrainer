@@ -202,15 +202,10 @@ __attribute__((used,noinline)) static bool lop_load_entry(void *self,const void 
     return lop_load_game_dispatch(lop_load_trampoline,self,name,success,type,save,event);
 }
 static inline int lop_install_load_entry(uintptr_t image,uint64_t deadline) {
-    if(atomic_load(&lop_load_installed)) {
-        uint8_t expected[16],observed[16];
-        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_load_entry);
-        return lop_lifecycle_image==image && readSelf(image+LOP_LOAD_GAME_RVA,observed,sizeof observed) &&
-            !memcmp(expected,observed,sizeof observed)?0:INSTALL_RESTART_REQUIRED;
-    }
+    if(atomic_load(&lop_load_installed))
+        return lop_lifecycle_image==image ? lop_verify_installed_entry(image+LOP_LOAD_GAME_RVA,(uintptr_t)lop_load_entry) : INSTALL_RESTART_REQUIRED;
     const uint32_t words[]={UINT32_C(0xd10103ff),UINT32_C(0xa90157f6),UINT32_C(0xa9024ff4),UINT32_C(0xa9037bfd)};
-    uint8_t original[16];memcpy(original,words,sizeof original);
-    int result=lop_install_pinned_entry(image+LOP_LOAD_GAME_RVA,original,(uintptr_t)lop_load_entry,&lop_load_resume,deadline);
+    int result=lop_install_or_verify_entry(image+LOP_LOAD_GAME_RVA,words,(uintptr_t)lop_load_entry,&lop_load_resume,false,deadline);
     if(!result) atomic_store(&lop_load_installed,true);
     return result;
 }

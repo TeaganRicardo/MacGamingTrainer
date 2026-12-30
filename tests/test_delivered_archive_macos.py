@@ -53,6 +53,9 @@ def verify_real_core_only_build(root, build_tool):
 
 def verify_core_archive(root, build_tool, source, native_zip):
     """Reuse the producer's exact accepted ZIP, not a second Core build."""
+    fixtures = root / "identity"
+    fixtures.mkdir()
+    verify_build_identity(fixtures, build_tool)
     assert not (source / "Modules").exists()
     assert not (source / "ContractFixtures").exists()
     expected_digest = hashlib.sha256(native_zip.read_bytes()).hexdigest()
@@ -81,29 +84,25 @@ def verify_core_archive(root, build_tool, source, native_zip):
         assert identity["sourceRevision"] == revision and identity["sourceState"] == "clean"
 
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-version"], text=True).strip()
-    args = ["core-only", "--dist-dir", str(dist), "--linked-sdk", sdk, "--require-python-free", "--require-lldb-free",
-            "--verify-host-selection", "--probe-local-swift-workers"]
     # No --manifest: the native tool must resolve the packaged core-only
     # identity directly. Verify a fresh extraction, signature, no game binding
     # symbols and the zero-Worker inventory; no App or game is launched.
     assert native_zip.is_file()  # the candidate entry point ran this same native verification
-    python_zip = root / "core-only-python.zip"
-    subprocess.run([sys.executable, source / "Tools/verify_module_build.py", *args, "--archive", str(python_zip)],
-                   cwd=source, env=env, check=True)
-    assert python_zip.is_file()
+    prior_zip = root / "core-only-prior.zip"
+    shutil.copyfile(native_zip, prior_zip)
     # Use the actual signed Core distribution and demand a fresh extraction.
     # A bad linked SDK or damaged signature cannot replace a prior good ZIP.
-    python_zip.chmod(0o600)
-    prior = python_zip.read_bytes()
+    prior_zip.chmod(0o600)
+    prior = prior_zip.read_bytes()
 
     def refuses(directory, linked_sdk, reason):
         refused = subprocess.run([build_tool, "verify-module-build", "core-only",
-                                  "--dist-dir", str(directory), "--archive", str(python_zip),
+                                  "--dist-dir", str(directory), "--archive", str(prior_zip),
                                   "--linked-sdk", linked_sdk, "--require-python-free", "--require-lldb-free",
-                                  "--verify-host-selection", "--probe-local-swift-workers"],
+                                  "--verify-host-selection"],
                                  cwd=source, env=env, capture_output=True, text=True)
         assert refused.returncode == 2 and reason in refused.stderr, refused.stderr
-        assert python_zip.read_bytes() == prior and stat.S_IMODE(python_zip.stat().st_mode) == 0o600
+        assert prior_zip.read_bytes() == prior and stat.S_IMODE(prior_zip.stat().st_mode) == 0o600
 
     refuses(dist, "1.0", "Linked SDK/minimum mismatch")
     damaged = root / "damaged-core"
@@ -117,40 +116,83 @@ def verify_core_archive(root, build_tool, source, native_zip):
 
     # The directory-only entry point must enforce the same sealed Core App
     # and per-slice entitlement policy even when it never writes a ZIP.
-    def check_python(directory, reason=None, *, archive=False):
-        command = [sys.executable, source / "Tools/verify_module_build.py", "core-only", "--dist-dir", str(directory)]
+    def check_native(directory, reason=None, *, archive=False):
+        command = [build_tool, "verify-module-build", "core-only", "--dist-dir", str(directory)]
         if archive:
-            command.extend(["--archive", str(python_zip)])
+            command.extend(["--archive", str(prior_zip)])
         result = subprocess.run(command, cwd=source, env=env, capture_output=True, text=True)
         if reason is None:
             assert result.returncode == 0, result.stderr
         else:
             assert result.returncode == 2 and reason in result.stderr, (result.stdout, result.stderr)
             if archive:
-                assert python_zip.read_bytes() == prior and stat.S_IMODE(python_zip.stat().st_mode) == 0o600
+                assert prior_zip.read_bytes() == prior and stat.S_IMODE(prior_zip.stat().st_mode) == 0o600
 
-    check_python(dist)
+    check_native(dist)
     # An empty directory can disappear without breaking the signature. Require
     # the explicit zero-Worker inventory in both the App and a fresh extraction.
     missing = root / "missing-helpers-core"
     shutil.copytree(app, missing / app.name, symlinks=True)
     (missing / app.name / "Contents/Helpers").rmdir()
     for archive in (False, True):
-        check_python(missing, "packaged helper directory", archive=archive)
-    check_python(damaged, "signature verification")
+        check_native(missing, "Helpers", archive=archive)
+    check_native(damaged, "codesign")
     entitlements = root / "extra.plist"
     entitlements.write_bytes(plistlib.dumps({"com.example.fixture": True}))
     subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", "--entitlements",
                     str(entitlements), str(copy)], check=True)
-    check_python(damaged, "must not have entitlements")
+    check_native(damaged, "must not have entitlements")
     assert hashlib.sha256(native_zip.read_bytes()).hexdigest() == expected_digest
     print("core_only_build_and_archive_ok")
+
+
+def verify_build_identity(root, build_tool):
+    source = root / "source"
+    source.mkdir()
+    selection = root / "selection.json"
+    selection.write_text(json.dumps({"id": "core-only", "moduleIDs": []}))
+    asset = root / "asset.plist"
+    asset.write_bytes(plistlib.dumps({"NSAccentColorName": "Fixture"}))
+    info = root / "Info.plist"
+    shutil.copy2(ROOT / "Info.plist", info)
+
+    def identity(checkout):
+        subprocess.run([build_tool, "patch-info-plist", info, "org.example.fixture", "Fixture",
+                        "26.0", "0", asset, "arm64", "--source-root", checkout,
+                        "--selection-manifest", selection], check=True)
+        return plistlib.loads(info.read_bytes())["MGTBuildIdentity"]
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", source, *args], text=True).strip()
+
+    unknown = identity(source)
+    assert unknown["sourceRevision"] == unknown["sourceState"] == unknown["origin"] == "unknown"
+    git("init", "-q")
+    tracked = source / "tracked"
+    tracked.write_text("one")
+    git("add", "tracked")
+    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+    clean = identity(source)
+    assert clean["sourceRevision"] == git("rev-parse", "HEAD")
+    assert clean["sourceState"] == "clean" and clean["moduleIDs"] == []
+    nested = source / "nested"
+    nested.mkdir()
+    assert identity(nested) == unknown
+    tracked.write_text("two")
+    assert identity(source) == {**clean, "sourceState": "dirty"}
+    git("add", "tracked")
+    assert identity(source)["sourceState"] == "dirty"
+    git("restore", "--source=HEAD", "--staged", "--worktree", "tracked")
+    (source / "untracked").write_text("two")
+    assert identity(source)["sourceState"] == "dirty"
 
 
 def test_delivered_archive_rejects_bad_content_and_signatures():
     with tempfile.TemporaryDirectory(prefix="mgt-delivered-archive-") as temporary:
         root = Path(temporary)
-        verify_real_core_only_build(root, compile_build_tool(root / "build-tool"))
+        build_tool = compile_build_tool(root / "build-tool")
+        verify_real_core_only_build(root, build_tool)
 
 
 def test_native_library_source_inventory():

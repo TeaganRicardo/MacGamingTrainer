@@ -343,6 +343,8 @@ static void arm64_entry_journey(void) {
     assert(pthread_join(peer,NULL)==0);
     assert(lop_install_pinned_entry((uintptr_t)fixture_entry,expected,(uintptr_t)fixture_wrapper,&fixture_resume,
         mgt_mailbox_monotonic_ns()+UINT64_C(1000000000))==0);
+    assert(lop_install_or_verify_entry((uintptr_t)fixture_entry,words,(uintptr_t)fixture_wrapper,&fixture_resume,true,0)==0);
+    assert(lop_install_or_verify_entry((uintptr_t)fixture_entry,words,(uintptr_t)fixture_entry,&fixture_resume,true,0)==INSTALL_RESTART_REQUIRED);
     assert(!atomic_load(&fixture_effect) && fixture_entry(4,0)==6);
     atomic_store(&fixture_effect,true); assert(fixture_entry(4,0)==10);
     atomic_store(&fixture_effect,false); assert(fixture_entry(4,0)==6);

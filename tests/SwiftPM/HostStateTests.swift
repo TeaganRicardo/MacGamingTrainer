@@ -3,20 +3,6 @@ import XCTest
 @testable import TrainerCore
 
 final class HostStateTests: XCTestCase {
-    func testRefreshRequiresPendingAvailableIdleSession() {
-        func canRefresh(pending: Bool = true, connected: Bool = true, available: Bool = true,
-                        busy: Bool = false, exiting: Bool = false) -> Bool {
-            TrainerDeferredRefreshGate.shouldConsume(pending: pending, connected: connected,
-                backendAvailable: available, busy: busy, exiting: exiting)
-        }
-        XCTAssertTrue(canRefresh())
-        XCTAssertFalse(canRefresh(pending: false))
-        XCTAssertFalse(canRefresh(connected: false))
-        XCTAssertFalse(canRefresh(available: false))
-        XCTAssertFalse(canRefresh(busy: true))
-        XCTAssertFalse(canRefresh(exiting: true))
-    }
-
     func testSettlingNewestRevealsEarlierQueuedChoice() {
         var queue = TrainerDesiredIntents(acknowledged: false)
         XCTAssertFalse(queue.visible)

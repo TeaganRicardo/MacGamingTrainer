@@ -2,7 +2,6 @@
 """Generate durable Hades II feature projections from data/feature_bindings.json."""
 import argparse
 import json
-import re
 from pathlib import Path
 
 _BINDINGS = json.loads((Path(__file__).resolve().parents[1] / "data/feature_bindings.json").read_text(encoding="utf-8"))
@@ -13,23 +12,8 @@ LUA_STATE_BEGIN = "    -- BEGIN GENERATED DURABLE FEATURE STATE"
 LUA_STATE_END = "    -- END GENERATED DURABLE FEATURE STATE"
 LUA_DESIRED_BEGIN = "    -- BEGIN GENERATED DURABLE DESIRED FEATURES"
 LUA_DESIRED_END = "    -- END GENERATED DURABLE DESIRED FEATURES"
-LUA_PROJECTION_BEGIN = "      -- BEGIN GENERATED DURABLE FEATURE PROJECTION"
-LUA_PROJECTION_END = "      -- END GENERATED DURABLE FEATURE PROJECTION"
 LUA_MULTIPLIER_BEGIN = "      -- BEGIN GENERATED DURABLE MULTIPLIER DISPATCH"
 LUA_MULTIPLIER_END = "      -- END GENERATED DURABLE MULTIPLIER DISPATCH"
-
-
-def _swift_identifier(name):
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
-        raise ValueError(f"unsupported Swift identifier: {name!r}")
-    return name
-
-
-def _number(value):
-    number = float(value)
-    if number.is_integer():
-        return f"{number:.1f}"
-    return repr(number)
 
 
 def _lua_number(value):
@@ -56,64 +40,6 @@ def _validated_multipliers():
     return rows
 
 
-def render_swift():
-    rows = _validated_multipliers()
-    lines = [
-        "// Generated from Modules/hades2/data/feature_bindings.json. Do not edit.",
-        "import Foundation",
-        "",
-        "enum Hades2FeatureKey: String, CaseIterable, Hashable {",
-    ]
-    for key in TOGGLES:
-        lines.append(f"    case {_swift_identifier(key)}")
-    lines.extend([
-        "}",
-        "",
-        "enum Hades2MultiplierRuntimeOwner: Equatable {",
-        "    case resident",
-        "    case core",
-        "}",
-        "",
-        "enum Hades2MultiplierKey: String, CaseIterable {",
-    ])
-    for key, *_ in rows:
-        lines.append(f"    case {_swift_identifier(key)}")
-    lines.extend([
-        "",
-        "    var defaultValue: Double {",
-        "        switch self {",
-    ])
-    for key, default, *_ in rows:
-        lines.append(f"        case .{_swift_identifier(key)}: return {_number(default)}")
-    lines.extend([
-        "        }",
-        "    }",
-        "",
-        "    var range: ClosedRange<Double> {",
-        "        switch self {",
-    ])
-    for key, _, minimum, maximum, _ in rows:
-        lines.append(
-            f"        case .{_swift_identifier(key)}: return {_number(minimum)}...{_number(maximum)}"
-        )
-    lines.extend([
-        "        }",
-        "    }",
-        "",
-        "    var runtimeOwner: Hades2MultiplierRuntimeOwner {",
-        "        switch self {",
-    ])
-    for key, *_, owner in rows:
-        lines.append(f"        case .{_swift_identifier(key)}: return .{owner}")
-    lines.extend([
-        "        }",
-        "    }",
-        "}",
-        "",
-    ])
-    return "\n".join(lines)
-
-
 def _resident_multiplier_rows():
     return [
         row for row in _validated_multipliers()
@@ -123,8 +49,6 @@ def _resident_multiplier_rows():
 
 def render_lua_state():
     lines = [LUA_STATE_BEGIN]
-    for key in TOGGLES:
-        lines.append(f"    {key} = false,")
     for key, default, _, _, _ in _resident_multiplier_rows():
         lines.append(f"    {key} = {_lua_number(default)},")
     lines.append(LUA_STATE_END)
@@ -141,20 +65,6 @@ def render_lua_desired_defaults():
     lines.extend([
         "    },",
         LUA_DESIRED_END,
-    ])
-    return "\n".join(lines)
-
-
-def render_lua_state_projection():
-    lines = [
-        LUA_PROJECTION_BEGIN,
-        "      desiredFeatures = {",
-    ]
-    for key in TOGGLES:
-        lines.append(f"        {key} = M.desiredFeatures.{key},")
-    lines.extend([
-        "      },",
-        LUA_PROJECTION_END,
     ])
     return "\n".join(lines)
 
@@ -204,7 +114,6 @@ def lua_projection_blocks():
     return [
         (LUA_STATE_BEGIN, LUA_STATE_END, render_lua_state()),
         (LUA_DESIRED_BEGIN, LUA_DESIRED_END, render_lua_desired_defaults()),
-        (LUA_PROJECTION_BEGIN, LUA_PROJECTION_END, render_lua_state_projection()),
         (LUA_MULTIPLIER_BEGIN, LUA_MULTIPLIER_END, render_lua_multiplier_dispatch()),
     ]
 
@@ -223,21 +132,10 @@ def replace_lua_projections(source):
 
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--swift-output")
-    parser.add_argument("--lua-source")
+    parser.add_argument("--lua-source", required=True)
     args = parser.parse_args(argv)
-    if not args.swift_output and not args.lua_source:
-        parser.error("at least one output is required")
-    if args.swift_output:
-        path = Path(args.swift_output)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_swift(), encoding="utf-8")
-    if args.lua_source:
-        path = Path(args.lua_source)
-        path.write_text(
-            replace_lua_projections(path.read_text(encoding="utf-8")),
-            encoding="utf-8",
-        )
+    path = Path(args.lua_source)
+    path.write_text(replace_lua_projections(path.read_text(encoding="utf-8")), encoding="utf-8")
     return 0
 
 

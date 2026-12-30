@@ -241,7 +241,7 @@ extension MGTModuleManifestContract {
         try validateDestinations(destinations)
         if let c = raw["commandContract"] {
             let c = try object(c, "commandContract")
-            try check(Set(c.keys).isSubset(of: ["metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest", "sharedNumericEditorInventory"]) && c["metadata"] as? String == "commands.json", "Invalid commandContract fields.")
+            try check(Set(c.keys).isSubset(of: ["metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest"]) && c["metadata"] as? String == "commands.json", "Invalid commandContract fields.")
             let e = try string(c["enumName"] ?? defaultEnum, "enumName")
             let n = c["defaultTimeoutSeconds"] as? NSNumber ?? (c["defaultTimeoutSeconds"] == nil ? NSNumber(value: 6.0) : NSNumber(value: Double.nan))
             try check(matches(e, swiftPattern) && CFGetTypeID(n) != CFBooleanGetTypeID() && isValidCommandTimeout(n.doubleValue), "Invalid commandContract enum or timeout.")

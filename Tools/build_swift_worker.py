@@ -26,7 +26,7 @@ def worker_inputs(game_id: str) -> tuple[list[Path], str]:
     sources = shared_worker_sources(runtime_source_files)
     sources.extend(path for path in runtime_source_files(ROOT, adapter) if path.suffix == ".swift")
     return sources, worker_binding(manifest.runtime, manifest.command_contract.enum_name,
-                                   render_commands(game_id, worker=True))
+                                   render_commands(game_id))
 
 NATIVE = ROOT / ("Native/LinuxWorker" if sys.platform == "linux" else "Native/CommandMailbox/SwiftClient")
 # SwiftClient's headers include their neighbours in Native/CommandMailbox.

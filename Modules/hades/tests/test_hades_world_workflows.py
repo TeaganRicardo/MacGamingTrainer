@@ -6,262 +6,11 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tests'))
-from hades_native_lua_fixture import lua_literal, resident_asset, world_definitions
+from hades_native_lua_fixture import WORLD_FIXTURE, lua_literal, resident_asset, world_definitions
 from lua_runtime_support import require_lua52
 
 lua = require_lua52('Hades world action ownership journeys')
-harness = r'''
-local function clone(value)
-  if type(value) ~= "table" then return value end
-  local result = {}; for k, v in pairs(value) do result[k] = clone(v) end
-  return result
-end
-DeepCopyTable = clone
-SaveIgnores = {}
-GameState = { Resources = { MetaPoints = 10 }, LifetimeResourcesGained = { MetaPoints = 20 } }
-CurrentRun = { Hero = { ObjectId = 10, Health = 50, MaxHealth = 50, Traits = {} }, Money = 5,
-  BiomeDepthCache = 8, RoomCreations = {}, CurrentRoom = { Name = "A_Combat01", RoomSetName = "Tartarus" } }
-local originalRoom = CurrentRun.CurrentRoom
-originalRoom.ChallengeEncounterName = "NativeDefault"
-RoomSetData = { Tartarus = {
-  A_Combat02 = { Name = "A_Combat02", ChosenRewardType = "RoomRewardMoneyDrop" },
-  A_Story01 = { Name = "A_Story01", ForcedReward = "Story", LegalEncounters = { "Story_Sisyphus_01" }, eligible = true },
-  A_Shop01 = { Name = "A_Shop01", ForcedReward = "Shop", eligible = false },
-}, Alternate = {
-  B_Combat01 = { Name = "B_Combat01", ChosenRewardType = "RoomRewardMoneyDrop" },
-  B_Shop01 = { Name = "B_Shop01", ForcedReward = "Shop", eligible = false },
-}, Asphodel = {
-  B_Combat01 = { Name = "B_Combat01", ChosenRewardType = "RoomRewardMoneyDrop" },
-  B_Story01 = { Name = "B_Story01", ForcedReward = "Story", LegalEncounters = { "Story_Eurydice_01" }, eligible = true },
-}, Elysium = {
-  C_Combat01 = { Name = "C_Combat01", ChosenRewardType = "RoomRewardMoneyDrop" },
-  C_Story01 = { Name = "C_Story01", ForcedReward = "Story", LegalEncounters = { "Story_Patroclus_01" }, eligible = true },
-}, Secrets = { { Name = "RoomSecret01" } } }
-EncounterSets = { ThanatosEncounters = { "ThanatosTartarus" }, ChallengeOptions = { "MoneyChallengeSwitch" } }
-EncounterData = {
-  NativeDefault = { Name = "NativeDefault" },
-  ThanatosTartarus = { Name = "ThanatosTartarus" },
-  Story_Sisyphus_01 = { Name = "Story_Sisyphus_01" },
-  Story_Eurydice_01 = { Name = "Story_Eurydice_01" },
-  Story_Patroclus_01 = { Name = "Story_Patroclus_01" },
-}
-function ChooseChallengeEncounter(room) return clone(EncounterData[room.ChallengeEncounterName]) end
-local encounterCalls, recordedEncounter = 0, nil
-function SetupEncounter(data, room) return clone(data) end
-function IsEncounterEligible(run, room, data)
-  if data.Name:find("Story_", 1, true) == 1 then
-    if data.blocked then return false end
-    for _, legal in ipairs(room.LegalEncounters or {}) do
-      if legal == data.Name then return true end
-    end
-    return false
-  end
-  return data.Name == "NativeDefault" or room.blockThanatos ~= true
-end
-function IsEncounterForced(run, room, data) return data.forced == true end
-function ChooseEncounter(run, room)
-  encounterCalls = encounterCalls + 1
-  local eligible, forced = {}, {}
-  for _, data in pairs(EncounterData) do
-    if IsEncounterEligible(run, room, data) then
-      eligible[#eligible + 1] = data
-      if IsEncounterForced(run, room, data) then forced[#forced + 1] = data end
-    end
-  end
-  table.sort(eligible, function(a, b) return a.Name < b.Name end)
-  table.sort(forced, function(a, b) return a.Name < b.Name end)
-  return SetupEncounter(GetRandomValue(#forced > 0 and forced or eligible), room)
-end
-function RecordEncounter(run, encounter)
-  assert(run == CurrentRun)
-  recordedEncounter = encounter.Name
-end
-local eligibilityUsesRandom = false
-function IsRoomEligible(run, room, data, args)
-  assert(type(args) == "table")
-  if eligibilityUsesRandom then GetRandomValue({ true, false }) end
-  return data.eligible ~= false and data.Name ~= room.Name
-    and (not data.ForceAtBiomeDepthMin or run.BiomeDepthCache >= data.ForceAtBiomeDepthMin)
-end
-local randomDraws, forceError, forcedUsesRandom = 0, false, false
-function RandomChance(chance) randomDraws = randomDraws + 1; return false end
-local nativeRandomChance = RandomChance
-function IsRoomForced(run, room, data, args)
-  assert(run == CurrentRun and room == run.CurrentRoom and type(args) == "table")
-  if forceError then RandomChance(0.5); error("injected native force failure") end
-  if forcedUsesRandom and data.RandomForced then return GetRandomValue({ false, true }) end
-  if data.AlwaysForce then return true end
-  local depth = run.BiomeDepthCache + (args.RoomsSkipped or 0)
-  if data.ForceAtBiomeDepthMin and depth >= data.ForceAtBiomeDepthMin then
-    if depth >= data.ForceAtBiomeDepthMax then return true end
-    return RandomChance(1 / (data.ForceAtBiomeDepthMax - depth))
-  end
-  return false
-end
-local roomGenerationCalls, randomValueCalls = 0, 0
-local lastCreateArgs
-function CreateRoom(data, args)
-  lastCreateArgs = clone(args)
-  roomGenerationCalls = roomGenerationCalls + 1
-  CurrentRun.RoomCreations[data.Name] = (CurrentRun.RoomCreations[data.Name] or 0) + 1
-  local result = clone(data); result.RoomSetName = CurrentRun.CurrentRoom.RoomSetName or "Tartarus"
-  if args and args.ChooseEncounterForTest then
-    result.Encounter = ChooseEncounter(CurrentRun, result)
-  end
-  return result
-end
-function SetupRoomReward(run, room) if room.ChosenRewardType == "Boon" then assert(room.ForceLootName) end end
-function IsRoomRewardEligible(run, room, reward) return reward.Name ~= room.blockReward and not reward.locked end
-function IsGameStateEligible(run, source) return source ~= nil and not source.locked end
-LootData = { ZeusUpgrade = {}, AthenaUpgrade = {}, WeaponUpgrade = {}, StackUpgrade = {}, HermesUpgrade = { locked = true } }
-RewardStoreData = { RunProgress = { { Name = "Boon" }, { Name = "StackUpgrade", locked = true } } }
-local firstRoom = { Name = "A_Combat02", ChosenRewardType = "RoomRewardMoneyDrop" }
-local firstDoor = {
-  Name = "ExitDoor", ObjectId = 100, ReadyToUse = true, CanBeRerolled = true, Room = firstRoom,
-}
-local secondRoom = { Name = "B_Combat02", ChosenRewardType = "RoomRewardMoneyDrop" }
-local secondDoor = {
-  Name = "ExitDoor", ObjectId = 101, ReadyToUse = true, Room = secondRoom,
-  ChooseRoomArgs = { RoomSetName = "Alternate" },
-}
-OfferedExitDoors = { [100] = firstDoor, [101] = secondDoor }
-local assigned, previews, destroyed = 0, 0, 0
-function AssignRoomToExitDoor(door, room)
-  assigned = assigned + 1; door.Room = room; OfferedExitDoors[door.ObjectId] = door
-  CurrentRun.CurrentRoom.OfferedRewards = CurrentRun.CurrentRoom.OfferedRewards or {}
-  CurrentRun.CurrentRoom.OfferedRewards[door.ObjectId] = { Type = room.ChosenRewardType, ForceLootName = room.ForceLootName }
-end
-function CreateDoorRewardPreview(door)
-  previews = previews + 1
-  door.PreviewReward = door.Room and (door.Room.ForceLootName or door.Room.ChosenRewardType or "") or ""
-  door.PreviewRoomName = door.Room and door.Room.Name or ""
-  door.PreviewAnimation = door.Room and (
-    door.Room.NextRoomSet and "ExitPreview"
-    or door.Room.ChosenRewardType == nil and "StoryPreview"
-    or (door.Room.ChosenRewardType .. "Preview")
-  ) or ""
-  door.PreviewIcon = door.Room and door.Room.RewardPreviewIcon or nil
-  door.PreviewFx = door.Room and door.Room.RewardPreviewFx or nil
-end
-local leaveCalls = 0
-function LeaveRoom(run, door)
-  assert(run == CurrentRun and (door == firstDoor or door == secondDoor) and door.Room)
-  leaveCalls = leaveCalls + 1
-  if run.CurrentRoom.SkipLoadNextMap then return end
-  if door.chooseOnDeparture then
-    -- RoomManager.LeaveRoom clears the offered exits before choosing the
-    -- encounter, while CurrentRoom still points to the room being left.
-    OfferedExitDoors = {}
-    if door.chooseOnDeparture == "fault" then error("departure failed") end
-    assert(ChooseEncounter(run, clone(door.Room)).Name == "NativeDefault",
-      "a retained same-name room inherited the departure")
-    door.Room.Encounter = ChooseEncounter(run, door.Room)
-    RecordEncounter(run, door.Room.Encounter)
-  end
-  run.CurrentRoom = door.Room
-  return door.Room
-end
-function AttemptUseDoor(door)
-  if not door.ReadyToUse or door.Room == nil or OfferedExitDoors[door.ObjectId] ~= door then return false end
-  return LeaveRoom(CurrentRun, door)
-end
-function Destroy(args) destroyed = destroyed + #args.Ids end
-local inactivePoints = { 501 }
-local pedestalIds = { 801, 802, 803 }
-local secretPoints = { 601 }
-local positions = { [601] = { X = 100, Y = 50 }, [602] = { X = 400, Y = 50 }, [850] = { X = 100, Y = 50 } }
-local closestError = false
-function GetClosest(args)
-  if closestError then error("injected native footprint failure") end
-  local nearest, distance
-  local origin = assert(positions[args.Id])
-  for _, id in ipairs(args.DestinationIds) do
-    local point = positions[id]
-    local value = (point.X - origin.X)^2 + (point.Y - origin.Y)^2
-    if not distance or value < distance then nearest, distance = id, value end
-  end
-  return nearest
-end
-function IsWellShopEligible() return false end
-function IsSellTraitShopEligible() return false end
-function IsChallengeSwitchEligible() return false end
-function IsShrinePointDoorEligible() return true end
-function RefreshUseButton() end
-function SetAnimation() end
-local injectedSpawnError = false
-function HandleSecretSpawns(run)
-  assert(not IsSecretDoorEligible(run, run.CurrentRoom), "unrelated Chaos generation escaped scope")
-  assert(not IsFishingEligible(run, run.CurrentRoom), "unrelated fishing escaped scope")
-  assert(not IsShrinePointDoorEligible(run, run.CurrentRoom), "unrelated Erebus generation escaped scope")
-  if injectedSpawnError then error("injected native spawn failure") end
-  local points = GetIdsByType({ Name = "ChallengeSwitchBase" })
-  if IsWellShopEligible(run, run.CurrentRoom) then
-    run.CurrentRoom.WellShop = { ObjectId = points[1], AvailableUseText = "UseWell" }
-  elseif IsSellTraitShopEligible(run, run.CurrentRoom) then
-    run.CurrentRoom.SellTraitShop = { ObjectId = points[1], AvailableUseText = "UsePurge" }
-  elseif IsChallengeSwitchEligible(run, #points) then
-    run.CurrentRoom.ChallengeSwitch = { ObjectId = points[1], ChallengeAvailableUseText = "UseTrove", UnlockedAnimationName = "TroveReady" }
-  end
-end
-function GetInactiveIdsByType(args) assert(args.Name == "FishingPoint"); return inactivePoints end
-function GetIdsByType(args)
-  if args.Name == "ChallengeSwitchBase" then return pedestalIds end
-  assert(args.Name == "SecretPoint"); return secretPoints
-end
-function GetRandomValue(values)
-  randomValueCalls = randomValueCalls + 1
-  return values[1]
-end
-function GetRunDepth(run) return 8 end
-local activated = 0
-function Activate(args) activated = args.Id; inactivePoints = {} end
-local traitUses = 0
-function UseHeroTraitsWithValue() traitUses = traitUses + 1 end
-function CheckRoomExitsReady(room) return true end
-function thread(fn, ...) return fn(...) end
-function FishingPointAvailablePresentation(room) assert(room.FishingPointId == 501) end
-function IsFishingEligible(run, room)
-  if room.PersistentFishing and room.oldCompleted then return false end
-  return room.FishingPointChanceSuccess and room.rodUnlocked ~= false
-end
-function IsSecretDoorEligible(run, room) return room.SecretChanceSuccess and room.chaosUnlocked ~= false end
-function ChooseNextRoomData(run, args)
-  if args.RoomDataSet == RoomSetData.Secrets then return args.RoomDataSet[1] end
-  local eligible, forced = {}, {}
-  for _, data in pairs(RoomSetData[run.CurrentRoom.RoomSetName or "Tartarus"] or {}) do
-    if IsRoomEligible(run, run.CurrentRoom, data, args) then
-      eligible[#eligible + 1] = data
-      if IsRoomForced(run, run.CurrentRoom, data, args) then forced[#forced + 1] = data end
-    end
-  end
-  table.sort(eligible, function(a, b) return a.Name < b.Name end)
-  return GetRandomValue(#forced > 0 and forced or eligible)
-end
-ObstacleData = { SecretDoor = { Name = "SecretDoor" }, WellShop = {}, SellTraitShop = {}, MoneyChallengeSwitch = {} }
-function GetSecretDoorCost() return 12 end
-local spawned = 0
-function SpawnObstacle(args)
-  spawned = spawned + 1
-  if positions[args.DestinationId] then positions[700 + spawned] = clone(positions[args.DestinationId]) end
-  return 700 + spawned
-end
-function SetupObstacle(door) assert(door.Name == "SecretDoor") end
-function ExitDoorUnlockedPresentation(door) assert(door.HealthCost == 12) end
-function AddResource(name, amount, source)
-  assert(source == "MacGamingTrainer.Hades")
-  GameState.Resources[name] = (GameState.Resources[name] or 0) + amount
-  GameState.LifetimeResourcesGained[name] = (GameState.LifetimeResourcesGained[name] or 0) + amount
-end
-function AddMoney(amount, source) CurrentRun.Money = CurrentRun.Money + amount end
-local loot, consumable = {}, nil
-function GiveLoot(args) loot[#loot + 1] = args end
-function CreateWeaponLoot(args) loot[#loot + 1] = { ForceLootName = "WeaponUpgrade", SpawnPoint = args.SpawnPoint } end
-function CreateStackLoot(args) loot[#loot + 1] = { ForceLootName = "StackUpgrade", SpawnPoint = args.SpawnPoint } end
-ConsumableData = { GemDrop = {} }
-ActivatedObjects = {}
-function CreateConsumableItem(id, name, cost) consumable = { ObjectId = id, Name = name, Cost = cost }; return consumable end
-function ApplyConsumableItemResourceMultiplier(room, reward) reward.multiplied = true end
-function ExtractValues(hero, reward) reward.extracted = hero.ObjectId end
+harness = WORLD_FIXTURE + r'''
 local runtime = assert(loadfile(RUNTIME))()
 runtime.worldDefinitions = DEFINITIONS
 local function world() return runtime.status().world end
@@ -1440,30 +1189,18 @@ originalRoom.NextRoomSet = { "Asphodel" }
 assert(findTarget(world().doors[1], "roomCategory", "combat").warning == "source_next_room_set")
 originalRoom.NextRoomSet = nil
 
--- Deferred world command machinery on Main.lua:_threads runs cleanly and
--- cancels pending commands when paused without tainting the runtime.
-_threads = {}
-local cancelledWorld = runtime.submit_world_command("wcmd-cancel", "gain_resource",
-  { [1] = { resource = "Money", amount = 50 }, n = 1 })
-assert(cancelledWorld.state == "pending")
-cancelledWorld = runtime.cancel_world_command("wcmd-cancel")
-assert(cancelledWorld.state == "cancelled")
-
-_threads = {}
-local submittedWorld = runtime.submit_world_command("wcmd-run", "apply_world_exit",
-  { [1] = {
-    roomId = godsWorld.roomId, doorToken = world().doors[1].doorToken,
-    room = "combat", reward = "PoseidonUpgrade", requestId = "deferred-poseidon",
-  }, n = 1 })
-assert(submittedWorld.state == "pending" and #_threads == 1)
-assert(coroutine.resume(_threads[1].thread))
-local finishedWorld = runtime.world_command_result("wcmd-run")
-assert(finishedWorld.state == "complete" and firstDoor.Room.ForceLootName == "PoseidonUpgrade")
+-- The production mailbox executes world commands directly. Preserve the
+-- accepted route and cancellation receipt without the obsolete Lua queue.
+local appliedWorld = runtime.apply_world_exit({
+  roomId = godsWorld.roomId, doorToken = world().doors[1].doorToken,
+  room = "combat", reward = "PoseidonUpgrade", requestId = "direct-poseidon",
+})
+assert(firstDoor.Room.ForceLootName == "PoseidonUpgrade")
 runtime.cancel_world_exit({
-  roomId = finishedWorld.result.world.roomId,
-  doorToken = finishedWorld.result.world.doors[1].doorToken,
-  leaseToken = finishedWorld.result.world.doors[1].activeLease.leaseToken,
-  requestId = "deferred-poseidon-cancel",
+  roomId = appliedWorld.world.roomId,
+  doorToken = appliedWorld.world.doors[1].doorToken,
+  leaseToken = appliedWorld.world.doors[1].activeLease.leaseToken,
+  requestId = "direct-poseidon-cancel",
 })
 
 LootData, RewardStoreData, GameState.Cosmetics, ConsumableData =
@@ -1474,59 +1211,39 @@ do
 -- CurrentDeathAreaRoom owns the House (DeathArea) and the Courtyard (RoomPreRun).
 local endedRoom = CurrentRun.CurrentRoom
 local endedRoomId = world().roomId
--- Death can precede the map change: a queued pickup still has matching owners,
--- but it must not be placed while the resident reports loading.
-_threads = {}
+-- A command whose room was observed before death reaches the mailbox
+-- while loading. The old room token must not authorize a reward.
 local beforeDeath = spawned
-runtime.submit_world_command("dying-run-reward", "spawn_reward",
-  { [1] = { roomId = endedRoomId, reward = "GemDrop" }, n = 1 })
 CurrentRun.Hero.IsDead = true
 CurrentRun.Hero.HandlingDeath = true
 local dying = runtime.status()
 assert(dying.status == "waiting" and dying.heroReady and dying.world.roomId == endedRoomId)
-assert(coroutine.resume(_threads[1].thread))
-local refused = runtime.world_command_result("dying-run-reward")
-assert(refused.state == "error" and refused.error:find("hades.error.worldUnavailable", 1, true)
-    and not refused.mutationStarted and spawned == beforeDeath,
-  "a pickup queued before death spawned in the loading room")
+fails("worldUnavailable", function() runtime.spawn_reward({ roomId = endedRoomId, reward = "GemDrop" }) end)
+assert(spawned == beforeDeath, "a pickup requested before death spawned in the loading room")
 CurrentRun.Hero.HandlingDeath = nil
 CurrentRun.Hero.IsDead = nil
 
--- Suspend the fixture's loot check so death begins after initial admission.
-_threads = {}
+-- Death during a yielding native eligibility check must be detected again
+-- at the actual direct mutation boundary.
 local beforeLoot, nativeEligible = #loot, IsGameStateEligible
-runtime.submit_world_command("dying-loot", "spawn_reward",
-  { [1] = { roomId = endedRoomId, reward = "ZeusUpgrade" }, n = 1 })
 IsGameStateEligible = function(...)
   IsGameStateEligible = nativeEligible
   coroutine.yield(0)
   return nativeEligible(...)
 end
-local thread = _threads[1].thread
-assert(coroutine.resume(thread))
-local probing = runtime.world_command_result("dying-loot")
-assert(probing.state == "running" and not probing.mutationStarted and #loot == beforeLoot)
+local checked, failure
+local thread = coroutine.create(function()
+  checked, failure = pcall(runtime.spawn_reward, { roomId = endedRoomId, reward = "ZeusUpgrade" })
+end)
+assert(coroutine.resume(thread) and coroutine.status(thread) == "suspended" and #loot == beforeLoot)
 CurrentRun.Hero.HandlingDeath = true
-assert(coroutine.resume(thread))
-local denied = runtime.world_command_result("dying-loot")
-assert(denied.state == "error" and denied.error:find("hades.error.worldUnavailable", 1, true)
-    and not denied.mutationStarted and #loot == beforeLoot,
+assert(coroutine.resume(thread) and coroutine.status(thread) == "dead")
+assert(not checked and tostring(failure):find("hades.error.worldUnavailable", 1, true) and #loot == beforeLoot,
   "loot created after death during the eligibility check")
 CurrentRun.Hero.HandlingDeath = nil
 
--- A run-room reward still queued when the run ends does not act in the House.
-_threads = {}
-consumable = nil
-local queued = runtime.submit_world_command("ended-run-reward", "spawn_reward",
-  { [1] = { roomId = endedRoomId, reward = "GemDrop" }, n = 1 })
-assert(queued.state == "pending" and #_threads == 1)
 CurrentRun.Hero.IsDead = true -- Native House and Courtyard retain this flag.
 CurrentDeathAreaRoom = { Name = "DeathArea" }
-assert(coroutine.resume(_threads[1].thread))
-local stale = runtime.world_command_result("ended-run-reward")
-assert(stale.state == "error" and stale.error == "hades.error.staleTarget" and consumable == nil,
-  "a run-room reward queued before the run ended spawned in the House")
-
 local house = runtime.status()
 assert(house.scene == "house" and house.roomName == "DeathArea" and house.world == nil,
   "the House exposed the ended run's room as current")
@@ -1542,17 +1259,6 @@ runtime.spawn_reward({ reward = "HermesUpgrade" })
 assert(#loot == lootBefore + 1 and loot[#loot].ForceLootName == "HermesUpgrade"
     and loot[#loot].SpawnPoint == CurrentRun.Hero.ObjectId,
   "the House evaluated reward eligibility against the ended run")
-
--- Outside mailbox mode a Generate request is a deferred world command; one
--- queued in the House completes there.
-_threads = {}
-consumable = nil
-local houseQueued = runtime.submit_world_command("house-reward", "spawn_reward",
-  { [1] = { reward = "GemDrop" }, n = 1 })
-assert(houseQueued.state == "pending" and #_threads == 1)
-assert(coroutine.resume(_threads[1].thread))
-assert(runtime.world_command_result("house-reward").state == "complete" and consumable ~= nil,
-  "a roomless reward queued in the House did not complete")
 
 CurrentDeathAreaRoom = { Name = "RoomPreRun" }
 local courtyard = runtime.status()

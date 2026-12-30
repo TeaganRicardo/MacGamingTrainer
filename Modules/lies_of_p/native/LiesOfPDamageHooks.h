@@ -509,18 +509,11 @@ __attribute__((used)) static int lop_install_damage_entries(uintptr_t image,uint
     lop_damage_image=image;
     lop_damage_pc_original=(LOPDamageOriginal)slots[0].original;
     lop_damage_npc_original=(LOPDamageOriginal)slots[1].original;
-    uint8_t original[16],expected[16],observed[16];
-    if(!lop_damage_base_installed) {
-        const uint32_t words[]={UINT32_C(0xd104c3ff),UINT32_C(0xa90d6ffc),UINT32_C(0xa90e67fa),UINT32_C(0xa90f5ff8)};
-        memcpy(original,words,sizeof original);
-        int result=lop_install_pinned_entry(image+LOP_DAMAGE_BASE_RVA,original,(uintptr_t)lop_damage_receive_entry,&lop_damage_resume,deadline);
-        if(result)return result;
-        lop_damage_base_installed=true;
-    } else {
-        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_damage_receive_entry);
-        if(!readSelf(image+LOP_DAMAGE_BASE_RVA,observed,sizeof observed)||memcmp(expected,observed,sizeof observed))
-            return INSTALL_RESTART_REQUIRED;
-    }
+    const uint32_t words[]={UINT32_C(0xd104c3ff),UINT32_C(0xa90d6ffc),UINT32_C(0xa90e67fa),UINT32_C(0xa90f5ff8)};
+    int entryResult=lop_install_or_verify_entry(image+LOP_DAMAGE_BASE_RVA,words,(uintptr_t)lop_damage_receive_entry,
+        &lop_damage_resume,lop_damage_base_installed,deadline);
+    if(entryResult) return entryResult;
+    lop_damage_base_installed=true;
     if(lop_damage_slots_installed) {
         for(unsigned i=0;i<2;++i){uintptr_t p;if(!readSelf(slots[i].slot,&p,sizeof p)||p!=slots[i].wrapper)return INSTALL_RESTART_REQUIRED;}
         return 0;

@@ -424,15 +424,10 @@ __attribute__((used)) static int lop_install_light_dash_entries(uintptr_t image,
         {LOP_LIGHT_DASH_SELECT_RVA,{0xd10243ff,0xa9036ffc,0xa90467fa,0xa9055ff8},(uintptr_t)lop_light_dash_select_entry,&lop_light_dash_select_resume,&lop_light_dash_select_installed},
         {LOP_LIGHT_DASH_START_RVA,{0xd10283ff,0xa9065ff8,0xa90757f6,0xa9084ff4},(uintptr_t)lop_light_dash_start_entry,&lop_light_dash_start_resume,&lop_light_dash_start_installed}};
     for(unsigned i=0;i<sizeof entries/sizeof entries[0];++i) {
-        if(*entries[i].installed) {
-            uint8_t actual[16],expected[16];mgtArm64AbsoluteJump(expected,entries[i].entry);
-            if(!readSelf(image+entries[i].rva,&actual,sizeof actual)||memcmp(expected,actual,sizeof actual))return INSTALL_RESTART_REQUIRED;
-        } else {
-            uint8_t original[16];memcpy(original,entries[i].prefix,sizeof original);
-            int result=lop_install_pinned_entry(image+entries[i].rva,original,entries[i].entry,entries[i].resume,deadline);
-            if(result)return result;
-            *entries[i].installed=true;
-        }
+        int result=lop_install_or_verify_entry(image+entries[i].rva,entries[i].prefix,entries[i].entry,
+            entries[i].resume,*entries[i].installed,deadline);
+        if(result) return result;
+        *entries[i].installed=true;
     }
     return 0;
 }

@@ -233,31 +233,20 @@ final class LiesOfPReceiptChannel {
                 }
                 let expected = result.binding == nil ? 0 : settings.mask & observed
                 let expectsOwnedSpeed = result.binding != nil && settings.speed != 1
-                let expectedGain: Double? = result.binding != nil && result.eventCapabilities.contains(.ergoGain)
-                    ? Double(Float(settings.ergoGain)) : nil
-                let expectedDamage: Double? = result.binding != nil && result.eventCapabilities.contains(.damage) ? Double(Float(settings.damageFactor)) : nil
-                let expectedDefense: Double? = result.binding != nil && result.eventCapabilities.contains(.defense) ? Double(Float(settings.defenseFactor)) : nil
-                let expectedMovement: Double? = result.binding != nil && result.eventCapabilities.contains(.movement) ? Double(Float(settings.movementFactor)) : nil
-                let expectedGuard: Double? = result.binding != nil && result.eventCapabilities.contains(.perfectGuard) ? Double(Float(settings.guardFactor)) : nil
-                let expectedAttackSpeed: Double? = result.binding != nil && result.eventCapabilities.contains(.attackSpeed) ? Double(Float(settings.attackSpeedFactor)) : nil
-                let expectedEnemyAnimation: Double? = result.binding != nil && result.eventCapabilities.contains(.enemyAnimation) ? Double(Float(settings.enemyAnimationFactor)) : nil
                 guard result.activeMask == expected, result.factorLocks == settings.factorLocks,
                       settings.mask & ~result.policyCapabilities.rawValue == 0,
                       settings.speed == 1 || result.eventCapabilities.contains(.gameSpeed),
                       preserveSpeed || result.speedOwned == expectsOwnedSpeed,
                       preserveSpeed || !expectsOwnedSpeed || result.speed == Double(Float(settings.speed)),
-                      settings.ergoGain == 1 || result.policyCapabilities.contains(.ergoGain),
-                      result.ergoGainFactor == expectedGain,
-                      settings.damageFactor == 1 || result.policyCapabilities.contains(.damage),
-                      settings.defenseFactor == 1 || result.policyCapabilities.contains(.defense),
-                      result.damageFactor == expectedDamage, result.defenseFactor == expectedDefense,
-                      settings.movementFactor == 1 || result.policyCapabilities.contains(.movement),
-                      settings.guardFactor == 1 || result.policyCapabilities.contains(.perfectGuard),
-                      settings.attackSpeedFactor == 1 || result.policyCapabilities.contains(.attackSpeed),
-                      result.movementFactor == expectedMovement, result.guardFactor == expectedGuard, result.attackSpeedFactor == expectedAttackSpeed,
+                      LiesOfPMultiplier.all.allSatisfy({ factor in
+                          let desired = settings[keyPath: factor.setting]
+                          let expected = result.binding != nil && result.eventCapabilities.contains(factor.capability)
+                              ? Double(Float(desired)) : nil
+                          return (desired == 1 || result.policyCapabilities.contains(factor.capability))
+                              && result[keyPath: factor.reading] == expected
+                      }),
                       settings.criticalRate == nil || result.policyCapabilities.contains(.criticalRate),
-                      result.criticalRate == (result.binding == nil ? nil : settings.criticalRate),
-                      settings.enemyAnimationFactor == 1 || result.policyCapabilities.contains(.enemyAnimation), result.enemyAnimationFactor == expectedEnemyAnimation else {
+                      result.criticalRate == (result.binding == nil ? nil : settings.criticalRate) else {
                     throw BackendStorageError.malformed
                 }
             }
