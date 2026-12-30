@@ -424,13 +424,25 @@ def check_plugin(worker, root):
     legacy_backup.parent.mkdir(parents=True, exist_ok=True)
     legacy_backup.write_bytes(original)
     settings.write_bytes(prepared_settings)
-    plugin.write_bytes(b"plugin-1")
+    # Actual older library bytes are different from the current Direct helper.
+    # A hash-named exact archive is required to authorize their removal.
+    historical = b"plugin-old"
+    plugin.write_bytes(historical)
+    unowned, prepare, restore = run("status", "prepare", "restore")
+    assert unowned["result"]["preparation"] == "conflict", unowned
+    assert all(not row["ok"] and row["error"]["presentation"] == "daveTheDiver.error.pluginConflict"
+               for row in (prepare, restore)), (prepare, restore)
+    assert executable.read_bytes() == stock_bytes and settings.read_bytes() == prepared_settings
+    assert plugin.read_bytes() == historical and legacy_backup.read_bytes() == original
+    old_archive = legacy_backup.parent / f"{hashlib.sha256(historical).hexdigest()}.plugin"
+    old_archive.write_bytes(historical)
     legacy_status, = run("status")
     assert legacy_status["result"]["preparation"] == "repair", legacy_status
     offers(None, None, conflicting)
     legacy_restore, = run("restore")
     assert legacy_restore["ok"] and legacy_restore["result"]["preparation"] == "stock", legacy_restore
     assert settings.read_bytes() == original and not plugin.exists()
+    assert old_archive.read_bytes() == historical
 
     settings.write_bytes(prepared_settings)
     plugin.write_bytes(b"plugin-1")
