@@ -158,7 +158,7 @@ def _check_cache_key(root: Path, cache_tool: Path) -> None:
     workflow = (ROOT / ".github/workflows/build2-macos.yml").read_text()
     shared = next(line for line in workflow.splitlines() if "CORE_INPUTS: ${{ hashFiles(" in line)
     for tree in ("Sources/Core/**", "Tools/BuildSupport/**", "Tools/manifest_contract.py",
-                 "Tools/module_support.py", "Tools/module_inventory.py", "Tools/supported_build.py", "Tools/numeric_control.py"):
+                 "Tools/module_support.py", "Tools/module_inventory.py", "Tools/supported_build.py", "Tools/native_build_tool.py"):
         assert f"'{tree}'" in shared, tree
     assert 'shared_tests="$("$cache_tool" shared-tests)"' in workflow
     assert 'echo "core=$CORE_INPUTS-$shared_tests" >> "$GITHUB_OUTPUT"' in workflow

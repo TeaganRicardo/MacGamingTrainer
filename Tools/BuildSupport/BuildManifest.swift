@@ -47,6 +47,24 @@ enum BuildManifest {
                 i += 1
             }
             try output(MGTBuildManifest.normalizedSelection(root: root(), selection: selection, swiftWorker: worker))
+        case "module-metadata":
+            // Portable test/developer adapters use the actual native contract.
+            try MGTBuildManifest.check(args.count == 1, "module-metadata requires module.json.")
+            let raw = try MGTBuildManifest.json(URL(fileURLWithPath: args[0]))
+            let metadata = try MGTModuleManifestContract.publicMetadata(raw: raw)
+            var resources: [[String: String]] = []
+            for item in try MGTBuildManifest.array(raw["appResources"], "appResources") {
+                let object = try MGTBuildManifest.object(item, "appResource")
+                try MGTBuildManifest.check(Set(object.keys) == ["source", "destination"], "Invalid appResource fields.")
+                resources.append(["source": try MGTBuildManifest.resourceSource(object["source"], build: raw["supportedBuild"] as? [String: Any]),
+                                  "destination": try MGTBuildManifest.relative(object["destination"], "appResource destination")])
+            }
+            try MGTBuildManifest.validateDestinations(resources.map { $0["destination"]! })
+            var result: [String: Any] = ["metadata": metadata, "resources": resources]
+            result["hostCapabilities"] = try MGTModuleManifestContract.hostCapabilities(raw: raw)
+            result["steamAppId"] = raw["steamAppId"]
+            if let save = raw["saveManagement"] as? [String: Any] { result["saveRoots"] = save["roots"] }
+            try output(result)
         case "manifest-field":
             try MGTBuildManifest.check(args.count == 2, "manifest-field requires a manifest and field.")
             var value: Any? = try MGTBuildManifest.json(URL(fileURLWithPath: args[0]))

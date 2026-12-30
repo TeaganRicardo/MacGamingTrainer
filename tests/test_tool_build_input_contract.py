@@ -11,12 +11,13 @@ from unittest.mock import patch
 
 from build_support_fixture import compile_build_tool
 from dev.app_batch_products import check_app_batch
-from reference_module_project import MODULE_ID, create_swift_project, tool
+from reference_module_project import MODULE_ID, create_swift_project
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from command_metadata import parse_command_contract
 from module_inventory import discover_module_ids
+from native_build_tool import native_run
 
 
 
@@ -376,7 +377,7 @@ def test_indexed_file_replaced_by_directory():
         index_project(checkout)
         paths[0].unlink()
         paths[0].mkdir()
-        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        invalid = native_run(checkout, "validate-module", MODULE_ID, check=False)
         assert invalid.returncode == 2 and "regular file" in invalid.stderr and name in invalid.stderr, invalid.stderr
 
         paths[0].rmdir()
@@ -404,15 +405,14 @@ def test_declared_lua_is_in_packaging_inventory():
         index_project(checkout)
         script.parent.mkdir()
         script.write_text("-- inert fixture\n", encoding="utf-8")
-        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        invalid = native_run(checkout, "validate-module", MODULE_ID, check=False)
         assert invalid.returncode == 2 and "tracked Lua build input" in invalid.stderr, invalid.stderr
-        assert "scripts/fixture.lua" in invalid.stderr
         subprocess.run(["git", "-C", str(checkout), "add", str(script)], check=True)
-        tool(checkout, "validate_game_module.py", MODULE_ID)
+        native_run(checkout, "validate-module", MODULE_ID)
 
         raw["buildRequirements"]["luaScripts"] = ["other.lua"]
         manifest.write_text(json.dumps(raw))
-        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        invalid = native_run(checkout, "validate-module", MODULE_ID, check=False)
         assert invalid.returncode == 2 and "appResources destination" in invalid.stderr, invalid.stderr
 
         excluded = module / "__pycache__/fixture.lua"
@@ -422,7 +422,7 @@ def test_declared_lua_is_in_packaging_inventory():
         raw["appResources"][-1]["source"] = "__pycache__/fixture.lua"
         raw["buildRequirements"]["luaScripts"] = ["scripts/fixture.lua"]
         manifest.write_text(json.dumps(raw))
-        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        invalid = native_run(checkout, "validate-module", MODULE_ID, check=False)
         assert invalid.returncode == 2 and "tracked Lua build input" in invalid.stderr, invalid.stderr
 
 
@@ -447,18 +447,18 @@ def test_swift_build_data_does_not_require_a_python_package():
                                    ("swiftWorker", False, "swiftWorker must be true")):
             changed = {**raw, "buildRequirements": {**raw["buildRequirements"], key: value}}
             manifest.write_text(json.dumps(changed))
-            rejected = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+            rejected = native_run(checkout, "validate-module", MODULE_ID, check=False)
             assert rejected.returncode == 2 and reason in rejected.stderr, rejected.stderr
         for change, reason in (({"backend": {"sourceDirectory": "backend", "adapter": "games.fake:Adapter"}}, "backend is retired"),
                                ({"saveManagement": {**raw["saveManagement"], "provider": None}}, "saveManagement.provider")):
             manifest.write_text(json.dumps({**raw, **change}))
-            rejected = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+            rejected = native_run(checkout, "validate-module", MODULE_ID, check=False)
             assert rejected.returncode == 2 and reason in rejected.stderr, rejected.stderr
 
         manifest.write_text(json.dumps(raw))
-        tool(checkout, "validate_game_module.py", MODULE_ID)
+        native_run(checkout, "validate-module", MODULE_ID)
         payload.unlink()
-        invalid = tool(checkout, "validate_game_module.py", MODULE_ID, check=False)
+        invalid = native_run(checkout, "validate-module", MODULE_ID, check=False)
         assert invalid.returncode == 2 and "regular file" in invalid.stderr and payload.name in invalid.stderr, invalid.stderr
 
 
@@ -466,10 +466,8 @@ def test_command_codegen_without_legacy_backend() -> None:
     """Run the generator with no Backend and no module adapter Python packages."""
     with TemporaryDirectory(prefix="mgt-cmd-json-") as tmp:
         bare = Path(tmp)
-        tools = bare / "Tools"
-        tools.mkdir()
-        for name in ("generate_module_commands.py", "module_inventory.py", "command_metadata.py", "numeric_control.py"):
-            shutil.copyfile(ROOT / "Tools" / name, tools / name)
+        binary = bare / "native-commands"
+        subprocess.run(["bash", ROOT / "Tools/compile_binding_tool.sh", "--compile", binary, "MGTCommandContract"], check=True)
         modules = bare / "Modules"
         sources = [*sorted((ROOT / "Modules").glob("*/module.json")),
                    ROOT / "ContractFixtures/reference_module/module.json", ROOT / "ContractFixtures/reference_pack/module.json"]
@@ -493,7 +491,7 @@ def test_command_codegen_without_legacy_backend() -> None:
         assert not (bare / "Backend").exists() and not list(modules.rglob("*.py"))
 
         def generate(*args):
-            return subprocess.run([sys.executable, "-I", "-B", tools / "generate_module_commands.py", *args],
+            return subprocess.run([binary, "--command-contract", bare, *args],
                                   cwd=bare, capture_output=True, text=True)
 
         result = generate("--all")
@@ -517,7 +515,7 @@ def test_command_codegen_without_legacy_backend() -> None:
         raw["commandContract"]["metadata"] = f"games.{other.parent.name}.contract:commands"
         other.write_text(json.dumps(raw), encoding="utf-8")
         rejected = generate("--check")
-        assert rejected.returncode == 2 and "metadata must be commands.json" in rejected.stderr, rejected
+        assert rejected.returncode == 2 and "Missing command contract" in rejected.stderr, rejected
         other.write_bytes(original)
 
         metadata = modules / MODULE_ID / "commands.json"
@@ -529,25 +527,25 @@ def test_command_codegen_without_legacy_backend() -> None:
             rows[0]["timeoutSeconds"] = timeout
             metadata.write_text(json.dumps(rows))
             invalid = generate("--check")
-            assert invalid.returncode == 2 and "invalid timeoutSeconds" in invalid.stderr, invalid
+            assert invalid.returncode == 2 and "Invalid command" in invalid.stderr, invalid
         metadata.write_bytes(original_rows)
         for timeout in (1e-12, 86_400.1, 1e30):
             raw = json.loads(original_manifest)
             raw["commandContract"]["defaultTimeoutSeconds"] = timeout
             command_manifest.write_text(json.dumps(raw))
             invalid = generate("--check")
-            assert invalid.returncode == 2 and "defaultTimeoutSeconds" in invalid.stderr, invalid
+            assert invalid.returncode == 2 and "Invalid default timeout" in invalid.stderr, invalid
         command_manifest.write_bytes(original_manifest)
         rows = json.loads(original_rows)
         rows[0].update(requiresTrustedTarget=True, requiresTargetOwnership=False, supportsOfflineIntent=True)
         metadata.write_text(json.dumps(rows))
         invalid = generate("--check")
-        assert invalid.returncode == 2 and "does not require target ownership" in invalid.stderr, invalid
+        assert invalid.returncode == 2 and "Offline intent requires target ownership" in invalid.stderr, invalid
         rows = json.loads(original_rows)
         rows[0]["supportsOfflineIntent"] = True  # status is not trusted-target-only.
         metadata.write_text(json.dumps(rows))
         invalid = generate("--check")
-        assert invalid.returncode == 2 and "does not require a trusted target" in invalid.stderr, invalid
+        assert invalid.returncode == 2 and "Offline intent requires trusted target" in invalid.stderr, invalid
         metadata.unlink()
         missing = generate("--all")
         assert missing.returncode == 2 and "commands.json" in missing.stderr, missing
@@ -556,8 +554,7 @@ def test_command_codegen_without_legacy_backend() -> None:
 def test_native_direct_inputs_and_worker_routes():
     """Exercise the production portable planning and direct Worker handlers.
 
-    Retain the independent Python planning/command renderer as the oracle. This
-    needs one small native compiler bootstrap, not a macOS application build.
+    Check the shipping native compiler graph directly without a macOS build.
     """
     with TemporaryDirectory(prefix="mgt-native-direct-") as temporary:
         work = Path(temporary).resolve()
@@ -589,17 +586,11 @@ def test_native_direct_inputs_and_worker_routes():
 
         check_app_batch(native, ROOT)
 
-        def oracle(root, tool_name, *args):
-            return subprocess.check_output([sys.executable, "-B", root / "Tools" / tool_name, *args],
-                                           cwd=root, text=True, timeout=90)
-
         def plan(root, selection, path, *options):
             actual = call(root, "product-selection", selection, *options)
-            expected = oracle(root, "product_support.py", selection, *options)
-            actual_json, expected_json = json.loads(actual), json.loads(expected)
-            assert actual_json == expected_json, (selection, actual_json, expected_json)
+            value = json.loads(actual)
             path.write_text(actual)
-            return actual_json
+            return value
 
         exported = work / "module-only export"
         reference = create_swift_project(exported)
@@ -614,8 +605,7 @@ def test_native_direct_inputs_and_worker_routes():
             assert empty == explicit and empty["id"] == "core-only"
             assert empty["moduleIDs"] == empty["swiftWorkerIDs"] == empty["appResources"] == []
             assert [module["role"] for module in empty["frontend"]["swift"]["modules"]] == ["core", "app"]
-            assert json.loads(call(exported, "product-selection", "--all")) == json.loads(
-                oracle(exported, "product_support.py", "--", "--all")) == empty
+            assert json.loads(call(exported, "product-selection", "--all")) == empty
             test_product_typecheck_entry(native, work, exported)
 
             bad_dist = work / "invalid-app"
@@ -636,7 +626,6 @@ def test_native_direct_inputs_and_worker_routes():
             for bad in [None, [MODULE_ID], [MODULE_ID, MODULE_ID], [""]]:
                 exported_config.write_text(json.dumps({**config, "modules": bad}))
                 call(exported, "product-selection", "all", success=False)
-                assert tool(exported, "product_support.py", "all", check=False).returncode != 0
         finally:
             exported_config.unlink()
 
@@ -799,13 +788,10 @@ done
             actual = subprocess.run([native, "validate-module", MODULE_ID, "--json"], cwd=exported,
                                     capture_output=True, text=True, env={**native_env, "MGT_BUILD_ROOT": str(exported)},
                                     timeout=30)
-            expected = tool(exported, "validate_game_module.py", MODULE_ID, "--json", check=False)
-            assert (actual.returncode == expected.returncode == 0) == success, (actual.stderr, expected.stderr)
+            assert (actual.returncode == 0) == success, actual.stderr
             if success:
-                value = json.loads(actual.stdout)
-                assert value == json.loads(expected.stdout), (value, expected.stdout)
-                return value
-            assert actual.returncode == expected.returncode == 2, (actual.stderr, expected.stderr)
+                return json.loads(actual.stdout)
+            assert actual.returncode == 2, actual.stderr
 
         value = source_manifest(pure)
         assert "frontend" not in value
@@ -813,11 +799,9 @@ done
         assert value["buildRequirements"]["architectures"] == ["arm64"]
         # A standalone source pack must never masquerade as a bundled App.
         call(exported, "product-selection", MODULE_ID, success=False)
-        assert tool(exported, "product_support.py", MODULE_ID, check=False).returncode == 2
         exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
         try:
             call(exported, "product-selection", "all", success=False)
-            assert tool(exported, "product_support.py", "all", check=False).returncode == 2
             source_manifest(pure, success=False)
         finally:
             exported_config.unlink()

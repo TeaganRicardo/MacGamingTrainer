@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the native SwiftPM generator with the retained direct-build oracle."""
+"""Compare the native SwiftPM and direct Worker build graphs."""
 from __future__ import annotations
 
 import json
@@ -11,8 +11,29 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Tools"))
-from swiftpm_bindings import generated  # noqa: E402
+from native_build_tool import native_run  # noqa: E402
 from module_inventory import discover_module_ids  # noqa: E402
+
+
+def generated(root, target, scratch):
+    binding = scratch / "direct-binding.swift"
+    paths = json.loads(native_run(root, "prepare-worker-inputs", root, "--module-dir", target.parent, binding).stdout)
+    aliases = """
+import TrainerBackendCore
+typealias BackendFiles = TrainerBackendCore.BackendFiles
+typealias BackendStorageError = TrainerBackendCore.BackendStorageError
+typealias TrainerJSON = TrainerBackendCore.TrainerJSON
+typealias LosslessJSONScalars = TrainerBackendCore.LosslessJSONScalars
+typealias BackendDiagnostic = TrainerBackendCore.BackendDiagnostic
+"""
+    excluded = {root / "Sources/Core/Runtime/TrainerJSON.swift", root / "Sources/Backend/State/BackendFiles.swift"}
+    expected = {"WorkerBinding.swift": binding.read_bytes() + aliases.encode()}
+    for value in paths:
+        source = Path(value)
+        if source.is_relative_to(root / "Sources") and source not in excluded:
+            assert source.name not in expected, source
+            expected[source.name] = source.read_bytes()
+    return expected
 
 
 def main():
@@ -31,7 +52,7 @@ def main():
                                  capture_output=True, text=True)
         assert refused.returncode != 0 and not (scratch / "catalog").exists(), refused
         # No pack can be compiled into the App. Every independent Worker
-        # must still match its source manifest and the Python generator.
+        # must still match the direct native compiler inputs.
         graph = json.loads(subprocess.check_output(["swift", "package", "--package-path", ROOT, "dump-package"], text=True))
         storage = next(target for target in graph["targets"] if target["name"] == "TrainerBackendCore")
         app = next(target for target in graph["targets"] if target["name"] == "TrainerApp")
@@ -61,7 +82,7 @@ def main():
             output = scratch / str(index)
             command = [str(binary), str(ROOT), str(output), name, str(target)]
             subprocess.run(command, check=True)
-            expected = generated(target)
+            expected = generated(ROOT, target, scratch)
             actual = {p.name: p.read_bytes() for p in output.glob("*.swift")}
             assert actual == expected, (name, set(actual) ^ set(expected))
             mtimes = {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")}
@@ -88,7 +109,7 @@ def main():
             assert (result.returncode == 0) == expect_success, result.stderr
             return result.stderr
         run()
-        expected = generated(module / "worker")
+        expected = generated(exported, module / "worker", scratch)
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
         # A source export can contain directories whose names end in .swift
         # and generated scratch files. Only production source files belong in
@@ -121,19 +142,16 @@ def main():
                 else:
                     value["numeric"]["toggleId"] = "doesNotExist"
             metadata.write_text(json.dumps(rows))
-            try:
-                generated(module / "worker")
-            except ValueError:
-                pass
-            else:
-                raise AssertionError(f"Oracle accepted invalid {mutation}")
+            direct = native_run(exported, "prepare-worker-inputs", exported, "--module-dir", module,
+                                scratch / "direct-binding.swift", check=False)
+            assert direct.returncode == 2, (mutation, direct.stderr)
             run(False)
         metadata.write_text(json.dumps(original))
         rows = json.loads(json.dumps(original))
         rows[0]["timeoutSeconds"] = 12.5
         metadata.write_text(json.dumps(rows))
         run()
-        expected = generated(module / "worker")
+        expected = generated(exported, module / "worker", scratch)
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
 
         # The last of repeated keys is effective, including escaped keys in
@@ -148,7 +166,7 @@ def main():
         locale_path = module / locale
         locale_path.write_text('{"entries": {}, ' + locale_path.read_text().lstrip()[1:])
         run()
-        expected = generated(module / "worker")
+        expected = generated(exported, module / "worker", scratch)
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
 
         # In a checkout the index selects names, but the working tree owns the bytes.
