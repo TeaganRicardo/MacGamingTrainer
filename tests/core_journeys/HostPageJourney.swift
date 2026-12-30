@@ -198,6 +198,82 @@ private enum ProbeModule<Page: PageProbeID>: FixtureWorkbench {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
+private enum SidebarPage: TrainerGameWorkbench {
+    static func makeContent(model: LifecycleStubModel) -> some View { Color.clear }
+    static func workbenchSections(model: LifecycleStubModel) -> [TrainerWorkbenchSectionItem] {
+        (0..<7).map { .init(id: "fixture.\($0)", titleKey: "host.section.values", icon: .declared("controls")) }
+    }
+}
+
+@MainActor
+private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in host: NSView,
+                                localization: TrainerLocalizationStore) {
+    guard let window = host.window else { fail("unmounted sidebar") }
+    let originalSize = host.bounds.size, height = TrainerTheme.standard.contentMinHeight
+    defer { window.setContentSize(originalSize) }
+    waitWindow(host, message: "short sidebar retains its natural minimum") {
+        window.contentMinSize.height > 0 && window.contentMinSize.height < height
+    }
+    let ids = (0..<10).map { "sidebar_fixture_\($0)" }
+    let first = ids[0], last = ids[9]
+    for id in ids {
+        let descriptor = GameModuleDescriptor(id: id, displayName: id, targetProcessName: id,
+            targetBundleIdentifier: "test." + id, expectedHostProtocolVersion: 6, expectedModuleProtocolVersion: 1,
+            supportsSaveManagement: false)
+        let game = TrainerModuleVersion(id: id, version: "1", presentationKeyPrefix: "") {
+            let identity = TrainerGameIdentity(descriptor: descriptor, presentation: { TrainerGamePresentation() },
+                quitResetSettingsPaths: [], recoversLostOutcomes: false, presentationKeyPrefix: "",
+                presentationText: { key, _, _ in key })
+            return AnyTrainerGameContext(TrainerGameContext<SidebarPage>(identity: identity,
+                session: TrainerBackendSession(bundledFor: descriptor), targetMonitor: TrainerTargetProcessMonitor(snapshot: {
+                    TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+                }), startsBackendOnDemand: true) { _ in LifecycleStubModel() })
+        }
+        check(application.addGame(game) == nil, "failed to add a sidebar game")
+    }
+    waitWindow(host, message: "large sidebar limits the window minimum") {
+        abs(window.contentMinSize.height - height) < 1
+    }
+    window.setContentSize(NSSize(width: originalSize.width, height: height))
+    func visible(_ id: String) -> Bool {
+        let viewport = window.convertToScreen(host.convert(host.bounds, to: nil))
+        let controls = nativeAccessibilityControls(host)
+        func shown(_ name: String) -> Bool {
+            controls.contains { $0.identifier == name && $0.enabled && !$0.frame.isEmpty && viewport.contains($0.frame) }
+        }
+        return shown("host.game." + id) && shown("trainer.section.fixture.6")
+    }
+    for language: TrainerPresentationLanguage in [.en, .zhCN] {
+        localization.language = language
+        for id in [last, first] {
+            application.selectedGameID = id
+            pump(TrainerMotion.duration(.disclosure))
+            waitWindow(host, message: "expanded sidebar card for \(id) in \(language)") { visible(id) }
+        }
+    }
+    // Browsing the other cards must not cause a selection or snap back.
+    func sidebar(_ view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView, scroll.bounds.width == TrainerTheme.standard.sidebarWidth { return scroll }
+        return view.subviews.lazy.compactMap(sidebar).first
+    }
+    guard let scroll = sidebar(host), let document = scroll.documentView else { fail("missing sidebar viewport") }
+    let clip = scroll.contentView
+    clip.scroll(to: NSPoint(x: 0, y: document.bounds.height - clip.bounds.height))
+    scroll.reflectScrolledClipView(clip)
+    pump()
+    guard let button = namedNativeControl(host, role: "AXButton", name: "host.game." + last) else {
+        fail("missing last sidebar game")
+    }
+    check(application.selectedGameID == first && window.convertToScreen(host.convert(host.bounds, to: nil)).contains(button.frame),
+          "manual sidebar scrolling lost the last game or changed the selection")
+    check(button.press(), "scrolled game was not selectable")
+    waitWindow(host, message: "last sidebar selection") { application.selectedGameID == last && visible(last) }
+    application.removeGame(id: last) { check($0 == nil, "sidebar removal refused") }
+    waitWindow(host, message: "replacement sidebar selection") {
+        application.selectedGameID == ids[8] && visible(ids[8])
+    }
+}
+
 /// A native marker laid out behind a real SwiftUI label with `.help`.
 /// This witnesses viewport ownership, not the drawing of AppKit help bubbles.
 private struct PageHelpLabelProbe: NSViewRepresentable {
@@ -928,6 +1004,7 @@ func verifyRetainedHostPages() {
     check(sidebarButton()?.press() == true && application.selectedGameID == a,
           "the current sidebar button did not select its game")
     check(!alpha.session.isStarted && !beta.session.isStarted, "UI fixture started a worker")
+    verifyLargeSidebar(application, in: host, localization: localization)
 
     // A long transform catalog must keep its AppKit editors alive, even for
     // categories far outside the current SwiftUI scroll viewport.

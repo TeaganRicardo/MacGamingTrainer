@@ -11,6 +11,21 @@ private struct TrainerSidebarActionHeightKey: PreferenceKey {
     }
 }
 
+// A selection alone is too early: the preceding card may still be closing.
+// Track the selected card in the stack so disclosure and library changes
+// reveal it, while scrolling the stack by hand leaves its frame unchanged.
+private struct TrainerSidebarSelection: PreferenceKey, Equatable {
+    static let stack = "trainer.sidebar.stack"
+    let id: String
+    let top: CGFloat
+    let overflow: CGFloat
+
+    static let defaultValue: Self? = nil
+    static func reduce(value: inout Self?, nextValue: () -> Self?) {
+        value = value ?? nextValue()
+    }
+}
+
 private struct TrainerSidebarDisclosureClip: AnimatableModifier {
     var visibleHeight: CGFloat
 
@@ -163,6 +178,19 @@ struct TrainerSidebarCard<Actions: View>: View {
         }
         .padding(theme.sidebarCardPadding)
         .trainerSurface(selected ? .raised : .panel, cornerRadius: theme.cardCornerRadius)
+        .id(descriptor.id)
+        .background {
+            if selected {
+                GeometryReader { geometry in
+                    // As a card near the bottom opens, the scrollable area also grows.
+                    // Ignore height changes inside the first screen and subpoint motion.
+                    let frame = geometry.frame(in: .named(TrainerSidebarSelection.stack))
+                    let overflow = max(0, frame.maxY - theme.contentMinHeight)
+                    Color.clear.preference(key: TrainerSidebarSelection.self,
+                        value: .init(id: descriptor.id, top: frame.minY.rounded(), overflow: overflow.rounded()))
+                }
+            }
+        }
         // A collapsed module has one card-sized mouse target, including its
         // insets. The real header Button retains keyboard activation. Only
         // inactive cards receive this overlay: expanded cards keep their
@@ -177,6 +205,26 @@ struct TrainerSidebarCard<Actions: View>: View {
     }
 }
 
+// A bare ScrollView reports zero minimum height to the window. Keep the
+// natural sidebar minimum until the cards exceed the workbench height.
+private struct TrainerSidebarViewport: Layout {
+    let heightLimit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let scroll = subviews.first else { return .zero }
+        var size = scroll.sizeThatFits(proposal)
+        if size.height < heightLimit {
+            let natural = scroll.sizeThatFits(.init(width: proposal.width, height: nil))
+            size.height = max(size.height, min(natural.height, heightLimit))
+        }
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: .init(bounds.size))
+    }
+}
+
 struct TrainerSidebar<Card: View>: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
@@ -185,13 +233,24 @@ struct TrainerSidebar<Card: View>: View {
     init(@ViewBuilder card: () -> Card) { self.card = card() }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: theme.sectionSpacing) {
-            card
-            Spacer()
+        TrainerSidebarViewport(heightLimit: theme.contentMinHeight) {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: theme.sectionSpacing) {
+                        card
+                        Spacer()
+                    }
+                    .padding(.horizontal, theme.sidebarPadding)
+                    .padding(.bottom, theme.sidebarPadding)
+                    .padding(.top, unifiedTopBar ? 0 : theme.sidebarPadding)
+                    .coordinateSpace(name: TrainerSidebarSelection.stack)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .onPreferenceChange(TrainerSidebarSelection.self) { selection in
+                    if let selection { proxy.scrollTo(selection.id, anchor: .top) }
+                }
+            }
         }
-        .padding(.horizontal, theme.sidebarPadding)
-        .padding(.bottom, theme.sidebarPadding)
-        .padding(.top, unifiedTopBar ? 0 : theme.sidebarPadding)
         .frame(width: theme.sidebarWidth)
         .trainerSurface(.sidebar)
     }
