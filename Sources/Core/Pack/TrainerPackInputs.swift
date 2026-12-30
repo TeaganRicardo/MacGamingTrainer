@@ -14,9 +14,11 @@ extension TrainerPackModel {
     }
 
     /// A rendered button must still mean the same thing when its callback arrives.
-    /// Numeric drafts remain live until submission.
+    /// Ordinary numeric drafts remain live until submission. A confirmation
+    /// also owns the numbers displayed for review.
     struct ActionIntent: Equatable {
         let picks: [String: String]
+        let reviewedNumbers: [String: UInt64]
         let button: TrainerTextToken
         var buttonNames: [String: String]? = nil
         let destructive: Bool
@@ -25,6 +27,7 @@ extension TrainerPackModel {
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.button == rhs.button && lhs.buttonNames == rhs.buttonNames
                 && lhs.destructive == rhs.destructive && lhs.latched == rhs.latched
+                && lhs.reviewedNumbers == rhs.reviewedNumbers
                 && lhs.picks.count == rhs.picks.count
                 && lhs.picks.allSatisfy { key, id in rhs.picks[key]?.utf8.elementsEqual(id.utf8) == true }
         }
@@ -272,8 +275,16 @@ extension TrainerPackModel {
             if last?.decides == true { owner = last }
         }
         let reviewButton = reviewedAdjustments.contains(row.id) ? row.confirmAdjustment.map { TrainerTextToken(key: $0) } : nil
+        var reviewedNumbers: [String: UInt64] = [:]
+        if reviewButton != nil {
+            for input in inputs {
+                guard case .number = input.kind else { continue }
+                reviewedNumbers[input.id] = value(of: input, in: row)?.number?.bitPattern
+            }
+        }
         let subject = row.subjectInput.flatMap { picks[$0] }.flatMap { control?.subjectActions?[$0] }
-        return ActionIntent(picks: picks, button: reviewButton ?? subject?.button?.token ?? control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
+        return ActionIntent(picks: picks, reviewedNumbers: reviewedNumbers,
+                            button: reviewButton ?? subject?.button?.token ?? control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
                             buttonNames: reviewButton == nil ? subject?.buttonNames : nil,
                             destructive: subject?.destructive ?? (row.destructive || owner?.destructive == true),
                             latched: reviewButton != nil || (subject?.latched ?? control?.latched ?? last?.latched ?? false))

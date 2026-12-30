@@ -322,6 +322,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     }
 
     try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
+    try checkEditorReviews(session, commands: commands, services: services, edits: edits)
 
     guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
     func limited(_ id: String, to fields: [String: Any], value: Double, edit: (UInt64) -> Void) -> Int {
@@ -587,6 +588,63 @@ private func checkLaunchFeedback(_ session: TrainerBackendSession, descriptor: G
           warns(), feedback.notice?.text.key == warning else { fail("Worker recovery hid the launch uncertainty") }
     services.targetObservation = seen
     guard !warns(), feedback.notice == nil else { fail("an observed game retained the launch warning") }
+}
+
+@MainActor
+private func checkEditorReviews(_ session: TrainerBackendSession, commands: TrainerCommandAdmissionTable,
+                                services: TrainerModuleServices, edits: () -> [[String: Any]]) throws {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"editor","editor":{
+       "id":"pair","title":"stub.pair","icon":"gift",
+       "inputs":[{"kind":"choice","id":"first","title":"stub.first","param":"subject"},
+                 {"kind":"choice","id":"second","title":"stub.second","param":"subject"},
+                 {"kind":"number","id":"levelA","title":"stub.level","param":"level","dependsOn":"first",
+                  "count":{"minimum":1,"maximum":10}},
+                 {"kind":"number","id":"levelB","title":"stub.level","param":"level","dependsOn":"second",
+                  "count":{"minimum":1,"maximum":10}}],
+       "actions":[{"id":"takeA","button":"stub.take","confirmAdjustment":"stub.review","subject":"first",
+                   "inputIDs":["first","levelA"],"action":{"command":"fixture_edit"}},
+                  {"id":"takeB","button":"stub.take","confirmAdjustment":"stub.review","subject":"second",
+                   "inputIDs":["second","levelB"],"action":{"command":"fixture_edit"}}],
+       "layout":{"header":["levelA","levelB"],"rows":[["first","takeA"],["second","takeB"]],
+                 "settingsSubject":"first","confirmSettingsChange":true}
+    }},{"kind":"management"}]}]}
+    """#
+    let workbench = try GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"], prefix: "stub.",
+        texts: ["stub.values", "stub.pair", "stub.first", "stub.second", "stub.level", "stub.take", "stub.review"])
+    let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+    let first = workbench.rows[0], second = workbench.rows[1]
+    func report(_ level: Int) {
+        let controls: [String: Any] = [
+            "first": ["selected": "A", "choices": [["id": "A"]]], "second": ["selected": "B", "choices": [["id": "B"]]],
+            "levelA": ["variants": ["A": ["value": 2]]], "levelB": ["variants": ["B": ["value": level]]],
+            "takeA": ["binding": ["owner": "same"], "allowedSubjects": ["A"]],
+            "takeB": ["binding": ["owner": "same"], "allowedSubjects": ["B"]],
+        ]
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
+        guard model.state != nil else { fail("invalid settings report") }
+    }
+    // Capture exactly the values held by a rendered editor button.
+    typealias Button = (row: TrainerPackModel.Row, intent: TrainerPackModel.ActionIntent, generation: UInt64)
+    func button(_ row: TrainerPackModel.Row) -> Button {
+        (row, model.actionIntent(row), model.controlGeneration(row.id))
+    }
+    func press(_ button: Button) -> [Int] {
+        let before = edits().count
+        model.perform(button.row, intent: button.intent, generation: button.generation, keepingInputs: true)
+        guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("settings request did not settle") }
+        return edits().dropFirst(before).map { $0["level"] as? Int ?? -1 }
+    }
+    report(7)
+    guard press(button(second)).isEmpty, model.actionIntent(second).button.key == "stub.review" else { fail("missing review") }
+    let reviewedSeven = button(second)
+    report(9)
+    guard press(reviewedSeven).isEmpty, press(button(second)) == [9] else { fail("confirmation sent a different level") }
+    guard press(button(first)).isEmpty, press(button(first)) == [2] else { fail("unchanged review was lost") }
+    let ordinary = button(first), field = first.inputs[1]
+    model.type("6", for: field, in: first, generation: model.inputGeneration(field, in: first))
+    guard press(ordinary) == [6] else { fail("ordinary action did not follow the player's edit") }
 }
 
 @MainActor
