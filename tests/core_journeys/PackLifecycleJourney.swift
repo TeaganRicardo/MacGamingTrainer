@@ -718,7 +718,7 @@ private func holdCopy(_ directory: URL) throws {
     let context = try { () -> TrainerPackContext in
         let version = TrainerPackStore(directory: directory).lastActive(id: Journey.game)!.version
         let pack = try TrainerGamePack(verifying: version.directory, name: version.name, versionLease: version.lease)
-        return FixtureGameContext(pack: pack, defaults: InMemoryDefaults())
+        return TrainerPackContext(pack: pack, defaults: InMemoryDefaults())
     }()
     try FileHandle.standardOutput.write(contentsOf: Data("copy-held\n".utf8))
     guard readLine() == "verify" else { fail("Missing verification request") }

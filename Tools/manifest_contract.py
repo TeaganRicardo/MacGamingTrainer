@@ -6,12 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple, Union
 
-if __package__:
-    from .native_build_tool import ROOT, native_run
-else:
-    from native_build_tool import ROOT, native_run
-
-
 # Host protocol covers only the JSONL envelope and request semantics. Each game
 # module has its own independent protocol/schema version exposed alongside it.
 # Keep this test/maintenance tooling portable: read the literal declaration
@@ -106,6 +100,11 @@ class GameModuleManifest:
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "GameModuleManifest":
+        if __package__:
+            from .native_build_tool import ROOT, native_run
+        else:
+            from native_build_tool import ROOT, native_run
+
         source = Path(path).resolve()
         result = native_run(ROOT, "module-metadata", source, check=False)
         if result.returncode:
