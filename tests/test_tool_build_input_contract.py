@@ -319,6 +319,7 @@ def test_static_development_package():
                 for kind, edge in dependency.items() if kind in {"byName", "target"}}
 
     assert dependencies("TrainerApp") == {"TrainerCore"}
+    assert not targets["TrainerApp"].get("pluginUsages")
     for name in ("TrainerCore", "TrainerBackendCore", "MGTMailboxClient"):
         assert not dependencies(name), (name, dependencies(name))
     for worker in ["ReferenceFixtureWorker", *worker_targets]:
@@ -678,13 +679,6 @@ def test_native_direct_inputs_and_worker_routes():
             path.write_text(actual)
             return actual_json
 
-        def files(folder):
-            return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*.swift")}
-
-        def lists(folder, generated):
-            return {p.name: [str(Path(line).relative_to(generated)) if Path(line).is_relative_to(generated) else line
-                            for line in p.read_text().splitlines()] for p in folder.glob("*.txt")}
-
         exported = work / "module-only export"
         reference = create_swift_project(exported)
         assert not (exported / "Package.swift").exists() and not (exported / "app.json").exists()
@@ -742,15 +736,34 @@ def test_native_direct_inputs_and_worker_routes():
             )
             assert refused.returncode == 2 and "requires a Swift worker" in refused.stderr, refused
             assert not denial.exists() and not rejected_resources.exists()
-        old_gen, old_lists = case / "old-generated", case / "old-lists"
-        generated, source_lists = case / "generated", case / "source-lists"
-        oracle(ROOT, "generate_game_binding.py", ",".join(selected["moduleIDs"]), "--module-sources", old_gen)
-        expected = oracle(ROOT, "package_app.py", "prepare-swift-inputs", manifest, ROOT, old_gen, old_lists)
-        actual = call(ROOT, "prepare-swift-inputs", manifest, ROOT, generated, source_lists)
-        assert actual == expected and files(generated) == files(old_gen)
-        assert lists(source_lists, generated) == lists(old_lists, old_gen)
-        assert set(files(generated)) == {Path("TrainerApp/TrainerGameCatalog.generated.swift")}
+        old_lists, source_lists = case / "expected-lists", case / "source-lists"
+        expected = oracle(ROOT, "package_app.py", "prepare-swift-inputs", manifest, ROOT, old_lists)
+        actual = call(ROOT, "prepare-swift-inputs", manifest, ROOT, source_lists)
+        assert actual == expected
         assert set(source_lists.iterdir()) == {source_lists / "TrainerApp.txt", source_lists / "TrainerCore.txt"}
+        for path in source_lists.iterdir():
+            assert path.read_bytes() == (old_lists / path.name).read_bytes()
+        assert set((source_lists / "TrainerApp.txt").read_text().splitlines()) == {
+            str(ROOT / "Sources/App.swift"), str(ROOT / "Sources/ProductMigrations.swift"),
+        }
+        # A stale plan must fail before writing lists, even if it calls a
+        # bundled module TrainerCore or hides it behind an App dependency.
+        layout = selected["frontend"]["swift"]["modules"]
+        invalid_modules = [
+            [layout[0], {"role": "game", "name": "Unselected"}, layout[1]],
+            [{**layout[0], "sources": ["Sources/Backend"]}, layout[1]],
+            [layout[0], {**layout[1], "dependencies": ["TrainerCore", "Unselected"]}],
+            [layout[1], layout[0]],
+        ]
+        invalid_frontends = [{"frontend": {**selected["frontend"],
+                              "swift": {**selected["frontend"]["swift"], "modules": modules}}}
+                             for modules in invalid_modules]
+        for change in [*invalid_frontends, {"moduleIDs": [MODULE_ID]}, {"swiftWorkerIDs": [MODULE_ID]},
+                       {"pythonModuleIDs": []}, {"buildRequirements": {**selected["buildRequirements"],
+                                                                      "debuggerEntitlement": True}}]:
+            rejected_plan.write_text(json.dumps({**selected, **change}))
+            call(ROOT, "prepare-swift-inputs", rejected_plan, ROOT, case / "rejected-lists", success=False)
+            assert not (case / "rejected-lists").exists()
         first = discover_module_ids(ROOT)[0]
         call(ROOT, "product-selection", ":core", "--swift-worker", first, success=False)
         # The real standalone Worker has no bundled frontend.

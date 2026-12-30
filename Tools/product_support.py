@@ -114,14 +114,10 @@ def _validate_swift_ownership(modules, root):
             roots.append((name, path))
 
 
-def swift_module_sources(modules, root, generated):
-    """Each of ``modules`` (``swift_layout`` order) with the Swift files it compiles.
-
-    A module compiles its declared sources under ``root`` (a directory
-    contributes indexed ``*.swift`` files below it) plus the binding generator's
-    files for it under ``generated/<module>``. The product build and the Swift
-    test harnesses both take their source lists from here.
-    """
+def swift_module_sources(modules, root):
+    """List the checked-in sources compiled by each Core App target."""
+    if modules != swift_layout(())['modules']:
+        raise ManifestError('Invalid core-only frontend layout')
     _validate_swift_ownership(modules, root)
     built = set()
     source_owners = {}
@@ -145,7 +141,6 @@ def swift_module_sources(modules, root, generated):
                 sources.append(path)
             else:
                 raise ManifestError(f'Missing Swift source for {name}: {relative}')
-        sources += sorted((Path(generated) / name).glob('*.swift'))
         if not sources:
             raise ManifestError(f'No Swift sources for module {name}.')
         for source in sources:

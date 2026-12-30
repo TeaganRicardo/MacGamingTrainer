@@ -462,24 +462,8 @@ enum BuildVerify {
         let workerIDs = try BuildIO.strings(selection["swiftWorkerIDs"])
         try check(ids == workerIDs, "Every selected module requires a Swift worker")
         if expectedID == "core-only" {
-            // An explicit normalized manifest must actually declare the empty
-            // product; absent or nonempty inventories cannot stand in for it.
             try check(worker == nil, "A core-only product has no Swift worker")
-            for key in ["moduleIDs", "swiftWorkerIDs", "modules", "appResources"] {
-                try check((selection[key] as? [Any])?.isEmpty == true, "Invalid core-only inventory: \(key)")
-            }
-            let requirements = try dictionary(selection["buildRequirements"])
-            let timeWarp = try MGTBuildManifest.bool(requirements["processTimeWarp"], true, "processTimeWarp")
-            let debugger = try MGTBuildManifest.bool(requirements["debuggerEntitlement"], true, "debuggerEntitlement")
-            try check(!timeWarp && !debugger && (requirements["entitlements"] as? [String])?.isEmpty == true, "Invalid core-only build requirements")
-            let frontend = try dictionary(selection["frontend"]), swift = try dictionary(frontend["swift"])
-            _ = try MGTBuildManifest.arches(frontend["architectures"], "core-only architectures", nonempty: true)
-            let layout = swift["modules"] as? [[String: Any]] ?? []
-            let roles: [String] = layout.compactMap { module in
-                guard let role = module["role"] as? String, let name = module["name"] as? String else { return nil }
-                return "\(role):\(name)"
-            }
-            try check(layout.count == 2 && Set(roles) == Set(["core:TrainerCore", "app:TrainerApp"]), "Invalid core-only frontend layout")
+            _ = try MGTBuildManifest.requireCoreApp(selection)
         }
         let appSpec = try dictionary(selection["app"])
         let appName = try string(appSpec["displayName"]) + ".app"

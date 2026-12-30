@@ -203,30 +203,21 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         assert prior.returncode == 0 and json.loads(prior.stdout) == json.loads(migrated)
         assert json.loads(migrated)["hostProtocolVersion"] == new_version
         module = declarations[id_].parent
-        raw = json.loads(declarations[id_].read_bytes())
-        cases = [("worker", module / "worker", f"hostProtocolVersion: {new_version}")]
-        frontend = raw.get("frontend")
-        if frontend is not None:
-            cases.insert(0, ("frontend", module / frontend["sourceDirectory"],
-                            f"expectedHostProtocolRange: BackendHostProtocolRange(minimum: {new_version}, maximum: {new_version})"))
-        for label, target, needle in cases:
-            # This passive export intentionally omits shared backend sources,
-            # but the generator still emits its normal binding and metadata.
-            output = checkout / f"alternate-{label}"
-            name = (frontend["swiftModule"] + ("Worker" if label == "worker" else "")) if frontend is not None else "IndependentWorker"
-            if label == "worker":
-                for relative in (
-                    "Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/WorkbenchState.swift",
-                    "Sources/Core/Runtime/TrainerTargetExecutable.swift",
-                    "Sources/Core/Save/TrainerSaveRequest.swift",
-                ):
-                    target_source = checkout / relative
-                    target_source.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(ROOT / relative, target_source)
-                (checkout / "Sources/Backend").mkdir(exist_ok=True)
-            subprocess.run([alternate, checkout, output, name, target], check=True, timeout=20)
-            filename = "WorkerBinding.swift" if label == "worker" else "GameBinding.generated.swift"
-            assert needle in (output / filename).read_text()
+        # This passive export intentionally omits the rest of the backend.
+        # Its Worker still receives the changed protocol version.
+        target = module / "worker"
+        output = checkout / "alternate-worker"
+        for relative in (
+            "Sources/Core/Runtime/BackendWire.swift", "Sources/Core/Runtime/WorkbenchState.swift",
+            "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+            "Sources/Core/Save/TrainerSaveRequest.swift",
+        ):
+            target_source = checkout / relative
+            target_source.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / relative, target_source)
+        (checkout / "Sources/Backend").mkdir(exist_ok=True)
+        subprocess.run([alternate, checkout, output, "IndependentWorker", target], check=True, timeout=20)
+        assert f"hostProtocolVersion: {new_version}" in (output / "WorkerBinding.swift").read_text()
     finally:
         owner.write_text(original_owner)
 
@@ -331,9 +322,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
 
     for non_object in ("[]", "null"):
         path.write_text(non_object)
-        for rejected in (validate(checkout, module_id),
-                         tool(checkout, "generate_game_binding.py", module_id, "--module-sources",
-                              checkout / "generated", check=False)):
-            assert rejected.returncode == 2 and rejected.stderr.strip() == "Game module manifest must be a JSON object.", rejected
+        rejected = validate(checkout, module_id)
+        assert rejected.returncode == 2 and rejected.stderr.strip() == "Game module manifest must be a JSON object.", rejected
+        assert native_validate(module_id).returncode == 2
 
 print("passive_module_validation_without_backend_ok")

@@ -306,6 +306,32 @@ extension MGTModuleManifestContract {
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run(); p.waitUntilExit(); return p.terminationStatus == 0
     }
+    /// The signed App contains Core and its entry point. Packs bring their own
+    /// Workers and UI declarations when installed, never a Swift frontend.
+    static func requireCoreApp(_ selection: Object) throws -> [Object] {
+        try check(selection["id"] as? String == "core-only" && selection["pythonModuleIDs"] == nil,
+                  "Expected a Core-only App selection.")
+        for key in ["moduleIDs", "swiftWorkerIDs", "modules", "appResources"] {
+            try check((selection[key] as? [Any])?.isEmpty == true, "Invalid core-only inventory: \(key)")
+        }
+        let requirements = try object(selection["buildRequirements"], "buildRequirements")
+        let timeWarp = try bool(requirements["processTimeWarp"], true, "processTimeWarp")
+        let debugger = try bool(requirements["debuggerEntitlement"], true, "debuggerEntitlement")
+        try check(!timeWarp && !debugger && (requirements["entitlements"] as? [String])?.isEmpty == true,
+                  "Invalid core-only build requirements")
+        let frontend = try object(selection["frontend"], "frontend")
+        _ = try arches(frontend["architectures"], "core-only architectures", nonempty: true)
+        let swift = try object(frontend["swift"], "frontend.swift")
+        let layout = swift["modules"] as? [Object] ?? []
+        guard layout.count == 2, swift["packageName"] as? String == "MacGamingTrainer",
+              layout[0]["role"] as? String == "core", layout[0]["name"] as? String == "TrainerCore",
+              layout[0]["dependencies"] as? [String] == [], layout[0]["sources"] as? [String] == [MGTProductInputPaths.coreSources],
+              layout[1]["role"] as? String == "app", layout[1]["name"] as? String == "TrainerApp",
+              layout[1]["dependencies"] as? [String] == ["TrainerCore"], layout[1]["sources"] as? [String] == MGTProductInputPaths.appSources
+        else { throw MGTManifestError("Invalid core-only frontend layout") }
+        return layout
+    }
+
     static func validateSwiftOwnership(_ layout: [Object], root: URL) throws {
         var names = Set<String>(), paths: [(String, URL)] = []
         for module in layout {
