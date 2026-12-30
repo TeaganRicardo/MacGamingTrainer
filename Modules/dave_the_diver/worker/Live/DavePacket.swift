@@ -33,7 +33,7 @@ extension DaveLive {
         .reduce(UInt32.zero) { $0 | features[$1]! }
     private static let diveMask = featureMask & ~(restaurantMask | sharedMask | features["gameSpeed"]!)
     // Matches DaveMetric in DaveRuntime.h. A missing field is unavailable.
-    private static let fields = ["oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
+    static let fields = ["oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps",
                                  "swimSpeed", "depthBonus", "hitGrace", "breathTime", "gameSpeed",
                                  "carryCapacity", "gold", "bei", "chefFlame", "followers", "wasabi", "stamina",
                                  "lootPrice", "cargoPrice", "research", "trust", "serving", "likes",

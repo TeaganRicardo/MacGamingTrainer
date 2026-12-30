@@ -84,14 +84,9 @@ final class LiesOfPWorker: WorkerAdapter {
             // settings. Reapply nondefault intent or any unproven lease.
             let alreadyDefault = observation.freshDefaultLease &&
                 settings.nativeProjection(observation.policyCapabilities) == LiesOfPSettings()
-                && observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
+                && observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned
                 && (observation.speed == nil || observation.speed == 1)
-                && (observation.damageFactor == nil || observation.damageFactor == 1)
-                && (observation.defenseFactor == nil || observation.defenseFactor == 1)
-                && (observation.movementFactor == nil || observation.movementFactor == 1)
-                && (observation.guardFactor == nil || observation.guardFactor == 1)
-                && (observation.attackSpeedFactor == nil || observation.attackSpeedFactor == 1)
-                && (observation.enemyAnimationFactor == nil || observation.enemyAnimationFactor == 1)
+                && LiesOfPMultiplier.all.allSatisfy { observation[keyPath: $0.reading] == nil || observation[keyPath: $0.reading] == 1 }
                 && observation.criticalRate == nil && !observation.weightArmed
             observation.freshDefaultLease = false
             if observation.connected && !observation.awaitingObservation && !alreadyDefault { try apply(settings, requestID: request.id, authorizeSpeed: true) }
@@ -166,44 +161,17 @@ final class LiesOfPWorker: WorkerAdapter {
             next.speed = speed
             try apply(next, requestID: request.id, authorizeSpeed: true)
             if observation.speed == nil { feedback = .deferred }
-        case .setErgoGain:
-            guard params.count == 1, let factor=params["factor"]?.number,
-                  LiesOfPSettings.validErgoGain(factor) else {
-                throw WorkerFailure("invalid_value","liesOfP.error.ergoGain")
+        case .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier,
+             .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier:
+            let multiplier = LiesOfPMultiplier.all.first { $0.command == command }!
+            guard params.count == 1, let factor = params["factor"]?.number, multiplier.accepts(factor) else {
+                throw WorkerFailure("invalid_value", multiplier.errorKey)
             }
-            try requireIntent(.ergoGain)
-            var next=settings
-            next.ergoGain=factor
-            try apply(next,requestID:request.id)
-            if observation.ergoGainFactor == nil { feedback = .deferred }
-        case .setDamageMultiplier, .setDefenseMultiplier:
-            guard params.count == 1, let factor=params["factor"]?.number,
-                  LiesOfPSettings.validSpeed(factor) else {
-                throw WorkerFailure("invalid_value","liesOfP.error.factor")
-            }
-            let outgoing=command == .setDamageMultiplier
-            try requireIntent(outgoing ? .damage : .defense)
-            var next=settings
-            if outgoing { next.damageFactor=factor } else { next.defenseFactor=factor }
-            try apply(next,requestID:request.id)
-            if (outgoing ? observation.damageFactor : observation.defenseFactor) == nil { feedback = .deferred }
-        case .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier:
-            guard params.count == 1, let factor=params["factor"]?.number,
-                  LiesOfPSettings.validSpeed(factor) else { throw WorkerFailure("invalid_value","liesOfP.error.factor") }
-            var next=settings
-            switch command {
-            case .setMovementMultiplier: try requireIntent(.movement);next.movementFactor=factor
-            case .setPerfectGuardMultiplier: try requireIntent(.perfectGuard);next.guardFactor=factor
-            case .setAttackSpeedMultiplier: try requireIntent(.attackSpeed);next.attackSpeedFactor=factor
-            default: throw WorkerFailure.invalid("unknown command")
-            }
-            try apply(next,requestID:request.id)
-            let actual: Double? = switch command {
-            case .setMovementMultiplier: observation.movementFactor
-            case .setPerfectGuardMultiplier: observation.guardFactor
-            default: observation.attackSpeedFactor
-            }
-            if actual == nil { feedback = .deferred }
+            try requireIntent(multiplier.capability)
+            var next = settings
+            next[keyPath: multiplier.setting] = factor
+            try apply(next, requestID: request.id)
+            if observation[keyPath: multiplier.reading] == nil { feedback = .deferred }
         case .setCriticalRate:
             guard params.count == 1, let value = params["value"],
                   value == .null || value.liesOfPCount(in: 0...100) != nil else {
@@ -214,16 +182,6 @@ final class LiesOfPWorker: WorkerAdapter {
             next.criticalRate = value.liesOfPCount(in: 0...100)
             try apply(next, requestID: request.id)
             if !observation.eventCapabilities.contains(.criticalRate) { feedback = .deferred }
-        case .setEnemyAnimationMultiplier:
-            guard params.count == 1, let factor = params["factor"]?.number,
-                  LiesOfPSettings.validEnemyAnimationFactor(factor) else {
-                throw WorkerFailure("invalid_value", "liesOfP.error.enemyAnimationFactor")
-            }
-            try requireIntent(.enemyAnimation)
-            var next = settings
-            next.enemyAnimationFactor = factor
-            try apply(next, requestID: request.id)
-            if observation.enemyAnimationFactor == nil { feedback = .deferred }
         case .setWeightPenalty:
             guard params.count==2, case .bool(let enabled)?=params["enabled"] else { throw WorkerFailure.invalid("invalid weight choice") }
             let player=try owner(params,available:observation.eventCapabilities.contains(.weightPenalty) || (!enabled && observation.weightArmed))
@@ -408,8 +366,8 @@ final class LiesOfPWorker: WorkerAdapter {
             }
             if observation.connected { observation=try native(recoverDefiniteRefusal:true) { try transport.disableAll(requestID:request.id) } }
             if observation.weightPending { throw weightCleanupFailure() }
-            let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned && (observation.ergoGainFactor == nil || observation.ergoGainFactor == 1)
-            let neutral = [observation.damageFactor,observation.defenseFactor,observation.movementFactor,observation.guardFactor,observation.attackSpeedFactor,observation.enemyAnimationFactor].allSatisfy { $0 == nil || $0 == 1 }
+            let released = observation.activeMask == 0 && observation.activeAttributes == 0 && !observation.speedOwned
+            let neutral = LiesOfPMultiplier.all.allSatisfy { observation[keyPath: $0.reading] == nil || observation[keyPath: $0.reading] == 1 }
             feedback = !observation.connected ? .deferred : released && neutral && observation.criticalRate == nil && !observation.weightArmed && observation.weightActive != true ? .disabled : .unconfirmed
         default: throw WorkerFailure.invalid("unknown command")
         }

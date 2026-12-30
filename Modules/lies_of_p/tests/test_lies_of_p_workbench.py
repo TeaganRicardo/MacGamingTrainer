@@ -46,6 +46,7 @@ def build(base: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(MODULE / relative, target)
     shutil.copytree(MODULE / "worker", source / "worker", ignore=shutil.ignore_patterns("Transport"))
+    shutil.copyfile(MODULE / "worker/Transport/LiesOfPWire.swift", source / "worker/LiesOfPWire.swift")
     shutil.copyfile(MODULE / "tests/fixtures/WorkerTransport.swift", source / "worker/WorkerTransport.swift")
     tool = compile_build_tool(base / "mgt-build-tool")
     pack = base / "pack"

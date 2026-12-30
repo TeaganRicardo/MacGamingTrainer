@@ -200,60 +200,6 @@ static bool toggle(DaveFlags bit, bool enable, DaveFrame f) {
     return true;
 }
 
-static bool canEdit(DaveFrame f, DaveMetric key, float value) {
-    if (!(metrics(f) & observed.metrics & (1u << key)) || !isfinite(value) || !sameScene(f, observed)) return false;
-    if ((hasSave(f) && saveToken != observedSaveToken) || !sameSource(key, f, observed) ||
-        ((f.readOnly | observed.readOnly) & (1u << key))) return false;
-    bool whole = truncf(value) == value;
-    switch (key) {
-        case AIR: return whole && value >= 1 && value <= f.value[CAPACITY];
-        case CAPACITY: return whole && value >= f.value[AIR] && value <= 9999;
-        case ROUNDS: return whole && value >= 0 && value <= f.value[MAGAZINE];
-        case MAGAZINE: return whole && value >= f.base_rounds && value >= f.value[ROUNDS] && value <= 999;
-        case DRONES: case TRAPS: return whole && value >= 0 && value <= 99;
-        case SWIM: case SPEED: return value >= 0.1f && value <= 5;
-        case POWER: return value >= 0.1f && value <= 100;
-        case ITEMS: return whole && value >= 1 && value <= 99;
-        case DEPTH: return value >= 0 && value <= 1000;
-        case HIT_GRACE: return value >= 0 && value <= 60;
-        case BREATH_TIME: case LOOT_PRICE: case CARGO_PRICE: return value >= 0.1f && value <= 10;
-        case LOAD_LIMIT: return value >= 1 && value <= 9999;
-        case CHARM: return whole && value >= 0 && value <= 9999;
-        case GOLD: case BEI: case FOLLOWERS: case TIPS: case OTHER_SALES: return whole && value >= 0 && value <= 9999999;
-        case FLAME: case RESEARCH: case TRUST: case LIKES: return whole && value >= 0 && value <= 999999;
-        case WASABI: return whole && value >= 0 && value <= f.max_wasabi;
-        case STAMINA: return value >= 0 && value <= 1;
-        case BATTERY: return value >= ((active & DAVE_TOOLS) ? 0.01f : 0) && value <= 100;
-        case SERVING: return value >= 1 && value <= 9999;
-        default: return false;
-    }
-}
-
-static bool edit(DaveFrame f, DaveMetric key, float value) {
-    if (key == POWER) {
-        if (f.value[key] == value) return true;
-        if (!runtime.edit(f, key, value)) return false;
-        own(f);
-        buffs = f.buffs;
-        ownedPower = value;
-        if (value == 1) active &= ~DAVE_POWER;
-        else active |= DAVE_POWER;
-        return true;
-    }
-    if (key == SPEED) {
-        if (f.value[key] == value) return true;
-        if (!runtime.scale(value)) return false;
-        deferredSpeedRelease = false;
-        own(f);
-        ownedRate = value;
-        if (value == 1) active &= ~DAVE_SPEED;
-        else active |= DAVE_SPEED;
-        return true;
-    }
-    if (!matches(key, f.value[key], value) && !runtime.edit(f, key, value)) return false;
-    return true;
-}
-
 // Supply and vital cards share their gameplay toggle. Other numeric locks
 // restore only for the same confirmed save instance.
 static bool canLock(DaveMetric key) {
@@ -281,6 +227,51 @@ static bool validLockValue(DaveMetric key, float value) {
             return whole && value >= 0 && value <= 999999;
         default: return false;
     }
+}
+
+static bool canEdit(DaveFrame f, DaveMetric key, float value) {
+    if (!(metrics(f) & observed.metrics & (1u << key)) || !isfinite(value) || !sameScene(f, observed)) return false;
+    if ((hasSave(f) && saveToken != observedSaveToken) || !sameSource(key, f, observed) ||
+        ((f.readOnly | observed.readOnly) & (1u << key))) return false;
+    bool whole = truncf(value) == value;
+    switch (key) {
+        case AIR: return whole && value >= 1 && value <= f.value[CAPACITY];
+        case CAPACITY: return whole && value >= f.value[AIR] && value <= 9999;
+        case ROUNDS: return whole && value >= 0 && value <= f.value[MAGAZINE];
+        case MAGAZINE: return whole && value >= f.base_rounds && value >= f.value[ROUNDS] && value <= 999;
+        case DRONES: case TRAPS: return whole && value >= 0 && value <= 99;
+        case SPEED: return value >= 0.1f && value <= 5;
+        case ITEMS: return whole && value >= 1 && value <= 99;
+        case WASABI: return whole && value >= 0 && value <= f.max_wasabi;
+        case STAMINA: return value >= 0 && value <= 1;
+        case BATTERY: return value >= ((active & DAVE_TOOLS) ? 0.01f : 0) && value <= 100;
+        default: return validLockValue(key, value);
+    }
+}
+
+static bool edit(DaveFrame f, DaveMetric key, float value) {
+    if (key == POWER) {
+        if (f.value[key] == value) return true;
+        if (!runtime.edit(f, key, value)) return false;
+        own(f);
+        buffs = f.buffs;
+        ownedPower = value;
+        if (value == 1) active &= ~DAVE_POWER;
+        else active |= DAVE_POWER;
+        return true;
+    }
+    if (key == SPEED) {
+        if (f.value[key] == value) return true;
+        if (!runtime.scale(value)) return false;
+        deferredSpeedRelease = false;
+        own(f);
+        ownedRate = value;
+        if (value == 1) active &= ~DAVE_SPEED;
+        else active |= DAVE_SPEED;
+        return true;
+    }
+    if (!matches(key, f.value[key], value) && !runtime.edit(f, key, value)) return false;
+    return true;
 }
 
 static bool canApplyLock(DaveFrame f, DaveMetric key, float value) {
