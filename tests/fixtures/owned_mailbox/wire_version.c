@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "MailboxExports.h"
 #include "Arm64BootstrapArgs.h"
+#include "MailboxImageUUID.h"
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -107,7 +108,55 @@ static void incompatibility(enum InvalidField field, uint32_t wrong) {
     free(slot);
 }
 
+/* First-UUID rendezvous lookup and whole-executable verification must share
+ * the same bounds, but a bad later command invalidates only the latter. */
+static int image_read(const void *source, uint64_t offset, void *bytes, size_t length) {
+    memcpy(bytes, (const uint8_t *)source + offset, length);
+    return 1;
+}
+
+static void image_uuid(void) {
+    uint32_t image[] = {0xfeedfacf, 0x0100000c, 0, 2, 2, 48, 0, 0,
+        0x1b, 24, 1, 2, 3, 4, 0x1b, 24, 5, 6, 7, 8};
+    uint32_t identity[] = {0x0100000c, 2};
+    uint8_t uuid[16];
+#define LOOKUP(full) mgtMachOFindUUID(image_read, image, sizeof(image), identity, full, uuid)
+    assert(LOOKUP(0) == MGT_MACHO_OK && memcmp(uuid, image + 10, sizeof(uuid)) == 0);
+    assert(LOOKUP(1) == MGT_MACHO_OK && memcmp(uuid, image + 16, sizeof(uuid)) == 0);
+    char path[] = "/tmp/mgt-mailbox-macho-XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    for (unsigned words = 0; words <= 10; words += words == 0 ? 7 : 3) {
+        /* Thin, FAT32, and FAT64 all bind the first UUID of the requested slice. */
+        uint32_t fat[10] = {htonl(words == 7 ? 0xcafebabe : 0xcafebabf), htonl(1), htonl(identity[0])};
+        if (words == 7) { fat[4] = htonl(words * 4); fat[5] = htonl(sizeof(image)); }
+        if (words == 10) { fat[5] = htonl(words * 4); fat[7] = htonl(sizeof(image)); }
+        assert(ftruncate(fd, 0) == 0);
+        if (words) assert(pwrite(fd, fat, words * 4, 0) == (ssize_t)(words * 4));
+        assert(pwrite(fd, image, sizeof(image), words * 4) == (ssize_t)sizeof(image));
+        assert(mgtRdvReadFileUuid(path, identity[0], identity[1], uuid));
+        assert(memcmp(uuid, image + 10, sizeof(uuid)) == 0);
+        assert(!mgtRdvReadFileUuid(path, 7, identity[1], uuid));
+        assert(!mgtRdvReadFileUuid(path, identity[0], 6, uuid));
+        assert(ftruncate(fd, words * 4 + sizeof(image) - 1) == 0);
+        assert(!mgtRdvReadFileUuid(path, identity[0], identity[1], uuid));
+    }
+    assert(close(fd) == 0 && unlink(path) == 0);
+    assert(mgtMachOFindUUID(image_read, image, sizeof(image) - 1, identity, 0, uuid) == MGT_MACHO_HEADER);
+    identity[1] = 6;
+    assert(LOOKUP(0) == MGT_MACHO_HEADER);
+    identity[1] = 2;
+    image[15] = 4;
+    assert(LOOKUP(0) == MGT_MACHO_OK && LOOKUP(1) == MGT_MACHO_COMMAND);
+    image[15] = 16;
+    assert(LOOKUP(1) == MGT_MACHO_UUID);
+    image[8] = 0; image[14] = 0; image[15] = 24;
+    assert(LOOKUP(1) == MGT_MACHO_MISSING);
+#undef LOOKUP
+}
+
 int main(void) {
+    image_uuid();
     assert(MGTMailboxABI() == MGT_MAILBOX_ABI && MGTMailboxSize() == sizeof(MGTMailboxSlot));
     assert(MGT_MAILBOX_ABI > 0 && MGT_MAILBOX_ABI < UINT32_MAX);
     /* Never reinitialize an undersized/oversized mapping, even when the

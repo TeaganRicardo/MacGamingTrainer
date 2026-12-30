@@ -1127,17 +1127,36 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> None:
+    from hades2_host_delivery_delay import run as delivery
+    from hades2_outcome_recovery import run as recovery
+
     with tempfile.TemporaryDirectory(prefix="h2s-", dir="/tmp") as tmp:
         root = Path(tmp).resolve()
-        cfg = _compile_fixture(root)
-        cfg_path = root / "config.json"
+        # The signed stock app, fixture-specific helper UUIDs and real Worker
+        # are built once. Each scenario gets pristine writable copies and its
+        # own HOME, rendezvous and application preparation/restore history.
+        pristine = root / ("seed-" + root.name[-8:])
+        pristine.mkdir()
+        original = _compile_fixture(pristine)
+
+        def stage(name):
+            scenario = root / name
+            shutil.copytree(pristine, scenario)
+            cfg = {key: str(scenario / Path(value).relative_to(pristine))
+                   if key != "bundle_id" else value for key, value in original.items()}
+            return scenario, cfg
+
+        scenario, cfg = stage("session")
+        cfg_path = scenario / "config.json"
         cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
         launch_fixture(
-            [sys.executable, __file__, "--owned", str(root), str(cfg_path)],
+            [sys.executable, __file__, "--owned", str(scenario), str(cfg_path)],
             journey="hades2.direct_session",
             provisional=True,
             check=True,
         )
+        delivery(*stage("delivery"))
+        recovery(*stage("recovery"))
 
 
 if __name__ == "__main__":

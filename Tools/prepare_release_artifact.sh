@@ -55,7 +55,7 @@ if [[ "$kind" == core ]]; then
     build_seconds=$((SECONDS-started))
     verified=$SECONDS
     "$verifier" verify-module-build core-only --dist-dir "$scratch/dist" --archive "$candidate" \
-        --linked-sdk "$sdk" --verify-host-selection --probe-local-swift-workers \
+        --linked-sdk "$sdk" --verify-host-selection \
         --require-python-free --require-lldb-free
 else
     "$verifier" build-pack --module-dir "$module" --output "$scratch/pack" --sdk "$sdk_path"

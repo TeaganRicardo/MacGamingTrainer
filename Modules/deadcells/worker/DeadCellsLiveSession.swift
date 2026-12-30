@@ -178,12 +178,7 @@ final class DeadCellsDirectRoute: DeadCellsLiveRoute {
     }
 
     private static func supportsExecutable(_ url: URL, game: UUID) -> Bool {
-        var uuid = UUID().uuid
-        let read = withUnsafeMutableBytes(of: &uuid) {
-            mgtRdvReadFileUuid(url.path, UInt32(CPU_TYPE_X86_64), UInt32(MH_EXECUTE),
-                               $0.bindMemory(to: UInt8.self).baseAddress)
-        }
-        return read != 0 && UUID(uuid: uuid) == game
+        packagedImageUUID(at: url, cpu: CPU_TYPE_X86_64, filetype: UInt32(MH_EXECUTE)) == game
     }
 
     private func verifiedInstallation() -> URL? {

@@ -248,15 +248,6 @@ final class Hades2SessionProvider: Hades2SessionProviding {
 
     private static func discoverTimeWarpUUID(from moduleDirectory: URL) -> UUID? {
         let helper = moduleDirectory.appendingPathComponent("native/libMGTTimeWarp.dylib")
-        var raw = UUID().uuid
-        let ok = withUnsafeMutableBytes(of: &raw) {
-            mgtRdvReadFileUuid(
-                helper.path,
-                UInt32(CPU_TYPE_ARM64),
-                UInt32(MH_DYLIB),
-                $0.bindMemory(to: UInt8.self).baseAddress
-            )
-        }
-        return ok != 0 ? UUID(uuid: raw) : nil
+        return packagedImageUUID(at: helper, cpu: CPU_TYPE_ARM64)
     }
 }

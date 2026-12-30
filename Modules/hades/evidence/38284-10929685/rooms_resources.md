@@ -48,7 +48,7 @@ Executed automation evidence belongs to each exact-source PR; manual acceptance 
 
 ## House and Courtyard ownership
 
-`DeathLoop.lua` `HandleDeath` keeps `CurrentRun`, so in the House and the Courtyard `CurrentRun.CurrentRoom` still names the ended run's last chamber. `activeRunRoom()` in `runtime.lua` returns that room only while no `CurrentDeathAreaRoom` is published, and `currentRoom()`, deferred trait and world commands and `spawn_reward` read it. In the House and the Courtyard `world` is therefore nil: exits, fishing, Chaos Gates, chamber objects and occurrences have no room owner there.
+`DeathLoop.lua` `HandleDeath` keeps `CurrentRun`, so in the House and the Courtyard `CurrentRun.CurrentRoom` still names the ended run's last chamber. `activeRunRoom()` in `runtime.lua` returns that room only while no `CurrentDeathAreaRoom` is published, and `currentRoom()`, deferred trait commands and direct world operations and `spawn_reward` read it. In the House and the Courtyard `world` is therefore nil: exits, fishing, Chaos Gates, chamber objects and occurrences have no room owner there.
 
 `spawn_reward` is Hero-owned. In the House and the Courtyard it takes no room token, skips run-room source eligibility and `ApplyConsumableItemResourceMultiplier`, and refuses an ended-run room token as stale. The spawned object belongs to the ended run, so the frontend's success notice there is a bilingual warning that run-only effects are lost when the next run starts; permanent resources collected from it stay in `GameState.Resources`.
 

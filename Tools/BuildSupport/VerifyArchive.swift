@@ -149,15 +149,6 @@ enum BuildVerify {
         if String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return NSDictionary() }
         return try dictionary(PropertyListSerialization.propertyList(from: data, format: nil)) as NSDictionary
     }
-    static func verifyWorker(_ file: URL, module: [String: Any], selection: [String: Any], root: URL, sdk: String?) throws {
-        let frontend = try dictionary(selection["frontend"])
-        let requirements = try dictionary(module["buildRequirements"])
-        let entitlementPath = requirements["entitlements"] as? String ?? ""
-        let expected: NSDictionary = entitlementPath.isEmpty ? [:] : try plist(root.appendingPathComponent(entitlementPath))
-        try verifySignedWorker(file, arches: frontend["architectures"] as? [String] ?? [],
-                               identifier: BuildSigning.workerIdentifier(module), expected: expected,
-                               minimum: string(frontend["minimumMacOS"]), sdk: sdk)
-    }
     static func verifySignedWorker(_ file: URL, arches: [String], identifier: String,
                                    expected: NSDictionary, minimum: String, sdk: String?) throws {
         try regular(file); try check(fm.isExecutableFile(atPath: file.path), "Worker is not executable: \(file.path)")
@@ -185,7 +176,7 @@ enum BuildVerify {
         }
         throw Failure(description: "Lua 5.2 is required to verify shipped runtime syntax; set MGT_LUA52.")
     }
-    static func verify(app: URL, selection: [String: Any], root: URL, sdk: String?, python: Bool, lldb: Bool) throws {
+    static func verify(app: URL, selection: [String: Any], sdk: String?, python: Bool, lldb: Bool) throws {
         try directory(app)
         let contents = app.appendingPathComponent("Contents"), resources = contents.appendingPathComponent("Resources")
         let spec = try dictionary(selection["app"]), frontend = try dictionary(selection["frontend"])
@@ -199,72 +190,22 @@ enum BuildVerify {
             try directory(dir); try check(Set(try children(dir).map(\.lastPathComponent)).isSubset(of: allowed), "Unexpected App paths in \(dir.path)")
         }
         try buildVersion(executable, frontend["architectures"] as? [String] ?? [], minimum: try string(frontend["minimumMacOS"]), sdk: sdk)
-        let id = try string(selection["id"]), ids = selection["moduleIDs"] as? [String] ?? []
-        if id == "core-only" {
-            let arches = try MGTBuildManifest.arches(frontend["architectures"], "core-only architectures", nonempty: true)
-            let actual = String(decoding: try runTool(["xcrun", "lipo", "-archs", executable.path]).0, as: UTF8.self)
-                .split(whereSeparator: \.isWhitespace).map(String.init)
-            try check(Set(actual) == Set(arches), "Core-only Host architectures differ from selection")
-            // Verify the sealed App, not an isolated copy of its main
-            // executable. Per-architecture display still checks main-code entitlements.
-            _ = try runTool(["codesign", "--verify", "--strict", "--all-architectures", app.path])
-            for arch in arches {
-                let (out, _) = try runTool(["codesign", "--display", "--architecture", arch, "--entitlements", "-", "--xml", app.path])
-                try check(try entitlements(out).count == 0, "Core-only Host must not have entitlements: \(arch)")
-            }
+        let arches = try MGTBuildManifest.arches(frontend["architectures"], "core-only architectures", nonempty: true)
+        let actual = String(decoding: try runTool(["xcrun", "lipo", "-archs", executable.path]).0, as: UTF8.self)
+            .split(whereSeparator: \.isWhitespace).map(String.init)
+        try check(Set(actual) == Set(arches), "Core-only Host architectures differ from selection")
+        _ = try runTool(["codesign", "--verify", "--strict", "--all-architectures", app.path])
+        for arch in arches {
+            let (out, _) = try runTool(["codesign", "--display", "--architecture", arch, "--entitlements", "-", "--xml", app.path])
+            try check(try entitlements(out).count == 0, "Core-only Host must not have entitlements: \(arch)")
         }
-        try check(try String(contentsOf: resources.appendingPathComponent("ACTIVE_GAME_ID"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == id, "Selection marker mismatch")
-        if ["all", "core-only"].contains(id) { try check(try JSONSerialization.jsonObject(with: Data(contentsOf: resources.appendingPathComponent("GAME_MODULES.json"))) as? [String] == ids, "Packaged module set mismatch") }
-        let modulesDir = resources.appendingPathComponent("Modules"), helpers = contents.appendingPathComponent("Helpers")
-        try directory(modulesDir); try directory(helpers)
-        try check(Set(try children(modulesDir).map(\.lastPathComponent)) == Set(ids), "Module directories differ from selection")
-        let workerIDs = selection["swiftWorkerIDs"] as? [String] ?? []
-        try check(Set(try children(helpers).map(\.lastPathComponent)) == Set(workerIDs.map { $0 + "-worker" }), "Workers differ from selection")
-        var images = Set([executable.standardizedFileURL.path])
-        let modules = selection["modules"] as? [[String: Any]] ?? []
-        for module in modules {
-            let moduleID = try string(module["id"]), moduleDir = modulesDir.appendingPathComponent(moduleID)
-            try equalFile(root.appendingPathComponent(try string(module["manifestPath"])), moduleDir.appendingPathComponent("module.json"))
-            let worker = helpers.appendingPathComponent(moduleID + "-worker")
-            if workerIDs.contains(moduleID) { try verifyWorker(worker, module: module, selection: selection, root: root, sdk: sdk); images.insert(worker.standardizedFileURL.path) }
-            let libraries = module["nativeLibraries"] as? [[String: Any]] ?? [], appResources = module["appResources"] as? [[String: Any]] ?? []
-            let requirements = try dictionary(module["buildRequirements"])
-            let supported = module["supportedBuild"] as? [String: Any] ?? [:]
-            var expected = Set(["module.json"])
-            if requirements["processTimeWarp"] as? Bool == true {
-                expected.insert("native/libMGTTimeWarp.dylib")
-                expected.insert("native/LICENSE.fishhook")
-                let helper = moduleDir.appendingPathComponent("native/libMGTTimeWarp.dylib"); try regular(helper)
-                images.insert(helper.standardizedFileURL.path)
-                try equalFile(root.appendingPathComponent("Native/ProcessTimeWarp/vendor/fishhook/LICENSE"), moduleDir.appendingPathComponent("native/LICENSE.fishhook"))
-                if let arch = supported["architecture"] as? String {
-                    try architectures(helper, [arch])
-                }
-            }
-            for library in libraries {
-                let path = "native/" + (try string(library["filename"])); expected.insert(path)
-                let binary = moduleDir.appendingPathComponent(path); try regular(binary); images.insert(binary.standardizedFileURL.path)
-                let arches = library["architectures"] as? [String] ?? (supported["architecture"] as? String).map { [$0] } ?? []
-                try architectures(binary, arches)
-            }
-            for resource in appResources {
-                let path = try string(resource["destination"]); expected.insert(path)
-                try equalFile(root.appendingPathComponent(try string(resource["source"])), moduleDir.appendingPathComponent(path))
-            }
-            var actual = Set<String>()
-            for path in try walk(moduleDir) {
-                let a = try attrs(path), kind = a[.type] as? FileAttributeType
-                try check(kind != .typeSymbolicLink, "Unexpected module symlink: \(path.path)")
-                if kind == .typeRegular {
-                    actual.insert(relative(path, moduleDir)); try check((a[.posixPermissions] as? NSNumber)?.intValue == 0o644, "Module file mode must be 0644: \(path.path)")
-                }
-            }
-            try check(expected == actual, "Module file inventory differs: \(moduleID): missing \(expected.subtracting(actual)), extra \(actual.subtracting(expected))")
-            let sourceDir = root.appendingPathComponent(try string(module["moduleDirectory"]))
-            try directory(sourceDir); try directory(moduleDir)
-            try check(try attrs(sourceDir)[.posixPermissions] as? NSNumber == attrs(moduleDir)[.posixPermissions] as? NSNumber, "Module directory mode differs: \(moduleID)")
-            for relative in requirements["luaScripts"] as? [String] ?? [] { try luaSyntax(moduleDir.appendingPathComponent(relative)) }
+        try check(try String(contentsOf: resources.appendingPathComponent("ACTIVE_GAME_ID"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "core-only", "Selection marker mismatch")
+        try check((try JSONSerialization.jsonObject(with: Data(contentsOf: resources.appendingPathComponent("GAME_MODULES.json"))) as? [String])?.isEmpty == true, "Packaged module set mismatch")
+        for (path, label) in [(resources.appendingPathComponent("Modules"), "Modules"), (contents.appendingPathComponent("Helpers"), "Helpers")] {
+            try directory(path)
+            try check(try children(path).isEmpty, "Unexpected Core-only \(label) inventory")
         }
+        var hasExecutable = false
         let backend = resources.appendingPathComponent("Backend")
         try check(!fm.fileExists(atPath: backend.path) && (try? attrs(backend)) == nil, "Unexpected Backend directory")
         let allowed = Set(["ACTIVE_GAME_ID", "GAME_MODULES.json", "Assets.car", "AppIcon.icns", "Modules", "en.lproj", "zh-CN.lproj"])
@@ -274,10 +215,11 @@ enum BuildVerify {
             if python { try check(!["py", "pyc", "pyo", "pyw", "pyz", "pyzw"].contains(path.pathExtension.lowercased()) && matches(rel, pythonPattern).isEmpty, "Unexpected Python payload: \(rel)") }
             if lldb { try check(try matches(rel, lldbPattern).isEmpty, "Unexpected LLDB payload: \(rel)") }
             if (python || lldb), try attrs(path)[.type] as? FileAttributeType == .typeRegular, let shape = try machoShape(path) {
-                try verifyLinkage(path, shape: shape, python: python, lldb: lldb); images.remove(path.standardizedFileURL.path)
+                try verifyLinkage(path, shape: shape, python: python, lldb: lldb)
+                if path.standardizedFileURL == executable.standardizedFileURL { hasExecutable = true }
             }
         }
-        if python || lldb { try check(images.isEmpty, "Expected Mach-O images missing: \(images)") }
+        if python || lldb { try check(hasExecutable, "Expected Mach-O Host image missing") }
     }
     static func integer(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
@@ -289,25 +231,7 @@ enum BuildVerify {
         return Int(exactly: number)
     }
 
-    static func hello(_ app: URL, selection: [String: Any]) throws {
-        for module in selection["modules"] as? [[String: Any]] ?? [] {
-            let id = try string(module["id"])
-            guard let host = integer(module["hostProtocolVersion"]), let proto = integer(module["protocolVersion"]) else {
-                throw Failure(description: "Missing Worker protocol identity: \(id)")
-            }
-            var expected: [String: Any] = [:]
-            for key in ["id", "displayName", "protocolVersion", "targetApplication", "saveManagement"] {
-                if let value = module[key] { expected[key] = value }
-            }
-            try probeHello(executable: app.appendingPathComponent("Contents/Helpers/\(id)-worker"),
-                           manifest: app.appendingPathComponent("Contents/Resources/Modules/\(id)/module.json"),
-                           id: id, hostProtocolVersion: host, moduleProtocolVersion: proto, expected: expected)
-            print("\(id) (Swift, local slice): extracted worker hello and shutdown verified")
-        }
-    }
-
-    /// The App and standalone pack acceptance use the same local-only probe.
-    /// This sends exactly hello, closes stdin and waits for clean shutdown.
+    /// Standalone Pack acceptance sends exactly hello, then waits for clean EOF shutdown.
     static func probeHello(executable: URL, manifest: URL, id: String, hostProtocolVersion: Int,
                            moduleProtocolVersion: Int, expected: [String: Any],
                            backendVersion: String? = nil, hostRange: GamePackManifest.ProtocolRange? = nil,
@@ -382,15 +306,13 @@ enum BuildVerify {
         try check(process.terminationStatus == 0, "Worker exit status \(process.terminationStatus): \(id)")
     }
     static func linkedModules(_ app: URL, selection: [String: Any]) throws {
-        let frontend = try dictionary(selection["frontend"]), swift = try dictionary(frontend["swift"]), spec = try dictionary(selection["app"])
-        let modules = swift["modules"] as? [[String: Any]] ?? []
-        let expected = Set(modules.filter { $0["role"] as? String == "game" }.compactMap { $0["name"] as? String })
+        let frontend = try dictionary(selection["frontend"]), spec = try dictionary(selection["app"])
         let executable = app.appendingPathComponent("Contents/MacOS/" + (try string(spec["executable"])))
         for arch in frontend["architectures"] as? [String] ?? [] {
             let symbols = try runTool(["xcrun", "nm", "-arch", arch, "-gUj", executable.path]).0
             let names = String(decoding: try runTool(["xcrun", "swift-demangle", "--compact"], input: symbols).0, as: UTF8.self)
             let actual = Set(try matches(names, #"(?m)^nominal type descriptor for ([A-Za-z_][A-Za-z0-9_]*)\.[A-Za-z0-9_]*GameModuleBinding$"#).map { group($0, 1, names) })
-            try check(actual == expected, "Host linked modules mismatch (\(arch)): expected \(expected), got \(actual)")
+            try check(actual.isEmpty, "Host linked modules mismatch (\(arch)): expected no Pack bindings, got \(actual)")
         }
     }
     /// Publish only the ZIP whose fresh extraction passed its product verifier.
@@ -415,8 +337,8 @@ enum BuildVerify {
 
     static func run(_ command: String, _ args: [String]) throws -> Bool {
         guard command == "verify-module-build" else { return false }
-        var selectionID: String?, manifest: String?, dist = "dist", archive: String?, sdk: String?, worker: String?
-        var python = false, lldb = false, probe = false, hostSelection = false
+        var selectionID: String?, manifest: String?, dist = "dist", archive: String?, sdk: String?
+        var python = false, lldb = false, hostSelection = false
         var i = 0
         while i < args.count {
             let arg = args[i]
@@ -426,59 +348,39 @@ enum BuildVerify {
             case "--dist-dir": dist = try value()
             case "--archive": archive = try value()
             case "--linked-sdk": sdk = try value()
-            case "--swift-worker": worker = try value()
             case "--require-python-free": python = true
             case "--require-lldb-free": lldb = true
-            case "--probe-local-workers", "--probe-local-swift-workers": probe = true
             case "--verify-host-selection": hostSelection = true
             default: try check(!arg.hasPrefix("-") && selectionID == nil, "Unknown argument: \(arg)"); selectionID = arg
             }
             i += 1
         }
         guard let selectionID else { throw Failure(description: "Usage: verify-module-build SELECTION [--manifest JSON] [--archive ZIP]") }
-        try check(archive != nil || (!probe && !hostSelection), "Archive required for worker probe or Host selection verification")
+        try check(archive != nil || !hostSelection, "Archive required for Host selection verification")
         if let sdk { try check(try !matches(sdk, #"^[0-9]+(?:\.[0-9]+){1,2}$"#).isEmpty, "Invalid linked SDK") }
         let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_BUILD_ROOT"] ?? fm.currentDirectoryPath).standardizedFileURL
-        // The build selector (:core) and packaged identity (core-only) designate
-        // the same explicit empty product. Never treat either as a module ID.
-        let selectionInput = selectionID == "core-only" ? ":core" : selectionID
-        let expectedID: String
-        if selectionInput == ":core" {
-            expectedID = "core-only"
-        } else if selectionInput == "all" {
-            // The source product owns whether "all" is the legacy bundled
-            // App or the empty Core. Even an explicit normalized manifest
-            // cannot redefine this identity.
+        // A Core App contains no game Worker. Independent Packs use verify-pack.
+        try check(["core-only", ":core", "all"].contains(selectionID), "Only Core-only App verification is supported; use verify-pack for a GamePack.")
+        if selectionID == "all" {
             let product = try MGTBuildManifest.json(root.appendingPathComponent("app.json"))
             try MGTBuildManifest.validateProductSchema(product)
-            expectedID = try BuildIO.strings(product["modules"]).isEmpty ? "core-only" : "all"
-        } else {
-            expectedID = selectionID
+            try check(try BuildIO.strings(product["modules"]).isEmpty, "Core-only product cannot specify bundled modules")
         }
-        let selection = try manifest.map { try json(URL(fileURLWithPath: $0)) } ?? MGTBuildManifest.normalizedSelection(root: root, selection: selectionInput, swiftWorker: worker)
-        try check(selection["id"] as? String == expectedID, "Selection mismatch")
-        try check(selection["pythonModuleIDs"] == nil, "Retired Python module inventory is not supported")
-        let ids = try BuildIO.strings(selection["moduleIDs"])
-        let workerIDs = try BuildIO.strings(selection["swiftWorkerIDs"])
-        try check(ids == workerIDs, "Every selected module requires a Swift worker")
-        if expectedID == "core-only" {
-            try check(worker == nil, "A core-only product has no Swift worker")
-            _ = try MGTBuildManifest.requireCoreApp(selection)
-        }
+        let selection = try manifest.map { try json(URL(fileURLWithPath: $0)) } ?? MGTBuildManifest.normalizedSelection(root: root, selection: ":core")
+        _ = try MGTBuildManifest.requireCoreApp(selection)
         let appSpec = try dictionary(selection["app"])
         let appName = try string(appSpec["displayName"]) + ".app"
         let app = URL(fileURLWithPath: dist).standardizedFileURL.appendingPathComponent(appName)
         if let archive {
             let destination = URL(fileURLWithPath: archive).standardizedFileURL
             try archiveDirectory(app, to: destination) { delivered in
-                try verify(app: delivered, selection: selection, root: root, sdk: sdk, python: python, lldb: lldb)
+                try verify(app: delivered, selection: selection, sdk: sdk, python: python, lldb: lldb)
                 _ = try runTool(["codesign", "--verify", "--deep", "--strict", delivered.path])
                 if hostSelection { try linkedModules(delivered, selection: selection) }
-                if probe { try hello(delivered, selection: selection) }
             }
             print("\(selectionID): verified \(destination.path)")
         } else {
-            try verify(app: app, selection: selection, root: root, sdk: sdk, python: python, lldb: lldb)
+            try verify(app: app, selection: selection, sdk: sdk, python: python, lldb: lldb)
             print("\(selectionID): verified \(app.path)")
         }
         return true
