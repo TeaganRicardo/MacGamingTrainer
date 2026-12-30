@@ -151,10 +151,35 @@ class ReleasedCompatibilityTests(unittest.TestCase):
             self.assertFalse(completed_refresh(root, commands))
             with log.open("a") as stream:
                 stream.write('2026-12-29T00:00:01Z BACKEND RequestOutcome {"command":"status","outcome":"error"}\n')
+                stream.write(
+                    '2026-12-29T00:00:01Z BACKEND RequestOutcome {"code":"operation_failed","command":"status","outcome":"error"}\n'
+                )
+                stream.write(
+                    '2026-12-29T00:00:01Z BACKEND RequestOutcome {"code":"not_installed","command":"status","outcome":"unknown"}\n'
+                )
+                stream.write(
+                    '2026-12-29T00:00:01Z BACKEND RequestOutcome {"code":"not_installed","command":"status","earlier_action":"true","outcome":"error"}\n'
+                )
             self.assertFalse(completed_refresh(root, commands))
             with log.open("a") as stream:
                 stream.write('2026-12-29T00:00:02Z BACKEND RequestOutcome {"command":"offline","outcome":"success"}\n')
             self.assertTrue(completed_refresh(root, commands))
+            with log.open("a") as stream:
+                stream.write("2026-12-29T00:00:03Z HOST Unreadable workbench state: keyNotFound\n")
+            with self.assertRaisesRegex(AssertionError, "rejected candidate workbench state"):
+                completed_refresh(root, commands)
+
+            absent = root / "absent"
+            absent.mkdir()
+            absent_log = absent / "trainer-host.log"
+            absent_log.write_text(
+                '2026-12-29T00:00:02Z BACKEND RequestOutcome {"code":"not_installed","command":"offline","outcome":"error"}\n'
+            )
+            self.assertTrue(completed_refresh(absent, commands))
+            with absent_log.open("a") as stream:
+                stream.write("2026-12-29T00:00:03Z HOST Workbench command offline returned no state.\n")
+            with self.assertRaisesRegex(AssertionError, "rejected candidate workbench state"):
+                completed_refresh(absent, commands)
 
     def test_exact_declared_requires_new_core_refusal(self) -> None:
         # Preserve the historical 0.7.0 vocabulary as the negative control

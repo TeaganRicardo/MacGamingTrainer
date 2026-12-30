@@ -73,14 +73,33 @@ def expected_refreshes(pack: Path, manifest: dict) -> set[str]:
 def completed_refresh(game_data: Path, commands: set[str]) -> bool:
     # Release 0.7.0 records actual Host-admitted request outcomes. A fresh
     # fixture HOME means these cannot be retained from a previous invocation.
+    # An empty fixture HOME has no installed game, so a Worker whose refresh
+    # command intentionally reports `not_installed` alongside detached state
+    # (for example Hades II `scan`) still proves live Host/Worker admission
+    # unless Core rejected its workbench state.
+    settled = False
     for log in game_data.rglob("*.log"):
         for line in log.read_text(encoding="utf-8").splitlines(keepends=True):
-            if " RequestOutcome " not in line or not line.endswith("\n"):
+            if not line.endswith("\n"):
+                continue
+            if " HOST Unreadable workbench state: " in line or (
+                " HOST Workbench command " in line and line.endswith(" returned no state.\n")
+            ):
+                raise AssertionError(
+                    f"{game_data.name}: released Core rejected candidate workbench state: {line.strip()}"
+                )
+            if " RequestOutcome " not in line:
                 continue
             receipt = json.loads(line.split(" RequestOutcome ", 1)[1])
-            if receipt["command"] in commands and receipt["outcome"] == "success":
-                return True
-    return False
+            if receipt["command"] not in commands:
+                continue
+            if receipt["outcome"] == "success" or (
+                receipt["outcome"] == "error"
+                and receipt.get("code") == "not_installed"
+                and not receipt.get("earlier_action")
+            ):
+                settled = True
+    return settled
 
 
 def is_worker_command(command: str, worker: Path) -> bool:
