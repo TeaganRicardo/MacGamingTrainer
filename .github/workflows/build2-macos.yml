@@ -185,10 +185,11 @@ jobs:
 
       - name: Install Lua 5.2 and compile test discovery
         run: |
-          # The Swift discovery tool has no Lua inputs. Join both tasks before
-          # exporting the tool, including when the Ubuntu package install fails.
+          # The Swift discovery and build-support tools have no Lua inputs.
+          # Join both tasks before exporting the tool, including when the
+          # Ubuntu package install fails.
           tool="$RUNNER_TEMP/mgt-test-platform"
-          bash Tools/test_platform.sh --compile "$tool" &
+          (bash Tools/test_platform.sh --compile "$tool" && bash Tools/BuildSupport/run.sh --tool-path >/dev/null) &
           discovery=$!
           status=0
           bash Tools/ci_prerequisites/lua52.sh || status=$?
@@ -239,8 +240,9 @@ jobs:
             fi
           fi
 
-          # Warm the shared product tool before the first concurrent use.
-          if [ "${#ready[@]}" -gt 1 ]; then bash Tools/BuildSupport/run.sh --tool-path; fi
+          # Warm the shared product tool before the first concurrent use,
+          # including single-scope jobs that overlap offline portable tests.
+          if [ "${#ready[@]}" -gt 0 ]; then bash Tools/BuildSupport/run.sh --tool-path; fi
 
           # Keep the original scope order and let either slot take the next
           # verified receipt. Every scope still has its own HOME and TMPDIR.

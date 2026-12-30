@@ -264,20 +264,23 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
     with tempfile.TemporaryDirectory(prefix="mgt-stage5-pack-parity-") as temporary:
         base = Path(temporary)
         artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier)
-        # A current-source Host alone cannot prove an independently shipped
-        # Pack works with the Core already installed by users.
-        released_core, core_profile = stage_released_core(base)
-        reverse_outcomes = verify_candidate_admission(released_core, core_profile, base / "released-core-admission",
-                                                      {game: artifacts / (game + ".pack") for game in inputs},
-                                                      fingerprints)
-        executable = compile_mounted_harness(base, inputs)
         scopes = (*inputs, "all") if len(inputs) > 1 else tuple(inputs)
         released_captures = released_upgrade_inputs(inputs)
         released_games = tuple(released_captures)
         if released_games:
             scopes = (*scopes, "upgrade")
 
-        def verify_scope(scope: str) -> None:
+        def verify_released_core():
+            # A current-source Host alone cannot prove an independently shipped
+            # Pack works with the Core already installed by users.
+            released_core, core_profile = stage_released_core(base)
+            reverse_outcomes = verify_candidate_admission(
+                released_core, core_profile, base / "released-core-admission",
+                {game: artifacts / (game + ".pack") for game in inputs}, fingerprints,
+            )
+            return core_profile, reverse_outcomes
+
+        def prepare_scope(scope: str) -> tuple[tuple[str, ...], Path, Path, dict[str, str], dict[Path, bytes]]:
             upgrade = scope == "upgrade"
             coinstalled = scope == "all"
             games = released_games if upgrade else tuple(inputs) if coinstalled else (scope,)
@@ -296,6 +299,23 @@ def run_stage5_pack_parity(receipts: Path, candidate_dir: Path, selected: list[s
                 receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
                 if receipt["id"] != game or hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprints[game]:
                     raise AssertionError(f"{scope}/{game}: fixture preparation changed actual pack identity")
+            return games, scenario, home, env, originals
+
+        # Released-Core admission, mounted harness compilation, and per-scope
+        # fixture preparation read the verified packs and write disjoint trees.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            admission_future = pool.submit(verify_released_core)
+            harness_future = pool.submit(compile_mounted_harness, base, inputs)
+            prepared_futures = {scope: pool.submit(prepare_scope, scope) for scope in scopes}
+            core_profile, reverse_outcomes = admission_future.result()
+            executable = harness_future.result()
+            prepared = {scope: future.result() for scope, future in prepared_futures.items()}
+
+        def verify_scope(scope: str) -> None:
+            upgrade = scope == "upgrade"
+            coinstalled = scope == "all"
+            games, scenario, home, env, originals = prepared[scope]
+            installed = home / "Library/Application Support/MacGamingTrainer/Modules"
             # Each launch is separately observable under the existing
             # provisional watchdog; these are not separate CI entrypoints.
             # Combined isolation needs only pristine HOME and the signed
@@ -349,15 +369,17 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
     verifier = verifier.resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="mgt-released-pack-compatibility-") as temporary:
         base = Path(temporary)
-        downloads = download_releases(pins, base)
-        candidates = {pin.tag: (downloads[pin.tag], pin.version) for pin in pins}
-        released_ids = {pin.tag: pin.id for pin in pins}
-        for pin in pins:
-            print(f"Verified published Pack {pin.id} {pin.version} {pin.revision} {pin.sha256}", flush=True)
-        artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier, released_ids=released_ids)
         # No current Module owner assertions or game-specific preparation are
         # compiled. The actual old Worker/manifest drive the generic journey.
-        executable = compile_mounted_harness(base, {})
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            harness_future = pool.submit(compile_mounted_harness, base, {})
+            downloads = download_releases(pins, base)
+            candidates = {pin.tag: (downloads[pin.tag], pin.version) for pin in pins}
+            released_ids = {pin.tag: pin.id for pin in pins}
+            for pin in pins:
+                print(f"Verified published Pack {pin.id} {pin.version} {pin.revision} {pin.sha256}", flush=True)
+            artifacts, fingerprints, build_env = stage_verified_packs(base, candidates, verifier, released_ids=released_ids)
+            executable = harness_future.result()
         # Representative Core verification proves the shared contract.
         # Broad compatibility also checks the historical data upgrade on
         # published Workers, using the existing byte-exact captures, not
@@ -367,60 +389,65 @@ def run_released_pack_compatibility(mode: str, verifier: Path) -> None:
         # A peer can occur in multiple cohorts. Check each pinned layout
         # once, in the normal installation of that exact release.
         pending_layouts = {pin.tag: pin.fourColumnSectionEn760 for pin in pins if pin.fourColumnSectionEn760}
+        plan = []
         for index, cohort in enumerate(cohorts):
-            scenarios = [("compatibility", cohort)]
+            layouts = {pin.id: pending_layouts.pop(pin.tag) for pin in cohort if pin.tag in pending_layouts}
+            plan.append((index, "compatibility", cohort, layouts))
             if released_captures:
                 # Historical migration is a Core/data behavior. Exercise
                 # each game's recorded historical capture once, not again
                 # for every overlapping peer or supported release version.
                 upgrade_pins = tuple(pin for pin in cohort if pin.id in released_captures and pin.id not in upgraded)
                 if upgrade_pins:
-                    scenarios.append(("compatibility-upgrade", upgrade_pins))
-            for scope, use_pins in scenarios:
-                games = [pin.id for pin in use_pins]
-                upgrade = scope == "compatibility-upgrade"
-                scenario = base / f"{scope}-{index}"
-                home, installed, env = isolated_install(scenario)
-                captures = {game: released_captures[game] for game in games} if upgrade else {}
-                originals = prepare_released_upgrade(home, captures) if upgrade else {}
-                for pin in use_pins:
-                    game = pin.id
-                    pack = installed / f"{game}.pack"
-                    shutil.copytree(artifacts / (pin.tag + ".pack"), pack)
-                    receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
-                    if (receipt["id"] != game or receipt["packVersion"] != pin.version or
-                            hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprints[pin.tag]):
-                        raise AssertionError(f"{game}: copied compatibility Pack identity differs from release")
-                phase = scenario / "phase"
-                env["MGT_FIXTURE_PHASE_FILE"] = str(phase)
-                completion = "stage5_released_pack_upgrade_scope_ok" if upgrade else "stage5_released_pack_compatibility_scope_ok"
-                journey = "native.stage5_released_pack_upgrade" if upgrade else "native.stage5_released_pack_compatibility"
-                layouts = {pin.id: pending_layouts[pin.tag] for pin in use_pins if pin.tag in pending_layouts}
-                options = [] if upgrade else [json.dumps(layouts)]
-                run = launch_fixture([str(executable), str(home), scope, *options, *games],
-                                     journey=journey, provisional=True, budgets={journey: 300.0},
-                                     native_completion=completion, phase_file=phase, environ=env, cwd=scenario,
-                                     env=env, text=True, capture_output=True)
-                print(run.stdout, end="")
-                lines = run.stdout.splitlines()
-                if run.returncode or completion not in lines:
-                    raise RuntimeError(f"Released Pack {scope} failed for {games} ({run.returncode}):\n{run.stderr}")
-                marker = "stage5_released_data_upgrade_ok " if upgrade else "stage5_released_pack_compatible "
-                actual = [line.removeprefix(marker) for line in lines if line.startswith(marker)]
-                if actual != games:
-                    raise AssertionError(f"Expected released Pack {scope} receipts {games}, got {actual}")
-                if upgrade:
-                    verify_released_upgrade(home, captures, originals)
-                    upgraded.update(games)
-                else:
-                    marker = "stage5_released_four_columns_en_760 "
-                    checked = [line.removeprefix(marker) for line in lines if line.startswith(marker)]
-                    if checked != list(layouts):
-                        raise AssertionError(f"Expected released layouts {layouts}, got {checked}")
-                    for pin in use_pins:
-                        pending_layouts.pop(pin.tag, None)
+                    upgraded.update(pin.id for pin in upgrade_pins)
+                    plan.append((index, "compatibility-upgrade", upgrade_pins, {}))
         if pending_layouts:
             raise AssertionError(f"Unverified released layouts: {pending_layouts}")
+
+        def verify_released_scope(item) -> None:
+            index, scope, use_pins, layouts = item
+            games = [pin.id for pin in use_pins]
+            upgrade = scope == "compatibility-upgrade"
+            scenario = base / f"{scope}-{index}"
+            home, installed, env = isolated_install(scenario)
+            captures = {game: released_captures[game] for game in games} if upgrade else {}
+            originals = prepare_released_upgrade(home, captures) if upgrade else {}
+            for pin in use_pins:
+                game = pin.id
+                pack = installed / f"{game}.pack"
+                shutil.copytree(artifacts / (pin.tag + ".pack"), pack)
+                receipt = json.loads(subprocess.check_output([str(verifier), "verify-pack", str(pack)], cwd=ROOT, env=build_env))
+                if (receipt["id"] != game or receipt["packVersion"] != pin.version or
+                        hashlib.sha256((pack / "pack.json").read_bytes()).hexdigest() != fingerprints[pin.tag]):
+                    raise AssertionError(f"{game}: copied compatibility Pack identity differs from release")
+            phase = scenario / "phase"
+            env["MGT_FIXTURE_PHASE_FILE"] = str(phase)
+            completion = "stage5_released_pack_upgrade_scope_ok" if upgrade else "stage5_released_pack_compatibility_scope_ok"
+            journey = "native.stage5_released_pack_upgrade" if upgrade else "native.stage5_released_pack_compatibility"
+            options = [] if upgrade else [json.dumps(layouts)]
+            run = launch_fixture([str(executable), str(home), scope, *options, *games],
+                                 journey=journey, provisional=True, budgets={journey: 300.0},
+                                 native_completion=completion, phase_file=phase, environ=env, cwd=scenario,
+                                 env=env, text=True, capture_output=True)
+            print(run.stdout, end="")
+            lines = run.stdout.splitlines()
+            if run.returncode or completion not in lines:
+                raise RuntimeError(f"Released Pack {scope} failed for {games} ({run.returncode}):\n{run.stderr}")
+            marker = "stage5_released_data_upgrade_ok " if upgrade else "stage5_released_pack_compatible "
+            actual = [line.removeprefix(marker) for line in lines if line.startswith(marker)]
+            if actual != games:
+                raise AssertionError(f"Expected released Pack {scope} receipts {games}, got {actual}")
+            if upgrade:
+                verify_released_upgrade(home, captures, originals)
+            else:
+                marker = "stage5_released_four_columns_en_760 "
+                checked = [line.removeprefix(marker) for line in lines if line.startswith(marker)]
+                if checked != list(layouts):
+                    raise AssertionError(f"Expected released layouts {layouts}, got {checked}")
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for _ in pool.map(verify_released_scope, plan):
+                pass
         print("stage5_released_pack_compatibility_ok")
 
 
