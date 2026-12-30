@@ -1,17 +1,11 @@
 
 from pathlib import Path
-import subprocess
-import tempfile
-import textwrap
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import run_resident_cases
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("Echo previous-run exact acquisition runtime tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -494,22 +488,4 @@ check(HeroHasTrait("ZeusBoon"), "disable_all removed one-shot Echo previous-run 
 print("hades2_echo_last_run_runtime_ok")
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-echo-last-run-") as td:
-    td = Path(td)
-    harness = td / "echo_last_run_runtime.lua"
-    harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-    for scenario in ("normal", "package-owner"):
-        proc = subprocess.run(
-            [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT), scenario],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        if proc.returncode != 0:
-            print(scenario)
-            print(proc.stdout)
-            print(proc.stderr)
-            raise SystemExit(proc.returncode)
-        assert "hades2_echo_last_run_runtime_ok" in proc.stdout, proc.stdout
-        print(scenario + ": " + proc.stdout.strip())
+run_resident_cases("hades2_echo_last_run_runtime_ok", ((HARNESS, scenario) for scenario in ("normal", "package-owner")))

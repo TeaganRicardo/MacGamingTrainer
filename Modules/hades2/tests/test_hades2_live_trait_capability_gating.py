@@ -22,19 +22,13 @@ routes every dispatch through the production JSON boundary so a payload that is
 valid Lua but invalid JSON fails here instead of in the game.
 """
 
-import subprocess
-import tempfile
-import textwrap
 from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import RESIDENT_DISPATCH_CONTRACT
-from lua_runtime_support import require_lua52
+from hades2_lua_runtime_support import run_resident_cases
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNTIME = ROOT / "Modules/hades2/runtime/hades.lua"
-LUA = require_lua52("live trait capability gating runtime tests")
 
 HARNESS = r'''
 local runtimePath = assert(arg[1], "runtime path required")
@@ -413,21 +407,4 @@ end
 print("hades2_live_trait_capability_gating_ok")
 '''
 
-with tempfile.TemporaryDirectory(prefix="mgt-live-trait-gating-") as td:
-    td = Path(td)
-    harness = td / "live_trait_capability_gating.lua"
-    harness.write_text(textwrap.dedent(HARNESS), encoding="utf-8")
-
-    proc = subprocess.run(
-        [LUA, str(harness), str(RUNTIME), str(RESIDENT_DISPATCH_CONTRACT)],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        timeout=30,
-    )
-    if proc.returncode != 0:
-        print(proc.stdout)
-        print(proc.stderr)
-        raise SystemExit(proc.returncode)
-    assert "hades2_live_trait_capability_gating_ok" in proc.stdout, proc.stdout
-    print(proc.stdout.strip())
+run_resident_cases("hades2_live_trait_capability_gating_ok", [(HARNESS,)])
