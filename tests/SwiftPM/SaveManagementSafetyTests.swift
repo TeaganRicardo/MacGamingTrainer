@@ -367,6 +367,34 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertNil(try saveStat(service.staged))
     }
 
+    func testQueueReviewSurvivesIncidentalObservationButNotAnUnreadableClaim() throws {
+        try XCTSkipIf(geteuid() == 0, "root ignores file permissions")
+        let f = try Fixture(home, "unchanged-queue-review", hot: true)
+        let backup = try f.service.backup()
+        _ = try f.service.restore(backup.id, preserve: true)
+        let service = try stopped(f)
+        let initial = try observeQueue(service)
+        XCTAssertEqual(try observeQueue(service), initial)
+        let incidental = try service.manage(.openFolder(id: backup.id))
+        XCTAssertEqual((incidental["pendingRestore"] as? SaveObject)?["observationId"] as? String, initial)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-incomplete.json")
+        try Data(contentsOf: service.staged).write(to: claim)
+        XCTAssertEqual(chmod(claim.path, 0), 0)
+        let incomplete = try XCTUnwrap(pending(service))
+        XCTAssertEqual(incomplete["unreadable"] as? Bool, true)
+        XCTAssertNil(incomplete["observationId"])
+        expect("staged_unreadable", "host.save.error.stagedUnreadable") {
+            _ = try service.manage(.cancelStaged(observationID: initial))
+        }
+        try FileManager.default.removeItem(at: claim)
+        expect("staged_changed", "host.save.error.stagedChanged") { _ = try service.manage(.cancelStaged) }
+        let fresh = try observeQueue(service)
+        XCTAssertNotEqual(initial, fresh)
+        _ = try service.manage(.openFolder(id: nil))
+        _ = try service.manage(.cancelStaged(observationID: fresh))
+        XCTAssertNil(try saveStat(service.staged))
+    }
+
     #if canImport(Darwin)
     func testInterruptedCancellationCannotReplaySupersededQueue() throws {
         for freezeQueue in [true, false] {

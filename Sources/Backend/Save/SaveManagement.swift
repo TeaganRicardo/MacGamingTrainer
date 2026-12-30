@@ -42,7 +42,7 @@ extension CoreSaveService {
     // the files actually read, including a damaged but readable claim, without
     // keeping a descriptor or the full contents for every claim in the Worker.
     final class StagedReview {
-        let id = saveNonce()
+        fileprivate var id: String?
         fileprivate var markers = [Data: String]()
 
         fileprivate func record(_ url: URL, _ file: FileHandle, _ bytes: Data) throws {
@@ -61,7 +61,7 @@ extension CoreSaveService {
     private func requireCurrentQueue(_ id: String?, _ current: StagedReview) throws {
         // Legacy bare calls have no prior observation on a new Worker.
         if id == nil && observedQueue == nil { return }
-        guard let observedQueue, id == nil || id == observedQueue.id,
+        guard let observedQueue, let observedID = observedQueue.id, id == nil || id == observedID,
               observedQueue.markers == current.markers else {
             throw SaveFailure("staged_changed", "host.save.error.stagedChanged", "Restore queue changed since review.")
         }
@@ -237,8 +237,12 @@ extension CoreSaveService {
         let leftoverRows = try leftovers().map(\.row)
         let interrupted = leftoverRows.filter { $0["kind"] as? String == SaveLeftover.Kind.interruptedCapture.rawValue }
         let retention = retentionState(rows: rows, recovery: recovery, interrupted: interrupted)
-        if markers.pending?["unreadable"] == nil && markers.pending?["newerSchemaVersion"] == nil {
-            markers.pending?["observationId"] = review.id
+        if let pending = markers.pending, pending["unreadable"] == nil && pending["newerSchemaVersion"] == nil {
+            // A background observation of an unchanged queue must not revoke
+            // the Manager's review. An incomplete observation always does.
+            let id = observedQueue.flatMap { $0.markers == review.markers ? $0.id : nil } ?? saveNonce()
+            review.id = id
+            markers.pending?["observationId"] = id
         }
         observedQueue = markers.pending == nil ? nil : review
         return SaveManagementObservation(snapshots: rows, retention: retention.policy, storageUsage: retention.usage,
