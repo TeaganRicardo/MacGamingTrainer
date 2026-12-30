@@ -12,7 +12,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKER = ROOT / "Modules/deadcells/worker"
-WORKSHOP = WORKER / "Workshop"
+CATALOG = WORKER / "Catalog"
 sys.path[:0] = [str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 from offline_contract import translations_mo  # noqa: E402
 from offline_xctest import run_offline_xctest  # noqa: E402
@@ -164,10 +164,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     main.write_text((Path(__file__).with_name("fixtures") / "PickerCatalogArchive/main.swift").read_text())
     binary = work / "catalog"
     projection = Path(__file__).with_name("fixtures") / "PickerCatalogProjection.swift"
-    sources = [projection, WORKSHOP / "DeadCellsLiveCatalog.swift"]
-    sources += [WORKSHOP / name for name in (
+    sources = [projection, CATALOG / "DeadCellsLiveCatalog.swift"]
+    sources += [CATALOG / name for name in (
         "DeadCellsCatalogArchive.swift", "DeadCellsLocalization.swift", "DeadCellsPak.swift",
-        "CastleDatabase.swift", "WorkshopRule.swift",
+        "CastleDatabase.swift",
     )]
     sources += [ROOT / "Sources/Backend/State/BackendFiles.swift",
                 ROOT / "Sources/Core/Runtime/TrainerJSON.swift"]
@@ -209,7 +209,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-deadcells-catalog-") as path:
     tests = work / "PickerCatalogTests.swift"
     tests.write_text((Path(__file__).with_name("fixtures") / "PickerCatalogTests.swift").read_text())
     run_offline_xctest("deadcells_decoded_picker_catalog", methods=["testDecodedPickerCatalog", "testBlueprintEligibility"],
-                      test_sources=[projection, WORKSHOP / "DeadCellsLiveCatalog.swift", tests], inputs={"DIRECTORY": work})
+                      test_sources=[projection, CATALOG / "DeadCellsLiveCatalog.swift", tests], inputs={"DIRECTORY": work})
 
     direct = json.loads((work / "tables.result.json").read_bytes())
     verify(direct)

@@ -782,6 +782,16 @@ struct FourPackParityJourney {
             let journey = MountedPackParity(home: home, defaults: InMemoryDefaults())
             journey.start(expected: Set(ids))
             journey.checkCoInstalled(ids: ids)
+            if ids.contains("deadcells") {
+                let context = journey.context("deadcells")
+                let actions = context.managementGroups(localization: journey.localization).flatMap(\.actions)
+                journey.require(!actions.contains { $0.id == "file-transform" },
+                                "Released Dead Cells exposed the retired Workshop")
+                if let search = context.resolvedWorkbenchSearch(localization: journey.localization) {
+                    journey.require(!search.search("", journey.localization).contains { $0.id.contains("file-transform") },
+                                    "Released Dead Cells retained a retired management search result")
+                }
+            }
             for id in ids {
                 guard let section = sections[id] else { continue }
                 journey.checkReleasedMetricRows(journey.select(id).model, sectionID: section)

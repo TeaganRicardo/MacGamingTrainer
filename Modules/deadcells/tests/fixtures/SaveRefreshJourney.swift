@@ -140,7 +140,6 @@ import AppKit
             !session.currentStatus.busy && (try? String(contentsOf: marker("closed-options"), encoding: .utf8)) == "1"
         }
         print("Dead Cells management callback: module Save Editor rendered the default dc_options.json option")
-        verifyLoadedWorkshop(gameModel, localization: localization, home: home)
 
         // The real Dead Cells provider separately verifies all six persisted round trips.
         // Mount the same shared editor with representative provider rows and check native fields,

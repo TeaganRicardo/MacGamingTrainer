@@ -1,11 +1,10 @@
-"""Actual isolated Dead Cells HXS and Workshop PAK fixtures for both mount journeys."""
+"""Actual isolated Dead Cells HXS and live receipt fixtures for both mount journeys."""
 import json
 from pathlib import Path
 import subprocess
 import sys
 
 from deadcells_save_vectors import check_scalar_edit, scalar_slot
-from fixtures.offline_contract import pak
 from test_deadcells_live_commands import build_live_commands_fixture
 
 
@@ -22,8 +21,6 @@ def prepare(*, home: Path, module: Path, pack: Path) -> None:
     save.write_bytes(scalar_slot(42))
     fixtures = home / "DeadCellsPackFixtures"
     fixtures.mkdir()
-    (fixtures / "input.pak").write_bytes(pak(json.dumps({"sheets": [{"name": "hero", "lines": [{"props": {"heroLife": 100}}]}]}).encode(), 0))
-    (fixtures / "export").mkdir()
 
     peer = fixtures / "live-peer"
     peer.mkdir()

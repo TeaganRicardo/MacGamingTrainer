@@ -158,22 +158,6 @@ for line in sys.stdin:
         writes += 1
         result = review({"id": field, "name": "Carried cells", "before": "15", "after": "77", "operation": "set",
                          "valueType": "integer", "value": 77, "effects": []})
-    elif command == "workshop_catalog" or command == "export_workshop":
-        source = str(home / "sample.pak")
-        assert params["source"] == source, params
-        if command == "export_workshop":
-            assert params["changes"] == {"shopPrices": 0.8} and params["destination"] == str(home), params
-            output = home / "export"
-            output.mkdir(exist_ok=True)
-            result = {"sourcePath": source, "folder": str(output), "changed": {"shopPrices": 1}}
-        elif "preview" in params:
-            assert params["preview"] == {"shopPrices": 0.8}, params
-            result = {"sourcePath": source, "changed": {"shopPrices": 1},
-                      "examples": {"shopPrices": {"before": "100", "after": "80"}}}
-        else:
-            result = {"sourcePath": source, "rules": [{"id": "shopPrices", "titleKey": "deadcells.mod.shopPrices",
-                      "category": "resources", "kind": "number", "minimum": 0, "maximum": 5, "value": 1,
-                      "percentPresentation": "discount"}]}
     elif command == "save_editor_close":
         workspace = params["workspaceId"]
         opened.remove(workspace)
@@ -205,7 +189,6 @@ def main():
             harness_sources=[
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                ROOT / "Modules/deadcells/tests/fixtures/LoadedWorkshopJourney.swift",
                 swift,
             ],
             output=home / "probe",

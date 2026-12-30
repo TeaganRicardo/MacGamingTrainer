@@ -14,7 +14,7 @@ from time import perf_counter
 
 from reference_module_project import ROOT, create_swift_project
 from headless_backend_fixture import run as headless
-from swift_worker_development_fixture import native_tool, exercise, with_gold_increment, with_reply_probe
+from swift_worker_cache_fixture import native_tool, exercise, with_gold_increment, with_reply_probe
 
 
 def summary(values):
@@ -45,9 +45,9 @@ def measure(project, samples, clean_samples):
         groups[label] = [{"cli_wall": perf_counter() - start}]
         assert Path(result.strip()).is_file()
 
-    def build(group, *flags):
+    def build(group, *, clean=False):
         start = perf_counter()
-        report = json.loads(native_tool(project, "build-development-worker", worker, *flags).stdout)
+        report = json.loads(native_tool(project, "build-fixture-worker", worker, clean=clean).stdout)
         elapsed = perf_counter() - start
         names = sorted(Path(name).name for name in report["compiled"])
         assert report["linked"] == (group != "noop")
@@ -71,7 +71,7 @@ def measure(project, samples, clean_samples):
         )
 
     for _ in range(clean_samples):
-        build("clean", "--clean")
+        build("clean", clean=True)
     for _ in range(samples):
         result = headless(
             project.parent, "--implementation", "swift", "--worker", str(worker), "--scenario", "reference-smoke"

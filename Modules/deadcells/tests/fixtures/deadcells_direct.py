@@ -26,7 +26,7 @@ from macho_uuid import CPU_TYPE_X86_64, macho_slice_uuid  # noqa: E402
 from direct_peer_session import OwnedDirectSession, lose_settled_reply, settled_mailbox_record, send_direct_request, read_direct_reply, read_direct_frame  # noqa: E402
 from offline_contract import translations_mo  # noqa: E402
 
-RESOURCES = ("workshop/rules.json", "editor/labels.json", "editor/settings_fields.json",
+RESOURCES = ("editor/labels.json", "editor/settings_fields.json",
              "editor/binary/enum_layouts.json")
 
 

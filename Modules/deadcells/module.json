@@ -3,7 +3,7 @@
   "id": "deadcells",
   "displayName": "Dead Cells",
   "packVersion": "1.0.0",
-  "protocolVersion": 3,
+  "protocolVersion": 4,
   "commandContract": {
     "metadata": "commands.json",
     "portableNumericTest": "test_deadcells_workbench_percent.py",
@@ -70,10 +70,6 @@
     {
       "source": "data/editor/binary/enum_layouts.json",
       "destination": "data/editor/binary/enum_layouts.json"
-    },
-    {
-      "source": "data/workshop/rules.json",
-      "destination": "data/workshop/rules.json"
     },
     {
       "source": "data/direct_overlay_patch.json",

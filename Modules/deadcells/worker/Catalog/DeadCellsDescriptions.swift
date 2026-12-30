@@ -29,7 +29,7 @@ enum DeadCellsDescriptions {
             return result
         } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
             return [:]
-        } catch let failure as WorkshopError {
+        } catch let failure as DeadCellsCatalogError {
             throw WorkerFailure.invalid(failure.description)
         }
     }

@@ -649,7 +649,7 @@ def test_native_direct_inputs_and_worker_routes():
                 cwd=ROOT, env={**native_env, "MGT_BUILD_ROOT": str(ROOT)},
                 capture_output=True, text=True, timeout=120,
             )
-            assert refused.returncode == 2 and "requires a Swift worker" in refused.stderr, refused
+            assert refused.returncode == 2 and "requires a Core-only App" in refused.stderr, refused
             assert not denial.exists() and not rejected_resources.exists()
         source_lists = case / "source-lists"
         actual = call(ROOT, "prepare-swift-inputs", manifest, ROOT, source_lists)
@@ -774,14 +774,6 @@ done
         assert not worker("--source-override", probe.name, replacement, success=False)
         worker(success=False, fail=True)
         assert output.read_bytes() == b"compiled"
-
-        # The Core-only App emits no Worker helper; independent Workers use
-        # their direct source build above and below.
-        core_plan = work / "core-plan.json"
-        plan(ROOT, ":core", core_plan)
-        (capture / "args").unlink()
-        call(ROOT, "build-swift-workers", core_plan, work / "core-contents", compiler, extra_env={"CAPTURE": str(capture)})
-        assert not (capture / "args").exists() and not (work / "core-contents").exists()
 
         declaration = reference / "module.json"
         pure = json.loads(declaration.read_text())

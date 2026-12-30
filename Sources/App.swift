@@ -149,12 +149,6 @@ private struct WindowTitleBridge: View {
             CommandGroup(replacing: .newItem) { }
             TrainerPacksCommands(library: owner.packs, localization: localization)
             TrainerLanguageCommands(localization: localization)
-            #if MGT_DEVELOPMENT_WORKER
-            CommandMenu("Development") {
-                Button("Rebuild Selected Worker") { application.replaceSelectedWorker(rollback: false) }
-                Button("Return to Last Working Worker") { application.replaceSelectedWorker(rollback: true) }
-            }
-            #endif
             TrainerSelectedGameCommands(application: application, localization: localization)
         }
     }

@@ -96,3 +96,11 @@ extension FixtureGameContext where Module: FixtureWorkbench {
                   startsBackendOnDemand: startsBackendOnDemand, version: version, makeModel: makeModel ?? Module.makeModel)
     }
 }
+
+extension TrainerBackendSession {
+    /// UI-only fixtures intentionally have no Worker entrypoint.
+    static func unavailableFixture() -> TrainerBackendSession {
+        TrainerBackendSession(client: BackendClient(process: BackendProcess(
+            executableURL: URL(fileURLWithPath: "/nonexistent-mgt-fixture-worker"))))
+    }
+}

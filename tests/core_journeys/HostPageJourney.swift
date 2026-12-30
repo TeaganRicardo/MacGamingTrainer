@@ -225,7 +225,7 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
                 quitResetSettingsPaths: [], recoversLostOutcomes: false, presentationKeyPrefix: "",
                 presentationText: { key, _, _ in key })
             return FixtureGameContext<SidebarPage>(identity: identity,
-                session: TrainerBackendSession(bundledFor: descriptor), targetMonitor: TrainerTargetProcessMonitor(snapshot: {
+                session: TrainerBackendSession.unavailableFixture(), targetMonitor: TrainerTargetProcessMonitor(snapshot: {
                     TrainerTargetObservation(isRunning: false, launchGeneration: 0)
                 }), startsBackendOnDemand: true) { _ in LifecycleStubModel() }
         }
@@ -879,9 +879,9 @@ func verifyRetainedHostPages() {
     verifyLocalizedMetricLayout()
     localization.language = .zhCN
     let alpha = FixtureGameContext<ProbeModule<AlphaPageProbe>>(
-        session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor))
+        session: TrainerBackendSession.unavailableFixture())
     let beta = FixtureGameContext<ProbeModule<BetaPageProbe>>(
-        session: TrainerBackendSession(bundledFor: ProbeModule<BetaPageProbe>.descriptor))
+        session: TrainerBackendSession.unavailableFixture())
     let application = TrainerApplicationCoordinator(contexts: [alpha, beta], localization: localization)
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -1028,7 +1028,7 @@ func verifyRetainedHostPages() {
           "a removed sidebar button selected an absent game")
     let replacement = TrainerModuleVersion(id: a, version: "2", presentationKeyPrefix: "") {
         FixtureGameContext<ProbeModule<AlphaPageProbe>>(
-            session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor), version: "2")
+            session: TrainerBackendSession.unavailableFixture(), version: "2")
     }
     check(application.addGame(replacement) == nil, "sidebar game refused reinstallation")
     waitWindow(host, message: "replacement sidebar game") { sidebarButton() != nil }
@@ -1040,33 +1040,6 @@ func verifyRetainedHostPages() {
     check(!alpha.session.isStarted && !beta.session.isStarted, "UI fixture started a worker")
     verifyLargeSidebar(application, in: host, localization: localization)
 
-    // A long transform catalog must keep its AppKit editors alive, even for
-    // categories far outside the current SwiftUI scroll viewport.
-    let rules: [[String: Any]] = (0..<40).map { index in
-        ["id": "rule\(index)", "category": String(format: "%02d", index), "titleKey": "host.done",
-         "kind": "integer", "minimum": 1, "maximum": 40, "value": 12]
-    }
-    let json = try! JSONSerialization.data(withJSONObject: ["sourcePath": "/fixture", "rules": rules])
-    let catalog = try! JSONDecoder().decode(TrainerFileTransformCatalog.self, from: json)
-    let tool = GamePackWorkbench.Management.FileTransform(labels: "fixture.", icon: "gear",
-        catalog: "catalog", export: "export", categories: [], ruleIcons: [:])
-    let editor = TrainerFileTransformEditor(tool: tool, backendReady: true, isBusy: false, catalog: catalog,
-        receipt: nil, preview: nil, failure: nil, onRead: { _ in }, onPreview: { _, _ in }, onExport: { _, _, _ in })
-    let rulesHost = NSHostingView(rootView: editor.trainerTheme(.standard).environmentObject(localization))
-    window.contentView = rulesHost
-    waitWindow(rulesHost, message: "first and last transform fields remain mounted together") {
-        field("fixture.rule0", in: rulesHost) != nil && field("fixture.rule39", in: rulesHost) != nil
-    }
-    let start = field("fixture.rule0", in: rulesHost)!, end = field("fixture.rule39", in: rulesHost)!
-    check(window.makeFirstResponder(start), "cannot focus the first transform field")
-    guard let draft = start.currentEditor() as? NSTextView else { fail("missing transform editor") }
-    draft.selectAll(nil)
-    draft.insertText("007", replacementRange: draft.selectedRange())
-    end.scrollToVisible(end.bounds)
-    pump()
-    check(start.visibleRect.isEmpty && !end.visibleRect.isEmpty, "transform catalog did not scroll")
-    check(field("fixture.rule0", in: rulesHost) === start && start.currentEditor() === draft && draft.string == "007",
-          "scrolling recycled a transform rule's native field or committed its draft")
     print("retained_host_pages_ok")
 }
 

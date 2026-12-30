@@ -70,17 +70,6 @@ enum TrainerPackGame {
                               action: @escaping () -> Void) -> TrainerManagementAction {
             .init(common, localization: localization, searchUnavailableReason: issue, enabled: { issue() == nil }, action: action)
         }
-        let tools: [TrainerManagementAction] = offered?.fileTransform.map { tool in
-            let title = tool.key("title")
-            return [.init(id: "file-transform", title: localization.string(title), icon: .declared(tool.icon),
-                          searchTitleKey: title, searchUnavailableReason: { model.fileTransformIssue(tool) },
-                          enabled: { model.fileTransformIssue(tool) == nil }) {
-                toolWindows.open("file-transform", localization.string(title)) {
-                    let state = model.makeFileTransform(tool)
-                    return TrainerToolWindowContent(canClose: { !state.busy }) { TrainerFileTransformWindow(state: state) }
-                }
-            }]
-        } ?? []
         let maintenance: [TrainerManagementAction] = (offered?.maintenance ?? []).map { entry in
             let generation = model.controlGeneration(entry.id)
             return .init(id: "maintenance." + entry.id, title: localization.string(entry.title), icon: .declared(entry.icon),
@@ -102,7 +91,7 @@ enum TrainerPackGame {
                 : entry(.diagnostics, { model.issue(.diagnostics) }, action: model.openDiagnostics),
             saveEditor: offered?.saveEditor == nil ? nil : entry(.saveEditor, { model.saveEditorIssue }) {
                 toolWindows.open("save-editor", localization.string("host.saveEditor.title")) { model.makeSaveEditor() }
-            }, additionalMaintenance: tools + maintenance
+            }, additionalMaintenance: maintenance
         )
     }
 
@@ -129,9 +118,7 @@ package struct TrainerGamePack {
     init(verifying directory: URL, name: String?, versionLease: TrainerPackStore.VersionLease?) throws {
         self.versionLease = versionLease
         location = try GamePackLocation.loadStandalonePack(at: directory)
-        guard let manifest = location.manifest else {
-            throw GamePackValidationError.missingFile(GamePackManifest.fileName)
-        }
+        let manifest = location.manifest
         guard let declared = location.workbench else {
             throw GamePackValidationError.invalidField("Pack does not declare a workbench.")
         }

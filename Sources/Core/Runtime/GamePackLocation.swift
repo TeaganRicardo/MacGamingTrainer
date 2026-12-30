@@ -1,25 +1,27 @@
 import Foundation
 
-/// Explicit filesystem location of a game module pack or legacy bundled module.
+/// Explicit filesystem location of a verified standalone game pack.
 ///
 /// Resolving Worker executables, manifests, and declared pack resources from a
 /// `GamePackLocation` decouples Host runtime loading from `Bundle.main`.
 package struct GamePackLocation: Hashable, Sendable {
-    private enum Layout: Hashable, Sendable {
-        case standalonePack(root: URL, manifest: GamePackManifest)
-        case bundled(moduleID: String, workerExecutable: URL, manifestURL: URL, resourceRoot: URL)
-    }
-
-    private let layout: Layout
+    package let rootURL: URL
+    package let manifest: GamePackManifest
     let workbench: GamePackWorkbench?
 
-    private init(layout: Layout, workbench: GamePackWorkbench? = nil) {
-        self.layout = layout
+    private init(rootURL: URL, manifest: GamePackManifest, workbench: GamePackWorkbench?) {
+        self.rootURL = rootURL
+        self.manifest = manifest
         self.workbench = workbench
     }
 
-    package static func == (lhs: Self, rhs: Self) -> Bool { lhs.layout == rhs.layout }
-    package func hash(into hasher: inout Hasher) { hasher.combine(layout) }
+    package static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rootURL == rhs.rootURL && lhs.manifest == rhs.manifest
+    }
+    package func hash(into hasher: inout Hasher) {
+        hasher.combine(rootURL)
+        hasher.combine(manifest)
+    }
 
     /// Validates an on-disk standalone game pack before trusting its manifest,
     /// Worker binary path, or declared resources.
@@ -34,89 +36,17 @@ package struct GamePackLocation: Hashable, Sendable {
             supportedCoreCapabilities: supportedCoreCapabilities
         )
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
-        return GamePackLocation(layout: .standalonePack(root: root, manifest: checked.manifest), workbench: checked.workbench)
+        return GamePackLocation(rootURL: root, manifest: checked.manifest, workbench: checked.workbench)
     }
 
-    /// Resolves the legacy in-bundle layout (`Contents/Helpers/<id>-worker` and
-    /// `Contents/Resources/Modules/<id>/`) inside an `.app` bundle.
-    package static func bundled(
-        moduleID: String,
-        contentsURL: URL = Bundle.main.bundleURL.appendingPathComponent("Contents")
-    ) -> GamePackLocation {
-        let cleanContents = contentsURL.standardizedFileURL
-        return GamePackLocation(
-            layout: .bundled(
-                moduleID: moduleID,
-                workerExecutable: cleanContents.appendingPathComponent("Helpers/\(moduleID)-worker", isDirectory: false),
-                manifestURL: cleanContents.appendingPathComponent(
-                    "Resources/Modules/\(moduleID)/module.json",
-                    isDirectory: false
-                ),
-                resourceRoot: cleanContents.appendingPathComponent(
-                    "Resources/Modules/\(moduleID)",
-                    isDirectory: true
-                )
-            )
-        )
-    }
+    package var moduleID: String { manifest.id }
+    package var manifestURL: URL { rootURL.appendingPathComponent(GamePackManifest.fileName) }
+    package var workerExecutableURL: URL { rootURL.appendingPathComponent(manifest.worker.path) }
 
-    package var moduleID: String {
-        switch layout {
-        case .standalonePack(_, let manifest):
-            return manifest.id
-        case .bundled(let moduleID, _, _, _):
-            return moduleID
-        }
-    }
-
-    package var rootURL: URL {
-        switch layout {
-        case .standalonePack(let root, _):
-            return root
-        case .bundled(_, _, _, let resourceRoot):
-            return resourceRoot
-        }
-    }
-
-    package var manifestURL: URL {
-        switch layout {
-        case .standalonePack(let root, _):
-            return root.appendingPathComponent(GamePackManifest.fileName, isDirectory: false)
-        case .bundled(_, _, let manifestURL, _):
-            return manifestURL
-        }
-    }
-
-    package var workerExecutableURL: URL {
-        switch layout {
-        case .standalonePack(let root, let manifest):
-            return root.appendingPathComponent(manifest.worker.path, isDirectory: false)
-        case .bundled(_, let workerExecutable, _, _):
-            return workerExecutable
-        }
-    }
-
-    package var manifest: GamePackManifest? {
-        switch layout {
-        case .standalonePack(_, let manifest):
-            return manifest
-        case .bundled:
-            return nil
-        }
-    }
-
-    /// Returns a readable regular non-symlink resource URL inside this location.
-    /// Standalone packs additionally restrict lookups to resources declared in `pack.json`.
+    /// A resource must be declared and a readable regular non-symlink file.
     package func resourceURL(relativePath: String) -> URL? {
-        guard Self.isSafeRelativePath(relativePath) else { return nil }
-        switch layout {
-        case .standalonePack(let root, let manifest):
-            guard manifest.resources.contains(relativePath) else { return nil }
-            return Self.resolveRegularFile(under: root, relativePath: relativePath)
-        case .bundled(let moduleID, _, _, let resourceRoot):
-            guard Self.isSafeSegment(moduleID) else { return nil }
-            return Self.resolveRegularFile(under: resourceRoot, relativePath: relativePath)
-        }
+        guard Self.isSafeRelativePath(relativePath), manifest.resources.contains(relativePath) else { return nil }
+        return Self.resolveRegularFile(under: rootURL, relativePath: relativePath)
     }
 
     package func resourceData(relativePath: String) -> Data? {
@@ -130,34 +60,11 @@ package struct GamePackLocation: Hashable, Sendable {
             maximum: MGTModuleManifestContract.hostProtocolVersion
         )
     ) throws -> GameModuleDescriptor {
-        guard let manifest else {
-            throw GamePackValidationError.unreadableManifest(
-                "Bundled location '\(moduleID)' does not provide a pack.json manifest."
-            )
-        }
         return try manifest.makeDescriptor(coreHostRange: coreHostRange)
     }
 
     package func makeCommandAdmissionTable() throws -> TrainerCommandAdmissionTable {
-        guard let manifest else {
-            throw GamePackValidationError.unreadableManifest(
-                "Bundled location '\(moduleID)' does not provide a pack.json manifest."
-            )
-        }
         return try manifest.makeCommandAdmissionTable()
-    }
-
-    private static func isSafeSegment(_ value: String) -> Bool {
-        guard !value.isEmpty,
-              value != ".",
-              value != "..",
-              !value.contains("/"),
-              !value.contains("\\"),
-              !value.contains("\0")
-        else {
-            return false
-        }
-        return true
     }
 
     private static func isSafeRelativePath(_ value: String) -> Bool {

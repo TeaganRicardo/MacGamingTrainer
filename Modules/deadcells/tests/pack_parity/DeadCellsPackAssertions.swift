@@ -34,9 +34,7 @@ enum DeadCellsPackAssertions {
                     control: (String) -> NativeAccessibilityControl?, text: (String) -> Bool) throws {
         let model = context.model
         let save = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/save/user_0.dat")
-        let fixtures = home.appendingPathComponent("DeadCellsPackFixtures", isDirectory: true)
-        let source = fixtures.appendingPathComponent("input.pak"), destination = fixtures.appendingPathComponent("export", isDirectory: true)
-        let originalSave = try Data(contentsOf: save), originalArchive = try Data(contentsOf: source)
+        let originalSave = try Data(contentsOf: save)
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
         func press(_ id: String) {
             wait("the \(id) control") { control(id).map { $0.enabled && $0.press() } == true }
@@ -127,49 +125,6 @@ enum DeadCellsPackAssertions {
         context.saveManager.refresh()
         wait("the verified pre-edit backup") { !context.saveManager.busy && context.saveManager.snapshots.contains(where: \.valid) }
 
-        // The same bounded native Workshop window works in a Core-only
-        // installation. A system source/destination panel supplies these
-        // fixture paths; the actual native field and preview button commit.
-        guard let fileTool = model.workbench.management?.fileTransform,
-              model.fileTransformIssue(fileTool) == nil else { fail("Offline Workshop is missing or inadmissible") }
-        let transform = model.makeFileTransform(fileTool)
-        let workshopWindow = context.toolWindows.open(id: "file-transform", title: localization.string(fileTool.key("title")),
-                                                      localization: localization, theme: .standard) {
-            TrainerToolWindowContent(canClose: { !transform.busy }) { TrainerFileTransformWindow(state: transform) }
-        }
-        func healthField(_ view: NSView) -> NSTextField? {
-            if let field = view as? NSTextField, field.accessibilityIdentifier() == "deadcells.workshop.health" { return field }
-            return view.subviews.lazy.compactMap { healthField($0) }.first
-        }
-        func workshopButton(_ role: String) -> NativeAccessibilityControl? {
-            workshopWindow.contentView.flatMap { view in
-                nativeAccessibilityControls(view).first { $0.identifier == fileTool.key(role) }
-            }
-        }
-        transform.read(source)
-        wait("the actual Workshop catalogue and neutral native field") {
-            transform.catalog?.sourcePath == source.path && !transform.busy &&
-                workshopWindow.contentView.flatMap(healthField)?.stringValue == "100" && workshopButton("export")?.enabled == false
-        }
-        guard let field = workshopWindow.contentView.flatMap(healthField), workshopWindow.makeFirstResponder(field),
-              let textEditor = field.currentEditor() as? NSTextView else { fail("Workshop field was not mounted") }
-        textEditor.selectAll(nil)
-        textEditor.insertText("200%", replacementRange: textEditor.selectedRange())
-        guard workshopWindow.makeFirstResponder(nil) else { fail("Workshop native edit failed") }
-        wait("the typed preview button") { field.stringValue == "200" && workshopButton("preview")?.enabled == true }
-        guard workshopButton("preview")?.press() == true else { fail("Workshop preview was not sent") }
-        wait("actual PAK preview") { !transform.busy && transform.preview?.edits == ["health": .number(2)] }
-        guard transform.preview?.report.changed["health"] == 1, try Data(contentsOf: source) == originalArchive else {
-            fail("Workshop preview changed the input or had no effect")
-        }
-        transform.export(source, destination, transform.preview!.edits)
-        wait("actual PAK export receipt") { !transform.busy && transform.receipt?.ruleCount == 1 }
-        let expectedParent = destination.resolvingSymlinksInPath().standardizedFileURL
-        guard let folder = transform.receipt?.currentFolder, folder.deletingLastPathComponent().path == expectedParent.path,
-              Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) == ["res.pak", "settings.json"],
-              try Data(contentsOf: source) == originalArchive else { fail("Workshop export was not the expected independent transaction") }
-        context.toolWindows.closeAll()
-        wait("the offline Workshop window closes") { !context.toolWindows.hasOpenWindows && !context.session.currentStatus.busy }
         DeadCellsPackOfflineNumeric.run(model: model, context: context, localization: localization)
         DeadCellsPackNativeLayout.run(home: home, model: model, context: context, localization: localization)
         try DeadCellsPackLiveJourney.run(home: home, signed: context, localization: localization)

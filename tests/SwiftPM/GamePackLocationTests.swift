@@ -301,46 +301,18 @@ final class GamePackLocationTests: XCTestCase {
         XCTAssertFalse(client.isStarted)
     }
 
-    func testBundledPackLocationResolvesPathsAndRefusesSymlinkOrProjection() throws {
-        let temp = try makeTempDirectory(prefix: "mgt-pack-loc-bundled-")
+    func testOldAppBundleLayoutIsNotAStandalonePack() throws {
+        let temp = try makeTempDirectory(prefix: "mgt-pack-loc-old-app-")
         defer { try? FileManager.default.removeItem(at: temp) }
-        let contents = temp.appendingPathComponent("App.app/Contents", isDirectory: true)
-        let helpers = contents.appendingPathComponent("Helpers", isDirectory: true)
-        let moduleDir = contents.appendingPathComponent("Resources/Modules/sample_mod", isDirectory: true)
-        try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: moduleDir, withIntermediateDirectories: true)
-
-        let regularLocale = moduleDir.appendingPathComponent("sample.en.json")
-        try Data(#"{"entries":{"sample.title":"Title"}}"#.utf8).write(to: regularLocale)
-        let outside = temp.appendingPathComponent("outside.json")
-        try Data(#"{"secret":true}"#.utf8).write(to: outside)
-        try FileManager.default.createSymbolicLink(
-            at: moduleDir.appendingPathComponent("linked.json"),
-            withDestinationURL: outside
-        )
-
-        let bundled = GamePackLocation.bundled(moduleID: "sample_mod", contentsURL: contents)
-        XCTAssertEqual(bundled.moduleID, "sample_mod")
-        XCTAssertEqual(bundled.workerExecutableURL, contents.appendingPathComponent("Helpers/sample_mod-worker"))
-        XCTAssertEqual(bundled.manifestURL, contents.appendingPathComponent("Resources/Modules/sample_mod/module.json"))
-        XCTAssertEqual(bundled.rootURL, moduleDir)
-        XCTAssertNil(bundled.manifest)
-        XCTAssertEqual(bundled.resourceURL(relativePath: "sample.en.json"), regularLocale.resolvingSymlinksInPath())
-        XCTAssertNil(bundled.resourceURL(relativePath: "linked.json"))
-        XCTAssertNil(bundled.resourceURL(relativePath: "../escape"))
-
-        XCTAssertThrowsError(try bundled.makeDescriptor()) { error in
-            guard case GamePackValidationError.unreadableManifest = error else {
-                return XCTFail("Expected .unreadableManifest, got \(error)")
-            }
+        let contents = temp.appendingPathComponent("App.app/Contents")
+        let helper = contents.appendingPathComponent("Helpers/sample_mod-worker")
+        let module = contents.appendingPathComponent("Resources/Modules/sample_mod/module.json")
+        for file in [helper, module] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("old bundled file".utf8).write(to: file)
         }
-        XCTAssertThrowsError(try bundled.makeCommandAdmissionTable()) { error in
-            guard case GamePackValidationError.unreadableManifest = error else {
-                return XCTFail("Expected .unreadableManifest, got \(error)")
-            }
+        XCTAssertThrowsError(try GamePackLocation.loadStandalonePack(at: contents)) { error in
+            XCTAssertEqual(error as? GamePackValidationError, .missingFile("pack.json"))
         }
-
-        let badIDLocation = GamePackLocation.bundled(moduleID: "../escape", contentsURL: contents)
-        XCTAssertNil(badIDLocation.resourceURL(relativePath: "sample.en.json"))
     }
 }

@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import struct
+import shutil
 import tempfile
 
 if sys.platform != "darwin":
@@ -56,11 +57,9 @@ def _launch_save_journey(
     journey: str,
 ):
     temp = tempfile.TemporaryDirectory(prefix=prefix)
-    contents = Path(temp.name) / "Contents"
-    base = contents / "Resources/Modules/hades2"
-    base.mkdir(parents=True)
-    helpers = contents / "Helpers"
-    helpers.mkdir()
+    base = Path(temp.name) / "fixture"
+    base.mkdir()
+    package = Path(temp.name) / "HadesII.mgtpack"
     (base / ".fixture-owned").touch()
     home = base / "home"
     home.mkdir()
@@ -69,10 +68,11 @@ def _launch_save_journey(
         HOME=str(home),
         CFFIXED_USER_HOME=str(home),
         MGT_SAVE_JOURNEY_FIXTURE=str(base),
-        MGT_SAVE_JOURNEY_CONTENTS=str(contents),
+        MGT_SAVE_JOURNEY_PACK=str(package),
         MGT_SAVE_JOURNEY_KIND=kind,
     )
     stage(base, kind, FIXTURES.parents[1])
+    shutil.copy2(FIXTURES.parents[1] / "commands.json", base / "declared-commands.json")
     result = launch_fixture(
         [str(binary), FixtureWorker(str(binary.with_name("hades2-save-worker"))), str(base / "module.json")],
         cwd=ROOT,
