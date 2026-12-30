@@ -370,7 +370,9 @@ while let line = readLine() {
         case "restore_desired": reply = try preferences.restore(params)
         case "set_desired": reply = try preferences.set(params)
         case "disable_all": reply = preferences.commit(DeadCellsPreferences.defaults)
-        default: reply = fixtureReply(try controller.dispatch(command, params: params, requestID: "host-request",
+        default:
+            guard let liveCommand = DeadCellsLiveCommand(rawValue: command) else { throw DeadCellsPreferences.invalid }
+            reply = fixtureReply(try controller.dispatch(liveCommand, params: params, requestID: "host-request",
                                                            preferences: &preferences), command: command, params: params)
         }
         emit(["ok": true, "result": reply.payload, "target": reply.target, "desired": preferences.desired])

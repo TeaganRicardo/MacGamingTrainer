@@ -1,5 +1,7 @@
 """Reset only the pinned game's ordinary, still-equipped skill after use."""
 
+from opcode_patch import instruction
+
 NO_SKILL_COOLDOWN_ACTION = 127
 HERO_ON_ACTIVE_SKILL = 4603
 _START_COOLDOWN = 14
@@ -8,16 +10,12 @@ _STOCK_TRANSFORM_EXIT = {"cond": 26, "offset": 4}
 _STOCK_RETURN = {"ret": 9}
 
 
-def _shape(operation):
-    return operation.op, {key: value.value for key, value in operation.df.items()}
-
-
 def install_no_skill_cooldown(code, encode, enabled_global: int) -> int:
     """Use stock completion once, without calling the manager's saved-state reset."""
     function = code.fn(HERO_ON_ACTIVE_SKILL)
-    if (len(function.ops) != 71 or _shape(function.ops[_START_COOLDOWN]) != ("Call2", _STOCK_START)
-            or _shape(function.ops[65]) != ("JFalse", _STOCK_TRANSFORM_EXIT)
-            or _shape(function.ops[-1]) != ("Ret", _STOCK_RETURN)
+    if (len(function.ops) != 71 or instruction(function.ops[_START_COOLDOWN]) != ("Call2", _STOCK_START)
+            or instruction(function.ops[65]) != ("JFalse", _STOCK_TRANSFORM_EXIT)
+            or instruction(function.ops[-1]) != ("Ret", _STOCK_RETURN)
             or code.global_types[enabled_global].value != 7):
         raise ValueError("The native Dead Cells active-skill cooldown tail does not match.")
 

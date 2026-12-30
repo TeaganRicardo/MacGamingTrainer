@@ -1,6 +1,6 @@
 """Remove only the generic hostile mob hit impulse, not native bump effects."""
 
-from crashlink.core import tIndex
+from hl_bytecode import tIndex
 
 HERO_ON_DAMAGE = 2017
 _HIT_CALL = 835

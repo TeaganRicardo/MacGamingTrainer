@@ -109,7 +109,7 @@ final class DeadCellsPackSession {
         if let controller { unresolved = try controller.unresolvedEffects() }
     }
 
-    private func send(_ controller: DeadCellsLiveController?, _ command: String, _ params: Fields,
+    private func send(_ controller: DeadCellsLiveController?, _ command: DeadCellsLiveCommand, _ params: Fields,
                       requestID: String, prefs: inout DeadCellsPreferences) throws -> DeadCellsLiveState {
         guard let controller else { throw WorkerFailure("not_connected", "deadcells.status.connectionUnavailable") }
         do {
@@ -118,7 +118,7 @@ final class DeadCellsPackSession {
             return reply
         } catch let failure as WorkerFailure where failure.outcomeUnknown || failure.earlierAction
                 || ["not_connected", "observation_unavailable", "restart_required", "runtime_not_ready"].contains(failure.code)
-                || (["live_state", "live_observe"].contains(command) && failure.code == "incompatible") {
+                || ([.state, .observe].contains(command) && failure.code == "incompatible") {
             // stateForError carries a retired (never live) snapshot for the
             // failed operation. Do not leave a previously ready page active.
             endedWait = failure
@@ -151,7 +151,7 @@ final class DeadCellsPackSession {
         guard controller != nil else { live = nil; detached = false; return report(prefs) }
         let reply: DeadCellsLiveState
         do {
-            reply = try send(controller, attaching ? "live_state" : "live_observe", [:], requestID: requestID, prefs: &prefs)
+            reply = try send(controller, attaching ? .state : .observe, [:], requestID: requestID, prefs: &prefs)
         } catch let failure as WorkerFailure where waiting && (failure.outcomeUnknown || failure.code == "restart_required") {
             // A page that still waits would ask this process again at every signal.
             // Core itself keeps the reason of an unknown outcome.
@@ -170,7 +170,7 @@ final class DeadCellsPackSession {
                 // executed. Fresh explicit controls remain available.
                 prefs.markPending(false)
             } else if attaching {
-                _ = try send(controller, "live_apply_preferences", ["pid": pid, "runId": runID],
+                _ = try send(controller, .applyPreferences, ["pid": pid, "runId": runID],
                              requestID: requestID, prefs: &prefs)
             }
         }
@@ -197,14 +197,14 @@ final class DeadCellsPackSession {
             return try observeGame(controller, attaching: true, requestID: request.id, prefs: &prefs)
         case "pack_launch":
             try ensureEmpty(params)
-            let reply = try send(controller, "live_launch", [:], requestID: request.id, prefs: &prefs)
+            let reply = try send(controller, .launch, [:], requestID: request.id, prefs: &prefs)
             return report(prefs, scope: reply.scope)
         case "pack_disconnect", "pack_quit":
             try ensureEmpty(params)
             let priorPID = live?.pid
             if ready && (request.command != "pack_quit" || workbench(prefs).hasActiveEffects) {
                 do {
-                    _ = try send(controller, "live_disable", [:], requestID: request.id, prefs: &prefs)
+                    _ = try send(controller, .disable, [:], requestID: request.id, prefs: &prefs)
                     // Local release is still possible when the game did not
                     // confirm cleanup. Never report that it did.
                     if !workbench(prefs).effectsCleared {
@@ -235,7 +235,7 @@ final class DeadCellsPackSession {
                 return report(prefs, scope: .independent)
             }
             do {
-                _ = try send(controller, "live_disable", ["resetDesired": true], requestID: request.id, prefs: &prefs)
+                _ = try send(controller, .disable, ["resetDesired": true], requestID: request.id, prefs: &prefs)
             } catch {
                 endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
                 throw error
@@ -312,7 +312,7 @@ final class DeadCellsPackSession {
         return Admitted(id: id, owner: owner, inputs: inputs, controls: controls)
     }
 
-    private func nativeAction(_ action: Admitted) throws -> (String, Fields) {
+    private func nativeAction(_ action: Admitted) throws -> (DeadCellsLiveCommand, Fields) {
         let (id, owner, inputs, controls) = (action.id, action.owner, action.inputs, action.controls)
         func choice(_ controlID: String, value: Any?) throws {
             guard let id = value as? String,
@@ -320,7 +320,7 @@ final class DeadCellsPackSession {
                       $0["id"] as? String == id && $0["enabled"] as? Bool != false
                   }) == true else { throw WorkerFailure("invalid_value", "deadcells.live.actionUnavailable") }
         }
-        func only(_ allowed: Set<String>, _ command: String, _ extra: Fields = [:], ownerKeys: [String] = []) throws -> (String, Fields) {
+        func only(_ allowed: Set<String>, _ command: DeadCellsLiveCommand, _ extra: Fields = [:], ownerKeys: [String] = []) throws -> (DeadCellsLiveCommand, Fields) {
             guard Set(inputs.keys) == allowed else { throw DeadCellsPreferences.invalid }
             var params = extra
             for key in ownerKeys { params[key] = owner[key] }
@@ -328,14 +328,14 @@ final class DeadCellsPackSession {
             return (command, params)
         }
         if let field = DeadCellsPackWorkbench.lockFields[id] {
-            return try only(["value"], "live_set", ["lockField": field],
+            return try only(["value"], .set, ["lockField": field],
                             ownerKeys: DeadCellsMetricLocks.runFields.contains(field) ? ["runId", "metricOwner"] : ["runId"])
         }
         if let setting = DeadCellsPackWorkbench.settings.first(where: { $0.id == id }) {
-            return try only(["value"], "live_set", ["field": setting.field])
+            return try only(["value"], .set, ["field": setting.field])
         }
         if let metric = DeadCellsPackWorkbench.metrics.first(where: { $0.id == id && $0.editable }) {
-            return try only(["value"], "live_set", ["field": metric.field],
+            return try only(["value"], .set, ["field": metric.field],
                             ownerKeys: DeadCellsLiveFields.metricOwnerFields.contains(metric.field) ? ["runId", "metricOwner"] : [])
         }
         // The local subject is sent explicitly with the common rendered
@@ -345,8 +345,8 @@ final class DeadCellsPackSession {
             return try JSONDecoder().decode(WorkbenchState.Control.self,
                                              from: JSONSerialization.data(withJSONObject: fields))
         }
-        func equipment(_ allowed: Set<String>, _ command: String, choice input: String? = nil,
-                       key: String? = nil) throws -> (String, Fields) {
+        func equipment(_ allowed: Set<String>, _ command: DeadCellsLiveCommand, choice input: String? = nil,
+                       key: String? = nil) throws -> (DeadCellsLiveCommand, Fields) {
             guard Set(inputs.keys) == allowed.union(["slot"]),
                   let slot = inputs["slot"] as? String,
                   let slots = owner["slots"] as? [String: Int],
@@ -368,21 +368,21 @@ final class DeadCellsPackSession {
         let run = ["runId"], scene = ["runId", "sceneId"], item = ["runId", "slot", "token"]
         let profile = ["runId", "profileGeneration"]
         switch id {
-        case "ammo", "ammoSecondary": return try only(["value"], "live_set", ["field": "ammo"], ownerKeys: item)
-        case "liftCurse": return try only([], "live_set", ["field": "curseCounter", "value": 0], ownerKeys: ["runId", "metricOwner"])
-        case "clearMalaise": return try only([], "live_set", ["field": "heroInfection", "value": 0],
+        case "ammo", "ammoSecondary": return try only(["value"], .set, ["field": "ammo"], ownerKeys: item)
+        case "liftCurse": return try only([], .set, ["field": "curseCounter", "value": 0], ownerKeys: ["runId", "metricOwner"])
+        case "clearMalaise": return try only([], .set, ["field": "heroInfection", "value": 0],
                                             ownerKeys: ["runId", "metricOwner"])
-        case "refillFlasks": return try only([], "live_refill_flasks", ownerKeys: run)
-        case "addScroll": return try only([], "live_add_scroll", ownerKeys: run)
-        case "revealMap": return try only([], "live_encounter", ["action": "reveal"], ownerKeys: scene)
-        case "activateTeleporters": return try only([], "live_encounter", ["action": "teleporters"], ownerKeys: scene)
-        case "teleportToExit": return try only(["id"], "live_encounter", ["action": "exit"], ownerKeys: scene)
-        case "refreshShop": return try only([], "live_refresh_shop", ownerKeys: scene)
-        case "restockShop": return try only([], "live_restock_shop", ownerKeys: scene)
-        case "removeMutation": return try only(["id"], "live_mutation", ["action": "remove"], ownerKeys: run)
+        case "refillFlasks": return try only([], .refillFlasks, ownerKeys: run)
+        case "addScroll": return try only([], .addScroll, ownerKeys: run)
+        case "revealMap": return try only([], .encounter, ["action": "reveal"], ownerKeys: scene)
+        case "activateTeleporters": return try only([], .encounter, ["action": "teleporters"], ownerKeys: scene)
+        case "teleportToExit": return try only(["id"], .encounter, ["action": "exit"], ownerKeys: scene)
+        case "refreshShop": return try only([], .refreshShop, ownerKeys: scene)
+        case "restockShop": return try only([], .restockShop, ownerKeys: scene)
+        case "removeMutation": return try only(["id"], .mutation, ["action": "remove"], ownerKeys: run)
         case "acquireMutation":
             // The group only narrows the picker; do not send it to the game.
-            let (_, params) = try only(["id", "group"], "live_mutation", ["action": "add"], ownerKeys: run)
+            let (_, params) = try only(["id", "group"], .mutation, ["action": "add"], ownerKeys: run)
             guard let identifier = inputs["id"] as? String, let group = inputs["group"] as? String,
                   let choice = live?.presentation?.mutationChoices.first(where: { $0.id == identifier }) else {
                 throw DeadCellsPreferences.invalid
@@ -390,40 +390,40 @@ final class DeadCellsPackSession {
             let category = (choice.category ?? "").lowercased()
             let actual = ["brutality", "tactics", "survival"].contains(category) ? category : "general"
             guard actual == group else { throw DeadCellsPreferences.invalid }
-            return ("live_mutation", params.filter { $0.key != "group" })
-        case "resetMutations": return try only([], "live_reset_mutations", ownerKeys: run)
-        case "gearLevel": return try equipment(["level"], "live_gear_level")
+            return (.mutation, params.filter { $0.key != "group" })
+        case "resetMutations": return try only([], .resetMutations, ownerKeys: run)
+        case "gearLevel": return try equipment(["level"], .gearLevel)
         case "quality":
-            var (_, params) = try equipment(["quality"], "live_gear_quality", choice: "gearQualityInput", key: "quality")
+            var (_, params) = try equipment(["quality"], .gearQuality, choice: "gearQualityInput", key: "quality")
             guard let text = inputs["quality"] as? String, let quality = Int(text), String(quality) == text else { throw DeadCellsPreferences.invalid }
-            params["quality"] = quality; return ("live_gear_quality", params)
-        case "makeLegendary": return try equipment([], "live_make_legendary")
-        case "reforge": return try equipment([], "live_reforge")
+            params["quality"] = quality; return (.gearQuality, params)
+        case "makeLegendary": return try equipment([], .makeLegendary)
+        case "reforge": return try equipment([], .reforge)
         case "setModifier":
-            var (_, params) = try equipment(["id"], "live_affix", choice: "modifierChoice", key: "id")
+            var (_, params) = try equipment(["id"], .affix, choice: "modifierChoice", key: "id")
             guard let choice = inputs["id"] as? String, let split = choice.firstIndex(of: ":"),
                   ["add", "remove"].contains(String(choice[..<split])), choice.index(after: split) != choice.endIndex else {
                 throw DeadCellsPreferences.invalid
             }
             params["action"] = String(choice[..<split]); params["id"] = String(choice[choice.index(after: split)...])
-            return ("live_affix", params)
+            return (.affix, params)
         case "acquireEquipment":
             try choice("spawnChoice", value: inputs["id"])
             try choice("spawnQuality", value: inputs["quality"])
-            var (_, params) = try only(["id", "level", "quality"], "live_spawn_equipment", ownerKeys: scene)
+            var (_, params) = try only(["id", "level", "quality"], .spawnEquipment, ownerKeys: scene)
             guard let text = inputs["quality"] as? String, let quality = Int(text), String(quality) == text else { throw DeadCellsPreferences.invalid }
-            params["quality"] = quality; return ("live_spawn_equipment", params)
+            params["quality"] = quality; return (.spawnEquipment, params)
         case "wearOutfit", "wearHead":
-            return try only(["id"], id == "wearOutfit" ? "live_outfit" : "live_head", ownerKeys: ["runId", "generation"])
+            return try only(["id"], id == "wearOutfit" ? .outfit : .head, ownerKeys: ["runId", "generation"])
         case "unlockRune":
             try choice("unlockRuneChoice", value: inputs["runeId"])
-            return try only(["runeId"], "live_grant_rune", ownerKeys: profile)
+            return try only(["runeId"], .grantRune, ownerKeys: profile)
         case "unlockBlueprint", "unlockOutfit":
             guard let identifier = inputs["id"] as? String,
                   let choices = live?.presentation?.blueprintChoices,
                   choices.contains(where: { $0.id == identifier && $0.category == (id == "unlockBlueprint" ? "gear" : "outfit") }) else { throw DeadCellsPreferences.invalid }
-            return try only(["id"], "live_blueprint_discovery", ["action": "discover"], ownerKeys: profile)
-        case "collectorProgress": return try only([], "live_complete_collector", ownerKeys: profile + ["menuID", "id"])
+            return try only(["id"], .blueprintDiscovery, ["action": "discover"], ownerKeys: profile)
+        case "collectorProgress": return try only([], .completeCollector, ownerKeys: profile + ["menuID", "id"])
         default: throw DeadCellsPreferences.invalid
         }
     }
