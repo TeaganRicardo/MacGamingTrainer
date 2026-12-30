@@ -242,12 +242,40 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
         }
         return shown("host.game." + id) && shown("trainer.section.fixture.6")
     }
+    // The workbench retains several other scroll views. Locate this one
+    // through the actual game button before checking its size and clipping.
+    func sidebar(_ id: String) -> NSScrollView {
+        let controls = nativeAccessibilityControls(host)
+        guard let game = controls.first(where: { $0.identifier == "host.game." + id && $0.enabled }) else {
+            fail("missing sidebar game \(id) in \(host.bounds)")
+        }
+        let center = NSPoint(x: game.frame.midX, y: game.frame.midY)
+        let point = window.convertPoint(fromScreen: center)
+        let hit = host.hitTest(host.superview?.convert(point, from: nil) ?? point)
+        guard let scroll = (hit as? NSScrollView) ?? hit?.enclosingScrollView,
+              let document = scroll.documentView else {
+            fail("missing sidebar viewport for \(id), host \(host.bounds), game \(game.frame), hit \(String(describing: hit))")
+        }
+        let frame = scroll.convert(scroll.bounds, to: host)
+        let clip = scroll.contentView
+        let viewport = window.convertToScreen(clip.convert(clip.visibleRect, to: nil))
+        guard frame.minX == host.bounds.minX, frame.width == TrainerTheme.standard.sidebarWidth,
+              document.bounds.height > clip.bounds.height, viewport.contains(game.frame),
+              controls.contains(where: {
+                  $0.identifier == "trainer.section.fixture.6" && $0.enabled && !$0.frame.isEmpty && viewport.contains($0.frame)
+              }) else {
+            fail("sidebar \(id) style \(scroll.scrollerStyle) scale \(window.backingScaleFactor), host \(host.bounds), " +
+                 "frame \(frame), clip \(clip.bounds), document \(document.bounds), viewport \(viewport), game \(game.frame)")
+        }
+        return scroll
+    }
     for language: TrainerPresentationLanguage in [.en, .zhCN] {
         localization.language = language
         for id in [last, first] {
             application.selectedGameID = id
             pump(TrainerMotion.duration(.disclosure))
             waitWindow(host, message: "expanded sidebar card for \(id) in \(language)") { visible(id) }
+            _ = sidebar(id)
             if id == last {
                 pump(TrainerMotion.duration(.disclosure))
                 for size in [NSSize(width: originalSize.width, height: height), originalSize] {
@@ -255,16 +283,14 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
                     waitWindow(host, message: "last sidebar section at \(size.height) in \(language)") {
                         abs(host.bounds.height - size.height) < 1 && visible(id)
                     }
+                    _ = sidebar(id)
                 }
             }
         }
     }
     // Browsing the other cards must not cause a selection or snap back.
-    func sidebar(_ view: NSView) -> NSScrollView? {
-        if let scroll = view as? NSScrollView, scroll.bounds.width == TrainerTheme.standard.sidebarWidth { return scroll }
-        return view.subviews.lazy.compactMap(sidebar).first
-    }
-    guard let scroll = sidebar(host), let document = scroll.documentView else { fail("missing sidebar viewport") }
+    let scroll = sidebar(first)
+    guard let document = scroll.documentView else { fail("sidebar lost its document") }
     let clip = scroll.contentView
     clip.scroll(to: NSPoint(x: 0, y: document.bounds.height - clip.bounds.height))
     scroll.reflectScrolledClipView(clip)
@@ -272,7 +298,7 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
     guard let button = namedNativeControl(host, role: "AXButton", name: "host.game." + last) else {
         fail("missing last sidebar game")
     }
-    check(application.selectedGameID == first && window.convertToScreen(host.convert(host.bounds, to: nil)).contains(button.frame),
+    check(application.selectedGameID == first && window.convertToScreen(clip.convert(clip.visibleRect, to: nil)).contains(button.frame),
           "manual sidebar scrolling lost the last game or changed the selection")
     check(button.press(), "scrolled game was not selectable")
     waitWindow(host, message: "last sidebar selection") { application.selectedGameID == last && visible(last) }

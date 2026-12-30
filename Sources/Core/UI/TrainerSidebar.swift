@@ -241,6 +241,9 @@ struct TrainerSidebar<Card: View>: View {
                         card
                         Spacer()
                     }
+                    // A permanent scrollbar takes space inside the sidebar.
+                    // Let the cards yield that width instead of displacing it.
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, theme.sidebarPadding)
                     .padding(.bottom, theme.sidebarPadding)
                     .padding(.top, unifiedTopBar ? 0 : theme.sidebarPadding)
