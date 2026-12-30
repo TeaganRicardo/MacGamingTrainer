@@ -26,10 +26,3 @@ def build_fixture_worker(
         env["SDKROOT"] = sdk
     subprocess.run(["bash", BUILD_TOOL, "build-fixture-worker", root, game_id, output.absolute(),
                     "release" if optimize else "debug", scratch.absolute()], env=env, check=True)
-
-
-def stage_worker_runtime(root: Path, selection: str, resources: Path, *, plan: Path | None = None) -> None:
-    result = subprocess.run(["bash", BUILD_TOOL, "stage-fixture-runtime", root, selection, resources,
-                             *([plan] if plan is not None else [])], capture_output=True, text=True)
-    if result.returncode:
-        raise AssertionError(result.stdout + result.stderr)
