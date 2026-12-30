@@ -10,6 +10,7 @@ extension SelectedWorkerAdapter {
             switch mode {
             case "investigation-evidence": try checkInvestigation()
             case "quest-reward-labels": try checkRewardLabels()
+            case "save-provider": try saveProvider()
             #if HADES2_HISTORY_VISITS
             case "history-work": try Hades2HistoryVisitProbe.profile(WorkerConfiguration.base)
             case "history-lookups": try Hades2HistoryVisitProbe.lookups(WorkerConfiguration.base)

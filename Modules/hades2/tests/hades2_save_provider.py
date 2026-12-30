@@ -4,15 +4,11 @@ import json
 import os
 from pathlib import Path
 import struct
-import sys
 import tempfile
 import zlib
 
-ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests"))
-
+from hades2_test_resources import localization_files
 from macos_fixture_policy import launch_fixture
-from offline_save_provider_build import build_offline_save_provider
 
 
 def saves():
@@ -97,7 +93,6 @@ def saves():
 def exercise(binary):
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-slots-") as directory:
         cases = Path(directory) / "cases"
-        created = "2026-12-13T01:25:13Z"
         expected = []
         for index, (name, data, delta, roots, result) in enumerate(saves()):
             for key in roots:
@@ -109,39 +104,14 @@ def exercise(binary):
                     stamp = 1_725_000_000_000_000_000 + (delta if filename == "Profile1.v.sav" else 0)
                     os.utime(path, ns=(stamp, stamp))
             expected.append((name, result))
-        result = launch_fixture([binary, cases, created], journey="hades2_worker_save_provider",
-                                provisional=True, check=True, capture_output=True)
+        result = launch_fixture(
+            [binary, cases, "save-provider"], journey="hades2_worker_save_provider",
+            env=dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps([str(p) for p in localization_files()])),
+            provisional=True, check=True, capture_output=True,
+        )
         actual = json.loads(result.stdout)
         assert len(actual) == len(expected)
         for left, (name, right) in zip(actual, expected):
             assert left == right, (name, left, right)
         print(f"Hades II Swift Save: {len(actual)} active-source and snapshot label cases passed; "
               "112-field owner pagination and bilingual relationship labels passed")
-
-
-if __name__ == "__main__":
-    module = ROOT / "Modules/hades2"
-    fixtures = Path(__file__).with_name("fixtures")
-    with tempfile.TemporaryDirectory(prefix="mgt-hades2-save-provider-") as temporary:
-        binary = build_offline_save_provider(
-            "hades2",
-            "Hades2OfflineSaveProvider",
-            Path(temporary) / "swiftpm",
-            sources=[
-                *(
-                    module / "worker" / name
-                    for name in (
-                        "Hades2SaveEntityPage.swift",
-                        "Hades2SaveHeader.swift",
-                        "Hades2SaveProvider.swift",
-                        "Hades2SaveRelationshipLabels.swift",
-                        "Hades2SaveRelationships.generated.swift",
-                        "Hades2TextIndex.swift",
-                        "Hades2TextRendering.swift",
-                    )
-                ),
-                fixtures / "SaveProviderProbe.swift",
-                fixtures / "offline_save/main.swift",
-            ],
-        )
-        exercise(binary)

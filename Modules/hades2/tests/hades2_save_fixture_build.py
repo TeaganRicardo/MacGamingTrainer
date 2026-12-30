@@ -14,7 +14,7 @@ def compile_journey_worker(output):
     fixtures = MODULE / "tests/fixtures"
     compile_save_fixture(output, [fixtures / name for name in (
         "Hades2JourneyWorker.swift", "Hades2QuestRewardProbe.swift",
-        "Hades2InvestigationProbe.swift", "Hades2HistoryVisitProbe.swift",
+        "Hades2InvestigationProbe.swift", "Hades2HistoryVisitProbe.swift", "SaveProviderProbe.swift",
     )], jsonl=True, history_visits=True)
 
 
