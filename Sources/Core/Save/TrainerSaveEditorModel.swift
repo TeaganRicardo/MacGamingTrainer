@@ -81,7 +81,18 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let limit: Int
         let nextOffset: Int?
 
-        func matches(workspace: String, baseline: String, requestedDomain: String?) -> Bool {
+        func matches(workspace: String, baseline: String, requestedDomain: String?, requestedOffset: Int) -> Bool {
+            // A Pack may keep a whole group together. Its page can begin
+            // earlier or be longer, but must contain the requested row and
+            // advance exactly past its last row. An empty tail can follow a
+            // refresh that reduced the number of results.
+            guard total >= 0, offset >= 0, offset <= requestedOffset, limit >= 0 else { return false }
+            if rows.isEmpty {
+                guard offset >= total else { return false }
+            } else {
+                guard limit > 0, rows.count <= total - offset, requestedOffset - offset < rows.count else { return false }
+            }
+            if let nextOffset, nextOffset != offset + rows.count { return false }
             // Older Packs omit the page's workspace or domain echo. When
             // present, it must identify the same document and selection.
             guard workspaceId?.utf8.elementsEqual(workspace.utf8) != false,
@@ -803,7 +814,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             guard let self else { return }
             guard let payload = TrainerStructuredSaveEditorClient.decode(QueryPayload.self, from: result),
                   self.currentPageScope == scope,
-                  payload.matches(workspace: workspaceID, baseline: baseline, requestedDomain: scope.domainID),
+                  payload.matches(workspace: workspaceID, baseline: baseline, requestedDomain: scope.domainID,
+                                  requestedOffset: pageOffset),
                   let rawRows = result["rows"] as? [[String: Any]], rawRows.count == payload.rows.count else {
                 self.failures["query"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 self.rejectQuery(scope)
@@ -831,10 +843,10 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 return row
             }
             self.total = payload.total
-            self.offset = payload.offset
+            self.offset = min(payload.offset, payload.total)
             self.pageLimit = payload.limit
-            self.nextOffset = payload.nextOffset ?? (payload.offset + payload.rows.count)
-            self.pageHistory = payload.offset == pageOffset && observedNavigation == scope.navigation ? acceptedHistory : []
+            self.nextOffset = self.offset + payload.rows.count
+            self.pageHistory = self.offset == pageOffset && observedNavigation == scope.navigation ? acceptedHistory : []
             self.readyGeneration = baseline
             self.acceptedPageScope = self.currentPageScope
         }

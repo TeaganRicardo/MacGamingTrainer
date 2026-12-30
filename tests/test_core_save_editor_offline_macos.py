@@ -53,6 +53,14 @@ def review():
 def browse_page(params):
     domain, offset, limit = params["domain"], params["offset"], params["limit"]
     folder = params.get("navigation", "root")
+    wrong = Path(__file__).with_name("wrong-query")
+    field = wrong.read_text() if wrong.exists() else ""
+    if field in ("group", "repeat"):
+        assert offset == 12
+        if field == "group":
+            offset, limit = 11, limit + 1
+        else:
+            offset = 0
     total = 0 if params["query"] == "empty" else 30
     rows = []
     for index in range(offset, min(offset + limit, total)):
@@ -77,11 +85,17 @@ def browse_page(params):
         page["breadcrumbs"] = [{"title": "Root", "navigation": "root"}]
         if folder != "root":
             page["breadcrumbs"].append({"title": folder, "navigation": folder})
-    wrong = Path(__file__).with_name("wrong-query")
-    if wrong.exists():
+    if field in ("shrink", "gap"):
+        page.update(total=3 if field == "shrink" else total, limit=0, rows=[], nextOffset=offset)
+    elif field and field not in ("group", "repeat"):
         import unicodedata
-        field = wrong.read_text()
-        if field == "domains":
+        if field == "nextOffset":
+            page["nextOffset"] = offset  # Next would open this same page forever.
+        elif field == "offset":
+            page["offset"] = offset + 1  # Skips the requested row.
+        elif field == "total":
+            page["total"] = len(rows) - 1
+        elif field == "domains":
             page["domains"] = [{"id": "another", "title": "Other"}]
         else:
             target = rows[0] if field.startswith("row.") else page

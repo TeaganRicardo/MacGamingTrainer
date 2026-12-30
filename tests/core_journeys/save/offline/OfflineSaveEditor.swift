@@ -305,14 +305,34 @@ import SwiftUI
         model.selectDomain("café")
         expectTop("café.root.sample.0")
         let wrong = peer.deletingLastPathComponent().appendingPathComponent("wrong-query")
-        for field in ["domain", "row.domain", "domains", "workspaceId", "baselineGeneration", "row.baselineGeneration"] {
+        for field in ["domain", "row.domain", "domains", "workspaceId", "baselineGeneration", "row.baselineGeneration",
+                      "nextOffset", "offset", "total"] {
             try Data(field.utf8).write(to: wrong)
             model.query()
             wait("Refresh with a mismatched \(field)") { !model.queryLoading }
             precondition(model.failures["query"]?.key == "host.saveEditor.invalidResponse", "Accepted \(field)")
             precondition(model.rows.first?.name == "café.root.sample.0" && model.selectedDomain?.title == "Café")
         }
+        for field in ["repeat", "gap"] {
+            try Data(field.utf8).write(to: wrong)
+            model.nextPage()
+            wait("Next returned a \(field)") { !model.queryLoading }
+            precondition(model.failures["query"]?.key == "host.saveEditor.invalidResponse", "Accepted \(field)")
+            precondition(model.rows.first?.name == "café.root.sample.0" && model.offset == 0 && model.canNextPage)
+        }
+        // A group spanning the requested offset is legal, including more
+        // rows than the limit. A later refresh may remove the tail.
+        try Data("group".utf8).write(to: wrong)
+        model.nextPage()
+        wait("Grouped page") { model.canBrowse && model.offset == 11 && model.nextOffset == 24 }
+        precondition(model.rows.count == 13 && model.canPreviousPage && model.canNextPage)
+        try Data("shrink".utf8).write(to: wrong)
+        model.query(offset: model.offset)
+        wait("Shortened results") { model.canBrowse && model.rows.isEmpty && model.total == 3 }
+        precondition(model.canPreviousPage && !model.canNextPage && model.offset == model.total)
         try FileManager.default.removeItem(at: wrong)
+        model.previousPage()
+        expectTop("café.root.sample.0")
         precondition(search.currentEditor() === editor && editor.string == "sample")
         editor.insertText("empty", replacementRange: NSRange(location: 0, length: 6))
         wait("An accepted empty page must still show the no-match message") {

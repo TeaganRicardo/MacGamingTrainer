@@ -431,10 +431,10 @@ package struct TrainerSaveEditorView: View {
     }
 
     private var paging: some View {
-        let start = model.total == 0 ? 0 : model.offset + 1
-        let end = min(model.total, model.offset + model.rows.count)
+        let summary = model.rows.isEmpty ? "0 / \(model.total)"
+            : "\(model.offset + 1)–\(model.offset + model.rows.count) / \(model.total)"
         return TrainerSaveEditorPagingBar(
-            summary: "\(start)–\(end) / \(model.total)",
+            summary: summary,
             previousTitle: text("host.saveEditor.previous"),
             nextTitle: text("host.saveEditor.next"),
             canPrevious: model.canPreviousPage,
