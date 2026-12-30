@@ -53,6 +53,9 @@ def verify_real_core_only_build(root, build_tool):
 
 def verify_core_archive(root, build_tool, source, native_zip):
     """Reuse the producer's exact accepted ZIP, not a second Core build."""
+    fixtures = root / "identity"
+    fixtures.mkdir()
+    verify_build_identity(fixtures, build_tool)
     assert not (source / "Modules").exists()
     assert not (source / "ContractFixtures").exists()
     expected_digest = hashlib.sha256(native_zip.read_bytes()).hexdigest()
@@ -96,7 +99,7 @@ def verify_core_archive(root, build_tool, source, native_zip):
         refused = subprocess.run([build_tool, "verify-module-build", "core-only",
                                   "--dist-dir", str(directory), "--archive", str(prior_zip),
                                   "--linked-sdk", linked_sdk, "--require-python-free", "--require-lldb-free",
-                                  "--verify-host-selection", "--probe-local-swift-workers"],
+                                  "--verify-host-selection"],
                                  cwd=source, env=env, capture_output=True, text=True)
         assert refused.returncode == 2 and reason in refused.stderr, refused.stderr
         assert prior_zip.read_bytes() == prior and stat.S_IMODE(prior_zip.stat().st_mode) == 0o600
@@ -189,9 +192,6 @@ def test_delivered_archive_rejects_bad_content_and_signatures():
     with tempfile.TemporaryDirectory(prefix="mgt-delivered-archive-") as temporary:
         root = Path(temporary)
         build_tool = compile_build_tool(root / "build-tool")
-        fixtures = root / "identity"
-        fixtures.mkdir()
-        verify_build_identity(fixtures, build_tool)
         verify_real_core_only_build(root, build_tool)
 
 
