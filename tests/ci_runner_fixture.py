@@ -83,9 +83,20 @@ with (state / name).open("x") as receipt:
 if case == "cancel":
     signal.alarm(8)
     signal.pause()
-if case == "kill-slot" and name == "isolated":
-    assert os.getppid() == os.getpgrp()
-    os.kill(os.getppid(), signal.SIGTERM)
+if case.startswith("lost-"):
+    signal.alarm(8)
+    while not all((state / slot).exists() for slot in ("ordinary", "isolated")):
+        time.sleep(0.01)
+    if case == "lost-" + name:
+        leader = os.getppid()
+        assert leader == os.getpgrp() and leader > 1
+        os.kill(leader, signal.SIGKILL if name == "isolated" else signal.SIGTERM)
+        while os.getppid() == leader:
+            time.sleep(0.01)
+        (state / "orphan").touch()
+        signal.pause()
+    while not (state / "orphan").exists():
+        time.sleep(0.01)
 if name == "ordinary" and case != "serial":
     deadline = time.monotonic() + 5
     while not (state / "isolated").exists() and time.monotonic() < deadline:
@@ -94,7 +105,7 @@ if name == "ordinary" and case != "serial":
 if name == case:
     raise SystemExit(255)
 """)
-    for case in ("serial", "overlap", "isolated", "ordinary", "cancel", "kill-slot"):
+    for case in ("serial", "overlap", "isolated", "ordinary", "cancel", "lost-isolated", "lost-ordinary"):
         state = work / ("slot-" + case)
         state.mkdir()
         command = ["bash", str(tools / "run_linux_checks.sh"), "--scope", "core"]
@@ -108,15 +119,14 @@ if name == case:
                     time.sleep(0.01)
                 proc.terminate()
             output, _ = proc.communicate(timeout=10)
-        if case == "cancel":
+        if case == "cancel" or case.startswith("lost-"):
+            stopped = names[:2] if case == "cancel" else (case.removeprefix("lost-"),)
             deadline = time.monotonic() + 2
-            while not all((state / f"{name}.stopped").exists() for name in names[:2]) and time.monotonic() < deadline:
+            while not all((state / f"{name}.stopped").exists() for name in stopped) and time.monotonic() < deadline:
                 time.sleep(0.01)
-            assert proc.returncode == 143 and all((state / f"{name}.stopped").exists() for name in names[:2]), output
+            assert proc.returncode == (143 if case == "cancel" else 2) and "linux_checks_ok" not in output, output
+            assert all((state / f"{name}.stopped").exists() for name in stopped), output
             assert not (state / "last").exists()
-            continue
-        if case == "kill-slot":
-            assert proc.returncode == 2 and "linux_checks_ok" not in output, output
             continue
         homes = [(state / name).read_text() for name in names]
         assert len(set(homes)) == (1 if case == "serial" else 2) and homes[0] == homes[2], homes

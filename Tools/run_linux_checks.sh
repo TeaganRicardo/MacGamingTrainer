@@ -21,10 +21,15 @@ while (($#)); do
 done
 
 LANE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/mgt-lane-XXXXXX")" || exit 2
+offline_pid=
+foreground_pid=
 cleanup() {
   trap '' INT TERM
   local pid
-  for pid in $(jobs -p); do
+  # A dead leader disappears from the shell job table while its test can
+  # still be running. Keep each group until we observe a successful wait.
+  for pid in "$offline_pid" "$foreground_pid"; do
+    [ -n "$pid" ] || continue
     kill -TERM -- "-$pid" 2>/dev/null || true
   done
   wait || true
@@ -94,6 +99,11 @@ run_list() {
   local slot="$1" test work status
   local failures=()
   while IFS= read -r test; do
+    # The driver waits for the foreground first. Stop dispatching if the
+    # other coordinator died without finishing its results.
+    if [ -n "$offline_pid" ] && ! kill -0 "$offline_pid" 2>/dev/null && [ ! -f "$LANE_TMP/offline-complete" ]; then
+      return 2
+    fi
     set -- python3 "$test"
     if [ "$slot" = offline ]; then
       work="$(mktemp -d "$LANE_TMP/offline.XXXXXX")" || return 2
@@ -103,6 +113,7 @@ run_list() {
     if run "$test" "$@" </dev/null; then status=pass; else status=fail; fi
     printf '%s\t%s\n' "$status" "$test" >> "$LANE_TMP/$slot-results" || return 2
   done < "$LANE_TMP/$slot"
+  if [ "$slot" = offline ]; then : > "$LANE_TMP/offline-complete" || return 2; fi
 }
 
 for file in scheduled-tests foreground offline foreground-results offline-results; do
@@ -120,14 +131,23 @@ if [ -n "$tests" ]; then
 fi
 if [ -s "$LANE_TMP/offline" ]; then
   # Give both slots process groups so a cancelled wait can retire their children.
+  # Defer cancellation across the tiny gap between a fork and recording $!.
+  interrupted=0
+  trap 'interrupted=130' INT
+  trap 'interrupted=143' TERM
   set -m
   run_list offline > "$LANE_TMP/offline.log" 2>&1 &
   offline_pid=$!
   run_list foreground &
   foreground_pid=$!
   set +m
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  [ "$interrupted" = 0 ] || exit "$interrupted"
   wait "$foreground_pid" || exit 2
+  foreground_pid=
   wait "$offline_pid" || exit 2
+  offline_pid=
   cat "$LANE_TMP/offline.log" || exit 2
 else
   run_list foreground || exit 2
