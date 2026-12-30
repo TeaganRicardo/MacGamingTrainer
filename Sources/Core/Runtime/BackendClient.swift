@@ -742,35 +742,34 @@ final class BackendClient {
 
     private func requestTimedOut(id: String) {
         guard !terminalFailureReported, let request = current, request.id == id else { return }
-        terminalFailureReported = true
-        let outstanding = takeOutstandingRequests()
-        let failure = BackendFailure(
+        terminateWithFailure(BackendFailure(
             code: "backend_timeout",
             presentation: "host.backend.error.timeout",
             diagnostic: "request=\(request.command) id=\(request.id) timeout=\(String(format: "%.1f", request.timeout))s",
             recoveryPath: nil,
             presentationArguments: [],
             outcomeUnknown: request.mayHaveMutated
-        )
-        onClientError?(failure, true)
-        process.stop()
-        complete(outstanding, success: false, failure: failure, activeID: request.id)
+        ))
     }
 
     private func protocolViolation(_ message: String) {
         guard !terminalFailureReported else { return }
-        terminalFailureReported = true
-        let outcomeUnknown = current.map { $0.mayHaveMutated } ?? false
-        let activeID = current?.id
-        let outstanding = takeOutstandingRequests()
-        let failure = BackendFailure(
+        terminateWithFailure(BackendFailure(
             code: "backend_protocol_error",
             presentation: "host.backend.error.protocolError",
             diagnostic: message,
             recoveryPath: nil,
             presentationArguments: [],
-            outcomeUnknown: outcomeUnknown
-        )
+            outcomeUnknown: current.map { $0.mayHaveMutated } ?? false
+        ))
+    }
+
+    /// Both a timeout and malformed receipt retire the same actual in-flight
+    /// request. Unsent followers retain the existing not-sent classification.
+    private func terminateWithFailure(_ failure: BackendFailure) {
+        terminalFailureReported = true
+        let activeID = current?.id
+        let outstanding = takeOutstandingRequests()
         onClientError?(failure, true)
         process.stop()
         complete(outstanding, success: false, failure: failure, activeID: activeID)
