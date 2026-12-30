@@ -256,6 +256,45 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             subprocess.run([*generate, "--localization-inputs"], check=True, timeout=20)
         finally:
             declaration.write_bytes(original_declaration)
+        # The Pack reads @supportedBuild from the evidence directory. A
+        # same-named literal folder must never satisfy the dependency instead.
+        alias = "@supportedBuild/English.json"
+        redirected = [dict(r, source=alias) if r == english else r for r in resources]
+        shadow = module / alias
+        shadow.parent.mkdir()
+        english_bytes = (module / english["source"]).read_bytes()
+        shadow.write_bytes(english_bytes)
+        previous_plan = [*planned[:-2], alias, planned[-1]]
+        try:
+            declaration.write_text(json.dumps(dict(raw, appResources=redirected)))
+            missing_build = subprocess.run([*planned[:-2], planned[-1]], capture_output=True, text=True, timeout=20)
+            assert missing_build.returncode == 1 and "supportedBuild.referenceDirectory" in missing_build.stderr, missing_build
+            for directory in ("evidence/current", "evidence/replacement"):
+                table = module / directory / "English.json"
+                table.parent.mkdir(parents=True)
+                table.write_bytes(english_bytes)
+                supported = {"referenceDirectory": f"./{directory}/."}
+                declaration.write_text(json.dumps(dict(raw, appResources=redirected, supportedBuild=supported)))
+                stale = subprocess.run(previous_plan, capture_output=True, text=True, timeout=20)
+                assert stale.returncode == 1 and "--disable-build-manifest-caching" in stale.stderr, stale
+                assert binding.read_bytes() == prior_binding
+                previous_plan = [*planned[:-2], f"{directory}/English.json", planned[-1]]
+                shadow.write_text('{"entries":[]}')
+                subprocess.run(previous_plan, check=True, timeout=20)
+                shadow.write_bytes(english_bytes)
+                table.write_text('{"entries":[]}')
+                failed = subprocess.run(previous_plan, capture_output=True, text=True, timeout=20)
+                assert failed.returncode == 1 and directory in failed.stderr, failed
+                assert binding.read_bytes() == prior_binding
+                table.write_bytes(english_bytes)
+                subprocess.run(previous_plan, check=True, timeout=20)
+            table.unlink()
+            table.symlink_to(shadow)
+            escaped = subprocess.run(previous_plan, capture_output=True, text=True, timeout=20)
+            assert escaped.returncode == 1 and "supported localization" in escaped.stderr, escaped
+            assert binding.read_bytes() == prior_binding
+        finally:
+            declaration.write_bytes(original_declaration)
         # This Worker has no command-level controls. Its two language tables
         # still have to be readable when SwiftPM requests its bindings.
         for table in planned[-2:]:

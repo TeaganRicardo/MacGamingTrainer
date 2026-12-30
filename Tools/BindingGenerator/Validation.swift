@@ -121,8 +121,16 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
             guard let source = files.first?["source"] else {
                 throw GenerationError("Missing localization file \(name).")
             }
-            let path = module.appendingPathComponent(source).resolvingSymlinksInPath()
-            try check(path.path.hasPrefix(module.resolvingSymlinksInPath().path + "/"), "Localization escapes module")
+            let path: URL
+            if let file = MGTProductInputPaths.supportedBuildResource(source) {
+                let build = manifest["supportedBuild"] as? [String: Any]
+                let root = try MGTBuildManifest.resolved(module, build?["referenceDirectory"],
+                                                         "supportedBuild.referenceDirectory", directory: true)
+                path = try MGTBuildManifest.resolved(root, file, "supported localization \(name)")
+            } else {
+                path = module.appendingPathComponent(source).resolvingSymlinksInPath()
+                try check(path.path.hasPrefix(module.resolvingSymlinksInPath().path + "/"), "Localization escapes module")
+            }
             do {
                 let entries = try localizations.entries(at: path)
                 for label in labels { try check(!(try text(entries[label], label)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty localization") }

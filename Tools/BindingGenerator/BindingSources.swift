@@ -205,7 +205,7 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
         if (manifest["hostCapabilities"] as? [String: Any])?["workbench"] != nil {
             localizations = planned ? .workbench : .workerTables
         } else {
-            localizations = MGTProductInputPaths.swiftPMWorkerLocalizations(manifest).isEmpty ? .commandLabels : .workerTables
+            localizations = MGTProductInputPaths.workerLocalizationSources(manifest).isEmpty ? .commandLabels : .workerTables
         }
     }
     let binding = try commands(module.appendingPathComponent("commands.json"), manifest: manifest, localizations: localizations)

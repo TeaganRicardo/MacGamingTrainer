@@ -112,9 +112,8 @@ extension MGTModuleManifestContract {
     }
     static func resourceSource(_ value: Any?, build: Object?) throws -> String {
         let s = try string(value, "appResources.source")
-        let prefix = "@supportedBuild/"
-        if s.hasPrefix(prefix) {
-            return try relative(build?["referenceDirectory"], "supportedBuild.referenceDirectory") + "/" + relative(String(s.dropFirst(prefix.count)), "supported resource")
+        if let file = MGTProductInputPaths.supportedBuildResource(s) {
+            return try relative(build?["referenceDirectory"], "supportedBuild.referenceDirectory") + "/" + relative(file, "supported resource")
         }
         return try relative(s, "appResources.source")
     }

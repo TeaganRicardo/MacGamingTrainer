@@ -28,10 +28,32 @@ enum MGTProductInputPaths {
         }
     }
 
-    static func swiftPMWorkerLocalizations(_ manifest: [String: Any]) -> [String] {
+    static func supportedBuildResource(_ source: String) -> String? {
+        let prefix = "@supportedBuild/"
+        return source.hasPrefix(prefix) ? String(source.dropFirst(prefix.count)) : nil
+    }
+
+    static func workerLocalizationSources(_ manifest: [String: Any]) -> [String] {
         guard let id = manifest["id"] as? String else { return [] }
         return ["en", "zh-CN"].compactMap { language in
             localizationResources(manifest, named: "\(id).\(language).json").first?["source"]
+        }
+    }
+
+    static func swiftPMWorkerLocalizations(_ manifest: [String: Any]) -> [String] {
+        // SwiftPM plans every Worker. Omit unusable hints here and let the
+        // selected generator diagnose them against the actual Pack directory.
+        func relative(_ path: String?) -> String? {
+            guard let path, !path.hasPrefix("/"), !path.contains("\\"), !path.contains("\0") else { return nil }
+            let parts = path.split(separator: "/").filter { $0 != "." }
+            guard !parts.isEmpty, !parts.contains("..") else { return nil }
+            return parts.joined(separator: "/")
+        }
+        let build = manifest["supportedBuild"] as? [String: Any]
+        return workerLocalizationSources(manifest).compactMap { source in
+            guard let file = supportedBuildResource(source) else { return source }
+            guard let base = relative(build?["referenceDirectory"] as? String), let path = relative(file) else { return nil }
+            return base + "/" + path
         }
     }
 
