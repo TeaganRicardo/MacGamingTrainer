@@ -50,6 +50,61 @@
       "sha256": "3128da20b45995bbc01f7ceae5342f34c1d7fafd00591cb88ab45b60bdd9ead3",
       "bytes": 1844231,
       "fourColumnSectionEn760": "values"
+    },
+    {
+      "id": "dave_the_diver",
+      "version": "1.0.1",
+      "tag": "pack-dave_the_diver-v1.0.1",
+      "revision": "c9267d12e4cdf1befa25c2874e6d77fd007a71a6",
+      "asset": "MacGamingTrainer-dave_the_diver-1.0.1-c9267d12.zip",
+      "sha256": "76266d288c18161277a7b9b3e5ba8b9fc63157e883158d9214c49ca610b68a63",
+      "bytes": 918264
+    },
+    {
+      "id": "deadcells",
+      "version": "1.0.1",
+      "tag": "pack-deadcells-v1.0.1",
+      "revision": "c9267d12e4cdf1befa25c2874e6d77fd007a71a6",
+      "asset": "MacGamingTrainer-deadcells-1.0.1-c9267d12.zip",
+      "sha256": "f22fa040f13cad3538441505964ade6db2abde00fe8d55d74a6b51d7738f1c8f",
+      "bytes": 1569826
+    },
+    {
+      "id": "demonic_mahjong",
+      "version": "1.0.0",
+      "tag": "pack-demonic_mahjong-v1.0.0",
+      "revision": "c9267d12e4cdf1befa25c2874e6d77fd007a71a6",
+      "asset": "MacGamingTrainer-demonic_mahjong-1.0.0-c9267d12.zip",
+      "sha256": "35b9e7768aac6724c0d1f0fe0c2e30bd9679605ad9823aed638279b91b10aaf9",
+      "bytes": 2460706
+    },
+    {
+      "id": "hades",
+      "version": "1.0.1",
+      "tag": "pack-hades-v1.0.1",
+      "revision": "c9267d12e4cdf1befa25c2874e6d77fd007a71a6",
+      "asset": "MacGamingTrainer-hades-1.0.1-c9267d12.zip",
+      "sha256": "16fba0f909f60e8dcbe09883cb9b031a25dc1fa263f96b65952c8aea10cc2e30",
+      "bytes": 2536034
+    },
+    {
+      "id": "hades2",
+      "version": "1.0.1",
+      "tag": "pack-hades2-v1.0.1",
+      "revision": "c9267d12e4cdf1befa25c2874e6d77fd007a71a6",
+      "asset": "MacGamingTrainer-hades2-1.0.1-c9267d12.zip",
+      "sha256": "5260e0eb0827af9563977fdd89a3813b9beafa9467a4216c500f5327b37b693f",
+      "bytes": 2422395
+    },
+    {
+      "id": "lies_of_p",
+      "version": "1.1.1",
+      "tag": "pack-lies_of_p-v1.1.1",
+      "revision": "c9267d12e4cdf1befa25c2874e6d77fd007a71a6",
+      "asset": "MacGamingTrainer-lies_of_p-1.1.1-c9267d12.zip",
+      "sha256": "f7a0179faf8470d44f74bc250b036af2024076547b7fe06dc7881ac164d1d665",
+      "bytes": 1879200,
+      "fourColumnSectionEn760": "values"
     }
   ]
 }
