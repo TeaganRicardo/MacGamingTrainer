@@ -56,17 +56,13 @@ static inline float lop_item_ergo_factor(void) {
     return value;
 }
 
-static inline bool lop_item_field(const void *object,size_t offset,void *out,size_t size) {
-    const uintptr_t base=(uintptr_t)object;
-    return base && out && size && offset<=UINTPTR_MAX-base && size-1<=UINTPTR_MAX-base-offset &&
-        readSelf(base+offset,out,size);
-}
+#include "Unreal/NativeField.h"
 
 static inline bool lop_item_base_scope(LOPStatHookScope *scope,LOPEventOwner *owner) {
     const uint64_t epoch=atomic_load(&active_epoch);
     if(!lop_stat_lease_current(epoch)) return false;
     void *player=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class),*component=NULL;
-    if(!lop_item_field(player,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component) || !component) return false;
+    if(!lop_read_field(player,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component) || !component) return false;
     return lop_stat_hook_scope(scope,component,owner) && owner->player==player;
 }
 
@@ -75,7 +71,7 @@ static inline bool lop_item_identity_is(void *object,uint64_t identity) {
 }
 static inline bool lop_item_resolve_weak(const void *object,size_t offset,void *expected) {
     MGTUnrealWeakObject weak={-1,0};
-    return expected && lop_item_field(object,offset,&weak,sizeof weak) && weak.index>=0 && weak.serial &&
+    return expected && lop_read_field(object,offset,&weak,sizeof weak) && weak.index>=0 && weak.serial &&
         api.ue.weak_get(&weak)==expected;
 }
 
@@ -105,9 +101,9 @@ static inline bool lop_enemy_ergo_current(void *raw) {
     // GenerateExp gate used by DeadCharacter and exact bool setters.
     return lop_item_resolve_weak(s->death,0x28,s->enemy) &&
         lop_item_resolve_weak(s->death,0x1f0,s->stats.scope.player) &&
-        lop_item_field(s->death,0x261,&generate,1) && generate==1 &&
-        lop_item_field(s->death,0x253,&suicide,1) && suicide==0 &&
-        lop_item_field(s->death,0x271,&killzone,1) && killzone==0 &&
+        lop_read_field(s->death,0x261,&generate,1) && generate==1 &&
+        lop_read_field(s->death,0x253,&suicide,1) && suicide==0 &&
+        lop_read_field(s->death,0x271,&killzone,1) && killzone==0 &&
         lop_stat_hook_current(&s->stats);
 }
 static inline bool lop_enemy_ergo_scope(const LOPItemHookBindings *b,void *drop,void *enemy,LOPEnemyErgoScope *s) {
@@ -198,29 +194,29 @@ static inline bool lop_item_stock_flags(LOPItemUseScope *s) {
         complex_type=1,complex_group=1,unit_type=1,target_type=1;
     int32_t cap=0,wealth=0,default_charge=0,charge_limit=0;
     uint64_t altered=0,consume_code=0,common_code=0;
-    if(!lop_item_field(s->common,0x28,&common_code,8) || common_code!=s->code_id || !(uint32_t)common_code ||
-       !lop_item_field(s->common,0x48,&s->first,1) || !lop_item_field(s->common,0x49,&s->second,1) ||
-       !lop_item_field(s->common,0x12c,&quick,1) || quick!=1 ||
-       !lop_item_field(s->common,0x134,&stack,1) || !lop_item_field(s->common,0x138,&cap,4) ||
-       !lop_item_field(s->common,0x192,&once,1) || once ||
-       !lop_item_field(s->common,0x1a9,&humanity,1) || humanity ||
-       !lop_item_field(s->common,0x1aa,&change,1) || change ||
-       !lop_item_field(s->consume,0x38,&consume_code,8) || consume_code!=s->code_id ||
-       !lop_item_field(s->consume,0x40,&complex_type,1) || complex_type ||
-       !lop_item_field(s->consume,0x41,&complex_group,1) || complex_group ||
-       !lop_item_field(s->consume,0x42,&unit_type,1) || unit_type ||
-       !lop_item_field(s->consume,0x9c,&unconsumable,1) || unconsumable ||
-       !lop_item_field(s->consume,0x9d,&recharge,1) ||
-       !lop_item_field(s->consume,0xa0,&default_charge,4) || !lop_item_field(s->consume,0xa4,&charge_limit,4) ||
-       !lop_item_field(s->consume,0xb8,&recall,1) || recall ||
-       !lop_item_field(s->consume,0xbc,&wealth,4) || wealth ||
-       !lop_item_field(s->consume,0xc0,&stack_use,1) || stack_use ||
-       !lop_item_field(s->consume,0xe8,&force,1) || force ||
-       !lop_item_field(s->consume,0xf4,&toggle,1) || toggle ||
-       !lop_item_field(s->consume,0xf8,&altered,8) || altered ||
-       !lop_item_field(s->consume,0x100,&inventory_use,1) || inventory_use ||
-       !lop_item_field(s->consume,0x101,&helpmate,1) || helpmate ||
-       !lop_item_field(s->consume,0x102,&target_type,1) || target_type || !lop_item_field(s->item,0x40,&s->held,4) ||
+    if(!lop_read_field(s->common,0x28,&common_code,8) || common_code!=s->code_id || !(uint32_t)common_code ||
+       !lop_read_field(s->common,0x48,&s->first,1) || !lop_read_field(s->common,0x49,&s->second,1) ||
+       !lop_read_field(s->common,0x12c,&quick,1) || quick!=1 ||
+       !lop_read_field(s->common,0x134,&stack,1) || !lop_read_field(s->common,0x138,&cap,4) ||
+       !lop_read_field(s->common,0x192,&once,1) || once ||
+       !lop_read_field(s->common,0x1a9,&humanity,1) || humanity ||
+       !lop_read_field(s->common,0x1aa,&change,1) || change ||
+       !lop_read_field(s->consume,0x38,&consume_code,8) || consume_code!=s->code_id ||
+       !lop_read_field(s->consume,0x40,&complex_type,1) || complex_type ||
+       !lop_read_field(s->consume,0x41,&complex_group,1) || complex_group ||
+       !lop_read_field(s->consume,0x42,&unit_type,1) || unit_type ||
+       !lop_read_field(s->consume,0x9c,&unconsumable,1) || unconsumable ||
+       !lop_read_field(s->consume,0x9d,&recharge,1) ||
+       !lop_read_field(s->consume,0xa0,&default_charge,4) || !lop_read_field(s->consume,0xa4,&charge_limit,4) ||
+       !lop_read_field(s->consume,0xb8,&recall,1) || recall ||
+       !lop_read_field(s->consume,0xbc,&wealth,4) || wealth ||
+       !lop_read_field(s->consume,0xc0,&stack_use,1) || stack_use ||
+       !lop_read_field(s->consume,0xe8,&force,1) || force ||
+       !lop_read_field(s->consume,0xf4,&toggle,1) || toggle ||
+       !lop_read_field(s->consume,0xf8,&altered,8) || altered ||
+       !lop_read_field(s->consume,0x100,&inventory_use,1) || inventory_use ||
+       !lop_read_field(s->consume,0x101,&helpmate,1) || helpmate ||
+       !lop_read_field(s->consume,0x102,&target_type,1) || target_type || !lop_read_field(s->item,0x40,&s->held,4) ||
        s->held<=0 || s->first!=2) return false;
     if(s->rule==LOP_ITEM_RULE_PULSE) return s->second==3 && stack==0 && cap==99 && recharge==1 && default_charge==0 && charge_limit==15;
     return lop_item_rule_valid(s->rule) && s->second==lop_ordinary_items[s->rule-1].second_category &&
@@ -233,12 +229,12 @@ static inline bool lop_item_use_current(void *raw) {
     uint64_t code=0;int32_t held=0;
     if(!lop_stat_hook_current(&s->stats) || !b->story(b) || b->item_system()!=s->system ||
        !lop_item_identity_is(s->system,s->system_id) ||
-       !lop_item_field(s->system,0x180,&inventory,sizeof inventory) || inventory!=s->inventory ||
+       !lop_read_field(s->system,0x180,&inventory,sizeof inventory) || inventory!=s->inventory ||
        !lop_item_identity_is(s->inventory,s->inventory_id) || !lop_item_identity_is(s->item,s->item_id) ||
        !b->inventory_has_item(s->inventory,s->item) ||
-       !lop_item_field(s->item,0x38,&common,sizeof common) || common!=s->common ||
-       !lop_item_field(s->common,0x28,&code,sizeof code) || code!=s->code_id ||
-       !lop_item_field(s->item,0x40,&held,sizeof held) || held!=s->held ||
+       !lop_read_field(s->item,0x38,&common,sizeof common) || common!=s->common ||
+       !lop_read_field(s->common,0x28,&code,sizeof code) || code!=s->code_id ||
+       !lop_read_field(s->item,0x40,&held,sizeof held) || held!=s->held ||
        (s->rule==LOP_ITEM_RULE_PULSE && b->pulse_item(s->inventory)!=s->item) ||
        b->consume_info(s->item)!=s->consume) return false;
     // Current content row and stock semantics must survive the same event
@@ -254,10 +250,10 @@ static inline bool lop_item_use_scope(const LOPItemHookBindings *b,void *system,
     *s=(LOPItemUseScope){.bindings=b,.system=system,.item=item};LOPEventOwner owner;
     if(!lop_item_base_scope(&s->stats,&owner) || !b->story(b) || b->item_system()!=system ||
        !b->kind(system,LOP_ITEM_KIND_SYSTEM) || !b->kind(item,LOP_ITEM_KIND_ITEM) ||
-       !lop_item_field(system,0x180,&s->inventory,sizeof s->inventory) || !s->inventory ||
+       !lop_read_field(system,0x180,&s->inventory,sizeof s->inventory) || !s->inventory ||
        !b->kind(s->inventory,LOP_ITEM_KIND_INVENTORY) || !b->inventory_has_item(s->inventory,item) ||
-       !lop_item_field(item,0x38,&s->common,sizeof s->common) || !s->common || b->common_info(item)!=s->common ||
-       !lop_item_field(s->common,0x28,&s->code_id,sizeof s->code_id) || !(uint32_t)s->code_id) return false;
+       !lop_read_field(item,0x38,&s->common,sizeof s->common) || !s->common || b->common_info(item)!=s->common ||
+       !lop_read_field(s->common,0x28,&s->code_id,sizeof s->code_id) || !(uint32_t)s->code_id) return false;
     s->system_id=mgt_unreal_identity(&api.ue,system);s->inventory_id=mgt_unreal_identity(&api.ue,s->inventory);
     s->item_id=mgt_unreal_identity(&api.ue,item);
     if(!s->system_id || !s->inventory_id || !s->item_id || !lop_stat_hook_current(&s->stats)) return false;
@@ -363,8 +359,8 @@ static inline bool lop_item_native_kind(void *object,LOPItemHookKind kind) {
         case LOP_ITEM_KIND_BOSS_RUSH:rva=0x18103e8;break;
         default:return false;
     }
-    if(!lop_item_hooks_image || !object || !lop_item_field(object,0,&vptr,sizeof vptr) || !vptr ||
-       !lop_item_field(object,0x10,&raw,sizeof raw) || !raw || !mgt_unreal_identity(&api.ue,object)) return false;
+    if(!lop_item_hooks_image || !object || !lop_read_field(object,0,&vptr,sizeof vptr) || !vptr ||
+       !lop_read_field(object,0x10,&raw,sizeof raw) || !raw || !mgt_unreal_identity(&api.ue,object)) return false;
     void *expected=((void *(*)(void))mgt_unreal_address(lop_item_hooks_image,rva))();
     void *actual=api.ue.get_class(object);
     return expected && actual==(void *)raw && (actual==expected || api.ue.is_child(actual,expected));
@@ -377,10 +373,10 @@ static inline bool lop_item_native_story(const LOPItemHookBindings *b) {
     // real data objects must be present/valid E_NONE, not merely false
     // from IsChallengeMode(AUTO) on an uninitialized/loading object.
     return challenge && b->kind(challenge,LOP_ITEM_KIND_CHALLENGE) &&
-        lop_item_field(challenge,0x78,&rush,sizeof rush) && b->kind(rush,LOP_ITEM_KIND_BOSS_RUSH) &&
-        lop_item_field(challenge,0x80,&boss,sizeof boss) && b->kind(boss,LOP_ITEM_KIND_BOSS_CHALLENGE) &&
-        lop_item_field(rush,0x28,&rush_state,1) && rush_state==0 &&
-        lop_item_field(boss,0x28,&boss_state,1) && boss_state==0 && !b->challenge_active(challenge,3);
+        lop_read_field(challenge,0x78,&rush,sizeof rush) && b->kind(rush,LOP_ITEM_KIND_BOSS_RUSH) &&
+        lop_read_field(challenge,0x80,&boss,sizeof boss) && b->kind(boss,LOP_ITEM_KIND_BOSS_CHALLENGE) &&
+        lop_read_field(rush,0x28,&rush_state,1) && rush_state==0 &&
+        lop_read_field(boss,0x28,&boss_state,1) && boss_state==0 && !b->challenge_active(challenge,3);
 }
 static inline uint64_t lop_item_native_find(const char *code) {
     uint8_t ready=0;uint64_t result=0;
@@ -471,38 +467,27 @@ __attribute__((used,noinline)) static void lop_item_consume_entry(void *system,v
 // Use the resident's existing pinned installer, not a new patch mechanism.
 // All three entry signatures and each admitted callsite's complete argument
 // moves/BL are static for this exact supported build. Install does not enable.
-static inline bool lop_item_exact_words(uintptr_t image,uintptr_t rva,const uint32_t *words,size_t n) {
-    uint32_t actual[6];return n>0&&n<=sizeof actual/sizeof actual[0] &&
-        readSelf(image+rva,actual,n*sizeof *words) && !memcmp(actual,words,n*sizeof *words);
-}
-static inline int lop_item_pinned_install(uintptr_t image,uintptr_t rva,const uint32_t words[4],uintptr_t wrapper,
-                                         uintptr_t *resume,atomic_bool *installed,uint64_t deadline) {
-    int result=lop_install_or_verify_entry(image+rva,words,wrapper,resume,atomic_load(installed),deadline);
-    if(!result) atomic_store(installed,true);
-    return result;
-}
 __attribute__((used)) static int lop_install_enemy_ergo_entry(uintptr_t image,uint64_t deadline) {
     if(!MGT_MAILBOX_ON_GAME_THREAD() || !lop_item_bind_native(image)) return INSTALL_FAILURE;
     const uint32_t call[]={0x9100c3e1,0xaa1703e0,0xaa1303e2,0xaa1603e3,0x9403d028};
     const uint32_t words[]={0xd10203ff,0xa90367fa,0xa9045ff8,0xa90557f6};
-    if(!lop_item_exact_words(image,0x152724c,call,5)) return INSTALL_RESTART_REQUIRED;
-    return lop_item_pinned_install(image,LOP_ITEM_ENEMY_DROP_RVA,words,(uintptr_t)lop_enemy_ergo_entry,
+    if(!lop_exact_words(image,0x152724c,call,5)) return INSTALL_RESTART_REQUIRED;
+    return lop_pinned_install(image,LOP_ITEM_ENEMY_DROP_RVA,words,(uintptr_t)lop_enemy_ergo_entry,
         &lop_enemy_ergo_resume,&lop_enemy_ergo_installed,deadline);
 }
 __attribute__((used)) static int lop_install_item_debit_entries(uintptr_t image,uint64_t deadline) {
     if(!MGT_MAILBOX_ON_GAME_THREAD() || !lop_item_bind_native(image)) return INSTALL_FAILURE;
-    const uint32_t anim[]={0xb9400fe2,0xaa1503e1,0xaa1303e3,0x52800004,0x9408debe};
-    const uint32_t direct[]={0xaa1403e1,0xaa1303e2,0xaa1603e3,0x52800024,0x94000155};
-    const uint32_t debit[]={0xaa1603e0,0xaa1403e1,0xaa1503e2,0x97fffc6f};
     const uint32_t approval_words[]={0xd10403ff,0xa90b67fa,0xa90c5ff8,0xa90d57f6};
     const uint32_t debit_words[]={0xa9bd57f6,0xa9014ff4,0xa9027bfd,0x910083fd};
-    if(!lop_item_exact_words(image,0x13ed88c,anim,5) || !lop_item_exact_words(image,0x1624e30,direct,5) ||
-       !lop_item_exact_words(image,0x1625508,debit,4)) return INSTALL_RESTART_REQUIRED;
-    int result=lop_item_pinned_install(image,LOP_ITEM_APPROVAL_RVA,approval_words,(uintptr_t)lop_item_approval_entry,
-        &lop_item_approval_resume,&lop_item_approval_installed,deadline);
-    if(result) return result;
-    return lop_item_pinned_install(image,LOP_ITEM_CONSUME_RVA,debit_words,(uintptr_t)lop_item_consume_entry,
-        &lop_item_consume_resume,&lop_item_consume_installed,deadline);
+    const LOPCodeWitness witnesses[]={
+        {0x13ed88c,5,{0xb9400fe2,0xaa1503e1,0xaa1303e3,0x52800004,0x9408debe}},
+        {0x1624e30,5,{0xaa1403e1,0xaa1303e2,0xaa1603e3,0x52800024,0x94000155}},
+        {0x1625508,4,{0xaa1603e0,0xaa1403e1,0xaa1503e2,0x97fffc6f}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
+    const LOPEntryDescriptor entries[]={
+        {LOP_ITEM_APPROVAL_RVA, approval_words, (uintptr_t)lop_item_approval_entry, &lop_item_approval_resume, &lop_item_approval_installed},
+        {LOP_ITEM_CONSUME_RVA, debit_words, (uintptr_t)lop_item_consume_entry, &lop_item_consume_resume, &lop_item_consume_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 static inline bool lop_enemy_ergo_hook_ready(void) {return atomic_load(&lop_enemy_ergo_installed)&&!process_tainted;}
 static inline bool lop_item_debit_hook_ready(void) {return atomic_load(&lop_item_approval_installed)&&atomic_load(&lop_item_consume_installed)&&!process_tainted;}

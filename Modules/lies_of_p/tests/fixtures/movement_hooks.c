@@ -153,7 +153,50 @@ static void guard(void *p,uintptr_t lr,float duration,uint64_t name,bool tempora
 }
 #define GUARD(want) guard(manager,LOP_GUARD_ADD_RETURN,0.1f,guard_key,true,manager,NULL,0,-1.0f,&description,want)
 
+// Exercise the exact shared ordered descriptor policy without a Mach patch.
+static unsigned witness_reads,entry_installs;
+static uintptr_t descriptor_refused;
+static bool lop_exact_words(uintptr_t base,uintptr_t rva,const uint32_t *words,size_t count) {
+    uint32_t actual[6];
+    ++witness_reads;
+    return count<=6&&lop_read_field((const void *)base,rva,actual,count*4)&&!memcmp(words,actual,count*4);
+}
+static int lop_pinned_install(uintptr_t base,uintptr_t rva,const uint32_t *words,uintptr_t wrapper,
+                              uintptr_t *resume,atomic_bool *installed,uint64_t deadline) {
+    assert(base==(uintptr_t)foreign&&deadline==17&&wrapper==rva+1&&words[0]==rva);
+    ++entry_installs;
+    if(rva==descriptor_refused)return 2;
+    *resume=base+rva+16;atomic_store(installed,true);return 0;
+}
+#include "../../native/Unreal/HookDescriptors.h"
+static void descriptor_journey(void) {
+    uint32_t word=7;
+    const LOPCodeWitness pins[]={{0,1,{7}},{4,1,{8}},{8,1,{9}}};
+    memcpy(foreign,&word,4); // second witness intentionally fails
+    assert(!lop_verify_witnesses((uintptr_t)foreign,pins,3)&&witness_reads==2);
+    word=8;memcpy(foreign+4,&word,4);word=9;memcpy(foreign+8,&word,4);
+    witness_reads=0;
+    assert(lop_verify_witnesses((uintptr_t)foreign,pins,3)&&witness_reads==3);
+    assert(lop_read_field(foreign,4,&word,4)&&word==8);
+    assert(lop_read_span(foreign,8,&word,4)&&word==9);
+    assert(!lop_read_field((void *)UINTPTR_MAX,1,&word,4)&&!lop_read_span((void *)UINTPTR_MAX,1,&word,4));
+    atomic_bool installed[3]={false,false,false};uintptr_t resumes[3]={0};
+    const uint32_t prefixes[3][4]={{0},{4},{8}};
+    const LOPEntryDescriptor entries[]={{0,prefixes[0],1,&resumes[0],&installed[0]},
+        {4,prefixes[1],5,&resumes[1],&installed[1]},{8,prefixes[2],9,&resumes[2],&installed[2]}};
+    descriptor_refused=4;
+    assert(lop_install_entries((uintptr_t)foreign,entries,3,17)==2&&entry_installs==2);
+    assert(atomic_load(&installed[0])&&!atomic_load(&installed[1])&&!atomic_load(&installed[2]));
+    assert(resumes[0]==(uintptr_t)foreign+16&&!resumes[1]&&!resumes[2]);
+    // Re-verification goes through the first descriptor; no invisible skip.
+    descriptor_refused=UINTPTR_MAX;entry_installs=0;
+    assert(!lop_install_entries((uintptr_t)foreign,entries,3,17)&&entry_installs==3);
+    assert(atomic_load(&installed[1])&&atomic_load(&installed[2]));
+    memset(foreign,0,sizeof foreign);
+}
+
 int main(void){
+    descriptor_journey();
     pointer(player,0x248,movement);pointer(player,0x900,manager);pointer(player,LOP_PAWN_STAT_COMPONENT_OFFSET,&stats);
     pointer(movement,LOP_STAT_COMPONENT_OWNER_OFFSET,player);pointer(movement,0x148,player);flags(movement,1u<<24);
     pointer(manager,LOP_STAT_COMPONENT_OWNER_OFFSET,player);flags(manager,1u<<24);

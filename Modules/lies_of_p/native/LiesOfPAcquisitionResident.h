@@ -33,8 +33,8 @@ static inline uint64_t lop_acq_resident_typed(void *object,uintptr_t rva,bool de
     uintptr_t vptr=0,raw_class=0,class_header=0;uint32_t flags=0;
     if(!MGT_MAILBOX_ON_GAME_THREAD()||!resident_image||!rva||rva>UINTPTR_MAX-resident_image||
        !mgt_unreal_running(&api.ue)||*api.ue.collecting||
-       !lop_item_field(object,0,&vptr,sizeof vptr)||!vptr||!lop_item_field(object,8,&flags,4)||(flags&0x30u)||
-       !lop_item_field(object,0x10,&raw_class,sizeof raw_class)||!raw_class||
+       !lop_read_field(object,0,&vptr,sizeof vptr)||!vptr||!lop_read_field(object,8,&flags,4)||(flags&0x30u)||
+       !lop_read_field(object,0x10,&raw_class,sizeof raw_class)||!raw_class||
        !readSelf(raw_class,&class_header,sizeof class_header)||!class_header)return 0;
     void *expected=((void *(*)(void))(resident_image+rva))();
     if(!expected||(!derived&&(uintptr_t)expected!=raw_class))return 0;
@@ -59,8 +59,8 @@ static inline bool lop_acq_resident_ordinary(void *item,uint64_t code,const void
     // First prove exact class, live weak identity and the finite stock
     // native common row; only then call known ordinary read-only methods.
     if(!id||!common||!code||lop_acq_resident_find("Consume_Throw_Gear")!=code||
-       !lop_item_field(item,0x38,&actual_common,sizeof actual_common)||actual_common!=common||
-       !lop_item_field(common,0x28,&actual_code,8)||actual_code!=code)return false;
+       !lop_read_field(item,0x38,&actual_common,sizeof actual_common)||actual_common!=common||
+       !lop_read_field(common,0x28,&actual_code,8)||actual_code!=code)return false;
     unsigned rule=0;
     for(unsigned i=0;i<sizeof lop_ordinary_items/sizeof lop_ordinary_items[0];++i)
         if(!strcmp(lop_ordinary_items[i].code,"Consume_Throw_Gear")){rule=i+1;break;}
@@ -89,8 +89,8 @@ static inline bool lop_acq_resident_begin(LOPAcqResidentScope *r){
     *r=(LOPAcqResidentScope){0};LOPEventOwner owner;
     void *save=NULL,*instance=NULL;
     if(!lop_item_base_scope(&r->stat,&owner)||!lop_first_live_invariants(&r->stat.scope)||
-       !lop_item_field(r->stat.scope.player,LOP_PAWN_SAVE_OFFSET,&save,sizeof save)||
-       !lop_item_field(r->stat.scope.data,0x38,&instance,sizeof instance)||
+       !lop_read_field(r->stat.scope.player,LOP_PAWN_SAVE_OFFSET,&save,sizeof save)||
+       !lop_read_field(r->stat.scope.data,0x38,&instance,sizeof instance)||
        !(r->data_id=lop_acq_resident_typed(r->stat.scope.data,0x18c010c,false))||
        !(r->instance_id=lop_acq_resident_typed(instance,0x18c1e34,true))||
        lop_acq_resident_resolve(r->stat.binding.save)!=save||!lop_acq_bind(resident_image,&r->native))return false;

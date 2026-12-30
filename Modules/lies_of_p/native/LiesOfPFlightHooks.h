@@ -40,17 +40,17 @@ typedef struct {
 static bool lop_flight_owner(LOPFlightOwner *owner_info, void *pawn, void *component) {
     void *controller = NULL, *owner = NULL, *kind = NULL;
     uintptr_t table;
-    if (!lop_movement_field(pawn, 0x218, &controller, sizeof controller) ||
-        !lop_movement_field(controller, 0x210, &owner, sizeof owner) || owner != pawn ||
-        !lop_movement_field(controller, 0, &table, sizeof table) || !table ||
-        !lop_movement_field(controller, 0x10, &kind, sizeof kind) ||
-        !lop_movement_field(kind, 0, &table, sizeof table) || !table) return false;
+    if (!lop_read_field(pawn, 0x218, &controller, sizeof controller) ||
+        !lop_read_field(controller, 0x210, &owner, sizeof owner) || owner != pawn ||
+        !lop_read_field(controller, 0, &table, sizeof table) || !table ||
+        !lop_read_field(controller, 0x10, &kind, sizeof kind) ||
+        !lop_read_field(kind, 0, &table, sizeof table) || !table) return false;
     uint64_t controller_id = mgt_unreal_identity(&api.ue, controller);
     if (!controller_id || api.ue.get_class(controller) != kind) return false;
     void *expected = lop_flight_api.controller_class(), *root = NULL, *updated = NULL;
     if (!expected || (kind != expected && !api.ue.is_child(kind, expected)) ||
-        !lop_movement_field(pawn, 0xf0, &root, sizeof root) || !root ||
-        !lop_movement_field(component, 0xa8, &updated, sizeof updated) || updated != root) return false;
+        !lop_read_field(pawn, 0xf0, &root, sizeof root) || !root ||
+        !lop_read_field(component, 0xa8, &updated, sizeof updated) || updated != root) return false;
     *owner_info = (LOPFlightOwner){pawn, component, controller, root, controller_id, mgt_unreal_identity(&api.ue, root)};
     return owner_info->root_id != 0;
 }
@@ -59,9 +59,9 @@ static bool lop_flight_owner(LOPFlightOwner *owner_info, void *pawn, void *compo
 // A synchronous camera query or movement callback may replace either.
 static bool lop_flight_controller_current(const LOPFlightOwner *owner) {
     void *controller = NULL, *pawn = NULL;
-    return lop_movement_field(owner->pawn, 0x218, &controller, sizeof controller) &&
+    return lop_read_field(owner->pawn, 0x218, &controller, sizeof controller) &&
         controller == owner->controller &&
-        lop_movement_field(controller, 0x210, &pawn, sizeof pawn) && pawn == owner->pawn &&
+        lop_read_field(controller, 0x210, &pawn, sizeof pawn) && pawn == owner->pawn &&
         mgt_unreal_identity(&api.ue, controller) == owner->controller_id;
 }
 
@@ -69,8 +69,8 @@ static bool lop_flight_current(const LOPFlightOwner *owner, LOPMovementScope *sc
     void *root = NULL, *updated = NULL;
     return lop_movement_scope_current(scope) && !lop_movement_native_override(scope) &&
         lop_flight_controller_current(owner) &&
-        lop_movement_field(owner->pawn, 0xf0, &root, sizeof root) && root == owner->root &&
-        lop_movement_field(owner->component, 0xa8, &updated, sizeof updated) && updated == root &&
+        lop_read_field(owner->pawn, 0xf0, &root, sizeof root) && root == owner->root &&
+        lop_read_field(owner->component, 0xa8, &updated, sizeof updated) && updated == root &&
         mgt_unreal_identity(&api.ue, root) == owner->root_id &&
         lop_stat_effect_current(scope->stats.binding, LOP_FLIGHT_EFFECT_BIT);
 }
@@ -82,7 +82,7 @@ static inline bool lop_flight_step(void *component, float seconds, int iteration
     // Reject NPCs before the complete movement/stat lease proof.
     void *pawn = NULL;
     LOPFlightOwner owner;
-    if (!lop_movement_field(component, 0x148, &pawn, sizeof pawn) || !pawn ||
+    if (!lop_read_field(component, 0x148, &pawn, sizeof pawn) || !pawn ||
         pawn != mgt_unreal_player(&api.ue, mgt_unreal_world(&api.ue), api.stats.player_class)) return false;
     LOPMovementScope scope;
     if (!lop_movement_scope(&lop_native_movement, component, false, &scope) ||
@@ -96,7 +96,7 @@ static inline bool lop_flight_step(void *component, float seconds, int iteration
     // raise/lower the character in place without binding a global shortcut.
     MGTUnrealVector input, eye, move;
     MGTUnrealRotator view = {0};
-    if (!lop_movement_field(component, 0xbbc, &input, sizeof input)) return false;
+    if (!lop_read_field(component, 0xbbc, &input, sizeof input)) return false;
     lop_flight_api.view(owner.controller, &eye, &view);
     if (!lop_flight_controller_current(&owner)) return false;
     // FKey is passed indirectly in x1. The native IsInputKeyDown makes and
@@ -141,8 +141,8 @@ __attribute__((used)) static int lop_install_flight_entries(uintptr_t image, uin
     };
     static const uint32_t original[] = {0x6db63bef,0x6d0133ed,0x6d022beb,0x6d0323e9};
     if (!lop_movement_verify_words(image,pins,sizeof pins / sizeof *pins) ||
-        (!atomic_load(&lop_flight_walk_installed) && !lop_item_exact_words(image,LOP_FLIGHT_WALK,original,4)) ||
-        (!atomic_load(&lop_flight_fall_installed) && !lop_item_exact_words(image,LOP_FLIGHT_FALL,original,4)))
+        (!atomic_load(&lop_flight_walk_installed) && !lop_exact_words(image,LOP_FLIGHT_WALK,original,4)) ||
+        (!atomic_load(&lop_flight_fall_installed) && !lop_exact_words(image,LOP_FLIGHT_FALL,original,4)))
         return INSTALL_FAILURE;
     if (!lop_flight_partially_installed()) {
         lop_flight_api = (LOPFlightAPI) {
@@ -154,11 +154,10 @@ __attribute__((used)) static int lop_install_flight_entries(uintptr_t image, uin
             .offset = (__typeof__(lop_flight_api.offset))(image + LOP_FLIGHT_OFFSET)
         };
     }
-    int result = lop_movement_install_entry(image, LOP_FLIGHT_WALK, original, (uintptr_t)lop_flight_walk_entry,
-        &lop_flight_walk_resume, &lop_flight_walk_installed, deadline);
-    if (result) return result;
-    return lop_movement_install_entry(image, LOP_FLIGHT_FALL, original, (uintptr_t)lop_flight_fall_entry,
-        &lop_flight_fall_resume, &lop_flight_fall_installed, deadline);
+    const LOPEntryDescriptor entries[]={
+        {LOP_FLIGHT_WALK, original, (uintptr_t)lop_flight_walk_entry, &lop_flight_walk_resume, &lop_flight_walk_installed},
+        {LOP_FLIGHT_FALL, original, (uintptr_t)lop_flight_fall_entry, &lop_flight_fall_resume, &lop_flight_fall_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

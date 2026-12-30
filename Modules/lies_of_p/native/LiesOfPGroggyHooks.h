@@ -46,16 +46,16 @@ static inline bool lop_groggy_bindings(const LOPGroggyBindings *b){
 static inline bool lop_groggy_key(const void *info,LOPGroggyHitKey *key){
     uint8_t guard=1,perfect=1,paralyze=1,flags=3,crit=1,parts=1;
     *key=(LOPGroggyHitKey){0};
-    return lop_item_field(info,0xb0,&key->skill,8)&&key->skill&&
-      lop_item_field(info,0xb8,&key->hit_skill,8)&&key->hit_skill&&
-      lop_item_field(info,0xc0,&key->origin,8)&&lop_item_field(info,0xd0,&key->causer,8)&&
-      lop_item_field(info,0x74,&key->action_id,4)&&lop_item_field(info,0xc8,&key->group,4)&&
-      lop_item_field(info,0xcc,&key->index,4)&&lop_item_field(info,0x190,&key->multiple,4)&&
-      lop_item_field(info,0xd8,&key->attacker,sizeof key->attacker)&&key->attacker&&
-      lop_item_field(info,0xe0,&key->component,sizeof key->component)&&
-      lop_item_field(info,0x168,&guard,1)&&guard==0&&lop_item_field(info,0x169,&perfect,1)&&perfect==0&&
-      lop_item_field(info,0x16a,&paralyze,1)&&paralyze==0&&lop_item_field(info,0x170,&flags,1)&&!(flags&3u)&&
-      lop_item_field(info,0x171,&crit,1)&&crit<=1&&lop_item_field(info,0x1b0,&parts,1)&&!(parts&1u);
+    return lop_read_field(info,0xb0,&key->skill,8)&&key->skill&&
+      lop_read_field(info,0xb8,&key->hit_skill,8)&&key->hit_skill&&
+      lop_read_field(info,0xc0,&key->origin,8)&&lop_read_field(info,0xd0,&key->causer,8)&&
+      lop_read_field(info,0x74,&key->action_id,4)&&lop_read_field(info,0xc8,&key->group,4)&&
+      lop_read_field(info,0xcc,&key->index,4)&&lop_read_field(info,0x190,&key->multiple,4)&&
+      lop_read_field(info,0xd8,&key->attacker,sizeof key->attacker)&&key->attacker&&
+      lop_read_field(info,0xe0,&key->component,sizeof key->component)&&
+      lop_read_field(info,0x168,&guard,1)&&guard==0&&lop_read_field(info,0x169,&perfect,1)&&perfect==0&&
+      lop_read_field(info,0x16a,&paralyze,1)&&paralyze==0&&lop_read_field(info,0x170,&flags,1)&&!(flags&3u)&&
+      lop_read_field(info,0x171,&crit,1)&&crit<=1&&lop_read_field(info,0x1b0,&parts,1)&&!(parts&1u);
 }
 static inline bool lop_groggy_key_equal(LOPGroggyHitKey a,LOPGroggyHitKey b){
     return a.skill==b.skill&&a.hit_skill==b.hit_skill&&a.origin==b.origin&&a.causer==b.causer&&
@@ -65,18 +65,18 @@ static inline bool lop_groggy_key_equal(LOPGroggyHitKey a,LOPGroggyHitKey b){
 static inline bool lop_hit_same_npc(const LOPGroggyScope *s){
     const void *row=NULL;
     return s->b->kind(s->victim,LOP_GROGGY_NPC)&&
-        lop_item_field(s->victim,0xf38,&row,sizeof row)&&row&&row==s->npc_row;
+        lop_read_field(s->victim,0xf38,&row,sizeof row)&&row&&row==s->npc_row;
 }
 static inline bool lop_groggy_component(const LOPGroggyScope *s){
     void *owner=NULL,*context=NULL,*native=NULL;uint32_t flags=0;uint8_t processing=0,parts=1;
     return s->b->kind(s->component,LOP_GROGGY_HIT_PROC)&&s->b->kind(s->context,LOP_GROGGY_CONTEXT)&&
-       lop_item_field(s->component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,4)&&
+       lop_read_field(s->component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,4)&&
        (flags&((1u<<24)|(1u<<25)))==(1u<<24)&&
-       lop_item_field(s->component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)&&owner==s->attacker&&
-       lop_item_field(s->attacker,0x908,&native,sizeof native)&&native==s->component&&s->b->hit_proc(s->attacker)==native&&
-       lop_item_field(s->component,0x128,&context,sizeof context)&&context==s->context&&
-       lop_item_field(s->component,0x304,&processing,1)&&processing==1&&
-       lop_item_field(s->component,0x305,&parts,1)&&parts==0;
+       lop_read_field(s->component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)&&owner==s->attacker&&
+       lop_read_field(s->attacker,0x908,&native,sizeof native)&&native==s->component&&s->b->hit_proc(s->attacker)==native&&
+       lop_read_field(s->component,0x128,&context,sizeof context)&&context==s->context&&
+       lop_read_field(s->component,0x304,&processing,1)&&processing==1&&
+       lop_read_field(s->component,0x305,&parts,1)&&parts==0;
 }
 static inline bool lop_hit_current(LOPGroggyScope *s){
     return lop_stat_hook_current(&s->local)&&s->attacker==s->local.scope.player&&s->victim!=s->attacker&&
@@ -92,8 +92,8 @@ static inline bool lop_groggy_current(LOPGroggyScope *s) {
     const void *stats=NULL;
     int32_t native_groggy=0;
     return !s->invalidated&&(s->requested&LOP_GROGGY_EFFECT_BIT)&&lop_hit_current(s)&&
-        lop_item_field(s->victim,0xf40,&stats,sizeof stats)&&stats&&
-        lop_item_field(stats,0xc8,&native_groggy,4)&&native_groggy>0&&s->b->not_groggy(s->victim);
+        lop_read_field(s->victim,0xf40,&stats,sizeof stats)&&stats&&
+        lop_read_field(stats,0xc8,&native_groggy,4)&&native_groggy>0&&s->b->not_groggy(s->victim);
 }
 static inline bool lop_groggy_processed(LOPGroggyScope *s,const void *info){
     void *attacker=NULL,*victim=NULL;const void *row=NULL;
@@ -104,12 +104,12 @@ static inline bool lop_groggy_processed(LOPGroggyScope *s,const void *info){
     // or a custom schema is deliberately not admitted.
     if((uintptr_t)s->context>UINTPTR_MAX-LOP_GROGGY_PROCESSED_OFFSET||
        (uintptr_t)info!=(uintptr_t)s->context+LOP_GROGGY_PROCESSED_OFFSET||
-       !lop_item_field(s->context,0x28,&attacker,sizeof attacker)||attacker!=s->attacker||
-       !lop_item_field(s->context,0x30,&victim,sizeof victim)||victim!=s->victim||
-       !lop_item_field(s->context,0x2d8,&key,8)||key!=s->hit.hit_skill||
-       !lop_item_field(s->context,0x2e0,&row,sizeof row)||!row||
-       !lop_item_field(row,0x28,&row_key,8)||row_key!=key||!lop_item_field(row,0x30,&type,1)||
-       !lop_item_field(s->context,0x800,&guard,2)||(guard&0x78u)||
+       !lop_read_field(s->context,0x28,&attacker,sizeof attacker)||attacker!=s->attacker||
+       !lop_read_field(s->context,0x30,&victim,sizeof victim)||victim!=s->victim||
+       !lop_read_field(s->context,0x2d8,&key,8)||key!=s->hit.hit_skill||
+       !lop_read_field(s->context,0x2e0,&row,sizeof row)||!row||
+       !lop_read_field(row,0x28,&row_key,8)||row_key!=key||!lop_read_field(row,0x30,&type,1)||
+       !lop_read_field(s->context,0x800,&guard,2)||(guard&0x78u)||
        !lop_groggy_key(info,&fresh)||!lop_groggy_key_equal(fresh,s->hit))return false;
     switch(type){case 1:case 2:case 3:case 5:case 7:case 8:case 9:case 13:return true;default:return false;}
 }
@@ -119,8 +119,8 @@ static inline bool lop_groggy_capture(const LOPGroggyBindings *b,void *component
     *s=(LOPGroggyScope){.b=b,.component=component,.attacker=attacker,.victim=victim,.info=info};
     if(!lop_groggy_bindings(b)||!component||!attacker||!victim||attacker==victim||!hit_result||!info||
        !lop_item_base_scope(&s->local,&owner)||owner.player!=attacker||!b->kind(victim,LOP_GROGGY_NPC)||
-       !b->kind(component,LOP_GROGGY_HIT_PROC)||!lop_item_field(component,0x128,&s->context,sizeof s->context)||
-       !b->kind(s->context,LOP_GROGGY_CONTEXT)||!lop_item_field(victim,0xf38,&s->npc_row,sizeof s->npc_row)||
+       !b->kind(component,LOP_GROGGY_HIT_PROC)||!lop_read_field(component,0x128,&s->context,sizeof s->context)||
+       !b->kind(s->context,LOP_GROGGY_CONTEXT)||!lop_read_field(victim,0xf38,&s->npc_row,sizeof s->npc_row)||
        !lop_groggy_key(info,&s->hit)||s->hit.attacker!=attacker)return false;
     s->victim_id=mgt_unreal_identity(&api.ue,victim);s->component_id=mgt_unreal_identity(&api.ue,component);
     s->context_id=mgt_unreal_identity(&api.ue,s->context);
@@ -152,15 +152,15 @@ static inline float lop_groggy_calc_dispatch(LOPGroggyCalcOriginal original,uint
     s->used=true; // consume before any native query
     bool candidate=first&&image&&lr>=image&&lr-image==LOP_GROGGY_CALC_LR&&a==s->attacker&&v==s->victim&&
        out_damage&&lop_groggy_current(s)&&lop_groggy_processed(s,info)&&
-       lop_item_field(s->context,0x340,&victim_parts,sizeof victim_parts)&&parts==victim_parts;
+       lop_read_field(s->context,0x340,&victim_parts,sizeof victim_parts)&&parts==victim_parts;
     float native=original(a,v,info,out_damage,parts),attack_damage=0;
     if(!candidate||s->invalidated||!isfinite(native)||native<=0.0f||native>LOP_GROGGY_EXACT_FLOAT_INT||
-       !lop_item_field(out_damage,0,&attack_damage,sizeof attack_damage)||!isfinite(attack_damage)||attack_damage<=0||
+       !lop_read_field(out_damage,0,&attack_damage,sizeof attack_damage)||!isfinite(attack_damage)||attack_damage<=0||
        !lop_groggy_current(s)||!lop_groggy_processed(s,info))return native;
     int32_t current=0,maximum=0;
     if(!s->b->remaining(v,&current,&maximum)||current<=0||maximum<current||maximum>LOP_GROGGY_EXACT_FLOAT_INT||
        !lop_groggy_current(s)||!lop_groggy_processed(s,info)||
-       !lop_item_field(s->context,0x340,&victim_parts,sizeof victim_parts)||parts!=victim_parts)return native;
+       !lop_read_field(s->context,0x340,&victim_parts,sizeof victim_parts)||parts!=victim_parts)return native;
     float adjusted=(float)current;
     // FFloor receives an exactly representable positive int; never
     // shrink native amount or force a zero/invalid/overflow result.
@@ -183,9 +183,9 @@ static bool lop_groggy_exact_bp(void *object,uintptr_t base,const char *cls_name
     void *cls=api.ue.get_class(object),*pkg=NULL;uint64_t actual_cls=0,actual_pkg=0;
     uint64_t expected_cls=lop_item_native_find(cls_name),expected_pkg=lop_item_native_find(pkg_name);
     return expected_cls&&expected_pkg&&lop_structural_class(&api,cls,0x3eec63c)&&
-      lop_item_field(cls,0x18,&actual_cls,8)&&actual_cls==expected_cls&&
-      lop_item_field(cls,0x20,&pkg,sizeof pkg)&&lop_structural_class(&api,pkg,0x1db7550)&&
-      lop_item_field(pkg,0x18,&actual_pkg,8)&&actual_pkg==expected_pkg;
+      lop_read_field(cls,0x18,&actual_cls,8)&&actual_cls==expected_cls&&
+      lop_read_field(cls,0x20,&pkg,sizeof pkg)&&lop_structural_class(&api,pkg,0x1db7550)&&
+      lop_read_field(pkg,0x18,&actual_pkg,8)&&actual_pkg==expected_pkg;
 }
 static bool lop_groggy_native_kind(void *p,LOPGroggyKind k){
     if(k==LOP_GROGGY_NPC)return lop_damage_npc(p);
@@ -207,24 +207,24 @@ static bool lop_groggy_native_not_groggy(void *npc){
 static bool lop_groggy_native_remaining(void *npc,int32_t *current,int32_t *maximum){
     void *component=NULL,*list=NULL,*again=NULL;MGTUnrealWeakObject owner={-1,0};float ratio=0;
     if(!current||!maximum||!lop_damage_npc(npc)||api.stats.is_dead(npc)||
-       !lop_item_field(npc,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
+       !lop_read_field(npc,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
        !lop_damage_actor_component(npc,component,0x19acdd4)||
-       !lop_item_field(component,0xb0,&owner,sizeof owner)||owner.index<0||owner.serial<=0||api.ue.weak_get(&owner)!=npc||
-       api.stats.stat_component(npc)!=component||!lop_item_field(component,LOP_STAT_COMPONENT_LIST_OFFSET,&list,sizeof list)||
+       !lop_read_field(component,0xb0,&owner,sizeof owner)||owner.index<0||owner.serial<=0||api.ue.weak_get(&owner)!=npc||
+       api.stats.stat_component(npc)!=component||!lop_read_field(component,LOP_STAT_COMPONENT_LIST_OFFSET,&list,sizeof list)||
        !lop_structural_class(&api,list,0x19ac364))return false;
     uint64_t n=mgt_unreal_identity(&api.ue,npc),c=mgt_unreal_identity(&api.ue,component),l=mgt_unreal_identity(&api.ue,list);
     if(!lop_groggy_id(npc,n)||!lop_groggy_id(component,c)||!lop_groggy_id(list,l))return false;
     *current=INT32_MIN;*maximum=0;api.stats.get_stat_info(component,48,current,maximum,&ratio);
     if(!lop_groggy_id(npc,n)||!lop_groggy_id(component,c)||!lop_groggy_id(list,l)||
-       !lop_item_field(npc,LOP_PAWN_STAT_COMPONENT_OFFSET,&again,sizeof again)||again!=component||
-       !lop_item_field(component,LOP_STAT_COMPONENT_LIST_OFFSET,&again,sizeof again)||again!=list||
+       !lop_read_field(npc,LOP_PAWN_STAT_COMPONENT_OFFSET,&again,sizeof again)||again!=component||
+       !lop_read_field(component,LOP_STAT_COMPONENT_LIST_OFFSET,&again,sizeof again)||again!=list||
        !lop_damage_actor_component(npc,component,0x19acdd4)||api.stats.is_dead(npc)||
        *current<=0||*maximum<*current||!isfinite(ratio))return false;
     // The actual native check-only function calls this same GetCharacterStat.
     int32_t native=((int32_t (*)(void *,uint8_t))(lop_groggy_image+0x12fc900))(component,48);
     return native==*current&&lop_groggy_id(npc,n)&&lop_groggy_id(component,c)&&lop_groggy_id(list,l)&&
-      lop_item_field(npc,LOP_PAWN_STAT_COMPONENT_OFFSET,&again,sizeof again)&&again==component&&
-      lop_item_field(component,LOP_STAT_COMPONENT_LIST_OFFSET,&again,sizeof again)&&again==list;
+      lop_read_field(npc,LOP_PAWN_STAT_COMPONENT_OFFSET,&again,sizeof again)&&again==component&&
+      lop_read_field(component,LOP_STAT_COMPONENT_LIST_OFFSET,&again,sizeof again)&&again==list;
 }
 static const LOPGroggyBindings lop_groggy_native={lop_groggy_native_kind,lop_damage_world,
     lop_damage_enemy,lop_damage_living,lop_damage_protected,lop_groggy_native_not_groggy,
@@ -248,20 +248,20 @@ __attribute__((used,noinline)) static float lop_groggy_calc_entry(void *a,void *
 __attribute__((used)) static int lop_install_groggy_entries(uintptr_t image,uint64_t deadline){
     if(!MGT_MAILBOX_ON_GAME_THREAD()||!image||image!=resident_image||image>UINTPTR_MAX-0x64c9000||
        (lop_groggy_image&&lop_groggy_image!=image)||!lop_item_bind_native(image))return INSTALL_FAILURE;
-    const uint32_t allowed[]={0x97ff22a3,0x34000ae0,0x394c1308,0x35000b88,0x52800028,0x390c1308};
-    const uint32_t hitcall[]={0x910003e4,0xaa1803e0,0xaa1503e1,0xaa1403e2,0xaa1303e3,0x94170026};
-    const uint32_t calc[]={0xa97c03a1,0xf94007e4,0xaa1503e2,0xaa1603e3,0x97ec7d0f,0xbd000260};
-    const uint32_t check[]={0x52800601,0x97f73859,0x52800015,0x6b14001f,0x1a9fc7f3};
-    const uint32_t settle[]={0x52800601,0xaa1403e2,0x52800003,0x97f73f01,0xf9446260,0x52800601};
     const uint32_t hitwords[]={0xa9bb6ffc,0xa9015ff8,0xa90257f6,0xa9034ff4};
     const uint32_t calcwords[]={0xd10303ff,0x6d0523e9,0xa9066ffc,0xa90767fa};
-    if(!lop_item_exact_words(image,0x130b824,allowed,6)||!lop_item_exact_words(image,0x130b83c,hitcall,6)||
-       !lop_item_exact_words(image,0x1816404,calc,6)||!lop_item_exact_words(image,0x152e798,check,5)||
-       !lop_item_exact_words(image,0x152e7b8,settle,6))return INSTALL_RESTART_REQUIRED;
+    const LOPCodeWitness witnesses[]={
+        {0x130b824,6,{0x97ff22a3,0x34000ae0,0x394c1308,0x35000b88,0x52800028,0x390c1308}},
+        {0x130b83c,6,{0x910003e4,0xaa1803e0,0xaa1503e1,0xaa1403e2,0xaa1303e3,0x94170026}},
+        {0x1816404,6,{0xa97c03a1,0xf94007e4,0xaa1503e2,0xaa1603e3,0x97ec7d0f,0xbd000260}},
+        {0x152e798,5,{0x52800601,0x97f73859,0x52800015,0x6b14001f,0x1a9fc7f3}},
+        {0x152e7b8,6,{0x52800601,0xaa1403e2,0x52800003,0x97f73f01,0xf9446260,0x52800601}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
     lop_groggy_image=image;
-    int rc=lop_item_pinned_install(image,LOP_GROGGY_HIT_RVA,hitwords,(uintptr_t)lop_groggy_hit_entry,&lop_groggy_hit_resume,&lop_groggy_hit_installed,deadline);
-    if(rc)return rc;
-    return lop_item_pinned_install(image,LOP_GROGGY_CALC_RVA,calcwords,(uintptr_t)lop_groggy_calc_entry,&lop_groggy_calc_resume,&lop_groggy_calc_installed,deadline);
+    const LOPEntryDescriptor entries[]={
+        {LOP_GROGGY_HIT_RVA, hitwords, (uintptr_t)lop_groggy_hit_entry, &lop_groggy_hit_resume, &lop_groggy_hit_installed},
+        {LOP_GROGGY_CALC_RVA, calcwords, (uintptr_t)lop_groggy_calc_entry, &lop_groggy_calc_resume, &lop_groggy_calc_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

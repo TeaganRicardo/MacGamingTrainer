@@ -42,8 +42,8 @@ static bool lop_critical_sample(LOPGroggyScope *s,LOPHitQuery *query,void *frame
     int32_t off=0;
     void *attacker=NULL,*victim=NULL;
     if (s->invalidated || !(s->requested & LOP_CRITICAL_EFFECT_BIT) || !lop_hit_current(s) ||
-        !lop_item_field(s->context,0x28,&attacker,8) || attacker!=s->attacker ||
-        !lop_item_field(s->context,0x30,&victim,8) || victim!=s->victim ||
+        !lop_read_field(s->context,0x28,&attacker,8) || attacker!=s->attacker ||
+        !lop_read_field(s->context,0x30,&victim,8) || victim!=s->victim ||
         !lop_hit_query(query,frame,s->component,LOP_CRITICAL_COMPARE,LOP_CRITICAL_START,
                        LOP_CRITICAL_END,LOP_HIT_SHAPE_MAX,final) ||
         !lop_critical_shape(query->shape)) return false;
@@ -51,7 +51,7 @@ static bool lop_critical_sample(LOPGroggyScope *s,LOPHitQuery *query,void *frame
     void *field=(void *)lop_hit_ptr(query->shape,29);
     return lop_hit_field_offset(query->frame.node,field,"CallFunc_RandomFloatInRange_ReturnValue",
                                 0x1dd12c8,4,&off) &&
-           lop_item_field(query->frame.locals,(size_t)off,draw,sizeof *draw) &&
+           lop_read_field(query->frame.locals,(size_t)off,draw,sizeof *draw) &&
            isfinite(*draw) && *draw>=0 && *draw<=1;
 }
 
@@ -81,10 +81,10 @@ __attribute__((used)) static int lop_install_critical_entries(uintptr_t image,ui
     static const uint32_t compare[]={0x2d4103e1,0x1e212000,0x1a9fb7e8,0x39000268};
     static const uint32_t interpreter[]={0xf9401028,0xf8408509,0xf9001028,0xf9401128,0xf9408d00,0xf9406d23,0xd61f0060};
     if (!MGT_MAILBOX_ON_GAME_THREAD() || image!=resident_image || !lop_groggy_hit_ready() ||
-        !lop_item_exact_words(image,0x1e00fc8,interpreter,6) ||
-        !lop_item_exact_words(image,0x1e00fe0,interpreter+6,1) ||
-        !lop_item_exact_words(image,0x3fc5abc,compare,4)) return INSTALL_FAILURE;
-    return lop_item_pinned_install(image,LOP_CRITICAL_COMPARE,prefix,(uintptr_t)lop_critical_entry,
+        !lop_exact_words(image,0x1e00fc8,interpreter,6) ||
+        !lop_exact_words(image,0x1e00fe0,interpreter+6,1) ||
+        !lop_exact_words(image,0x3fc5abc,compare,4)) return INSTALL_FAILURE;
+    return lop_pinned_install(image,LOP_CRITICAL_COMPARE,prefix,(uintptr_t)lop_critical_entry,
         &lop_critical_resume,&lop_critical_installed,deadline);
 }
 #endif

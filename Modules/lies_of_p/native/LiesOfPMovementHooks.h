@@ -45,11 +45,7 @@ static inline bool lop_guard_factor_set(float factor) {return lop_movement_set_f
 static inline float lop_movement_factor(void) {return lop_movement_get_factor_bits(&lop_movement_factor_bits);}
 static inline float lop_guard_factor(void) {return lop_movement_get_factor_bits(&lop_guard_factor_bits);}
 
-static inline bool lop_movement_field(const void *object,size_t offset,void *out,size_t size) {
-    uintptr_t address=(uintptr_t)object;
-    return address && out && size && offset<=UINTPTR_MAX-address &&
-        size-1<=UINTPTR_MAX-address-offset && readSelf(address+offset,out,size);
-}
+#include "Unreal/NativeField.h"
 typedef struct {
     LOPStatHookScope stats;
     const LOPMovementBindings *bindings;
@@ -66,11 +62,11 @@ static inline bool lop_movement_owner_links(const LOPMovementScope *s) {
     // The base UActorComponent owner/readiness is also required, so a
     // fallback returned by a native getter cannot be mistaken for ownership.
     return s->object && s->object_identity &&
-        lop_movement_field(player,s->guard?0x900:0x248,&back,sizeof back) && back==s->object &&
-        lop_movement_field(s->object,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner) && owner==player &&
-        lop_movement_field(s->object,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags) &&
+        lop_read_field(player,s->guard?0x900:0x248,&back,sizeof back) && back==s->object &&
+        lop_read_field(s->object,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner) && owner==player &&
+        lop_read_field(s->object,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags) &&
         (flags&((1u<<24)|(1u<<25)))==(1u<<24) &&
-        (s->guard || (lop_movement_field(s->object,0x148,&owner,sizeof owner) && owner==player));
+        (s->guard || (lop_read_field(s->object,0x148,&owner,sizeof owner) && owner==player));
 }
 static inline bool lop_movement_scope_current(void *raw) {
     LOPMovementScope *s=raw;
@@ -85,14 +81,14 @@ static inline bool lop_movement_scope(const LOPMovementBindings *b,void *object,
     if(!b || !b->kind || (guard?!b->manager:!b->movement) || !s ||
        !lop_stat_lease_current(atomic_load(&active_epoch))) return false;
     void *player=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class),*component=NULL;
-    if(!lop_movement_field(player,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component) || !component) return false;
+    if(!lop_read_field(player,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component) || !component) return false;
     *s=(LOPMovementScope){.bindings=b,.object=object,.guard=guard};
     LOPEventOwner owner;
     if(!lop_stat_hook_scope(&s->stats,component,&owner) || owner.player!=player) return false;
     // Read only the current player's already-proven object; do not invoke
     // native methods on a foreign/unvalidated passed pointer.
     void *expected=NULL;
-    if(!lop_movement_field(player,guard?0x900:0x248,&expected,sizeof expected) || !expected ||
+    if(!lop_read_field(player,guard?0x900:0x248,&expected,sizeof expected) || !expected ||
        (object && object!=expected)) return false;
     s->object=expected;
     if(!b->kind(expected,guard?LOP_GUARD_MANAGER_CLASS_RVA:LOP_MOVE_CLASS_RVA)) return false;
@@ -106,7 +102,7 @@ static inline bool lop_movement_native_override(const LOPMovementScope *scope) {
     float scripted;
     // Stock positive override (+0x888..+0x8a8) skips the calculated speed.
     // Unknown or non-finite inputs conservatively preserve the native path.
-    return !lop_movement_field(scope->object,0xbd8,&scripted,sizeof scripted) ||
+    return !lop_read_field(scope->object,0xbd8,&scripted,sizeof scripted) ||
         !isfinite(scripted) || scripted>0;
 }
 
@@ -295,12 +291,6 @@ static bool lop_movement_verify_words(uintptr_t image,const LOPMovementWord *wor
     }
     return true;
 }
-static inline int lop_movement_install_entry(uintptr_t image,uintptr_t rva,const uint32_t words[4],uintptr_t entry,
-                                               uintptr_t *resume,atomic_bool *installed,uint64_t deadline) {
-    int result=lop_install_or_verify_entry(image+rva,words,entry,resume,atomic_load(installed),deadline);
-    if(!result) atomic_store(installed,true);
-    return result;
-}
 static inline int lop_install_movement_entries(uintptr_t image,uint64_t deadline) {
     if(!MGT_MAILBOX_ON_GAME_THREAD() || !lop_movement_bind_native(image))return INSTALL_FAILURE;
     const LOPMovementWord sites[]={
@@ -310,11 +300,10 @@ static inline int lop_install_movement_entries(uintptr_t image,uint64_t deadline
         {0x12b1884,0xbd4bda60},{0x12b188c,0x540000cc}};
     if(!lop_movement_verify_words(image,sites,sizeof sites/sizeof sites[0]))return INSTALL_RESTART_REQUIRED;
     const uint32_t apply[]={0xd10283ff,0x6d0133ed,0x6d022beb,0x6d0323e9},stat[]={0xd10183ff,0xa9044ff4,0xa9057bfd,0x910143fd};
-    int rc=lop_movement_install_entry(image,LOP_MOVE_APPLY_RVA,apply,(uintptr_t)lop_movement_apply_entry,
-                                      &lop_movement_apply_resume,&lop_movement_apply_installed,deadline);
-    if(!rc) rc=lop_movement_install_entry(image,LOP_MOVE_STAT_RVA,stat,(uintptr_t)lop_movement_stat_entry,
-                                         &lop_movement_stat_resume,&lop_movement_stat_installed,deadline);
-    return rc;
+    const LOPEntryDescriptor entries[]={
+        {LOP_MOVE_APPLY_RVA, apply, (uintptr_t)lop_movement_apply_entry, &lop_movement_apply_resume, &lop_movement_apply_installed},
+        {LOP_MOVE_STAT_RVA, stat, (uintptr_t)lop_movement_stat_entry, &lop_movement_stat_resume, &lop_movement_stat_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 static inline int lop_install_guard_entry(uintptr_t image,uint64_t deadline) {
     if(!MGT_MAILBOX_ON_GAME_THREAD() || !lop_movement_bind_native(image))return INSTALL_FAILURE;
@@ -326,7 +315,7 @@ static inline int lop_install_guard_entry(uintptr_t image,uint64_t deadline) {
         {0x1261864,0x940019f5},{0x126186c,0xb40004c0},{0x1261928,0xbd005aa8}};
     if(!lop_movement_verify_words(image,sites,sizeof sites/sizeof sites[0]))return INSTALL_RESTART_REQUIRED;
     const uint32_t words[]={0x6dba23e9,0xa90167fa,0xa9025ff8,0xa90357f6};
-    return lop_movement_install_entry(image,LOP_GUARD_ADD_RVA,words,(uintptr_t)lop_guard_entry,
+    return lop_pinned_install(image,LOP_GUARD_ADD_RVA,words,(uintptr_t)lop_guard_entry,
                                       &lop_guard_resume,&lop_guard_installed,deadline);
 }
 #endif

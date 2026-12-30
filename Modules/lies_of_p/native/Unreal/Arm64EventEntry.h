@@ -121,6 +121,18 @@ static inline int lop_install_or_verify_entry(uintptr_t entry, const uint32_t wo
     return lop_install_pinned_entry(entry, original, wrapper, resume, deadline);
 }
 
+static inline bool lop_exact_words(uintptr_t image,uintptr_t rva,const uint32_t *words,size_t n) {
+    uint32_t actual[6];return n>0&&n<=sizeof actual/sizeof actual[0] &&
+        readSelf(image+rva,actual,n*sizeof *words) && !memcmp(actual,words,n*sizeof *words);
+}
+static inline int lop_pinned_install(uintptr_t image,uintptr_t rva,const uint32_t words[4],uintptr_t wrapper,
+                                         uintptr_t *resume,atomic_bool *installed,uint64_t deadline) {
+    int result=lop_install_or_verify_entry(image+rva,words,wrapper,resume,atomic_load(installed),deadline);
+    if(!result) atomic_store(installed,true);
+    return result;
+}
+#include "HookDescriptors.h"
+
 // A small set of exact native virtual slots is committed under one finite
 // safe interval. Other threads may neither load nor call through the slots
 // during protection changes. No code page or arbitrary per-object vtable
