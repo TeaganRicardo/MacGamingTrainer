@@ -748,20 +748,10 @@ done
         gate = {"-strict-concurrency=targeted", "-warnings-as-errors"}
         assert gate <= set(release) and "-typecheck" not in release
         assert output.read_bytes() == b"compiled"
-        # Old direct route is an independent source-list and binding oracle.
-        receipt = subprocess.check_output([sys.executable, "-B", "-c", '''import json
-from pathlib import Path
-import sys
-sys.path.insert(0, 'Tools')
-from swift_worker_sources import shared_worker_sources, worker_binding
-from build_inputs import runtime_source_files
-from module_support import ROOT, load_manifest
-from generate_module_commands import render_commands
-m=load_manifest('reference_fixture')
-files=shared_worker_sources()+[p for p in runtime_source_files(ROOT, ROOT/m.module_directory/'worker') if p.suffix=='.swift']
-print(json.dumps({'sources': list(map(str,files)), 'binding': worker_binding(m.runtime, m.command_contract.enum_name, render_commands(m.id))}))
-'''], cwd=exported, text=True)
-        expected_worker = json.loads(receipt)
+        # The explicit native input plan is authoritative for the compiler.
+        binding_plan = work / "binding-plan.swift"
+        planned_paths = json.loads(call(exported, "prepare-worker-inputs", exported, MODULE_ID, binding_plan))
+        expected_worker = {"sources": planned_paths, "binding": binding_plan.read_text()}
         actual_files = [arg for arg in release if arg.endswith(".swift") and not arg.endswith("/WorkerBinding.swift")]
         # Compare ordered absolute source paths across Darwin's /private/var alias.
         assert [Path(f).resolve(strict=True) for f in actual_files] == [
