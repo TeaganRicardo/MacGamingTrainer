@@ -415,6 +415,29 @@ private func verifyPackPickerRefresh() {
     }
     var label = "奖励10"
     check(strings.registerModulePresentation(prefix: "fixture.", resolver: { _, _, _ in label }), "picker resolver")
+    var sections = grouped
+    sections[3].title = .init("fixture.other")
+    sections.append(Choice(id: "third", names: ["zh-CN": "奖励3"], sectionNames: ["zh-CN": "组二"], menu: ["zh-CN": "类型"]))
+    func submenuItems() -> [NSMenuItem]? { button.menu?.item(withTitle: "类型")?.submenu?.items }
+    host.rootView = picker(sections, "two sorted headings")
+    waitWindow(host, message: "each heading sorts its own choices") {
+        submenuItems()?.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "奖励3", "奖励10"]
+    }
+    label = "奖励1"
+    sections[4].enabled = false
+    sections[4].help = ["zh-CN": "暂不可用"]
+    host.rootView = picker(sections, "updated headings", selected: "other")
+    waitWindow(host, message: "reused order has fresh availability while the other heading reorders") {
+        guard let items = submenuItems(),
+              items.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "奖励1", "奖励3"] else { return false }
+        return !items[1].isEnabled && items[1].toolTip == "暂不可用" && items[4].state == .on
+    }
+    sections.remove(at: 4)
+    host.rootView = picker(sections, "smaller headings")
+    waitWindow(host, message: "a singleton first heading leaves the other order intact") {
+        submenuItems()?.map(\.title) == ["组一", "奖励10", "组二", "奖励1", "奖励3"]
+    }
+    label = "奖励10"
     let dynamic = [Choice(id: "a", title: .init("fixture.a")), choices[1]]
     host.rootView = picker(dynamic, "dynamic")
     waitWindow(host, message: "module-provided option") { button.menu?.items.map(\.title) == ["奖励2", "奖励10"] }

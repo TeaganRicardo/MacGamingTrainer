@@ -133,7 +133,12 @@ struct TrainerPackPicker: View {
             let name: String
             let id: String
         }
-        private var order: (language: TrainerPresentationLanguage, keys: [SortKey], indices: [Int])?
+        private struct SortOrder {
+            let language: TrainerPresentationLanguage
+            let keys: [SortKey]
+            let indices: [Int]
+        }
+        private var orders: [SortOrder] = []
 
         @MainActor
         func entries(_ picker: TrainerPackPicker, selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
@@ -141,7 +146,18 @@ struct TrainerPackPicker: View {
                           groupByteCounts: grouped ? picker.choices.map { $0.group?.utf8.count } : nil,
                           choices: picker.choices)
             if let last, key == last.key { return last.entries }
-            let result = picker.entries(selected, grouped: grouped)
+            // Each heading sorts independently. Check the previous order at
+            // the same position and drop any sections that disappeared.
+            let previous = orders
+            var current: [SortOrder] = []
+            let result = picker.entries(selected, grouped: grouped) { choices in
+                let index = current.count
+                let order = Self.order(choices, using: picker.localization,
+                                       reusing: index < previous.count ? previous[index] : nil)
+                current.append(order)
+                return order.indices.map { choices[$0] }
+            }
+            orders = current
             let literal = picker.choices.allSatisfy {
                 $0.title == nil && $0.section == nil && $0.detail?.isEmpty != false && $0.warnings?.isEmpty != false
             }
@@ -152,18 +168,16 @@ struct TrainerPackPicker: View {
         /// Changing a detail, warning or selection still uses fresh options.
         /// Only their order depends on the localized name and ID sequence.
         @MainActor
-        func sorted(_ choices: [WorkbenchState.Choice], using strings: TrainerLocalizationStore) -> [WorkbenchState.Choice] {
+        private static func order(_ choices: [WorkbenchState.Choice], using strings: TrainerLocalizationStore,
+                                  reusing order: SortOrder?) -> SortOrder {
             let keys = choices.map { SortKey(name: strings.name(of: $0), id: $0.id) }
-            if let order, order.language == strings.language, order.keys == keys {
-                return order.indices.map { choices[$0] }
-            }
+            if let order, order.language == strings.language, order.keys == keys { return order }
             let locale = Locale(identifier: strings.language.rawValue)
             let indices = keys.indices.sorted { lhs, rhs in
                 let result = keys[lhs].name.compare(keys[rhs].name, options: [.caseInsensitive, .numeric], locale: locale)
                 return result == .orderedSame ? keys[lhs].id < keys[rhs].id : result == .orderedAscending
             }
-            order = (strings.language, keys, indices)
-            return indices.map { choices[$0] }
+            return SortOrder(language: strings.language, keys: keys, indices: indices)
         }
     }
 
@@ -197,8 +211,10 @@ struct TrainerPackPicker: View {
         return (choice.group.map { "g\($0.utf8.count):" + $0 } ?? "n:") + choice.id
     }
 
+    private typealias SortChoices = ([WorkbenchState.Choice]) -> [WorkbenchState.Choice]
+
     /// A submenu stands where the Worker lists its first choice.
-    private func entries(_ selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
+    private func entries(_ selected: String?, grouped: Bool, sort: SortChoices) -> [TrainerPopupMenuEntry] {
         var menus: [(names: [String: String]?, choices: [WorkbenchState.Choice])] = []
         var namedMenus: [[String: String]: Int] = [:]
         for choice in choices {
@@ -215,14 +231,15 @@ struct TrainerPackPicker: View {
             }
         }
         return menus.flatMap { names, choices -> [TrainerPopupMenuEntry] in
-            let items = items(choices, selected: selected, grouped: grouped)
+            let items = items(choices, selected: selected, grouped: grouped, sort: sort)
             // It opens also when every choice is refused, because each one says why.
             return names?[localization.language.rawValue].map { [.submenu(label: .init(primary: $0), enabled: true, entries: items)] } ?? items
         }
     }
 
     /// Headings in the order in which the Worker first uses them.
-    private func items(_ choices: [WorkbenchState.Choice], selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
+    private func items(_ choices: [WorkbenchState.Choice], selected: String?, grouped: Bool,
+                       sort: SortChoices) -> [TrainerPopupMenuEntry] {
         struct Heading: Hashable {
             let key: String?
             let arguments: [String]?
@@ -241,7 +258,7 @@ struct TrainerPackPicker: View {
         }
         return sections.flatMap { heading, names, choices in
             ((names?[localization.language.rawValue] ?? heading.map { localization.string($0.token) }).map { [.sectionHeader($0)] } ?? [])
-                + (sorted && choices.count > 1 ? menuCache.sorted(choices, using: localization) : choices).map {
+                + (sorted && choices.count > 1 ? sort(choices) : choices).map {
                     .item(id: menuID($0, grouped: grouped), label: localization.label(of: $0, inMenu: true), enabled: $0.isEnabled, selected: menuID($0, grouped: grouped) == selected,
                           toolTip: $0.help?[localization.language.rawValue])
                 }
