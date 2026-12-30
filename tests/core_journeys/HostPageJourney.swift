@@ -1089,10 +1089,11 @@ private func verifyLocalizedMetricLayout() {
         var body: some View {
             TrainerMetricGrid(columns: values.columns, fittingHeaders: true) {
                 ForEach(0..<6, id: \.self) { index in
-                    TrainerMultiplierMetricCard(
+                    TrainerStatMetricCard(
                         title: index == 1 ? values.title : "Speed", icon: .gauge,
                         text: index == 2 ? $draft : .constant(values.reading), focus: $focus, focusValue: index,
-                        meaning: .relativeScale, accessibilityIdentifier: "metric.\(index)", editable: true,
+                        unit: .percent(.gameSpeed), accessibilityIdentifier: "metric.\(index)",
+                        supported: true, available: true, editable: true,
                         placeholder: "100", fieldHelp: nil,
                         accessory: .lock(locked: values.locked, enabled: true, action: {}),
                         resetAction: .init(label: "Reset", enabled: true, action: {}),

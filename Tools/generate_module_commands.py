@@ -259,7 +259,7 @@ def generated_output_path(path: Path, manifest: dict, spec: CommandContractSpec)
 _NUMERIC_CORE_REFERENCES = frozenset({
     "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",
     "TrainerPercentageSettingRow", "TrainerVitalMetricCard",
-    "TrainerCounterMetricCard", "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
+    "TrainerCounterMetricCard", "TrainerStatMetricCard",
     "TrainerFeatureMultiplierRow",
 })
 _NUMERIC_REFERENCE_NODE = re.compile(

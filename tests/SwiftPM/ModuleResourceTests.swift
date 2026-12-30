@@ -10,8 +10,8 @@ final class ModuleResourceTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try Data(#"{"entries":{}}"#.utf8).write(to: root.appendingPathComponent("flat_only.json"))
         let texts = [
-            "en": ["alpha.title": "Title", "alpha.onlyEn": "EN", "alpha.banner": "{term:greeting} - {0} [{2}]"],
-            "zh-CN": ["alpha.title": "标题", "alpha.banner": "{term:greeting} - {0} [{2}]"],
+            "en": ["alpha.title": "Title", "alpha.onlyEn": "EN", "alpha.banner": "Hello - {0} [{2}]"],
+            "zh-CN": ["alpha.title": "标题", "alpha.banner": "你好 - {0} [{2}]"],
         ]
         for (language, entries) in texts {
             let bytes = try JSONSerialization.data(withJSONObject: ["entries": entries])
@@ -137,12 +137,7 @@ final class ModuleResourceTests: XCTestCase {
 
     func testStringTablesResolveArgumentsWithoutReinterpretingPlaceholders() throws {
         try withResources { root in
-            let table = TrainerModuleStringTable(
-                packLocation: .bundled(moduleID: "alpha", contentsURL: root),
-                transform: { text, language in
-                    text.replacingOccurrences(of: "{term:greeting}", with: language == .en ? "Hello" : "你好")
-                }
-            )
+            let table = TrainerModuleStringTable(packLocation: .bundled(moduleID: "alpha", contentsURL: root))
             XCTAssertTrue(table.hasKey("alpha.title"))
             XCTAssertFalse(table.hasKey("alpha.onlyEn"))
             XCTAssertEqual(table.string("alpha.banner", language: .en, arguments: ["alpha.title", "Ignored"]),

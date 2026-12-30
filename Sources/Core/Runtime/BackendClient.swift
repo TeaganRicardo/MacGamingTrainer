@@ -167,42 +167,6 @@ final class BackendClient {
 
     func start(
         scriptURL: URL,
-        expectation: BackendProtocolExpectation,
-        onRequestStarted: @escaping (TrainerTextToken, Bool) -> Void,
-        onReply: @escaping (inout BackendReply) -> Void,
-        onProtocolMismatch: @escaping (BackendFailure) -> Void,
-        onStderr: @escaping (String) -> Void,
-        onLog: @escaping (String) -> Void,
-        onTermination: @escaping (Int32, String) -> Void,
-        onClientError: @escaping (BackendFailure, Bool) -> Void,
-        onScopedStderr: ((String, String?) -> Void)? = nil,
-        onGreetingDrained: (() -> Void)? = nil,
-        onLifecycleEvent: ((BackendLifecycleEvent) -> Void)? = nil,
-        onLifecycleCapability: ((Bool) -> Void)? = nil
-    ) throws {
-        try start(
-            scriptURL: scriptURL,
-            requirement: BackendProtocolRequirement(
-                gameID: expectation.gameID,
-                hostProtocolRange: expectation.hostProtocolRange,
-                moduleProtocolVersion: expectation.moduleProtocolVersion
-            ),
-            onRequestStarted: onRequestStarted,
-            onReply: onReply,
-            onProtocolMismatch: onProtocolMismatch,
-            onStderr: onStderr,
-            onLog: onLog,
-            onTermination: onTermination,
-            onClientError: onClientError,
-            onScopedStderr: onScopedStderr,
-            onGreetingDrained: onGreetingDrained,
-            onLifecycleEvent: onLifecycleEvent,
-            onLifecycleCapability: onLifecycleCapability
-        )
-    }
-
-    func start(
-        scriptURL: URL,
         requirement: BackendProtocolRequirement,
         onRequestStarted: @escaping (TrainerTextToken, Bool) -> Void,
         onReply: @escaping (inout BackendReply) -> Void,

@@ -138,13 +138,13 @@ package struct GamePackLocation: Hashable, Sendable {
         return try manifest.makeDescriptor(coreHostRange: coreHostRange)
     }
 
-    package func makeCommandAdmissionTable(includeSharedDefaults: Bool = false) throws -> TrainerCommandAdmissionTable {
+    package func makeCommandAdmissionTable() throws -> TrainerCommandAdmissionTable {
         guard let manifest else {
             throw GamePackValidationError.unreadableManifest(
                 "Bundled location '\(moduleID)' does not provide a pack.json manifest."
             )
         }
-        return try manifest.makeCommandAdmissionTable(includeSharedDefaults: includeSharedDefaults)
+        return try manifest.makeCommandAdmissionTable()
     }
 
     private static func isSafeSegment(_ value: String) -> Bool {
