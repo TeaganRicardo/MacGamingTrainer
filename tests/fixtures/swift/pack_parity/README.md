@@ -91,6 +91,8 @@ only its own process and children.
 
 Each game owns `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` with an `@MainActor enum <Owner>PackParity: MountedPackParityOwner`. The script finds the games by their manifests and writes the list of owners itself, so shared code names no game. Other Swift files in the same folder are compiled with it.
 
+Before each current pack’s owner runs, the shared driver checks its sidebar icon and title, management search in both languages, a fresh diagnostic report and a speed edit through the offline Worker. It restores the original speed and diagnostic report. The released-archive and data-upgrade journeys keep their own contracts.
+
 ## What belongs where
 
 - Core draws every page, so a behaviour of Core (drafts, stale replies, locks, shortcuts, unknown outcomes, save windows) is tested once with the reference pack: `DeclaredPackJourney.swift` and `PackLifecycleJourney.swift`, run by [`test_pack_root_resolution_macos.py`](../../../test_pack_root_resolution_macos.py), and the shared Save Editor and Save Manager fixtures.
