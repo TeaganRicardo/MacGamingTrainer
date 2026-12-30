@@ -465,6 +465,9 @@ enum WorkerGameTargetTest {
         #endif
         try checkInstalledFile(home)
         try checkProfileStoreContract(home.appendingPathComponent("profile-store"))
+        #if canImport(Darwin) && arch(arm64)
+        try checkDebugSignatureContract(home.appendingPathComponent("signature"))
+        #endif
         try checkOnlineSession(home)
         try checkAcknowledgedHistory(home)
         let uniqueHome = home.appendingPathComponent("unique")

@@ -20,7 +20,8 @@ if __name__ == "__main__":
             backend / "WorkerAdapter.swift", backend / "WorkerRouter.swift", backend / "WorkerSteamLaunch.swift",
             backend / "Direct/Arm64BootstrapHeader.swift",
             *sorted((backend / "State").glob("*.swift")),
-            ROOT / "tests/fixtures/swift/WorkerGameTarget.swift", ROOT / "tests/fixtures/swift/ProfileStoreContract.swift", "-o", binary,
+            ROOT / "tests/fixtures/swift/WorkerGameTarget.swift", ROOT / "tests/fixtures/swift/ProfileStoreContract.swift",
+            ROOT / "tests/fixtures/swift/DebugSignatureContract.swift", "-o", binary,
         ], check=True, timeout=120)
         launch_worker_fixture([str(binary), str(root / "home")], journey="native.worker_game_target",
-                              budgets={"native.worker_game_target": 15.0}, check=True)
+                              budgets={"native.worker_game_target": 45.0}, check=True)
