@@ -84,7 +84,4 @@ package struct TrainerModuleStringTable {
 
     private static let placeholders = try! NSRegularExpression(pattern: #"\{(0|[1-9][0-9]*)\}"#)
 
-    package static func dropUnfilledPlaceholders(_ text: String) -> String {
-        substitute(text, arguments: [], dropUnfilled: true)
-    }
 }

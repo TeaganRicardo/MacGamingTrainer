@@ -157,7 +157,6 @@ final class BackendClient {
     var canHandOff: Bool { !hasInFlightRequest && queue.isEmpty && !deliveringReply }
     #endif
     var hasInFlightRequest: Bool { current != nil }
-    var negotiatedProtocol: BackendProtocolExpectation? { negotiated }
     var negotiatedHostProtocolVersion: Int? { negotiated?.hostProtocolVersion }
     var negotiatedModuleProtocolVersion: Int? { negotiated?.moduleProtocolVersion }
     var capabilities: Set<String> { negotiatedCapabilities }

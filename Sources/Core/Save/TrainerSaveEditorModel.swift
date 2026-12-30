@@ -333,18 +333,6 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         }
     }
 
-    package static func makeWindow(
-        session: TrainerBackendSession,
-        snapshotID: String? = nil,
-        repairState: TrainerSaveRecoveryState? = nil,
-        offersRecovery: Bool = true,
-        titleKey: String = "host.saveEditor.title",
-        domainIcons: [String: TrainerSemanticIcon] = [:]
-    ) -> TrainerToolWindowContent {
-        TrainerSaveEditorModel(session: session, snapshotID: snapshotID, repairState: repairState, offersRecovery: offersRecovery)
-            .windowContent(titleKey: titleKey, domainIcons: domainIcons)
-    }
-
     func windowContent(
         titleKey: String = "host.saveEditor.title",
         domainIcons: [String: TrainerSemanticIcon] = [:]

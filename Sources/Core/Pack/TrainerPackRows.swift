@@ -717,43 +717,6 @@ private struct TrainerPackMultiplierRow: View {
     }
 }
 
-struct TrainerPackSpeedRow: View {
-    let model: TrainerPackModel
-    let row: GamePackWorkbench.Row
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-
-    var body: some View {
-        let field = row.speedField
-        let owner = { model.controlGeneration(row.id) }, generation = owner()
-        let text = { model.percentage(row)?.text ?? "" }
-        TrainerTimeWarpRow(
-            .init(id: "trainer.speed.\(row.id)", kind: .value, label: .key(row.title), help: row.help.map(TrainerCheatLabel.key),
-                  icon: .declared(row.icon), action: .init(command: "")),
-            field: field, mapping: row.speedPercent == nil ? .wholeGameSpeed : .gameSpeed(within: field.encodedBounds), owner: owner,
-            slider: TrainerTimeWarpRow.slider(
-                generation: generation, owner: owner, value: { model.number(row.id) ?? 1 },
-                admitted: { model.unavailableReason(row) == nil }, set: { value in
-                    if let valid = row.speedGesture(value) { model.set(row, to: valid, generation: generation) }
-                }),
-            text: text, issue: { model.unavailableReason(row) },
-            // Keep an active native editor through a missing same-owner
-            // reading. Refused commands and a new binding still end the edit.
-            preserveDraft: model.state?.controls[row.id]?.issue == nil && model.unavailableReason(row) == .notReported,
-            readback: model.speedReadback(row),
-            decrease: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue),
-            increase: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue),
-            commit: { edit in
-                edit.finished(showing: text(), localization: localization, restoringOnRejection: true, parse: {
-                    if let percent = row.speedPercent { return try percent.parse($0) }
-                    do { return try field.parse($0) } catch let error as TrainerPercentField.InputError {
-                        throw TrainerPackRejection(reason: field.declaredRejection(error))
-                    }
-                }) { model.set(row, to: $0, generation: generation) }
-            }
-        )
-    }
-}
-
 struct TrainerPackAcquisition: View {
     let model: TrainerPackModel
     let row: GamePackWorkbench.Row

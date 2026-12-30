@@ -64,7 +64,7 @@ private struct TrainerPackSection: View {
                 case .rows(let rows):
                     if let speed = rows.first, speed.kind == .speed {
                         // This row draws its own card.
-                        TrainerPackSpeedRow(model: model, row: speed)
+                        TrainerTimeWarpRow(model: model, row: speed)
                     } else {
                         VStack(spacing: 1) {
                             ForEach(rows) { TrainerPackRow(model: model, row: $0) }
