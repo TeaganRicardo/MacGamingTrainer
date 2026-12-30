@@ -217,6 +217,21 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private var currentPageScope: PageScope {
         PageScope(domainID: selectedDomainID, language: language.rawValue, search: search, navigation: navigation)
     }
+    struct ResultLocation: Equatable {
+        let domainID: String?
+        let search: String
+        let navigation: TrainerSaveEditorNavigation?
+        let offset: Int
+    }
+
+    /// Only an accepted page can move the reader. A same-page refresh or
+    /// translation keeps the current position even when row labels change.
+    var resultLocation: ResultLocation? {
+        acceptedPageScope.map {
+            ResultLocation(domainID: $0.domainID, search: $0.search, navigation: $0.navigation, offset: offset)
+        }
+    }
+
     private var pageHistory: [Int] = []
     private var searchTask: DispatchWorkItem?
     private var started = false

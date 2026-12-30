@@ -35,6 +35,7 @@ recovery_previews = 0
 backups = ["auto-old", "manual"]
 recovery_reads = 0
 damaged = {"rootId": "main", "relativePath": "Damaged.json"}
+browsing = Path(__file__).stem == "browse"
 
 
 def review():
@@ -44,6 +45,26 @@ def review():
     ]
     return {"baselineGeneration": baseline, "actions": actions,
             "count": len(actions), "effectCount": sum(len(action["effects"]) for action in actions)}
+
+
+def browse_page(params):
+    domain, offset, limit = params["domain"], params["offset"], params["limit"]
+    folder = params.get("navigation", "root")
+    rows = []
+    for index in range(offset, min(offset + limit, 30)):
+        name = f"{domain}.{folder}.{params['query']}.{index}"
+        row = {"id": name, "name": name, "englishName": name, "baselineGeneration": baseline,
+               "domain": domain, "owner": "", "ownerId": "entry:" + name, "group": "", "groupId": "",
+               "editable": False, "valueType": "string", "displayValue": "Sample", "operations": [], "choices": []}
+        if domain == "advanced":
+            row["navigation"] = f"folder-{index}"
+        rows.append(row)
+    page = {"domain": domain, "baselineGeneration": baseline, "rows": rows, "offset": offset, "limit": limit, "total": 30}
+    if domain == "advanced":
+        page["breadcrumbs"] = [{"title": "Root", "navigation": "root"}]
+        if folder != "root":
+            page["breadcrumbs"].append({"title": folder, "navigation": folder})
+    return page
 
 
 for line in sys.stdin:
@@ -56,6 +77,9 @@ for line in sys.stdin:
         continue
     command = request["command"]
     params = request.get("params", {})
+    if browsing and command not in {"save_editor_inventory", "save_editor_open", "save_editor_query",
+                                    "save_editor_review", "save_editor_close"}:
+        raise ValueError(command)
     with Path(__file__).with_name("commands.jsonl").open("a") as log:
         log.write(line)
     reply = {"type": "result", "id": request["id"], "gameID": "offline",
@@ -106,6 +130,8 @@ for line in sys.stdin:
         result = {"workspaceId": workspace, "baselineGeneration": baseline,
                   "source": dict(source, kind="currentFile"), "sourceSHA256": "a" * 64, "target": target,
                   "domains": [{"id": "general", "title": "General"}], "review": review()}
+        if browsing:
+            result["domains"] = [{"id": "advanced", "title": "Advanced"}, {"id": "discovery", "title": "Discovery"}]
         forged = Path(__file__).with_name("wrong-retarget")
         if command == "save_editor_target" and forged.exists():
             which = forged.read_text()
@@ -120,6 +146,8 @@ for line in sys.stdin:
                 target = previous_target
                 reply.update(ok=False, error={"code": "save_target_changed",
                                               "presentation": "host.saveEditor.targetChanged"})
+    elif command == "save_editor_query" and browsing:
+        result = browse_page(params)
     elif command == "save_editor_query":
         # The pre-Apply refresh must not replace the current page after Apply invalidates it.
         name = "Obsolete" if params["query"] == "old" else "Amount"
@@ -141,7 +169,7 @@ for line in sys.stdin:
         result = review()
     elif command == "save_editor_review":
         result = review()
-        if params["language"] == "zh-CN":
+        if not browsing and params["language"] == "zh-CN":
             translated_reviews += 1
             if translated_reviews == 1:
                 gate = Path(__file__).with_name("hold-review")
@@ -236,6 +264,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     print("core_save_editor_ownership_macos_ok", flush=True)
     for locale in ("en", "zh-CN"):
         shutil.copytree(ROOT / f"Resources/Localization/{locale}.lproj", base / f"{locale}.lproj")
+    browse = base / "browse"
+    browse.mkdir()
+    browse_peer = browse / "browse.py"
+    browse_peer.write_text(PEER)
+    launch_fixture(
+        [str(binary), FixtureWorker(sys.executable), str(browse_peer), "--browse"],
+        journey="native.core_save_editor_browsing", provisional=True, check=True, cwd=browse,
+        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
+    )
     launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(peer)],
         journey="native.core_save_editor_offline", provisional=True, check=True, cwd=base,

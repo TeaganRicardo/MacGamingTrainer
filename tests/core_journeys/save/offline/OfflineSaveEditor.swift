@@ -180,6 +180,89 @@ import SwiftUI
         precondition(!backup.canChooseRepair && backup.recoverySources.isEmpty && backup.recoveryTargets.isEmpty)
     }
 
+    private static func browse(_ model: TrainerSaveEditorModel) {
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+        model.pageSize = 12
+        let host = NSHostingView(rootView: TrainerSaveEditorView(model: model)
+            .environmentObject(localization).trainerTheme(.standard))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 920, height: 660),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.close(); model.close() }
+
+        func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+            (view as? T).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) }
+        }
+        func results() -> NSScrollView? {
+            views(NSScrollView.self, in: host).first {
+                ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 100
+            }
+        }
+        func wait(_ label: String, _ ready: () -> Bool) {
+            let deadline = Date().addingTimeInterval(5)
+            // SwiftUI can still apply the accepted page's scroll request on
+            // the next layout pass, before a reader can scroll it manually.
+            var previous = false
+            repeat {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                host.layoutSubtreeIfNeeded()
+                let current = ready()
+                if previous && current { return }
+                previous = current
+            } while Date() < deadline
+            fatalError("\(label): \(model.failures), \(model.rows.first?.name ?? "empty"), \(String(describing: results()?.contentView.bounds))")
+        }
+        func expectTop(_ name: String) {
+            wait("First row of \(name) was not shown") {
+                model.canBrowse && model.rows.first?.name == name &&
+                    abs(results()?.contentView.bounds.minY ?? .infinity) < 1
+            }
+        }
+        func scrollDown() {
+            guard let scroll = results(), let document = scroll.documentView else { fatalError("Missing results") }
+            let clip = scroll.contentView
+            clip.scroll(to: NSPoint(x: 0, y: document.bounds.height - clip.bounds.height - 40))
+            scroll.reflectScrolledClipView(clip)
+            wait("Scrolling the result list") { clip.bounds.minY > 40 }
+        }
+        expectTop("advanced.root..0")
+        scrollDown()
+        model.nextPage()
+        expectTop("advanced.root..12")
+        scrollDown()
+        model.previousPage()
+        expectTop("advanced.root..0")
+
+        scrollDown()
+        guard let search = views(NSTextField.self, in: host).first(where: { $0.isEditable }),
+              window.makeFirstResponder(search), let editor = search.currentEditor() as? NSTextView else {
+            fatalError("Missing search field")
+        }
+        editor.insertText("sample", replacementRange: editor.selectedRange())
+        expectTop("advanced.root.sample.0")
+        precondition(search.currentEditor() === editor && editor.string == "sample")
+
+        scrollDown()
+        model.browse(model.rows.last!, workspace: model.workspaceID)
+        expectTop("advanced.folder-11.sample.0")
+        scrollDown()
+        model.browse(model.breadcrumbs.first!, workspace: model.workspaceID, baseline: model.baselineGeneration)
+        expectTop("advanced.root.sample.0")
+        scrollDown()
+        let y = results()!.contentView.bounds.minY
+        model.query()
+        wait("Same-page refresh") { model.canBrowse }
+        precondition(results()?.contentView.bounds.minY == y && search.currentEditor() === editor)
+        localization.language = .zhCN
+        wait("Translation") { model.language == .zhCN && model.canBrowse && model.hasCurrentReview }
+        precondition(abs((results()?.contentView.bounds.minY ?? .infinity) - y) < 1)
+        precondition(search.currentEditor() === editor && editor.string == "sample" && model.failures.isEmpty)
+        model.selectDomain("discovery")
+        expectTop("discovery.root.sample.0")
+    }
+
     static func main() throws {
         let args = CommandLine.arguments
         let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: ["-I", "-S"])
@@ -199,6 +282,12 @@ import SwiftUI
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
+        if args.last == "--browse" {
+            browse(TrainerSaveEditorModel(session: session, offersRecovery: false))
+            session.stop()
+            print("core_save_editor_browsing_ok")
+            return
+        }
         enableNativeAccessibility()
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en

@@ -341,6 +341,20 @@ package struct TrainerSaveEditorView: View {
         return model.rows.map { Data($0.ownerId.utf8) }.filter { found.insert($0).inserted }
     }
 
+    private enum ResultsAnchor { case top }
+
+    private func resultsScroll<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let rows = content()
+        return ScrollViewReader { proxy in
+            ScrollView {
+                rows.id(ResultsAnchor.top)
+            }
+            .onChange(of: model.resultLocation) { _, _ in
+                proxy.scrollTo(ResultsAnchor.top, anchor: .top)
+            }
+        }
+    }
+
     private var results: some View {
         TrainerSaveEditorResultContainer(
             phase: resultPhase,
@@ -349,7 +363,7 @@ package struct TrainerSaveEditorView: View {
         ) {
             let domainTitle = model.selectedDomain?.title ?? text("host.saveEditor.domain")
             let domainIcon = model.selectedDomain.flatMap { domainIcons[$0.id] } ?? TrainerSemanticIcon.Section.inventory
-            ScrollView {
+            resultsScroll {
                 LazyVStack(alignment: .leading, spacing: theme.pageSpacing) {
                     TrainerSection(title: domainTitle, icon: domainIcon) {
                         ForEach(owners, id: \.self) { ownerID in
