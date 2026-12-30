@@ -164,7 +164,8 @@ def check_declared_pack(root, worker, declaration):
     assert report(gain)["controls"]["moneyMultiplierRate"]["value"] == 2.5 and report(gain)["controls"]["moneyMultiplier"]["value"] is False
     assert report(speed)["shortcutFeedback"] == "deferred"
     assert report(speed)["controls"]["gameSpeed"]["value"] == 1.5
-    assert report(speed)["controls"]["gameSpeed"]["readback"] == {"kind": "configured"}
+    for state in (baseline, report(speed), report(final)):
+        assert state["controls"]["gameSpeed"]["readback"] == {"kind": "setting"}
     assert len(assert_diagnostic_report(diagnostics)["checks"]) == 2
     assert report(before)["controls"]["keepMenuPortions"]["value"] is True
     assert report(quit)["controls"]["oxygen"]["value"] is False
