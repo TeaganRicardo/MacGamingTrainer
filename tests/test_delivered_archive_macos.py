@@ -143,10 +143,56 @@ def verify_core_archive(root, build_tool, source, native_zip):
     print("core_only_build_and_archive_ok")
 
 
+def verify_build_identity(root, build_tool):
+    source = root / "source"
+    source.mkdir()
+    selection = root / "selection.json"
+    selection.write_text(json.dumps({"id": "core-only", "moduleIDs": []}))
+    asset = root / "asset.plist"
+    asset.write_bytes(plistlib.dumps({"NSAccentColorName": "Fixture"}))
+    info = root / "Info.plist"
+    shutil.copy2(ROOT / "Info.plist", info)
+
+    def identity(checkout):
+        subprocess.run([build_tool, "patch-info-plist", info, "org.example.fixture", "Fixture",
+                        "26.0", "0", asset, "arm64", "--source-root", checkout,
+                        "--selection-manifest", selection], check=True)
+        return plistlib.loads(info.read_bytes())["MGTBuildIdentity"]
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", source, *args], text=True).strip()
+
+    unknown = identity(source)
+    assert unknown["sourceRevision"] == unknown["sourceState"] == unknown["origin"] == "unknown"
+    git("init", "-q")
+    tracked = source / "tracked"
+    tracked.write_text("one")
+    git("add", "tracked")
+    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+    clean = identity(source)
+    assert clean["sourceRevision"] == git("rev-parse", "HEAD")
+    assert clean["sourceState"] == "clean" and clean["moduleIDs"] == []
+    nested = source / "nested"
+    nested.mkdir()
+    assert identity(nested) == unknown
+    tracked.write_text("two")
+    assert identity(source) == {**clean, "sourceState": "dirty"}
+    git("add", "tracked")
+    assert identity(source)["sourceState"] == "dirty"
+    git("restore", "--source=HEAD", "--staged", "--worktree", "tracked")
+    (source / "untracked").write_text("two")
+    assert identity(source)["sourceState"] == "dirty"
+
+
 def test_delivered_archive_rejects_bad_content_and_signatures():
     with tempfile.TemporaryDirectory(prefix="mgt-delivered-archive-") as temporary:
         root = Path(temporary)
-        verify_real_core_only_build(root, compile_build_tool(root / "build-tool"))
+        build_tool = compile_build_tool(root / "build-tool")
+        fixtures = root / "identity"
+        fixtures.mkdir()
+        verify_build_identity(fixtures, build_tool)
+        verify_real_core_only_build(root, build_tool)
 
 
 def test_native_library_source_inventory():
