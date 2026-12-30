@@ -75,9 +75,9 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
                     "clear":{"id":"clear","action":{"command":"fixture_edit"}}}}
      ]}]}]}
     """#
-    let commands = try TrainerCommandAdmissionTable(packCommands: ["status", "fixture_edit"].map { name in
+    let commands = try TrainerCommandAdmissionTable(packCommands: ["status", "read", "fixture_edit"].map { name in
         TrainerCommandRule(name: name, timeoutSeconds: requestTimeout, requiresTrustedTarget: false,
-                           requiresTargetOwnership: false, supportsOfflineIntent: false, pureObservation: name == "status")
+                           requiresTargetOwnership: false, supportsOfflineIntent: false, pureObservation: name != "fixture_edit")
     })
     let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
         commands: commands, services: services, defaults: InMemoryDefaults())
@@ -328,6 +328,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
 
     try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
     try checkEditorReviews(session, commands: commands, services: services, edits: edits)
+    try checkQueuedResources(session, commands: commands, services: services, edits: edits)
 
     model.dropDrafts(of: pick.id)
     report(owner: "same", other: composed)
@@ -428,6 +429,70 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     model.disconnectFromHost()
     guard waitUntil(waitBudget, { session.hasNothingPending }), edits().last?["session"] as? String == "disconnect" else {
         fail("a refused toggle prevented disconnect")
+    }
+}
+
+@MainActor
+private func checkQueuedResources(_ session: TrainerBackendSession, commands: TrainerCommandAdmissionTable,
+                                  services: TrainerModuleServices, edits: () -> [[String: Any]]) throws {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"counts","title":"stub.values","icon":"chart","groups":[
+       {"kind":"resourceEditor","editor":{"id":"materials","title":"stub.materials","icon":"gift",
+        "count":{"minimum":1,"maximum":999},"action":{"command":"fixture_edit","valueParam":"value"},
+        "lock":{"command":"fixture_edit","valueParam":"locked"},"refresh":{"command":"read"}}}
+     ]}]}
+    """#
+    let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8))
+    let editor = workbench.resourceEditors[0]
+    let original = "café", alias = "cafe\u{301}"
+    enum Change: CaseIterable {
+        case counts, label, sibling, versionOnly, item, reading, cachedReading, parameter, address
+        case version, versionOnlyAlias, emptyVersion, missingVersion
+    }
+    for change in Change.allCases {
+        let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+        func report(_ update: Change?) {
+            let label = update == .label ? alias : original
+            let names = ["en": label, "zh-CN": label]
+            let item = update == .item ? alias : original
+            let key = update == .parameter ? alias : original
+            let entry: [String: Any] = ["id": item, "group": "group", "names": names,
+                                        "params": [key: update == .address ? alias : original]]
+            let reading = update == .reading || update == .cachedReading ? alias : item
+            let values: [String: Any] = ["value": update == .counts ? 12 : 11, "locked": false]
+            var readings = [reading: values]
+            if update != .versionOnly { readings["other"] = ["value": 5, "locked": update == .sibling] }
+            var resource: [String: Any] = ["items": readings, "catalogVersion": original]
+            if update == .version || update == .versionOnlyAlias { resource["catalogVersion"] = alias }
+            if update == .emptyVersion { resource["catalogVersion"] = "" }
+            if update == .missingVersion { resource["catalogVersion"] = nil }
+            if update != .versionOnly && update != .versionOnlyAlias && update != .cachedReading {
+                let other: [String: Any] = ["id": "other", "group": "group", "names": names, "params": [original: "other"]]
+                resource["catalog"] = ["items": [entry, other], "groups": [["id": "group", "names": names] as [String: Any]]]
+            }
+            model.applyBackendPayload(["workbench": ["connected": false, "controls": [editor.id: ["resource": resource]]]])
+        }
+        report(nil)
+        let before = edits().count
+        guard model.resourceIssue(editor, item: original) == nil else { fail("missing initial resource") }
+        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in report(change) })
+        if change == .parameter || change == .label || change == .sibling {
+            model.toggleResourceLock(editor, item: original, locked: false,
+                                     generation: model.resourceLockGeneration(editor, item: original))
+        } else {
+            model.setResource(editor, item: original, to: 23, generation: model.resourceGeneration(editor, item: original))
+        }
+        let retained = change == .counts || change == .label || change == .sibling || change == .versionOnly
+        guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before + (retained ? 1 : 0),
+              (model.resourceIssue(editor, item: original) == nil) == (retained || change == .version) else {
+            fail("resource edit or current readiness after \(change)")
+        }
+        if change == .version {
+            model.setResource(editor, item: original, to: 24, generation: model.resourceGeneration(editor, item: original))
+            guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before + 1,
+                  edits().last?["value"] as? Int == 24 else { fail("fresh catalog with unchanged counts stayed disabled") }
+        }
     }
 }
 

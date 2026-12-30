@@ -244,6 +244,13 @@ struct WorkbenchState: Codable, Equatable {
         var items: [String: ResourceItem]
         var refreshNeeded: Bool?
         var missingIssue: Text?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            // Keep a freshly verified version even when every reading is unchanged.
+            Control.sameValue(lhs.catalogVersion.map(BackendValue.string), rhs.catalogVersion.map(BackendValue.string))
+                && lhs.catalog == rhs.catalog && lhs.items == rhs.items
+                && lhs.refreshNeeded == rhs.refreshNeeded && lhs.missingIssue == rhs.missingIssue
+        }
     }
 
     struct Readback: Codable, Equatable {
