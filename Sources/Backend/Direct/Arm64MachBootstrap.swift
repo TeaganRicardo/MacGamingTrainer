@@ -89,16 +89,6 @@ enum Arm64MachBootstrap {
     /// before the library answers and report a clean refusal as unknown.
     private static let minimumMilliseconds = 3000
 
-    /// Reads the `LC_UUID` of a packaged arm64 dynamic library on disk.
-    static func packagedDylibUUID(at url: URL) -> UUID? {
-        var raw = UUID().uuid
-        let readable = withUnsafeMutableBytes(of: &raw) {
-            mgtRdvReadFileUuid(url.path, UInt32(CPU_TYPE_ARM64), UInt32(MH_DYLIB),
-                               $0.bindMemory(to: UInt8.self).baseAddress)
-        }
-        return readable != 0 ? UUID(uuid: raw) : nil
-    }
-
     /// Answer the one request on standard input. `plan` throws when the module's
     /// own files do not describe a supported build.
     static func serve(plan prepare: () throws -> Arm64MachPlan) -> Int32 {
@@ -132,7 +122,7 @@ enum Arm64MachBootstrap {
         var helperPath = helper.path
         guard helperPath.utf8.count < Block.pathCapacity,
               !plan.entrySymbol.isEmpty, plan.entrySymbol.utf8.count < Block.symbolCapacity,
-              let helperUUID = packagedDylibUUID(at: helper)
+              let helperUUID = packagedImageUUID(at: helper, cpu: CPU_TYPE_ARM64)
         else { throw Refusal.incompatible("Missing or unreadable packaged helper library") }
 
         // The library opens the socket last, when the hook is already in place.

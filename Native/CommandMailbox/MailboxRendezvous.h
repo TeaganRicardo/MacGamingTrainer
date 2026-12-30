@@ -62,29 +62,9 @@ static char mgt_rdv_socket_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 static uint8_t mgt_rdv_self_uuid[16];
 static const uint8_t mgt_rdv_game_uuid[16] = { MGT_SUPPORTED_GAME_UUID_BYTES };
 
-#if defined(MGT_MAILBOX_CONTROL_ON_LISTENER)
-#include "MailboxImageUUID.h"
-#endif
-
 static int mgtRdvReadImageUuid(uintptr_t base, uint8_t out_uuid[16]) {
-    uint32_t header[8];
-    if (base == 0 || !readSelf(base, header, sizeof(header)) || header[0] != UINT32_C(0xfeedfacf)
-        || header[5] > 65536 || header[4] > header[5] / 8)
-        return 0;
-    uintptr_t cursor = base + sizeof(header), end = cursor + header[5];
-    for (uint32_t index = 0; index < header[4]; ++index) {
-        uint32_t command[2];
-        if (cursor > end || end - cursor < sizeof(command)
-            || !readSelf(cursor, command, sizeof(command))
-            || command[1] < sizeof(command) || command[1] > end - cursor)
-            return 0;
-        if (command[0] == UINT32_C(0x1b)) {
-            return command[1] == sizeof(command) + 16
-                && readSelf(cursor + sizeof(command), out_uuid, 16);
-        }
-        cursor += command[1];
-    }
-    return 0;
+    return base != 0 && mgtMachOFindUUID(mgtReadLoadedImage, (const void *)base,
+        UINTPTR_MAX - base, NULL, 0, out_uuid) == MGT_MACHO_OK;
 }
 
 static int mgtRdvEnsureUuids(void) {

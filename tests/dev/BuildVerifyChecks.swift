@@ -4,8 +4,11 @@ import Foundation
 
 enum BuildVerifyChecks {
     static var passed = 0
-    static func expectFailure(_ label: String, _ body: () throws -> Void) throws {
-        do { try body() } catch { passed += 1; print("PASS reject \(label)"); return }
+    static func expectFailure(_ label: String, matching expected: String? = nil, _ body: () throws -> Void) throws {
+        do { try body() } catch {
+            if let expected, !String(describing: error).contains(expected) { throw error }
+            passed += 1; print("PASS reject \(label)"); return
+        }
         throw BuildVerify.Failure(description: "Accepted invalid \(label)")
     }
     static func writeJSON(_ value: Any, _ path: URL) throws {
@@ -39,7 +42,7 @@ enum BuildVerifyChecks {
         let previous = getenv("MGT_BUILD_ROOT").map { String(cString: $0) }; setenv("MGT_BUILD_ROOT", source.path, 1)
         defer { if let previous { setenv("MGT_BUILD_ROOT", previous, 1) } else { unsetenv("MGT_BUILD_ROOT") } }
         let zip = root.appendingPathComponent("core-only.zip")
-        let args = ["--dist-dir", dist.path, "--archive", zip.path, "--require-python-free", "--require-lldb-free", "--verify-host-selection", "--probe-local-swift-workers"]
+        let args = ["--dist-dir", dist.path, "--archive", zip.path, "--require-python-free", "--require-lldb-free", "--verify-host-selection"]
         for selectionArgs in [["core-only"], [":core"], ["core-only", "--manifest", plan.path], [":core", "--manifest", plan.path]] {
             _ = try BuildVerify.run("verify-module-build", selectionArgs + args)
             passed += 1; print("PASS signed extracted core-only: \(selectionArgs)")
@@ -169,6 +172,62 @@ enum BuildVerifyChecks {
         print("PASS invalid installed pack restores the previous verified pack")
     }
 
+    /// The old bundled-App fixture is replaced by an actual standalone Pack.
+    /// Re-sealing altered bytes proves the verifier checks source and signing,
+    /// not merely the (self-consistent) hash inventory.
+    static func checkSignedPack(root: URL, checkout: URL, executable: URL, arches: [String]) throws {
+        let fm = FileManager.default
+        let source = checkout.appendingPathComponent("ContractFixtures/reference_module")
+        let declaration = source.appendingPathComponent("module.json")
+        let raw = try MGTBuildManifest.json(declaration)
+        let pack = root.appendingPathComponent("reference.pack")
+        let workerPath = "worker/reference_fixture-worker"
+        let worker = pack.appendingPathComponent(workerPath)
+        try fm.createDirectory(at: worker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: executable, to: worker)
+        for value in try MGTModuleManifestContract.array(raw["appResources"], "appResources") {
+            let resource = try MGTModuleManifestContract.object(value, "appResource")
+            let original = source.appendingPathComponent(try MGTModuleManifestContract.string(resource["source"], "source"))
+            let destination = pack.appendingPathComponent(try MGTModuleManifestContract.string(resource["destination"], "destination"))
+            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: original, to: destination)
+        }
+        let sdk = String(decoding: try BuildVerify.runTool(["xcrun", "--sdk", "macosx", "--show-sdk-version"]).0, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let identifier = try BuildSigning.workerIdentifier(rawManifest: raw, id: "reference_fixture")
+        func sign(_ identity: String, entitlements: URL? = nil) throws {
+            var args = ["codesign", "--force", "--sign", "-", "--timestamp=none", "--identifier", identity]
+            if let entitlements { args += ["--entitlements", entitlements.path] }
+            _ = try BuildVerify.runTool(args + [worker.path])
+        }
+        func seal() throws {
+            _ = try BuildPackManifest.emit(manifestURL: declaration, packDirectory: pack,
+                                           workerRelativePath: workerPath, architectures: arches)
+        }
+        let zip = root.appendingPathComponent("reference.zip")
+        let arguments = [pack.path, "--module-dir", source.path, "--archive", zip.path, "--linked-sdk", sdk]
+        try sign(identifier); try seal()
+        try BuildPackArtifact.verify(arguments)
+        let prior = try Data(contentsOf: zip)
+
+        try sign("test.fixture.wrong-worker"); try seal()
+        try expectFailure("Pack Worker signing identity", matching: "Worker signature identity mismatch") { try BuildPackArtifact.verify(arguments) }
+        let entitlements = root.appendingPathComponent("worker-extra-entitlements.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["com.apple.security.app-sandbox": true], format: .xml, options: 0).write(to: entitlements)
+        try sign(identifier, entitlements: entitlements); try seal()
+        try expectFailure("Pack Worker unrequested entitlements", matching: "Worker entitlement mismatch") { try BuildPackArtifact.verify(arguments) }
+        try sign(identifier)
+        let resource = pack.appendingPathComponent("reference_fixture.en.json")
+        try (Data(contentsOf: resource) + Data([10])).write(to: resource); try seal()
+        try expectFailure("Pack declared source bytes changed", matching: "Packaged file differs from source") { try BuildPackArtifact.verify(arguments) }
+        try Data(contentsOf: source.appendingPathComponent("resources/Localization/reference_fixture.en.json")).write(to: resource)
+        try seal()
+        try BuildPackArtifact.verify([pack.path, "--module-dir", source.path, "--linked-sdk", sdk])
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: worker.path)
+        try expectFailure("Pack Worker not executable") { try seal(); try BuildPackArtifact.verify(arguments) }
+        try BuildVerify.check(try Data(contentsOf: zip) == prior, "Rejected Pack replaced prior archive")
+    }
+
     static func run() throws {
         try BuildVerify.check(try BuildVerify.entitlements(Data(" \n\t".utf8)) == NSDictionary(), "Blank codesign output is not empty entitlements")
         passed += 1; print("PASS blank codesign entitlement output")
@@ -188,81 +247,18 @@ enum BuildVerifyChecks {
         try expectFailure("malformed final linkage without newline") { try linkage("not a dependency") }
 
         let root = try BuildVerify.temp("mgt-verify-checks-"); defer { try? FileManager.default.removeItem(at: root) }
-        let workerSource = root.appendingPathComponent("worker.swift")
-        try #"""
-        import Foundation
-        let m = try! JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))) as! [String:Any]
-        while let line = readLine() {
-            let r = try! JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String:Any]
-            let game: [String:Any] = ["id":m["id"]!, "displayName":m["displayName"]!, "protocolVersion":m["protocolVersion"]!, "targetApplication":m["targetApplication"]!]
-            let response: [String:Any] = ["id":r["id"]!, "type":"result", "gameID":m["id"]!, "protocolVersion":\#(MGTModuleManifestContract.hostProtocolVersion), "moduleProtocolVersion":m["protocolVersion"]!, "ok":true, "result":["hostProtocolVersion":\#(MGTModuleManifestContract.hostProtocolVersion),"game":game]]
-            let data = try! JSONSerialization.data(withJSONObject: response,options:[.sortedKeys])
-            FileHandle.standardOutput.write(data + Data([10]))
-        }
-        """#.write(to: workerSource, atomically: true, encoding: .utf8)
-        let worker = root.appendingPathComponent("worker")
-        _ = try BuildVerify.runTool(["xcrun", "swiftc", workerSource.path, "-o", worker.path])
-        let arches = String(decoding: try BuildVerify.runTool(["xcrun", "lipo", "-archs", worker.path]).0, as: UTF8.self).split(whereSeparator: \.isWhitespace).map(String.init)
-        let product: [String: Any] = ["schemaVersion": 1, "app": ["bundleIdentifier": "test.fixture", "displayName": "Fixture"],
-                                      "architectures": arches, "minimumMacOS": "26.0", "modules": ["reference", "second"]]
-        try writeJSON(product, root.appendingPathComponent("app.json"))
-        for ids in [["reference", "second"], ["reference"]] {
-            let selectionID = ids.count > 1 ? "all" : ids[0]
-            let dist = root.appendingPathComponent(selectionID), app = dist.appendingPathComponent("Fixture.app")
-            let c = app.appendingPathComponent("Contents"), r = c.appendingPathComponent("Resources")
-            for path in [c.appendingPathComponent("MacOS"), c.appendingPathComponent("Helpers"), r] { try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true) }
-            let host = c.appendingPathComponent("MacOS/Fixture")
-            try FileManager.default.copyItem(at: worker, to: host)
-            let info: [String:Any] = ["CFBundleIdentifier":"test.fixture", "CFBundleName":"Fixture", "CFBundleDisplayName":"Fixture", "CFBundleExecutable":"Fixture"]
-            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: c.appendingPathComponent("Info.plist"))
-            try selectionID.write(to: r.appendingPathComponent("ACTIVE_GAME_ID"), atomically: true, encoding: .utf8)
-            try writeJSON(ids, r.appendingPathComponent("GAME_MODULES.json"))
-            var modules: [[String:Any]] = []
-            for id in ids {
-                let sourceDir = root.appendingPathComponent("Modules/\(id)")
-                let metadata: [String:Any] = ["id":id,"displayName":id,"protocolVersion":1,"targetApplication":["processName":"none","bundleIdentifier":"none"]]
-                try writeJSON(metadata, sourceDir.appendingPathComponent("module.json"))
-                try writeJSON(metadata, r.appendingPathComponent("Modules/\(id)/module.json"))
-                let moduleDir = r.appendingPathComponent("Modules/\(id)")
-                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sourceDir.path)
-                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: moduleDir.path)
-                let helper = c.appendingPathComponent("Helpers/\(id)-worker")
-                try FileManager.default.copyItem(at: worker, to: helper)
-                var normalized = metadata
-                normalized["hostProtocolVersion"] = MGTModuleManifestContract.hostProtocolVersion; normalized["manifestPath"] = "Modules/\(id)/module.json"; normalized["moduleDirectory"] = "Modules/\(id)"
-                normalized["buildRequirements"] = ["entitlements": ""]
-                normalized["app"] = ["bundleIdentifier": "test.game.\(id)"]
-                modules.append(normalized)
-            }
-            let selection: [String:Any] = ["id":selectionID,"moduleIDs":ids,"swiftWorkerIDs":ids,"modules":modules,"app":["displayName":"Fixture","bundleIdentifier":"test.fixture","executable":"Fixture"],"frontend":["architectures":arches,"minimumMacOS":"26.0"]]
-            let selectionPath = root.appendingPathComponent("\(selectionID).json"); try writeJSON(selection, selectionPath)
-            // The unified and the single-game App must give one game's Worker the same identity.
-            _ = try BuildSigning.run("sign-swift-workers", [selectionPath.path, c.path])
-            let signed = try BuildVerify.runTool(["codesign","--display","--verbose=2",c.appendingPathComponent("Helpers/reference-worker").path]).1
-            try BuildVerify.check(String(decoding: signed, as: UTF8.self).split(separator: "\n").contains("Identifier=test.game.reference.reference-worker"), "Worker identity depends on its App")
-            _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--timestamp=none",app.path])
-            let previous = getenv("MGT_BUILD_ROOT").map { String(cString: $0) }; setenv("MGT_BUILD_ROOT",root.path,1)
-            defer { if let previous { setenv("MGT_BUILD_ROOT",previous,1) } else { unsetenv("MGT_BUILD_ROOT") } }
-            let zip = root.appendingPathComponent("\(selectionID).zip")
-            let args = [selectionID,"--manifest",selectionPath.path,"--dist-dir",dist.path,"--archive",zip.path,"--require-python-free","--require-lldb-free","--probe-local-swift-workers"]
-            _ = try BuildVerify.run("verify-module-build",args); passed += 1; print("PASS signed extracted \(selectionID), \(ids.count) Worker hello/EOF")
-            let oldZip = try Data(contentsOf: zip)
-            let extra = r.appendingPathComponent("extra.py"); try Data("print('bad')".utf8).write(to: extra)
-            try expectFailure("extra Python payload") { _ = try BuildVerify.run("verify-module-build",args) }
-            try BuildVerify.check(try Data(contentsOf: zip) == oldZip, "Failed validation replaced prior archive")
-            try FileManager.default.removeItem(at: extra)
-            let moduleManifest = r.appendingPathComponent("Modules/\(ids[0])/module.json")
-            let original = try Data(contentsOf: moduleManifest)
-            try Data("{}".utf8).write(to: moduleManifest)
-            try expectFailure("changed resource") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
-            try original.write(to: moduleManifest)
-            try FileManager.default.setAttributes([.posixPermissions:0o600],ofItemAtPath:moduleManifest.path)
-            try expectFailure("wrong module file mode") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
-            try FileManager.default.setAttributes([.posixPermissions:0o644],ofItemAtPath:moduleManifest.path)
-            let helper = c.appendingPathComponent("Helpers/\(ids[0])-worker")
-            _ = try BuildVerify.runTool(["codesign","--force","--sign","-","--identifier","test.fixture.\(ids[0])-worker","--timestamp=none",helper.path])
-            try expectFailure("Worker signing identity taken from the App") { try BuildVerify.verify(app:app,selection:selection,root:root,sdk:nil,python:true,lldb:true) }
-        }
+        let binarySource = root.appendingPathComponent("fixture.swift")
+        try "print(\"Fixture\")".write(to: binarySource, atomically: true, encoding: .utf8)
+        let worker = root.appendingPathComponent("fixture")
+        #if arch(arm64)
+        let arch = "arm64"
+        #else
+        let arch = "x86_64"
+        #endif
+        _ = try BuildVerify.runTool(["xcrun", "swiftc", "-target", "\(arch)-apple-macosx26.0", binarySource.path, "-o", worker.path])
+        let arches = [arch]
+        let checkout = URL(fileURLWithPath: ProcessInfo.processInfo.environment["MGT_XCTEST_REPOSITORY_ROOT"] ?? BuildIO.root.path)
+        try checkSignedPack(root: root, checkout: checkout, executable: worker, arches: arches)
         try checkCoreOnly(root: root, worker: worker, arches: arches)
         let shape = root.appendingPathComponent("bad-macho")
         try Data([0xca,0xfe,0xba,0xbe,0,0,0,1]).write(to:shape)
