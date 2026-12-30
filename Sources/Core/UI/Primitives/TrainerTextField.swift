@@ -18,6 +18,16 @@ private struct TrainerUnavailableFieldHelpKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
 
+private struct TrainerFieldLocalizationKey: EnvironmentKey {
+    // A metric with an unchanged title and value still needs a native update
+    // when the language changes on the same store.
+    struct Snapshot {
+        let store: TrainerLocalizationStore
+        let language: TrainerPresentationLanguage
+    }
+    static let defaultValue: Snapshot? = nil
+}
+
 extension EnvironmentValues {
     var trainerDisclosureExpanded: Bool {
         get { self[TrainerDisclosureExpandedKey.self] }
@@ -35,6 +45,11 @@ extension EnvironmentValues {
         set { self[TrainerUnavailableFieldHelpKey.self] = newValue }
     }
 
+    fileprivate var trainerFieldLocalization: TrainerFieldLocalizationKey.Snapshot? {
+        get { self[TrainerFieldLocalizationKey.self] }
+        set { self[TrainerFieldLocalizationKey.self] = newValue }
+    }
+
     /// A new value means the sources behind the fields were replaced: each field
     /// drops its unfinished draft without completing it.
     package var trainerDraftGeneration: UInt64 {
@@ -43,15 +58,33 @@ extension EnvironmentValues {
     }
 }
 
+extension View {
+    func trainerLocalizedFields(_ store: TrainerLocalizationStore) -> some View {
+        environment(\.trainerFieldLocalization, .init(store: store, language: store.language))
+    }
+}
+
 /// The native field owns a draft until editing ends. The caller validates one
 /// completed value and returns the text to display; no keystroke is a commit.
 package struct TrainerTextField: NSViewRepresentable {
     package enum Style { case plain, rounded }
+    // Re-render the correction when the presentation language changes, without
+    // replaying the validation or commit that produced it.
+    struct ValidationMessage {
+        let fallback: String
+        let token: TrainerTextToken?
+
+        @MainActor func text(using localization: TrainerLocalizationStore?) -> String {
+            guard let token, let localization else { return fallback }
+            return localization.string(token)
+        }
+    }
+
     package struct Completion {
         package let text: String
         package let changed: Bool
         private final class Context {
-            var validationMessage: String?
+            var validationMessage: ValidationMessage?
             var followsPairedAction = false
         }
         private let context = Context()
@@ -65,11 +98,17 @@ package struct TrainerTextField: NSViewRepresentable {
         /// the display text preserves its recovery policy while this result
         /// gives the originating field an explicit, localized rejection.
         package func rejected(message: String, restoring text: String? = nil) -> String {
-            context.validationMessage = message
+            context.validationMessage = .init(fallback: message, token: nil)
             return text ?? self.text
         }
 
-        var validationMessage: String? { context.validationMessage }
+        @MainActor
+        func rejected(_ token: TrainerTextToken, localization: TrainerLocalizationStore, restoring text: String? = nil) -> String {
+            context.validationMessage = .init(fallback: localization.string(token), token: token)
+            return text ?? self.text
+        }
+
+        var validationMessage: ValidationMessage? { context.validationMessage }
 
         /// This completion was explicitly requested by the field's own action,
         /// not Return, an ordinary click-away, or another control.
@@ -78,6 +117,7 @@ package struct TrainerTextField: NSViewRepresentable {
     }
     @Environment(\.isEnabled) private var enabled
     @Environment(\.trainerUnavailableFieldHelp) private var unavailableHelp
+    @Environment(\.trainerFieldLocalization) private var localization
 
     @Environment(\.trainerDisclosureExpanded) private var disclosureExpanded
     @Environment(\.trainerPreserveDisabledDraft) private var preserveDisabledDraft
@@ -121,7 +161,7 @@ package struct TrainerTextField: NSViewRepresentable {
         }
         struct Edit {
             let initial: String
-            let initialValidationMessage: String?
+            let initialValidationMessage: ValidationMessage?
             let text: Binding<String>
             let onEditingChanged: (Bool) -> Void
             let onCommit: (Completion) -> String
@@ -185,7 +225,7 @@ package struct TrainerTextField: NSViewRepresentable {
             for notify in notifications { notify() }
         }
 
-        func begin(validationMessage: String? = nil) {
+        func begin(validationMessage: ValidationMessage? = nil) {
             guard case .live = nativeLifetime, edit == nil else { return }
             // A replacement can acquire native focus before the queued teardown
             // callback runs. End the old edit before announcing the new one.
@@ -369,8 +409,10 @@ package struct TrainerTextField: NSViewRepresentable {
         enum Presentation: Equatable { case idle, hovered, focused, invalid, disabled }
         var focusOnAppear = false
         var onFocus: (() -> Void)?
-        private(set) var validationMessage: String?
+        private(set) var validationMessage: ValidationMessage?
+        weak var localization: TrainerLocalizationStore?
         var defaultHelpText: String?
+        var unavailableHelpText: String?
         private(set) var presentation = Presentation.idle
         private var editing = false
         private var hovered = false
@@ -456,12 +498,19 @@ package struct TrainerTextField: NSViewRepresentable {
             updatePresentation(force: true)
         }
 
-        func finishEditing(validationMessage: String?) {
+        func finishEditing(validationMessage: ValidationMessage?) {
             editing = false
             self.validationMessage = validationMessage
-            let resolvedHelp = validationMessage ?? defaultHelpText
-            if toolTip != resolvedHelp { toolTip = resolvedHelp }
+            updateHelp()
             updatePresentation()
+        }
+
+        func updateHelp() {
+            // A disabled field cannot be corrected. Keep its error for the
+            // next edit, but explain the current unavailability first.
+            let reason = isEnabled ? nil : unavailableHelpText
+            let resolvedHelp = reason ?? validationMessage?.text(using: localization) ?? defaultHelpText
+            if toolTip != resolvedHelp { toolTip = resolvedHelp }
         }
 
         func refreshObservation() {
@@ -593,10 +642,10 @@ package struct TrainerTextField: NSViewRepresentable {
             field.isEnabled = enabled
         }
         if let field = field as? Field {
-            let defaultHelp = enabled ? helpText : unavailableHelp ?? helpText
-            field.defaultHelpText = defaultHelp
-            let resolvedHelp = field.validationMessage ?? defaultHelp
-            if field.toolTip != resolvedHelp { field.toolTip = resolvedHelp }
+            field.localization = localization?.store
+            field.defaultHelpText = helpText
+            field.unavailableHelpText = unavailableHelp
+            field.updateHelp()
             field.updatePresentation()
         }
         // AppKit clears a bezel when isBordered is assigned, even false.

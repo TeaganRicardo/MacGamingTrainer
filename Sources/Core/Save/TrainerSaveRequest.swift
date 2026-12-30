@@ -21,8 +21,15 @@ enum TrainerSaveRequest: Equatable {
     case deleteLeftover(name: String)
     case openFolder(id: String?)
     case restore(id: String, preserveCurrent: Bool)
-    case cancelStaged
-    case applyStaged(id: String?)
+    case cancelStaged(observationID: String?)
+    case applyStaged(id: String?, observationID: String? = nil)
+
+    // Direct clients and older Hosts can still cancel without a prior list.
+    static var cancelStaged: Self { .cancelStaged(observationID: nil) }
+
+    static func validObservationID(_ value: String) -> Bool {
+        value.utf8.count == 32 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
 
     enum Command: String, Codable {
         case list = "core.save.list", backup = "core.save.backup", rename = "core.save.rename"
@@ -36,7 +43,7 @@ enum TrainerSaveRequest: Equatable {
         // The Host's synthesized encoder and the worker's token-aware decoder
         // use the same keys; decoding Int with JSONDecoder would also admit 1.0.
         enum CodingKeys: String, CodingKey {
-            case snapshotId, name, maxCount, maxBytes, protected, preserveCurrent
+            case snapshotId, name, maxCount, maxBytes, protected, preserveCurrent, observationId
         }
 
         var snapshotId: String?
@@ -45,6 +52,7 @@ enum TrainerSaveRequest: Equatable {
         var maxBytes: Int?
         var protected: Bool?
         var preserveCurrent: Bool?
+        var observationId: String?
     }
 
     var wire: (command: Command, params: Parameters) {
@@ -58,8 +66,8 @@ enum TrainerSaveRequest: Equatable {
         case let .deleteLeftover(name): return (.deleteLeftover, .init(name: name))
         case let .openFolder(id): return (.openFolder, .init(snapshotId: id))
         case let .restore(id, preserve): return (.restore, .init(snapshotId: id, preserveCurrent: preserve))
-        case .cancelStaged: return (.cancelStaged, .init())
-        case let .applyStaged(id): return (.applyStaged, .init(snapshotId: id))
+        case let .cancelStaged(observation): return (.cancelStaged, .init(observationId: observation))
+        case let .applyStaged(id, observation): return (.applyStaged, .init(snapshotId: id, observationId: observation))
         }
     }
 }

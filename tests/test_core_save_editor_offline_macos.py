@@ -81,6 +81,16 @@ for line in sys.stdin:
             result["recoveryTargets"].append({"rootId": "main", "relativePath": "cassé.json"})
         if Path(__file__).with_name("omit-default").exists():
             del result["defaultSource"]
+        if params.get("snapshotId") == "source-backup":
+            result["defaultSource"] = None
+        if Path(__file__).with_name("repaired").exists():
+            result.update(recoveryTargets=[], sourceIssues=[])
+        fault = Path(__file__).with_name("bad-inventory")
+        if fault.exists():
+            if fault.read_text() == "malformed":
+                result["recoveryTargets"] = "unavailable"
+            else:
+                reply.update(ok=False, error={"code": "save_busy", "presentation": "host.save.error.busy"})
     elif command in ("save_editor_open", "save_editor_target"):
         gate = Path(__file__).with_name("hold-target")
         if command == "save_editor_target":
@@ -183,6 +193,7 @@ for line in sys.stdin:
         recovery_attempts += 1
         if recovery_attempts == 1:
             backups.insert(0, "pre-recovery")
+            Path(__file__).with_name("repaired").touch()
         result = {"recovered": True, "verified": 1 if recovery_attempts == 3 else True,
                   "source": dict(slots[0], kind="currentFile"),
                   "target": damaged, "sourceSHA256": "a" * 64, "targetSHA256": "b" * 64,
@@ -220,7 +231,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
         "save_editor_target", "save_editor_stage", "save_editor_apply", "save_editor_close",
     }] == ["save_editor_target", "save_editor_target", "save_editor_stage"] + ["save_editor_target"] * 8 + ["save_editor_close"]
     previews = [r for r in commands if r["command"] == "save_editor_preview_recovery"]
-    assert [r["params"].get("snapshotId") for r in previews] == [None, "source-backup"]
+    assert [r["params"].get("snapshotId") for r in previews] == [None, "source-backup", "source-backup"]
     assert not any(r["command"] == "save_editor_confirm_recovery" for r in commands)
     print("core_save_editor_ownership_macos_ok", flush=True)
     for locale in ("en", "zh-CN"):
@@ -261,11 +272,25 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert [r["params"]["confirmationId"] for r in recovery if r["command"] == confirm] == [
         "recovery-3", "recovery-4", "recovery-5",
     ]
+    # One sibling refresh on verification, then one writer refresh on Done.
+    verified = next(i for i, r in enumerate(commands) if r["command"] == confirm)
+    following = next(i for i, r in enumerate(commands) if i > verified and r["command"] == preview)
+    assert [r["params"].get("snapshotId", "live") for r in commands[verified:following]
+            if r["command"] == "save_editor_inventory"] == ["source-backup", "live"]
     # A visible Manager observes a successful edit and a recovery. Negative
     # replies and writes after closing it must not schedule extra listings.
     apply, listing = "save_editor_apply", "core.save.list"
     assert [r["command"] for r in commands if r["command"] in (apply, listing, confirm)] == [
-        listing, apply, apply, apply, listing, listing, confirm, listing, listing, listing, confirm, confirm,
+        listing, apply, apply, apply, listing, listing, confirm, listing, listing, listing, confirm, confirm, listing,
+    ]
+    # Only the open Editors re-read on Manager acknowledgment, once each.
+    manager = max(i for i, r in enumerate(commands) if r["command"] == listing)
+    closed = max(i for i, r in enumerate(commands) if r["command"] == "save_editor_close")
+    refreshes = [r["params"].get("snapshotId", "live") for r in commands[manager:closed]
+                 if r["command"] == "save_editor_inventory"]
+    assert sorted(refreshes) == ["live", "source-backup"], refreshes
+    assert [(r["command"], r["params"].get("snapshotId")) for r in commands[closed + 1:]] == [
+        ("save_editor_inventory", "source-backup"),
     ]
     assert not any(r["command"] == "core.save.restore" for r in commands)
     print("core_save_editor_offline_macos_ok")

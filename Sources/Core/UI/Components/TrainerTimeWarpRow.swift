@@ -94,7 +94,7 @@ package struct TrainerTimeWarpRow: View {
             return field.editable(value)
         } catch {
             let token = field.rejection(error as? TrainerPercentField.InputError ?? .invalid)
-            return edit.rejected(message: localization.string(token), restoring: text())
+            return edit.rejected(token, localization: localization, restoring: text())
         }
     }
 

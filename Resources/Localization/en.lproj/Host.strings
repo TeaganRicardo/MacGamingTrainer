@@ -203,6 +203,7 @@
 "host.save.error.notFound" = "The save backup could not be found.";
 "host.save.error.unsupported" = "This game does not support save management.";
 "host.save.error.stagedUnavailable" = "Close the game before restoring this backup.";
+"host.save.error.stagedChanged" = "The queued restore changed. Check the current restore before continuing.";
 "host.save.error.stagedIndeterminate" = "A previous staged restore has an unconfirmed outcome. Inspect the save state before continuing.";
 "host.save.error.stagedUnreadable" = "The queued restore cannot be read and has been left in place. Check the access permissions of the save backup folder, then try again.";
 "host.save.error.stagedNewer" = "A newer Trainer version has a restore queued. Apply or cancel it in a version that supports its format before restoring here.";

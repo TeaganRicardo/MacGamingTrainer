@@ -123,9 +123,15 @@ package final class TrainerSaveRecoveryState: ObservableObject {
         case unconfirmed(TrainerSaveRecoveryPlan)
     }
 
+    enum InventoryChange {
+        case acknowledged
+        case verified(editor: ObjectIdentifier, lifecycle: UUID)
+    }
+
     @Published private var outstanding: Outstanding?
     weak var saveManager: TrainerSaveManagerModel?
     @Published package private(set) var revision = UUID()
+    let inventoryChanges = PassthroughSubject<InventoryChange, Never>()
 
     package init() {}
 
@@ -165,11 +171,13 @@ package final class TrainerSaveRecoveryState: ObservableObject {
         guard unconfirmed != nil else { return }
         outstanding = nil
         saveManager?.acknowledgeUnconfirmedWrite(id: revision)
+        inventoryChanges.send(.acknowledged)
     }
 }
 
 package struct TrainerSaveRecoveryDraft {
     package init() {}
+    fileprivate let id = UUID()
     package var sourceID = ""
     package var targetID = ""
     package var prepared: (plan: TrainerSaveRecoveryPlan, lifecycle: UUID, revision: UUID)?
@@ -185,6 +193,7 @@ package protocol TrainerRecoverableSaveDocument: AnyObject, ObservableObject {
     var recovery: TrainerSaveRecoveryDraft { get set }
     var recoverySources: [TrainerSaveRecoveryFile] { get }
     var recoveryTargets: [TrainerSaveRecoveryFile] { get }
+    var recoveryInventoryFailure: TrainerTextToken? { get }
     var sourceIssues: [TrainerSaveSourceIssue] { get }
     var snapshotID: String? { get }
     var language: TrainerPresentationLanguage { get }
@@ -211,7 +220,7 @@ package extension TrainerRecoverableSaveDocument {
     }
     var unconfirmedRepair: TrainerSaveRecoveryPlan? { repairState.unconfirmed }
     var repairUnconfirmed: Bool { unconfirmedRepair != nil }
-    var canChooseRepair: Bool { canWriteRecovery && repairState.available }
+    var canChooseRepair: Bool { canWriteRecovery && repairState.available && recoveryInventoryFailure == nil }
 
     private var repairSelection: (TrainerSaveRecoveryFile, TrainerSaveRecoveryFile)? {
         guard let source = recoverySources.first(where: { $0.id.utf8.elementsEqual(recovery.sourceID.utf8) }),
@@ -251,7 +260,6 @@ package extension TrainerRecoverableSaveDocument {
         guard !busy, !recoveryUnresolved, repairUnconfirmed else { return }
         beginRepair()
         repairState.acknowledgeReview()
-        refreshRecoveryInventory()
     }
 
     func previewRepair() {
@@ -259,13 +267,14 @@ package extension TrainerRecoverableSaveDocument {
               let revision = repairState.beginPreview() else { return }
         recovery.failure = nil
         let lifecycle = client.backendLifecycleID
+        let draft = recovery.id
         let snapshot = snapshotID
         var params: [String: Any] = ["source": source.identity, "target": target.identity, "language": language.rawValue]
         if let snapshot { params["snapshotId"] = snapshot }
         sendRepair(
             "save_editor_preview_recovery", params: params, timeout: 35,
             onReply: { [weak self] reply in
-                guard let self, self.repairState.revision == revision else { return }
+                guard let self, self.recovery.id == draft, self.repairState.revision == revision else { return }
                 guard reply.success, let result = reply.result,
                       let plan = TrainerSaveRecoveryPlan(result, source: source, target: target,
                                                          snapshotID: snapshot) else {
@@ -274,7 +283,10 @@ package extension TrainerRecoverableSaveDocument {
                 }
                 self.recovery.prepared = (plan, lifecycle, revision)
             },
-            onTransportFailure: { [weak self] failure in self?.recovery.failure = failure.token }
+            onTransportFailure: { [weak self] failure in
+                guard let self, self.recovery.id == draft, self.repairState.revision == revision else { return }
+                self.recovery.failure = failure.token
+            }
         )
     }
 
@@ -287,6 +299,7 @@ package extension TrainerRecoverableSaveDocument {
             recovery.failure = TrainerTextToken(key: "host.save.error.recoveryConfirmationRequired")
             return
         }
+        let editor = ObjectIdentifier(self)
         sendRepair(
             "save_editor_confirm_recovery", params: ["confirmationId": plan.confirmationID, "language": language.rawValue], timeout: 30,
             onWriteOutcome: { [repairState] outcome in
@@ -297,6 +310,7 @@ package extension TrainerRecoverableSaveDocument {
                         : reply.failure?.outcomeUnknown == true
                     if reply.success && !unknown {
                         repairState.saveManager?.refreshAfterEditorWrite(lifecycle: prepared.lifecycle)
+                        repairState.inventoryChanges.send(.verified(editor: editor, lifecycle: prepared.lifecycle))
                     }
                 case .failure(let failure): unknown = failure.outcomeUnknown
                 }

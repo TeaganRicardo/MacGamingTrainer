@@ -1695,7 +1695,8 @@ final class TrainerPackModel: TrainerHostModel {
         if let lock = metric.lock { pendingUnobservedLocks[lock.id]?.awaitingMaximum = ticket }
         var confirmed = false
         set(maximum.id, maximum.action, to: staged.value, operation: metric.title, canDispatch: { [weak self] in
-            self?.scopeIsCurrent(staged.scope, id: maximum.id) == true
+            guard let self else { return false }
+            return self.scopeIsCurrent(staged.scope, id: maximum.id) && self.maximumRejection(maximum, value: staged.value) == nil
         }, reply: { [weak self] reply in
             guard let self, self.acceptsWorkbenchReceipt(reply), !reply.isIndependentTargetReply,
                   self.maximumIsCurrent(requirement) else { return }
@@ -1800,11 +1801,16 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
-    /// A refresh ahead of a queued edit can replace the item it describes.
-    /// Unbound settings retain their existing dispatch policy.
-    private func checkBinding(_ id: String, generation: UInt64) -> (() -> Bool)? {
-        guard !binding(id).isEmpty else { return nil }
-        return { [weak self] in self?.controlGeneration(id) == generation }
+    /// A refresh can refuse this control or assign its first binding while
+    /// the request waits. An unrelated refusal never blocks a separate clear.
+    private func admittedControl(_ id: String, generation: UInt64) -> WorkbenchState.Control? {
+        guard generation == controlGeneration(id), let control = state?.controls[id],
+              control.issue == nil else { return nil }
+        return control
+    }
+
+    private func checkBinding(_ id: String, generation: UInt64) -> () -> Bool {
+        { [weak self] in self?.admittedControl(id, generation: generation) != nil }
     }
 
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
@@ -1877,9 +1883,9 @@ final class TrainerPackModel: TrainerHostModel {
             completion?(false)
             return
         }
-        var values: [String: Any] = [:]
+        var values: BackendFields = [:]
         for input in row.inputs where !inputOmitted(input, in: row) {
-            values[input.param] = value(of: input, in: row)?.foundation
+            values[input.param] = value(of: input, in: row)
         }
         reviewedAdjustments.remove(row.id)
         adjustedInputs.subtract(row.inputs.map(\.id))
@@ -1889,10 +1895,14 @@ final class TrainerPackModel: TrainerHostModel {
                 retainedChoiceValues[input.preferenceKey] = chosen
             }
         }
-        send(row.action, with: binding(row.id), inputs: values, operation: row.title,
+        // Re-evaluate the submitted inputs only if an earlier receipt can
+        // change them before dispatch. Immediate actions already checked them.
+        let current = services.session.hasNothingPending
+            ? checkBinding(row.id, generation: generation)
+            : checkAction(row, generation: generation, sending: values)
+        send(row.action, with: binding(row.id), inputs: values.mapValues(\.foundation), operation: row.title,
              interaction: repeatableAction(row) ? .repeatableAction : .barrier,
-             canDispatch: checkBinding(row.id, generation: generation),
-             reply: reply, failed: failed, completion: completion)
+             canDispatch: current, reply: reply, failed: failed, completion: completion)
         if !keepingInputs && !row.retainsSelection { dropDrafts(of: row.id) }
         // Editor mutations consume the values they edit, not the selected subject.
         // Acquisition inputs have no changed fields and intentionally stay as typed.
@@ -1902,13 +1912,18 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    /// Even a refresh for the same owner can retire an option or acknowledge it first.
+    private func canSelect(_ choice: String, in row: Row, generation: UInt64) -> Bool {
+        guard let control = admittedControl(row.id, generation: generation),
+              control.value?.sameWireIdentity(as: .string(choice)) != true else { return false }
+        return choices(row.id).contains { $0.isEnabled && $0.id.utf8.elementsEqual(choice.utf8) }
+    }
+
     /// The choice may change what other controls describe, so they wait for the answer.
     func select(_ choice: String, in row: Row, generation: UInt64) {
-        guard generation == controlGeneration(row.id), unavailableReason(row) == nil,
-              state?.controls[row.id]?.value != .string(choice),
-              choices(row.id).contains(where: { $0.id == choice && $0.isEnabled }) else { return }
+        guard canSelect(choice, in: row, generation: generation), unavailableReason(row) == nil else { return }
         send(row.action, with: binding(row.id), value: choice, operation: row.title,
-             canDispatch: checkBinding(row.id, generation: generation))
+             canDispatch: { [weak self] in self?.canSelect(choice, in: row, generation: generation) == true })
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
@@ -2084,9 +2099,20 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
+    /// A queued write must still be editable after a same-owner refresh.
+    /// The caller also rechecks its own bounds and any pre-entry grant.
+    private func admitsMetricEdit(_ id: String, generation: UInt64) -> Bool {
+        guard let control = admittedControl(id, generation: generation) else { return false }
+        return control.inputEnabled != false
+    }
+
     private func setObservedMetric(_ metric: Metric, edit: Metric.Edit, value: Double, generation: UInt64,
                                    canDispatch: (() -> Bool)? = nil, reply: ((BackendReply) -> Void)? = nil,
                                    completion: ((Bool) -> Void)? = nil) {
+        let valid: () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return self.admitsMetricEdit(metric.id, generation: generation) && self.metricValueRejection(metric, value: value) == nil
+        }
         if case .percent(let percent) = edit.bounds {
             if let feedback = edit.receiptFeedback {
                 guard number(metric.id)?.bitPattern != value.bitPattern else { completion?(false); return }
@@ -2100,7 +2126,7 @@ final class TrainerPackModel: TrainerHostModel {
                 let arguments = [metric.title, percent.field.display(value)]
                 var waitingNotice: UUID?
                 set(metric.id, edit.action, to: value, operation: metric.title, announceSuccess: false,
-                    canDispatch: current, started: { [weak self] in
+                    canDispatch: { valid() && current() }, started: { [weak self] in
                         guard let self, current() else { return }
                         self.services.feedback.present(feedback.waiting, arguments: arguments, tone: .information)
                         waitingNotice = self.services.feedback.notice?.id
@@ -2117,7 +2143,8 @@ final class TrainerPackModel: TrainerHostModel {
                 return
             }
         }
-        set(metric.id, edit.action, to: value, operation: metric.title, canDispatch: canDispatch, reply: reply, completion: completion)
+        set(metric.id, edit.action, to: value, operation: metric.title,
+            canDispatch: { valid() && canDispatch?() != false }, reply: reply, completion: completion)
     }
 
     private func maximumRejection(_ maximum: Metric.MaximumEdit, value: Double) -> TrainerTextToken? {
@@ -2162,10 +2189,12 @@ final class TrainerPackModel: TrainerHostModel {
             dispatchMaximum(maximum, metric: metric, staged: staged)
         } else {
             pendingMetricTargets[maximum.id] = nil
-            set(maximum.id, maximum.action, to: value, operation: title,
-                canDispatch: reading(maximum.id) == nil ? { [weak self] in
-                    self?.scopeIsCurrent(scope, id: maximum.id, independent: durableOffline) == true
-                } : nil)
+            let unobserved = reading(maximum.id) == nil
+            set(maximum.id, maximum.action, to: value, operation: title, canDispatch: { [weak self] in
+                guard let self, self.admitsMetricEdit(maximum.id, generation: generation),
+                      self.maximumRejection(maximum, value: value) == nil else { return false }
+                return !unobserved || self.scopeIsCurrent(scope, id: maximum.id, independent: durableOffline)
+            })
         }
     }
 
