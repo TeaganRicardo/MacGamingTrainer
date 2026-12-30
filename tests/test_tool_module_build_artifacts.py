@@ -1,491 +1,234 @@
-"""Verify packaged workers, native slices, resident Lua and archive refusal."""
-from contextlib import redirect_stderr
-import io
+"""Portable negative controls for the actual native packaging verifier.
+
+The real Mac suite verifies actual Mach-O signatures, SDKs and extracted ZIPs.
+Here only unavailable macOS commands are fixture shims; every decision,
+inventory check, parser and atomic publication is the shipping Swift tool.
+"""
+from pathlib import Path
 import json
+import os
 import plistlib
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "Tools"))
+from build_support_fixture import compile_build_tool
 
-import module_support
-import verify_module_build
-
-
-def test_native_library_requires_every_declared_architecture():
-    with tempfile.TemporaryDirectory(prefix="mgt-native-arch-") as temporary:
-        library = Path(temporary) / "libfixture.dylib"
-        library.write_text(json.dumps(["arm64", "x86_64"]), encoding="utf-8")
-
-        def lipo(command, **_options):
-            assert command[:2] == ["xcrun", "lipo"]
-            path = Path(command[2])
-            assert command[3] == "-verify_arch"
-            architecture = command[4]
-            if architecture not in json.loads(path.read_text(encoding="utf-8")):
-                raise subprocess.CalledProcessError(1, command, stderr="missing target slice")
-            return subprocess.CompletedProcess(command, 0, "", "")
-
-        with patch.object(verify_module_build.subprocess, "run", side_effect=lipo):
-            verify_module_build._verify_native_library_architectures(library, ("x86_64", "arm64"))
-            library.write_text(json.dumps(["arm64"]), encoding="utf-8")
-            try:
-                verify_module_build._verify_native_library_architectures(library, ("x86_64", "arm64"))
-            except ValueError as error:
-                assert "x86_64" in str(error) and "missing target slice" in str(error)
-            else:
-                raise AssertionError("arm64-only library passed a manifest requiring x86_64")
-
-
-def test_swift_worker_requires_selected_helper_and_never_falls_back():
-    module = SimpleNamespace(id="fixture", requirements=SimpleNamespace(entitlements="", process_time_warp=False),
-                             app=SimpleNamespace(bundle_identifier="org.example.game"))
-    selection = SimpleNamespace(modules=(module,), swift_ids=(module.id,),
-                                app=SimpleNamespace(bundle_identifier="org.example"), architectures=("arm64",))
-    with tempfile.TemporaryDirectory(prefix="mgt-worker-verifier-") as temporary:
-        app = Path(temporary) / "Moved App.app"
-        contents = app / "Contents"
-        resources = contents / "Resources"
-        helper = contents / "Helpers/fixture-worker"
-        helper.parent.mkdir(parents=True)
-        resources.mkdir()
-
-        def refused(check, reason):
-            try:
-                check()
-            except ValueError as error:
-                assert reason in str(error), error
-            else:
-                raise AssertionError(f"expected rejection: {reason}")
-
-        def verify():
-            verify_module_build._verify_swift_workers(contents, selection, None)
-            verify_module_build._verify_no_python_backend(resources, selection)
-
-        def codesign(argv, **options):
-            assert argv[0] == "codesign" and Path(argv[-1]) == helper
-            if argv[1] == "--verify":
-                assert "--strict" in argv and "--all-architectures" in argv
-                return subprocess.CompletedProcess(argv, 0, "", "")
-            assert argv[1] == "--display" and "arm64" in argv
-            return subprocess.CompletedProcess(argv, 0, b"", b"Identifier=org.example.game.fixture-worker")
-
-        with patch.object(verify_module_build, "_verify_native_library_architectures") as slices, \
-             patch.object(verify_module_build.subprocess, "run", side_effect=codesign):
-            refused(verify, "missing:")
-            helper.write_bytes(b"not executed")
-            helper.chmod(0o644)
-            refused(verify, "executable Swift worker")
-            helper.chmod(0o755)
-            verify()
-            slices.assert_called_once_with(helper, selection.architectures)
-            for name in ("Backend", "Python"):
-                (resources / name).mkdir()
-                refused(verify, "Unexpected Python payload")
-                (resources / name).rmdir()
-            stale = helper.with_name("other-worker")
-            stale.touch()
-            refused(verify, "extra:")
-            stale.unlink()
-            selection.swift_ids = ()
-            refused(verify, "extra:")
-            selection.swift_ids = (module.id,)
-            module.requirements.process_time_warp = True
-            native = resources / f"Modules/{module.id}/native"
-            native.mkdir(parents=True)
-            (native / "libMGTTimeWarp.dylib").touch()
-            (native / "LICENSE.fishhook").touch()
-            verify()
-            backend = resources / "Backend"
-            backend.mkdir()
-            refused(verify, "Unexpected Python payload")
-            backend.rmdir()
-
-        valid = subprocess.CompletedProcess([], 0, "", "")
-        bad_signatures = [
-            ([subprocess.CompletedProcess([], 1, "", "damaged")], "signature verification"),
-            ([valid, subprocess.CompletedProcess([], 0, b"", b"Identifier=org.example.fixture-worker")], "identity mismatch"),
-            ([valid, subprocess.CompletedProcess([], 0, plistlib.dumps({"wrong": True}),
-                                                 b"Identifier=org.example.game.fixture-worker")], "entitlements mismatch"),
-        ]
-        for replies, reason in bad_signatures:
-            with patch.object(verify_module_build.subprocess, "run", side_effect=replies):
-                refused(lambda: verify_module_build._verify_worker_signature(helper, selection, module), reason)
-
-        manifest = resources / "Modules" / module.id / "module.json"
-        with patch.object(verify_module_build, "WorkerSession", side_effect=OSError("unavailable")) as session:
-            refused(lambda: verify_module_build._probe_local_workers(app, selection), "unavailable")
-            session.assert_called_once()
-            assert session.call_args.args == ([helper, manifest, "--game", module.id],)
-            assert session.call_args.kwargs["manifest"] == manifest
+# Minimal external tool transcripts, including a second architecture. Do not
+# reimplement the native verifier in Python to test a different implementation.
+SHIM = r'''
+import os, pathlib, plistlib, subprocess, sys
+name = pathlib.Path(sys.argv[0]).name
+args = sys.argv[1:]
+mode = os.environ.get("MGT_FIXTURE_MODE", "")
+if name == "xcrun":
+    if args[0] == "lipo":
+        if "-archs" in args:
+            print("arm64 x86_64")
+        elif mode == "missing-arch" and args[1].endswith("fixture.dylib") and args[-1] == "x86_64":
+            sys.exit("missing target slice")
+    elif args[0] == "otool":
+        file = pathlib.Path(args[-1])
+        fat = file.read_bytes()[:4] == bytes.fromhex("cafebabe")
+        arches = ["arm64", "x86_64"] if fat else [""]
+        if file.name == "resource-helper" and mode == "missing-slice":
+            arches.pop()
+        if file.name == "resource-helper" and mode == "duplicate-slice":
+            arches[-1] = "arm64"
+        dep = "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)"
+        for arch in arches:
+            print(str(file) + (f" (architecture {arch}):" if arch else ":"))
+            print(dep)
+        if file.name == "resource-helper":
+            dependencies = {"python": "@rpath/libpython3.15.dylib",
+                            "lldb": "@rpath/DebuggerLLDBService.framework/DebuggerLLDBService"}
+            if mode in dependencies:
+                print("\t" + dependencies[mode] + " (compatibility version 1.0.0, current version 1.0.0)")
+            elif mode == "malformed":
+                print("not a dependency")
+            elif mode == "warning":
+                print("otool: truncated load command", file=sys.stderr)
+    elif args[0] == "nm":
+        print(args[2])
+    elif args[0] == "swift-demangle":
+        arch = sys.stdin.read().strip()
+        print("nominal type descriptor for ExampleA.ExampleAGameModuleBinding")
+        if mode == "host-mismatch" and arch == "x86_64":
+            print("nominal type descriptor for ExampleB.ExampleBGameModuleBinding")
+    else:
+        sys.exit("Unexpected xcrun: " + repr(args))
+elif name == "codesign":
+    if args[0] == "--verify":
+        if mode == "damaged":
+            sys.exit("damaged signature")
+    elif args[0] == "--display":
+        identity = "org.example.game.fixture-worker" if mode != "wrong-identity" else "org.example.app.fixture-worker"
+        print("Identifier=" + identity, file=sys.stderr)
+        if mode == "entitlements":
+            sys.stdout.buffer.write(plistlib.dumps({"unexpected": True}))
+    else:
+        sys.exit("Unexpected codesign: " + repr(args))
+elif name == "ditto":
+    if args[0] == "-c":
+        source, dest = map(pathlib.Path, args[-2:])
+        subprocess.run(["zip", "-q", "-r", str(dest), source.name], cwd=source.parent, check=True)
+    elif args[0] == "-x":
+        subprocess.run(["unzip", "-q", args[-2], "-d", args[-1]], check=True)
+    else:
+        sys.exit("Unexpected ditto: " + repr(args))
+'''
 
 
-def test_empty_worker_inventory_requires_helpers_directory():
-    selection = SimpleNamespace(modules=(), swift_ids=())
-    with tempfile.TemporaryDirectory(prefix="mgt-empty-workers-") as temporary:
-        contents = Path(temporary)
-        helpers = contents / "Helpers"
-        other = contents / "other"
-        other.mkdir()
-        for kind in ("missing", "file", "symlink"):
-            if kind == "file":
-                helpers.touch()
-            elif kind == "symlink":
-                helpers.symlink_to(other, target_is_directory=True)
-            try:
-                verify_module_build._verify_swift_workers(contents, selection, None)
-            except ValueError as error:
-                assert "packaged helper directory" in str(error), error
-            else:
-                raise AssertionError(f"Accepted {kind} Helpers for an empty selection")
-            helpers.unlink(missing_ok=True)
-        helpers.mkdir()
-        assert verify_module_build._verify_swift_workers(contents, selection, None) == ()
+def run_contract(root: Path, tool: Path) -> None:
+    source = root / "source"
+    dist = root / "dist"
+    contents = dist / "Fixture.app/Contents"
+    resources = contents / "Resources"
+    helpers = contents / "Helpers"
+    module = source / "Modules/fixture"
+    packaged = resources / "Modules/fixture"
+    nested = resources / "en.lproj/nested"
+    for directory in (module, packaged / "native", packaged / "scripts", helpers, contents / "MacOS", nested):
+        directory.mkdir(parents=True)
+    arches = ["arm64", "x86_64"]
+    app = {"bundleIdentifier": "org.example.app", "displayName": "Fixture", "executable": "Fixture"}
+    (contents / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleIdentifier": app["bundleIdentifier"], "CFBundleName": app["displayName"],
+        "CFBundleDisplayName": app["displayName"], "CFBundleExecutable": app["executable"],
+    }))
+    (resources / "ACTIVE_GAME_ID").write_text("fixture\n")
+    thin = bytes.fromhex("cffaedfe") + bytes(28)
+    fat = bytes.fromhex("cafebabe00000002") + bytes(40)
+    (contents / "MacOS/Fixture").write_bytes(thin)
+    worker = helpers / "fixture-worker"
+    worker.write_bytes(thin)
+    worker.chmod(0o755)
+    (packaged / "module.json").write_text("{}")
+    shutil.copyfile(packaged / "module.json", module / "module.json")
+    library = packaged / "native/fixture.dylib"
+    library.write_bytes(fat)
+    runtime = '驻留 "runtime".lua'
+    source_lua, packaged_lua = module / runtime, packaged / "scripts" / runtime
+    original = 'error("verification must not execute resident code")\n'
+    source_lua.write_text(original)
+    shutil.copyfile(source_lua, packaged_lua)
+    selection = {
+        "id": "fixture", "moduleIDs": ["fixture"], "swiftWorkerIDs": ["fixture"],
+        "app": app, "frontend": {"architectures": arches, "minimumMacOS": "26.0",
+                                "swift": {"modules": [{"role": "game", "name": "ExampleA"}]}},
+        "modules": [{"id": "fixture", "app": {"bundleIdentifier": "org.example.game"},
+                     "manifestPath": "Modules/fixture/module.json", "moduleDirectory": "Modules/fixture",
+                     "buildRequirements": {"entitlements": "", "luaScripts": ["scripts/" + runtime]},
+                     "nativeLibraries": [{"filename": library.name, "architectures": arches}],
+                     "appResources": [{"source": "Modules/fixture/" + runtime, "destination": "scripts/" + runtime}]}],
+    }
+    plan = root / "selection.json"
+    plan.write_text(json.dumps(selection))
+    bin_path = root / "fixture-bin"
+    bin_path.mkdir()
+    shim = bin_path / "tool.py"
+    shim.write_text(f"#!{sys.executable}\n" + SHIM)
+    shim.chmod(0o755)
+    for name in ("xcrun", "codesign", "ditto"):
+        (bin_path / name).symlink_to(shim)
+    env = dict(os.environ, MGT_BUILD_ROOT=str(source), PATH=str(bin_path) + os.pathsep + os.environ["PATH"])
+    args = [str(tool), "verify-module-build", "fixture", "--manifest", str(plan), "--dist-dir", str(dist)]
 
-
-def test_swift_only_layout_rejects_python_outside_resources():
-    identity = SimpleNamespace(display_name="Fixture", bundle_identifier="org.example.fixture", executable="Fixture")
-    selection = SimpleNamespace(app=identity, selection_id="fixture", product=None, modules=(),
-                                swift_ids=())
-    with tempfile.TemporaryDirectory(prefix="mgt-swift-bundle-") as temporary:
-        dist = Path(temporary)
-        app = dist / "Fixture.app"
-        contents = app / "Contents"
-        executable = contents / "MacOS/Fixture"
-        executable.parent.mkdir(parents=True)
-        executable.write_bytes(bytes.fromhex("cffaedfe") + bytes(28))
-        (contents / "_CodeSignature").mkdir()
-        (contents / "_CodeSignature/CodeResources").touch()
-        (contents / "Resources/Modules").mkdir(parents=True)
-        (contents / "Helpers").mkdir()
-        (contents / "Resources/ACTIVE_GAME_ID").write_text("fixture\n")
-        (contents / "Info.plist").write_bytes(plistlib.dumps({
-            "CFBundleIdentifier": identity.bundle_identifier,
-            "CFBundleName": identity.display_name,
-            "CFBundleDisplayName": identity.display_name,
-            "CFBundleExecutable": identity.executable,
-        }))
-
-        with patch.object(verify_module_build, "expected_app_path", return_value=(app, selection)):
-            assert verify_module_build.verify_module_build("fixture", dist) == app
-            for relative, extra in (
-                ("Contents/Frameworks/Python.framework", "Frameworks"),
-                ("Contents/MacOS/libpython3.13.dylib", "libpython3.13.dylib"),
-            ):
-                stray = app / relative
-                stray.parent.mkdir(parents=True, exist_ok=True)
-                stray.touch()
-                try:
-                    verify_module_build.verify_module_build("fixture", dist)
-                except ValueError as error:
-                    assert "Unexpected Swift-only App" in str(error), error
-                    assert extra in str(error), error
-                else:
-                    raise AssertionError(f"Unexpected Python payload passed verification: {relative}")
-                stray.unlink()
-                if stray.parent != executable.parent:
-                    stray.parent.rmdir()
-            assert verify_module_build.verify_module_build("fixture", dist) == app
-            nested = contents / "Resources/en.lproj/nested"
-            nested.mkdir(parents=True)
-            (nested / "lldb-help.txt").touch()
-            (nested / "liblldb-help.txt").touch()
-            command = ["fixture", "--dist-dir", str(dist), "--require-lldb-free"]
-            dependency = "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
-            extra = nested / "resource-helper"
-
-            def rejected(command, reason):
-                with redirect_stderr(io.StringIO()) as diagnostic:
-                    assert verify_module_build.main(command) == 2
-                assert reason in diagnostic.getvalue(), diagnostic.getvalue()
-
-            with patch.object(verify_module_build.subprocess, "run") as run:
-                run.return_value = subprocess.CompletedProcess([], 0, f"{executable}:\n{dependency}", "")
-                assert verify_module_build.main(command) == 0
-                run.assert_called_once_with(
-                    ["xcrun", "otool", "-arch", "all", "-L", str(executable)],
-                    check=True, capture_output=True, text=True,
-                )
-                for relative in (
-                    "LLDB.framework/Versions/A/LLDB", "LLDBRPC.framework/LLDBRPC",
-                    "DebuggerLLDBService.framework/DebuggerLLDBService",
-                    "bin/lldb-server", "bin/lldb-mcp", "bin/debugserver", "_lldb.cpython-315t-darwin.so",
-                ):
-                    with tempfile.TemporaryDirectory(dir=nested) as case:
-                        stray = Path(case) / relative
-                        stray.parent.mkdir(parents=True, exist_ok=True)
-                        stray.touch()
-                        assert verify_module_build.verify_module_build("fixture", dist) == app
-                        rejected(command, "Unexpected LLDB payload")
-
-                # The normal-looking nested file is not in the declared native
-                # inventory, but its fat magic requires every slice to be read.
-                extra.write_bytes(bytes.fromhex("cafebabe00000002") + bytes(40))
-                good_extra = f"{extra} (architecture arm64):\n{dependency}{extra} (architecture x86_64):\n{dependency}"
-                bad_extra = good_extra + (
-                    "\t@rpath/LLDBRPC.framework/Versions/A/LLDBRPC "
-                    "(compatibility version 1.0.0, current version 1.0.0)\n"
-                )
-
-                def listing(command, **options):
-                    assert command[:4] == ["xcrun", "otool", "-arch", "all"] and command[4] == "-L"
-                    assert options == {"check": True, "capture_output": True, "text": True}
-                    if command[-1] == str(extra):
-                        return subprocess.CompletedProcess(command, 0, good_extra, "")
-                    assert command[-1] == str(executable)
-                    return subprocess.CompletedProcess(command, 0, f"{executable}:\n{dependency}", "")
-
-                run.side_effect = listing
-                run.reset_mock()
-                assert verify_module_build.main([*command, "--require-python-free"]) == 0
-                assert [call.args[0][-1] for call in run.call_args_list] == [str(executable), str(extra)]
-
-                def bad_listing(command, **options):
-                    valid = listing(command, **options)
-                    if command[-1] == str(extra):
-                        return subprocess.CompletedProcess(command, 0, bad_extra, "")
-                    return valid
-
-                run.side_effect = bad_listing
-                rejected(command, "Unexpected LLDB linkage")
-
-
-def test_python_free_check_checks_nested_payload():
-    with tempfile.TemporaryDirectory(prefix="mgt-python-free-nested-") as temporary:
-        app = Path(temporary)
-        nested = app / "Contents/Resources/en.lproj/nested"
-        nested.mkdir(parents=True)
-        for filename in ("Localizable.strings", "python-help.txt"):
-            (nested / filename).touch()
-        verify_module_build._verify_no_python_payload(app)
-        for relative in ("__pycache__/fixture.CPYTHON-315.PYC",
-                         "Python.framework/Versions/3.15/Python", "python315.zip"):
-            with tempfile.TemporaryDirectory(dir=nested) as case:
-                stray = Path(case) / relative
-                stray.parent.mkdir(parents=True, exist_ok=True)
-                stray.touch()
-                try:
-                    verify_module_build._verify_no_python_payload(app)
-                except ValueError as error:
-                    assert relative.split("/")[0] in str(error)
-                else:
-                    raise AssertionError(f"Nested Python payload passed verification: {relative}")
-        verify_module_build._verify_no_python_payload(app)
-
-
-def test_optional_runtime_checks_inspect_mach_o_linkage_in_all_slices():
-    binary = Path("/package/Standalone App.app/Contents/Helpers/worker")
-    listing = (
-        f"{binary} (architecture arm64):\n"
-        "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
-        f"{binary} (architecture x86_64):\n"
-        "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1.0.0)\n"
-    )
-    python = (("Python", verify_module_build.PYTHON_RUNTIME_PATH),)
-    lldb = (("LLDB", verify_module_build.LLDB_RUNTIME_PATH),)
-
-    def inspect(policy=python + lldb):
-        verify_module_build._verify_runtime_linkage(binary, shape=(True, 2), forbidden_linkage=policy)
-
-    with patch.object(verify_module_build.subprocess, "run") as run:
-        run.return_value = subprocess.CompletedProcess([], 0, listing, "")
-        inspect()
-        run.assert_called_once_with(
-            ["xcrun", "otool", "-arch", "all", "-L", str(binary)],
-            check=True, capture_output=True, text=True,
-        )
-        # Each forbidden dependency appears only in the second architecture.
-        for name, dependency, ignored in (
-            ("Python", "@rpath/libpython3.15.dylib", lldb),
-            ("Python", "/Library/Frameworks/Python.framework/Versions/3.15/Python", lldb),
-            ("LLDB", "@rpath/liblldb.22.dylib", python),
-            ("LLDB", "/Applications/Xcode.app/Contents/SharedFrameworks/LLDB.framework/Versions/A/LLDB", python),
-            ("LLDB", "@rpath/DebuggerLLDBService.framework/DebuggerLLDBService", python),
-        ):
-            poisoned = listing + f"\t{dependency} (compatibility version 1.0.0, current version 1.0.0)\n"
-            run.return_value = subprocess.CompletedProcess([], 0, poisoned, "")
-            inspect(ignored)
-            try:
-                inspect()
-            except ValueError as error:
-                assert name in str(error) and str(binary) in str(error) and dependency in str(error)
-            else:
-                raise AssertionError(f"{name} dependency passed verification: {dependency}")
-
-        for stdout, stderr in (
-            (f"{binary}: is not an object file\n", ""),
-            (listing + f"xcrun: error: truncated load command in {binary}\n", ""),
-            (listing, "otool: warning: truncated load command"),
-            (listing.split(f"{binary} (architecture x86_64):")[0], ""),
-            (listing.replace("architecture x86_64", "architecture arm64"), ""),
-        ):
-            run.return_value = subprocess.CompletedProcess([], 0, stdout, stderr)
-            try:
-                inspect()
-            except ValueError as error:
-                assert "Mach-O linkage" in str(error) and str(binary) in str(error)
-            else:
-                raise AssertionError(f"Malformed otool listing passed verification: {stdout!r} {stderr!r}")
-
-
-def test_archive_cli_only_publishes_verified_bytes():
-    with tempfile.TemporaryDirectory(prefix="mgt-archive-publication-") as temporary:
-        root = Path(temporary)
-        archive = root / "Trainer ZIP.zip"
-        app = root / "Trainer.app"
-        command = ["fixture", "--archive", str(archive)]
-
-        def write(source, destination):
-            assert source == app
-            destination.write_bytes(b"candidate")
-            destination.chmod(0o644)
-
-        def verify(_game, candidate, **_options):
-            assert candidate.read_bytes() == b"candidate"
-            assert archive.read_bytes() == b"previous"
-
-        with patch.object(verify_module_build, "expected_app_path", return_value=(app, None)), \
-             patch.object(verify_module_build, "write_archive", side_effect=write) as pack, \
-             patch.object(verify_module_build, "verify_archive") as check, redirect_stderr(io.StringIO()):
-            archive.write_bytes(b"previous")
-            archive.chmod(0o600)
-            check.side_effect = ValueError("bad signature")
-            assert verify_module_build.main(command) == 2
-            assert archive.read_bytes() == b"previous"
-            assert stat.S_IMODE(archive.stat().st_mode) == 0o600
-            assert list(root.iterdir()) == [archive]
-
-            archive.unlink()
-            assert verify_module_build.main(command) == 2
-            assert not list(root.iterdir())
-
-            archive.write_bytes(b"previous")
-            archive.chmod(0o600)
-            check.side_effect = verify
-            assert verify_module_build.main(command) == 0
-            assert archive.read_bytes() == b"candidate"
-            assert stat.S_IMODE(archive.stat().st_mode) == 0o600
-            assert list(root.iterdir()) == [archive]
-
-            archive.unlink()
-            check.side_effect = None
-            assert verify_module_build.main(command) == 0
-            assert stat.S_IMODE(archive.stat().st_mode) == 0o644
-            assert check.call_args.kwargs["require_lldb_free"] is False
-            assert verify_module_build.main([*command, "--require-lldb-free"]) == 0
-            assert check.call_args.kwargs["require_lldb_free"] is True
-
-            archive.unlink()
-            target = root / "elsewhere.zip"
-            target.write_bytes(b"keep")
-            archive.symlink_to(target)
-            pack.reset_mock()
-            check.reset_mock()
-            assert verify_module_build.main(command) == 2
-            assert archive.readlink() == target and target.read_bytes() == b"keep"
-            target.unlink()
-            assert verify_module_build.main(command) == 2
-            assert archive.readlink() == target and not target.exists()
-            pack.assert_not_called()
-            check.assert_not_called()
-
-        legacy = SimpleNamespace(ids=("legacy",), swift_ids=())
-        with patch.object(verify_module_build, "load_selection", return_value=legacy), \
-             patch.object(verify_module_build, "write_archive") as pack, redirect_stderr(io.StringIO()) as diagnostic:
-            assert verify_module_build.main(command) == 2
-            assert "every selected module requires a Swift worker" in diagnostic.getvalue()
-            pack.assert_not_called()
-
-
-def test_shipped_module_lua_paths_are_verified_against_source():
-    paths = [("runtime/first.lua", "scripts/first.lua"), ("resident/custom.lua", "scripts/nested.lua")]
-    with tempfile.TemporaryDirectory(prefix="mgt-runtime-lua-") as temporary:
-        project = Path(temporary)
-        module_dir = project / "package/Modules/fixture"
-        module = SimpleNamespace(
-            id="fixture",
-            requirements=SimpleNamespace(lua_scripts=tuple(dest for _, dest in paths)),
-            app_resources=[SimpleNamespace(source=src, destination=dest) for src, dest in paths],
-        )
-        for src, dest in paths:
-            source = project / src
-            packaged = module_dir / dest
-            source.parent.mkdir(parents=True, exist_ok=True)
-            packaged.parent.mkdir(parents=True, exist_ok=True)
-            source.write_text("return { valid = true }\n", encoding="utf-8")
-            packaged.write_bytes(source.read_bytes())
-        with patch.object(verify_module_build, "ROOT", project), patch.object(verify_module_build, "_verify_lua_syntax") as syntax:
-            verify_module_build._verify_shipped_runtime(module, module_dir)
-            assert [call.args[0] for call in syntax.call_args_list] == [module_dir / dest for _, dest in paths]
-            (module_dir / paths[-1][1]).write_text("return { invalid = true }\n", encoding="utf-8")
-            try:
-                verify_module_build._verify_shipped_runtime(module, module_dir)
-            except ValueError as error:
-                assert "differs from source" in str(error)
-            else:
-                raise AssertionError("modified resident Lua passed package verification")
-
-
-def test_lua_syntax_verifier_checks_the_packaged_file():
-    with tempfile.TemporaryDirectory(prefix="mgt-lua-syntax-") as temporary:
-        runtime = Path(temporary) / "sample.lua"
-        runtime.write_text("return true\n", encoding="utf-8")
-        calls = []
-
-        def run(command, **options):
-            calls.append(command)
-            assert command == ["/fixture/lua5.2", "-", str(runtime)]
-            assert "loadfile(arg[1])" in options["input"]
-            return subprocess.CompletedProcess(command, 0, "", "")
-
-        with patch.object(verify_module_build, "_lua52_executable", return_value="/fixture/lua5.2"), \
-             patch.object(verify_module_build.subprocess, "run", side_effect=run):
-            verify_module_build._verify_lua_syntax(runtime)
-        assert len(calls) == 1
-
-        def invalid(command, **_options):
-            raise subprocess.CalledProcessError(1, command, stderr="syntax error near 'end'")
-
-        with patch.object(verify_module_build, "_lua52_executable", return_value="/fixture/lua5.2"), \
-             patch.object(verify_module_build.subprocess, "run", side_effect=invalid):
-            try:
-                verify_module_build._verify_lua_syntax(runtime)
-            except ValueError as error:
-                assert "syntax error" in str(error)
-            else:
-                raise AssertionError("invalid resident Lua syntax was accepted")
-
-
-def test_real_lua_parses_unicode_paths_without_executing_the_runtime():
-    with tempfile.TemporaryDirectory(prefix="mgt-lua-unicode-") as temporary:
-        runtime = Path(temporary) / '驻留 "runtime".lua'
-        runtime.write_text('error("verification must not execute resident code")\n', encoding="utf-8")
-        verify_module_build._verify_lua_syntax(runtime)
-        runtime.write_text("local = invalid syntax\n", encoding="utf-8")
-        try:
-            verify_module_build._verify_lua_syntax(runtime)
-        except ValueError as error:
-            assert "syntax verification" in str(error)
-            assert str(runtime) in str(error)
+    def verify(*extra, mode="", reject=None):
+        result = subprocess.run([*args, *extra], env=dict(env, MGT_FIXTURE_MODE=mode), capture_output=True, text=True)
+        if reject is None:
+            assert result.returncode == 0, result.stderr
         else:
-            raise AssertionError("malformed Lua at a Unicode path was accepted")
+            assert result.returncode == 2 and reject in result.stderr, result.stderr
+
+    free = ["--require-python-free", "--require-lldb-free"]
+    verify(*free)
+    for mode, reason in (("missing-arch", "missing target slice"), ("damaged", "damaged signature"),
+                         ("wrong-identity", "Worker signature identity mismatch"),
+                         ("entitlements", "Worker entitlement mismatch")):
+        verify(*free, mode=mode, reject=reason)
+    worker.chmod(0o644)
+    verify(*free, reject="Worker is not executable")
+    worker.chmod(0o755)
+    worker.rename(root / "worker")
+    verify(*free, reject="Workers differ from selection")
+    (root / "worker").rename(worker)
+    helpers.rename(root / "helpers")
+    helpers.touch()
+    verify(*free, reject="Expected directory")
+    helpers.unlink()
+    (root / "helpers").rename(helpers)
+
+    for relative in ("Frameworks/Python.framework", "MacOS/libpython3.13.dylib"):
+        extra = contents / relative
+        extra.parent.mkdir(exist_ok=True)
+        extra.touch()
+        verify(*free, reject="Unexpected App paths")
+        extra.unlink()
+        if extra.parent.name == "Frameworks":
+            extra.parent.rmdir()
+    for harmless in ("python-help.txt", "lldb-help.txt", "liblldb-help.txt"):
+        (nested / harmless).touch()
+    verify(*free)
+    for relative, policy in (
+        ("__pycache__/fixture.CPYTHON-315.PYC", "Python"), ("Python.framework/Versions/3.15/Python", "Python"),
+        ("python315.zip", "Python"), ("LLDB.framework/Versions/A/LLDB", "LLDB"),
+        ("LLDBRPC.framework/LLDBRPC", "LLDB"), ("DebuggerLLDBService.framework/DebuggerLLDBService", "LLDB"),
+        ("bin/lldb-server", "LLDB"), ("bin/lldb-mcp", "LLDB"), ("bin/debugserver", "LLDB"),
+        ("_lldb.cpython-315t-darwin.so", "LLDB"),
+    ):
+        with tempfile.TemporaryDirectory(dir=nested) as case:
+            path = Path(case) / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+            verify(*free, reject=f"Unexpected {policy} payload")
+    image = nested / "resource-helper"
+    image.write_bytes(fat)
+    for mode, reason in (("python", "Unexpected Python linkage"), ("lldb", "Unexpected LLDB linkage"),
+                         ("missing-slice", "Incomplete Mach-O linkage"), ("duplicate-slice", "Unexpected Mach-O linkage"),
+                         ("malformed", "Unexpected Mach-O linkage"), ("warning", "Cannot inspect Mach-O linkage")):
+        verify(*free, mode=mode, reject=reason)
+    verify("--require-lldb-free", mode="python")
+    verify("--require-python-free", mode="lldb")
+    image.unlink()
+    # The real Lua parser verifies the actual packaged Unicode path without executing it.
+    packaged_lua.write_text("return false")
+    verify(*free, reject="Packaged file differs from source")
+    source_lua.write_text("local = invalid syntax\n")
+    shutil.copyfile(source_lua, packaged_lua)
+    verify(*free, reject="Command failed")
+    source_lua.write_text(original)
+    shutil.copyfile(source_lua, packaged_lua)
+
+    archive = root / "Trainer ZIP.zip"
+    archive.write_bytes(b"prior")
+    archive.chmod(0o600)
+    verify(*free, "--archive", str(archive), "--verify-host-selection", mode="host-mismatch",
+           reject="Host linked modules mismatch (x86_64)")
+    assert archive.read_bytes() == b"prior" and stat.S_IMODE(archive.stat().st_mode) == 0o600
+    verify(*free, "--archive", str(archive), mode="damaged", reject="damaged signature")
+    assert archive.read_bytes() == b"prior"
+    verify(*free, "--archive", str(archive), "--verify-host-selection")
+    assert archive.read_bytes() != b"prior" and stat.S_IMODE(archive.stat().st_mode) == 0o600
+    archive.unlink()
+    verify(*free, "--archive", str(archive), mode="damaged", reject="damaged signature")
+    assert not archive.exists()
+    target = root / "untouched"
+    target.write_bytes(b"keep")
+    archive.symlink_to(target)
+    verify(*free, "--archive", str(archive), reject="ZIP destination must be a regular file")
+    assert archive.is_symlink() and target.read_bytes() == b"keep"
+    assert not list(root.glob(".mgt-archive-*"))
+    # Explicit legacy interpreter inventory must never reach the archive writer.
+    selection["swiftWorkerIDs"] = []
+    plan.write_text(json.dumps(selection))
+    verify(*free, reject="Every selected module requires a Swift worker")
 
 
 if __name__ == "__main__":
-    test_native_library_requires_every_declared_architecture()
-    test_swift_worker_requires_selected_helper_and_never_falls_back()
-    test_empty_worker_inventory_requires_helpers_directory()
-    test_swift_only_layout_rejects_python_outside_resources()
-    test_python_free_check_checks_nested_payload()
-    test_optional_runtime_checks_inspect_mach_o_linkage_in_all_slices()
-    test_archive_cli_only_publishes_verified_bytes()
-    test_shipped_module_lua_paths_are_verified_against_source()
-    test_lua_syntax_verifier_checks_the_packaged_file()
-    test_real_lua_parses_unicode_paths_without_executing_the_runtime()
+    with tempfile.TemporaryDirectory(prefix="mgt-native-verifier-") as directory:
+        root = Path(directory)
+        run_contract(root, compile_build_tool(root / "build-tool"))
     print("module_build_artifacts_ok")
