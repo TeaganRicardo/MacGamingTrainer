@@ -1,6 +1,6 @@
 import Foundation
 
-/// Exact decimal arithmetic for declaration validation and stable source output.
+/// Exact decimal arithmetic for numeric declaration validation.
 /// Digits retain the declaration's display scale after the Python-compatible
 /// number spelling. Foundation Decimal is only the type consumed by the Host.
 struct ExactNumericDecimal: Comparable {
@@ -50,27 +50,6 @@ struct ExactNumericDecimal: Comparable {
         let normalizedLength = digits.count - trailing
         let normalizedExponent = exponent + trailing
         return normalizedLength <= 38 && normalizedExponent >= -128 && normalizedExponent <= 165 - normalizedLength
-    }
-
-    var swiftLiteral: String {
-        if sign == 0 { return "0" }
-        let decimal = String(decoding: digits.map { $0 + 48 }, as: UTF8.self)
-        let intPart: String
-        let fraction: String
-        if exponent >= 0 {
-            intPart = decimal + String(repeating: "0", count: exponent)
-            fraction = ""
-        } else if -exponent >= decimal.count {
-            intPart = "0"
-            fraction = String(repeating: "0", count: -exponent - decimal.count) + decimal
-        } else {
-            intPart = String(decimal.prefix(decimal.count + exponent))
-            fraction = String(decimal.suffix(-exponent))
-        }
-        let signed = (sign < 0 ? "-" : "") + intPart
-        if fraction.allSatisfy({ $0 == "0" }), let integer = Int64(signed) { return String(integer) }
-        let fixed = signed + (fraction.isEmpty ? "" : "." + fraction)
-        return "Decimal(string: \(quote(fixed)), locale: Locale(identifier: \"en_US_POSIX\"))!"
     }
 
     func isOnGrid(start: Self, step: Self) -> Bool {

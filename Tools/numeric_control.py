@@ -4,7 +4,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 import sys
 
-from command_metadata import CommandMetadataError, swift_string
+from command_metadata import CommandMetadataError
 
 PERCENT_MEANINGS = {
     "relativeScale": {"factor", "percentage"},
@@ -26,15 +26,8 @@ def decimal(identity, name, value):
     return Decimal(str(value))
 
 
-def swift_decimal(value):
-    # Swift's floating-point literals do not preserve an arbitrary decimal step.
-    if value == value.to_integral_value() and -(2**63) <= value < 2**63:
-        return str(int(value))
-    return f'Decimal(string: {swift_string(format(value, "f"))}, locale: Locale(identifier: "en_US_POSIX"))!'
-
-
-def render_numeric_control(item, swift_type, *, worker):
-    """Validate both projections; only the Host needs the UI descriptor."""
+def validate_numeric_control(item, swift_type):
+    """Validate encoded values and the Host's exact numeric display contract."""
     identity = item["id"]
     contract = item.get("numeric")
     fields = {
@@ -103,24 +96,13 @@ def render_numeric_control(item, swift_type, *, worker):
         if clear not in ("reject", "neutral") or (clear == "neutral" and neutral is None):
             reject(identity, "clear behavior", "reject or a declared neutral value", clear)
         if meaning not in PERCENT_MEANINGS:
-            return []
+            return
         for name, value in (("lower bound", lower), ("upper bound", upper), ("step", step), ("neutral", neutral)):
             # Foundation Decimal's exponent is limited; generated literals must be representable.
             if value is not None and value != 0:
                 digits = value.normalize().as_tuple()
                 if len(digits.digits) > 38 or not -128 <= digits.exponent <= 165 - len(digits.digits):
                     reject(identity, f"display {name} precision", "a representable Decimal", value)
-        if worker:
-            return []
-        toggle_arg = f", toggleID: {swift_string(toggle_id)}" if toggle_id is not None else ""
-        step_arg = f", step: {swift_decimal(step)}" if step is not None else ""
-        reset_arg = f", reset: {swift_decimal(neutral)}" if clear == "neutral" else ""
-        return [
-            "        static let percentField = TrainerPercentField(",
-            f"            .{meaning}, encodedAs: .{unit}, basis: {swift_string(basis)},",
-            f"            percent: {swift_decimal(lower)} ... {swift_decimal(upper)}{step_arg}{reset_arg},",
-            f"            binding: .init(valueID: id{toggle_arg}))",
-        ]
 
 
 def check_paired_controls(items):

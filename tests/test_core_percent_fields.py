@@ -67,7 +67,6 @@ def check_reference_numeric_contract():
         control = next(item for row in modified for item in row.get("controls", ()) if item["id"] == identity)
         control["numeric"].update(changed)
         render_contract(spec, modified)
-        render_contract(spec, modified, worker=True)
         with TestCase().assertRaisesRegex(AssertionError, rf"reference_fixture {identity} .*: {rule}; expected .* got"):
             audit(modified)
 
