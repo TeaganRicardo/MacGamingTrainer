@@ -322,7 +322,8 @@ final class DaveLive {
                     case .refused(let code):
                         throw Self.bootstrapRefused(code, diagnostic)
                     case .unknown:
-                        throw Self.unknown
+                        // Keep the bootstrap reservation even if Unity later starts listening.
+                        throw WorkerFailure(Self.unknown.code, Self.unknown.presentation, diagnostic: diagnostic)
                     case .released:
                         break
                     }

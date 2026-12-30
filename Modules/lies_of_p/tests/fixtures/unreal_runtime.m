@@ -1093,13 +1093,19 @@ static void inv_status_bridge_journey(void){
     puts("lies_of_p_invincible_status_existing_bridge_and_nested_put_on_scope_ok");
 }
 #endif
+static int fixture_partial_damage(uintptr_t image,uint64_t deadline) {
+    assert(image==resident_image&&deadline==17);
+    assert(!lop_damage_base_installed&&!lop_damage_slots_installed);
+    lop_damage_base_installed=true;
+    return INSTALL_NOT_READY; // deadline reached before the second component
+}
 static bool optional_partial;
-static unsigned optional_post_reads;
+static unsigned optional_reads;
 static int fixture_optional_partial_install(uintptr_t image,uint64_t deadline) {
     assert(image==resident_image&&deadline==17);
     optional_partial=true;return INSTALL_FAILURE;
 }
-static bool fixture_optional_partial(void) {++optional_post_reads;return optional_partial;}
+static bool fixture_optional_partial(void) {++optional_reads;return optional_partial;}
 static void optional_reverify_journey(void) {
     // Historical installed state alone never advertises an optional policy
     // in this lease. A definite initial unsupported optional feature is
@@ -1131,16 +1137,19 @@ static void optional_reverify_journey(void) {
     assert(lop_optional_install_result(INSTALL_RESTART_REQUIRED,lop_inv_status_partially_installed(),&lop_current_inv_status_verified)==
         INSTALL_RESTART_REQUIRED&&process_tainted&&!lop_current_inv_status_verified&&!lop_event_capabilities());
     process_tainted=0;atomic_store(&lop_inv_status_bp_installed,false);lop_clear_optional_admission();
-    // The production gate owns both pre-install and opt-in post-install
-    // witnesses. Refusal before any native change is still merely unavailable.
-    bool verified=true;optional_partial=false;optional_post_reads=0;
-    assert(!lop_verify_optional_group(17,NULL,false,fixture_optional_partial,&verified)&&
-           !verified&&!process_tainted&&optional_post_reads==1);
-    assert(lop_verify_optional_group(17,fixture_optional_partial_install,false,fixture_optional_partial,&verified)==
-           INSTALL_RESTART_REQUIRED&&process_tainted&&!verified&&optional_post_reads==2);
-    process_tainted=0;optional_post_reads=0;
-    assert(lop_verify_optional_group(17,NULL,true,fixture_optional_partial,&verified)==INSTALL_RESTART_REQUIRED&&
-           process_tainted&&!verified&&!optional_post_reads);
+    assert(lop_verify_optional_group(17,fixture_partial_damage,
+        lop_damage_partially_installed,&lop_current_damage_verified)==INSTALL_RESTART_REQUIRED);
+    assert(process_tainted&&!lop_current_damage_verified&&!lop_event_capabilities());
+    process_tainted=0;lop_damage_base_installed=false;
+    // Refusal before any native change is still merely unavailable.
+    bool verified=true;optional_partial=false;optional_reads=0;
+    assert(!lop_verify_optional_group(17,NULL,fixture_optional_partial,&verified)&&
+           !verified&&!process_tainted&&optional_reads==2);
+    assert(lop_verify_optional_group(17,fixture_optional_partial_install,fixture_optional_partial,&verified)==
+           INSTALL_RESTART_REQUIRED&&process_tainted&&!verified&&optional_reads==4);
+    process_tainted=0;optional_reads=0;
+    assert(lop_verify_optional_group(17,NULL,fixture_optional_partial,&verified)==INSTALL_RESTART_REQUIRED&&
+           process_tainted&&!verified&&optional_reads==1);
     process_tainted=0;
     atomic_store(&lop_consume_installed,false);atomic_store(&lop_lifecycle_installed,false);atomic_store(&lop_load_installed,false);
     atomic_store(&lop_structure_validated,false);atomic_store(&lop_enemy_ergo_installed,false);

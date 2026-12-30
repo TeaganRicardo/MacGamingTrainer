@@ -4,8 +4,36 @@
 #include <assert.h>
 #include "../../native/DaveControls.h"
 #include "../../native/DaveManaged.h"
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <stdatomic.h>
+enum { INSTALL_FAILURE = -1, INSTALL_RESTART_REQUIRED = -2 };
+static atomic_int process_tainted;
+#include "MailboxPatch.h"
+static const struct mach_header_64 *gameAssembly(void) { return NULL; }
+static void *published;
+static bool refuseSeal;
+static int protectSlot(const MGTPatchPages *pages, vm_prot_t protection) {
+    if (refuseSeal && (protection & VM_PROT_EXECUTE)) return 0;
+    // Use Mach's real page extents without requesting executable data in
+    // the signed fixture. A published slot must never be made writable.
+    if (published) {
+        MGTPatchPages live;
+        assert(mgtPatchPages((uintptr_t)published, 32, &live));
+        assert(!(protection & VM_PROT_WRITE) || live.start + live.size <= pages->start ||
+               pages->start + pages->size <= live.start);
+    }
+    return 1;
+}
+// Only exercise the library's own page transitions. Never patch a target.
+#define mgtProtectPages protectSlot
+#define mgtPatchCode(address, code, original, size) (0)
+#endif
 #define DAVE_RULE_FIXTURE
 #include "../../native/DaveActivities.h"
+#undef mgtPatchCode
+#undef mgtProtectPages
 
 struct Il2CppClass { int enumValue; };
 struct FieldInfo { Class *type; };
@@ -518,7 +546,29 @@ static void checkManagedMethodMetadata(void) {
     assert(mgtManagedMethodKindMatches(classMethod, 0x0016) && mgtManagedParameterCountMatches(classMethod, 0));
 }
 
+#if defined(__APPLE__) && defined(__aarch64__)
+static void checkPublishedSlots(void) {
+    uint8_t text[48] = {0};
+    gameBase = (uintptr_t)text;
+    DaveHook hook = {.original = &published};
+    assert(installHook(text, sizeof text, &hook) && published);
+    void *second = NULL;
+    hook.original = &second;
+    hook.offset = 16;
+    refuseSeal = true;
+    assert(!installHook(text, sizeof text, &hook) && !second);
+    refuseSeal = false;
+    assert(installHook(text, sizeof text, &hook) && second && second != published);
+    hook.words[0] = 1;
+    assert(!installHook(text, sizeof text, &hook));
+    gameBase = 0;
+}
+#endif
+
 int main(void) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    checkPublishedSlots();
+#endif
     checkManagedMethodMetadata();
     prepare();
     saveIdentity();

@@ -1085,6 +1085,42 @@ def check_cold_connect(worker, root):
                 proc3.wait(timeout=5)
 
             check_unsent_requests(executable, signed_worker, refusal_worker, manifest, home, Path(rendezvous))
+
+            # Hold the same startup on either side of the main-queue entry.
+            gate, started = root / "startup-gate", root / "started"
+            for entered in (False, True):
+                if not entered:
+                    gate.touch()
+                key = "MGT_DAVE_FIXTURE_INIT" if entered else "MGT_DAVE_FIXTURE_QUEUE"
+                game = subprocess.Popen([str(executable)], env={**os.environ, key: str(gate),
+                                                               "MGT_DAVE_FIXTURE_STARTED": str(started)})
+                try:
+                    first, = run(dict(command="connect", id="held", deadline=host_deadline(10)))
+                    assert gate.exists() and not started.exists()
+                    gate.unlink()
+                    if not entered:
+                        assert first["error"]["code"] == "not_ready" and not journal.exists(), first
+                        retry, = run(dict(command="connect", id="retry"))
+                        assert retry["ok"] and retry["result"]["connected"], retry
+                        continue
+                    assert first["error"]["code"] == "outcome_unknown", first
+                    pending = json.loads(journal.read_bytes())
+                    assert pending["pid"] == game.pid and len(pending["requests"]) == 1, pending
+                    row = pending["requests"][0]
+                    assert row["method"] == "transport.bootstrap_mailbox" and row["outcome"] == "unknown", row
+                    for _ in range(200):
+                        if started.exists():
+                            break
+                        time.sleep(.01)
+                    assert started.exists(), "late native startup never completed"
+                    status, retry = run(dict(command="status", id="late"), dict(command="connect", id="retry"))
+                    assert status["result"]["liveRestartRequired"], status
+                    assert retry["error"]["code"] in ("restart_required", "outcome_unknown"), retry
+                    assert json.loads(journal.read_bytes()) == pending
+                finally:
+                    gate.unlink(missing_ok=True)
+                    game.terminate()
+                    game.wait(timeout=5)
         finally:
             if previous_rdv is None:
                 os.environ.pop("MGT_MAILBOX_RENDEZVOUS_DIR", None)

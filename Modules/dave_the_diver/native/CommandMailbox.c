@@ -368,9 +368,12 @@ static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t ca
         pthread_mutex_unlock(&req->lock);
         return failure(output, capacity, INSTALL_NOT_READY, "Timed out waiting for Unity main queue");
     }
+    // Entry won the lock. A late callback can still publish a listener, so
+    // fence both warm and cold retries before giving it ownership of req.
+    atomic_store_explicit(&process_tainted, 1, memory_order_release);
     req->abandoned = true;
     pthread_mutex_unlock(&req->lock);
-    return failure(output, capacity, INSTALL_FAILURE, "Timed out while initializing Dave Unity runtime");
+    return failure(output, capacity, INSTALL_RESTART_REQUIRED, "Timed out while initializing Dave Unity runtime");
 }
 
 EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {

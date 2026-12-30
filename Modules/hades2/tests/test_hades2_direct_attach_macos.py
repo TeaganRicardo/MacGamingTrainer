@@ -172,7 +172,13 @@ def _compile_query_dylib(
     if export_installer:
         body = (FIXTURES / "direct_query.c").read_text(encoding="utf-8")
     else:
-        body = "int MGTFixtureDummy(void) { return 0; }\n"
+        body = """
+#include <stdio.h>
+__attribute__((destructor)) static void unloaded(void) {
+    FILE *log = fopen("query-unloaded", "a");
+    if (log) { fputc('x', log); fclose(log); }
+}
+"""
     src.write_text(f'{body}\nconst char *mgt_query_salt(void) {{ return "{salt}"; }}\n', encoding="utf-8")
     subprocess.run(
         [
@@ -586,13 +592,18 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
         assert row["error"]["code"] == "incompatible" and row["state"]["tainted"] is False, row
         run.assert_running()
 
-        # Missing MGTNativeEffectQueryInstall -> incompatible, untainted (isolated target)
+    # Missing MGTNativeEffectQueryInstall -> incompatible, untainted (isolated target)
     with TargetRun(target_bin, root / "case-bad-query") as run:
         staged_query = query_dylib.with_suffix(".staged.dylib")
         try:
             _compile_query_dylib(clang, sdk, minimum_macos, staged_query, export_installer=False, salt="missing-export")
             os.replace(staged_query, query_dylib)
-            row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, root / "m3.sock", req_id="bad-query-sym")
+            for attempt in range(2):
+                row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, root / "m3.sock",
+                                    req_id=f"bad-query-sym-{attempt}")
+                assert row["error"]["code"] == "incompatible" and row["state"]["tainted"] is False, row
+                assert not (root / "m3.sock").exists()
+                assert (run.workdir / "query-unloaded").read_bytes() == b"x" * (attempt + 1)
         finally:
             staged_query.unlink(missing_ok=True)
             staged_restore = query_dylib.with_suffix(".restore.dylib")
@@ -603,7 +614,9 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
                 capture_output=True,
             )
             os.replace(staged_restore, query_dylib)
-        assert row["error"]["code"] == "incompatible" and row["state"]["tainted"] is False, row
+        # Both rejected loads must be gone before retrying in this same target.
+        row, _ = _bootstrap(signed_worker, manifest, target_bin, run.pid, root / "m3.sock", req_id="corrected-query")
+        assert row.get("result") is True, row
         run.assert_running()
 
     # Already-loaded vs packaged mailbox dylib UUID mismatch -> incompatible, untainted (isolated target)
