@@ -1,0 +1,11 @@
+{
+  "target": {
+    "gameVersion": "0.2.75",
+    "steamBuild": "26865333"
+  },
+  "files": {
+    "Frameworks/GameAssembly.dylib": "a0167f9bc0f6f8ee2e5534b1de3e7bb2b06551ae592cc2490629b5d04350f76e",
+    "Frameworks/UnityPlayer.dylib": "c4249984549f91b70130dea07d115c497e9c5a225c77735588252cfd0f352a05",
+    "Resources/Data/il2cpp_data/Metadata/global-metadata.dat": "f9e78ac36896f9c8e1fe8e0a3c8f057296c2a014d98c1bc45cef1ac555958c80"
+  }
+}
