@@ -1,4 +1,3 @@
-# mgt-test: macos
 """A lost worker's command, proven or not, after the game finished it (#1647).
 
 The production Host (TrainerBackendSession -> BackendClient -> BackendProcess) runs the real
@@ -22,7 +21,6 @@ import json
 import os
 from pathlib import Path
 import sys
-import tempfile
 
 
 HERE = Path(__file__).resolve().parent
@@ -157,80 +155,73 @@ def check(name: str, lifts: bool, summary: dict, evals: list[str]) -> list[str]:
     return [f"{name}: {problem}" for problem in problems]
 
 
-def main() -> None:
+def run(root: Path, cfg: dict) -> None:
     module_protocol = json.loads((direct.MODULE / "module.json").read_text(encoding="utf-8"))["protocolVersion"]
-    with tempfile.TemporaryDirectory(prefix="h2r-", dir="/tmp") as tmp:
-        root = Path(tmp).resolve()
-        cfg = direct._compile_fixture(root)
-        home = Path(cfg["home"])
-        worker = Path(cfg["worker"])
-        manifest = Path(cfg["manifest"])
-        rdv = root / "rdv"
-        with direct.WorkerClient(worker, manifest, home, rdv, root / "ipc-prepare") as client:
-            row, _ = client.call("prepare")
-            assert row["ok"] is True, row
+    home = Path(cfg["home"])
+    worker = Path(cfg["worker"])
+    manifest = Path(cfg["manifest"])
+    rdv = root / "rdv"
+    with direct.WorkerClient(worker, manifest, home, rdv, root / "ipc-prepare") as client:
+        row, _ = client.call("prepare")
+        assert row["ok"] is True, row
 
-        host = root / "host"
-        source = root / "main.swift"
-        source.write_text("import Foundation\n" + main_actor_entrypoint(HOST), encoding="utf-8")
-        build_probe(
-            "hades2_outcome_recovery", core=True,
-            harness_sources=[source], output=host,
-        )
-        wrapper = root / "wrapper.py"
-        wrapper.write_text(WRAPPER, encoding="utf-8")
+    host = root / "host"
+    source = root / "main.swift"
+    source.write_text("import Foundation\n" + main_actor_entrypoint(HOST), encoding="utf-8")
+    build_probe(
+        "hades2_outcome_recovery", core=True,
+        harness_sources=[source], output=host,
+    )
+    wrapper = root / "wrapper.py"
+    wrapper.write_text(WRAPPER, encoding="utf-8")
 
-        problems = []
-        for name, scene, tamper, lifts in SCENARIOS:
-            with direct.TargetAppRun(Path(cfg["exe_path"]), root / f"run-{name}", initial_scene="ready") as game:
-                result = launch_fixture(
-                    [
-                        str(host), sys.executable, str(wrapper), str(worker), str(manifest),
-                        str(HOST_PROTOCOL_VERSION), str(module_protocol), str(game.workdir), str(game.pid), scene,
-                    ],
-                    journey="hades2.outcome_recovery",
-                    provisional=True,
-                    cwd=str(root),
-                    env={
-                        **os.environ,
-                        "HOME": str(home),
-                        "MGT_MAILBOX_RENDEZVOUS_DIR": str(rdv),
-                        "MGT_FIXTURE_WORKER_PID": str(game.workdir / "worker.pid"),
-                        "MGT_FIXTURE_WORKER_STARTS": str(root / f"starts-{name}"),
-                        "MGT_FIXTURE_TAMPER": tamper,
-                        "MGT_FIXTURE_DROP": "settledRefusal" if name in NO_START else (
-                            "settled" if scene in {"handoff-then-drop", "deliver-then-drop"} else ""),
-                    },
-                    text=True,
-                    capture_output=True,
-                )
-                evals = game.eval_lines()
-            if scene == "deliver-then-drop" and tamper:
-                # A malformed record must remain fenced even across a
-                # process change. Isolate it from the next synthetic case.
-                journal = home / "Library/Application Support/MacGamingTrainer/hades2/runtime-recovery.json"
-                rejected, = json.loads(journal.read_bytes())["requests"]
-                assert rejected["outcome"] == "settled", rejected
-                if tamper == "receipt":
-                    assert rejected["receipt"] is None, rejected
-                journal.rename(root / f"rejected-{name}.json")
-            lines = (result.stdout or "").splitlines()
-            evidence = "\n".join([
-                f"--- {name} host ---", *[line for line in lines if " backend " not in line],
-                "--- game eval.log ---", *evals,
-                "--- host stderr tail ---", (result.stderr or "")[-2000:],
-            ])
-            print(evidence)
-            summary_line = next((line for line in lines if line.startswith("OUTCOME_RECOVERY_SUMMARY ")), None)
-            if result.returncode != 0 or summary_line is None:
-                problems.append(f"{name}: harness failed rc={result.returncode}")
-                continue
-            summary = json.loads(summary_line.split(" ", 1)[1])
-            print(name, "summary", json.dumps(summary, sort_keys=True))
-            problems += check(name, lifts, summary, evals)
-        assert not problems, "\n".join(problems)
-        print("hades2_outcome_recovery_ok", json.dumps([name for name, *_ in SCENARIOS]))
-
-
-if __name__ == "__main__":
-    main()
+    problems = []
+    for name, scene, tamper, lifts in SCENARIOS:
+        with direct.TargetAppRun(Path(cfg["exe_path"]), root / f"run-{name}", initial_scene="ready") as game:
+            result = launch_fixture(
+                [
+                    str(host), sys.executable, str(wrapper), str(worker), str(manifest),
+                    str(HOST_PROTOCOL_VERSION), str(module_protocol), str(game.workdir), str(game.pid), scene,
+                ],
+                journey="hades2.outcome_recovery",
+                provisional=True,
+                cwd=str(root),
+                env={
+                    **os.environ,
+                    "HOME": str(home),
+                    "MGT_MAILBOX_RENDEZVOUS_DIR": str(rdv),
+                    "MGT_FIXTURE_WORKER_PID": str(game.workdir / "worker.pid"),
+                    "MGT_FIXTURE_WORKER_STARTS": str(root / f"starts-{name}"),
+                    "MGT_FIXTURE_TAMPER": tamper,
+                    "MGT_FIXTURE_DROP": "settledRefusal" if name in NO_START else (
+                        "settled" if scene in {"handoff-then-drop", "deliver-then-drop"} else ""),
+                },
+                text=True,
+                capture_output=True,
+            )
+            evals = game.eval_lines()
+        if scene == "deliver-then-drop" and tamper:
+            # A malformed record must remain fenced even across a
+            # process change. Isolate it from the next synthetic case.
+            journal = home / "Library/Application Support/MacGamingTrainer/hades2/runtime-recovery.json"
+            rejected, = json.loads(journal.read_bytes())["requests"]
+            assert rejected["outcome"] == "settled", rejected
+            if tamper == "receipt":
+                assert rejected["receipt"] is None, rejected
+            journal.rename(root / f"rejected-{name}.json")
+        lines = (result.stdout or "").splitlines()
+        evidence = "\n".join([
+            f"--- {name} host ---", *[line for line in lines if " backend " not in line],
+            "--- game eval.log ---", *evals,
+            "--- host stderr tail ---", (result.stderr or "")[-2000:],
+        ])
+        print(evidence)
+        summary_line = next((line for line in lines if line.startswith("OUTCOME_RECOVERY_SUMMARY ")), None)
+        if result.returncode != 0 or summary_line is None:
+            problems.append(f"{name}: harness failed rc={result.returncode}")
+            continue
+        summary = json.loads(summary_line.split(" ", 1)[1])
+        print(name, "summary", json.dumps(summary, sort_keys=True))
+        problems += check(name, lifts, summary, evals)
+    assert not problems, "\n".join(problems)
+    print("hades2_outcome_recovery_ok", json.dumps([name for name, *_ in SCENARIOS]))

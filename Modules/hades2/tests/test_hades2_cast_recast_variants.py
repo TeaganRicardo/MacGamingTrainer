@@ -16,7 +16,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import run_resident_cases
+from hades2_lua_runtime_support import ASSERT_HELPERS, run_resident_cases
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -132,23 +132,7 @@ if not string.find(encodedStatus, '"castVariantWeapons":["WeaponCastProjectile"'
   error("ASSERTION FAILED: castVariantWeapons was not encoded as a JSON array", 0)
 end
 
-local function fail(message) error("ASSERTION FAILED: " .. message, 0) end
-local function check(value, message) if not value then fail(message) end end
-local function eq(actual, expected, message)
-  if actual ~= expected then
-    fail(message .. ": expected=" .. tostring(expected) .. " actual=" .. tostring(actual))
-  end
-end
-local function contains(value, needle)
-  return string.find(tostring(value), needle, 1, true) ~= nil
-end
-local function expectError(needle, fn)
-  local ok, message = pcall(fn)
-  if ok then fail("expected error containing " .. needle) end
-  if not contains(message, needle) then
-    fail("wrong error: expected '" .. needle .. "' got '" .. tostring(message) .. "'")
-  end
-end
+''' + ASSERT_HELPERS + r'''
 
 local function setTraits(...)
   CurrentRun.Hero.Traits = { ... }

@@ -14275,26 +14275,14 @@ if __MacGamingTrainerV1 == nil then
     return false
   end
   local function reconcileEconomy(raiseOnError)
-    local desired = M.desiredFeatures.infiniteMoney or M.desiredFeatures.moneyMultiplierEnabled or M.desiredFeatures.resourceMultiplierEnabled
-      or next(M.resourceLocks) ~= nil
-    if not desired then
-      releaseEconomyRuntime()
-      M.featureErrors.economy = nil
-      return true
-    end
-    if M.featureErrors.economy ~= nil and not raiseOnError then return false end
-    local ok, message = nativeOperations.run(nil, "completed", function()
+    local desired = M.desiredFeatures.infiniteMoney or M.desiredFeatures.moneyMultiplierEnabled
+      or M.desiredFeatures.resourceMultiplierEnabled or next(M.resourceLocks) ~= nil
+    return featureAttempt("economy", desired, function()
       installEconomy()
       M.infiniteMoney = M.desiredFeatures.infiniteMoney
       M.moneyMultiplierEnabled = M.desiredFeatures.moneyMultiplierEnabled
       M.resourceMultiplierEnabled = M.desiredFeatures.resourceMultiplierEnabled
-    end)
-    if ok then M.featureErrors.economy = nil; return true end
-    M.featureErrors.economy = tostring(message)
-    if M.terminalActionUnknown then error(message) end
-    runtimeState.protectMutation(releaseEconomyRuntime)
-    if raiseOnError then error(message) end
-    return false
+    end, releaseEconomyRuntime, raiseOnError)
   end
   local function reconcileStat(stat, raiseOnError, preserveActiveOnError)
     local entry = statRegistry[stat]

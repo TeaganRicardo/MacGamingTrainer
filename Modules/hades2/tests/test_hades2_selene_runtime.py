@@ -3,7 +3,7 @@ from pathlib import Path
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
-from hades2_lua_runtime_support import run_resident_cases, terminal_case_sources
+from hades2_lua_runtime_support import COPY_HELPERS, ASSERT_HELPERS, run_resident_cases, terminal_case_sources
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -54,18 +54,7 @@ CurrentRun = {
   BannedTraits = {},
 }
 
-local function deepCopy(value)
-  if type(value) ~= "table" then return value end
-  local result = {}
-  for key, item in pairs(value) do result[key] = deepCopy(item) end
-  return result
-end
-DeepCopyTable = deepCopy
-ShallowCopyTable = function(value)
-  local result = {}
-  for key, item in pairs(value or {}) do result[key] = item end
-  return result
-end
+''' + COPY_HELPERS + r'''
 
 TraitData = {
   SpellPolymorphTrait = {
@@ -294,25 +283,7 @@ M.session = SessionState
 M.run = CurrentRun
 M.hero = CurrentRun.Hero
 
-local function fail(message) error("ASSERTION FAILED: " .. message, 0) end
-local function check(value, message) if not value then fail(message) end end
-local function eq(actual, expected, message)
-  if actual ~= expected then
-    fail(message .. ": expected=" .. tostring(expected) .. " actual=" .. tostring(actual))
-  end
-end
-
-local function contains(value, needle)
-  return string.find(tostring(value), needle, 1, true) ~= nil
-end
-
-local function expectError(needle, fn)
-  local ok, message = pcall(fn)
-  if ok then fail("expected error containing " .. needle) end
-  if not contains(message, needle) then
-    fail("wrong error; expected '" .. needle .. "', got '" .. tostring(message) .. "'")
-  end
-end
+''' + ASSERT_HELPERS + r'''
 
 local function hasTrait(name)
   return HeroHasTrait(name)
