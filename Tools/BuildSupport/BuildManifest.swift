@@ -9,9 +9,79 @@ enum BuildManifest {
         let data = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes])
         print(String(decoding: data, as: UTF8.self))
     }
+    /// Product conventions apply to submitted game sources, not installed archives or Worker-only builds.
+    private static func checkProduct(_ manifest: MGTBuildManifest.Object, at url: URL, root: URL) throws {
+        typealias Object = MGTBuildManifest.Object
+        let module = url.deletingLastPathComponent(), id = module.lastPathComponent
+        func require(_ condition: Bool, _ message: String) throws {
+            try MGTBuildManifest.check(condition, "\(id): \(message)")
+        }
+        let raw = try MGTBuildManifest.json(url)
+        try require(raw["app"] == nil, "remove legacy module.json app")
+        let capabilities = try MGTBuildManifest.object(manifest["hostCapabilities"], "hostCapabilities")
+        let resources = manifest["appResources"] as? [[String: String]] ?? []
+        func source(_ name: String?) throws -> URL {
+            guard let name, let file = resources.first(where: { $0["destination"] == name })?["source"] else {
+                throw MGTManifestError("\(id): missing appResources entry for \(name ?? "workbench")")
+            }
+            return root.appendingPathComponent(file)
+        }
+        let presentation = id == "deadcells" ? "data" : "presentation"
+        let tables = id == "deadcells" ? "data/localization" : "presentation/Localization"
+        let icon = capabilities["sidebarIconResource"] as? String
+        try require(icon == "SidebarIcon.icns", "declare hostCapabilities.sidebarIconResource as SidebarIcon.icns")
+        try require(try source(icon).path == module.appendingPathComponent("\(presentation)/SidebarIcon.icns").path,
+                    "place SidebarIcon.icns under \(presentation)/")
+        for language in ["en", "zh-CN"] {
+            let name = "\(id).\(language).json"
+            try require(try source(name).path == module.appendingPathComponent("\(tables)/\(name)").path &&
+                        !FileManager.default.fileExists(atPath: module.appendingPathComponent(name).path),
+                        "keep \(name) only under \(tables)/")
+        }
+        // Inspect source scripts, ignoring stale bytecode and empty local directories after a move.
+        let files = FileManager.default.enumerator(atPath: module.path)
+        while let path = files?.nextObject() as? String {
+            if path.hasPrefix(".") || ["tests", "tools", "runtime", "data", "evidence"].contains(path) {
+                files?.skipDescendants()
+            } else if path.hasSuffix(".py") || path.hasSuffix(".sh") {
+                throw MGTManifestError("\(id): move \(path) to tools/ or tests/")
+            }
+        }
+        let plan = try MGTBuildManifest.json(source(capabilities["workbench"] as? String))
+        let commands = try MGTBuildManifest.decodeJSON(Data(contentsOf: module.appendingPathComponent("commands.json"))) as? [Object]
+        try require((plan["management"] as? Object)?["diagnostics"] is Object &&
+                    commands?.contains { $0["name"] as? String == "diagnostics" } == true,
+                    "declare management.diagnostics and the diagnostics command")
+        let sections = plan["sections"] as? [Object] ?? []
+        let common = sections.filter { $0["id"] as? String == "common" }
+        guard common.count == 1, let groups = common[0]["groups"] as? [Object], groups.count == 2,
+              groups.allSatisfy({ $0["kind"] as? String == "rows" }),
+              let toggles = groups[0]["rows"] as? [Object], !toggles.isEmpty,
+              toggles.allSatisfy({ $0["kind"] as? String == "toggle" }),
+              let speed = groups[1]["rows"] as? [Object], speed.count == 1,
+              speed[0]["kind"] as? String == "speed", speed[0]["id"] as? String == "gameSpeed" else {
+            throw MGTManifestError("\(id): common needs a toggle group followed by gameSpeed alone")
+        }
+        for group in sections.flatMap({ $0["groups"] as? [Object] ?? [] }) {
+            for card in group["metrics"] as? [Object] ?? [] where card["style"] as? String == "percent" {
+                guard let percent = (card["edit"] as? Object)?["percent"] as? Object else { continue }
+                let name = card["id"] as? String ?? "percent"
+                let reset = percent["reset"] as? NSNumber
+                // meaning identifies a scale. factor only selects how it is stored.
+                let meaning = percent["meaning"] as? String ?? "relativeScale"
+                if meaning == "relativeScale" || meaning == "cappedScale" {
+                    try require(reset != nil, "\(name) needs a multiplier reset value")
+                }
+                if reset != nil {
+                    try require((card["resetTitle"] as? String)?.isEmpty == false, "\(name) needs resetTitle")
+                }
+            }
+        }
+    }
+
     static func validate(
         _ arguments: [String], root: URL,
-        validateDeclaration: ((URL) throws -> Void)? = nil
+        requireProduct: Bool = true, validateDeclaration: ((URL) throws -> Void)? = nil
     ) throws {
         let values = arguments.filter { $0 != "--json" }
         try MGTBuildManifest.check(values.count == 1, "validate-module requires a module ID or --all.")
@@ -20,6 +90,7 @@ enum BuildManifest {
         let manifests = try ids.map { try MGTBuildManifest.loadModule(root: root, id: $0) }
         for (id, manifest) in zip(ids, manifests) {
             let url = root.appendingPathComponent("Modules/\(id)/module.json")
+            if requireProduct { try checkProduct(manifest, at: url, root: root) }
             if let validateDeclaration {
                 try validateDeclaration(url)
             } else if manifest["commandContract"] != nil {
@@ -75,7 +146,7 @@ enum BuildManifest {
             else { print(String(describing: value!)) }
         case "validate-module":
             try MGTBuildManifest.check(!args.contains("--all"), "validate-module requires a module ID.")
-            try validate(args, root: root())
+            try validate(args, root: root(), requireProduct: false)
         default: return false
         }
         return true
