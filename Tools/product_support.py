@@ -114,6 +114,18 @@ def _validate_swift_ownership(modules, root):
             roots.append((name, path))
 
 
+def app_platform(raw):
+    """Validate the deployment target shared by planning and compilation."""
+    arches = raw.get('architectures')
+    if (not isinstance(arches, list) or not arches
+            or any(arch not in ('arm64', 'x86_64') for arch in arches) or len(set(arches)) != len(arches)):
+        raise ManifestError('app.json architectures must contain unique arm64/x86_64 values.')
+    minimum = raw.get('minimumMacOS')
+    if not isinstance(minimum, str) or not re.fullmatch(r'[0-9]{1,2}(?:\.[0-9]{1,2}){1,2}', minimum):
+        raise ManifestError('app.json minimumMacOS must be a macOS version.')
+    return arches, minimum
+
+
 def swift_module_sources(modules, root):
     """List the checked-in sources compiled by each Core App target."""
     if modules != swift_layout(())['modules']:
@@ -189,13 +201,7 @@ def _load_selection(selection):
     for module in modules:
         if module.frontend is None:
             raise ManifestError(f'{module.id}: standalone pack has no bundled App frontend.')
-    arches = raw.get('architectures')
-    if (not isinstance(arches, list) or not arches or len(set(arches)) != len(arches)
-            or any(arch not in ('arm64', 'x86_64') for arch in arches)):
-        raise ManifestError('app.json architectures must contain unique arm64/x86_64 values.')
-    minimum = raw.get('minimumMacOS')
-    if not isinstance(minimum, str) or not re.fullmatch(r'[0-9]{1,2}(?:\.[0-9]{1,2}){1,2}', minimum):
-        raise ManifestError('app.json minimumMacOS must be a macOS version.')
+    arches, minimum = app_platform(raw)
     minimum = max((minimum, *(module.frontend.minimum_macos for module in modules)),
                   key=lambda value: tuple(map(int, value.split('.'))))
     app = product_app_spec(raw, app_executable())

@@ -306,6 +306,7 @@ extension MGTModuleManifestContract {
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
         try p.run(); p.waitUntilExit(); return p.terminationStatus == 0
     }
+
     /// The signed App contains Core and its entry point. Packs bring their own
     /// Workers and UI declarations when installed, never a Swift frontend.
     static func requireCoreApp(_ selection: Object) throws -> [Object] {
@@ -321,13 +322,16 @@ extension MGTModuleManifestContract {
                   "Invalid core-only build requirements")
         let frontend = try object(selection["frontend"], "frontend")
         _ = try arches(frontend["architectures"], "core-only architectures", nonempty: true)
+        _ = try version(frontend["minimumMacOS"], "core-only minimumMacOS")
         let swift = try object(frontend["swift"], "frontend.swift")
         let layout = swift["modules"] as? [Object] ?? []
+        func matches(_ item: Object, _ name: String, _ role: String, _ inputs: [String], _ dependencies: [String]) -> Bool {
+            item.count == 4 && item["name"] as? String == name && item["role"] as? String == role &&
+                item["sources"] as? [String] == inputs && item["dependencies"] as? [String] == dependencies
+        }
         guard layout.count == 2, swift["packageName"] as? String == "MacGamingTrainer",
-              layout[0]["role"] as? String == "core", layout[0]["name"] as? String == "TrainerCore",
-              layout[0]["dependencies"] as? [String] == [], layout[0]["sources"] as? [String] == [MGTProductInputPaths.coreSources],
-              layout[1]["role"] as? String == "app", layout[1]["name"] as? String == "TrainerApp",
-              layout[1]["dependencies"] as? [String] == ["TrainerCore"], layout[1]["sources"] as? [String] == MGTProductInputPaths.appSources
+              matches(layout[0], "TrainerCore", "core", [MGTProductInputPaths.coreSources], []),
+              matches(layout[1], "TrainerApp", "app", MGTProductInputPaths.appSources, ["TrainerCore"])
         else { throw MGTManifestError("Invalid core-only frontend layout") }
         return layout
     }

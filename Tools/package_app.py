@@ -24,13 +24,25 @@ def prepare_swift_inputs(manifest_path: Path, root: Path, lists_dir: Path) -> li
     tools_path = str(root / "Tools")
     if tools_path not in sys.path:
         sys.path.insert(0, tools_path)
-    from product_support import swift_module_sources
+    from product_support import app_platform, swift_module_sources
+    from swift_module_layout import SWIFT_PACKAGE_NAME
 
     selection = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-    if (selection["id"] != "core-only" or "pythonModuleIDs" in selection
-            or any(selection[key] != [] for key in ("moduleIDs", "swiftWorkerIDs", "modules", "appResources"))):
+    if (not isinstance(selection, dict) or selection.get("id") != "core-only" or "pythonModuleIDs" in selection
+            or any(selection.get(key) != [] for key in ("moduleIDs", "swiftWorkerIDs", "modules", "appResources"))):
         raise ValueError("Expected an empty Core App inventory")
-    modules = swift_module_sources(selection["frontend"]["swift"]["modules"], root)
+    requirements = selection.get("buildRequirements")
+    if (not isinstance(requirements, dict) or requirements.get("processTimeWarp") is not False
+            or requirements.get("debuggerEntitlement") is not False or requirements.get("entitlements") != []):
+        raise ValueError("Invalid core-only build requirements")
+    frontend = selection.get("frontend")
+    if not isinstance(frontend, dict):
+        raise ValueError("Expected a Core App frontend")
+    app_platform(frontend)
+    swift = frontend.get("swift")
+    if not isinstance(swift, dict) or swift.get("packageName") != SWIFT_PACKAGE_NAME:
+        raise ValueError("Invalid core-only Swift package")
+    modules = swift_module_sources(swift.get("modules"), root)
     lists = Path(lists_dir)
     lists.mkdir(parents=True, exist_ok=True)
     lines = []
