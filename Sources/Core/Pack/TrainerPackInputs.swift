@@ -1,5 +1,12 @@
 import Foundation
 
+/// Dictionary lookup accepts canonically equivalent spellings. An editor's
+/// variant and action keys must name the exact option the Worker reported.
+private func editorEntry<Value>(_ values: [String: Value]?, for id: String) -> Value? {
+    guard let values, let index = values.index(forKey: id), values[index].key.utf8.elementsEqual(id.utf8) else { return nil }
+    return values[index].value
+}
+
 /// The inputs of an action. A pick stays in Core until the action is sent. It is
 /// dropped when its option disappears or the action describes something else.
 extension TrainerPackModel {
@@ -19,6 +26,7 @@ extension TrainerPackModel {
     struct ActionIntent: Equatable {
         let picks: [String: String]
         let reviewedNumbers: [String: UInt64]
+        var inputRevision: UInt64 = 0
         let button: TrainerTextToken
         var buttonNames: [String: String]? = nil
         let destructive: Bool
@@ -27,7 +35,7 @@ extension TrainerPackModel {
         static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.button == rhs.button && lhs.buttonNames == rhs.buttonNames
                 && lhs.destructive == rhs.destructive && lhs.latched == rhs.latched
-                && lhs.reviewedNumbers == rhs.reviewedNumbers
+                && lhs.reviewedNumbers == rhs.reviewedNumbers && lhs.inputRevision == rhs.inputRevision
                 && lhs.picks.count == rhs.picks.count
                 && lhs.picks.allSatisfy { key, id in rhs.picks[key]?.utf8.elementsEqual(id.utf8) == true }
         }
@@ -66,7 +74,7 @@ extension TrainerPackModel {
         }
         editorSettingsSubjects[editor.id] = subject
         reviewedAdjustments.subtract(editor.rows.map(\.id))
-        return (true, editor.layout.confirmSettingsChange && before != settings(subject))
+        return (true, editor.layout.confirmSettingsChange && !WorkbenchState.Control.sameBinding(before, settings(subject)))
     }
 
     func choices(_ id: String) -> [Choice] { state?.choices(id) ?? [] }
@@ -76,7 +84,7 @@ extension TrainerPackModel {
         guard let parent = input.dependsOn,
               let leader = row.inputs.first(where: { $0.id == parent }),
               case .string(let key) = value(of: leader, in: row) else { return nil }
-        return state?.controls[input.id]?.variants?[key]
+        return editorEntry(state?.controls[input.id]?.variants, for: key)
     }
 
     func resolvedInput(_ input: Input, in row: Row) -> WorkbenchState.Control? {
@@ -86,7 +94,7 @@ extension TrainerPackModel {
     private func resolvedInput(_ input: Input, owner: String?) -> WorkbenchState.Control? {
         guard let control = state?.controls[input.id] else { return nil }
         guard input.dependsOn != nil else { return control }
-        guard let owner, let v = control.variants?[owner], v.omitted != true else { return nil }
+        guard let owner, let v = editorEntry(control.variants, for: owner), v.omitted != true else { return nil }
         return .init(value: v.value, issue: v.issue, choices: v.choices ?? v.list.flatMap { state?.lists?[$0] }, selected: v.selected,
                      minimum: v.minimum, ceiling: v.ceiling, inputEnabled: v.inputEnabled)
     }
@@ -122,7 +130,7 @@ extension TrainerPackModel {
         guard let parent = input.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }),
               let variants = state?.controls[input.id]?.variants else { return choices(input.id) }
         return choices(leader, in: row, applySearch: false).flatMap { choice -> [Choice] in
-            guard let variant = variants[choice.id], variant.omitted != true else { return [] }
+            guard let variant = editorEntry(variants, for: choice.id), variant.omitted != true else { return [] }
             return (variant.choices ?? variant.list.flatMap { state?.lists?[$0] } ?? []).map {
                 var result = $0
                 result.group = choice.id
@@ -142,10 +150,10 @@ extension TrainerPackModel {
               displayedChoices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
         if workbench.editors.contains(where: { $0.searchInput == input.id }),
            let parent = input.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }),
-           let owner = choice.group, inputOwner(input, in: row) != owner {
-            guard choices(leader, in: row).contains(where: { $0.id == owner && $0.isEnabled }) else { return }
+           let owner = choice.group, inputOwner(input, in: row)?.utf8.elementsEqual(owner.utf8) != true {
+            guard choices(leader, in: row).contains(where: { $0.id.utf8.elementsEqual(owner.utf8) && $0.isEnabled }) else { return }
             choose(owner, for: leader, in: row, generation: inputGeneration(leader, in: row))
-            guard inputOwner(input, in: row) == owner else { return }
+            guard inputOwner(input, in: row)?.utf8.elementsEqual(owner.utf8) == true else { return }
         }
         guard choices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
         choose(choice, for: input, in: row, generation: inputGeneration(input, in: row))
@@ -247,7 +255,7 @@ extension TrainerPackModel {
     }
 
     func selectedSubjectAction(_ row: Row) -> WorkbenchState.SubjectAction? {
-        selectedSubject(row).flatMap { state?.controls[row.id]?.subjectActions?[$0] }
+        selectedSubject(row).flatMap { editorEntry(state?.controls[row.id]?.subjectActions, for: $0) }
     }
 
     func selectedSubject(_ row: Row) -> String? {
@@ -257,6 +265,14 @@ extension TrainerPackModel {
     }
 
     func actionIntent(_ row: Row) -> ActionIntent {
+        // Input revisions advance monotonically when a field is retired.
+        // Returning to a former subject must not revive a rendered button.
+        var intent = currentAction(row)
+        for input in row.inputs { intent.inputRevision &+= inputRevisions[input.id] ?? 0 }
+        return intent
+    }
+
+    private func currentAction(_ row: Row) -> ActionIntent {
         actionIntent(row) { input in
             let value = value(of: input, in: row)
             return choices(input, in: row).first { value?.sameWireIdentity(as: .string($0.id)) == true }
@@ -282,7 +298,7 @@ extension TrainerPackModel {
                 reviewedNumbers[input.id] = value(of: input, in: row)?.number?.bitPattern
             }
         }
-        let subject = row.subjectInput.flatMap { picks[$0] }.flatMap { control?.subjectActions?[$0] }
+        let subject = row.subjectInput.flatMap { picks[$0] }.flatMap { editorEntry(control?.subjectActions, for: $0) }
         return ActionIntent(picks: picks, reviewedNumbers: reviewedNumbers,
                             button: reviewButton ?? subject?.button?.token ?? control?.button?.token ?? owner?.button?.token ?? .init(key: fallback),
                             buttonNames: reviewButton == nil ? subject?.buttonNames : nil,
@@ -293,7 +309,7 @@ extension TrainerPackModel {
     /// A queued action owns its submitted inputs. The form may already have
     /// cleared them, or the player may be preparing a different request.
     func checkAction(_ row: Row, generation: UInt64, sending values: BackendFields) -> () -> Bool {
-        let submitted = actionIntent(row)
+        let submitted = currentAction(row)
         let fields = row.inputs.map { ($0, inputOmitted($0, in: row), inputDraft($0)) }
         return { [weak self] in
             guard let self, generation == self.controlGeneration(row.id), let state = self.state,
@@ -306,7 +322,7 @@ extension TrainerPackModel {
                 guard let report = state.controls[input.id] else { return false }
                 let owner = input.dependsOn.flatMap { submitted.picks[$0] }
                 if omitted {
-                    guard let owner, report.variants?[owner]?.omitted == true else { return false }
+                    guard let owner, editorEntry(report.variants, for: owner)?.omitted == true else { return false }
                     continue
                 }
                 guard report.issue == nil, let control = self.resolvedInput(input, owner: owner),
@@ -410,7 +426,7 @@ extension TrainerPackModel {
         }
         adjustedInputs.remove(input.id)
         if let editor { reviewedAdjustments.subtract(editor.rows.map(\.id)) }
-        if was != .string(choice) {
+        if was?.sameWireIdentity(as: .string(choice)) != true {
             var changed = Set([input.id])
             for (child, parentRow, previous) in old where child.dependsOn.map(changed.contains) == true {
                 drafts[child.id] = nil
@@ -421,7 +437,7 @@ extension TrainerPackModel {
                         retainedChoiceValues[child.preferenceKey] = previous
                     }
                     if let option = retainedChoiceValues[child.preferenceKey] {
-                        if choices(child, in: parentRow, applySearch: false).contains(where: { $0.id == option && $0.isEnabled }) {
+                        if choices(child, in: parentRow, applySearch: false).contains(where: { $0.id.utf8.elementsEqual(option.utf8) && $0.isEnabled }) {
                             drafts[child.id] = option
                         } else if value(of: child, in: parentRow) != nil {
                             adjustedInputs.insert(child.id)
@@ -448,7 +464,7 @@ extension TrainerPackModel {
             guard input.retainChoice, !input.retainsOwnerChoice, !inputOmitted(input, in: row),
                   let preferred = retainedChoiceValues[input.preferenceKey],
                   let actual = value(of: input, in: row) else { return false }
-            return actual != .string(preferred)
+            return !actual.sameWireIdentity(as: .string(preferred))
         }
     }
 
@@ -528,7 +544,7 @@ extension TrainerPackModel {
             lhs.owner == rhs.owner && lhs.choices == rhs.choices && lhs.floor == rhs.floor && lhs.ceiling == rhs.ceiling
                 && lhs.enabled == rhs.enabled && lhs.issue == rhs.issue && lhs.omitted == rhs.omitted
         }
-        let owner: BackendValue?
+        let owner: Choice.Identity?
         let choices: [Choice]?
         let floor: BackendValue?
         let ceiling: BackendValue?
@@ -543,9 +559,9 @@ extension TrainerPackModel {
         for editor in workbench.editors {
             for input in editor.inputs where input.dependsOn != nil {
                 let row = editor.reader(of: input, subject: settingsSubject(of: editor))!
-                let owner = row.inputs.first { $0.id == input.dependsOn }!
+                let owner = inputOwner(input, in: row).map { Choice.Identity(group: nil, id: $0) }
                 let variant = inputVariant(input, in: row)
-                scopes[input.id] = .init(effective: value(of: input, in: row), owner: value(of: owner, in: row), choices: resolvedInput(input, in: row)?.choices,
+                scopes[input.id] = .init(effective: value(of: input, in: row), owner: owner, choices: resolvedInput(input, in: row)?.choices,
                     floor: variant?.minimum, ceiling: variant?.ceiling, enabled: variant?.inputEnabled,
                     issue: variant?.issue, omitted: variant?.omitted == true)
             }
@@ -574,7 +590,7 @@ extension TrainerPackModel {
                 guard input.retainChoice, case .string(let prior) = old.effective else { continue }
                 if retainedChoiceValues[input.preferenceKey] == nil { retainedChoiceValues[input.preferenceKey] = prior }
                 let row = editor.reader(of: input, subject: settingsSubject(of: editor))!
-                if let resolved = value(of: input, in: row), resolved != .string(prior) {
+                if let resolved = value(of: input, in: row), !resolved.sameWireIdentity(as: .string(prior)) {
                     adjustedInputs.insert(input.id)
                 }
             }
@@ -587,8 +603,9 @@ extension TrainerPackModel {
             for input in row.inputs where input.kind == .choice {
                 guard let draft = drafts[input.id] else { continue }
                 if !groupMarkers(input, in: row, matching: { $0.inputEnabled == false }).isEmpty
-                    || !choices(input, in: row).contains(where: { $0.id == draft && $0.isEnabled }) {
+                    || !choices(input, in: row).contains(where: { $0.id.utf8.elementsEqual(draft.utf8) && $0.isEnabled }) {
                     drafts[input.id] = nil
+                    inputRevisions[input.id, default: 0] &+= 1
                 }
             }
         }
@@ -710,18 +727,22 @@ extension WorkbenchState {
                 variant.choices ?? variant.list.flatMap { lists?[$0] } ?? []
             } ?? [])
         }
+        func knownIDs(_ id: String) -> Set<Choice.Identity> {
+            Set(allChoices(id).map { Choice.Identity(group: nil, id: $0.id) })
+        }
         for (id, control) in controls {
             if let variants = control.variants {
                 guard let input = scoped[id], let parent = input.dependsOn else { throw fail("unscoped variants for \(id)") }
                 guard control.inputEnabled == nil else { throw fail("unscoped freeze for \(id)") }
-                guard Set(variants.keys).isSubset(of: Set(allChoices(parent).map(\.id))) else { throw fail("unknown variant owner for \(id)") }
+                let known = knownIDs(parent)
+                guard variants.keys.allSatisfy({ known.contains(.init(group: nil, id: $0)) }) else { throw fail("unknown variant owner for \(id)") }
                 for (owner, variant) in variants {
                     if variant.omitted == true, !input.optional || variant.value != nil || variant.selected != nil || variant.choices != nil || variant.list != nil {
                         throw fail("invalid omitted input \(id)")
                     }
                     if let list = variant.list, lists?[list] == nil || variant.choices != nil { throw fail("invalid variant list for \(id)") }
                     let options = variant.choices ?? variant.list.flatMap { lists?[$0] } ?? []
-                    if options.contains(where: { $0.group != nil && $0.group != owner }) { throw fail("variant choice belongs to another owner") }
+                    if options.contains(where: { $0.group?.utf8.elementsEqual(owner.utf8) == false }) { throw fail("variant choice belongs to another owner") }
                     try checkIDs(options, grouped: false, implicitGroup: dependent.contains(id))
                     if variant.inputEnabled == false, options.contains(where: { $0.selected != nil || $0.inputEnabled != nil }) {
                         throw fail("conflicting freeze of scoped input \(id)")
@@ -753,9 +774,10 @@ extension WorkbenchState {
             }
             if control.allowedSubjects != nil || control.subjectActions != nil {
                 guard let subject = editorActions[id]?.subjectInput else { throw fail("unexpected subject permissions for \(id)") }
-                let known = Set(allChoices(subject).map(\.id)), allowed = control.allowedSubjects ?? []
-                guard Set(allowed).count == allowed.count, Set(allowed).isSubset(of: known),
-                      Set(control.subjectActions?.keys.map { $0 } ?? []).isSubset(of: known) else {
+                let known = knownIDs(subject), allowed = control.allowedSubjects ?? []
+                func reported(_ id: String) -> Bool { known.contains(.init(group: nil, id: id)) }
+                guard Set(allowed).count == allowed.count, allowed.allSatisfy(reported),
+                      control.subjectActions?.keys.allSatisfy(reported) != false else {
                     throw fail("unknown action subject for \(id)")
                 }
                 if !allowed.isEmpty, control.binding?.isEmpty != false { throw fail("action \(id) is missing its owner binding") }

@@ -324,6 +324,17 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     try checkQueuedVariants(session, commands: commands, services: services, edits: edits)
     try checkEditorReviews(session, commands: commands, services: services, edits: edits)
 
+    model.dropDrafts(of: pick.id)
+    report(owner: "same", other: composed)
+    let menu = model.inputGeneration(input, in: pick)
+    model.choose(composed, for: input, in: pick, generation: menu)
+    report(owner: "same", other: decomposed)
+    report(owner: "same", other: composed)
+    model.choose(composed, for: input, in: pick, generation: menu)
+    guard model.actionIntent(pick).picks[input.id] == "A" else { fail("retired draft or menu selection returned") }
+    model.choose(composed, for: input, in: pick, generation: model.inputGeneration(input, in: pick))
+    guard model.actionIntent(pick).picks[input.id] == composed else { fail("the fresh menu could not pick a returned option") }
+
     guard case .metrics(let metrics, _, _) = model.workbench.sections[0].groups.last else { fail("missing fixture metrics") }
     func limited(_ id: String, to fields: [String: Any], value: Double, edit: (UInt64) -> Void) -> Int {
         report(owner: "same")
@@ -602,28 +613,33 @@ private func checkEditorReviews(_ session: TrainerBackendSession, commands: Trai
                  {"kind":"number","id":"levelA","title":"stub.level","param":"level","dependsOn":"first",
                   "count":{"minimum":1,"maximum":10}},
                  {"kind":"number","id":"levelB","title":"stub.level","param":"level","dependsOn":"second",
-                  "count":{"minimum":1,"maximum":10}}],
+                  "count":{"minimum":1,"maximum":10}},
+                 {"kind":"choice","id":"gradeA","title":"stub.grade","param":"grade","dependsOn":"first"},
+                 {"kind":"choice","id":"gradeB","title":"stub.grade","param":"grade","dependsOn":"second"}],
        "actions":[{"id":"takeA","button":"stub.take","confirmAdjustment":"stub.review","subject":"first",
-                   "inputIDs":["first","levelA"],"action":{"command":"fixture_edit"}},
+                   "inputIDs":["first","levelA","gradeA"],"action":{"command":"fixture_edit"}},
                   {"id":"takeB","button":"stub.take","confirmAdjustment":"stub.review","subject":"second",
-                   "inputIDs":["second","levelB"],"action":{"command":"fixture_edit"}}],
-       "layout":{"header":["levelA","levelB"],"rows":[["first","takeA"],["second","takeB"]],
+                   "inputIDs":["second","levelB","gradeB"],"action":{"command":"fixture_edit"}}],
+       "layout":{"header":["levelA","levelB","gradeA","gradeB"],"rows":[["first","takeA"],["second","takeB"]],
                  "settingsSubject":"first","confirmSettingsChange":true}
     }},{"kind":"management"}]}]}
     """#
     let workbench = try GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"], prefix: "stub.",
-        texts: ["stub.values", "stub.pair", "stub.first", "stub.second", "stub.level", "stub.take", "stub.review"])
+        texts: ["stub.values", "stub.pair", "stub.first", "stub.second", "stub.level", "stub.grade", "stub.take", "stub.review"])
     let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
     let first = workbench.rows[0], second = workbench.rows[1]
-    func report(_ level: Int) {
+    func report(_ level: Int, owner: String = "A", previous: String? = nil,
+                left: String = "common", right: String = "common") {
         let controls: [String: Any] = [
-            "first": ["selected": "A", "choices": [["id": "A"]]], "second": ["selected": "B", "choices": [["id": "B"]]],
-            "levelA": ["variants": ["A": ["value": 2]]], "levelB": ["variants": ["B": ["value": level]]],
-            "takeA": ["binding": ["owner": "same"], "allowedSubjects": ["A"]],
+            "first": ["selected": owner, "choices": [["id": owner]]], "second": ["selected": "B", "choices": [["id": "B"]]],
+            "levelA": ["variants": [previous ?? owner: ["value": 2]]], "levelB": ["variants": ["B": ["value": level]]],
+            "gradeA": ["variants": [owner: ["selected": left, "choices": [["id": left]]]]],
+            "gradeB": ["variants": ["B": ["selected": right, "choices": [["id": right]]]]],
+            "takeA": ["binding": ["owner": "same"], "allowedSubjects": [owner]],
             "takeB": ["binding": ["owner": "same"], "allowedSubjects": ["B"]],
         ]
         model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
-        guard model.state != nil else { fail("invalid settings report") }
+        guard (model.state != nil) == (previous == nil) else { fail("wrong settings owner admission") }
     }
     // Capture exactly the values held by a rendered editor button.
     typealias Button = (row: TrainerPackModel.Row, intent: TrainerPackModel.ActionIntent, generation: UInt64)
@@ -645,6 +661,39 @@ private func checkEditorReviews(_ session: TrainerBackendSession, commands: Trai
     let ordinary = button(first), field = first.inputs[1]
     model.type("6", for: field, in: first, generation: model.inputGeneration(field, in: first))
     guard press(ordinary) == [6] else { fail("ordinary action did not follow the player's edit") }
+
+    // A rendered callback expires with its inputs. An already submitted
+    // request owns its values even when the player starts another edit.
+    let submitted = button(first), before = edits().count
+    session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+    model.perform(first, intent: submitted.intent, generation: submitted.generation, keepingInputs: true)
+    model.activateSettings(for: second)
+    guard waitUntil(waitBudget, { session.hasNothingPending }),
+          edits().dropFirst(before).map({ $0["level"] as? Int }) == [6] else { fail("a later edit cancelled a submitted level") }
+    model.activateSettings(for: first)
+
+    let composed = "é", decomposed = "e\u{301}"
+    model.type("2", for: field, in: first, generation: model.inputGeneration(field, in: first))
+    report(2, left: composed, right: decomposed)
+    guard press(button(second)).isEmpty, press(button(second)) == [2],
+          (edits().last?["grade"] as? String)?.utf8.elementsEqual(decomposed.utf8) == true else {
+        fail("a different grade skipped review or used the old wire ID")
+    }
+    report(2, owner: composed)
+    guard press(button(first)) == [2] else { fail("unchanged settings need no review") }
+    for replacement in [decomposed, "other"] {
+        let revision = model.inputGeneration(field, in: first)
+        model.type("4", for: field, in: first, generation: revision)
+        let stale = button(first)
+        report(2, owner: composed)
+        guard model.value(of: field, in: first)?.numberText == "4" else { fail("matching owner lost its draft") }
+        report(2, owner: replacement)
+        guard model.value(of: field, in: first)?.numberText == "2" else { fail("another subject inherited a draft") }
+        report(2, owner: composed)
+        model.type("6", for: field, in: first, generation: revision)
+        guard press(stale).isEmpty, press(button(first)) == [2] else { fail("a previous editor survived a subject round trip") }
+    }
+    report(2, owner: decomposed, previous: composed)
 }
 
 @MainActor
