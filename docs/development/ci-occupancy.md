@@ -49,6 +49,10 @@ alongside the foreground tests. Each background test gets a private `HOME`
 and `TMPDIR`. Required native numeric journeys stay in the foreground and
 must report their completion marker. A failure in either slot fails the scope.
 
+Both runners use [the same slot lifecycle](../../Tools/verification_slots.sh).
+Each scheduled test needs one matching result. On cancellation the runner
+stops both process groups, including children of a lost coordinator.
+
 | Scope | Behavior and inputs |
 | --- | --- |
 | `core` | The real macOS TrainerCore target, Host lifecycle, AppKit, installation, recovery and saves. The macOS probes link the package object list. Instrumented builds stay separate. |

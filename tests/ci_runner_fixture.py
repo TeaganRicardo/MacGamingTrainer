@@ -19,6 +19,7 @@ def check_runners(work: Path) -> None:
     tools.mkdir(parents=True)
     probe = work / "tests/test_probe.py"
     probe.parent.mkdir()
+    shutil.copy2(ROOT / "Tools/verification_slots.sh", tools)
     for platform in ("linux", "macos"):
         shutil.copy2(ROOT / "Tools" / f"run_{platform}_checks.sh", tools)
     (tools / "test_platform.sh").write_text(
@@ -54,24 +55,27 @@ def check_runners(work: Path) -> None:
                 assert f"{platform}_checks_ok" in result.stdout
                 count = 0 if case == "empty" else 1
                 assert f"executed {count} of {count} scheduled" in result.stdout
-    _check_portable_slot(work)
+    for platform in ("linux", "macos"):
+        _check_slots(work, platform)
     _check_portable_driver(work)
     _check_native_driver(work)
 
 
-def _check_portable_slot(work: Path) -> None:
+def _check_slots(work: Path, platform: str) -> None:
     tools = work / "Tools"
     names = ("ordinary", "isolated", "last")
     plan = work / "plan"
-    plan.write_text("".join(f"{name}.py\n" for name in names))
+    files = {name: f"{name}.py" for name in names}
+    if platform == "macos":
+        files["isolated"] = "tests/test_tool_swift_build_cache_macos.py"
+    plan.write_text("".join(f"{file}\n" for file in files.values()))
     (tools / "test_platform.sh").write_text('[[ "$*" == *--native-numeric-coverage* ]] || cat "$PLAN"\n')
     (tools / "generate_module_commands.sh").write_text('cmp "$PLAN" "${!#}"\n')
     for name in names:
         header = "# mgt-portable: isolated\n" if name == "isolated" else ""
-        (work / f"{name}.py").write_text(header + """
+        (work / files[name]).write_text(header + f"name = {name!r}\n" + """
 import os, signal, sys, time
 from pathlib import Path
-name = Path(__file__).stem
 case = os.environ["RUNNER_CASE"]
 state = Path(os.environ["STATE"])
 def stop(*args):
@@ -106,9 +110,9 @@ if name == case:
     raise SystemExit(255)
 """)
     for case in ("serial", "overlap", "isolated", "ordinary", "cancel", "lost-isolated", "lost-ordinary"):
-        state = work / ("slot-" + case)
+        state = work / f"slot-{platform}-{case}"
         state.mkdir()
-        command = ["bash", str(tools / "run_linux_checks.sh"), "--scope", "core"]
+        command = ["bash", str(tools / f"run_{platform}_checks.sh"), "--scope", "core"]
         if case != "serial":
             command.append("--overlap-offline")
         env = dict(os.environ, PLAN=str(plan), RUNNER_CASE=case, STATE=str(state), GITHUB_STEP_SUMMARY=str(state / "summary"))
@@ -124,7 +128,7 @@ if name == case:
             deadline = time.monotonic() + 2
             while not all((state / f"{name}.stopped").exists() for name in stopped) and time.monotonic() < deadline:
                 time.sleep(0.01)
-            assert proc.returncode == (143 if case == "cancel" else 2) and "linux_checks_ok" not in output, output
+            assert proc.returncode == (143 if case == "cancel" else 2) and f"{platform}_checks_ok" not in output, output
             assert all((state / f"{name}.stopped").exists() for name in stopped), output
             assert not (state / "last").exists()
             continue
@@ -133,7 +137,7 @@ if name == case:
         assert all(not Path(home).exists() for home in homes)
         assert proc.returncode == int(case in names) and "executed 3 of 3 scheduled" in output, output
         if case in names:
-            assert f"FAILED: {case}.py" in output, output
+            assert f"FAILED: {files[case]}" in output, output
 
 
 def _check_portable_driver(work: Path) -> None:

@@ -899,7 +899,8 @@ def check_macos_offline_slot(root: Path) -> None:
     tools = root / "Tools"
     tools.mkdir()
     runner = tools / "run_macos_checks.sh"
-    runner.write_bytes((Path(__file__).resolve().parents[1] / "Tools" / runner.name).read_bytes())
+    for script in (runner, tools / "verification_slots.sh"):
+        script.write_bytes((REPO / "Tools" / script.name).read_bytes())
     (tools / "test_platform.sh").write_text(
         'case " $* " in\n'
         '  *" --native-numeric-coverage "*)\n'
