@@ -552,16 +552,11 @@ __attribute__((used)) static int lop_install_weight_entry(uintptr_t image,uint64
        (lop_weight_image&&lop_weight_image!=image))return INSTALL_FAILURE;
     uint32_t call;
     if(!readSelf(image+0x1578fc4,&call,sizeof call)||call!=UINT32_C(0x94001fa5))return INSTALL_RESTART_REQUIRED;
-    if(lop_weight_installed) {
-        uint8_t expected[16],observed[16];
-        mgtArm64AbsoluteJump(expected,(uintptr_t)lop_weight_entry);
-        return readSelf(image+LOP_WEIGHT_SELECTOR,observed,sizeof observed)&&!memcmp(expected,observed,sizeof observed)?0:INSTALL_RESTART_REQUIRED;
-    }
+    if(lop_weight_installed) return lop_verify_installed_entry(image+LOP_WEIGHT_SELECTOR,(uintptr_t)lop_weight_entry);
     const uint32_t words[]={UINT32_C(0x6dbd23e9),UINT32_C(0xa9014ff4),UINT32_C(0xa9027bfd),UINT32_C(0x910083fd)};
-    uint8_t original[16];memcpy(original,words,sizeof original);
     lop_weight_image=image;
-    int result=lop_install_pinned_entry(image+LOP_WEIGHT_SELECTOR,original,(uintptr_t)lop_weight_entry,&lop_weight_resume,deadline);
-    if(!result)lop_weight_installed=true;
+    int result=lop_install_or_verify_entry(image+LOP_WEIGHT_SELECTOR,words,(uintptr_t)lop_weight_entry,&lop_weight_resume,false,deadline);
+    if(!result) lop_weight_installed=true;
     return result;
 }
 #endif

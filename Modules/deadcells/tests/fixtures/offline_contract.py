@@ -671,6 +671,23 @@ def check_detached_settings(exchange, home):
     assert speed_page["controls"]["gameSpeed"]["value"] == 2.5
     assert speed_page["controls"]["gameSpeed"]["readback"] == {"kind": "setting"}
 
+    # The retired parity capture repeated every detached control in a
+    # second Worker journey. Keep the semantic range/type witnesses here.
+    probes = [(key, True if key in FLAGS else 2.675 if key in ("gameSpeed", "movementSpeed", "damageMultiplier") else 5)
+              for key in LEGACY_DEFAULTS]
+    cases = [request("edit-" + key, "pack_set_desired", control=pack_control(key), value=value)
+             for key, value in probes]
+    cases += [request("refuse-" + key, "pack_set_desired", control=pack_control(key), value=0 if key in FLAGS else True)
+              for key, _ in probes]
+    *replies, final = exchange(*cases, request("all-edits", "pack_status"))
+    expected = LEGACY_DEFAULTS.copy()
+    for (key, value), receipt in zip(probes, replies[:len(probes)], strict=True):
+        expected[key] = 2.67 if type(value) is float else value
+        assert pack_settings(receipt) == migrate_settings(expected), (key, receipt)
+    for receipt in replies[len(probes):]:
+        assert receipt["ok"] is False and receipt["error"]["code"] == "invalid_value", receipt
+    assert pack_settings(final) == migrate_settings(expected)
+
     # Only a complete snapshot seeds a new worker; a refused one leaves it intact.
     seeded, partial, extra, invalid, again = exchange(
         request("seed", "pack_restore", **edited),
@@ -686,15 +703,21 @@ def check_detached_settings(exchange, home):
 
     *refused, unchanged, slowest, fastest, connect = exchange(
         setting("fast", "gameSpeed", 10.5), setting("negative", "gameSpeed", -0.1),
+        setting("just-below", "gameSpeed", 0.2499), setting("just-above", "gameSpeed", 3.0001),
         setting("bool-speed", "gameSpeed", True), setting("text-speed", "gameSpeed", "2"),
         setting("int-flag", "infiniteHealth", 1), request("control-id", "pack_set_desired", control="invincible", value=True),
         request("unchanged", "pack_status"), setting("slowest", "gameSpeed", 0.25),
         setting("fastest", "gameSpeed", 3), request("connect", "connect"),
     )
-    for reply, presentation in zip(refused, ["gameSpeedRange"] * 2 + ["invalidValue"] * 4, strict=True):
+    for reply, presentation in zip(refused, ["gameSpeedRange"] * 4 + ["invalidValue"] * 4, strict=True):
         refusal(reply, "invalid_value", "deadcells.error." + presentation)
     assert pack_settings(unchanged) == DEFAULTS, unchanged
     assert [pack_settings(reply)["gameSpeed"] for reply in (slowest, fastest)] == [0.25, 3.0]
+    # Preserve the observed decimal tie behavior, not an assumed scaled rounding rule.
+    decimal_cases = [(1.125, 1.12), (1.135, 1.14), (1.005, 1.0)]
+    decimals = exchange(*(setting(f"decimal-{index}", "gameSpeed", value)
+                          for index, (value, _) in enumerate(decimal_cases)))
+    assert [pack_settings(reply)["gameSpeed"] for reply in decimals] == [expected for _, expected in decimal_cases]
     # No bundled manifest or unknown name can reopen the retired Worker path.
     refusal(connect, "invalid_command", "deadcells.error.invalidCommand")
     *legacy, untouched = exchange(
@@ -862,6 +885,18 @@ def check_profile_files(exchange, home):
     ], checks
     assert checks[1]["status"] == "warning" and checks[1]["detail"] == "deadcells.status.connectionUnavailable", checks
     assert checks[2]["detailArguments"] == ["6"], checks
+    assert checks[1]["detailPresentation"] == {
+        "key": "deadcells.diagnostics.connection.speedTarget", "arguments": [
+            {"kind": "localized", "text": checks[1]["detail"]},
+            {"kind": "factor", "number": fast["gameSpeed"]},
+        ],
+    }
+    assert checks[2]["detailPresentation"] == {
+        "key": "deadcells.diagnostics.profileStore.multiplierTargets", "arguments": [
+            {"kind": "text", "text": "6"},
+            *({"kind": "factor", "number": fast[key]} for key in FACTORS),
+        ],
+    }
     assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == {
         **original, current_path.name: current_bytes,
     }

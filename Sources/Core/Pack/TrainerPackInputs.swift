@@ -81,10 +81,8 @@ extension TrainerPackModel {
 
     /// The single declared parent owns a dependent input's effective reading.
     private func inputVariant(_ input: Input, in row: Row) -> WorkbenchState.InputVariant? {
-        guard let parent = input.dependsOn,
-              let leader = row.inputs.first(where: { $0.id == parent }),
-              case .string(let key) = value(of: leader, in: row) else { return nil }
-        return editorEntry(state?.controls[input.id]?.variants, for: key)
+        guard let owner = inputOwner(input, in: row) else { return nil }
+        return editorEntry(state?.controls[input.id]?.variants, for: owner)
     }
 
     func resolvedInput(_ input: Input, in row: Row) -> WorkbenchState.Control? {

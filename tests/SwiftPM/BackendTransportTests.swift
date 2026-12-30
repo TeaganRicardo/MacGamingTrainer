@@ -265,7 +265,7 @@ final class BackendTransportTests: XCTestCase {
         var finished: Bool?
         var observed: [String: Any]?
         try client.start(scriptURL: manifest,
-            expectation: BackendProtocolExpectation(gameID: "reference_fixture", hostProtocolVersion: 6, moduleProtocolVersion: 1),
+            requirement: BackendProtocolRequirement(gameID: "reference_fixture", hostProtocolRange: BackendHostProtocolRange(exact: 6), moduleProtocolVersion: 1),
             onRequestStarted: { _, _ in }, onReply: { replies.append($0.command) },
             onProtocolMismatch: { errors.append($0.code) }, onStderr: { _ in }, onLog: { _ in },
             onTermination: { _, _ in }, onClientError: { failure, _ in errors.append(failure.code) })

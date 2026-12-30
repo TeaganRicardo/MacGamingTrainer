@@ -313,6 +313,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let supported: Bool
     let available: Bool
     let editable: Bool
+    let placeholder: String
+    let fieldHelp: String?
     let accessory: TrainerMetricAccessory
     let resetAction: TrainerMetricResetAction?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
@@ -330,6 +332,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         supported: Bool,
         available: Bool,
         editable: Bool,
+        placeholder: String = "—",
+        fieldHelp: String? = nil,
         accessory: TrainerMetricAccessory,
         resetAction: TrainerMetricResetAction? = nil,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
@@ -346,6 +350,8 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self.supported = supported
         self.available = available
         self.editable = editable
+        self.placeholder = placeholder
+        self.fieldHelp = fieldHelp
         self.accessory = accessory
         self.resetAction = resetAction
         self.onCommit = onCommit
@@ -366,93 +372,14 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
                 suffix: observedReading.map { suffix + " → " + $0 } ?? suffix,
                 accessibilityIdentifier: accessibilityIdentifier,
                 enabled: isEditable,
-                onCommit: onCommit
-            )
-        }
-        .trainerMetricResetContextMenu(resetAction)
-        // A pre-editable or lockable metric stays at full contrast while awaiting a live reading.
-        .opacity(supported ? (available || isEditable || accessory.isInteractiveLock ? 1 : theme.unavailableOpacity) : theme.disabledOpacity)
-    }
-}
-
-/// Numeric multiplier metric. Same card geometry, typography and suffix
-/// treatment as `TrainerStatMetricCard`. The header slot is reserved for
-/// `TrainerMetricAccessory` (unified lock); reset-to-default belongs in
-/// `resetAction` (context menu).
-struct TrainerMultiplierMetricCard<Field: Hashable>: View {
-    @Environment(\.trainerTheme) private var theme
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    let title: String
-    let icon: TrainerSemanticIcon
-    let tint: Color?
-    @Binding var text: String
-    let focus: Binding<Field?>
-    let focusValue: Field
-    let meaning: TrainerPercentField.Meaning
-    let accessibilityIdentifier: String
-    let editable: Bool
-    let placeholder: String
-    let fieldHelp: String?
-    let accessory: TrainerMetricAccessory
-    let resetAction: TrainerMetricResetAction?
-    var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
-
-    init(
-        title: String,
-        icon: TrainerSemanticIcon,
-        tint: Color? = nil,
-        text: Binding<String>,
-        focus: Binding<Field?>,
-        focusValue: Field,
-        meaning: TrainerPercentField.Meaning,
-        accessibilityIdentifier: String,
-        editable: Bool,
-        placeholder: String,
-        fieldHelp: String?,
-        accessory: TrainerMetricAccessory,
-        resetAction: TrainerMetricResetAction? = nil,
-        onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }
-    ) {
-        self.title = title
-        self.icon = icon
-        self.tint = tint
-        self._text = text
-        self.focus = focus
-        self.focusValue = focusValue
-        self.meaning = meaning
-        self.accessibilityIdentifier = accessibilityIdentifier
-        self.editable = editable
-        self.placeholder = placeholder
-        self.fieldHelp = fieldHelp
-        self.accessory = accessory
-        self.resetAction = resetAction
-        self.onCommit = onCommit
-    }
-
-    @MainActor private var suffix: String {
-        if case .addedPoints = meaning { return localization.string("host.percent.points") }
-        return "%"
-    }
-
-    var body: some View {
-        let suffix = self.suffix
-        TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
-            TrainerMetricAccessoryView(title: title, accessory: accessory)
-        } content: {
-            TrainerMetricStatField(
-                title: title,
-                text: $text,
-                focus: focus,
-                focusValue: focusValue,
-                suffix: suffix,
-                accessibilityIdentifier: accessibilityIdentifier,
-                enabled: editable,
                 placeholder: placeholder,
                 fieldHelp: fieldHelp,
                 onCommit: onCommit
             )
         }
         .trainerMetricResetContextMenu(resetAction)
+        // A pre-editable or lockable metric stays at full contrast while awaiting a live reading.
+        .opacity(supported ? (available || isEditable || accessory.isInteractiveLock ? 1 : theme.unavailableOpacity) : theme.disabledOpacity)
     }
 }
 

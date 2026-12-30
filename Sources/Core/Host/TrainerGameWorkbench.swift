@@ -170,16 +170,6 @@ package final class TrainerModuleServices: ObservableObject {
         play(.rejected)
     }
 
-    /// A successful command acknowledges the request. Only the game can
-    /// confirm that an effect is active. Keep stale receipts silent.
-    package func shortcutCompletion(_ accepted: TrainerHotkeyFeedback = .completed) -> (Bool) -> Void {
-        let owner = targetObservation
-        return { [weak self] success in
-            guard let self, owner == targetObservation else { return }
-            TrainerHotkeyFeedbackPlayer.play(success ? accepted : .rejected)
-        }
-    }
-
     package func makeHotkeys(
         registrationChanged: @escaping @MainActor (TrainerHotkeyRegistrationFailure?) -> Void = { _ in },
         action: @escaping @MainActor (String) -> Void
