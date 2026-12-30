@@ -486,8 +486,11 @@ extension MountedPackParity {
     /// Run before every current-source owner, even if its own journey checks only game-specific controls.
     func checkStandardPackBaseline(_ context: TrainerPackContext) {
         let model = context.model, identity = context.identity, appearance = identity.presentation()
-        require(appearance.sidebarIcon(displayScale: 1) != nil && appearance.sidebarIcon(displayScale: 2) != nil,
-                "missing sidebar icon at standard or Retina scale")
+        for scale: CGFloat in [1, 2] {
+            let icon = appearance.sidebarIcon(displayScale: scale)
+            require(icon?.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil,
+                    "sidebar icon cannot be decoded at scale \(scale)")
+        }
         let theme = TrainerTheme.standard
         func headerHeight(_ width: CGFloat) -> CGFloat {
             let token = TrainerTextToken(key: "host.connectGame")
@@ -526,8 +529,14 @@ extension MountedPackParity {
         guard let initial = model.state?.controls["gameSpeed"]?.value?.number, checkSpeed(initial) else {
             fail("initial offline speed must report only its saved setting")
         }
-        for factor in [initial == 1.5 ? 1.0 : 1.5, initial] {
-            let percent = NSDecimalNumber(decimal: Decimal(factor) * 100).stringValue
+        guard let row = model.workbench.rows.first(where: { $0.id == "gameSpeed" }) else { fail("no speed row") }
+        let field = row.speedField
+        let choices = [1.5, 1, field.encodedBounds.lowerBound, field.encodedBounds.upperBound]
+        guard let target = choices.first(where: {
+            $0 != initial && (try? field.parse(field.editable($0), locale: Locale(identifier: "en_US_POSIX"))) == $0
+        }) else { fail("no editable alternative speed") }
+        for factor in [target, initial] {
+            let percent = field.editable(factor)
             type(percent, in: "trainer.speed.gameSpeed.field")
             wait("offline speed \(percent)% saved without reporting a live effect") { checkSpeed(factor) }
         }
