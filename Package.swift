@@ -3,7 +3,7 @@ import PackageDescription
 
 // The static macOS development graph: a Core-only App and independent Workers.
 // Production packaging validates each pack declaration and does not modify this graph.
-let games: [(id: String, name: String)] = [("hades2", "Hades2"), ("hades", "Hades"), ("deadcells", "DeadCells"), ("dave_the_diver", "DaveTheDiver"), ("lies_of_p", "LiesOfP")]
+let games: [(id: String, name: String)] = [("hades2", "Hades2"), ("hades", "Hades"), ("deadcells", "DeadCells"), ("dave_the_diver", "DaveTheDiver"), ("lies_of_p", "LiesOfP"), ("demonic_mahjong", "DemonicMahjong")]
 let strict: [SwiftSetting] = [.unsafeFlags(["-strict-concurrency=targeted", "-warnings-as-errors"])]
 let bindings: [Target.PluginUsage] = [.plugin(name: "GenerateBindings")]
 let native: [Target.Dependency] = ["MGTMailboxClient"]

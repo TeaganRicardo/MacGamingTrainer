@@ -1,0 +1,9 @@
+# Local progression purchase costs
+
+The exact installed ARM64 GameAssembly image resolves AccountGameDataHandle.UpdateToken (method 458, 0x37574ec). Its integer LowToken/3 and PremiumToken/4 native branches apply delta to the ordinary local account's Merit/Essence fields and execute normal currency callbacks. Negative and zero deltas both skip accumulation counters. The caller's original save flag remains native; the mod does not initiate online or commerce operations.
+
+The complete direct BL/B caller scan of this native body found 20 callsites. Four verified ordinary local permanent-progress costs are included: UnlockLingYongByLowToken return0x375c078 (checked balance then subtract cost), TalentManager.OnClickUpgrade return0x37e9328 (Merit cost), CharacterLevelChooseCtrl.OnJinPoJieSuoClick return0x3e192cc (Essence cost), CharacterLevelDetailCtrl.OnUpgradeItemClick return0x3e1eaac (Essence cost). The first accepts a token enum; only actual Merit is eligible. Each matching negative cost is changed to native delta0, retaining the native purchase/upgrade and callback paths. Existing native eligibility, sufficient-balance requirements and all other game effects remain stock.
+
+Excluded: cash-store purchase/update, redeem/reward/result/achievement/debug paths, talent reset refunds, AdvancedResourceExchange conversion (balance direction not established), in-run PremiumTokenShop, and direct Trainer balance edits. Hook installation verifies the exact installed UUID and first 16 bytes. A lease-local weak owner binds the six current profile objects and slot; stale/unknown owner disables intervention, OFF and lease release clear the intent. No periodic observation, grant, paid currency or server action is added.
+
+Portable semantic fixture verifies the four allowed negative costs and rejects gains, zero, cash, refund, in-run shop, conversion and unknown callers. Real game acceptance remains deferred by owner.

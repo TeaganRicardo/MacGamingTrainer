@@ -1,0 +1,9 @@
+# Base draw allocation (0.2.75 / 26865333)
+
+Pinned ARM64 GameAssembly UUID C76358F1-2D73-3D47-B37A-3599E8933062; installed source SHA-256 a0167f9bc0f6f8ee2e5534b1de3e7bb2b06551ae592cc2490629b5d04350f76e. Static source evidence; actual gameplay acceptance remains deferred.
+
+- GlobalDataType.DrawCount is field 1215, metadata default offset 274 encoded 0a (signed compressed value 5). GvDrawCount (type 4166) has the ordinary GDC Int32 value wrapper and its SetSaverAction path writes Saver._swapPaiTurnTotal; exact store at 0x3d262c4 to Saver +0x384. Saver getter/setter pair 0x3de52bc/0x3de52c4 confirms the field. The map economy path resolves the typed GDC wrapper and uses the game's SetData/ToSaver/ValueChangedEvent path to update both stores. It requires verified current run identity and reads both values; no independent write to a runtime offset.
+- PlayerSwapPaiMianContainer.StartSwap (method 14066, 0x3a069e4) reads Saver +0x384 at 0x3a07290, adds the pipeline-produced modifier at 0x3a0729c, and assigns CanFetchNumber at 0x3a072a0. The next block clamps this allocation to the remaining battle draws and current wall Count at 0x3a072c0–0x3a072e4. Actual PopCount reads the resulting CanFetchNumber at 0x3a07cc4 and calls AllPaiMianContainer.PopCount at 0x3a07ccc. Other specific game modes can impose further limits.
+- Therefore drawsPerTurn is the saved **base for later turns**, not a write to the transient current CanFetchNumber and not drawsRemaining. The UI's approved 0...99 edit scope does not claim a native universal bound. This edit does not force an already-in-flight draw or synthesize a matching tile.
+
+Portable EconomyState and EconomyWireFixture exercise exact current wrapper/Saver mirror, no-op repeat, invalid bound, new run rejection and mismatched readback. No live game write is claimed.

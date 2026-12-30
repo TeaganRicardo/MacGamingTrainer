@@ -1,0 +1,626 @@
+[
+  {
+    "name": "status",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "diagnostics",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "launch",
+    "timeoutSeconds": 15,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "connect",
+    "timeoutSeconds": 20,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "disconnect",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "local_disconnect",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_inventory",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_open",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_target",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_query",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_detail",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_stage",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_unstage",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_review",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_editor_cancel",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_apply",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "save_editor_close",
+    "timeoutSeconds": 30.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "prepare",
+    "timeoutSeconds": 30,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "restore",
+    "timeoutSeconds": 30,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_profile_currency",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_draws_remaining",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_score",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_win_slots",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "remove_spirit",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_difficulty",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_pattern",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_all_patterns",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_active_skill_level",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_passive_skill_level",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "spirit_growth",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "spirit_charge",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "raise_character_level",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "max_character_levels",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_character",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_all_characters",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "discover_spirit_collection",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "discover_relic_collection",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "discover_offering_collection",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "discover_tile_collection",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "discover_all_collections",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_spirit_availability",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_relic_availability",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_all_availability",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_talent",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_talent_level",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_game_speed",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "disable_all",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "local_disable_all",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "quit",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "local_quit",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "list_profiles",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false,
+    "pureObservation": true
+  },
+  {
+    "name": "save_profile",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "load_profile",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "delete_profile",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "manage_newer_profile",
+    "timeoutSeconds": 6.0,
+    "requiresTrustedTarget": false,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": false
+  },
+  {
+    "name": "restore_settings",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_vital",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "win_match",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_guard",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_map_economy",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_score_effect",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_score_preference",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "keep_offerings",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_one_health",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "replace_hand_tile",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_hand_tile_spirit",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_hand_tile_variant",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "add_hand_tile",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "remove_hand_tile",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "next_player_draw",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "next_event",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "replace_deck_tile",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "remove_deck_tile",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "add_deck_tile",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_score_lock",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "free_meta",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "set_match_count_guard",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "gold_guard",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "gold_multiplier",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "refresh_shop",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "choose_shop_stock",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "map_relic",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "altar_guard",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": true,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "altar_reroll",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "clear_corpse_poison",
+    "timeoutSeconds": 6,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "map_spirit_acquire",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "map_spirit_replace",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "map_offering",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  }
+]
