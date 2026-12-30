@@ -687,6 +687,18 @@ struct DeclaredPackJourney {
         }
 
         let model = context.model
+        // The signed legacy declaration was independently admitted, but
+        // its retired tool has no management action or search result.
+        let management = context.managementGroups(localization: localization).flatMap(\.actions)
+        guard !management.contains(where: { $0.id == "file-transform" }),
+              management.contains(where: { $0.id == "refreshStatus" }) else {
+            fail("Retired file transform was presented or live management lost")
+        }
+        if let search = context.resolvedWorkbenchSearch(localization: localization) {
+            guard !search.search("File Export", localization).contains(where: { $0.id.contains("file-transform") }) else {
+                fail("Retired file transform remains searchable")
+            }
+        }
         let host = NSHostingView(rootView: TrainerGamePages(application: application)
             .trainerTheme(.standard).environmentObject(localization).trainerDismissTextEditingOnClickAway())
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
