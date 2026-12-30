@@ -90,7 +90,7 @@ func flagProperty(_ signature: String, _ matches: [String], total: Int, value: B
     return ["", "    \(signature) {", "        switch self {", "        case \(matches.joined(separator: ", ")): return \(value)", "        default: return \(!value)", "        }", "    }"]
 }
 /// The Worker and pack.json must use the same validated source rows.
-func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws
+func commands(_ url: URL, manifest: [String: Any], worker: Bool = true, checkWorkerTables: Bool = false) throws
     -> (enumName: String, source: String, rows: [[String: Any]]) {
     guard let spec = manifest["commandContract"] as? [String: Any], spec["metadata"] as? String == "commands.json",
           let rows = try MGTMetadataJSON.decode(Data(contentsOf: url)) as? [[String: Any]], !rows.isEmpty else {
@@ -102,7 +102,8 @@ func commands(_ url: URL, manifest: [String: Any], worker: Bool = true) throws
         guard matches(try text(test, "portableNumericTest"), #"\Atest_[A-Za-z0-9_]+\.py\z"#) else { throw GenerationError("Invalid portable numeric entry") }
     }
     guard url.resolvingSymlinksInPath() == url.standardizedFileURL else { throw GenerationError("Command metadata must not use symlinks") }
-    try validateControls(rows, manifest: manifest, module: url.deletingLastPathComponent())
+    try validateControls(rows, manifest: manifest, module: url.deletingLastPathComponent(),
+                         checkWorkerTables: checkWorkerTables)
     let frontend = manifest["frontend"] as? [String: Any] ?? [:]
     // A pack that declares its workbench has no Swift frontend to name.
     let defaultEnum: String
@@ -195,7 +196,9 @@ enum WorkerBindingLayout {
 
 func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLayout) throws -> String {
     let metadata = try MGTModuleManifestContract.publicMetadata(raw: manifest)
-    let binding = try commands(module.appendingPathComponent("commands.json"), manifest: manifest)
+    // A SwiftPM Worker can declare both language files without any numeric controls.
+    let checkTables = layout == .swiftPM && !MGTProductInputPaths.swiftPMWorkerLocalizations(manifest).isEmpty
+    let binding = try commands(module.appendingPathComponent("commands.json"), manifest: manifest, checkWorkerTables: checkTables)
     let configuration = binding.source + """
 
     typealias SelectedWorkerCommand = \(binding.enumName)

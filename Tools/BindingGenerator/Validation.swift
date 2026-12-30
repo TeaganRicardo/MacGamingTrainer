@@ -1,7 +1,7 @@
 import Foundation
 import CoreFoundation
 
-func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: URL) throws {
+func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: URL, checkWorkerTables: Bool) throws {
     let required: Set<String> = ["id", "kind", "default", "valueParam", "fixedParams", "bounds", "labelKey", "shortcutId"]
     let numericFields: Set<String> = ["meaning", "basis", "unit", "step", "neutral", "clear", "toggleId", "storageUnit", "precision", "rounding", "lock"]
     let units: [String: Set<String>] = ["relativeScale": ["factor", "percentage"], "cappedScale": ["factor", "percentage"], "coefficientOverride": ["factor", "percentage"], "absoluteProbability": ["percentage"], "addedPoints": ["percentage"], "count": ["count"], "time": ["seconds"], "rate": ["perSecond"]]
@@ -88,16 +88,31 @@ func validateControls(_ rows: [[String: Any]], manifest: [String: Any], module: 
             try check((definitions[other]?["numeric"] as? [String: Any])?["toggleId"] as? String == id, "Unpaired value \(id)")
         }
     }
-    if !labels.isEmpty {
+    if checkWorkerTables || !labels.isEmpty {
         let resources = manifest["appResources"] as? [[String: String]] ?? []
         let id = try text(manifest["id"], "id")
         for language in ["zh-CN", "en"] {
-            guard let source = resources.first(where: { $0["destination"] == "\(id).\(language).json" })?["source"] else { throw GenerationError("Missing control localization") }
+            let name = "\(id).\(language).json"
+            guard let source = resources.first(where: { $0["destination"] == name })?["source"] else {
+                throw GenerationError("Missing localization file \(name).")
+            }
             let path = module.appendingPathComponent(source).resolvingSymlinksInPath()
             try check(path.path.hasPrefix(module.resolvingSymlinksInPath().path + "/"), "Localization escapes module")
-            let table = try object(path)
-            guard let entries = table["entries"] as? [String: Any] else { throw GenerationError("Missing localization entries") }
-            for label in labels { try check(!(try text(entries[label], label)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty localization") }
+            do {
+                let table = try object(path)
+                guard let entries = table["entries"] as? [String: Any] else { throw GenerationError("Missing localization entries") }
+                if checkWorkerTables {
+                    // The original language files had no version header.
+                    if let raw = table["schemaVersion"] {
+                        let version = try number(raw, "schemaVersion")
+                        try check(!floating(version) && version == 1, "Unsupported localization schema")
+                    }
+                    try check(entries.values.allSatisfy { $0 is String }, "Expected string values")
+                }
+                for label in labels { try check(!(try text(entries[label], label)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Empty localization") }
+            } catch {
+                throw GenerationError("Invalid localization file \(path.path). \(error)")
+            }
         }
     }
 }

@@ -230,6 +230,24 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
                                    capture_output=True, text=True, timeout=20)
             assert stale.returncode == 1 and "--disable-build-manifest-caching" in stale.stderr, stale
             assert binding.read_bytes() == prior_binding
+        # This Worker has no command-level controls. Its two language tables
+        # still have to be readable when SwiftPM requests its bindings.
+        for table in planned[-2:]:
+            path = module / table
+            original_table = path.read_bytes()
+            try:
+                for invalid in ('{"entries":[]}', '{"entries":{"name":false}}',
+                                '{"schemaVersion":true,"entries":{}}', '{"schemaVersion":1.0,"entries":{}}',
+                                '{"schemaVersion":2,"entries":{}}'):
+                    path.write_text(invalid)
+                    failed = subprocess.run(planned, capture_output=True, text=True, timeout=20)
+                    assert failed.returncode == 1 and table in failed.stderr, failed
+                    assert binding.read_bytes() == prior_binding
+                path.write_text('{"extra":true,"entries":{"name":"Legacy"}}')
+                subprocess.run(planned, check=True, timeout=20)
+            finally:
+                path.write_bytes(original_table)
+        subprocess.run(planned, check=True, timeout=20)
     finally:
         owner.write_text(original_owner)
 
