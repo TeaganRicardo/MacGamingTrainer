@@ -234,7 +234,7 @@ def check_command_contract_codegen(game_id: str, *, root: Path = ROOT) -> None:
         # The production compiler recipe itself publishes the generated binding.
         subprocess.run([native, "prepare-worker-inputs", root, game_id, binding],
                        cwd=root, check=True, stdout=subprocess.DEVNULL)
-        expected = render_commands(game_id, worker=True) + "\ntypealias SelectedWorkerCommand = " + contract.enum_name + "\n"
+        expected = render_commands(game_id) + "\ntypealias SelectedWorkerCommand = " + contract.enum_name + "\n"
         assert binding.read_text().startswith(expected), f"{game_id} native Worker command contract drifted"
 
 

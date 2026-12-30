@@ -65,7 +65,7 @@ def _validate(game_ids, *, strict=True):
     for manifest in manifests:
         if manifest.command_contract is not None:
             path = ROOT / manifest.manifest_relative_path
-            render_manifest_commands(path, manifest.raw, manifest.command_contract, worker=manifest.frontend is None)
+            render_manifest_commands(path, manifest.raw, manifest.command_contract)
     selected_ids = {manifest.id for manifest in manifests}
     identities = [(manifest.id, manifest.app) for manifest in manifests]
     executable = manifests[0].app.executable if manifests else None

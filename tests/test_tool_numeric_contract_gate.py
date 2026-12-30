@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from command_metadata import CommandMetadataError, parse_command_contract  # noqa: E402
 from generate_module_commands import check_scoped_bindings, render_contract, render_manifest_commands  # noqa: E402
-from module_inventory import discover_module_ids  # noqa: E402
 
 CASE = TestCase()
 NUMERIC = {
@@ -68,13 +67,16 @@ def toggle(identity):
     return dict(value(identity, default=False, bounds=None, numeric=None), kind="toggle")
 
 
-def manifest(identity, *, portable_test=None):
+def manifest(identity, *, portable_test=None, workbench=False):
     data = {
         "id": identity,
         "appResources": [],
-        "frontend": {"swiftModule": "Fixture", "sourceDirectory": "frontend"},
+        "hostCapabilities": {"recoversLostOutcomes": False, "quitResetSettingsPaths": [],
+                             "presentationKeyPrefix": "fixture."},
         "commandContract": {"metadata": "commands.json"},
     }
+    if workbench:
+        data["hostCapabilities"]["workbench"] = "workbench.json"
     if portable_test is not None:
         data["commandContract"]["portableNumericTest"] = portable_test
     return data
@@ -95,7 +97,7 @@ def check_schema(command_binary, root):
     raw = manifest("fixture")
     spec = parse_command_contract(raw)
     module = root / "Modules/fixture"
-    (module / "frontend").mkdir(parents=True)
+    module.mkdir(parents=True)
 
     def native(rows, *, declaration=raw):
         (module / "module.json").write_text(json.dumps(declaration), encoding="utf-8")
@@ -114,9 +116,8 @@ def check_schema(command_binary, root):
     def probe(item, message):
         result, _ = native([row("set_value", item)])
         assert result.returncode == 2, (message, result)
-        for worker in (False, True):
-            with CASE.assertRaisesRegex(CommandMetadataError, message):
-                render_contract(spec, [row("set_value", item)], worker=worker)
+        with CASE.assertRaisesRegex(CommandMetadataError, message):
+            render_contract(spec, [row("set_value", item)])
 
     probe(value("forgotten", numeric=None), "forgotten: explicit numeric declaration")
     probe(value("chance", numeric=dict(NUMERIC, meaning="absoluteProbability")), "chance: encoded unit")
@@ -196,27 +197,11 @@ def check_schema(command_binary, root):
         row("set_chance", chance),
         row("set_gold", count),
     ]
-    host, worker = (render_contract(spec, rows, worker=flag) for flag in (False, True))
-    assert host.count("static let percentField") == 2
-    assert 'percent: 0 ... 10000, reset: 100,' in host
-    assert 'binding: .init(valueID: id, toggleID: "scaleEnabled")' in host
-    assert '.absoluteProbability, encodedAs: .percentage, basis: "oneRoll",' in host
-    assert "percent: 0 ... 100," in host
-    assert worker.count("static func params(_ value: Double)") == 2
-    assert "static func params(_ value: Int)" in worker
-    assert "percentField" not in worker
+    expected = render_contract(spec, rows)
+    assert expected.count("static func params(_ value: Double)") == 2
+    assert "static func params(_ value: Int)" in expected
+    assert "percentField" not in expected and "TrainerCore" not in expected
     result, output = native(rows)
-    assert result.returncode == 0 and output.read_bytes() == host.encode(), result
-
-    # A Host factor descriptor retains the Decimal scale used by the old generator.
-    trailing = value("displayScale", default=0.015, bounds=(0.0125, 0.0175), numeric={
-        "meaning": "cappedScale", "unit": "factor", "basis": "trailingZeros",
-        "step": None, "neutral": None, "clear": "reject", "toggleId": None,
-    })
-    trailing_rows = [row("set_display_scale", trailing)]
-    result, output = native(trailing_rows)
-    expected = render_contract(spec, trailing_rows)
-    assert "1.2500" in expected and "1.7500" in expected
     assert result.returncode == 0 and output.read_bytes() == expected.encode(), result
 
     # A rounded Decimal quotient cannot establish exact divisibility.
@@ -230,14 +215,14 @@ def check_schema(command_binary, root):
     result, output = native(divisible)
     assert result.returncode == 0 and output.read_bytes() == render_contract(spec, divisible).encode(), result
 
-    # An explicit command enum is not a reason to skip frontend.swiftModule validation.
+    # Retired in-app code generation must not bypass standalone ownership.
     invalid_module = deepcopy(raw)
     invalid_module["commandContract"]["enumName"] = "ExplicitCommand"
-    invalid_module["frontend"]["swiftModule"] = "Bad-Name"
-    with CASE.assertRaisesRegex(CommandMetadataError, "frontend.swiftModule must be a Swift module identifier"):
+    invalid_module["frontend"] = {"swiftModule": "Fixture", "sourceDirectory": "frontend"}
+    with CASE.assertRaisesRegex(CommandMetadataError, "cannot declare a Swift frontend"):
         parse_command_contract(invalid_module)
     result, _ = native(rows, declaration=invalid_module)
-    assert result.returncode == 2 and "frontend.swiftModule must be a Swift module identifier" in result.stderr, result
+    assert result.returncode == 2 and "cannot declare a Swift frontend" in result.stderr, result
 
     # A Double comparison at these adjacent Int boundaries would admit a
     # default outside the declared range and reject a valid Int64.max bound.
@@ -255,10 +240,7 @@ def check_schema(command_binary, root):
 
 def check_scopes(root, rows, command_binary):
     def git(*args):
-        return subprocess.check_output(
-            ["git", "-C", root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
-            encoding="utf-8",
-        ).strip()
+        subprocess.run(["git", "-C", root, *args], check=True, capture_output=True)
 
     def write(path, data):
         result = root / path
@@ -266,319 +248,116 @@ def check_scopes(root, rows, command_binary):
         result.write_text(data, encoding="utf-8")
         return result
 
-    def declare(path, identity, commands, *, generate=True, portable_test=None):
-        raw = manifest(identity, portable_test=portable_test)
+    def declare(path, identity, commands, *, portable_test=None, workbench=True):
+        raw = manifest(identity, portable_test=portable_test, workbench=workbench)
         module = write(f"{path}/module.json", json.dumps(raw))
         write(f"{path}/commands.json", json.dumps(commands))
-        if generate:
-            expected = render_manifest_commands(module, raw, parse_command_contract(raw))
-            return write(f"{path}/frontend/Generated/FixtureCommand.generated.swift", expected)
-        return None
+        return module
 
     def linux_runner(scope):
         return subprocess.run(["bash", "Tools/run_linux_checks.sh", "--scope", scope], cwd=root,
-                              text=True, capture_output=True, check=False,
+                              text=True, capture_output=True,
                               env={**os.environ, "MGT_NUMERIC_FIXTURE_TOOL": str(command_binary)})
 
-    def cli(scope):
-        return subprocess.run(
-            [sys.executable, "-B", root / "Tools/generate_module_commands.py", "--check", "--scope", scope],
-            cwd=root, text=True, capture_output=True, check=False,
-        )
+    def native_scope(scope):
+        return subprocess.run([command_binary, "--command-contract", root, "--check", "--scope", scope],
+                              cwd=root, capture_output=True, text=True)
+
+    def parity_owner(identity):
+        for path in (f"Modules/{identity}/tests/pack_parity/FixturePackParity.swift",
+                     "tests/fixtures/swift/pack_parity/MountedPackParity.swift", "tests/stage5_pack_parity.py"):
+            write(path, "// discovery-only fixture\n" if path.endswith(".swift") else "# discovery-only fixture\n")
+            git("add", path)
 
     git("init", "-q", "--template=")
-    # Like the real checkout, keep Python import caches out of the scoped commits.
     write(".git/info/exclude", "__pycache__/\n")
     (root / "Tools").mkdir()
     for name in ("generate_module_commands.py", "command_metadata.py", "module_inventory.py", "numeric_control.py",
-                 "test_platform.sh", "test_platform.swift",
-                 "verification_slots.sh", "run_linux_checks.sh"):
+                 "test_platform.sh", "test_platform.swift", "verification_slots.sh", "run_linux_checks.sh"):
         shutil.copyfile(ROOT / "Tools" / name, root / "Tools" / name)
-    write("Tools/python_static_checks.py", """print('{"sources": []}')""")
+    write("Tools/python_static_checks.py", "print('{\"sources\": []}')")
     write("Tools/validate_game_module.sh", "exit 0")
     write("Tools/generate_module_commands.sh", '#!/usr/bin/env bash\nexec "$MGT_NUMERIC_FIXTURE_TOOL" --command-contract "$PWD" "$@"\n')
-    write("app.json", '{"modules":["product"]}')
+    write("app.json", '{"modules":[]}')
     write("tests/test_core_model.py", '# mgt-test: macos core.model ok')
-    write("Modules/product/tests/test_product_model.py",
-          '# mgt-test: macos product.model ok')
     write("tests/test_core_numeric.py", "print('fixture Core numeric ok')")
-    write("Modules/product/tests/test_product_numeric.py", "print('fixture product numeric ok')")
-    declare("Modules/product", "product", rows, portable_test="test_product_numeric.py")
-    reference = declare("ContractFixtures/reference_module", "reference_fixture", rows, portable_test="test_core_numeric.py")
+    reference = declare("ContractFixtures/reference_module", "reference_fixture", rows,
+                        portable_test="test_core_numeric.py", workbench=False)
+    fixture = "test_pack_numeric.py"
+    portable = "Modules/alpha/tests/" + fixture
+    alpha = declare("Modules/alpha", "alpha", rows, portable_test=fixture)
+    write(portable, "print('fixture Pack numeric ok')")
     git("add", "-A")
-
-    # These unrelated symbols appear in module-scoped sources; do not lint arbitrary
-    # math, UI geometry, or copied raw diagnostics as if they were editors.
-    write(
-        "Modules/product/frontend/Layout.swift",
-        """let iconScale = 1.25
-let historicalLog = "old 1.25× and 150%"
-let title = "6 × 4"
-""",
-    )
-    git("add", "-A")
-    assert check_scoped_bindings(root, "product") == ["product"]
-    assert cli("product").returncode == 0
-    result = linux_runner("product")
-    assert result.returncode == 0 and "PASS: Modules/product/tests/test_product_numeric.py" in result.stdout, result
-    assert selected(root, "macos", "product") == ["Modules/product/tests/test_product_model.py"]
-
-    # A previously registered fixture does not cover a fresh authored editor.
-    authored = write(
-        "Modules/product/frontend/Authored.swift",
-        'let countEditor = TrainerCore.TrainerNumberField()\n',
-    )
-    git("add", str(authored))
-    rejected = linux_runner("product")
-    assert rejected.returncode == 1 and (
-        "Authored.swift: TrainerNumberField: shared numeric editor inventory expected 0, got 1"
-        in rejected.stderr
-    ), rejected
+    missing_owner = linux_runner("alpha")
+    assert missing_owner.returncode == 1 and "no unique tracked native Pack parity owner" in missing_owner.stderr, missing_owner
+    parity_owner("alpha")
+    accepted = linux_runner("alpha")
+    assert accepted.returncode == 0 and f"PASS: {portable}" in accepted.stdout, accepted
+    assert selected(root, "linux", "alpha") == [portable]
+    assert selected(root, "macos", "alpha") == []
+    assert check_scoped_bindings(root, "alpha", require_portable_numeric=True) == ["alpha"]
     assert linux_runner("core").returncode == 0
 
-    product_manifest = root / "Modules/product/module.json"
-    product = json.loads(product_manifest.read_text(encoding="utf-8"))
-    product["commandContract"]["sharedNumericEditorInventory"] = {"Authored.swift": {"TrainerNumberField": 1}}
-    product_manifest.write_text(json.dumps(product), encoding="utf-8")
-    result = linux_runner("product")
-    assert result.returncode == 0 and "PASS: Modules/product/tests/test_product_numeric.py" in result.stdout, result
-
-    # A parser can fill its pipe and close stdout before reporting failure.
-    # The gate must drain all output and still reject the nonzero exit.
-    with tempfile.TemporaryDirectory(prefix="mgt-parser-failure-") as temporary:
-        parser = Path(temporary) / "swiftc"
-        parser.write_text("#!/bin/sh\nprintf '%262144s' ''\nexec 1>&-\nsleep 0.05\nexit 7\n")
-        parser.chmod(0o755)
-        plan = Path(temporary) / "plan"
-        plan.write_text("Modules/product/tests/test_product_numeric.py\n")
-        failed = subprocess.run(
-            [command_binary, "--command-contract", root, "--check", "--scope", "product",
-             "--require-portable-numeric", "--portable-plan", plan],
-            env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"]},
-            capture_output=True, text=True, timeout=20,
-        )
-        assert failed.returncode == 2 and "Authored.swift: cannot parse numeric editor uses" in failed.stderr, failed
-
-    # A second use in the same previously reviewed file must fail too.
-    authored.write_text(
-        'let countEditor = TrainerCore.TrainerNumberField()\nlet otherEditor = TrainerNumberField()\n',
-        encoding="utf-8",
-    )
-    rejected = linux_runner("product")
-    assert rejected.returncode == 1 and (
-        "Authored.swift: TrainerNumberField: shared numeric editor inventory expected 1, got 2"
-        in rejected.stderr
-    ), rejected
-    # Reusing an already declared percentage field in a new typed renderer
-    # must still be reviewed. No new TrainerPercentField is authored below.
-    newline = chr(10)
-    existing_line = 'let countEditor = TrainerCore.TrainerNumberField()' + newline
-    for renderer in ("TrainerMultiplierMetricCard", "TrainerFeatureMultiplierRow"):
-        authored.write_text(existing_line + newline.join((
-            f'let multiplier = TrainerCore.{renderer}(field: Existing.percentField)',
-            f'let label = "{renderer}(150%)" // not a second editor',
-            "",
-        )), encoding="utf-8")
-        inventory = product["commandContract"]["sharedNumericEditorInventory"]["Authored.swift"]
-        rejected = linux_runner("product")
-        assert rejected.returncode == 1 and (
-            f"Authored.swift: {renderer}: shared numeric editor inventory expected 0, got 1"
-            in rejected.stderr
-        ), rejected
-        inventory[renderer] = 1
-        product_manifest.write_text(json.dumps(product), encoding="utf-8")
-        assert linux_runner("product").returncode == 0
-        del inventory[renderer]
-        product_manifest.write_text(json.dumps(product), encoding="utf-8")
-    authored.unlink()
-
-    # Scope selection must not hide a newly added editor in a shipped module.
+    # An actual selected Worker declaration is checked independently of Core.
     bad = [*rows, row("set_extra", value("extraCount", numeric=None))]
-    declare("Modules/product", "product", bad, generate=False)
-    rejected = cli("product")
-    assert rejected.returncode == 2 and "product: extraCount: explicit numeric declaration" in rejected.stderr, rejected
-    assert cli("core").returncode == 0
-    declare("Modules/product", "product", rows, portable_test="test_product_numeric.py")
+    declare("Modules/alpha", "alpha", bad, portable_test=fixture)
+    rejected = native_scope("alpha")
+    assert rejected.returncode == 2 and "extraCount" in rejected.stderr, rejected
+    assert native_scope("core").returncode == 0
+    declare("Modules/alpha", "alpha", rows, portable_test=fixture)
+    output = root / "generated.swift"
+    generated = subprocess.run([command_binary, "--command-contract", root, "alpha", output],
+                               capture_output=True, text=True)
+    assert generated.returncode == 0 and output.read_text() == render_manifest_commands(
+        alpha, json.loads(alpha.read_bytes()), parse_command_contract(json.loads(alpha.read_bytes()))), generated
+    assert not (alpha.parent / "frontend").exists()
 
-    write("Modules/unbundled/tests/test_unbundled_model.py",
-          '# mgt-test: macos unbundled.model ok')
-    declare("Modules/unbundled", "unbundled", bad, generate=False)
-    git("add", "-A")
-    assert set(discover_module_ids(root)) == {"product", "unbundled"}
-    portable = "Modules/unbundled/tests/test_unbundled_numeric.py"
-    native = "Modules/unbundled/tests/test_unbundled_model.py"
-    assert selected(root, "linux", "unbundled") == []
-    assert selected(root, "macos", "unbundled") == [native]
-    rejected = cli("unbundled")
-    assert rejected.returncode == 2 and "unbundled: extraCount: explicit numeric declaration" in rejected.stderr, rejected
-    with CASE.assertRaisesRegex(CommandMetadataError, "unbundled: extraCount: explicit numeric declaration"):
-        check_scoped_bindings(root, "unbundled")
-    fixed = deepcopy(bad)
-    fixed[-1]["controls"][0].update(
-        id="extraCount",
-        default=0,
-        bounds=[0, 100],
-        numeric={
-            "storageUnit": "count",
-            "precision": "integer",
-            "rounding": "reject",
-            "lock": "unsupported",
-            "meaning": "count",
-            "unit": "count",
-            "basis": "fixtureCount",
-            "step": 1,
-            "neutral": None,
-            "clear": "reject",
-            "toggleId": None,
-        },
-    )
-    # A toggle-only module does not need a numeric fixture. A custom catalog
-    # can register one without generated values and cannot point at a missing test.
+    # The declared portable test must be in the selected Git scope, including a
+    # generic Workbench without generated numeric controls.
+    declare("Modules/alpha", "alpha", rows)
+    rejected = linux_runner("alpha")
+    assert rejected.returncode == 1 and "expected commandContract.portableNumericTest" in rejected.stderr, rejected
+    unknown = "test_untracked_numeric.py"
+    declare("Modules/alpha", "alpha", rows, portable_test=unknown)
+    write("Modules/alpha/tests/" + unknown, "print('untracked')")
+    rejected = linux_runner("alpha")
+    assert rejected.returncode == 1 and "expected a tracked portable numeric test" in rejected.stderr, rejected
+    declare("Modules/alpha", "alpha", rows, portable_test=fixture)
+    write(portable, "# mgt-test: macos\n")
+    rejected = linux_runner("alpha")
+    assert rejected.returncode == 1 and "got platform 'macos'" in rejected.stderr, rejected
+    write(portable, "# mgt-test: both\n")
+    assert linux_runner("alpha").returncode == 0
+    write(portable, "print('fixture Pack numeric ok')")
     non_numeric = [row("enable_preview", toggle("preview"))]
-    fixture = Path(portable).name
-    declare("Modules/unbundled", "unbundled", non_numeric)
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and "numeric scope: expected commandContract.portableNumericTest" in result.stderr, result
-    numeric_manifest = manifest("unbundled")
-    numeric_manifest["commandContract"]["portableNumericTest"] = None
-    write("Modules/unbundled/module.json", json.dumps(numeric_manifest))
-    result = linux_runner("unbundled")
-    assert result.returncode == 0 and "executed 0 of 0 scheduled" in result.stdout, result
-    # A hand-built editor can share a generic command and have no generated
-    # value row. Ignore secondary text and layout arithmetic; reject a real use.
-    custom = write("Modules/unbundled/frontend/Custom.swift",
-                   '// TrainerNumberField()\nlet note = "TrainerPercentField, 150%, 1.5×"\nlet scale = 2 * 3\n')
-    git("add", str(custom))
-    assert linux_runner("unbundled").returncode == 0
-    for source in ("let amount = TrainerCore.TrainerNumberField()", "typealias CountEditor = TrainerNumberField",
-                   "func make() -> TrainerNumberField { .init() }"):
-        custom.write_text(source + "\n")
-        result = linux_runner("unbundled")
-        assert result.returncode == 1 and "Custom.swift: TrainerNumberField: expected" in result.stderr, result
-    for renderer in ("TrainerMultiplierMetricCard", "TrainerFeatureMultiplierRow"):
-        custom.write_text(f"let editor = {renderer}(field: Existing.percentField)" + newline, encoding="utf-8")
-        result = linux_runner("unbundled")
-        assert result.returncode == 1 and f"Custom.swift: {renderer}: expected" in result.stderr, result
-    custom.write_text("// no numeric editor in the rest of this fixture\n", encoding="utf-8")
-    declare("Modules/unbundled", "unbundled", non_numeric, portable_test=fixture)
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and f"{portable}: expected a tracked portable numeric test" in result.stderr, result
+    declare("Modules/alpha", "alpha", non_numeric)
+    missing = json.loads(alpha.read_bytes())
+    missing["commandContract"]["portableNumericTest"] = None
+    alpha.write_text(json.dumps(missing))
+    rejected = linux_runner("alpha")
+    assert rejected.returncode == 1 and "declared workbench requires commandContract.portableNumericTest" in rejected.stderr, rejected
+    missing["hostCapabilities"].pop("workbench")
+    alpha.write_text(json.dumps(missing))
+    plan = write("portable-plan", portable + "\n")
+    accepted = subprocess.run([command_binary, "--command-contract", root, "--check", "--scope", "alpha",
+                               "--require-portable-numeric", "--portable-plan", plan], capture_output=True, text=True)
+    assert accepted.returncode == 0, accepted
+    for patch in ({"frontend": {"swiftModule": "Fixture"}},
+                  {"commandContract": {**missing["commandContract"], "sharedNumericEditorInventory": {}}}):
+        alpha.write_text(json.dumps({**missing, **patch}))
+        assert native_scope("alpha").returncode == 2
+    declare("Modules/alpha", "alpha", rows, portable_test=fixture)
 
-    # Correct declarations and a native-only test are not portable evidence.
-    declare("Modules/unbundled", "unbundled", fixed)
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and "extraCount: expected commandContract.portableNumericTest" in result.stderr, result
-    declare("Modules/unbundled", "unbundled", fixed, portable_test=fixture)
-    write(portable, "# mgt-test: both\n")
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and f"{portable}: expected a tracked portable numeric test" in result.stderr, result
-    git("add", portable)
-    write(portable, "# mgt-test: macos\n")
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and "got platform 'macos'" in result.stderr, result
-    write(portable, "# mgt-test: both\n")
-    result = linux_runner("unbundled")
-    assert result.returncode == 0 and f"PASS: {portable}" in result.stdout, result
-    assert selected(root, "linux", "unbundled") == [portable]
-    assert selected(root, "macos", "unbundled") == [native, portable]
-    assert check_scoped_bindings(root, "unbundled") == ["unbundled"]
-    accepted = cli("unbundled")
-    assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: unbundled", accepted
-    git("add", "-A")
-
-    # The migrated source pack no longer has an authored SwiftUI binding or
-    # source reference inventory. The actual Worker binding and same selected
-    # portable test still run; a stale frontend count cannot replace them.
-    pure = manifest("unbundled", portable_test=fixture)
-    pure.pop("frontend")
-    pure["hostCapabilities"] = {"recoversLostOutcomes": False, "quitResetSettingsPaths": [],
-                                "presentationKeyPrefix": "unbundled.", "workbench": "workbench.json"}
-    pure["buildRequirements"] = {"swiftWorker": True, "minimumMacOS": "26.0"}
-    declaration = root / "Modules/unbundled/module.json"
-    declaration.write_text(json.dumps(pure))
-    generated = root / "Modules/unbundled/frontend/Generated/FixtureCommand.generated.swift"
-    generated.unlink()
-    rejected = linux_runner("unbundled")
-    assert rejected.returncode != 0 and "no unique tracked native Pack parity owner and mounted driver" in rejected.stderr, rejected
-    # This synthetic checkout tests discovery registration, not execution of a
-    # mounted pack. Preserve the production gate's required tracked owner and
-    # two shared driver paths rather than bypassing it for this fixture.
-    paths = (
-        "Modules/unbundled/tests/pack_parity/FixturePackParity.swift",
-        "tests/fixtures/swift/pack_parity/MountedPackParity.swift",
-        "tests/stage5_pack_parity.py",
-    )
-    for path in paths:
-        write(path, "// Synthetic discovery fixture\n" if path.endswith(".swift") else "# Synthetic discovery fixture\n")
-    git("add", *paths)
-    coverage = discover(root, "macos", "--scope", "unbundled", "--native-numeric-coverage")
-    assert coverage.returncode == 0 and (
-        "tests/stage5_pack_parity.py\tnative.stage5_pack_parity.unbundled\tstage5_pack_parity_scope_ok_unbundled"
-        in coverage.stdout.splitlines()
-    ), coverage
-    result = linux_runner("unbundled")
-    assert result.returncode == 0, result
-    assert check_scoped_bindings(root, "unbundled", require_portable_numeric=True) == ["unbundled"]
-    assert not generated.exists()
-    explicit = root / "pure-generated.swift"
-    out = subprocess.run([str(command_binary), "--command-contract", str(root), "unbundled", str(explicit)],
-                         cwd=root, capture_output=True, text=True)
-    assert out.returncode == 0, out.stderr
-    expected = render_manifest_commands(declaration, pure, parse_command_contract(pure), worker=True)
-    assert explicit.read_text() == expected
-    # Retain strict portable admission, including native-only declarations.
-    write(portable, "# mgt-test: macos\n")
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and "got platform 'macos'" in result.stderr, result
-    write(portable, "# mgt-test: both\n")
-    invalid = deepcopy(pure)
-    invalid["commandContract"]["sharedNumericEditorInventory"] = {}
-    declaration.write_text(json.dumps(invalid))
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and "must not declare a frontend numeric editor inventory" in result.stderr, result
-    with CASE.assertRaisesRegex(CommandMetadataError, "must not declare a frontend numeric editor inventory"):
-        check_scoped_bindings(root, "unbundled")
-    # A declared workbench can use a generic command with no generated value
-    # row. It still needs its independent portable proof.
-    invalid = deepcopy(pure)
-    invalid["commandContract"]["portableNumericTest"] = None
-    declaration.write_text(json.dumps(invalid))
-    write("Modules/unbundled/commands.json", json.dumps(non_numeric))
-    result = linux_runner("unbundled")
-    assert result.returncode == 1 and "declared workbench requires commandContract.portableNumericTest" in result.stderr, result
-    with CASE.assertRaisesRegex(CommandMetadataError, "declared workbench requires commandContract.portableNumericTest"):
-        check_scoped_bindings(root, "unbundled", require_portable_numeric=True)
-    declare("Modules/unbundled", "unbundled", fixed, portable_test=fixture)
-
-    # Manifest identity is independent of app.json and of the generated binding.
-    wrong = write("Modules/unbundled/module.json", json.dumps(manifest("mistyped")))
-    rejected = cli("unbundled")
-    assert rejected.returncode == 2 and "must match directory 'unbundled'" in rejected.stderr, rejected
-    wrong.write_text(json.dumps(manifest("unbundled", portable_test=fixture)))
-
-    write(
-        "tests/test_core_model.py",
-        """# mgt-test: macos core.model ok
-# changed Core model fixture
-""",
-    )
-    assert check_scoped_bindings(root, "core") == ["reference_fixture"]
-    assert selected(root, "macos", "core") == ["tests/test_core_model.py"]
-    result = linux_runner("core")
-    assert result.returncode == 0 and "PASS: tests/test_core_numeric.py" in result.stdout, result
-    accepted = cli("core")
-    assert accepted.returncode == 0 and accepted.stdout.strip() == "Checked command and numeric declarations: reference_fixture", accepted
-    reference.write_text(reference.read_text().replace("percent: 0 ... 10000", "percent: 0 ... 100"))
-    rejected = cli("core")
-    assert rejected.returncode == 2 and "reference_fixture:" in rejected.stderr and "generated binding mismatch" in rejected.stderr, rejected
-    with CASE.assertRaisesRegex(CommandMetadataError, r"reference_fixture: .*generated binding mismatch.*10000.*100"):
-        check_scoped_bindings(root, "core")
-    assert check_scoped_bindings(root, "product") == ["product"]
-    # A standalone install of the template cannot mask the Core fixture.
+    # A similarly named installed Pack cannot mask Core's Reference fixture.
     declare("Modules/reference_fixture", "reference_fixture", rows)
     assert check_scoped_bindings(root, "reference_fixture") == ["reference_fixture"]
-    with CASE.assertRaisesRegex(CommandMetadataError, r"reference_fixture: .*generated binding mismatch"):
-        check_scoped_bindings(root, "all")
+    reference.with_name("commands.json").write_text(json.dumps(bad))
+    assert native_scope("core").returncode == 2
+    assert native_scope("reference_fixture").returncode == 0
+    assert native_scope("all").returncode == 2
+    declare("Modules/alpha", "mistyped", rows, portable_test=fixture)
+    rejected = native_scope("alpha")
+    assert rejected.returncode == 2 and "must match directory 'alpha'" in rejected.stderr, rejected
 
 
 def check_native_execution(root):

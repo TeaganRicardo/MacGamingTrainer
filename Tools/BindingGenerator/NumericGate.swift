@@ -1,18 +1,6 @@
-import CoreFoundation
 import Foundation
 
 enum NumericGate {
-    private static let components: Set<String> = [
-        "TrainerPercentField", "TrainerNumberField", "TrainerTimeWarpRow", "TrainerMappedSlider",
-        "TrainerPercentageSettingRow", "TrainerVitalMetricCard",
-        "TrainerCounterMetricCard", "TrainerStatMetricCard", "TrainerMultiplierMetricCard",
-        "TrainerFeatureMultiplierRow",
-    ]
-    private static let node = try! NSRegularExpression(pattern:
-        #"^\((?:[a-z_]+=)?(?:unresolved_(?:decl_ref|dot|member)_expr|type_(?:un)?qualified_ident) [^\n]*?\b(?:name|field|id)="([^"]+)""#)
-
-    private typealias Inventory = [String: [String: Int]]
-
     static func run(root: URL, arguments: [String]) throws {
         var scope: String?, plan: URL?, all = false, check = false, requireCoverage = false
         var positionals: [String] = []
@@ -41,7 +29,7 @@ enum NumericGate {
             let declarations = try selected(root: root, scope: scope)
             for (id, path) in declarations {
                 do {
-                    try render(root: root, id: id, declaration: path, check: true, portable: paths)
+                    try render(root: root, id: id, declaration: path, portable: paths)
                 } catch {
                     throw GenerationError("\(id): \(error)")
                 }
@@ -54,7 +42,7 @@ enum NumericGate {
             guard positionals.isEmpty else { throw GenerationError("--all/--check cannot be combined with positional arguments.") }
             let declarations = try inventory(root).filter { try object($0.1)["commandContract"] != nil }
             guard !declarations.isEmpty else { throw GenerationError("No game modules declare commandContract.") }
-            for (id, path) in declarations { try render(root: root, id: id, declaration: path, check: check) }
+            for (id, path) in declarations { try render(root: root, id: id, declaration: path) }
             return
         }
         guard let id = positionals.first, positionals.count <= 2, MGTBuildManifest.matches(id, MGTBuildManifest.idPattern) else {
@@ -62,7 +50,7 @@ enum NumericGate {
         }
         let path = root.appendingPathComponent("Modules/\(id)/module.json")
         let output = positionals.count == 2 ? URL(fileURLWithPath: positionals[1]) : nil
-        try render(root: root, id: id, declaration: path, check: false, output: output)
+        try render(root: root, id: id, declaration: path, output: output)
     }
 
     static func selected(root: URL, scope: String) throws -> [(String, URL)] {
@@ -103,7 +91,7 @@ enum NumericGate {
         return result.sorted { $0.0 < $1.0 }
     }
 
-    private static func render(root: URL, id: String, declaration: URL, check: Bool, output: URL? = nil, portable: Set<String>? = nil) throws {
+    private static func render(root: URL, id: String, declaration: URL, output: URL? = nil, portable: Set<String>? = nil) throws {
         let module = declaration.deletingLastPathComponent()
         let manifest = try object(declaration)
         guard manifest["id"] as? String == id, declaration.path == declaration.resolvingSymlinksInPath().path,
@@ -111,67 +99,24 @@ enum NumericGate {
             throw GenerationError("\(declaration.path): expected manifest ID '\(id)' and commandContract.")
         }
         let metadata = module.appendingPathComponent("commands.json")
-        if manifest["frontend"] == nil {
-            let capabilities = try MGTBuildManifest.hostCapabilities(raw: manifest)
-            guard let capabilities else { throw GenerationError("A standalone pack requires hostCapabilities.") }
-            guard contract["sharedNumericEditorInventory"] == nil else {
-                throw GenerationError("A standalone pack must not declare a frontend numeric editor inventory.")
-            }
-            // The native Worker compiles this rendered binding, not a
-            // checked-in SwiftUI command enum. Check its source declarations
-            // and coverage without recreating an unused frontend file.
-            let rendered = try commands(metadata, manifest: manifest).source
-            if let output {
-                try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Data(rendered.utf8).write(to: output, options: .atomic)
-            }
-            if let portable {
-                let isCore = relative(declaration, to: root) == "ContractFixtures/reference_module/module.json"
-                try checkCoverage(root: root, scope: isCore ? "core" : id, contract: contract, metadata: metadata,
-                                  generated: nil, declaresWorkbench: capabilities["workbench"] != nil, portable: portable)
-            }
-            return
+        guard manifest["frontend"] == nil else { throw GenerationError("Standalone Packs cannot declare a Swift frontend.") }
+        guard let capabilities = try MGTBuildManifest.hostCapabilities(raw: manifest) else {
+            throw GenerationError("A standalone pack requires hostCapabilities.")
         }
-        guard let frontend = manifest["frontend"] as? [String: Any],
-              let source = frontend["sourceDirectory"] as? String, !source.hasPrefix("/") else {
-            throw GenerationError("frontend.sourceDirectory must be a relative path.")
-        }
-        let folder = module.appendingPathComponent(source).resolvingSymlinksInPath()
-        var isDir: ObjCBool = false
-        guard MGTBuildManifest.within(folder, module), FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue else {
-            throw GenerationError("frontend.sourceDirectory must exist inside the module.")
-        }
-        let (enumName, rendered, _) = try commands(metadata, manifest: manifest, worker: false)
-        let generated = output ?? folder.appendingPathComponent("Generated/\(enumName).generated.swift")
-        if check {
-            let actual = try? Data(contentsOf: generated)
-            guard Data(rendered.utf8) == actual else {
-                let want = rendered.split(separator: "\n", omittingEmptySubsequences: false)
-                let got = actual.flatMap { String(data: $0, encoding: .utf8) }?
-                    .split(separator: "\n", omittingEmptySubsequences: false) ?? []
-                for i in 0..<max(want.count, got.count) {
-                    let expected = i < want.count ? String(want[i]) : "<end of file>"
-                    let observed = i < got.count ? String(got[i]) : "<end of file>"
-                    if !expected.utf8.elementsEqual(observed.utf8) {
-                        throw GenerationError("\(relative(generated, to: root)):\(i + 1): generated binding mismatch; expected \(String(reflecting: expected)), got \(String(reflecting: observed)).")
-                    }
-                }
-                throw GenerationError("\(relative(generated, to: root)): generated binding mismatch.")
-            }
-        } else {
-            try FileManager.default.createDirectory(at: generated.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(rendered.utf8).write(to: generated, options: .atomic)
+        let binding = try commands(metadata, manifest: manifest)
+        if let output {
+            try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(binding.source.utf8).write(to: output, options: .atomic)
         }
         if let portable {
             let isCore = relative(declaration, to: root) == "ContractFixtures/reference_module/module.json"
-            try checkCoverage(root: root, scope: isCore ? "core" : id, contract: contract, metadata: metadata,
-                              generated: generated, declaresWorkbench: false, portable: portable)
+            try checkCoverage(root: root, scope: isCore ? "core" : id, contract: contract, rows: binding.rows,
+                              declaresWorkbench: capabilities["workbench"] != nil, portable: portable)
         }
     }
 
-    private static func checkCoverage(root: URL, scope: String, contract: [String: Any], metadata: URL,
-                                      generated: URL?, declaresWorkbench: Bool, portable: Set<String>) throws {
-        let actual: Inventory
+    private static func checkCoverage(root: URL, scope: String, contract: [String: Any], rows: [[String: Any]],
+                                      declaresWorkbench: Bool, portable: Set<String>) throws {
         if let filename = contract["portableNumericTest"] as? String {
             let parent = scope == "core" ? "tests" : "Modules/\(scope)/tests"
             let test = parent + "/" + filename
@@ -182,9 +127,7 @@ enum NumericGate {
             guard portable.contains(test) else {
                 throw GenerationError("\(test): expected a portable numeric test, got platform 'macos' (excluded from the Linux plan).")
             }
-            actual = try generated.map { try sourceInventory(root: root, generated: $0) } ?? [:]
         } else {
-            let rows = try MGTMetadataJSON.decode(Data(contentsOf: metadata)) as? [[String: Any]] ?? []
             let ids = rows.flatMap { $0["controls"] as? [[String: Any]] ?? [] }
                 .filter { $0["kind"] as? String == "value" }.compactMap { $0["id"] as? String }
             if !ids.isEmpty {
@@ -193,38 +136,8 @@ enum NumericGate {
             if declaresWorkbench {
                 throw GenerationError("A declared workbench requires commandContract.portableNumericTest in its module scope.")
             }
-            actual = try generated.map { try sourceInventory(root: root, generated: $0) } ?? [:]
-            if let generated, let path = actual.keys.sorted().first, let kind = actual[path]?.keys.sorted().first {
-                let frontend = generated.deletingLastPathComponent().deletingLastPathComponent()
-                let filename = relative(frontend.appendingPathComponent(path), to: root)
-                throw GenerationError("\(filename): \(kind): expected commandContract.portableNumericTest for a custom numeric editor, got none.")
-            }
             guard contract["portableNumericTest"] is NSNull else {
                 throw GenerationError("numeric scope: expected commandContract.portableNumericTest, got no declaration; use an explicit null only for a module without editable numeric controls.")
-            }
-        }
-
-        guard generated != nil else { return }
-        let key = "sharedNumericEditorInventory"
-        let raw = contract[key, default: [:]]
-        guard let table = raw as? [String: [String: Any]] else {
-            throw GenerationError("commandContract.\(key): expected a map of frontend files to shared references.")
-        }
-        var expected: Inventory = [:]
-        for (path, values) in table {
-            guard !values.isEmpty else { throw GenerationError("\(path): expected positive counts of known shared numeric references.") }
-            for (kind, value) in values {
-                guard components.contains(kind), let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-                      !floating(n), n.intValue > 0, n.compare(NSNumber(value: Int.max)) != .orderedDescending else {
-                    throw GenerationError("\(path): expected positive counts of known shared numeric references.")
-                }
-                expected[path, default: [:]][kind] = n.intValue
-            }
-        }
-        for path in Set(expected.keys).union(actual.keys).sorted() {
-            let want = expected[path] ?? [:], got = actual[path] ?? [:]
-            for kind in Set(want.keys).union(got.keys).sorted() where want[kind, default: 0] != got[kind, default: 0] {
-                throw GenerationError("\(path): \(kind): shared numeric editor inventory expected \(want[kind, default: 0]), got \(got[kind, default: 0]). Update commandContract.\(key) and the independent field coverage in the scoped fixture.")
             }
         }
     }
@@ -238,34 +151,5 @@ enum NumericGate {
     private static func relative(_ path: URL, to root: URL) -> String {
         let prefix = root.path + "/"
         return path.path.hasPrefix(prefix) ? String(path.path.dropFirst(prefix.count)) : path.path
-    }
-
-    private static func sourceInventory(root: URL, generated: URL) throws -> Inventory {
-        let frontend = generated.deletingLastPathComponent().deletingLastPathComponent()
-        var inventory: Inventory = [:]
-        for name in try tracked(root: root, path: relative(frontend, to: root)) {
-            let file = root.appendingPathComponent(name)
-            guard file.path != generated.path, file.pathExtension == "swift",
-                  FileManager.default.fileExists(atPath: file.path) else { continue }
-            let source = try String(contentsOf: file, encoding: .utf8)
-            guard components.contains(where: source.contains) else { continue }
-            let (parse, status) = try runBindingCommand(root: root, args: ["swiftc", "-frontend", "-dump-parse", file.path])
-            guard status == 0 else { throw GenerationError("\(name): cannot parse numeric editor uses.") }
-            var counts: [String: Int] = [:]
-            var processed: Int?
-            for line in parse.split(separator: "\n", omittingEmptySubsequences: false) {
-                let stripped = String(line.drop(while: \.isWhitespace)), indent = line.count - stripped.count
-                if let processed, indent > processed { continue }
-                processed = nil
-                if stripped.hasPrefix("(processed_init=") { processed = indent; continue }
-                if let match = node.firstMatch(in: stripped, range: NSRange(stripped.startIndex..., in: stripped)),
-                   let range = Range(match.range(at: 1), in: stripped) {
-                    let kind = String(stripped[range])
-                    if components.contains(kind) { counts[kind, default: 0] += 1 }
-                }
-            }
-            if !counts.isEmpty { inventory[relative(file, to: frontend)] = counts }
-        }
-        return inventory
     }
 }
