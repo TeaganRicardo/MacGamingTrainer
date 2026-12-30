@@ -258,9 +258,29 @@ import SwiftUI
         _ = previousDetail.press()
         precondition(!model.busy && model.editingRow == nil, "A control still targeted the previous page")
         scrollDown()
+        let secondPageY = results()!.contentView.bounds.minY
+        localization.language = .zhCN
+        wait("Second page translation") { model.language == .zhCN && model.canBrowse && model.hasCurrentReview }
+        precondition(model.offset == 12 && model.rows.first?.name == "advanced.root..12",
+                     "Changing language reset the reader to the first page")
+        precondition(abs((results()?.contentView.bounds.minY ?? .infinity) - secondPageY) < 1)
+
+        let wrong = peer.deletingLastPathComponent().appendingPathComponent("wrong-query")
+        try Data("workspaceId".utf8).write(to: wrong)
+        localization.language = .en
+        wait("Failed translation") { model.language == .en && !model.queryLoading && model.failures["query"] != nil }
+        precondition(!model.canBrowse && !model.canPreviousPage && !model.canNextPage && model.offset == 12)
+        try FileManager.default.removeItem(at: wrong)
+        let refresh = localization.localized("host.saveEditor.refreshRows")
+        let button = namedNativeControl(host, role: "AXButton", name: refresh)
+        precondition(button?.enabled == true && button?.press() == true)
+        wait("Retry second page translation") { model.canBrowse && model.failures["query"] == nil }
+        precondition(model.offset == 12 && model.canPreviousPage)
         model.previousPage()
         expectTop("advanced.root..0")
 
+        model.nextPage()
+        expectTop("advanced.root..12")
         scrollDown()
         guard let search = views(NSTextField.self, in: host).first(where: { $0.isEditable }),
               window.makeFirstResponder(search), let editor = search.currentEditor() as? NSTextView else {
@@ -304,7 +324,6 @@ import SwiftUI
         }
         model.selectDomain("café")
         expectTop("café.root.sample.0")
-        let wrong = peer.deletingLastPathComponent().appendingPathComponent("wrong-query")
         for field in ["domain", "row.domain", "domains", "workspaceId", "baselineGeneration", "row.baselineGeneration",
                       "nextOffset", "offset", "total"] {
             try Data(field.utf8).write(to: wrong)
@@ -326,9 +345,16 @@ import SwiftUI
         model.nextPage()
         wait("Grouped page") { model.canBrowse && model.offset == 11 && model.nextOffset == 24 }
         precondition(model.rows.count == 13 && model.canPreviousPage && model.canNextPage)
+        try FileManager.default.removeItem(at: wrong)
+        model.nextPage()
+        wait("Page after a group") { model.canBrowse && model.offset == 24 }
+        localization.language = .en
+        wait("Translated page after a group") { model.language == .en && model.canBrowse && model.offset == 24 }
+        model.previousPage()
+        wait("Translation lost the grouped page history") { model.canBrowse && model.offset == 11 }
         try Data("shrink".utf8).write(to: wrong)
-        model.query(offset: model.offset)
-        wait("Shortened results") { model.canBrowse && model.rows.isEmpty && model.total == 3 }
+        localization.language = .zhCN
+        wait("Shortened results") { model.language == .zhCN && model.canBrowse && model.rows.isEmpty && model.total == 3 }
         precondition(model.canPreviousPage && !model.canNextPage && model.offset == model.total)
         try FileManager.default.removeItem(at: wrong)
         model.previousPage()

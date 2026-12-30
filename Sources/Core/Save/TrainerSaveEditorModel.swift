@@ -118,6 +118,12 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let language: String
         let search: String
         let navigation: TrainerSaveEditorNavigation?
+
+        // A translation needs a fresh reply but can keep the reader's
+        // position. Opening a different document clears the accepted scope.
+        func sharesPaging(with other: Self) -> Bool {
+            domainID == other.domainID && search == other.search && navigation == other.navigation
+        }
     }
 
     /// Literal keys name editor operations. Worker entry IDs are opaque bytes,
@@ -807,9 +813,9 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package func query(offset requestedOffset: Int = 0, historyOnSuccess: [Int]? = nil) {
         guard !applying, let workspaceID, let baseline = baselineGeneration else { return }
         let scope = currentPageScope
-        let sameScope = acceptedPageScope == scope
-        let pageOffset = sameScope ? requestedOffset : 0
-        let acceptedHistory = sameScope ? (historyOnSuccess ?? (pageOffset == 0 ? [] : pageHistory)) : []
+        let sameResults = acceptedPageScope?.sharesPaging(with: scope) == true
+        let pageOffset = sameResults ? requestedOffset : 0
+        let acceptedHistory = sameResults ? (historyOnSuccess ?? (pageOffset == 0 ? [] : pageHistory)) : []
         searchTask?.cancel()
         var params: [String: Any] = [
             "language": language.rawValue,
