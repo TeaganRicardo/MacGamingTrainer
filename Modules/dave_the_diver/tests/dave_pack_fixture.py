@@ -56,50 +56,14 @@ def build_fixture_mailbox(module, declaration, *, cold):
 # its executable launcher; the verified manifest, admission, resources and
 # real process ownership remain the exact standalone session.
 def build_pack_host(directory, binary, profile):
-    source = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
-    patched = directory / "FixtureBackendSession.swift"
-    patched.write_text(source.read_text() + """
-extension TrainerBackendSession {
-    static func fixturePack(pack: TrainerGamePack, ownedWorker: URL) -> TrainerBackendSession {
-        TrainerBackendSession(
-            client: BackendClient(process: BackendProcess(executableURL: ownedWorker)),
-            packagedWorker: (pack.location.moduleID, pack.location.workerExecutableURL, pack.location.manifestURL),
-            standaloneContract: (pack.identity.descriptor, pack.commands, pack.identity.recoversLostOutcomes),
-            acquireTargetOwnership: { try TrainerTargetOwnership.acquire(for: pack.identity.descriptor) }
-        )
-    }
-}
-
-// A receipt projection fixture deliberately withholds a numeric reading while
-// retaining the real native fixture's owner. It also supplies a changed-owner
-// report without ever asking the Worker to execute against that fake binding.
-extension BackendReply {
-    func fixtureMetricReport(_ change: (inout [String: [String: Any]]) -> Void) -> BackendReply {
-        var result = self.result!
-        var workbench = result[WorkbenchState.payloadKey] as! [String: Any]
-        var controls = workbench["controls"] as! [String: [String: Any]]
-        change(&controls)
-        workbench["controls"] = controls
-        result[WorkbenchState.payloadKey] = workbench
-        var next = BackendReply(requestID: UUID().uuidString, command: command,
-                                hostProtocolVersion: hostProtocolVersion, moduleProtocolVersion: moduleProtocolVersion,
-                                gameID: gameID, operation: operation, announceSuccess: false, success: true,
-                                projectedResult: result, projectedState: nil, deferredBody: nil, failure: nil,
-                                targetScope: targetScope, hello: nil, save: nil, managementPayload: nil)
-        next.targetAccepted = targetAccepted
-        next.admittedObservation = admittedObservation
-        return next
-    }
-}
-""")
     for language in ("en", "zh-CN"):
         destination = directory / f"{language}.lproj"
         shutil.copytree(ROOT / f"Resources/Localization/{language}.lproj", destination, dirs_exist_ok=True)
-    build_probe(profile, patched={source: patched}, output=binary,
-                          harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                                           ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
-                                           MODULE / "tests/fixtures/DaveGame.swift",
-                                           MODULE / "tests/fixtures/DavePackHost.swift"])
+    build_probe(profile, fixture_session=True, output=binary,
+                harness_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
+                                 ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+                                 MODULE / "tests/fixtures/DaveGame.swift",
+                                 MODULE / "tests/fixtures/DavePackHost.swift"])
 
 
 def seal_fixture_pack(directory, declaration, worker, *, name):

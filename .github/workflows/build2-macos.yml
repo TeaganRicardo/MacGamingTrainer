@@ -213,69 +213,53 @@ jobs:
             echo "::error::Missing or incomplete portable lint results for $LANE_SCOPES"
             exit 1
           fi
-          has_passing_scope=false
+          ready=()
+          result=0
           for row in "${!scopes[@]}"; do
             prefix="${scopes[row]}"$'\t'
             case "${receipts[row]}" in
-              "$prefix"success) has_passing_scope=true ;;
-              "$prefix"failure) ;;
+              "$prefix"success) ready+=("${scopes[row]}") ;;
+              "$prefix"failure)
+                echo "Portable lane (${scopes[row]}): skipped (failure)." >> "$GITHUB_STEP_SUMMARY"
+                result=1 ;;
               *) echo "::error::Invalid portable lint result for ${scopes[row]}"; exit 1 ;;
             esac
           done
 
           bindings=
-          binding_failed=0
-          if [ "$has_passing_scope" = true ] && grep -qv '^@' <<< "$selected"; then
+          if [ "${#ready[@]}" -gt 0 ] && grep -qv '^@' <<< "$selected"; then
             # Share a single binding tool across owners on this checkout.
             bindings="$(mktemp "$RUNNER_TEMP/mgt-binding-tool.XXXXXXXX")"
             trap '[ -z "$bindings" ] || rm -f "$bindings"' EXIT
             if ! bash Tools/compile_binding_tool.sh --compile "$bindings" MGTCommandContract; then
               echo "::error::Shared BindingGenerator compilation failed; running each scope for its own results."
-              binding_failed=1
+              result=1
               rm -f "$bindings"
               bindings=
             fi
           fi
 
-          # Each lane has a private HOME and temporary tree. Compile the shared
-          # content-keyed product tool before either can race its cold build.
-          if [ "${#scopes[@]}" -gt 1 ]; then bash Tools/BuildSupport/run.sh --tool-path; fi
-          workers=1
-          # Bound concurrency inside one portable job without another setup.
-          if [ "${#scopes[@]}" -ge 2 ]; then workers=2; fi
+          # Warm the shared product tool before the first concurrent use.
+          if [ "${#ready[@]}" -gt 1 ]; then bash Tools/BuildSupport/run.sh --tool-path; fi
 
-          run_lane() {
-            local lane="$1" row result=0 scope lint started outcome
-            for row in "${!scopes[@]}"; do
-              if ((row % workers != lane)); then continue; fi
-              scope="${scopes[row]}"
-              lint="${receipts[row]#*$'\t'}"
-              if [ "$lint" != success ]; then
-                echo "Portable lane ($scope): skipped ($lint)." >> "$GITHUB_STEP_SUMMARY"
-                result=1
-                continue
-              fi
-              started=$SECONDS
-              if MGT_BINDING_TOOL="$bindings" bash Tools/run_linux_checks.sh --scope "$scope" 2>&1 |
-                sed -u "s/^/[$scope] /"; then
-                outcome=success
-              else
-                outcome=failure
-                result=1
-              fi
-              echo "Portable lane ($scope) duration: $((SECONDS-started))s ($outcome)." >> "$GITHUB_STEP_SUMMARY"
-            done
-            return "$result"
-          }
-
-          result="$binding_failed"
-          if [ "$workers" -eq 1 ]; then
-            run_lane 0 || result=1
-          else
-            run_lane 0 & first=$!
-            run_lane 1 & second=$!
-            wait "$first" || result=1
-            wait "$second" || result=1
+          # Keep the original scope order and let either slot take the next
+          # verified receipt. Every scope still has its own HOME and TMPDIR.
+          # A failed check returns 1, even on exit 255, so xargs drains the
+          # remaining scopes before reporting the job failure.
+          if [ "${#ready[@]}" -gt 0 ]; then
+            printf '%s\0' "${ready[@]}" |
+              MGT_BINDING_TOOL="$bindings" xargs -0 -n 1 -P 2 bash -euo pipefail -c '
+                scope=$1
+                started=$SECONDS
+                if bash Tools/run_linux_checks.sh --scope "$scope" 2>&1 |
+                  sed -u "s/^/[$scope] /"; then
+                  outcome=success
+                else
+                  outcome=failure
+                fi
+                echo "Portable lane ($scope) duration: $((SECONDS-started))s ($outcome)." >> "$GITHUB_STEP_SUMMARY"
+                [ "$outcome" = success ]
+              ' portable || result=1
           fi
           exit "$result"
 

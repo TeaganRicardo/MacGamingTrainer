@@ -5,7 +5,7 @@ instrumented copy, but it still uses the complete production target's inputs.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 import fcntl
 import hashlib
 import json
@@ -78,7 +78,8 @@ def compile_swift(args: Sequence[str | Path], *, cwd: Path = ROOT, timeout: floa
         raise subprocess.CalledProcessError(code, args)
 
 
-def _generation(command: list[str], plan: dict, *, started_ns: int | None = None) -> str | None:
+def _generation(command: list[str], plan: dict, *, started_ns: int | None = None,
+                hash_products: bool = False) -> str | None:
     """Bind the lane's link plan to this checkout, compiler and compiled outputs."""
     toolchain = [os.environ.get(key) for key in ("DEVELOPER_DIR", "SDKROOT", "TOOLCHAINS", "SWIFT_EXEC")]
     digest = hashlib.sha256(json.dumps([command, toolchain, plan["target"]], sort_keys=True).encode())
@@ -89,7 +90,7 @@ def _generation(command: list[str], plan: dict, *, started_ns: int | None = None
         roots.add(ROOT / "Sources/Core")
         for root in roots:
             if roots.isdisjoint(root.parents):
-                files.update(root.rglob("*.swift"))
+                files.update(path for path in root.rglob("*.swift") if path.is_file())
         for path in sorted(files):
             digest.update(os.fsencode(path) + b"\0")
             digest.update(hashlib.sha256(path.read_bytes()).digest())
@@ -98,10 +99,20 @@ def _generation(command: list[str], plan: dict, *, started_ns: int | None = None
                 info = path.stat()
                 if max(info.st_mtime_ns, info.st_ctime_ns) >= started_ns:
                     return None
-        for path in [*map(Path, plan["products"]), Path(command[0])]:
+        compiler_path = Path(command[0])
+        for path in [*map(Path, plan["products"]), compiler_path]:
             info = path.stat()
+            if started_ns is not None and path == compiler_path and max(info.st_mtime_ns, info.st_ctime_ns) >= started_ns:
+                return None
+            # The large Pack archive can acquire metadata after the linker
+            # exits. Check both fixture products by content without hashing
+            # the entire SwiftPM object graph for every standalone probe.
+            identity: str | int = info.st_ctime_ns
+            if hash_products and path != compiler_path:
+                with path.open("rb") as binary:
+                    identity = hashlib.file_digest(binary, "sha256").hexdigest()
             digest.update(json.dumps([str(path), info.st_dev, info.st_ino, info.st_size,
-                                      info.st_mtime_ns, info.st_ctime_ns]).encode())
+                                      info.st_mtime_ns, identity]).encode())
     except FileNotFoundError:
         return None
     return digest.hexdigest()
@@ -167,22 +178,45 @@ def core_inputs(swiftc: str | None = None) -> tuple[list[str], list[str]]:
     return ["-package-name", package, "-I", target["importPath"]], objects
 
 
-def instrument_core(directory: Path, compiler_args: list[str], patched: Mapping[Path, Path],
-                    defines: Sequence[str]) -> tuple[list[str], list[str]]:
-    # The isolated development-worker switch and private transport fault injection
-    # require different code. Neither may ever write to the normal product graph.
+def instrument_core(directory: Path, compiler_args: list[str], defines: Sequence[str],
+                    *, fixture_session: bool) -> tuple[list[str], list[str]]:
+    """Keep private test constructors and development switches out of the product graph."""
     if sys.platform != "darwin":
         raise RuntimeError("TrainerCore requires macOS")
     from build_inputs import runtime_source_files
     sources = [path for path in runtime_source_files(ROOT, ROOT / "Sources/Core") if path.suffix == ".swift"]
-    if remaining := patched.keys() - set(sources):
-        raise ValueError(f"Not in TrainerCore: {remaining}")
-    archive = directory / "libTrainerCore.a"
-    flags = ["-package-name", "MacGamingTrainer", "-I", str(directory)]
-    compile_swift([*compiler_args, *flags, "-module-name", "TrainerCore", "-parse-as-library",
-                   "-enable-testing", "-strict-concurrency=targeted", "-warnings-as-errors",
-                   "-emit-library", "-static", "-emit-module", "-emit-module-path", directory / "TrainerCore.swiftmodule",
-                   *defines, *(patched.get(p, p) for p in sources), "-o", archive])
+    # No reuse outside an explicit, fresh Pack job. The development variant
+    # has different code and must always compile in its private directory.
+    shared = os.environ.get("MGT_PACK_FIXTURE_CORE") if fixture_session and not defines else None
+    output = Path(shared) if shared else directory
+    archive = output / "libTrainerCore.a"
+    module = output / "TrainerCore.swiftmodule"
+    flags = ["-package-name", "MacGamingTrainer", "-I", str(output)]
+    session = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
+    extension = ROOT / "tests/fixtures/swift/pack_parity/FixturePackSession.swift"
+    inputs = [*sources, extension] if fixture_session else sources
+    if fixture_session:
+        sources[sources.index(session)] = output / session.name
+    command = [*compiler_args, *flags, "-module-name", "TrainerCore", "-parse-as-library",
+               "-enable-testing", "-strict-concurrency=targeted", "-warnings-as-errors",
+               "-emit-library", "-static", "-emit-module", "-emit-module-path", str(module),
+               *defines, *map(str, sources), "-o", str(archive)]
+    plan = dict(target=os.environ.get("MGT_SWIFT_TEST_JOB_TOOLCHAIN"), sources=inputs, products=[archive, module])
+    ready = output / "session.generation"
+    with (output / "session.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if shared and ready.exists():
+            current = _generation(command, plan, hash_products=True)
+            if current and ready.read_bytes() == current.encode():
+                print("Reusing job-local Pack fixture Core", flush=True)
+                return flags, [str(archive)]
+            ready.unlink()
+        started = time.time_ns()
+        if fixture_session:
+            (output / session.name).write_bytes(session.read_bytes() + b"\n" + extension.read_bytes())
+        compile_swift(command)
+        if shared and (stamp := _generation(command, plan, started_ns=started, hash_products=True)):
+            ready.write_bytes(stamp.encode())
     return flags, [str(archive)]
 
 
@@ -201,7 +235,7 @@ def importing(directory: Path, sources: Sequence[Path], module: str) -> list[Pat
 
 def build_probe(
     profile: str, *, harness_sources: Sequence[Path], output: Path, core: bool = False,
-    patched: Mapping[Path, Path] | None = None, core_defines: Sequence[str] = (),
+    fixture_session: bool = False, core_defines: Sequence[str] = (),
     minimum: str | None = None, diagnostic_fixture: Path | None = None, flags: Sequence[str | Path] = ("-parse-as-library",),
     swiftc: str | None = None, cwd: Path = ROOT, timeout: float | None = None,
 ) -> Path:
@@ -210,9 +244,9 @@ def build_probe(
     objects: list[str] = []
     with tempfile.TemporaryDirectory(prefix="mgt-probe-") as temporary:
         folder = Path(temporary)
-        if core or patched or core_defines:
-            if patched or core_defines:
-                imports, objects = instrument_core(folder, command, patched or {}, core_defines)
+        if core or fixture_session or core_defines:
+            if fixture_session or core_defines:
+                imports, objects = instrument_core(folder, command, core_defines, fixture_session=fixture_session)
             else:
                 imports, objects = core_inputs(swiftc)
             command += imports

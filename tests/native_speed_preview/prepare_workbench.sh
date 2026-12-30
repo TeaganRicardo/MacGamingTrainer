@@ -8,7 +8,7 @@ sdk="$(xcrun --sdk macosx --show-sdk-path)"
 export SDKROOT="$sdk"
 tools="$(mktemp -d "${TMPDIR:-/tmp}/mgt-preview-tools.XXXXXXXX")"
 trap 'rm -rf "$tools"' EXIT
-declarations=("$root/Tools/BuildSupport/"{Manifest,ModuleManifestContract,MetadataJSON,SupportedBuild}.swift)
+declarations=("$root/Tools/BuildSupport/"{Manifest,ProductInputPaths,ModuleManifestContract,MetadataJSON,SupportedBuild}.swift)
 xcrun swiftc -whole-module-optimization -num-threads 4 "${declarations[@]}" "$root/Tools/BuildSupport/BuildIO.swift" \
   "$root/tests/native_speed_preview/prepare_workbench.swift" -o "$tools/prepare"
 "$tools/prepare" "$root" "$work"

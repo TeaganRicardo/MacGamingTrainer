@@ -1,0 +1,1 @@
+../BuildSupport/ProductInputPaths.swift

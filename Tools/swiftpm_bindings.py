@@ -12,8 +12,6 @@ from module_support import ROOT, load_manifest
 
 def generated(name: str, target: Path, games: list[str]) -> dict[str, bytes]:
     runtime = ROOT / "Sources/Core/Runtime"
-    if name == "TrainerBackendCore":
-        return {"TrainerJSON.swift": (runtime / "TrainerJSON.swift").read_bytes()}
     if name == "TrainerApp":
         return {"TrainerGameCatalog.generated.swift": catalog_source([load_manifest(game) for game in games]).encode()}
     if target.name != "worker":

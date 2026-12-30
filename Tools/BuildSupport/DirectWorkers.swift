@@ -36,7 +36,8 @@ enum DirectWorkers {
         }
         let backend = try BuildIO.sourceFiles(root: root, directory: root.appendingPathComponent(MGTProductInputPaths.backendSources))
         let adapter = try BuildIO.sourceFiles(root: root, directory: worker, allowExternalDirectory: true)
-        let sources = workerSharedCoreSources(root, layout: .flattened) + (backend + adapter).filter { $0.pathExtension == "swift" }
+        let shared = MGTProductInputPaths.workerCoreSources.map { root.appendingPathComponent($0) }
+        let sources = shared + (backend + adapter).filter { $0.pathExtension == "swift" }
         return Inputs(sources: sources, binding: try workerBinding(manifest: raw, module: module, layout: .flattened))
     }
 

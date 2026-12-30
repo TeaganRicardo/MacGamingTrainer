@@ -27,6 +27,11 @@ bash Tools/run_macos_checks.sh --scope core --overlap-offline
 Both runners accept `all` or one owner. Keep a shared assertion with its
 owner and exercise the game-specific behavior through the Pack.
 
+Linux starts up to two scopes in one job. Each free slot picks up the
+next scope in plan order. A failed lint skips its scope and fails the job.
+Other scopes still run and report their own results. Missing or mismatched
+lint receipts fail verification before tests start.
+
 The macOS runner runs tests serially by default. CI uses `--overlap-offline`
 to run one [listed headless test](../../Tools/run_macos_checks.sh) at a time
 alongside the foreground tests. Each background test gets a private `HOME`
@@ -60,6 +65,13 @@ The final gate checks both the plan and the result of the preview step.
 A single Mac job may also mount two signed candidates concurrently.
 Each candidate keeps its own temporary directories and completion check.
 The combined install and released-data upgrade have separate checks.
+
+When both the Pack model and signed mount need the same test-only session
+constructor, the Pack job compiles that Core once in a private runner
+directory. Its source, compiler, SDK, flags and outputs must still match at
+reuse. The directory is never part of an Actions cache, product or release.
+Development probes and released compatibility checks use separate builds.
+Run the mount script with Python assertions enabled, including in local runs.
 
 A shared fixture can be imported by tests on a different platform. The
 router follows those imports before choosing platform-specific owners.

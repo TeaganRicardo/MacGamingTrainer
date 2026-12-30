@@ -3,6 +3,8 @@
 # reach real saves or ~/Library. Only git-tracked tests run.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 2
+# Python fixtures use assert for required checks, including in child processes.
+unset PYTHONOPTIMIZE
 
 usage() { echo "usage: run_linux_checks.sh [--scope <all|core|@native|@sdk|@tool|module_id>]" >&2; exit 2; }
 scope="${MGT_CI_SCOPE:-all}"

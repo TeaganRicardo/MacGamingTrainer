@@ -6,17 +6,9 @@ typealias MGTBuildManifest = MGTModuleManifestContract
 
 /// Source roots shared by the production recipes and the CI producer plan.
 /// Keep recipe facts here, not a separate CI-specific list of game IDs.
-enum MGTProductInputPaths {
+extension MGTProductInputPaths {
     static let coreSources = "Sources/Core"
     static let appSources = ["Sources/App.swift", "Sources/ProductMigrations.swift"]
-    static let workerCoreSources = [
-        "Sources/Core/Runtime/TrainerJSON.swift",
-        "Sources/Core/Runtime/BackendWire.swift",
-        "Sources/Core/Runtime/WorkbenchState.swift",
-        "Sources/Core/Runtime/TrainerTargetExecutable.swift",
-        "Sources/Core/Save/TrainerSaveRequest.swift",
-    ]
-    static let backendSources = "Sources/Backend"
     static let mailboxHeaders = "Native/CommandMailbox"
     static let macWorkerHeaders = mailboxHeaders + "/SwiftClient"
     static let linuxWorkerHeaders = "Native/LinuxWorker"

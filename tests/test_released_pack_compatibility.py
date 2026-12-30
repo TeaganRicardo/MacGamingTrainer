@@ -5,6 +5,8 @@ from dataclasses import asdict, replace
 import hashlib
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,6 +23,15 @@ from released_pack_compatibility import (
 
 class ReleasedCompatibilityTests(unittest.TestCase):
     payload = b"independently recorded archive bytes"
+
+    def test_direct_mounts_require_python_assertions(self):
+        # This step runs after the Mac test driver in its own process.
+        script = Path(__file__).with_name("stage5_pack_parity.py")
+        for flag in ("-O", "-OO"):
+            with self.subTest(flag=flag):
+                result = subprocess.run([sys.executable, flag, script, "--help"], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("requires Python assertions", result.stderr)
 
     def pin(self, game: str = "fixture") -> ReleasePin:
         revision = "a" * 40
