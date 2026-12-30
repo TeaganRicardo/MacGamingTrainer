@@ -4,6 +4,51 @@ import SwiftUI
 
 @MainActor
 struct LocalizationBehaviorTest {
+    private static func checkPackConnectionText(_ strings: TrainerLocalizationStore) {
+        let pack = StubModule.offlinePack()
+        let details: [(String, [String], String, String)] = [
+            ("awaitingDetect", [], "等待检测", "Awaiting Detection"),
+            ("buildDetail", ["38284"], "构建 38284", "Build 38284"),
+            ("buildDetailWithPID", ["38284", "47"], "构建 38284 · PID 47", "Build 38284 · PID 47"),
+            ("versionDetail", ["1.2"], "版本 1.2", "Version 1.2"),
+            ("versionDetailWithPID", ["1.2", "47"], "版本 1.2 · PID 47", "Version 1.2 · PID 47"),
+        ]
+        for (name, arguments, chinese, english) in details {
+            let key = "host.status.\(name)"
+            let report: [String: Any] = [
+                "connected": true, "controls": [:],
+                "status": ["key": "host.status.running"],
+                "detail": ["key": key, "arguments": arguments] as [String: Any],
+            ]
+            pack.applyBackendPayload(["workbench": report])
+            let text = pack.connectionDetailText
+            precondition(pack.statusTitle == TrainerTextToken(key: "host.status.running"))
+            precondition(text == TrainerTextToken(key: key, arguments: arguments))
+            precondition(strings.localized(text.key, language: .zhCN, arguments: text.arguments) == chinese)
+            precondition(strings.localized(text.key, language: .en, arguments: text.arguments) == english)
+        }
+        // Statuses beyond Core's fallbacks are supplied by Packs. Keep
+        // checking the shared vocabulary via the same path a Pack uses.
+        for name in ["running", "notRunning", "notInstalled", "incompatible", "restartRequired",
+                     "backendStopped", "exiting", "operable", "awaitingScene", "mainMenu", "run"] {
+            let key = "host.status.\(name)"
+            let report: [String: Any] = ["connected": false, "status": ["key": key], "controls": [:]]
+            pack.applyBackendPayload(["workbench": report])
+            let text = TrainerTextToken(key: key)
+            precondition(pack.statusTitle == text && pack.connectionDetailText == text)
+            for language: TrainerPresentationLanguage in [.zhCN, .en] {
+                precondition(strings.localized(key, language: language) != key)
+            }
+        }
+        // A new observation without any text must drop the previous status.
+        for connected in [true, false] {
+            let report: [String: Any] = ["connected": connected, "controls": [:]]
+            pack.applyBackendPayload(["workbench": report])
+            let expected = TrainerTextToken(key: connected ? "host.connected" : "host.disconnected")
+            precondition(pack.statusTitle == expected && pack.connectionDetailText == expected)
+        }
+    }
+
     static func main() {
         // InMemoryDefaults (tests/fixtures/swift) keeps this harness off the
         // real preferences directory; a real suite there cannot be cleaned up
@@ -11,6 +56,7 @@ struct LocalizationBehaviorTest {
         let defaults = InMemoryDefaults()
 
         let missingValue = TrainerLocalizationStore(defaults: defaults)
+        checkPackConnectionText(missingValue)
         precondition(missingValue.language == .zhCN, "missing preference must default to zh-CN")
         precondition(missingValue.localized("host.gameLibrary") == "游戏库", "zh-CN must load from the bundled strings table")
         precondition(missingValue.localized("host.language") == "语言", "zh-CN language menu must load from the bundled table")
