@@ -5,7 +5,6 @@ import SwiftUI
 /// Game modules own item meaning and validation; Core owns row proportions so
 /// disconnected and empty states align across modules.
 package enum TrainerManagedRowLayout {
-    package static let rowSpacing = TrainerTheme.inlineGroupSpacing
     package static let trailingActionWidth: CGFloat = 132
 
     package static func numericAdjustmentWidth(
@@ -22,20 +21,4 @@ package enum TrainerManagedRowLayout {
         48 + pickerWidth + compactActionWidth + 2 * TrainerTheme.inlinePairSpacing
     }
 
-    package static func trailingControlsWidth(
-        compactActionWidth: CGFloat,
-        pickerWidth: CGFloat,
-        fieldWidth: CGFloat = TrainerTheme.standard.inlineFieldWidth
-    ) -> CGFloat {
-        numericAdjustmentWidth(
-            compactActionWidth: compactActionWidth,
-            fieldWidth: fieldWidth
-        )
-            + pickerAdjustmentWidth(
-                compactActionWidth: compactActionWidth,
-                pickerWidth: pickerWidth
-            )
-            + trailingActionWidth
-            + 2 * rowSpacing
-    }
 }
