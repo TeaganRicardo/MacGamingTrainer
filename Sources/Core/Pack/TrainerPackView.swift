@@ -14,6 +14,7 @@ struct TrainerPackView: View {
         VStack(alignment: .leading, spacing: theme.pageSpacing) {
             ForEach(model.workbench.sections) { TrainerPackSection(model: model, section: $0) }
         }
+        .trainerLocalizedFields(localization)
         .sheet(isPresented: $sheets.shortcutSettingsPresented) { TrainerPackShortcutSettings(model: model) }
         .sheet(isPresented: $sheets.management.profilesPresented) {
             TrainerPackProfiles(model: model, help: model.workbench.management?.profiles?.help ?? "")
@@ -313,7 +314,7 @@ extension TrainerTextField.Completion {
         guard changed else { return text }
         do { send(try parse(text)) } catch {
             let reason = (error as? TrainerPackRejection)?.reason ?? TrainerTextToken(key: "host.percent.invalid")
-            return rejected(message: localization.string(reason), restoring: restoringOnRejection ? reading() : nil)
+            return rejected(reason, localization: localization, restoring: restoringOnRejection ? reading() : nil)
         }
         return reading()
     }

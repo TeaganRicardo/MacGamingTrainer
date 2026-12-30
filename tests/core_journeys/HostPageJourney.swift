@@ -6,6 +6,121 @@ private enum AlphaPageProbe: PageProbeID { static let id = "alpha_ui_fixture" }
 private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 
 @MainActor
+private func verifyLocalizedNumberRejection() {
+    final class Values: ObservableObject {
+        @Published var draft = "100"
+        @Published var unavailable = false
+        var attempts: [String] = []
+        var accepted: [Double] = []
+    }
+    // Like a raw metric, this field has no localized title or placeholder
+    // that would otherwise force its native view to refresh.
+    struct FixedMetric: View {
+        @State private var draft = "1"
+        let names: TrainerLocalizationStore
+        var body: some View {
+            TrainerTextField(title: "—", text: $draft, onCommit: { edit in
+                let bounds = 0...10
+                guard let value = TrainerCountField.integer(edit.text, bounds: bounds) else {
+                    return edit.rejected(TrainerCountField.rejection(bounds), localization: names)
+                }
+                return String(value)
+            })
+        }
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        @EnvironmentObject var names: TrainerLocalizationStore
+        let percent: GamePackWorkbench.Percent
+        var body: some View {
+            VStack {
+                FixedMetric(names: names).trainerLocalizedFields(names)
+                TrainerNumberField(numeric: .percent(percent.field), text: $values.draft, placeholder: "100",
+                                   enabled: !values.unavailable, onCommit: { edit in
+                    values.attempts.append(edit.text)
+                    return edit.finished(showing: "100", localization: names, parse: percent.parse) {
+                        values.accepted.append($0)
+                    }
+                })
+                .environment(\.trainerUnavailableFieldHelp, values.unavailable ? names.string("host.readback.unavailable") : nil)
+            }
+        }
+    }
+    let declaration = Data(#"{"minimum":10,"maximum":500,"factor":true}"#.utf8)
+    let percent = try! JSONDecoder().decode(GamePackWorkbench.Percent.self, from: declaration)
+    let values = Values(), names = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(values: values, percent: percent).environmentObject(names))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 240, height: 100),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func number(_ title: String, in view: NSView) -> TrainerTextField.Field? {
+        if let field = view as? TrainerTextField.Field, field.placeholderString == title { return field }
+        return view.subviews.lazy.compactMap { number(title, in: $0) }.first
+    }
+    waitWindow(host, message: "mounted numeric editors") { number("100", in: host) != nil && number("—", in: host) != nil }
+    let field = number("100", in: host)!, metric = number("—", in: host)!
+    func enter(_ text: String, in field: NSTextField) -> NSTextView {
+        guard window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else {
+            fail("could not focus numeric editor")
+        }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        return editor
+    }
+    let correction = TrainerTextToken(key: "host.percent.legacyFactor", arguments: ["200"])
+    let english = names.string(correction)
+    let countRange = TrainerCountField.rejection(0...10)
+    enter("11", in: metric).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    enter("２ｘ", in: field).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    waitWindow(host, message: "full-width factor rejected with a percent correction") {
+        field.presentation == .invalid && field.toolTip == english && english.contains("200%")
+            && metric.toolTip == names.string(countRange)
+    }
+    names.language = .zhCN
+    let chinese = names.string(correction)
+    waitWindow(host, message: "rejection follows the current language") {
+        field.toolTip == chinese && chinese != english && chinese.contains("200%")
+            && metric.toolTip == names.string(countRange)
+    }
+    values.unavailable = true
+    waitWindow(host, message: "unavailable reason supersedes earlier validation") {
+        !field.isEnabled && field.toolTip == names.string("host.readback.unavailable")
+    }
+    let replacement = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    host.rootView = Panel(values: values, percent: percent).environmentObject(replacement)
+    waitWindow(host, message: "the unavailable reason follows the new localization store") {
+        !field.isEnabled && field.toolTip == replacement.string("host.readback.unavailable")
+    }
+    values.unavailable = false
+    waitWindow(host, message: "re-enabling restores the localized correction") {
+        field.isEnabled && field.presentation == .invalid && field.toolTip == english && field.stringValue == "２ｘ"
+    }
+    let editor = enter("５６", in: field)
+    replacement.language = .zhCN
+    waitWindow(host, message: "language changes preserve the active draft") {
+        field.toolTip == chinese && field.currentEditor() === editor && editor.string == "５６"
+    }
+    editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    check(field.toolTip == chinese && values.draft == "２ｘ" && values.attempts == ["２ｘ"] && values.accepted.isEmpty,
+          "Escape restores the same error in the new language without replaying validation")
+    enter("２００％", in: field).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    waitWindow(host, message: "valid correction clears feedback and completes once") {
+        field.toolTip == nil && values.draft == "100" && values.accepted == [2] && values.attempts == ["２ｘ", "２００％"]
+    }
+    values.unavailable = true
+    waitWindow(host, message: "a valid value still explains why editing is unavailable") {
+        field.toolTip == replacement.string("host.readback.unavailable")
+    }
+    values.unavailable = false
+    waitWindow(host, message: "re-enabling the valid field leaves old errors cleared") {
+        field.isEnabled && field.toolTip == nil && field.stringValue == "100" && values.accepted == [2]
+    }
+}
+
+@MainActor
 private func verifyMetricReflow() {
     final class Values: ObservableObject {
         @Published var pointSize: CGFloat = 14
@@ -575,6 +690,7 @@ func verifyRetainedHostPages() {
     check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "s", "English duration unit changed")
     check(TrainerStatMetricUnit.count.suffix(using: localization).isEmpty, "Count must remain unitless")
     check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
+    verifyLocalizedNumberRejection()
     verifyMetricReflow()
     verifyLocalizedMetricLayout()
     localization.language = .zhCN

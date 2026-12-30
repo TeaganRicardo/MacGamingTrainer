@@ -300,7 +300,8 @@ private struct TrainerPackInput: View {
                     guard generation == model.inputGeneration(input, in: row) else { return model.startText(input, in: row) }
                     let control = model.resolvedInput(input, in: row)
                     guard let value = try? count.parse(edit.text, floor: control?.minimum, ceiling: control?.ceiling) else {
-                        return edit.rejected(message: localization.string(count.rejection(floor: control?.minimum, ceiling: control?.ceiling)), restoring: model.startText(input, in: row))
+                        let reason = count.rejection(floor: control?.minimum, ceiling: control?.ceiling)
+                        return edit.rejected(reason, localization: localization, restoring: model.startText(input, in: row))
                     }
                     return TrainerJSONNumericInput.plainNumberText(value)
                 }

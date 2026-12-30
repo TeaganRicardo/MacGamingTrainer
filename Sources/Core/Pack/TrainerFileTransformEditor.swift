@@ -148,7 +148,7 @@ struct TrainerFileTransformEditor: View {
             guard min <= max else { return completion.text }
             let bounds = min...max
             guard let value = TrainerCountField.integer(completion.text, bounds: bounds) else {
-                return completion.rejected(message: localization.string(TrainerCountField.rejection(bounds)))
+                return completion.rejected(TrainerCountField.rejection(bounds), localization: localization)
             }
             return String(value)
         })
@@ -160,7 +160,7 @@ struct TrainerFileTransformEditor: View {
         let binding = numberBinding(rule, defaultText: input.editable(percent.value))
         let explanation = localization.string(tool.key("percentMeaning.\(percent.meaning.rawValue)"),
                                               arguments: [input.display(percent.value)])
-        let range = localization.string(tool.key("percentRange"), arguments: percent.rangeLabels)
+        let range = TrainerTextToken(key: tool.key("percentRange"), arguments: percent.rangeLabels)
         return VStack(alignment: .trailing, spacing: TrainerTheme.inlinePairSpacing) {
             HStack(spacing: TrainerTheme.inlinePairSpacing) {
                 if let inputText = draft.numbers[rule.id], let value = rule.parseNumber(inputText),
@@ -174,11 +174,10 @@ struct TrainerFileTransformEditor: View {
                     do {
                         return input.editable(try input.parse(completion.text))
                     } catch TrainerPercentField.InputError.legacyFactor(let replacement) {
-                        let message = localization.string(tool.key("percentLegacyFactor"),
-                                                          arguments: [replacement])
-                        return completion.rejected(message: message)
+                        let message = TrainerTextToken(key: tool.key("percentLegacyFactor"), arguments: [replacement])
+                        return completion.rejected(message, localization: localization)
                     } catch {
-                        return completion.rejected(message: range)
+                        return completion.rejected(range, localization: localization)
                     }
                 })
                 Text("%").foregroundStyle(.secondary)
@@ -192,7 +191,7 @@ struct TrainerFileTransformEditor: View {
                 .foregroundStyle(.secondary)
             }
         }
-        .help(explanation + " " + range)
+        .help(explanation + " " + localization.string(range))
     }
 
     private func exampleLabel(_ value: String, meaning: TrainerFileTransformRule.Percent.Meaning) -> String {
