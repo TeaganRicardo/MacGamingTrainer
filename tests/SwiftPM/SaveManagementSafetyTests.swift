@@ -42,6 +42,10 @@ final class SaveManagementSafetyTests: XCTestCase {
         try service.listState()["pendingRestore"] as? SaveObject
     }
 
+    private func observeQueue(_ service: CoreSaveService) throws -> String {
+        try XCTUnwrap(pending(service)?["observationId"] as? String)
+    }
+
     private func leftovers(_ service: CoreSaveService) throws -> [SaveObject] {
         try XCTUnwrap(service.listState()["leftovers"] as? [SaveObject])
     }
@@ -284,6 +288,83 @@ final class SaveManagementSafetyTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: service.staged), marker)
             XCTAssertEqual(try Data(contentsOf: claim), intent)
         }
+    }
+
+    func testCancellationBindsQueuedRestoreAndAllInterruptedClaims() throws {
+        let f = try Fixture(home, "queue-review", hot: true)
+        let first = try f.service.backup(), second = try f.service.backup()
+        let service = try stopped(f)
+        _ = try f.service.restore(first.id, preserve: true)
+        let initial = try observeQueue(service)
+        _ = try f.service.restore(second.id, preserve: true)
+        let queued = try Data(contentsOf: service.staged)
+        func stale(_ observation: String?) {
+            expect("staged_changed", "host.save.error.stagedChanged") {
+                _ = try service.manage(.cancelStaged(observationID: observation))
+            }
+            XCTAssertEqual(try? Data(contentsOf: service.staged), queued)
+        }
+        stale(initial)
+        stale(nil) // An older Host listed this queue before its bare request.
+
+        let beforeClaim = try observeQueue(service)
+        let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-one.json")
+        let other = service.saveRoot.appendingPathComponent(".staged-restore-applying-two.json")
+        try queued.write(to: claim)
+        stale(beforeClaim)
+        let beforeSecond = try observeQueue(service)
+        try Data("{".utf8).write(to: other)
+        stale(beforeSecond)
+        let beforeEdit = try observeQueue(service)
+        try Data("?".utf8).write(to: other)
+        stale(beforeEdit)
+        let beforeRemoval = try observeQueue(service)
+        try FileManager.default.removeItem(at: claim)
+        stale(beforeRemoval)
+        let beforeReplacement = try observeQueue(service)
+        try Data("?".utf8).write(to: other, options: .atomic)
+        stale(beforeReplacement)
+        XCTAssertEqual(try Data(contentsOf: other), Data("?".utf8))
+
+        let current = try observeQueue(service)
+        stale(beforeReplacement)
+        let reply = try service.manage(.cancelStaged(observationID: current))
+        let operation = try XCTUnwrap(reply["operation"] as? SaveObject)
+        XCTAssertEqual(operation["cancelled"] as? Bool, true)
+        XCTAssertEqual(operation["observationId"] as? String, current)
+        XCTAssertNil(try saveStat(other))
+        XCTAssertNil(try saveStat(service.staged))
+    }
+
+    func testManualRetryAndCancelRejectAnIdenticalRestagedRestore() throws {
+        let f = try Fixture(home, "same-queue-review", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        _ = try f.service.restore(backup.id, preserve: true)
+        let service = try stopped(f)
+        let previous = try observeQueue(service)
+        let bytes = try Data(contentsOf: service.staged)
+        // Staging the same backup twice in one second can produce identical bytes.
+        try bytes.write(to: service.staged, options: .atomic)
+        for action: TrainerSaveRequest in [
+            .applyStaged(id: backup.id, observationID: previous), .applyStaged(id: backup.id),
+            .cancelStaged(observationID: previous), .cancelStaged
+        ] {
+            expect("staged_changed", "host.save.error.stagedChanged") { _ = try service.manage(action) }
+            XCTAssertEqual(try service.live(f.key).data(), f.value(7))
+            XCTAssertEqual(try Data(contentsOf: service.staged), bytes)
+        }
+        let current = try observeQueue(service)
+        let restarted = try stopped(f)
+        expect("staged_changed", "host.save.error.stagedChanged") {
+            _ = try restarted.manage(.cancelStaged(observationID: current))
+        }
+        let reply = try service.manage(.applyStaged(id: backup.id, observationID: current))
+        let operation = try XCTUnwrap(reply["operation"] as? SaveObject)
+        XCTAssertEqual(operation["applied"] as? Bool, true)
+        XCTAssertEqual(operation["observationId"] as? String, current)
+        XCTAssertEqual(try service.live(f.key).data(), f.value(1))
+        XCTAssertNil(try saveStat(service.staged))
     }
 
     #if canImport(Darwin)

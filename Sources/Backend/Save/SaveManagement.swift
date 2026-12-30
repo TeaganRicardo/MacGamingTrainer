@@ -37,6 +37,36 @@ struct SaveManagementResult {
 extension CoreSaveService {
     var staged: URL { BackendDataLayout.stagedRestore(in: dataDirectory) }
 
+    // The displayed snapshot and second-resolution time cannot distinguish a
+    // re-stage of that snapshot, or identify every interrupted claim. Record
+    // the files actually read, including a damaged but readable claim, without
+    // keeping a descriptor or the full contents for every claim in the Worker.
+    final class StagedReview {
+        let id = saveNonce()
+        fileprivate var markers = [Data: String]()
+
+        fileprivate func record(_ url: URL, _ file: FileHandle, _ bytes: Data) throws {
+            var info = stat()
+            guard fstat(file.fileDescriptor, &info) == 0 else { throw savePOSIXError() }
+            #if os(Linux)
+            let change = info.st_ctim
+            #else
+            let change = info.st_ctimespec
+            #endif
+            markers[Data(url.lastPathComponent.utf8)] =
+                "\(info.st_dev):\(info.st_ino):\(change.tv_sec):\(change.tv_nsec):\(saveHash(bytes))"
+        }
+    }
+
+    private func requireCurrentQueue(_ id: String?, _ current: StagedReview) throws {
+        // Legacy bare calls have no prior observation on a new Worker.
+        if id == nil && observedQueue == nil { return }
+        guard let observedQueue, id == nil || id == observedQueue.id,
+              observedQueue.markers == current.markers else {
+            throw SaveFailure("staged_changed", "host.save.error.stagedChanged", "Restore queue changed since review.")
+        }
+    }
+
     // Stage and claim share one short critical section. Snapshot verification
     // and live-file I/O never run while holding this lock.
     private func withStagedLock<T>(_ body: (SaveDirectory) throws -> T) throws -> T {
@@ -79,13 +109,15 @@ extension CoreSaveService {
             .sorted { $0.path < $1.path }
     }
 
-    private func readMarker(_ url: URL) throws -> (payload: SaveObject, file: FileHandle, newer: String?) {
+    private func readMarker(_ url: URL, recording review: StagedReview? = nil) throws
+        -> (payload: SaveObject, file: FileHandle, newer: String?) {
         do {
             guard try saveStat(url)?.saveKind ?? S_IFREG == S_IFREG else { throw BackendStorageError.malformed }
             let directory = try SaveDirectory(root: saveRoot)
             let file = try directory.openFile(url.lastPathComponent)
             let bytes = try file.readToEnd() ?? Data()
             try directory.verify()
+            try review?.record(url, file, bytes)
             let payload = try BackendFiles.json(bytes)
             // Markers from before the field existed are version 1.
             return (payload, file, try BackendFiles.newerVersion(of: payload, than: 1, missing: 1))
@@ -105,10 +137,12 @@ extension CoreSaveService {
 
     // An explicit request may replace a damaged marker, but never one that a
     // later release wrote or that could not be read.
-    private func refuseNewerMarker(_ url: URL) throws {
+    private func refuseNewerMarker(_ url: URL, recording review: StagedReview? = nil) throws {
         guard try saveStat(url) != nil else { return }
         do {
-            if let version = try readMarker(url).newer { throw SaveFailure.newer("host.save.error.stagedNewer", version) }
+            if let version = try readMarker(url, recording: review).newer {
+                throw SaveFailure.newer("host.save.error.stagedNewer", version)
+            }
         } catch is BackendStorageError {}
     }
 
@@ -116,14 +150,15 @@ extension CoreSaveService {
     // published. An interrupted v1 claim still needs explicit acknowledgement.
     private func requireReplaceableQueue() throws {
         let applying = try claims()
-        try applying.forEach(refuseNewerMarker)
+        try applying.forEach { try refuseNewerMarker($0) }
         guard applying.isEmpty else {
             throw SaveFailure("staged_indeterminate", "host.save.error.stagedIndeterminate", "Previous restore interrupted.")
         }
         try refuseNewerMarker(staged)
     }
 
-    func stagedState() throws -> (pending: SaveObject?, ids: Set<String>, marker: FileHandle?) {
+    func stagedState(recording review: StagedReview? = nil) throws
+        -> (pending: SaveObject?, ids: Set<String>, marker: FileHandle?) {
         let applying = try claims()
         var ids = Set<String>(), pending: SaveObject?, marker: FileHandle?, newer: String?
         var markers = applying
@@ -131,7 +166,7 @@ extension CoreSaveService {
         for (index, url) in markers.enumerated() {
             let seen = try saveStat(url)
             do {
-                let (payload, file, version) = try readMarker(url)
+                let (payload, file, version) = try readMarker(url, recording: review)
                 for key in ["snapshotId", "previousSnapshotId"] {
                     if let value = payload[key] as? String, !value.isEmpty { ids.insert(value) }
                 }
@@ -164,7 +199,10 @@ extension CoreSaveService {
                     try BackendFiles.quarantine(url)
                     return true
                 }
-                guard current else { return try stagedState() }
+                guard current else {
+                    review?.markers.removeAll()
+                    return try stagedState(recording: review)
+                }
                 ids.removeAll()
             }
         }
@@ -176,6 +214,7 @@ extension CoreSaveService {
             var state = pending ?? [:]
             state["indeterminate"] = true
             state["indeterminateCount"] = applying.count
+            if let review, review.markers.count != markers.count { state["unreadable"] = true }
             return (state, ids, nil)
         }
         pending?["indeterminate"] = false
@@ -187,8 +226,9 @@ extension CoreSaveService {
 
     private func observeManagement() throws -> SaveManagementObservation {
         let rows = try snapshotRows(), recovery = try recoveryFolders()
-        let markers: (pending: SaveObject?, ids: Set<String>, marker: FileHandle?)
-        do { markers = try stagedState() }
+        let review = StagedReview()
+        var markers: (pending: SaveObject?, ids: Set<String>, marker: FileHandle?)
+        do { markers = try stagedState(recording: review) }
         catch let failure as SaveFailure where failure.code == "staged_unreadable" {
             // Keep the backups usable while the queue itself cannot be read.
             markers = (["unreadable": true], [], nil)
@@ -197,6 +237,10 @@ extension CoreSaveService {
         let leftoverRows = try leftovers().map(\.row)
         let interrupted = leftoverRows.filter { $0["kind"] as? String == SaveLeftover.Kind.interruptedCapture.rawValue }
         let retention = retentionState(rows: rows, recovery: recovery, interrupted: interrupted)
+        if markers.pending?["unreadable"] == nil && markers.pending?["newerSchemaVersion"] == nil {
+            markers.pending?["observationId"] = review.id
+        }
+        observedQueue = markers.pending == nil ? nil : review
         return SaveManagementObservation(snapshots: rows, retention: retention.policy, storageUsage: retention.usage,
             pendingRestore: markers.pending, pendingRestoreSnapshotIds: markers.ids.sorted(),
             recoveryPaths: recovery.map(\.savePhysicalPath), leftovers: leftoverRows,
@@ -275,14 +319,14 @@ extension CoreSaveService {
         return original.matches(try saveStat(staged))
     }
 
-    func applyStaged(expected: String?) throws -> SaveObject {
+    func applyStaged(expected: String?, observationID: String? = nil) throws -> SaveObject {
         let observed = try stagedState()
         guard let pending = observed.pending else { return ["applied": false] }
         if let version = pending["newerSchemaVersion"] { return ["applied": false, "newerSchemaVersion": version] }
         guard let marker = observed.marker else { return ["applied": false, "indeterminate": true] }
         let id = pending["snapshotId"] as! String
         var intent = pending.filter { ["snapshotId", "preserveCurrent", "stagedAt"].contains($0.key) }
-        if let expected, expected != id { return ["applied": false] }
+        if let expected, !expected.utf8.elementsEqual(id.utf8) { return ["applied": false] }
         let hot = try running()
         if hot, expected == nil || spec.restorePolicy != "hotPreferred" {
             throw SaveFailure.busy("Game is still running.")
@@ -294,8 +338,10 @@ extension CoreSaveService {
         let refusal: SaveObject? = try withStagedLock { _ in
             guard try claims().isEmpty else { return ["applied": false, "indeterminate": true] }
             guard try stagedMarkerIsCurrent(marker) else { return ["applied": false] }
-            let current = try BackendFiles.json(SaveDirectory(root: saveRoot).read(staged.lastPathComponent))
-            guard current["snapshotId"] as? String == id,
+            let review = expected == nil ? nil : StagedReview()
+            let (current, _, newer) = try readMarker(staged, recording: review)
+            if let review { try requireCurrentQueue(observationID, review) }
+            guard newer == nil, (current["snapshotId"] as? String)?.utf8.elementsEqual(id.utf8) == true,
                   current["stagedAt"] as? String == intent["stagedAt"] as? String else { return ["applied": false] }
             try FileManager.default.moveItem(at: staged, to: claim)
             BackendFiles.syncDirectory(saveRoot)
@@ -374,21 +420,28 @@ extension CoreSaveService {
             }
         case let .restore(id, preserve):
             answer.operation = try restore(id, preserve: preserve)
-        case .cancelStaged:
+        case let .cancelStaged(observationID):
             let cancelled = try ensureStorage() && withStagedLock { directory in
                 let owner = try ownRestore()
                 defer { _ = flock(owner.fd, LOCK_UN) }
                 let applying = try claims()
                 let queued = try saveStat(staged) != nil
                 guard queued || !applying.isEmpty else { return false }
-                try applying.forEach(refuseNewerMarker)
-                if queued { try refuseNewerMarker(staged) }
+                let review = StagedReview()
+                try applying.forEach { try refuseNewerMarker($0, recording: review) }
+                if queued { try refuseNewerMarker(staged, recording: review) }
+                guard review.markers.count == applying.count + (queued ? 1 : 0) else {
+                    throw SaveFailure("staged_unreadable", "host.save.error.stagedUnreadable", "Incomplete restore queue.")
+                }
+                try requireCurrentQueue(observationID, review)
                 try clearMarkers(in: directory, removeStaged: queued, applying: applying)
                 return true
             }
             answer.operation = ["cancelled": cancelled]
-        case let .applyStaged(id):
-            answer.operation = try applyStaged(expected: id)
+            if let observationID { answer.operation?["observationId"] = observationID }
+        case let .applyStaged(id, observationID):
+            answer.operation = try applyStaged(expected: id, observationID: observationID)
+            if let observationID { answer.operation?["observationId"] = observationID }
         }
         // A successful command remains committed even if its subsequent
         // inventory refresh fails; absence here differs from an empty list.

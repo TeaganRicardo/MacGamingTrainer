@@ -458,10 +458,12 @@ final class TrainerSaveManagerModel: ObservableObject {
             return matches("name", name, in: operation) && operation["deleted"] == .bool(true)
         case let .restore(id, _):
             return confirmsRestore(operation, id: id, allowStaging: true)
-        case .cancelStaged:
+        case let .cancelStaged(observation):
+            if let observation, !matches("observationId", observation, in: operation) { return false }
             guard case .bool = operation["cancelled"] else { return false }
             return true
-        case let .applyStaged(expected):
+        case let .applyStaged(expected, observation):
+            if let observation, !matches("observationId", observation, in: operation) { return false }
             if operation["applied"] == .bool(false) {
                 return operation["restore"] == nil || operation["restore"] == .null
             }

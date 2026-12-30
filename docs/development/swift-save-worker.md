@@ -44,4 +44,8 @@ An unfinished write or restore leaves evidence in the data directory's `saves` f
 - `staged-restore.json` is a restore that waits for the game to exit. Core looks for it before it starts a Worker, so moving or renaming it needs a new Host protocol version. A marker that a newer App wrote or that can't be read stays where it is. One that is damaged or has lost its backup is renamed to `staged-restore.json.corrupt-*` and shown in Save Management.
 - `.staged-restore-applying-*` means that a restore started and its outcome is unknown. It blocks both immediate and queued restores until the player clears it in Save Management. While a Worker is still applying a restore, another Worker cannot clear its claim or start a competing restore.
 
+A Worker can return an opaque `pendingRestore.observationId` with its list of backups. For a manual Retry or Cancel, pass that value back as `params.observationId` and verify the same value in `operation.observationId`. It covers all queued and interrupted restore files, including a second request for the same backup. If the Worker refuses the request, list the backups again and let the player review the current restore. Never resend the request without the ID. Automatic application on startup or game exit has no user review and takes no parameters.
+
+Older Hosts can still send a bare Cancel or a Retry with only `snapshotId`. A Worker that has already shown a pending restore checks that observation before acting. A direct legacy call on a fresh Worker has no observation to check.
+
 Two tests cover this with throwaway files: `tests/test_core_backend_swiftpm.py` stops processes in the middle of a write, and `tests/test_reference_swift_worker.py` restores a backup in a new Worker.

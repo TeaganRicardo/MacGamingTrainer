@@ -203,6 +203,7 @@
 "host.save.error.notFound" = "找不到该存档备份。";
 "host.save.error.unsupported" = "当前游戏不支持存档管理。";
 "host.save.error.stagedUnavailable" = "请退出游戏后再恢复此备份。";
+"host.save.error.stagedChanged" = "排队中的恢复已更改。请先检查当前恢复任务，再继续操作。";
 "host.save.error.stagedIndeterminate" = "上次等待恢复的结果无法确认。请先检查存档状态再继续。";
 "host.save.error.stagedUnreadable" = "无法读取排队中的恢复，已将其原样保留。请检查存档备份目录的访问权限后重试。";
 "host.save.error.stagedNewer" = "较新版本的修改器有一次恢复正在排队。请先使用支持此格式的版本应用或取消，再在此处恢复。";

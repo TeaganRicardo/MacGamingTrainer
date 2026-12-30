@@ -299,6 +299,7 @@ final class CoreSaveService {
     let dataDirectory: URL
     let running: () throws -> Bool
     var retentionWarning = ""
+    var observedQueue: StagedReview?
 
     init(gameID: String, spec: SaveManagement, dataDirectory: URL, home: URL,
          provider: any SaveProvider = DefaultSaveProvider(), running: @escaping () throws -> Bool) throws {

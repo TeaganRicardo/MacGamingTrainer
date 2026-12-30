@@ -200,9 +200,20 @@ final class ReferenceSaveArchiveTests: XCTestCase {
             XCTAssertEqual(pending["snapshotId"] as? String, id)
             XCTAssertEqual(pending["preserveCurrent"] as? Bool, true)
             XCTAssertEqual(pending["canRetryWhileRunning"] as? Bool, false)
-            let cancelled = try send(.cancelStaged)
+            let observation = try XCTUnwrap(pending["observationId"] as? String)
+            for bad: BackendValue in [.null, .bool(true), .string(""), .string(observation + "x")] {
+                XCTAssertThrowsError(try send(.cancelStaged, ["observationId": bad]))
+                XCTAssertThrowsError(try send(.applyStaged, ["snapshotId": .string(id), "observationId": bad]))
+            }
+            XCTAssertThrowsError(try send(.applyStaged, ["observationId": .string(observation)]))
+            XCTAssertThrowsError(try send(.cancelStaged, ["observationId": .string(observation), "snapshotId": .string(id)]))
+            let cancelled = try send(.cancelStaged, ["observationId": .string(observation)])
             XCTAssertTrue(cancelled["pendingRestore"] is NSNull)
             XCTAssertEqual((cancelled["operation"] as? SaveObject)?["cancelled"] as? Bool, true)
+            XCTAssertEqual((cancelled["operation"] as? SaveObject)?["observationId"] as? String, observation)
+            // An older Host sends no additional fields.
+            _ = try send(.restore, ["snapshotId": .string(id)])
+            XCTAssertTrue(try send(.cancelStaged)["pendingRestore"] is NSNull)
 
             // The policy update succeeds; only the shared follow-up inventory
             // fails because the isolated recovery directory is now a file.
