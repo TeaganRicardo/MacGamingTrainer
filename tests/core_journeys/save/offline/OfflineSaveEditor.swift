@@ -14,6 +14,7 @@ import SwiftUI
         let content = model.windowContent()
         model.open(language: .en)
         wait("initial document") { !model.busy && !model.queryLoading && model.rows.first?.name == "Amount" }
+        let previousAction = model.rows[0]
         precondition(content.canClose() && content.approveClose(.window) { _ in preconditionFailure() })
         precondition(content.approveClose(.application) { _ in preconditionFailure() })
         let cleanRevision = content.closeRevision()
@@ -126,7 +127,10 @@ import SwiftUI
         model.selectTarget("main/Slot1.json", baseline: "original")
         wait("idle retarget") { !model.busy && model.selectedTargetID == "main/Slot1.json" }
 
-        model.stage("amount", operation: "set", value: 46, workspace: model.workspaceID, baseline: "original")
+        // Same workspace, generation and entry ID, but the action value changed.
+        model.performRowAction(previousAction, workspace: model.workspaceID)
+        precondition(!model.busy, "A retained action staged its old value")
+        model.performRowAction(model.rows[0], workspace: model.workspaceID)
         var quit: Bool?
         precondition(!content.canClose() && !content.approveClose(.application) { quit = $0 })
         wait("quit sees newly staged edit") { model.confirmingClose && model.review.count == 1 }
@@ -244,9 +248,15 @@ import SwiftUI
         }
         retry("advanced")
         expectTop("advanced.root..0")
+        let previousAction = namedNativeControl(host, role: "AXButton", name: "Sample row action")!
+        let previousDetail = namedNativeControl(host, role: "AXButton", name: localization.localized("host.saveEditor.detail"))!
+        precondition(previousAction.enabled && previousDetail.enabled)
         scrollDown()
         model.nextPage()
         expectTop("advanced.root..12")
+        _ = previousAction.press()
+        _ = previousDetail.press()
+        precondition(!model.busy && model.editingRow == nil, "A control still targeted the previous page")
         scrollDown()
         model.previousPage()
         expectTop("advanced.root..0")
@@ -309,6 +319,20 @@ import SwiftUI
             model.canBrowse && model.failures["query"] == nil && model.rows.isEmpty &&
                 namedNativeControl(host, role: "AXStaticText", name: localization.localized("host.saveEditor.empty")) != nil
         }
+        // A field editor keeps the completion captured when editing began.
+        // Changing only the label must still validate its draft on focus loss.
+        editor.insertText("scalar", replacementRange: NSRange(location: 0, length: 5))
+        expectTop("数量")
+        let field = views(NSTextField.self, in: host).first { $0.isEditable && $0.stringValue == "42" }!
+        precondition(window.makeFirstResponder(field))
+        let input = field.currentEditor() as! NSTextView
+        input.insertText("invalid", replacementRange: NSRange(location: 0, length: 2))
+        let amount = model.rows[0]
+        wait("Numeric draft") { model.textDraft(amount) == "invalid" }
+        localization.language = .en
+        wait("Translated numeric field") { model.rows.first?.name == "Amount" && model.canBrowse && model.hasCurrentReview }
+        precondition(field.currentEditor() === input && window.makeFirstResponder(nil))
+        wait("Rejection of a translated numeric draft") { model.hasFailedDraft(amount) && model.hasUnsavedDrafts }
     }
 
     static func main() throws {

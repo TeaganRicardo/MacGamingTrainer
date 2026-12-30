@@ -676,11 +676,37 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         canEditRows && !hasWorkspaceLock && !queryLoading && acceptedPageScope == currentPageScope
     }
 
+    // AppKit can retain a button, menu or editor after the page changes.
+    // Even the same entry ID may now offer a different action or value.
+    private func displayedRow(_ row: TrainerSaveEditorRow, workspace captured: String?) -> TrainerSaveEditorRow? {
+        guard let captured, workspaceID?.utf8.elementsEqual(captured.utf8) == true,
+              baselineGeneration?.utf8.elementsEqual(row.baselineGeneration.utf8) == true else { return nil }
+        return rows.first { $0.id.utf8.elementsEqual(row.id.utf8) && $0.domain.utf8.elementsEqual(row.domain.utf8) }
+    }
+
+    func isCurrentRow(_ row: TrainerSaveEditorRow, workspace: String?) -> Bool {
+        displayedRow(row, workspace: workspace) == row
+    }
+
+    // A text field keeps its original binding and completion while focused.
+    // Resolve a translated label against the current row, but never reinterpret
+    // a draft as an edit of a different value, type, range or percent basis.
+    func currentScalarRow(_ row: TrainerSaveEditorRow, workspace: String?) -> TrainerSaveEditorRow? {
+        guard let current = displayedRow(row, workspace: workspace),
+              current.editable, current.operations.contains("set"), current.rowAction == nil, current.choices.isEmpty,
+              current.valueType == row.valueType, current.value == row.value,
+              current.constraints == row.constraints, current.relativePercentBasis == row.relativePercentBasis else { return nil }
+        return current
+    }
+
+    func stage(_ row: TrainerSaveEditorRow, operation: String, value: Any? = nil, workspace captured: String?) {
+        guard isCurrentRow(row, workspace: captured), canEdit(row), row.operations.contains(operation) else { return }
+        stage(row.id, operation: operation, value: value, workspace: captured, baseline: row.baselineGeneration)
+    }
+
     package func performRowAction(_ row: TrainerSaveEditorRow, workspace captured: String?) {
-        guard canEdit(row), ownsMutation(captured, row.baselineGeneration), let action = row.rowAction,
-              row.operations.contains(action.operation) else { return }
-        stage(row.id, operation: action.operation, value: action.value?.anyObject,
-              workspace: captured, baseline: row.baselineGeneration)
+        guard let action = row.rowAction else { return }
+        stage(row, operation: action.operation, value: action.value?.anyObject, workspace: captured)
     }
 
     package func browse(_ row: TrainerSaveEditorRow, workspace captured: String?) {
@@ -816,18 +842,19 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let capturedBaseline = baseline ?? baselineGeneration
         // A retained row behind the sheet must not replace an active
         // editor and silently discard its in-progress text.
-        guard editingRow == nil, canEditRows, capturedBaseline == baselineGeneration, workspaceID != nil else { return }
+        guard editingRow == nil, canEditRows, capturedBaseline == baselineGeneration, let workspaceID,
+              let source = rows.first(where: { $0.id.utf8.elementsEqual(id.utf8) }) else { return }
         perform(
             "detail",
             params: ["entryId": id, "language": language.rawValue],
             scope: "detail",
             lane: .detail
         ) { [weak self] result in
-            guard let self,
-                  let detail: DetailPayload = TrainerStructuredSaveEditorClient.decode(DetailPayload.self, from: result),
-                  detail.row.baselineGeneration == capturedBaseline,
+            guard let self, self.isCurrentRow(source, workspace: workspaceID) else { return }
+            guard let detail = TrainerStructuredSaveEditorClient.decode(DetailPayload.self, from: result),
+                  detail.row.baselineGeneration.utf8.elementsEqual(source.baselineGeneration.utf8),
                   detail.row.id.utf8.elementsEqual(id.utf8) else {
-                self?.failures["detail"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
+                self.failures["detail"] = TrainerTextToken(key: "host.saveEditor.invalidResponse")
                 return
             }
             var row = detail.row

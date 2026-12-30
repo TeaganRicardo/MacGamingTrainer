@@ -569,6 +569,11 @@ private struct TrainerSaveEditorFieldRow: View {
     private var displayValue: String { pending?.after ?? row.displayValue }
     private var editable: Bool { model.canEdit(row) }
 
+    private func openDetail() {
+        guard model.isCurrentRow(row, workspace: workspace) else { return }
+        model.detail(row.id, baseline: row.baselineGeneration)
+    }
+
     var body: some View {
         let warningHelp = row.warning.flatMap { $0.isEmpty ? nil : $0 } ?? ""
         VStack(alignment: .leading, spacing: 4) {
@@ -586,14 +591,13 @@ private struct TrainerSaveEditorFieldRow: View {
                     }
                 }
                 if row.hasDetail == true && !row.editable {
-                    TrainerSecondaryActionButton(title: text("host.saveEditor.detail"), enabled: model.canBrowse, widthRole: .sheet) {
-                        model.detail(row.id, baseline: row.baselineGeneration)
-                    }
+                    TrainerSecondaryActionButton(title: text("host.saveEditor.detail"), enabled: model.canBrowse,
+                                                 widthRole: .sheet, action: openDetail)
                 }
                 if editable && row.operations.contains("unset") {
                     TrainerOverflowMenu(enabled: editable) {
                         Button(text("host.saveEditor.unset"), role: .destructive) {
-                            model.stage(row.id, operation: "unset", workspace: workspace, baseline: row.baselineGeneration)
+                            model.stage(row, operation: "unset", workspace: workspace)
                         }
                     }
                 }
@@ -650,8 +654,7 @@ private struct TrainerSaveEditorFieldRow: View {
                 }, menuTitle: row.name, toolTip: warningHelp
             ) { value in
                 guard let index = Int(value), row.choices.indices.contains(index) else { return }
-                model.stage(row.id, operation: "set", value: row.choices[index].value.anyObject,
-                            workspace: workspace, baseline: row.baselineGeneration)
+                model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
             }
             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
         } else if !row.choices.isEmpty {
@@ -661,13 +664,7 @@ private struct TrainerSaveEditorFieldRow: View {
                     get: { row.choices.firstIndex(where: { $0.value == effectiveValue }) ?? -1 },
                     set: { index in
                         guard row.choices.indices.contains(index) else { return }
-                        model.stage(
-                            row.id,
-                            operation: "set",
-                            value: row.choices[index].value.anyObject,
-                            workspace: workspace,
-                            baseline: row.baselineGeneration
-                        )
+                        model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
                     }
                 )
             ) {
@@ -687,31 +684,29 @@ private struct TrainerSaveEditorFieldRow: View {
                 enabled: editable,
                 helpText: warningHelp ?? row.name
             ) { newValue in
-                model.stage(
-                    row.id,
-                    operation: "set",
-                    value: newValue,
-                    workspace: workspace,
-                    baseline: row.baselineGeneration
-                )
+                model.stage(row, operation: "set", value: newValue, workspace: workspace)
             }
         } else if (row.valueType == "integer" || row.valueType == "number" || row.valueType == "string"),
                   let scalar = scalarTextOrEmptyIfUnset(effectiveValue) {
             TrainerTextField(
                 title: row.name,
-                text: Binding(get: { model.textDraft(row) ?? scalar },
-                              set: { model.updateTextDraft($0.utf8.elementsEqual(scalar.utf8) ? nil : $0, row: row, workspace: workspace) }),
+                text: Binding(get: { model.textDraft(row) ?? scalar }, set: { text in
+                    guard let current = model.currentScalarRow(row, workspace: workspace) else { return }
+                    model.updateTextDraft(text.utf8.elementsEqual(scalar.utf8) ? nil : text, row: current, workspace: workspace)
+                }),
                 helpText: warningHelp,
                 onEditingChanged: { active in
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: active)
                 },
                 onCommit: { completed in
-                    guard !model.confirmingClose else { return completed.text }
+                    guard !model.confirmingClose, let current = model.currentScalarRow(row, workspace: workspace) else {
+                        return completed.text
+                    }
                     guard completed.changed || !completed.text.utf8.elementsEqual(scalar.utf8) else {
                         return model.textDraft(row) ?? (row.editorText(effectiveValue) ?? "")
                     }
                     return model.commitText(
-                        row,
+                        current,
                         completion: completed,
                         workspace: workspace,
                         localize: localization.string
@@ -730,10 +725,9 @@ private struct TrainerSaveEditorFieldRow: View {
                 title: text(row.typedText ? "host.saveEditor.editTypedText" : "host.saveEditor.editJson"),
                 enabled: editable,
                 widthRole: .sheet,
-                helpText: warningHelp
-            ) {
-                model.detail(row.id, baseline: row.baselineGeneration)
-            }
+                helpText: warningHelp,
+                action: openDetail
+            )
         }
     }
 }

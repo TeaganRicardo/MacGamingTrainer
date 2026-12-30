@@ -60,8 +60,16 @@ def browse_page(params):
         row = {"id": name, "name": name, "englishName": name, "baselineGeneration": baseline,
                "domain": domain, "owner": "", "ownerId": "entry:" + name, "group": "", "groupId": "",
                "editable": False, "valueType": "string", "displayValue": "Sample", "operations": [], "choices": []}
+        if params["query"] == "scalar" and index == 0:
+            row.update(name="数量" if params["language"] == "zh-CN" else "Amount", editable=True,
+                       valueType="integer", value=42, displayValue="42", operations=["set"])
         if domain == "advanced":
             row["navigation"] = f"folder-{index}"
+            if index == 0 and not params["query"]:
+                row.update(editable=True, valueType="integer", value=42, displayValue="42", operations=["set"],
+                           rowAction={"title": "Sample row action", "operation": "set", "value": 43})
+            if index == 1:
+                row["hasDetail"] = True
         rows.append(row)
     page = {"domain": domain if total else None, "workspaceId": workspace, "baselineGeneration": baseline,
             "rows": rows, "offset": offset, "limit": limit, "total": total}
@@ -185,6 +193,8 @@ for line in sys.stdin:
                     value="Read-only", displayValue="Read-only", editable=False, operations=[], hasDetail=True)
         payload = dict(row, id="payload", name="Payload", englishName="Payload", valueType="json",
                        value={"level": 3}, displayValue='{"level":3}')
+        if Path(__file__).with_name("unicode-inventory").exists():
+            row["rowAction"] = {"title": "Set amount", "operation": "set", "value": 46 if params["query"] else 45}
         result = {"baselineGeneration": baseline, "rows": [row, note, payload], "total": 3,
                   "offset": 0, "limit": params["limit"]}
     elif command == "save_editor_detail":
