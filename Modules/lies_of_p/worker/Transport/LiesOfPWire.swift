@@ -32,7 +32,8 @@ enum LiesOfPWire {
               !preserveSpeed || (operation == .apply && settings.speed == 1),
               settings.criticalRate.map({ (0...100).contains($0) }) ?? true,
               settings.boosts.count == 6, settings.boosts.allSatisfy({ (0...100).contains($0) }),
-              LiesOfPSettings.validSpeed(settings.speed), LiesOfPSettings.validErgoGain(settings.ergoGain), LiesOfPSettings.validSpeed(settings.damageFactor), LiesOfPSettings.validSpeed(settings.defenseFactor), LiesOfPSettings.validSpeed(settings.movementFactor), LiesOfPSettings.validSpeed(settings.guardFactor), LiesOfPSettings.validSpeed(settings.attackSpeedFactor), LiesOfPSettings.validEnemyAnimationFactor(settings.enemyAnimationFactor) else {
+              LiesOfPSettings.validSpeed(settings.speed),
+              LiesOfPMultiplier.all.allSatisfy({ $0.accepts(settings[keyPath: $0.setting]) }) else {
             throw WorkerFailure.invalid("Invalid game operation or stale character.")
         }
         // Word 3 is operation-specific. Apply encodes native as 0, percentages as 1...101.
@@ -40,7 +41,9 @@ enum LiesOfPWire {
         var words: [UInt32] = [operation.rawValue, settings.mask, Float(settings.speed).bitPattern,
                                UInt32(operand), UInt32(truncatingIfNeeded: player), UInt32(player >> 32)]
         words += settings.boosts.map { UInt32($0) }
-        words += [Float(settings.ergoGain).bitPattern,Float(settings.damageFactor).bitPattern,Float(settings.defenseFactor).bitPattern,Float(settings.movementFactor).bitPattern,Float(settings.guardFactor).bitPattern,Float(settings.attackSpeedFactor).bitPattern,Float(settings.enemyAnimationFactor).bitPattern,operation == .apply ? settings.factorLocks.rawValue | (preserveSpeed ? preserveSpeedFlag : 0) : confirmed ? 1 : 0,UInt32(truncatingIfNeeded: nonce),UInt32(nonce >> 32)]
+        words += LiesOfPMultiplier.all.map { Float(settings[keyPath: $0.setting]).bitPattern }
+        words += [operation == .apply ? settings.factorLocks.rawValue | (preserveSpeed ? preserveSpeedFlag : 0) : confirmed ? 1 : 0,
+                  UInt32(truncatingIfNeeded: nonce), UInt32(nonce >> 32)]
         return words.map(\.littleEndian).withUnsafeBytes { Data($0) }
     }
 
@@ -96,15 +99,9 @@ enum LiesOfPWire {
 
         func observation(pid: Int32, version: String) throws -> LiesOfPObservation {
             let speed = Float(bitPattern: dilation)
-            let gain = Float(bitPattern: ergoGain)
-            let damage = Float(bitPattern: damageFactor), defense = Float(bitPattern: defenseFactor)
-            let movement = Float(bitPattern: movementFactor), guardValue = Float(bitPattern: guardFactor), attackSpeed = Float(bitPattern: attackSpeedFactor)
-            let enemyAnimation = Float(bitPattern: enemyAnimationFactor)
             let token = UInt64(binding)
-            func validFactor(_ bits: UInt32, _ factor: Float, _ capability: LiesOfPEventCapabilities) -> Bool {
-                (bits != 0) == (token != 0 && capabilities & capability.rawValue != 0) &&
-                (bits == 0 || (factor.isFinite && factor >= 0.25 && factor <= 3 && (factor * 100).rounded() / 100 == factor))
-            }
+            let factors = zip(LiesOfPMultiplier.all,
+                              [ergoGain, damageFactor, defenseFactor, movementFactor, guardFactor, attackSpeedFactor, enemyAnimationFactor])
             guard let token, String(token) == binding,
                   valid <= 15,
                   capabilities & ~LiesOfPEventCapabilities.nativeEvents.rawValue == 0,
@@ -130,13 +127,12 @@ enum LiesOfPWire {
                   dilation == 0 || (speed.isFinite && speed > 0),
                   !speedOwned || (token != 0 && dilation != 0 &&
                                   capabilities & LiesOfPEventCapabilities.gameSpeed.rawValue != 0),
-                  (ergoGain != 0) == (token != 0 && capabilities & LiesOfPEventCapabilities.ergoGain.rawValue != 0),
-                  ergoGain == 0 || (gain.isFinite && gain >= 1 && gain <= 10),
-                  validFactor(damageFactor,damage,.damage),validFactor(defenseFactor,defense,.defense),
-                  validFactor(movementFactor,movement,.movement),validFactor(guardFactor,guardValue,.perfectGuard),validFactor(attackSpeedFactor,attackSpeed,.attackSpeed),
+                  factors.allSatisfy({ factor, bits in
+                      return (bits != 0) == (token != 0 && capabilities & factor.capability.rawValue != 0)
+                          && (bits == 0 || factor.acceptsNative(Float(bitPattern: bits)))
+                  }),
                   (criticalRate != nil) == (token != 0 && capabilities & LiesOfPEventCapabilities.criticalRate.rawValue != 0),
-                  criticalRate.map({ (-1...100).contains($0) }) ?? true,
-                  validFactor(enemyAnimationFactor,enemyAnimation,.enemyAnimation),enemyAnimationFactor==0 || enemyAnimation<=1 else {
+                  criticalRate.map({ (-1...100).contains($0) }) ?? true else {
                 throw BackendStorageError.malformed
             }
             func gauge(_ index: Int) throws -> LiesOfPVital? {
@@ -162,14 +158,10 @@ enum LiesOfPWire {
             result.activeAttributes = activeAttributes
             result.speed = dilation == 0 ? nil : Double(speed)
             result.speedOwned = speedOwned
-            result.ergoGainFactor = ergoGain == 0 ? nil : Double(gain)
-            result.damageFactor = damageFactor == 0 ? nil : Double(damage)
-            result.defenseFactor = defenseFactor == 0 ? nil : Double(defense)
-            result.movementFactor = movementFactor == 0 ? nil : Double(movement)
-            result.guardFactor = guardFactor == 0 ? nil : Double(guardValue)
-            result.attackSpeedFactor = attackSpeedFactor == 0 ? nil : Double(attackSpeed)
+            for (factor, bits) in factors {
+                result[keyPath: factor.reading] = bits == 0 ? nil : Double(Float(bitPattern: bits))
+            }
             result.criticalRate = criticalRate.flatMap { $0 < 0 ? nil : Int($0) }
-            result.enemyAnimationFactor = enemyAnimationFactor == 0 ? nil : Double(enemyAnimation)
             result.weightArmed=weightArmed;result.weightPending=weightPending;result.weightActive=weightActive
             result.durabilityOrdinaryVerified=durabilityOrdinaryVerified;result.lightDashObserved=lightDashObserved
             let locks = factorLocks ?? 0

@@ -159,12 +159,7 @@ struct DavePackProjection {
     }
 
     private static let everywhere: Set<String> = ["moneyMultiplier", "itemMultiplier", "noMaterialConsume", "fishFarmIgnoreDensity"]
-    private static let allFields = DaveLive.lockable.union([
-        "oxygenLevel", "oxygenCapacity", "rounds", "magazine", "drones", "traps", "wasabi", "stamina", "battery", "itemCount"
-    ])
-    private static let paired = ["oxygenLevel": "oxygen", "oxygenCapacity": "oxygen", "rounds": "ammo", "magazine": "ammo",
-        "drones": "infiniteDrones", "traps": "infiniteTraps", "wasabi": "infiniteWasabi", "stamina": "infiniteStamina",
-        "battery": "infiniteItems", "itemCount": "infiniteItems"]
+    private static let allFields = Set(DaveLive.fields).subtracting(["gameSpeed"])
 
     static func number(_ value: Float) -> BackendValue {
         // Preserve the shortest decimal that round-trips the native Float.
