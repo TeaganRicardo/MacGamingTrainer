@@ -1809,15 +1809,27 @@ final class TrainerPackModel: TrainerHostModel {
         return control
     }
 
-    private func checkBinding(_ id: String, generation: UInt64) -> () -> Bool {
-        { [weak self] in self?.admittedControl(id, generation: generation) != nil }
+    private enum RequiredReading { case none, toggle, number, numberOrNative }
+
+    private func checkBinding(_ id: String, generation: UInt64, reading: RequiredReading = .none) -> () -> Bool {
+        { [weak self] in
+            guard let control = self?.admittedControl(id, generation: generation) else { return false }
+            switch reading {
+            case .none: return true
+            case .toggle:
+                guard case .bool? = control.value else { return false }
+                return true
+            case .number: return control.value?.number != nil
+            case .numberOrNative: return control.value == .null || control.value?.number != nil
+            }
+        }
     }
 
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
                         reason: TrainerTextToken?, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(id), let chosen = chosen(id), reason == nil else { completion?(false); return }
         sendToggleIntent(id, action: action, title: title, desired: !(pendingToggles[id]?.visible ?? chosen),
-                         acknowledged: chosen, canDispatch: checkBinding(id, generation: generation),
+                         acknowledged: chosen, canDispatch: checkBinding(id, generation: generation, reading: .toggle),
                          reply: reply, failed: failed, completion: completion)
     }
 
@@ -1967,7 +1979,7 @@ final class TrainerPackModel: TrainerHostModel {
         guard generation == controlGeneration(row.id), case .percent(let percent) = row.kind,
               percent.resetsToNative, unavailableReason(row) == nil, state?.controls[row.id]?.value != .null else { completion?(false); return }
         send(row.action, with: binding(row.id), value: NSNull(), operation: row.title, interaction: .queuedEdit,
-             canDispatch: checkBinding(row.id, generation: generation), reply: reply, completion: completion)
+             canDispatch: checkBinding(row.id, generation: generation, reading: .number), reply: reply, completion: completion)
     }
     func pairedIssue(_ paired: GamePackWorkbench.PairedAction) -> TrainerTextToken? {
         if following.ending { return .busy }
@@ -2204,14 +2216,18 @@ final class TrainerPackModel: TrainerHostModel {
             completion?(false); return
         }
         guard row.kind == .speed, let acknowledged = number(row.id) else {
-            set(row.id, row.action, to: value, operation: row.title, reply: reply, failed: failed, completion: completion)
+            let native = if case .percent(let percent) = row.kind { percent.resetsToNative } else { false }
+            set(row.id, row.action, to: value, operation: row.title,
+                canDispatch: checkBinding(row.id, generation: generation, reading: native ? .numberOrNative : .number),
+                reply: reply, failed: failed, completion: completion)
             return
         }
         guard newestSpeed(row) != value else { completion?(false); return }
         let request = TrainerDesiredIntents.enqueue(value, in: &pendingSpeed, acknowledged: acknowledged)
         // The slider already shows the outcome of each step.
         send(row.action, with: binding(row.id), value: BackendValue(number: value).foundation, operation: row.title,
-             interaction: .queuedEdit, announceSuccess: false, canDispatch: checkBinding(row.id, generation: generation),
+             interaction: .queuedEdit, announceSuccess: false,
+             canDispatch: checkBinding(row.id, generation: generation, reading: .number),
              reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingSpeed) }
@@ -2227,7 +2243,7 @@ final class TrainerPackModel: TrainerHostModel {
                      reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard number(id)?.bitPattern != value.bitPattern else { completion?(false); return }
         // Deferred and pre-entry edits supply their own owner checks.
-        let check = canDispatch ?? checkBinding(id, generation: controlGeneration(id))
+        let check = canDispatch ?? checkBinding(id, generation: controlGeneration(id), reading: .number)
         send(action, with: binding(id), value: BackendValue(number: value).foundation, operation: operation,
              interaction: .queuedEdit, announceSuccess: announceSuccess, canDispatch: check, started: started,
              reply: reply, failed: failed, completion: completion)

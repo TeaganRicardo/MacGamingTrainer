@@ -81,7 +81,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     func report(blocked: Bool = false, owner: String? = nil, selected: String? = "A",
                 latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false,
                 subject: [String: Any]? = nil, other: String = "B",
-                update: (id: String, fields: [String: Any])? = nil, connected: Bool = false) {
+                update: (id: String, fields: [String: Any])? = nil, withoutReading: String? = nil,
+                connected: Bool = false) {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
             "pick": ["latched": latched],
@@ -99,6 +100,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
         if refused { controls["pick"]?["issue"] = ["key": "stub.disabled"] }
         if let update { controls[update.id]?.merge(update.fields) { _, new in new } }
+        if let withoutReading { controls[withoutReading]?["value"] = nil }
         if let owner { for id in controls.keys where id != "choice" { controls[id]?["binding"] = ["item": owner] } }
         model.applyBackendPayload(["workbench": ["connected": connected, "controls": controls]])
         guard model.state != nil else { fail("invalid queue fixture report") }
@@ -162,6 +164,33 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
     }
     guard let select = model.workbench.rows.first(where: { $0.id == "subject" }) else { fail("missing select row") }
+    // The control can keep its binding but lose the reading required for editing.
+    func refreshed(_ id: String, to value: Any?, edit: (UInt64) -> Void) -> Int {
+        report(owner: "same")
+        let before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in
+            if let value { report(owner: "same", update: (id, ["value": value])) }
+            else { report(owner: "same", withoutReading: id) }
+        })
+        edit(model.controlGeneration(id))
+        guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("missing-reading edit did not settle") }
+        return edits().count - before
+    }
+    guard let speed = model.workbench.speed, let factor = row.multiplier,
+          let rate = model.workbench.rows.first(where: { $0.id == "rate" }) else { fail("fixture controls missing") }
+    let writes = [
+        refreshed(row.id, to: nil) { model.toggle(row, generation: $0) },
+        refreshed(row.id, to: 1) { model.toggle(row, generation: $0) },
+        refreshed(speed.id, to: nil) { model.set(speed, to: 1.1, generation: $0) },
+        refreshed(factor.id, to: nil) { model.setMultiplier(factor, to: 1.3, title: row.title, generation: $0) },
+        refreshed(rate.id, to: nil) { model.set(rate, to: 1.1, generation: $0) },
+        refreshed(rate.id, to: nil) { model.resetNative(rate, generation: $0) },
+        refreshed(rate.id, to: NSNull()) { model.resetNative(rate, generation: $0) },
+        refreshed(rate.id, to: NSNull()) { model.set(rate, to: 1.1, generation: $0) },
+        refreshed(select.id, to: nil) { model.select("B", in: select, generation: $0) },
+    ]
+    guard writes == [0, 0, 0, 0, 0, 0, 0, 1, 1] else { fail("queued edits lost their readings: \(writes)") }
+
     func queuedSelection(_ choices: [[String: Any]], value: String = "A", refused: Bool = false,
                          owner: String? = "same", replacement: String? = "same", pick: String = "B",
                          initial: String = "A") -> Int {
