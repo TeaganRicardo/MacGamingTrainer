@@ -18,7 +18,7 @@ from module_support import load_manifest  # noqa: E402
 from product_support import load_selection  # noqa: E402
 
 # 1. Single-folder module layout and declared resources.
-check_pack_contract("hades", swift_module="Hades", namespace="hades", lua=("backend/runtime.lua",))
+tables = check_pack_contract("hades", swift_module="Hades", namespace="hades", lua=("backend/runtime.lua",))
 # The resident script and its reward definitions must agree with the next Worker.
 resident = load_manifest("hades").runtime.host_capabilities.resident_resources
 assert {"backend/runtime.lua", "data/world_catalog.json"}.issubset(resident)
@@ -90,5 +90,12 @@ assert "diagnostics" in declared and "observe_status" in declared
 core_diagnostics = (ROOT / "Sources/Core/Host/TrainerDiagnosticsService.swift").read_text(encoding="utf-8")
 assert 'case "factor": return argument.number.flatMap' in core_diagnostics
 assert "TrainerPercentField.gameSpeed.display($0)" in core_diagnostics
+
+# A missing speed reading doesn't tell us whether the game is connected.
+for language, entries in tables["hades"].items():
+    assert entries["hades.diagnostics.speed"] == entries["hades.gameSpeed"], language
+    for suffix, target in (("speedDesired", "1.25×"), ("speedDesiredPercent", "125%")):
+        detail = entries["hades.diagnostics.detail." + suffix].format(target.removesuffix("×"))
+        assert target in detail and "not attached" not in detail.lower() and "未附加" not in detail, detail
 
 print("hades_module_contracts_ok")

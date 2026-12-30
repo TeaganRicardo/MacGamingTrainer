@@ -14,8 +14,6 @@ export SDKROOT="$SDK"
 SWIFTC="$(xcrun --find swiftc)"
 # Without -j the Swift driver runs one compile job at a time.
 SWIFT_JOBS="$(sysctl -n hw.activecpu)"
-CLANG="$(xcrun --find clang 2>/dev/null || true)"
-[[ -n "$CLANG" ]] || { echo "Xcode developer tools must provide clang." >&2; exit 1; }
 
 # --typecheck uses the same product metadata and Swift compiler preflight as
 # the distributable build, but never emits a binary, signs, or publishes a
@@ -91,21 +89,13 @@ manifest_field() {
     "$BUILD_TOOL" manifest-field "$NORMALIZED_MANIFEST" "$1"
 }
 
-MODULE_IDS="$(manifest_field moduleIDs)"
-if [[ "$(manifest_field swiftWorkerIDs)" != "$MODULE_IDS" ]]; then
-    echo "The App build requires a Swift worker for every selected module and cannot package Python or LLDB." >&2
-    exit 1
-fi
-read -r -a GAME_IDS <<< "$MODULE_IDS"
 SELECTION_ID="$(manifest_field id)"
-ACTIVE_GAME_ID="$SELECTION_ID"
+[[ "$SELECTION_ID" == core-only ]] || { echo "App builds require a Core-only selection." >&2; exit 1; }
 ARCHITECTURES_RAW="$(manifest_field frontend.architectures)"
 MIN_MACOS="$(manifest_field frontend.minimumMacOS)"
 APP_BUNDLE_ID="$(manifest_field app.bundleIdentifier)"
 APP_NAME="$(manifest_field app.displayName)"
 EXECUTABLE="$(manifest_field app.executable)"
-REQUIRES_DEBUGGER_ENTITLEMENT="$(manifest_field buildRequirements.debuggerEntitlement)"
-ENTITLEMENTS_REL="$(manifest_field buildRequirements.entitlements)"
 
 [[ -n "$APP_NAME" && "$APP_NAME" != *'/'* ]] || { echo "Invalid app display name from module manifest." >&2; exit 1; }
 [[ -n "$APP_BUNDLE_ID" ]] || { echo "Missing app bundle identifier." >&2; exit 1; }
@@ -133,7 +123,7 @@ source "$ROOT/Tools/build_app_products.sh"
 build_app_products
 if [[ "$BUILD_MODE" == typecheck ]]; then
     record_build_timing "swift-typecheck"
-    printf 'Validated Swift product catalog and typechecked %s for %s (%s).\n' \
+    printf 'Validated Core App inputs and typechecked %s for %s (%s).\n' \
         "$APP_NAME" "$BUILD_SELECTION" "${ARCHITECTURES[*]}"
     exit 0
 fi
@@ -168,38 +158,12 @@ fi
 
 record_build_timing "package-runtime"
 
-# Stage the selected backend and module resources from the same runtime plan.
+# Keep the empty inventories expected by older Apps and the archive verifier.
 "$BUILD_TOOL" stage-runtime "$NORMALIZED_MANIFEST" "$ROOT" "${CONTENTS}/Resources"
-if [[ -z "$MODULE_IDS" ]]; then mkdir -p "$MODULES" "$CONTENTS/Helpers"; fi
-
-TIME_WARP_ROOT="$ROOT/Native/ProcessTimeWarp"
-NATIVE_SIGN_LIST="$GENERATED_DIR/native-signing-paths"
-: > "$NATIVE_SIGN_LIST"
-
-for game_id in ${GAME_IDS[@]+"${GAME_IDS[@]}"}; do
-    module_manifest="$GENERATED_DIR/$game_id.normalized.json"
-    "$BUILD_TOOL" validate-module "$game_id" --json > "$module_manifest"
-    module_source_rel="$("$BUILD_TOOL" manifest-field "$module_manifest" moduleDirectory)"
-    needs_time_warp="$("$BUILD_TOOL" manifest-field "$module_manifest" buildRequirements.processTimeWarp)"
-    native_args=(
-        --output-dir "$MODULES/$game_id/native"
-        --defer-signing
-        --clang "$CLANG" --sdk "$SDK"
-        --minimum-macos "$MIN_MACOS" --architectures "${ARCHITECTURES[@]}"
-    )
-    if [[ "$needs_time_warp" == "1" ]]; then
-        "$BUILD_TOOL" build-native "$module_manifest" \
-            "$TIME_WARP_ROOT" "$GENERATED_DIR" --process-time-warp \
-            "${native_args[@]}" >> "$NATIVE_SIGN_LIST"
-        native_args+=(--process-time-warp-helper "$MODULES/$game_id/native/libMGTTimeWarp.dylib")
-    fi
-    "$BUILD_TOOL" build-native "$module_manifest" \
-        "$ROOT/$module_source_rel" "$GENERATED_DIR" \
-        "${native_args[@]}" >> "$NATIVE_SIGN_LIST"
-done
+mkdir -p "$MODULES" "$CONTENTS/Helpers"
 "$BUILD_TOOL" write-game-modules "$NORMALIZED_MANIFEST" "${CONTENTS}/Resources/GAME_MODULES.json"
 
-printf '%s\n' "$ACTIVE_GAME_ID" > "${CONTENTS}/Resources/ACTIVE_GAME_ID"
+printf '%s\n' "$SELECTION_ID" > "${CONTENTS}/Resources/ACTIVE_GAME_ID"
 record_build_timing "backend-and-native"
 
 find "$MODULES" -type f -exec chmod 644 {} +
@@ -210,29 +174,8 @@ plutil -lint "${CONTENTS}/Info.plist" >/dev/null
 # com.apple.provenance and file-provider provenance/fpfs attributes untouched.
 "$BUILD_TOOL" clean-signing-metadata "$APP" --staging-root "$DIST"
 
-# Sign the declared native libraries after the single metadata pass.
-while IFS= read -r native_code; do
-    codesign --force --sign - --timestamp=none "$native_code"
-    codesign --verify --strict "$native_code"
-done < "$NATIVE_SIGN_LIST"
-"$BUILD_TOOL" sign-swift-workers "$NORMALIZED_MANIFEST" "$CONTENTS"
-
-if [[ -n "$ENTITLEMENTS_REL" ]]; then
-    ENTITLEMENTS="$GENERATED_DIR/product-entitlements.plist"
-    "$BUILD_TOOL" merge-entitlements "$NORMALIZED_MANIFEST" "$ROOT" "$ENTITLEMENTS"
-    codesign --force --sign - --entitlements "$ENTITLEMENTS" --timestamp=none "$APP"
-else
-    codesign --force --sign - --timestamp=none "$APP"
-fi
+codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --deep --strict "$APP"
-
-if [[ "$REQUIRES_DEBUGGER_ENTITLEMENT" == "1" ]]; then
-    SIGN_INFO="$(codesign -d --entitlements :- "$APP" 2>&1 || true)"
-    if ! printf '%s' "$SIGN_INFO" | grep -q 'com.apple.security.cs.debugger'; then
-        echo "The active game module requires com.apple.security.cs.debugger, but the built app does not have it." >&2
-        exit 1
-    fi
-fi
 
 # Validate the complete candidate while the previous published App is still
 # untouched. Publication performs its own copied-bundle signature and identity
@@ -247,7 +190,7 @@ cat <<MSG
 Built:
   $PUBLISH_APP
 Game modules:
-  ${MODULE_IDS:-Core only}
+  Core only
 Architectures:
   ${ARCHITECTURES[*]}
 

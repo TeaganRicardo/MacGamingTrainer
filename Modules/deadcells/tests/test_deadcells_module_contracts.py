@@ -20,7 +20,12 @@ from test_tool_pack_manifest_contract import native_resource_paths  # noqa: E402
 
 # 1. The module-owned source declaration is independent of the Core-only App.
 manifest = module_support.load_manifest("deadcells")
-check_pack_contract("deadcells", swift_module="DeadCells", namespace="deadcells")
+tables = check_pack_contract("deadcells", swift_module="DeadCells", namespace="deadcells")
+# Loading, overwriting and deleting a future-format profile all return this
+# notice. The assurance that the file was preserved applies to all three.
+for language, entries in tables["deadcells"].items():
+    status = "unchanged" if language == "en" else "未更改"
+    assert status in entries["deadcells.error.profileNewerFormat"], language
 assert manifest.frontend is None
 assert manifest.requirements.swift_worker is True
 assert manifest.requirements.debugger_entitlement is True

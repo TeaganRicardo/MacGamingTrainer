@@ -20,8 +20,7 @@ let commonTargets: [Target] = [
     .target(name: "TrainerCore", path: "Sources/Core", swiftSettings: strict),
     .executableTarget(name: "TrainerApp", dependencies: ["TrainerCore"],
                       path: "Sources", exclude: ["Core", "Backend"], sources: ["App.swift", "ProductMigrations.swift"],
-                      swiftSettings: strict, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")],
-                      plugins: bindings),
+                      swiftSettings: strict, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")]),
     .plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: [.product(name: "BindingGenerator", package: "tools")]),
     // The two links keep this private storage module separate from the
     // Worker-specific state sources and compile the originals directly.

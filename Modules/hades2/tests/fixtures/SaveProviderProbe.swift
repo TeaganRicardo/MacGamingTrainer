@@ -138,7 +138,7 @@ func saveProvider() throws {
         let resolved = try provider.resolve(roots: ["main": home.appendingPathComponent("main")], declared: local)
         precondition(resolved == local.map(\.key), "Save resolution changed declared membership for \(path)")
         let key = Hades2SaveProvider.defaultSource(files)
-        let snapshot = provider.describeSnapshot(files: local, createdAt: CommandLine.arguments[2])
+        let snapshot = provider.describeSnapshot(files: local, createdAt: "2026-12-13T01:25:13Z")
         results.append(["source": key?.identity as Any, "snapshot": snapshot as Any])
     }
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: results))

@@ -4,20 +4,15 @@ from pathlib import Path
 
 from swift_worker_sources import shared_worker_sources, worker_binding
 from command_metadata import parse_command_contract
-from generate_game_binding import binding_source, catalog_source
 from generate_module_commands import render_manifest_commands
 from manifest_contract import GameModuleManifest, read_module_manifest
-from module_support import ROOT, load_manifest
+from module_support import ROOT
 
 
-def generated(name: str, target: Path, games: list[str]) -> dict[str, bytes]:
-    runtime = ROOT / "Sources/Core/Runtime"
-    if name == "TrainerApp":
-        return {"TrainerGameCatalog.generated.swift": catalog_source([load_manifest(game) for game in games]).encode()}
+def generated(target: Path) -> dict[str, bytes]:
     if target.name != "worker":
-        module = load_manifest(target.parent.name)
-        return {"GameBinding.generated.swift": binding_source(module, swift_worker=True).encode()}
-
+        raise ValueError("Binding generation requires a Worker directory.")
+    runtime = ROOT / "Sources/Core/Runtime"
     path = target.parent / "module.json"
     raw = read_module_manifest(path)
     manifest = GameModuleManifest.from_declaration(path, raw, layout="source")

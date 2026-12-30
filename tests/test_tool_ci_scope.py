@@ -1360,8 +1360,30 @@ def check_independent_pack_routes(root: Path) -> None:
     write("Modules/gamma/tests/pack_parity/prepare.py", "from test_live_commands import peer")
     cross = commit()
     write(live, "from fixtures.live_fixture import peer")
-    commit()
+    last = commit()
     check(cross, packs=("alpha", "gamma"), scopes=("alpha", "gamma"))
+
+    # A Core journey compiled directly by its owner is independent of the
+    # directory shared with the mounted Pack harness. Keep actual consumers.
+    labels = "Resources/Localization/en.lproj/Host.strings"
+    journey = "tests/core_journeys/Launch.swift"
+    shared_view = "tests/fixtures/swift/ViewportFixture.swift"
+    write("tests/test_core.py", MAC + 'source = ROOT / "tests/core_journeys/Launch.swift"\n')
+    write("tests/stage5_pack_parity.py", 'views = (ROOT / "tests/fixtures/swift").glob("*.swift")\n')
+    write(journey, "enum Launch {}")
+    write(shared_view, "enum Common {}")
+    start = commit()
+    check(last, packs=all_packs, scopes=("core",))
+    write(journey, "enum Launch { case success }")
+    write(labels, '"owner" = "App";')
+    private = commit()
+    check(start, app=True, scopes=("core",))
+    write(shared_view, "enum Common { case mounted }")
+    write(labels, '"owner" = "Core App";')
+    commit()
+    check(private, app=True, packs=all_packs, scopes=("core",))
+    mixed = planned(root, private, "--artifacts")
+    assert "mounted pack parity" in mixed["reason"] and labels not in mixed["reason"], mixed
 
 
 def check_core_independence(root: Path) -> None:

@@ -26,11 +26,16 @@ def main():
             ROOT / "Tools/BuildSupport/SupportedBuild.swift", ROOT / "Tools/BuildSupport/BuildManifest.swift",
             "-o", binary,
         ], check=True)
-        cases = [("TrainerApp", ROOT / "Sources")]
+        cases = []
+        refused = subprocess.run([binary, ROOT, scratch / "catalog", "TrainerApp", ROOT / "Sources"],
+                                 capture_output=True, text=True)
+        assert refused.returncode != 0 and not (scratch / "catalog").exists(), refused
         # No pack can be compiled into the App. Every independent Worker
         # must still match its source manifest and the Python generator.
         graph = json.loads(subprocess.check_output(["swift", "package", "--package-path", ROOT, "dump-package"], text=True))
         storage = next(target for target in graph["targets"] if target["name"] == "TrainerBackendCore")
+        app = next(target for target in graph["targets"] if target["name"] == "TrainerApp")
+        assert not app.get("pluginUsages")
         assert not storage.get("pluginUsages")
         assert {(ROOT / storage["path"] / source).resolve(strict=True) for source in storage["sources"]} == {
             ROOT / "Sources/Backend/State/BackendFiles.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
@@ -43,6 +48,7 @@ def main():
             folder = ROOT / "Modules" / game
             worker, = products[game + "-worker"]
             assert ROOT / targets[worker] == folder / "worker"
+            assert next(t for t in graph["targets"] if t["name"] == worker)["pluginUsages"]
             cases.append((worker, folder / "worker"))
             rejected = scratch / "rejected" / game
             refused = subprocess.run([binary, ROOT, rejected, "TrainerApp", ROOT / "Sources", game],
@@ -55,7 +61,7 @@ def main():
             output = scratch / str(index)
             command = [str(binary), str(ROOT), str(output), name, str(target)]
             subprocess.run(command, check=True)
-            expected = generated(name, target, [])
+            expected = generated(target)
             actual = {p.name: p.read_bytes() for p in output.glob("*.swift")}
             assert actual == expected, (name, set(actual) ^ set(expected))
             mtimes = {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")}
@@ -82,7 +88,7 @@ def main():
             assert (result.returncode == 0) == expect_success, result.stderr
             return result.stderr
         run()
-        expected = generated("ReferenceFixtureWorker", module / "worker", [])
+        expected = generated(module / "worker")
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
         # A source export can contain directories whose names end in .swift
         # and generated scratch files. Only production source files belong in
@@ -116,7 +122,7 @@ def main():
                     value["numeric"]["toggleId"] = "doesNotExist"
             metadata.write_text(json.dumps(rows))
             try:
-                generated("ReferenceFixtureWorker", module / "worker", [])
+                generated(module / "worker")
             except ValueError:
                 pass
             else:
@@ -127,7 +133,7 @@ def main():
         rows[0]["timeoutSeconds"] = 12.5
         metadata.write_text(json.dumps(rows))
         run()
-        expected = generated("ReferenceFixtureWorker", module / "worker", [])
+        expected = generated(module / "worker")
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
 
         # The last of repeated keys is effective, including escaped keys in
@@ -142,7 +148,7 @@ def main():
         locale_path = module / locale
         locale_path.write_text('{"entries": {}, ' + locale_path.read_text().lstrip()[1:])
         run()
-        expected = generated("ReferenceFixtureWorker", module / "worker", [])
+        expected = generated(module / "worker")
         assert (output / "WorkerBinding.swift").read_bytes() == expected["WorkerBinding.swift"]
 
         # In a checkout the index selects names, but the working tree owns the bytes.

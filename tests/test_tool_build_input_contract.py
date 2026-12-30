@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from command_metadata import parse_command_contract
 from module_inventory import discover_module_ids
-from package_app import app_build_identity
+from package_app import app_build_identity, prepare_swift_inputs
 from verify_module_build import _verify_linked_host_modules
 
 
@@ -319,6 +319,7 @@ def test_static_development_package():
                 for kind, edge in dependency.items() if kind in {"byName", "target"}}
 
     assert dependencies("TrainerApp") == {"TrainerCore"}
+    assert not targets["TrainerApp"].get("pluginUsages")
     for name in ("TrainerCore", "TrainerBackendCore", "MGTMailboxClient"):
         assert not dependencies(name), (name, dependencies(name))
     for worker in ["ReferenceFixtureWorker", *worker_targets]:
@@ -678,13 +679,6 @@ def test_native_direct_inputs_and_worker_routes():
             path.write_text(actual)
             return actual_json
 
-        def files(folder):
-            return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*.swift")}
-
-        def lists(folder, generated):
-            return {p.name: [str(Path(line).relative_to(generated)) if Path(line).is_relative_to(generated) else line
-                            for line in p.read_text().splitlines()] for p in folder.glob("*.txt")}
-
         exported = work / "module-only export"
         reference = create_swift_project(exported)
         assert not (exported / "Package.swift").exists() and not (exported / "app.json").exists()
@@ -742,15 +736,56 @@ def test_native_direct_inputs_and_worker_routes():
             )
             assert refused.returncode == 2 and "requires a Swift worker" in refused.stderr, refused
             assert not denial.exists() and not rejected_resources.exists()
-        old_gen, old_lists = case / "old-generated", case / "old-lists"
-        generated, source_lists = case / "generated", case / "source-lists"
-        oracle(ROOT, "generate_game_binding.py", ",".join(selected["moduleIDs"]), "--module-sources", old_gen)
-        expected = oracle(ROOT, "package_app.py", "prepare-swift-inputs", manifest, ROOT, old_gen, old_lists)
-        actual = call(ROOT, "prepare-swift-inputs", manifest, ROOT, generated, source_lists)
-        assert actual == expected and files(generated) == files(old_gen)
-        assert lists(source_lists, generated) == lists(old_lists, old_gen)
-        assert set(files(generated)) == {Path("TrainerApp/TrainerGameCatalog.generated.swift")}
+        old_lists, source_lists = case / "expected-lists", case / "source-lists"
+        expected = oracle(ROOT, "package_app.py", "prepare-swift-inputs", manifest, ROOT, old_lists)
+        actual = call(ROOT, "prepare-swift-inputs", manifest, ROOT, source_lists)
+        assert actual == expected
         assert set(source_lists.iterdir()) == {source_lists / "TrainerApp.txt", source_lists / "TrainerCore.txt"}
+        # Foundation can spell the macOS temporary directory as /var or
+        # /tmp while pathlib spells it /private/var or /private/tmp.
+        def inputs(path):
+            return [Path(line).resolve(strict=True) for line in path.read_text().splitlines()]
+
+        for path in source_lists.iterdir():
+            assert inputs(path) == inputs(old_lists / path.name)
+        assert inputs(source_lists / "TrainerApp.txt") == [
+            (ROOT / "Sources/App.swift").resolve(strict=True),
+            (ROOT / "Sources/ProductMigrations.swift").resolve(strict=True),
+        ]
+        # A stale plan must fail before writing lists, even if it calls a
+        # bundled module TrainerCore or hides it behind an App dependency.
+        layout = selected["frontend"]["swift"]["modules"]
+        invalid_modules = [
+            [layout[0], {"role": "game", "name": "Unselected"}, layout[1]],
+            [{**layout[0], "sources": ["Sources/Backend"]}, layout[1]],
+            [layout[0], {**layout[1], "dependencies": ["TrainerCore", "Unselected"]}],
+            [layout[1], layout[0]],
+            [layout[0], {**layout[1], "gameID": MODULE_ID}],
+        ]
+        front = selected["frontend"]
+        swift = front["swift"]
+        invalid_frontends = [{"swift": {**swift, "modules": items}} for items in invalid_modules]
+        invalid_frontends += [{"swift": {**swift, "packageName": "Legacy"}}, {"architectures": []},
+                              {"architectures": ["arm64", "arm64"]}, {"minimumMacOS": "invalid"}]
+        invalid_requirements = [{"debuggerEntitlement": True}, {"processTimeWarp": True},
+                                {"processTimeWarp": 0}, {"entitlements": ["unexpected"]}]
+        changes = [{"moduleIDs": [MODULE_ID]}, {"swiftWorkerIDs": [MODULE_ID]},
+                   {"pythonModuleIDs": []}, {"appResources": ["unexpected"]}]
+        changes.extend({"frontend": {**front, **change}} for change in invalid_frontends)
+        changes.extend({"buildRequirements": {**selected["buildRequirements"], **change}}
+                       for change in invalid_requirements)
+        rejected_lists = case / "rejected-lists"
+        for change in changes:
+            rejected_plan.write_text(json.dumps({**selected, **change}))
+            call(ROOT, "prepare-swift-inputs", rejected_plan, ROOT, rejected_lists, success=False)
+            assert not rejected_lists.exists(), change
+            try:
+                prepare_swift_inputs(rejected_plan, ROOT, rejected_lists)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"Python planner accepted an invalid Core plan: {change}")
+            assert not rejected_lists.exists(), change
         first = discover_module_ids(ROOT)[0]
         call(ROOT, "product-selection", ":core", "--swift-worker", first, success=False)
         # The real standalone Worker has no bundled frontend.
