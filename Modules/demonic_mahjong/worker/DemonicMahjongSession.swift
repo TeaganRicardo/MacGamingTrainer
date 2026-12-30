@@ -167,6 +167,15 @@ final class DemonicMahjongSession {
 
     typealias Observation = (DemonicMahjongTarget.Status, DemonicMahjongNativeStatus?, BackendTargetScope)
 
+    func passiveObservation() -> Observation {
+        #if canImport(Darwin)
+        if let connected, let mailbox, !mailbox.tainted, !mailbox.receiptPending, target.current(connected) {
+            return (.verified, runtime.observed, .process(Int(connected.lifetime.pid)))
+        }
+        #endif
+        return (target.independentStatus(), nil, .independent)
+    }
+
     func status() throws -> Observation {
         #if canImport(Darwin)
         if let connected, mailbox != nil {
@@ -723,11 +732,12 @@ final class DemonicMahjongSession {
         return independentIntent()
     }
 
-    func disconnect(requestID: String, until deadline: ContinuousClock.Instant, resetDesired: Bool) throws {
+    func disconnect(requestID: String, until deadline: ContinuousClock.Instant, resetDesired: Bool) throws -> BackendTargetScope {
         if resetDesired {
             stage(DemonicMahjongSettings(), explicit: Set(DemonicMahjongSettings.Key.allCases))
         }
         #if canImport(Darwin)
+        let scope: BackendTargetScope = connected.map { .process(Int($0.lifetime.pid)) } ?? .independent
         // A normal disconnect confirms release of active effects. Native
         // lease loss independently clears guards and restores owned speed.
         // Local-only release remains available even if readback fails.
@@ -748,8 +758,12 @@ final class DemonicMahjongSession {
             do { _ = try clearEffects(requestID: requestID, until: deadline, resetDesired: resetDesired) }
             catch { close(); throw error }
         }
-        #endif
         try release()
+        return scope
+        #else
+        try release()
+        return .independent
+        #endif
     }
 
     private func release() throws {

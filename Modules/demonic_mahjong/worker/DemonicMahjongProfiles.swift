@@ -18,6 +18,8 @@ struct DemonicMahjongProfiles {
         catch { throw BackendStorageError.invalidPayload }
     }
 
+    func count() throws -> Int { try store.list().count }
+
     func run(_ action: ProfileCommandAction, params: [String: Any], current: DemonicMahjongSettings)
         throws -> (result: [String: Any], loaded: DemonicMahjongSettings?) {
         var loaded: DemonicMahjongSettings?

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "demonic_mahjong",
   "displayName": "Demonic Mahjong",
-  "packVersion": "0.0.1",
+  "packVersion": "1.0.0",
   "protocolVersion": 1,
   "commandContract": {
     "metadata": "commands.json",
@@ -19,10 +19,6 @@
     "debuggerEntitlement": true,
     "entitlements": "signing/trainer-entitlements.plist"
   },
-  "app": {
-    "bundleIdentifier": "com.gao.macgamingtrainer.demonic-mahjong",
-    "displayName": "Mac Gaming Trainer - Demonic Mahjong"
-  },
   "targetApplication": {
     "processName": "Demonic Mahjong",
     "executablePathSuffix": "Demonic Mahjong.app/Contents/MacOS/Demonic Mahjong",
@@ -33,6 +29,7 @@
     "recoversLostOutcomes": true,
     "quitResetSettingsPaths": [],
     "presentationKeyPrefix": "demonicMahjong.",
+    "sidebarIconResource": "SidebarIcon.icns",
     "workbench": "workbench.json"
   },
   "appResources": [
@@ -41,12 +38,16 @@
       "destination": "workbench.json"
     },
     {
-      "source": "demonic_mahjong.en.json",
+      "source": "presentation/Localization/demonic_mahjong.en.json",
       "destination": "demonic_mahjong.en.json"
     },
     {
-      "source": "demonic_mahjong.zh-CN.json",
+      "source": "presentation/Localization/demonic_mahjong.zh-CN.json",
       "destination": "demonic_mahjong.zh-CN.json"
+    },
+    {
+      "source": "presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
     },
     {
       "source": "@supportedBuild/installed_source_hashes.json",

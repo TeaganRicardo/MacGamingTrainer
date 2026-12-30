@@ -149,6 +149,18 @@ final class DemonicMahjongTarget {
 
     #endif
 
+    func preparationState() -> String {
+        #if canImport(Darwin) && arch(arm64)
+        guard let install = installation() else { return "absent" }
+        guard (try? verifyInstalled(TrainerTargetExecutable(install.executable.path))) != nil else {
+            return "incompatible"
+        }
+        return signature(install).inspect().state.rawValue
+        #else
+        return "unsupported"
+        #endif
+    }
+
     func maintenanceAvailability() -> (prepare: Bool, restore: Bool) {
         #if canImport(Darwin) && arch(arm64)
         guard let install = installation(),

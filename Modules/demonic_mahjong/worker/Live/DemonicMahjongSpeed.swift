@@ -68,7 +68,7 @@ enum DemonicMahjongSpeed {
                         desiredPoints: Int) {
         if !state.connected {
             state.controls["gameSpeed"] = .init(value: BackendValue(number: Double(desiredPoints) / 100),
-                readback: .init(kind: .configured))
+                readback: .init(kind: .setting))
             return
         }
         let actual = state.connected ? status?.speed.flatMap { value in

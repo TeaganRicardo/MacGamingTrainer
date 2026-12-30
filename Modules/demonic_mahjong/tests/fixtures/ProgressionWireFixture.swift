@@ -235,7 +235,7 @@ enum ProgressionWireFixture {
         let allSpirit=fullCatalog(prefix:"LingYong",eligibility:true)
         let allRelic=fullCatalog(prefix:"Relic",eligibility:true)
         let allOffering=fullCatalog(prefix:"Offering",eligibility:false)
-        let locale=try JSONSerialization.jsonObject(with:Data(contentsOf:module.appendingPathComponent("demonic_mahjong.en.json"))) as! [String:Any]
+        let locale=try JSONSerialization.jsonObject(with:Data(contentsOf:module.appendingPathComponent("presentation/Localization/demonic_mahjong.en.json"))) as! [String:Any]
         let localization=locale["entries"] as? [String:String] ?? locale["strings"] as? [String:String] ?? [:]
         let tileIDs=localization.keys.compactMap{key -> Int32? in
             let prefix="demonicMahjong.tileCollection."

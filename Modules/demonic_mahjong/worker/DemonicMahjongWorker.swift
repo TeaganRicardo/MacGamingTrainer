@@ -7,6 +7,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
     private let session: DemonicMahjongSession
     private let saves: WorkerSave<DemonicMahjongSaveCodec>
     private let profiles: DemonicMahjongProfiles
+    private let diagnostics = WorkerDiagnosticsReport()
     private let itemNames: DemonicMahjongInventory.NameTerms
     private let relicTerms: DemonicMahjongMapRelics.IDTerms
     private let inventoryCatalog: DemonicMahjongSavedInventory.Catalog
@@ -33,6 +34,9 @@ final class DemonicMahjongWorker: WorkerAdapter {
         mode == MahjongDirectBootstrap.mode ? MahjongDirectBootstrap.serve() : 64
     }
 
+    func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
+        diagnostics.configure(identity: identity)
+    }
     func close() { session.close(); saves.editor.close() }
     func recoverOutcome(requestID: String) throws -> Bool {
         errorState = nil
@@ -176,7 +180,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .status, .launch, .connect, .disconnect, .localDisconnect, .prepare, .restore,
+        case .status, .diagnostics, .launch, .connect, .disconnect, .localDisconnect, .prepare, .restore,
              .disableAll, .localDisableAll, .quit, .localQuit:
             guard request.params.isEmpty else { throw WorkerFailure.invalid("Unsupported command parameters") }
         default: break // Mutations validate their own exact operands.
@@ -203,11 +207,26 @@ final class DemonicMahjongWorker: WorkerAdapter {
                 action = request.params["goldMultiplierOwner"] != nil ? try DemonicMahjongGoldMultiplier.Request(request.params).mutation() : nil
             default: throw WorkerFailure.invalid("Invalid trainer setting")
             }
-            return reply(try session.setPreference(delta, action: action, requestID: request.id, until: deadline),
-                shortcutFeedback: action == nil ? .deferred : nil)
+            let observation = try session.setPreference(delta, action: action, requestID: request.id, until: deadline)
+            let feedback: WorkbenchState.ShortcutFeedback?
+            if action == nil {
+                feedback = delta.key.boolean && delta.points == 0 ? .disabled : .deferred
+            } else if delta.key.boolean {
+                let enabled = delta.points == 1
+                let active = observation.1.flatMap { delta.key.observedActive($0) }
+                if !enabled {
+                    feedback = active == true ? .unconfirmed : .disabled
+                } else {
+                    feedback = active == true ? .enabled : .deferred
+                }
+            } else {
+                feedback = nil
+            }
+            return reply(observation, shortcutFeedback: feedback)
         }
         switch command {
         case .status: return reply(try session.status())
+        case .diagnostics: return diagnose()
         case .launch:
             try target.launch()
             return reply((.unknown, nil, .observation))
@@ -220,15 +239,23 @@ final class DemonicMahjongWorker: WorkerAdapter {
             session.close()
             return reply((target.independentStatus(), nil, .observation))
         case .disconnect, .quit:
-            try session.disconnect(requestID: request.id, until: request.replyDeadline(timeout: command.timeout),
-                                   resetDesired: command == .quit)
-            return reply((target.independentStatus(), nil, .observation))
+            let scope = try session.disconnect(requestID: request.id, until: request.replyDeadline(timeout: command.timeout),
+                                               resetDesired: command == .quit)
+            return reply((target.independentStatus(), nil, scope))
         case .localDisconnect, .localDisableAll, .localQuit:
-            return reply(session.localCleanup(resetDesired: command != .localDisconnect))
+            return reply(session.localCleanup(resetDesired: command != .localDisconnect),
+                         shortcutFeedback: command == .localDisableAll ? .unconfirmed : nil)
         case .restoreSettings:
             return reply(try session.restoreSettings(request.params))
         case .disableAll:
-            return reply(try session.disableAll(requestID: request.id, until: request.replyDeadline(timeout: command.timeout)))
+            let observation = try session.disableAll(requestID: request.id, until: request.replyDeadline(timeout: command.timeout))
+            let feedback: WorkbenchState.ShortcutFeedback
+            if let native = observation.1, native.runtimeReady {
+                feedback = session.desiredSettings.isSatisfied(status: native) ? .disabled : .unconfirmed
+            } else {
+                feedback = .deferred
+            }
+            return reply(observation, shortcutFeedback: feedback)
         case .setProfileCurrency:
             let edit = try DemonicMahjongProgression.CurrencyRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -287,7 +314,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         case .clearCorpsePoison:
             let edit = try DemonicMahjongCorpsePoison.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .setOneHealth:
             let edit = try DemonicMahjongChallenge.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -322,7 +349,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         case .altarReroll:
             let edit = try DemonicMahjongAltar.ForceRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .spiritGrowth, .spiritCharge:
             let kind = DemonicMahjongSpiritProgress.Kind(rawValue: command.rawValue)!
             let edit = try DemonicMahjongSpiritProgress.Request(kind: kind, params: request.params)
@@ -348,7 +375,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         case .refreshShop:
             let edit = try DemonicMahjongShop.RefreshRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .setMapEconomy:
             let edit = try DemonicMahjongEconomy.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -392,6 +419,29 @@ final class DemonicMahjongWorker: WorkerAdapter {
         body.profiles = try result["profiles"].map(BackendValue.init)
         body.shortcuts = try result["shortcuts"].map(BackendValue.init)
         return TypedWorkerReply(body: body, target: receipt.target)
+    }
+
+    private func diagnose() -> any WorkerResponse {
+        let (state, native, scope) = session.passiveObservation()
+        let connected = native?.runtimeReady == true
+        let usable = connected || state == .verified || state == .absent
+        let detailKey = "demonicMahjong.status." + (connected ? "connected" : state.rawValue)
+        var checks: [[String: Any]] = [
+            ["id": "game", "name": "demonicMahjong.diagnostics.game", "ok": usable, "detail": detailKey]
+        ]
+        for (name, count) in [("profiles", try? profiles.count()), ("saves", try? saves.service.resolve().count)] {
+            let key = "demonicMahjong.diagnostics." + name
+            checks.append(["id": name, "name": key, "ok": count != nil,
+                           "detail": count == nil ? "demonicMahjong.diagnostics.unreadable" : key + ".count",
+                           "detailArguments": count.map { [String($0)] } ?? []])
+        }
+        let reportState: [String: Any] = [
+            "runtime": connected ? "connected" : state.rawValue,
+            "connected": connected,
+            "preparation": target.preparationState(),
+            "settings": session.desiredSettings.fields.mapValues(\.foundation),
+        ]
+        return WorkerReply(["diagnostics": diagnostics.make(checks: checks, state: reportState)], scope: scope).wireResponse
     }
 
 }

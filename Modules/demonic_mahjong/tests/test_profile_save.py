@@ -58,8 +58,10 @@ def run():
         binary = base / "save-fixture"
         build_probe("demonic_mahjong_save", harness_sources=sources, output=binary,
                     flags=["-parse-as-library", *flags])
-        env = dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps(
-            [str(p) for p in MODULE.glob("demonic_mahjong.*.json")]))
+        env = dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps([
+            str(MODULE / "presentation/Localization/demonic_mahjong.en.json"),
+            str(MODULE / "presentation/Localization/demonic_mahjong.zh-CN.json"),
+        ]))
         result = subprocess.run([binary, base, MODULE / "module.json"], env=env,
                                 capture_output=True, text=True, timeout=40)
         print(result.stdout, end="")

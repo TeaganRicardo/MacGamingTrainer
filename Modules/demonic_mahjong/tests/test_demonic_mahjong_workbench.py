@@ -184,7 +184,7 @@ def check_worker_numeric_roundtrip(root: Path, binary: Path, pack_manifest: Path
         wb150 = r150["result"]["workbench"]
         assert wb150["settings"][setting_key] == 150
         assert wb150["controls"][control_id]["value"] == 1.5
-        assert wb150["controls"][control_id]["readback"] == {"kind": "configured"}
+        assert wb150["controls"][control_id]["readback"] == {"kind": "setting"}
         assert wb150["shortcutFeedback"] == "deferred"
         assert r150_again["result"]["workbench"] == wb150
 

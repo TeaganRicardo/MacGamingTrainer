@@ -33,9 +33,10 @@ def check_supported_build() -> None:
 
 def check_command_flags() -> None:
     rules = {row["name"]: row for row in json.loads((MODULE / "commands.json").read_text(encoding="utf-8"))}
-    assert rules["status"]["pureObservation"] is True
-    assert rules["status"]["requiresTrustedTarget"] is False
-    assert rules["status"]["requiresTargetOwnership"] is False
+    for name in ("status", "diagnostics"):
+        assert rules[name]["pureObservation"] is True, name
+        assert rules[name]["requiresTrustedTarget"] is False, name
+        assert rules[name]["requiresTargetOwnership"] is False, name
     for name in ("prepare", "restore"):
         assert rules[name]["requiresTrustedTarget"] is False, name
         assert rules[name]["requiresTargetOwnership"] is True, name
@@ -44,6 +45,56 @@ def check_command_flags() -> None:
         assert rules[name]["requiresTrustedTarget"] is False, name
         assert rules[name]["supportsOfflineIntent"] is False, name
         assert rules[name]["requiresTargetOwnership"] is ownership, name
+
+
+def check_standard_layout_and_workbench() -> None:
+    manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
+    assert "app" not in manifest, "Legacy top-level app block must not ship in standalone packs"
+    assert manifest["hostCapabilities"].get("sidebarIconResource") == "SidebarIcon.icns"
+    assert (MODULE / "presentation/SidebarIcon.icns").is_file()
+    assert (MODULE / "presentation/Localization/demonic_mahjong.en.json").is_file()
+    assert (MODULE / "presentation/Localization/demonic_mahjong.zh-CN.json").is_file()
+    assert not (MODULE / "demonic_mahjong.en.json").exists()
+    assert not (MODULE / "demonic_mahjong.zh-CN.json").exists()
+    assert (MODULE / "tools").is_dir() and not (MODULE / "data_tools").exists()
+
+    workbench = json.loads((MODULE / "workbench.json").read_text(encoding="utf-8"))
+    assert workbench["session"].get("refreshAfterSaveRestore") is True
+    management = workbench["management"]
+    assert "diagnostics" in management
+    assert {"progression", "characters", "talents", "runInventory"} <= set(management["saveEditor"]["icons"])
+
+    sections = {sec["id"]: sec for sec in workbench["sections"]}
+    assert [g["kind"] for g in sections["common"]["groups"]] == ["rows", "rows"]
+    assert [r["id"] for r in sections["common"]["groups"][1]["rows"]] == ["gameSpeed"]
+    assert [m["id"] for m in sections["values"]["groups"][0]["metrics"]] == [
+        "health", "soul", "coins", "drawsRemaining"
+    ]
+    for group in sections["values"]["groups"]:
+        for metric in group["metrics"]:
+            if metric.get("style") == "percent":
+                assert metric.get("resetTitle") == "demonicMahjong.stat.resetMultiplier", metric["id"]
+
+    shortcut_rows = [
+        row["id"]
+        for sec in workbench["sections"]
+        for grp in sec["groups"]
+        if grp["kind"] == "rows"
+        for row in grp["rows"]
+        if row.get("shortcut") is True
+    ]
+    slots = workbench["shortcuts"]["slots"]
+    assert set(slots) == set(shortcut_rows) | {"decreaseGameSpeed", "increaseGameSpeed", "disableAll"}
+
+    bulk_unlocks = {
+        "unlockAllCharacters", "maxCharacterLevels", "unlockAllCollections",
+        "unlockAllAvailability", "unlockAllPatterns",
+    }
+    for grp in sections["progression"]["groups"]:
+        if grp["kind"] == "rows":
+            for row in grp["rows"]:
+                if row["id"] in bulk_unlocks:
+                    assert row.get("confirmation") and not row.get("shortcut"), row["id"]
 
 
 def check_inventory_alignment() -> None:
@@ -73,9 +124,10 @@ def check_inventory_alignment() -> None:
 
 
 def main() -> None:
-    check_pack_contract("demonic_mahjong", swift_module="DemonicMahjong", namespace="demonicMahjong")
+    check_pack_contract("demonic_mahjong", namespace="demonicMahjong")
     check_supported_build()
     check_command_flags()
+    check_standard_layout_and_workbench()
     check_inventory_alignment()
     print("demonic_mahjong_module_contracts_ok")
 

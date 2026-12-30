@@ -74,7 +74,7 @@ struct DemonicMahjongSettings: Equatable {
                   valid(points), Double(points) / 100 == speed else { return nil }
             return points
         }
-        fileprivate func nativeActive(_ status: DemonicMahjongNativeStatus) -> Bool? {
+        func observedActive(_ status: DemonicMahjongNativeStatus) -> Bool? {
             if let vital { return vital.active(status) }
             if let scoped { return scoped.active(status) }
             if let score { return score.active(status) }
@@ -237,9 +237,9 @@ struct DemonicMahjongSettings: Equatable {
         let desired = value(key), actual = key.nativePoints(status)
         if desired == key.neutral {
             let reported = key.reportedPoints(status)
-            return (reported == nil || reported == desired) && key.nativeActive(status) != true
+            return (reported == nil || reported == desired) && key.observedActive(status) != true
         }
-        return actual == desired && key.nativeActive(status) == true
+        return actual == desired && key.observedActive(status) == true
     }
 
     func isSatisfied(status: DemonicMahjongNativeStatus) -> Bool {
@@ -270,8 +270,10 @@ struct DemonicMahjongSettings: Equatable {
                 control.active = state.connected && desired == 1 && actualEffect == true ? true :
                     state.connected && desired == 0 && actualEffect == false ? false : nil
                 control.dormant = desired == 1 && control.active != true
+            } else if !state.connected {
+                control.readback = .init(kind: .setting)
             } else {
-                let effective = state.connected ? previousReading : nil
+                let effective = previousReading
                 control.readback = .init(kind: .configured, value: effective)
                 if key == .speedPoints, effective == control.value {
                     control.readback = .init(kind:.coefficient,value:effective)

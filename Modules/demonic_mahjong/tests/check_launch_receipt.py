@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 MODULE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE.parents[1] / "tests"))
+from diagnostics_report_contract import assert_diagnostic_report
 from portable_worker_fixture import worker_exchange
 
 
@@ -22,6 +23,7 @@ def check(worker: Path, manifest: Path):
     # Never open Steam or attach during a fixture contract check.
     requests = [
         {"id": "before", "command": "status"},
+        {"id": "diagnostics", "command": "diagnostics"},
         {"id": "rejected", "command": "launch", "params": {"url": "other"}},
     ]
     if sys.platform == "linux":
@@ -38,6 +40,8 @@ def check(worker: Path, manifest: Path):
         {"id": "speedDeferred", "command": "set_game_speed", "params": {"value": 1.75}},
         {"id": "speedStatus", "command": "status"},
         {"id": "healthDeferred", "command": "set_match_guard", "params": {"vital": "health", "enabled": True}},
+        {"id": "healthOff", "command": "set_match_guard", "params": {"vital": "health", "enabled": False}},
+        {"id": "healthReon", "command": "set_match_guard", "params": {"vital": "health", "enabled": True}},
         {"id": "goldDeferred", "command": "gold_multiplier", "params": {"value": 2}},
         {"id": "offeringDeferred", "command": "keep_offerings", "params": {"enabled": True}},
         {"id": "scoreDeferred", "command": "set_score_preference", "params": {"effect": "ordinary", "value": 1.5}},
@@ -49,6 +53,7 @@ def check(worker: Path, manifest: Path):
         {"id": "speedRestored", "command": "restore_settings", "params": {"speedPoints": 125}},
         {"id": "invalidRestore", "command": "restore_settings", "params": {"speedPoints": 301}},
         {"id": "speedCleared", "command": "local_disable_all"},
+        {"id": "disableAllOffline", "command": "disable_all"},
         {"id": "speedAfter", "command": "status"},
         {"id": "profileLoad", "command": "load_profile", "params": {"name": "Fixture Speed"}},
         {"id": "profileDelete", "command": "delete_profile", "params": {"name": "Fixture Speed"}},
@@ -70,6 +75,8 @@ def check(worker: Path, manifest: Path):
     assert [reply["id"] for reply in replies] == [req["id"] for req in requests]
     results = {reply["id"]: reply for reply in replies}
     assert results["rejected"]["error"]["code"] == "invalid_request", results["rejected"]
+    diag = assert_diagnostic_report(results["diagnostics"])
+    assert [row["id"] for row in diag["checks"]] == ["game", "profiles", "saves"], diag["checks"]
     before = results["before"]["result"]["workbench"]
     assert before["connected"] is False
     workbench = json.loads((manifest.parent / "workbench.json").read_text())
@@ -119,10 +126,13 @@ def check(worker: Path, manifest: Path):
         assert reply["connected"] is False
         assert reply["settings"]["speedPoints"] == int(value * 100)
         speed = reply["controls"]["gameSpeed"]
-        assert speed["value"] == value and speed["readback"]["kind"] == "configured", speed
+        assert speed["value"] == value and speed["readback"]["kind"] == "setting", speed
         assert "value" not in speed["readback"] or speed["readback"]["value"] is None
-    for step in ("speedDeferred", "healthDeferred", "goldDeferred", "offeringDeferred", "scoreDeferred"):
+    for step in ("speedDeferred", "healthDeferred", "healthReon", "goldDeferred", "offeringDeferred", "scoreDeferred"):
         assert results[step]["result"]["workbench"]["shortcutFeedback"] == "deferred", step
+    assert results["healthOff"]["result"]["workbench"]["shortcutFeedback"] == "disabled"
+    assert results["speedCleared"]["result"]["workbench"]["shortcutFeedback"] == "unconfirmed"
+    assert results["disableAllOffline"]["result"]["workbench"]["shortcutFeedback"] == "deferred"
     assert results["invalidRestore"]["error"]["code"] == "invalid_request"
     assert results["staleBound"]["ok"] is False
     assert results["ownerBound"]["error"]["code"] == "invalid_request"
@@ -134,7 +144,7 @@ def check(worker: Path, manifest: Path):
             assert reply["controls"][control].get("active") is not True and not reply["controls"][control].get("binding")
         for control, actual in (("coinMultiplier", 2), ("scoreMultiplier", 1.5)):
             item = reply["controls"][control]
-            assert item["value"] == actual and item["readback"]["kind"] == "configured" and item["readback"].get("value") is None
+            assert item["value"] == actual and item["readback"]["kind"] == "setting" and item["readback"].get("value") is None
     for step in ("speedRestored", "speedCleared", "speedAfter"):
         reply = results[step]["result"]["workbench"]
         assert reply["settings"]["infiniteHealth"] is False and reply["settings"]["keepOfferings"] is False

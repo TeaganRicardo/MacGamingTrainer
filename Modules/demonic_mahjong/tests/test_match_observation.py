@@ -9,8 +9,9 @@ from tempfile import TemporaryDirectory
 
 MODULE = Path(__file__).resolve().parents[1]
 ROOT = MODULE.parents[1]
-sys.path.insert(0, str(ROOT / "Tools"))
-from build_swift_worker import worker_inputs, FLAGS
+sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
+from build_swift_worker import worker_inputs  # noqa: E402
+from swift_build import build_probe  # noqa: E402
 
 with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
     base = Path(directory)
@@ -51,17 +52,26 @@ with TemporaryDirectory(prefix="mgt-mahjong-match-") as directory:
         "@main struct MatchFixtureMain { static func main() throws { try MatchWireFixture.run() } }\n"
     )
     fixture = base / "wire-match"
-    compiler = os.environ.get("SWIFTC", "swiftc")
-    subprocess.run([
-        compiler, *FLAGS, "-module-name", "MGTMatchWireFixture", "-j", "2",
-        *map(str, sources), str(generated),
-        str(MODULE / "tests" / "fixtures" / "MatchWireFixture.swift"),
-        str(MODULE / "tests" / "fixtures" / "EconomyWireFixture.swift"),
-        str(MODULE / "tests" / "fixtures" / "ShopWireFixture.swift"),
-        str(MODULE / "tests" / "fixtures" / "KeepOfferingsWireFixture.swift"),
-        str(MODULE / "tests" / "fixtures" / "TileWireFixture.swift"), str(main),
-        "-o", str(fixture),
-    ], check=True)
-    env = dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps(
-        [str(MODULE / "demonic_mahjong.en.json"), str(MODULE / "demonic_mahjong.zh-CN.json")]))
+    flags: list[str | Path] = ["-parse-as-library", "-module-name", "MGTMatchWireFixture", "-I", ROOT / "Native/CommandMailbox/SwiftClient"]
+    if sys.platform == "linux":
+        flags += ["-I", ROOT / "Native/LinuxWorker"]
+    build_probe(
+        "demonic_mahjong_match",
+        harness_sources=[
+            *sources,
+            generated,
+            MODULE / "tests/fixtures/MatchWireFixture.swift",
+            MODULE / "tests/fixtures/EconomyWireFixture.swift",
+            MODULE / "tests/fixtures/ShopWireFixture.swift",
+            MODULE / "tests/fixtures/KeepOfferingsWireFixture.swift",
+            MODULE / "tests/fixtures/TileWireFixture.swift",
+            main,
+        ],
+        output=fixture,
+        flags=flags,
+    )
+    env = dict(os.environ, MGT_WORKER_LOCALIZATION_FILES=json.dumps([
+        str(MODULE / "presentation/Localization/demonic_mahjong.en.json"),
+        str(MODULE / "presentation/Localization/demonic_mahjong.zh-CN.json"),
+    ]))
     subprocess.run([str(fixture), str(MODULE / "module.json")], check=True, env=env)

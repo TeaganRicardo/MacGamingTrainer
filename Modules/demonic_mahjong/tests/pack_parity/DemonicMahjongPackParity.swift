@@ -10,12 +10,52 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
     static func run(_ journey: MountedPackParity) throws {
         let context = journey.context("demonic_mahjong"), model = context.model
         let workbench = model.workbench
+        let identity = context.identity, appearance = identity.presentation()
+        journey.require(identity.descriptor.displayName == "Demonic Mahjong" && appearance.sidebarIcon(displayScale: 1) != nil,
+                        "declared Demonic Mahjong identity lost its real sidebar icon")
+        let theme = TrainerTheme.standard
+        func headerHeight(_ width: CGFloat) -> CGFloat {
+            let token = TrainerTextToken(key: "host.connectGame")
+            let card = TrainerSidebarCard(descriptor: identity.descriptor, presentation: appearance,
+                connected: false, busy: false, targetRunning: false, operationToken: token,
+                statusToken: token, detailToken: token, selected: false) { EmptyView() }
+                .frame(width: width).trainerTheme(theme).environmentObject(journey.localization)
+            return NSHostingView(rootView: card).fittingSize.height
+        }
+        let normalHeader = headerHeight(theme.sidebarWidth - 2 * theme.sidebarPadding)
+        let wideHeader = headerHeight(theme.sidebarWidth * 2)
+        journey.require(wideHeader > 0 && normalHeader == wideHeader, "sidebar header wraps at product sidebar width")
+
         func value(_ id: String) -> BackendValue? { model.state?.controls[id]?.value }
+        func metric(_ id: String) -> GamePackWorkbench.Metric {
+            for section in workbench.sections {
+                for group in section.groups {
+                    if case .metrics(let cards, _, _) = group,
+                       let found = cards.first(where: { $0.id == id }) { return found }
+                }
+            }
+            journey.fail("missing metric " + id)
+        }
         func settled(_ label: String, _ result: () -> Bool) {
             journey.wait(label) { !context.session.currentStatus.busy && result() }
         }
         journey.require(workbench.sections.map(\.id) == ["values","common","match","inventory","tiles","progression","management"],
                         "declared section ordering changed")
+        let expectedSlots: [String?] = [
+            "infiniteHealth", "infiniteSoul", "infiniteGold", "keepOfferings", "opponentNoScore", "freeMetaPurchases",
+            "decreaseGameSpeed", "increaseGameSpeed", "clearCorpsePoison", "refreshShop",
+            "infiniteAltarRerolls", "forceAltarReroll", "disableAll"
+        ]
+        journey.require(workbench.shortcuts?.slots == expectedSlots &&
+                        model.shortcuts.entries.map { $0.action.rawValue } == expectedSlots.compactMap { $0 },
+                        "declared shortcut slot order changed")
+        for id in ["coinMultiplier", "scoreMultiplier", "independentMultiplier", "finalScoreMultiplier"] {
+            let card = metric(id)
+            journey.require(card.style == .percent && card.resetTitle == "demonicMahjong.stat.resetMultiplier" &&
+                            value(id)?.number == 1 && model.state?.controls[id]?.readback?.kind == .setting &&
+                            model.state?.controls[id]?.readback?.value == nil,
+                            "detached multiplier card lost resetTitle or setting readback: " + id)
+        }
         journey.require(!model.connected && context.canOpenSaveManagementFromHost,
                         "stopped Save management depends on live gameplay")
         let live = ["health","maxHealth","soul","maxSoul","coins","merit","essence","playerScore",
@@ -35,14 +75,27 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         }
         let retired = ["setSpiritLevel","spiritLevelInput","setDeckTileSpirit","setDeckTileVariant","deckTileSpirit","deckTileVariant"]
         journey.require(retired.allSatisfy { model.state?.controls[$0] == nil }, "retired unproved controls reappeared")
-        journey.require(value("gameSpeed")?.number == 1 && model.state?.controls["gameSpeed"]?.readback?.value == nil,
+        journey.require(value("gameSpeed")?.number == 1 && model.state?.controls["gameSpeed"]?.readback?.kind == .setting &&
+                        model.state?.controls["gameSpeed"]?.readback?.value == nil,
                         "detached speed is not configured-only")
 
         journey.type("150", in: "trainer.speed.gameSpeed.field")
         settled("actual detached 150% speed target") {
-            value("gameSpeed")?.number == 1.5 && model.state?.controls["gameSpeed"]?.readback?.value == nil
+            value("gameSpeed")?.number == 1.5 && model.state?.controls["gameSpeed"]?.readback?.kind == .setting &&
+                model.state?.controls["gameSpeed"]?.readback?.value == nil
         }
         journey.require(!model.connected, "offline speed intent connected the game")
+        var deferredOn = false
+        model.performShortcut("infiniteHealth", play: { if case .deferred = $0 { deferredOn = true } })
+        settled("ordinary guard shortcut is deferred when detached ON") {
+            deferredOn && value("infiniteHealth") == .bool(true) && model.state?.controls["infiniteHealth"]?.active != true &&
+                model.state?.controls["infiniteHealth"]?.binding == nil
+        }
+        var disabledOff = false
+        model.performShortcut("infiniteHealth", play: { if case .disabled = $0 { disabledOff = true } })
+        settled("detached toggle OFF reports disabled feedback") {
+            disabledOff && value("infiniteHealth") == .bool(false)
+        }
         journey.press("trainer.toggle.infiniteHealth")
         settled("ordinary guard is configured only when detached") {
             value("infiniteHealth") == .bool(true) && model.state?.controls["infiniteHealth"]?.active != true &&
@@ -60,6 +113,10 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         }
         model.disableAll()
         settled("neutral preferences before quit") { value("gameSpeed")?.number == 1 && value("infiniteHealth") == .bool(false) }
+
+        model.runDiagnostics()
+        settled("actual Demonic Mahjong diagnostics inventory") { model.management.checks.count == 3 }
+        verifySearch(journey, context: context, model: model)
 
         // Same generic Core compound cards, not a second module-drawn UI.
         journey.checkEditorLayouts(model, state: "detached", lines: [
@@ -115,7 +172,7 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         }
     }
 
-    private static func save(_ journey: MountedPackParity, context: TrainerGameContext<TrainerPackGame>,
+    private static func save(_ journey: MountedPackParity, context: TrainerPackContext,
                              model: TrainerPackModel) throws {
         let root = journey.home.appendingPathComponent("Library/Application Support/Steam/userdata")
         let first = "10001/3444020/remote/Slot0.json", sibling = "10001/3444020/remote/Slot1.json"
@@ -165,5 +222,37 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         editor.close()
         journey.wait("actual Save workspace retired") { editor.workspaceID == nil && !context.session.currentStatus.busy }
         journey.changeLanguage(.en)
+    }
+
+    private static func verifySearch(_ journey: MountedPackParity, context: TrainerPackContext,
+                                     model: TrainerPackModel) {
+        guard let search = context.resolvedWorkbenchSearch(localization: journey.localization) else {
+            journey.fail("no Demonic Mahjong Workbench catalog")
+        }
+        let localization = journey.localization
+        for language in TrainerPresentationLanguage.allCases {
+            journey.changeLanguage(language)
+            let alternate: TrainerPresentationLanguage = language == .en ? .zhCN : .en
+            let entries = search.search("", localization)
+            let ids = entries.map(\.id)
+            journey.require(Set(ids).count == ids.count && entries.allSatisfy(\.canNavigate),
+                            "duplicate or non-navigable workbench search destination")
+            journey.require(search.search("speedhack", localization).contains { $0.id == "control.gameSpeed" },
+                            "speedhack alias missing from search")
+            journey.require(search.search("随机事件", localization).contains { $0.id == "control.nextEvent" },
+                            "nextEvent Chinese alias missing from search")
+            MountedPackParity.checkManagementSearch(search, context: context, localization: localization,
+                alternate: alternate, expected: ["refreshStatus", "saveEditor", "saveManagement", "disableAll",
+                                                "profiles", "shortcuts", "log", "diagnostics", "logHistory",
+                                                "clearLogs", "maintenance.prepare", "maintenance.restore"])
+        }
+        journey.changeLanguage(.en)
+        guard let multiplier = search.search("", localization).first(where: { $0.id == "control.coinMultiplier" }) else {
+            journey.fail("missing collapsed coinMultiplier search destination")
+        }
+        model.expandedSections.remove("values")
+        search.reveal(multiplier, navigate: { _ in })
+        journey.require(model.expandedSections.contains("values"), "search did not expand collapsed values")
+        model.expandedSections.remove("values")
     }
 }
