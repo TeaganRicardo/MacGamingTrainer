@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "id": "demonic_mahjong",
+  "displayName": "Demonic Mahjong",
+  "packVersion": "0.0.1",
+  "protocolVersion": 1,
+  "commandContract": {
+    "metadata": "commands.json",
+    "enumName": "DemonicMahjongCommand",
+    "portableNumericTest": "test_demonic_mahjong_workbench.py",
+    "defaultTimeoutSeconds": 6.0
+  },
+  "buildRequirements": {
+    "swiftWorker": true,
+    "architectures": [
+      "arm64"
+    ],
+    "minimumMacOS": "26.0",
+    "debuggerEntitlement": true,
+    "entitlements": "signing/trainer-entitlements.plist"
+  },
+  "app": {
+    "bundleIdentifier": "com.gao.macgamingtrainer.demonic-mahjong",
+    "displayName": "Mac Gaming Trainer - Demonic Mahjong"
+  },
+  "targetApplication": {
+    "processName": "Demonic Mahjong",
+    "executablePathSuffix": "Demonic Mahjong.app/Contents/MacOS/Demonic Mahjong",
+    "bundleIdentifier": "com.itaotuo.wodima"
+  },
+  "steamAppId": "3444020",
+  "hostCapabilities": {
+    "recoversLostOutcomes": true,
+    "quitResetSettingsPaths": [],
+    "presentationKeyPrefix": "demonicMahjong.",
+    "workbench": "workbench.json"
+  },
+  "appResources": [
+    {
+      "source": "workbench.json",
+      "destination": "workbench.json"
+    },
+    {
+      "source": "demonic_mahjong.en.json",
+      "destination": "demonic_mahjong.en.json"
+    },
+    {
+      "source": "demonic_mahjong.zh-CN.json",
+      "destination": "demonic_mahjong.zh-CN.json"
+    },
+    {
+      "source": "@supportedBuild/installed_source_hashes.json",
+      "destination": "demonic_mahjong.installed_source_hashes.json"
+    },
+    {
+      "source": "@supportedBuild/item_name_terms.json",
+      "destination": "demonic_mahjong.item_name_terms.json"
+    },
+    {
+      "source": "@supportedBuild/saved_inventory_catalog.json",
+      "destination": "demonic_mahjong.saved_inventory_catalog.json"
+    },
+    {
+      "source": "@supportedBuild/relic_id_terms.json",
+      "destination": "demonic_mahjong.relic_id_terms.json"
+    }
+  ],
+  "supportedBuild": {
+    "architecture": "arm64",
+    "buildVersion": "0.2.75",
+    "steamBuildID": "26865333",
+    "uuid": "F1FC9A34-6F1D-3D1C-8CF7-19CD6786EC2F",
+    "originalExecutableSHA256": "3b7368d47ce3f45264d0b3f289eacda9e99acfdaaa335531bcf02cac85005dbb",
+    "referenceDirectory": "evidence/0.2.75-26865333",
+    "nativeUUIDHeader": "native/SupportedBuildIdentity.h"
+  },
+  "nativeLibraries": [
+    {
+      "source": "native/CommandMailbox.c",
+      "filename": "libMGTDemonicMahjong.dylib",
+      "architectures": [
+        "arm64"
+      ]
+    }
+  ],
+  "saveManagement": {
+    "roots": [
+      {
+        "id": "steam",
+        "path": "~/Library/Application Support/Steam/userdata",
+        "include": [
+          "[0-9]*/3444020/remote/Slot[0-9]*.json"
+        ]
+      }
+    ],
+    "hotBackup": false,
+    "restorePolicy": "stoppedOnly",
+    "stagedRestore": false
+  }
+}

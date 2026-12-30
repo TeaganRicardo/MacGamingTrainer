@@ -1,6 +1,6 @@
 # MacGamingTrainer
 
-MacGamingTrainer is a native macOS trainer host with game-specific modules. The Core App built from this branch contains no game Worker. Install independently built **Hades II**, **Hades**, **Dead Cells**, **DAVE THE DIVER**, and **Lies of P** packs and select them from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
+MacGamingTrainer is a native macOS trainer host with game-specific modules. The Core App built from this branch contains no game Worker. Install independently built **Hades II**, **Hades**, **Dead Cells**, **DAVE THE DIVER**, **Lies of P**, and **Demonic Mahjong** packs and select them from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
 
 ## Download and system requirements
 
@@ -54,6 +54,10 @@ Disable All releases switches and numeric locks. Completed catches and one-time 
 ## Lies of P
 
 The independent Lies of P pack supports the native arm64 Steam build declared in [module.json](Modules/lies_of_p/module.json) (1.14.0, Steam build 25227444). Connect to a compatible game; if its executable signature prevents attachment, use Prepare while the game is stopped. Save editing uses the Pack's own GVAS data and stopped-game ownership. See the [supported-build evidence](Modules/lies_of_p/evidence/1.14.0-25227444/README.md) for what has actually been verified.
+
+## Demonic Mahjong
+
+The independent Demonic Mahjong pack supports the native arm64 Steam build declared in [module.json](Modules/demonic_mahjong/module.json) (0.2.75, Steam build 26865333). Connect to a compatible game; if its executable signature prevents attachment, use Prepare while the game is stopped. Offline Save editing targets the Steam JSON slots with stopped-game ownership, and reusable preferences (guards, multipliers, and game speed) can be configured before connecting. See the [supported-build evidence](Modules/demonic_mahjong/evidence/0.2.75-26865333/identity.md) and [feature inventory](Modules/demonic_mahjong/evidence/functions.md) for scope and verification boundaries.
 
 ## Build
 
