@@ -163,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     check_steam_slots(root, manifest)
     check_account_settings(root, manifest)
     # The CLI starts a separate worker with a fresh, empty home. No path to
-    # the exported files or the profile fixtures below is supplied to it.
+    # the profile fixtures below is supplied to it.
     cli = [sys.executable, "-I", "-B", str(ROOT / "Tools/run_backend.py"),
            "--module", manifest.id, "--implementation", "swift", "--worker", str(root / "worker"), "--request"]
     detached = launch_fixture(
@@ -179,7 +179,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert blocked.returncode == 2 and "steps" not in json.loads(blocked.stdout)
     # Only this Host/Worker path's detached seed-window and replay ordering
     # remain here. The independent isolated contract owns profile and save
-    # transactions, while workshop_cases.py owns all full-archive goldens.
+    # transactions.
     requests = []
     def send(command, **params):
         requests.append({"id": str(len(requests)), "command": command, "params": params})
@@ -203,4 +203,4 @@ with tempfile.TemporaryDirectory(prefix="mgt-worker-offline-") as temporary:
     assert replayed == poll
     assert not rejected["ok"] and rejected["error"]["code"] == "invalid_value"
     assert pack_settings(edit) == pack_settings(final) == migrate_settings({**desired, "gameSpeed": 1.5})
-    print("Swift Dead Cells offline worker: isolated save/profile/workshop contract and detached replay")
+    print("Swift Dead Cells offline worker: isolated save/profile contract and detached replay")

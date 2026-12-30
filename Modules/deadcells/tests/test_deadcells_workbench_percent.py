@@ -15,22 +15,13 @@ import tempfile
 
 
 def check_offline_matrix():
-    # Keep the two domains distinct. Do not infer a percent from an arbitrary JSON key.
+    # Saved and current Assist Mode both have explicit percent bounds.
     with (ROOT / "tests/fixtures/percent_migration_paths.tsv").open() as source:
         matrix = list(csv.DictReader(source, delimiter="\t"))
     keys = {(r["module"], r["surface"], r["id"]) for r in matrix}
     assert len(keys) == len(matrix), "duplicate percent matrix path"
     rows = [r for r in matrix if r["module"] == "deadcells"]
     data = ROOT / "Modules/deadcells/data"
-    rules = json.loads((data / "workshop/rules.json").read_text(), parse_float=Decimal)
-    observed = {r["name"]: (r["operation"], r["minimum"] * 100, r["maximum"] * 100)
-                for r in rules if r["operation"] in {"scale", "chance", "discount"}}
-    expected = {r["id"]: (r["meaning"], Decimal(r["minPercent"]), Decimal(r["maxPercent"]))
-                for r in rows if r["surface"] == "workshop"}
-    assert observed == expected, "Workshop percent IDs, operations or bounds changed"
-    assert all(r["unit"] == "factor" and r["stepPercent"] == "-"
-               and r["basis"] == "deadcells.workshop." + r["id"]
-               for r in rows if r["surface"] == "workshop")
     settings = json.loads((data / "editor/settings_fields.json").read_text(), parse_float=Decimal)
     observed = {r["name"]: (r["minimum"] * 100, r["maximum"] * 100)
                 for r in settings["assist"] if r["kind"] == "number"}
@@ -60,7 +51,7 @@ if __name__ == "__main__":
             test_sources=[
                 *worker_contract_sources("deadcells", Path(tmp), [
                     "DeadCellsLiveFields", "DeadCellsPackWorkbench", "DeadCellsPreferences",
-                    "DeadCellsLiveObservation", "DeadCellsLivePayload", "DeadCellsLiveReceipt", "Workshop/DeadCellsLiveCatalog",
+                    "DeadCellsLiveObservation", "DeadCellsLivePayload", "DeadCellsLiveReceipt", "Catalog/DeadCellsLiveCatalog",
                 ]),
                 fixtures / "DeadCellsPreferenceTests.swift", fixtures / "OfflineWorkbenchPreferences.swift",
                 module / "tests/fixtures/DeadCellsFixtureState.swift",
