@@ -11,6 +11,10 @@ struct SaveSnapshot {
     var id: String { directory.lastPathComponent }
     var row: SaveObject { Self.summary(directory, metadata: manifest, error: nil) }
 
+    static func isGeneratedID(_ id: String) -> Bool {
+        id.wholeMatch(of: #/snap-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}/#) != nil
+    }
+
     static func summary(_ root: URL, metadata: SaveObject, error: Error?) -> SaveObject {
         let verified = error == nil ? metadata : [:]
         let name = try? displayName(metadata["displayName"])
@@ -194,7 +198,7 @@ extension CoreSaveService {
     }
 
     func snapshot(_ id: String) throws -> SaveSnapshot {
-        guard id.wholeMatch(of: #/snap-[0-9]{8}-[0-9]{6}-[0-9a-f]{8}/#) != nil else {
+        guard SaveSnapshot.isGeneratedID(id) else {
             throw SaveFailure.request("Invalid snapshot ID.")
         }
         let root = try inventoryFolder(id)

@@ -484,6 +484,34 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    func testGeneratedLookupRequiresExactDirectoryName() throws {
+        let service = try Fixture(home, "snapshot-ownership").service
+        let id = "snap-20261201-120000-abcdef01"
+        let sibling = service.snapshots.appendingPathComponent(id.replacingOccurrences(of: "abcdef", with: "ABCDEF"))
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        let marker = sibling.appendingPathComponent("recovery")
+        try Data("keep".utf8).write(to: marker)
+        func rejectAlias() {
+            expect("save_not_found", "host.save.error.notFound") { _ = try service.snapshot(id) }
+            expect("save_not_found", "host.save.error.notFound") { _ = try service.manage(.openFolder(id: id)) }
+            expect("save_not_found", "host.save.error.notFound") { _ = try service.manage(.delete(id: id)) }
+        }
+        rejectAlias()
+        XCTAssertEqual(try service.inventoryFolder(sibling.lastPathComponent).lastPathComponent, sibling.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: marker), Data("keep".utf8))
+        let other = home.appendingPathComponent("unrelated")
+        try FileManager.default.moveItem(at: sibling, to: other)
+        let requested = service.snapshots.appendingPathComponent(id)
+        try FileManager.default.createSymbolicLink(at: requested, withDestinationURL: other)
+        rejectAlias()
+        XCTAssertEqual(try Data(contentsOf: other.appendingPathComponent("recovery")), Data("keep".utf8))
+        try FileManager.default.removeItem(at: requested)
+        try FileManager.default.createDirectory(at: requested, withIntermediateDirectories: false)
+        XCTAssertEqual(try service.inventoryFolder(id).lastPathComponent, id)
+        _ = try service.manage(.delete(id: id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: requested.path))
+    }
+
     func testPartialRestoreInventoryCannotAuthorizeSnapshotDeletion() throws {
         try XCTSkipIf(geteuid() == 0, "root ignores file permissions")
         let f = try Fixture(home, "partial-restore-inventory", hot: true)

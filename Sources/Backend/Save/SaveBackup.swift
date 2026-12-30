@@ -27,6 +27,20 @@ func saveMove(_ fd: Int32, _ from: String, _ to: String, exchange: Bool = false)
 }
 
 extension SaveDirectory {
+    // A case-insensitive volume may open a different spelling. Ask about
+    // the open directory itself, and fall back to enumeration if unavailable.
+    fileprivate func hasExactName(_ name: String) -> Bool? {
+        #if canImport(Darwin)
+        var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &path) == 0 else { return nil }
+        #else
+        var path = [UInt8](repeating: 0, count: Int(PATH_MAX))
+        let length = readlink("/proc/self/fd/\(fd)", &path, path.count)
+        guard length > 0, length < path.count else { return nil }
+        #endif
+        return path.prefix(while: { $0 != 0 }).split(separator: UInt8(ascii: "/")).last?.elementsEqual(name.utf8)
+    }
+
     #if canImport(Darwin)
     // A new inode may inherit ordinary user flags, but never a lock, an
     // entitlement requirement, or the source filesystem's storage state.
@@ -216,6 +230,19 @@ extension CoreSaveService {
 
     func inventoryFolder(_ id: String) throws -> URL {
         guard SaveKey.component(id), id.hasPrefix("snap-") else { throw SaveFailure.request("Invalid snapshot ID.") }
+        // Retention rechecks each candidate before removal. Generated ASCII
+        // names have no canonical twins, so avoid rescanning all siblings.
+        if SaveSnapshot.isGeneratedID(id) {
+            let folder = snapshots.appendingPathComponent(id, isDirectory: true)
+            guard try ensureStorage(), try saveDirectory(snapshots), try saveStat(folder)?.saveKind == S_IFDIR else {
+                throw SaveFailure.missing("Snapshot does not exist.")
+            }
+            if let selected = try? SaveDirectory(root: snapshots, subpath: id), let matches = selected.hasExactName(id) {
+                guard matches else { throw SaveFailure.missing("Snapshot does not exist.") }
+                try selected.verify()
+                return folder
+            }
+        }
         // Damaged folders can have non-ASCII names. A canonically equivalent
         // spelling must never select a different entry for permanent deletion.
         let matches = try inventory().filter { $0.lastPathComponent == id }
