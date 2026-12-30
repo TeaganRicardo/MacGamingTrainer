@@ -228,6 +228,8 @@ extension BackendFiles {
     package static func localizedTextIfPresent(_ key: String, _ language: String, _ arguments: [String] = []) -> String? {
         let locale = language == "zh-CN" ? "zh-CN" : "en"
         guard let template = localizationTables[locale]?[key] else { return nil }
+        // Static labels need no Foundation string conversion or placeholder scan.
+        guard template.utf8.contains(UInt8(ascii: "{")) else { return template }
         // Replace from the end so interpolated argument text is never interpreted as a token.
         let result = NSMutableString(string: template)
         let matches = placeholders.matches(in: template, range: NSRange(location: 0, length: result.length))
