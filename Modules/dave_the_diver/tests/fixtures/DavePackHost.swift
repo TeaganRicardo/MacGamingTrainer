@@ -1033,6 +1033,8 @@ private struct DavePackHost {
         RunLoop.current.run(until: Date().addingTimeInterval(1.8))
         let idleReads = try requestCount(log, "status", sink: logSink)
         precondition(idleReads == statusReads, "connected-idle Host polling returned")
+        let sceneReads = try requestCount(log, "observe_scene", sink: logSink)
+        precondition(sceneReads == 0, "the Workbench sent a legacy scene read")
         probe.disableAll()
         waitForPack("clear before restaurant") { probe.active.isEmpty && probe.ready }
         _ = step(14)

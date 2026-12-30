@@ -120,10 +120,15 @@ def check_declared_pack(root, worker, declaration):
         assert rules[name]["requiresTargetOwnership"] is True
         assert rules[name]["requiresTrustedTarget"] is False
         assert rules[name]["supportsOfflineIntent"] is False
-    assert json.loads((pack / "workbench.json").read_bytes())["session"]["refreshAfterSaveRestore"] is True
+    scene = rules["observe_scene"]
+    assert scene["pureObservation"] and not scene["requiresTargetOwnership"] and not scene["requiresTrustedTarget"]
+    workbench = json.loads((pack / "workbench.json").read_bytes())
+    assert workbench["session"]["refreshAfterSaveRestore"] is True
+    assert workbench["session"]["refresh"]["command"] == "status"
+    assert '"observe_scene"' not in json.dumps(workbench)
     home = root / "pack-home"
     commands = [
-        ("status", {}), ("connect", {}),
+        ("status", {}), ("observe_scene", {}), ("observe_scene", {"unexpected": True}), ("connect", {}),
         ("set_feature", {"feature": "oxygen", "enabled": True}),
         ("set_feature", {"feature": "keepMenuPortions", "enabled": True}),
         ("set_multiplier", {"feature": "moneyMultiplier", "value": 2.5}),
@@ -137,11 +142,13 @@ def check_declared_pack(root, worker, declaration):
         dict(id=str(i), command=command, params=params)
         for i, (command, params) in enumerate(commands)
     ])
-    status, connect, oxygen, portions, gain, speed, lock, items, observe, diagnostics, before, quit, final = rows
+    status, legacy, invalid, connect, oxygen, portions, gain, speed, lock, items, observe, diagnostics, before, quit, final = rows
     def report(row):
         assert row["ok"], row
         return row["result"]["workbench"]
     baseline = report(status)
+    assert report(legacy) == baseline and "saveSources" not in legacy["result"]
+    assert not invalid["ok"] and invalid["error"]["code"] == "invalid_request"
     controls = baseline["controls"]
     assert baseline["connectionMode"] == "offlineOnly" and not baseline["connected"]
     assert set(baseline["sessionIssues"]) >= {"connect", "disconnect", "launch"}
@@ -310,8 +317,10 @@ def check_inventory(root):
     outside = home / "unrelated"
     outside.write_bytes(b"untouched")
     (local / "GameSave_00_UP.sav").symlink_to(outside)
-    unsafe, = exchange("status")
+    # The legacy scene read must still work when status cannot enumerate saves.
+    unsafe, legacy = exchange("status", "observe_scene")
     assert unsafe["error"]["code"] == "save_unsafe", unsafe
+    assert legacy["ok"] and not legacy["result"]["connected"] and "saveSources" not in legacy["result"]
     assert outside.read_bytes() == b"untouched"
 
 
