@@ -1801,11 +1801,16 @@ final class TrainerPackModel: TrainerHostModel {
         }
     }
 
-    /// A refresh ahead of a queued edit can replace the item it describes.
-    /// Unbound settings retain their existing dispatch policy.
-    private func checkBinding(_ id: String, generation: UInt64) -> (() -> Bool)? {
-        guard !binding(id).isEmpty else { return nil }
-        return { [weak self] in self?.controlGeneration(id) == generation }
+    /// A refresh can refuse this control or assign its first binding while
+    /// the request waits. An unrelated refusal never blocks a separate clear.
+    private func admittedControl(_ id: String, generation: UInt64) -> WorkbenchState.Control? {
+        guard generation == controlGeneration(id), let control = state?.controls[id],
+              control.issue == nil else { return nil }
+        return control
+    }
+
+    private func checkBinding(_ id: String, generation: UInt64) -> () -> Bool {
+        { [weak self] in self?.admittedControl(id, generation: generation) != nil }
     }
 
     private func toggle(_ id: String, action: Action, title: String, generation: UInt64,
@@ -1909,8 +1914,8 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Even a refresh for the same owner can retire an option or acknowledge it first.
     private func canSelect(_ choice: String, in row: Row, generation: UInt64) -> Bool {
-        guard generation == controlGeneration(row.id), let control = state?.controls[row.id],
-              control.issue == nil, control.value?.sameWireIdentity(as: .string(choice)) != true else { return false }
+        guard let control = admittedControl(row.id, generation: generation),
+              control.value?.sameWireIdentity(as: .string(choice)) != true else { return false }
         return choices(row.id).contains { $0.isEnabled && $0.id.utf8.elementsEqual(choice.utf8) }
     }
 
@@ -2097,8 +2102,8 @@ final class TrainerPackModel: TrainerHostModel {
     /// A queued write must still be editable after a same-owner refresh.
     /// The caller also rechecks its own bounds and any pre-entry grant.
     private func admitsMetricEdit(_ id: String, generation: UInt64) -> Bool {
-        guard generation == controlGeneration(id), let control = state?.controls[id] else { return false }
-        return control.inputEnabled != false && control.issue == nil
+        guard let control = admittedControl(id, generation: generation) else { return false }
+        return control.inputEnabled != false
     }
 
     private func setObservedMetric(_ metric: Metric, edit: Metric.Edit, value: Double, generation: UInt64,

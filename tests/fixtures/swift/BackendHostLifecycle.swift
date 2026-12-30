@@ -34,7 +34,10 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         logSink: TrainerLogSink(gameID: descriptor.id, homeDirectory: root),
         targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
     let declaration = #"""
-    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"},
+       "connect":{"command":"fixture_edit","params":{"session":"connect"}},
+       "disconnect":{"command":"fixture_edit","params":{"session":"disconnect"}},
+       "disableAll":{"command":"fixture_edit","params":{"session":"disable"}}},
      "management":{"maintenance":[{"id":"cleanup","title":"stub.cleanup","icon":"shield",
                                    "confirm":"stub.review","action":{"command":"fixture_edit"}}]},
      "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"rows","rows":[
@@ -78,7 +81,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     func report(blocked: Bool = false, owner: String? = nil, selected: String? = "A",
                 latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false,
                 subject: [String: Any]? = nil, other: String = "B",
-                metric: (id: String, fields: [String: Any])? = nil) {
+                update: (id: String, fields: [String: Any])? = nil, connected: Bool = false) {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
             "pick": ["latched": latched],
@@ -95,9 +98,9 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
             controls["choice"]?["value"] = "A"
         }
         if refused { controls["pick"]?["issue"] = ["key": "stub.disabled"] }
-        if let metric { controls[metric.id]?.merge(metric.fields) { _, new in new } }
+        if let update { controls[update.id]?.merge(update.fields) { _, new in new } }
         if let owner { for id in controls.keys where id != "choice" { controls[id]?["binding"] = ["item": owner] } }
-        model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
+        model.applyBackendPayload(["workbench": ["connected": connected, "controls": controls]])
         guard model.state != nil else { fail("invalid queue fixture report") }
     }
     report(blocked: true)
@@ -112,24 +115,28 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         fail("key pressed during a refusal ran when the control recovered, or a fresh press stayed disabled")
     }
 
-    // A read already under way can replace the item before a queued edit
+    // A read can refuse a control or change its owner before a queued edit
     // starts. Count only what actually reached the fixture Worker.
     var completions: [Bool] = []
     func behindRead(_ id: String, edit: (UInt64) -> Void) {
-        let owners: [(String?, String?)] = [("first", "second"), ("second", "second"), (nil, nil)]
-        for (owner, replacement) in owners {
+        let cases: [(String?, String?, Bool)] = [
+            ("first", "second", false), ("same", "same", true), ("same", "same", false),
+            (nil, "first", false), (nil, nil, true), (nil, nil, false),
+        ]
+        for (owner, replacement, refused) in cases {
             report(owner: owner)
             let before = edits().count
             completions = []
-            session.send("read", operation: "fixture.read", interaction: .observation,
-                         reply: { _ in report(owner: replacement) })
+            session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in
+                report(owner: replacement, update: refused ? (id, ["issue": ["key": "stub.disabled"]]) : nil)
+            })
             edit(model.controlGeneration(id))
             guard waitUntil(waitBudget, { session.hasNothingPending }) else { fail("queued edit did not settle") }
             let delivered = edits().dropFirst(before)
-            let accepted = owner == replacement
+            let accepted = owner == replacement && !refused
             guard delivered.allSatisfy({ $0["item"] as? String == owner }),
                   delivered.count == (accepted ? (id == "enabled" ? 2 : 1) : 0) else {
-                fail("queued \(id) edit lost its owner: \(delivered)")
+                fail("queued \(id) edit ignored its owner or refusal: \(delivered)")
             }
             if id == "enabled" {
                 guard completions == [accepted, accepted],
@@ -261,7 +268,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         report(owner: "same")
         let generation = model.controlGeneration(id), before = edits().count
         session.send("read", operation: "fixture.read", interaction: .observation,
-                     reply: { _ in report(owner: "same", metric: (id, fields)) })
+                     reply: { _ in report(owner: "same", update: (id, fields)) })
         edit(generation)
         guard waitUntil(waitBudget, { session.hasNothingPending }), generation == model.controlGeneration(id) else {
             fail("metric bounds changed the owner of \(id)")
@@ -324,6 +331,27 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     let reapproved = approvedDuringRead {}
     let deliveries = [unchanged, launching, running, replaced, reapproved]
     guard deliveries == [1, 0, 0, 0, 1] else { fail("queued maintenance outlived its review: \(deliveries)") }
+    // A refusal belongs to one control. Clearing that metric and the
+    // independently declared session cleanup requests remain available.
+    guard let relative = metrics.last?.relative else { fail("missing relative metric") }
+    report(owner: "same")
+    let before = edits().count
+    session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in
+        report(owner: "same", update: ("relative", ["issue": ["key": "stub.disabled"]]))
+    })
+    model.clear(relative, title: "stub.clear", generation: model.controlGeneration(relative.clear.id))
+    guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before + 1 else {
+        fail("a refused metric prevented its separate clear")
+    }
+    report(blocked: true, connected: true)
+    model.disableAll()
+    guard waitUntil(waitBudget, { session.hasNothingPending }), edits().last?["session"] as? String == "disable" else {
+        fail("a refused toggle prevented disable all")
+    }
+    model.disconnectFromHost()
+    guard waitUntil(waitBudget, { session.hasNothingPending }), edits().last?["session"] as? String == "disconnect" else {
+        fail("a refused toggle prevented disconnect")
+    }
 }
 
 @MainActor
