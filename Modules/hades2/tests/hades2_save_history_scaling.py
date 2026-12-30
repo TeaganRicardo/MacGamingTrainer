@@ -91,7 +91,9 @@ def check_apply_rotates_history_baseline(records):
     entry = "history:run:1:GameplayTime"
     records.open(state)
     original_scope = dict(records.owner)
+    assert row(records.page(), "history:run:1", "GameplayTime")["value"] == 44
     records.stage(entry, 12)
+    assert row(records.page(search="run 1"), "history:run:1", "GameplayTime")["value"] == 44
     pending = records.send("review")
     staged, = pending["actions"]
     assert (staged["id"], staged["before"], staged["after"]) == (entry, 44, 12)
@@ -215,6 +217,27 @@ def check_literal_identities(records, lookup):
     records.send("close")
 
 
+def check_page_labels(records, base):
+    raw = records.open(history_state(2, 1))
+    target = records.target.read_bytes()
+    folder = base / "native-game/Contents/Resources/Content/Game/Text"
+    owner = "history:trait:Trait0"
+    # Both locale indexes supply aliases, including for the other language.
+    assert owner in groups(records.page(search="trait0"))
+    for source, label, other in (("zh-CN", "金玫瑰", "en"), ("en", "GoldenRose", "zh-CN")):
+        original = records.page(other, search="trait0")
+        assert owner not in groups(records.page(other, search=label))
+        path = folder / f"WorkHistory.{source}.sjson"
+        new = path.with_suffix(".new")
+        new.write_text(path.read_text(encoding="utf-8").replace('"Trait 0"', f'"{label}"'), encoding="utf-8")
+        new.replace(path)
+        found = groups(records.page(other, search=label))
+        assert found[owner]["name"] == groups(original)[owner]["name"]
+        assert label in groups(records.page(source, search=label))[owner]["name"]
+    assert records.source.read_bytes() == raw and records.target.read_bytes() == target
+    records.send("close")
+
+
 def semantic_checks(worker, *, probe=False):
     with TemporaryDirectory(prefix="mgt-hades2-history-owners-") as directory:
         base = Path(directory).resolve()
@@ -229,6 +252,7 @@ def semantic_checks(worker, *, probe=False):
             check_apply_rotates_history_baseline(records)
             check_ids_and_owners(records, lookup if probe else None)
             check_literal_identities(records, lookup if probe else None)
+            check_page_labels(records, base)
             print(f"history_owner_contracts_ok requests={len(session.steps)} direct_lookups={probe}", flush=True)
 
 
@@ -262,6 +286,12 @@ def sample(worker, runs, traits):
             page = records.page(limit=100)
             assert page["total"] >= runs
             counts["query"] = visits(page)
+            # Paging and searching a pinned history must not rescan every named owner.
+            assert page["historyPhysicalVisits"]["named"] > 0
+            for offset in (0, 1):
+                following = records.page(limit=1, offset=offset, search="history:run:")
+                assert following["total"] == runs and len(following["entities"]) == 1
+                assert following["historyPhysicalVisits"]["named"] == 0, following["historyPhysicalVisits"]
             path = ["GameState", "RunHistory", runs]
             advanced = records.send("query", domain="advanced", path=path, limit=10)
             physical, = [item for item in advanced["items"] if item["path"] == path + ["GameplayTime"]]

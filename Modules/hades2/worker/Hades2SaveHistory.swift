@@ -11,10 +11,32 @@ struct Hades2SaveHistory {
     private let requested: [String]?
 
     init(text: Hades2InstalledText?, zh: Bool, requested: [String]? = nil) {
+        self.init(english: text?.index(language: "en"), chinese: text?.index(language: "zh-CN"),
+                  zh: zh, requested: requested)
+    }
+
+    private init(english: Hades2TextIndex?, chinese: Hades2TextIndex?, zh: Bool, requested: [String]?) {
         self.requested = requested
         self.zh = zh
-        en = text?.index(language: "en").displayNames ?? [:]
-        cn = text?.index(language: "zh-CN").displayNames ?? [:]
+        en = english?.displayNames ?? [:]
+        cn = chinese?.displayNames ?? [:]
+    }
+
+    /// One language on a pinned document. Both installed tables contribute
+    /// search aliases. A description refresh can replace either index.
+    final class Pages {
+        private var last: (zh: Bool, en: Hades2TextIndex?, cn: Hades2TextIndex?, rows: [SaveObject])?
+
+        func rows(_ state: LuaValue, text: Hades2InstalledText?, zh: Bool) throws -> [SaveObject] {
+            let english = text?.index(language: "en"), chinese = text?.index(language: "zh-CN")
+            if let last, last.zh == zh, last.en === english, last.cn === chinese { return last.rows }
+            last = nil
+            let history = Hades2SaveHistory(english: english, chinese: chinese, zh: zh, requested: nil)
+            let rows = try history.rows(state)
+            // Bound retained presentation data. Longer histories still browse in full.
+            if rows.count <= 8192 { last = (zh, english, chinese, rows) }
+            return rows
+        }
     }
 
     private func names(_ key: String) -> Label? {
