@@ -245,9 +245,6 @@ package class TrainerGameContext: ObservableObject, Identifiable {
 
     var backendStatus: TrainerBackendStatus { services.backendStatus }
     var canTerminate: Bool {
-        #if MGT_DEVELOPMENT_WORKER
-        if session.preparingWorker { return false }
-        #endif
         return !backendStatus.busy && !saveManager.busy && toolWindows.canCloseAll
     }
 
@@ -728,17 +725,6 @@ extension TrainerGameContext {
         navigation.setVisible(visible)
     }
 
-    #if MGT_DEVELOPMENT_WORKER
-    fileprivate func replaceWorker(_ rollback: Bool) async throws {
-        defer { objectWillChange.send() }
-        let times = try await session.replaceDevelopmentWorker(
-            rollback: rollback, workspaceOpen: { self.saveManager.busy || self.toolWindows.hasOpenWindows },
-            willRestart: hostModel.backendWillRestart
-        )
-        hostModel.backendDidStart()
-        services.logSink.append("Development worker replaced: \(times)")
-    }
-    #endif
 }
 
 /// The unknown-outcome lock of a context that has left, with the last game
@@ -983,22 +969,6 @@ package final class TrainerApplicationCoordinator: ObservableObject {
             ? selectedGameID : games.indices.contains(index) ? games[index].id : games.last?.id
     }
 
-    #if MGT_DEVELOPMENT_WORKER
-    package func replaceSelectedWorker(rollback: Bool) {
-        guard !terminationRequested, let selected = context(id: selectedGameID) else { return }
-        Task { @MainActor in
-            do {
-                try await selected.replaceWorker(rollback)
-            } catch {
-                guard !terminationRequested, let window = NSApp.mainWindow else { return }
-                let alert = NSAlert()
-                alert.messageText = selected.descriptor.displayName
-                alert.informativeText = error.localizedDescription
-                alert.beginSheetModal(for: window, completionHandler: nil)
-            }
-        }
-    }
-    #endif
 
     package func prepareForTermination(completion: @escaping (Bool) -> Void) {
         guard !approvingTermination, !terminationRequested else { return }

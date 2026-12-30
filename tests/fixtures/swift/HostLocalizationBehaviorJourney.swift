@@ -267,9 +267,9 @@ struct LocalizationBehaviorTest {
         }
         let coordinatorLocalization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         coordinatorLocalization.language = .en
-        let alphaContext = FixtureGameContext<AlphaModule>(session: TrainerBackendSession(bundledFor: AlphaModule.descriptor),
+        let alphaContext = FixtureGameContext<AlphaModule>(session: TrainerBackendSession.unavailableFixture(),
             logSink: TrainerLogSink(gameID: "alpha", homeDirectory: FileManager.default.temporaryDirectory))
-        let betaContext = FixtureGameContext<BetaModule>(session: TrainerBackendSession(bundledFor: BetaModule.descriptor),
+        let betaContext = FixtureGameContext<BetaModule>(session: TrainerBackendSession.unavailableFixture(),
             logSink: TrainerLogSink(gameID: "beta", homeDirectory: FileManager.default.temporaryDirectory))
         defer {
             alphaContext.session.stop(suppressTerminationError: true)
