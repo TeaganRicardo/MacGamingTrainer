@@ -46,6 +46,12 @@ assert {lang: tables["hades2"][lang]["hades2.gameSpeed.title"] for lang in ("zh-
     "zh-CN": "游戏速度",
     "en": "Game Speed",
 }
+for language, entries in tables["hades2"].items():
+    for age in ("Older", "Newer"):
+        detail = entries["hades2.error.preference" + age + "Format"].format("Profile", "27", "21")
+        assert all(value in detail for value in ("Profile", "27", "21")) and "schemaVersion" not in detail, detail
+    for key in ("hades2.recovery.confirmed", "hades2.error.recoveryFailed"):
+        assert "runtime" not in entries[key].lower() and "运行时" not in entries[key], (language, key)
 
 sys.path.insert(0, str(ROOT / "Modules/hades2/tools"))
 import generate_hades2_runtime_errors as runtime_error_codegen  # noqa: E402
