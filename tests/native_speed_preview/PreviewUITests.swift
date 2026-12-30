@@ -46,7 +46,10 @@ final class PreviewUITests: XCTestCase {
                     app.launchArguments = [work.path, scenario, locale, startText, nonce]
                     app.launch()
                     defer { app.terminate() }
-                    guard app.windows["Workbench Speed Preview"].waitForExistence(timeout: 10) else {
+                    // XCTest's first timed poll is about a second away even
+                    // when launch already exposed the window and start button.
+                    let window = app.windows["Workbench Speed Preview"]
+                    guard window.exists || window.waitForExistence(timeout: 10) else {
                         XCTFail("XCTest did not find the preview window")
                         return
                     }
@@ -60,7 +63,8 @@ final class PreviewUITests: XCTestCase {
                         return
                     }
                     let start = app.buttons["fixture.preview.start"]
-                    guard start.waitForExistence(timeout: 5), start.isHittable else {
+                    guard (start.exists && start.isHittable) ||
+                        (start.waitForExistence(timeout: 5) && start.isHittable) else {
                         XCTFail("XCTest did not expose the foreground preview start control")
                         return
                     }
