@@ -269,8 +269,8 @@ struct DavePackProjection {
         }
         var speed: BackendFields = ["value": Self.number(evidence.desired.speed)]
         speed["issue"] = preferenceIssue
-        var readback: BackendFields = ["kind": .string("configured")]
-        readback["value"] = values["gameSpeed"].map(Self.number)
+        var readback: BackendFields = ["kind": .string(connected ? "configured" : "setting")]
+        if connected { readback["value"] = values["gameSpeed"].map(Self.number) }
         speed["readback"] = .object(readback)
         controls["gameSpeed"] = .object(speed)
         for field in Self.allFields {
