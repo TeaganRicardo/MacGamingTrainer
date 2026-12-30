@@ -32,6 +32,11 @@ next scope in plan order. A failed lint skips its scope and fails the job.
 Other scopes still run and report their own results. Missing or mismatched
 lint receipts fail verification before tests start.
 
+Each Mac job for Packs covers up to five owners. When a partial batch has
+room for tests from other Packs and grouping them saves a runner, CI runs
+those tests on the same Mac. Only the selected products are built and
+mounted. Core and shared checks keep their own job.
+
 The macOS runner runs tests serially by default. CI uses `--overlap-offline`
 to run one [listed headless test](../../Tools/run_macos_checks.sh) at a time
 alongside the foreground tests. Each background test gets a private `HOME`
