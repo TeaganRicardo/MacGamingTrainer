@@ -98,23 +98,32 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try f.rows().count, 3)
     }
 
-    func testPolicyCannotChangeBehindAnEvictionDecision() throws {
-        final class Resolution: SaveProvider {
-            var action: (() throws -> Void)?
-            func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
-                let once = action
-                action = nil
-                try once?()
-                return declared.map(\.key)
-            }
+    private final class ResolutionHook: SaveProvider {
+        var action: (() throws -> Void)?
+        func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
+            let once = action
+            action = nil
+            try once?()
+            return declared.map(\.key)
         }
+    }
+
+    // Resolving a legacy rollback calls the provider after reading the
+    // policy but before retiring the first eligible snapshot.
+    private func prepareLegacyRollback(_ f: Fixture) throws {
+        let files = f.service.transactions.appendingPathComponent(".rollback-policy/files")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: f.home.appendingPathComponent("fixture"), to: files.appendingPathComponent("main"))
+    }
+
+    func testPolicyCannotChangeBehindAnEvictionDecision() throws {
         let replacements = [
             "relaxed": Data("{\"schemaVersion\":1,\"maxCount\":2,\"maxBytes\":1048576}".utf8),
             "policy_newer": Data("{\"schemaVersion\":2}".utf8),
             "policy_invalid": Data("?".utf8)
         ]
         for scenario in ["plain", "queued", "relaxed", "policy_newer", "policy_invalid"] {
-            let hook = Resolution()
+            let hook = ResolutionHook()
             let f = try Fixture(home, "policy-\(scenario)", hot: true, provider: hook)
             let peer = try stopped(f)
             let limit = scenario == "queued" ? 2 : 1
@@ -129,11 +138,7 @@ final class SaveManagementSafetyTests: XCTestCase {
             let old = try XCTUnwrap(f.replace(3)["previousSnapshotId"] as? String)
             let latest = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit") { try f.service.resolve() }
 
-            // Resolving a legacy rollback calls the provider after reading
-            // the policy but before retiring the first eligible snapshot.
-            let files = f.service.transactions.appendingPathComponent(".rollback-policy/files")
-            try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: f.home.appendingPathComponent("fixture"), to: files.appendingPathComponent("main"))
+            try prepareLegacyRollback(f)
             let external = replacements[scenario]
             hook.action = {
                 if let external {
@@ -155,6 +160,32 @@ final class SaveManagementSafetyTests: XCTestCase {
                 XCTAssertEqual(try f.rows().count, limit)
             }
             XCTAssertEqual(try? Data(contentsOf: f.service.staged), pending)
+        }
+    }
+
+    func testRetentionCountsProtectionAfterRecoveryResolution() throws {
+        for protectFirst in [true, false] {
+            let hook = ResolutionHook()
+            let f = try Fixture(home, "late-pin-\(protectFirst)", provider: hook)
+            try f.configure(2)
+            let first = try XCTUnwrap(f.replace(3)["previousSnapshotId"] as? String)
+            let second = try XCTUnwrap(f.replace(4)["previousSnapshotId"] as? String)
+            let latest = try f.service.createSnapshot(hot: false, origin: "automaticPreEdit") { try f.service.resolve() }
+            try prepareLegacyRollback(f)
+            let pin = protectFirst ? first : second
+            hook.action = {
+                // An older Worker can still publish protection independently.
+                let selected = try f.service.snapshot(pin)
+                var manifest = selected.manifest
+                manifest["protected"] = true
+                try writeSaveJSON(manifest, at: selected.directory.appendingPathComponent("manifest.json"))
+            }
+            let result = f.service.afterSuccessfulEdit(latest.id)
+            XCTAssertNil(hook.action)
+            XCTAssertEqual(result["deletedIds"] as? [String], [])
+            let rows = try f.rows()
+            XCTAssertEqual(Set(rows.keys), [first, second, latest.id])
+            XCTAssertEqual(rows[pin]?["protected"] as? Bool, true)
         }
     }
 

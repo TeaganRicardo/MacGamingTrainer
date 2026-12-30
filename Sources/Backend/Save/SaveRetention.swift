@@ -143,17 +143,14 @@ extension CoreSaveService {
             }
             let policy = policy()
             let staged = try stagedState()
-            let rows = try snapshotRows().filter(eligible)
-            let sizes = rows.compactMap { $0["storageBytes"] as? Int }
-            // The backups that a newer version's queued restore needs are unknown here.
-            let unresolvedRestore = staged.pending?["indeterminate"] as? Bool == true
-                || staged.pending?["newerSchemaVersion"] != nil
-            if !policy.valid { retentionWarning = policy.warning }
-            else if try unresolvedRestore || !unresolved().isEmpty {
-                retentionWarning = "recovery_pending"
-            } else if sizes.count != rows.count { retentionWarning = "usage_unavailable" }
-            else if !rows.contains(where: { $0["id"] as? String == id }) { retentionWarning = "cleanup_failed" }
-            else {
+
+            func trim() throws {
+                // Resolve recovery first. Protection can change during a
+                // provider callback, and blocked cleanup needs no full scan.
+                let rows = try snapshotRows().filter(eligible)
+                let sizes = rows.compactMap { $0["storageBytes"] as? Int }
+                guard sizes.count == rows.count else { retentionWarning = "usage_unavailable"; return }
+                guard rows.contains(where: { $0["id"] as? String == id }) else { retentionWarning = "cleanup_failed"; return }
                 func order(_ row: SaveObject) -> (UInt64, String) {
                     (UInt64(row["createdAtNs"] as! String) ?? 0, row["id"] as! String)
                 }
@@ -163,18 +160,26 @@ extension CoreSaveService {
                     let old = row["id"] as! String
                     if old == id || staged.ids.contains(old) { continue }
                     let reviewed = try openSnapshot(old)
-                    guard eligible(reviewed.item.row) else { continue }
-                    // The file may have been replaced outside this Worker
-                    // during recovery checks or snapshot verification.
-                    let current = self.policy()
-                    guard current.valid else { retentionWarning = current.warning; break }
-                    guard current.exceeded(count, bytes) else { break }
-                    _ = try deleteSnapshot(old, reviewed: reviewed)
-                    deleted.append(old)
+                    if eligible(reviewed.item.row) {
+                        // The file may have been replaced outside this Worker
+                        // during recovery checks or snapshot verification.
+                        let current = self.policy()
+                        guard current.valid else { retentionWarning = current.warning; break }
+                        guard current.exceeded(count, bytes) else { break }
+                        _ = try deleteSnapshot(old, reviewed: reviewed)
+                        deleted.append(old)
+                    }
+                    // A newly protected copy also left the eligible budget.
                     count -= 1
                     bytes -= row["storageBytes"] as! Int
                 }
             }
+            // The backups that a newer version's queued restore needs are unknown here.
+            let unresolvedRestore = staged.pending?["indeterminate"] as? Bool == true
+                || staged.pending?["newerSchemaVersion"] != nil
+            if !policy.valid { retentionWarning = policy.warning }
+            else if try unresolvedRestore || !unresolved().isEmpty { retentionWarning = "recovery_pending" }
+            else { try trim() }
         } catch let failure as SaveFailure where failure.code == "save_busy" {
             retentionWarning = "recovery_pending"
         } catch {
