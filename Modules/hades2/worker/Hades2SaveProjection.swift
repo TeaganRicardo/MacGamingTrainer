@@ -19,7 +19,8 @@ extension Hades2SaveCodec {
                                            "ambiguous", "unsupported", "unknown"]
 
     func project(_ document: Hades2SaveDocument, params: SaveObject,
-                 pendingCount: Int, language: String, unpaged: Bool = false) throws -> SaveObject {
+                 pendingCount: Int, language: String, unpaged: Bool = false,
+                 historyPages: Hades2SaveHistory.Pages? = nil) throws -> SaveObject {
         guard let domain = params["domain"] as? String,
               Self.projectedDomains.contains(domain),
               let scope = (params["scope"] ?? "all") as? String,
@@ -144,7 +145,7 @@ extension Hades2SaveCodec {
         if domain == "entities" {
             if scope == "records" { items.removeAll { $0["domain"] as? String != "playerStats" } }
             if scope == "all" || scope == "records" {
-                items += try Hades2SaveHistory(text: text, zh: zh).rows(document.gameState())
+                items += try (historyPages ?? .init()).rows(document.gameState(), text: text, zh: zh)
             }
             items += flags.filter { $0["rawTyped"] == nil }
             items += relationships
