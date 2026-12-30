@@ -75,20 +75,30 @@ final class FixtureContracts: XCTestCase {
     func testRuntimeLocalizationResourcesAndMarker() throws {
         _ = try write("Resources/Localization/en.lproj/Host.strings", "English")
         _ = try write("Resources/Localization/zh-CN.lproj/Host.strings", "中文")
-        _ = try write("Modules/reference/module.json", "{}")
         _ = try write("Modules/reference/data.txt", "resource")
-        let selection: [String: Any] = ["swiftWorkerIDs": ["reference"], "moduleIDs": ["reference"], "modules": [["id": "reference", "moduleDirectory": "Modules/reference", "manifestPath": "Modules/reference/module.json"]], "appResources": [["source": "Modules/reference/data.txt", "destination": "Modules/reference/data.txt"]]]
+        let selection: [String: Any] = ["id": "core-only", "swiftWorkerIDs": [String](), "moduleIDs": [String](),
+                                         "modules": [[String: Any]](), "appResources": [[String: Any]]()]
         let target = root.appendingPathComponent("Example.app/Contents/Resources")
         try BuildStaging.stageRuntime(selection, root: root, resources: target)
-        XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("Modules/reference/data.txt"), encoding: .utf8), "resource")
         try BuildStaging.verifyHostLocalization(source: root.appendingPathComponent("Resources/Localization"), resources: target)
         let manifest = root.appendingPathComponent("selection.json")
         try JSONSerialization.data(withJSONObject: selection).write(to: manifest)
         let marker = target.appendingPathComponent("GAME_MODULES.json")
         XCTAssertTrue(try BuildStaging.run("write-game-modules", [manifest.path, marker.path]))
-        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "[\"reference\"]\n")
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "[]\n")
+        var bundled = selection
+        bundled["moduleIDs"] = ["reference"]
+        bundled["swiftWorkerIDs"] = ["reference"]
+        XCTAssertThrowsError(try BuildStaging.stageRuntime(bundled, root: root, resources: target))
+        try FileManager.default.createDirectory(at: target.appendingPathComponent("Modules"), withIntermediateDirectories: true)
         XCTAssertThrowsError(try BuildStaging.stageRuntime(selection, root: root, resources: target))
-        XCTAssertThrowsError(try BuildStaging.packageAppResources(["appResources": [["source": "Modules/reference/data.txt", "destination": "../../outside"]]], root: root, resources: target))
+        // Detached Pack fixture resources still use the checked resource stager.
+        let resources = root.appendingPathComponent("PackResources")
+        try BuildStaging.packageAppResources(["appResources": [["source": "Modules/reference/data.txt", "destination": "data.txt"]]],
+                                             root: root, resources: resources)
+        XCTAssertEqual(try String(contentsOf: resources.appendingPathComponent("data.txt"), encoding: .utf8), "resource")
+        XCTAssertThrowsError(try BuildStaging.packageAppResources(["appResources": [["source": "Modules/reference/data.txt", "destination": "../../outside"]]], root: root, resources: resources))
+
     }
     #if canImport(Darwin)
     func testCleanupIsSelectiveAndDoesNotFollowLinks() throws {

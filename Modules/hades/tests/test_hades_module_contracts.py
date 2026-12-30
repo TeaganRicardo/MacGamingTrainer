@@ -52,7 +52,7 @@ for operation in ("inventory", "open", "close", "target", "query", "detail", "st
 # data byte is independently checked through the native sealing tool.
 module = ROOT / "Modules/hades"
 manifest = load_manifest("hades")
-assert manifest.frontend is None
+assert "frontend" not in manifest.normalized
 assert manifest.requirements.swift_worker
 assert "lldbPython" not in manifest.raw["buildRequirements"]
 assert json.loads(native_run(ROOT, "product-selection", "all").stdout)["moduleIDs"] == []

@@ -23,17 +23,12 @@ if [[ "${1:-}" == "--typecheck" ]]; then
     BUILD_MODE=typecheck
     shift
 fi
-DEVELOPMENT_WORKER=0
-if [[ "${1:-}" == "--development-worker" ]]; then
-    DEVELOPMENT_WORKER=1
-    shift
-fi
 # The shipped App is Core-only; games are built independently as packs.
 BUILD_SELECTION="${1:-all}"
 [[ "$BUILD_SELECTION" != "--all" ]] || BUILD_SELECTION="all"
 [[ "$BUILD_SELECTION" != "--core-only" ]] || BUILD_SELECTION=":core"
 if [[ $# -gt 1 || ( "$BUILD_SELECTION" != all && "$BUILD_SELECTION" != :core ) ]]; then
-    echo "Usage: ./build.sh [--typecheck] [--development-worker] [--all|--core-only]" >&2
+    echo "Usage: ./build.sh [--typecheck] [--all|--core-only]" >&2
     exit 2
 fi
 
@@ -111,9 +106,6 @@ record_build_timing "runtime-bootstrap"
 
 DIST="${GENERATED_DIR}/dist"
 PUBLISH_DIST="${MGT_BUILD_OUTPUT_DIR:-${ROOT}/dist}"
-if [[ "$DEVELOPMENT_WORKER" == 1 ]]; then
-    PUBLISH_DIST="$ROOT/.build/development-host"
-fi
 APP="${DIST}/${APP_NAME}.app"
 PUBLISH_APP="${PUBLISH_DIST}/${APP_NAME}.app"
 CONTENTS="${APP}/Contents"

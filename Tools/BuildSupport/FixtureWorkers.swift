@@ -7,9 +7,9 @@ import MGTBuildSupportLinuxDigest
 import Darwin
 #endif
 
-/// The compiler owns dependencies; this shared development/test driver owns
+/// The compiler owns dependencies; this fixture driver owns
 /// input identity, checkout isolation and artifact publication.
-enum BuildDevelopmentWorkers {
+enum BuildFixtureWorkers {
     private static let fm = FileManager.default
 
     private struct Input: Codable, Equatable {
@@ -180,34 +180,18 @@ enum BuildDevelopmentWorkers {
         return compiled.sorted()
     }
 
-    private static func runtimeSnapshot(root: URL, id: String) throws -> [String: Data] {
-        let module = try MGTBuildManifest.loadModule(root: root, id: id)
-        var files = ["module.json": try text(module["manifestPath"], "manifestPath")]
-        for resource in module["appResources"] as! [[String: Any]] {
-            let destination = try text(resource["destination"], "destination")
-            files[destination] = try text(resource["source"], "source")
-        }
-        return try files.mapValues { try Data(contentsOf: root.appendingPathComponent($0)) }
-    }
-
     private static func remove(_ path: URL) throws {
         if fm.fileExists(atPath: path.path) { try fm.removeItem(at: path) }
     }
 
-    struct Fixture {
-        let scratch: URL
-        let mode: String
-    }
-
-    static func build(root: URL, id: String, output requested: URL, clean: Bool, snapshotRuntime: Bool,
-                      fixture: Fixture? = nil) throws {
+    private static func build(root: URL, id: String, output requested: URL, mode: String, scratch: URL) throws {
         let start = clock(), root = root.resolvingSymlinksInPath().standardizedFileURL
         let manifest = try MGTBuildManifest.loadModule(root: root, id: id)
-        let fixtureDir = fixture.map { $0.scratch.appendingPathComponent($0.mode) }
-        let output = fixtureDir?.appendingPathComponent("\(id)-worker") ?? requested
-        let cache = fixtureDir?.appendingPathComponent("incremental") ?? root.appendingPathComponent(".build/swift-worker/\(id)")
+        let fixtureDir = scratch.appendingPathComponent(mode)
+        let output = fixtureDir.appendingPathComponent("\(id)-worker")
+        let cache = fixtureDir.appendingPathComponent("incremental")
         let module = root.appendingPathComponent(try text(manifest["moduleDirectory"], "moduleDirectory"))
-        let declarations = fixture == nil ? [] : [root.appendingPathComponent("app.json"),
+        let declarations = [root.appendingPathComponent("app.json"),
             module.appendingPathComponent("module.json"), module.appendingPathComponent("commands.json")]
         let resolvedCache = cache.resolvingSymlinksInPath().path
         let resolvedOutput = requested.resolvingSymlinksInPath().path
@@ -222,12 +206,11 @@ enum BuildDevelopmentWorkers {
         while flock(descriptor, LOCK_EX) != 0 {
             if errno != EINTR { throw BuildToolError("Cannot acquire incremental Worker lock") }
         }
-        let runtime = snapshotRuntime ? try runtimeSnapshot(root: root, id: id) : nil
         let source = try DirectWorkers.inputs(root: root, id: id)
         let generated = cache.appendingPathComponent("WorkerBinding.swift")
         try writeChanged(Data(source.binding.utf8), to: generated)
         let files = source.sources + [generated]
-        let optimization = fixture?.mode == "release" ? ["-O"] : ["-Onone", "-DDEBUG", "-g"]
+        let optimization = mode == "release" ? ["-O"] : ["-Onone", "-DDEBUG", "-g"]
         // A changed header can retain both size and mtime. A cold rebuild
         // drops the private Clang module cache together with the objects.
         let objects = cache.appendingPathComponent("objects")
@@ -249,7 +232,7 @@ enum BuildDevelopmentWorkers {
         let previous = (try? JSONDecoder().decode(Record.self, from: Data(contentsOf: record)))
         let oldHashes = Dictionary(uniqueKeysWithValues: (previous?.inputs ?? []).map { ($0.path, $0.hash) })
         let changed = Set(inputs.filter { oldHashes[$0.path] != $0.hash }.map(\.path))
-        let cold = clean || previous?.config != config || previous?.inputs.map(\.path) != inputs.map(\.path)
+        let cold = previous?.config != config || previous?.inputs.map(\.path) != inputs.map(\.path)
         if cold { try remove(objects) }
         try fm.createDirectory(at: objects, withIntermediateDirectories: true)
         let paths = files.map { objects.appendingPathComponent($0.deletingPathExtension().lastPathComponent + ".o") }
@@ -260,7 +243,7 @@ enum BuildDevelopmentWorkers {
         }
         let outputMap = cache.appendingPathComponent("outputs.json")
         try writeChanged(try json(map), to: outputMap)
-        // Do not certify partial objects after any compile, link or snapshot failure.
+        // Do not certify partial objects after any compile or link failure.
         try remove(record)
         for (file, object) in zip(files, paths) where changed.contains(file.path) { try remove(object) }
         let compiled = try compileObjects(flags + ["-output-file-map", outputMap.path] + files.map(\.path), sdk: sdk)
@@ -285,43 +268,26 @@ enum BuildDevelopmentWorkers {
         let binary = try hash(linked ? candidate : output)
         let current = try DirectWorkers.inputs(root: root, id: id)
         guard current.sources == source.sources, current.binding == source.binding,
-              try !snapshotRuntime || runtime == runtimeSnapshot(root: root, id: id),
               try configuration(root: root, flags: flags, declarations: declarations) == config, try hashes(files) == inputs else {
             throw BuildToolError("Worker inputs changed during the build; run it again.")
         }
-        let destination = parent.appendingPathComponent("runtime")
-        let stagedRuntime = staging.appendingPathComponent("runtime")
-        if let runtime {
-            guard !fm.fileExists(atPath: destination.path) else { throw BuildToolError("Runtime snapshot already exists: \(destination.path)") }
-            try fm.createDirectory(at: stagedRuntime, withIntermediateDirectories: false)
-            for (relative, data) in runtime {
-                let path = stagedRuntime.appendingPathComponent(relative)
-                try fm.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try data.write(to: path)
-            }
-        }
-        // Prepare the receipt before publication. If final publication fails,
-        // withdraw it and any newly staged runtime. No fallible cache write
+        // Prepare the receipt before publication. No fallible cache write
         // may turn a successfully replaced Worker into a failed build.
         let stagedRecord = cache.appendingPathComponent("build-\(UUID()).json")
         defer { try? fm.removeItem(at: stagedRecord) }
         try JSONEncoder().encode(Record(config: config, inputs: inputs, binary: binary)).write(to: stagedRecord)
-        if snapshotRuntime { try fm.moveItem(at: stagedRuntime, to: destination) }
         do {
             try BuildIO.publishWorkerFile(stagedRecord, record)
             if linked { try BuildIO.publishWorkerFile(candidate, output) }
         } catch {
             try remove(record)
-            if snapshotRuntime { try remove(destination) }
             throw error
         }
-        if fixture != nil {
-            // Hold the input/cache lock until the exact selected build is copied.
-            let replica = requested.deletingLastPathComponent().appendingPathComponent(".fixture-worker-\(UUID())")
-            defer { try? fm.removeItem(at: replica) }
-            try fm.copyItem(at: output, to: replica)
-            try BuildIO.publishWorkerFile(replica, requested)
-        }
+        // Hold the input/cache lock until the exact selected build is copied.
+        let replica = requested.deletingLastPathComponent().appendingPathComponent(".fixture-worker-\(UUID())")
+        defer { try? fm.removeItem(at: replica) }
+        try fm.copyItem(at: output, to: replica)
+        try BuildIO.publishWorkerFile(replica, requested)
         print(String(decoding: try json([
             "worker": output.path, "cache": cache.path, "action": cold ? "cold" : !compiled.isEmpty ? "incremental" : linked ? "relink" : "no-op",
             "compiled": compiled, "linked": linked, "compile_seconds": compileTime,
@@ -330,37 +296,24 @@ enum BuildDevelopmentWorkers {
     }
 
     static func run(_ command: String, _ args: [String]) throws -> Bool {
-        if command == "build-fixture-worker" {
-            guard args.count == 5, ["debug", "release"].contains(args[3]) else {
-                throw BuildToolError("build-fixture-worker ROOT ID OUTPUT debug|release SCRATCH")
-            }
-            let root = URL(fileURLWithPath: args[0]).standardizedFileURL
-            let output = URL(fileURLWithPath: args[2]).standardizedFileURL
-            let scratchPath = URL(fileURLWithPath: args[4], isDirectory: true)
-            // On macOS, standardizing a not-yet-created directory can retain
-            // /private/var until it exists, then spell the same path /var.
-            // Compile paths and cache records must use one physical identity.
-            try fm.createDirectory(at: scratchPath, withIntermediateDirectories: true)
-            guard let physicalPath = realpath(scratchPath.path, nil) else {
-                throw BuildToolError("Cannot resolve fixture Worker cache: \(scratchPath.path)")
-            }
-            defer { free(physicalPath) }
-            let scratch = URL(fileURLWithPath: String(cString: physicalPath), isDirectory: true)
-            guard fm.changeCurrentDirectoryPath(root.path) else { throw BuildToolError("Cannot enter checkout: \(root.path)") }
-            try build(root: root, id: args[1], output: output, clean: false, snapshotRuntime: false,
-                      fixture: Fixture(scratch: scratch, mode: args[3]))
-            return true
-        }
-        guard command == "build-development-worker" else { return false }
-        let usage = "build-development-worker ROOT ID OUTPUT [--clean] [--snapshot-runtime]"
-        guard args.count >= 3, args.dropFirst(3).allSatisfy({ ["--clean", "--snapshot-runtime"].contains($0) }) else {
-            throw BuildToolError(usage)
+        guard command == "build-fixture-worker" else { return false }
+        guard args.count == 5, ["debug", "release"].contains(args[3]) else {
+            throw BuildToolError("build-fixture-worker ROOT ID OUTPUT debug|release SCRATCH")
         }
         let root = URL(fileURLWithPath: args[0]).standardizedFileURL
         let output = URL(fileURLWithPath: args[2]).standardizedFileURL
-        // Relative compiler environment inputs have always been checkout-local.
+        let scratchPath = URL(fileURLWithPath: args[4], isDirectory: true)
+        // On macOS, standardizing a not-yet-created directory can retain
+        // /private/var until it exists, then spell the same path /var.
+        // Compile paths and cache records must use one physical identity.
+        try fm.createDirectory(at: scratchPath, withIntermediateDirectories: true)
+        guard let physicalPath = realpath(scratchPath.path, nil) else {
+            throw BuildToolError("Cannot resolve fixture Worker cache: \(scratchPath.path)")
+        }
+        defer { free(physicalPath) }
+        let scratch = URL(fileURLWithPath: String(cString: physicalPath), isDirectory: true)
         guard fm.changeCurrentDirectoryPath(root.path) else { throw BuildToolError("Cannot enter checkout: \(root.path)") }
-        try build(root: root, id: args[1], output: output, clean: args.contains("--clean"), snapshotRuntime: args.contains("--snapshot-runtime"))
+        try build(root: root, id: args[1], output: output, mode: args[3], scratch: scratch)
         return true
     }
 }

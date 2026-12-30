@@ -595,7 +595,7 @@ done
             declaration.write_text(json.dumps({**raw, "frontend": {"minimumMacOS": "26.0"}}))
             refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
                                     "--worker", "worker/reference_pack-worker", check=False)
-            self.assertIn("both frontend and buildRequirements", refused.stderr)
+            self.assertIn("Bundled frontend is no longer supported", refused.stderr)
             self.assertEqual(json.loads((pack / "pack.json").read_text()), value)
 
     @unittest.skipUnless(sys.platform == "linux", "real signed candidate probe runs in macOS pack journey")

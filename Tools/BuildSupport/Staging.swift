@@ -155,10 +155,11 @@ enum BuildStaging {
             throw Failure("Runtime staging requires an empty Backend directory: \(backend.path)")
         }
         guard !exists(modulesResources) else { throw Failure("Runtime staging requires a fresh Modules directory: \(modulesResources.path)") }
-        guard selection["pythonModuleIDs"] == nil,
-              let ids = selection["moduleIDs"] as? [String],
-              let workerIDs = selection["swiftWorkerIDs"] as? [String], workerIDs == ids else {
-            throw Failure("Runtime staging requires a Swift worker for every selected module.")
+        guard selection["id"] as? String == "core-only", selection["pythonModuleIDs"] == nil,
+              ["moduleIDs", "swiftWorkerIDs", "modules", "appResources"].allSatisfy({
+                  (selection[$0] as? [Any])?.isEmpty == true
+              }) else {
+            throw Failure("Runtime staging requires a Core-only App without bundled modules, Workers or resources.")
         }
         let localization = try source(root, "Resources/Localization")
         for language in languages {
@@ -166,19 +167,7 @@ enum BuildStaging {
             try copyFile(source(localization, relative), resources.appendingPathComponent(relative))
         }
         try verifyHostLocalization(source: localization, resources: resources)
-        guard let modules = selection["modules"] as? [[String: Any]] else { throw Failure("Missing modules") }
-        for module in modules {
-            guard let id = module["id"] as? String, let directory = module["moduleDirectory"] as? String,
-                  let manifest = module["manifestPath"] as? String else { throw Failure("Invalid runtime module") }
-            let destination = modulesResources.appendingPathComponent(id).standardizedFileURL
-            guard destination.deletingLastPathComponent().path == modulesResources.path else {
-                throw Failure("Invalid runtime module directory: \(destination.path)")
-            }
-            let moduleSource = try source(root, directory)
-            try copyFile(source(root, manifest), destination.appendingPathComponent("module.json"))
-            try copyDirectoryMetadata(moduleSource, destination)
-        }
-        try packageAppResources(selection, root: root, resources: resources)
+
     }
 
 
@@ -262,13 +251,10 @@ enum BuildStaging {
             try verifyHostLocalization(source: path(args[0]), resources: path(args[1]))
         case "write-game-modules":
             try count(2)
-            guard let ids = try manifest(args[0])["moduleIDs"] as? [String] else { throw Failure("Missing moduleIDs") }
-            // The marker has historically been a JSON array with a final newline.
-            let elements = try ids.map { id -> String in
-                let data = try JSONSerialization.data(withJSONObject: [id], options: [.withoutEscapingSlashes])
-                return String(decoding: data, as: UTF8.self).dropFirst().dropLast().description
+            guard (try manifest(args[0])["moduleIDs"] as? [String])?.isEmpty == true else {
+                throw Failure("Core-only App requires an empty module inventory")
             }
-            try Data(("[" + elements.joined(separator: ", ") + "]\n").utf8).write(to: path(args[1]))
+            try Data("[]\n".utf8).write(to: path(args[1]))
         default: return false
         }
         return true

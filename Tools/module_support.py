@@ -30,10 +30,6 @@ class BuildManifest:
     command_contract: CommandContractSpec | None
 
     @property
-    def frontend(self):
-        return self.normalized.get("frontend")
-
-    @property
     def module_directory(self):
         return self.normalized["moduleDirectory"]
 

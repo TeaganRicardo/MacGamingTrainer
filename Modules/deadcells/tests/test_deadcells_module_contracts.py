@@ -26,7 +26,7 @@ tables = check_pack_contract("deadcells", namespace="deadcells")
 for language, entries in tables["deadcells"].items():
     status = "unchanged" if language == "en" else "未更改"
     assert status in entries["deadcells.error.profileNewerFormat"], language
-assert manifest.frontend is None
+assert "frontend" not in manifest.normalized
 assert manifest.requirements.swift_worker is True
 assert manifest.requirements.debugger_entitlement is True
 assert manifest.requirements.entitlements == "Modules/deadcells/signing/trainer-entitlements.plist"
