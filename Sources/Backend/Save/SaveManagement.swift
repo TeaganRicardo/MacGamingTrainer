@@ -304,7 +304,13 @@ extension CoreSaveService {
         return original.matches(try saveStat(staged))
     }
 
-    func applyStaged(expected: String?, observationID: String? = nil) throws -> SaveObject {
+    // Direct service callers observe the current marker here. Only a manual
+    // management request also has a previous Manager inventory to validate.
+    func applyStaged(expected: String?) throws -> SaveObject {
+        try applyStaged(expected: expected, verifyReview: nil)
+    }
+
+    private func applyStaged(expected: String?, verifyReview: ((StagedReview) throws -> Void)?) throws -> SaveObject {
         let observed = try stagedState()
         guard let pending = observed.pending else { return ["applied": false] }
         if let version = pending["newerSchemaVersion"] { return ["applied": false, "newerSchemaVersion": version] }
@@ -323,9 +329,9 @@ extension CoreSaveService {
         let refusal: SaveObject? = try withStagedLock { _ in
             guard try claims().isEmpty else { return ["applied": false, "indeterminate": true] }
             guard try stagedMarkerIsCurrent(marker) else { return ["applied": false] }
-            let review = expected == nil ? nil : StagedReview()
+            let review = verifyReview == nil ? nil : StagedReview()
             let (current, _, newer) = try readMarker(staged, recording: review)
-            if let review { try requireCurrentQueue(observationID, review) }
+            if let review { try verifyReview?(review) }
             guard newer == nil, (current["snapshotId"] as? String)?.utf8.elementsEqual(id.utf8) == true,
                   current["stagedAt"] as? String == intent["stagedAt"] as? String else { return ["applied": false] }
             try FileManager.default.moveItem(at: staged, to: claim)
@@ -425,7 +431,11 @@ extension CoreSaveService {
             answer.operation = ["cancelled": cancelled]
             if let observationID { answer.operation?["observationId"] = observationID }
         case let .applyStaged(id, observationID):
-            answer.operation = try applyStaged(expected: id, observationID: observationID)
+            if let id {
+                answer.operation = try applyStaged(expected: id) { try self.requireCurrentQueue(observationID, $0) }
+            } else {
+                answer.operation = try applyStaged(expected: nil)
+            }
             if let observationID { answer.operation?["observationId"] = observationID }
         }
         // A successful command remains committed even if its subsequent

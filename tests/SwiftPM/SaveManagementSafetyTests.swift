@@ -540,6 +540,36 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try pending(owner)?["indeterminate"] as? Bool, false)
     }
 
+    func testDirectHotRetryUsesTheQueueJustStagedAfterAnEmptyList() throws {
+        final class Gate: SaveProvider {
+            var busy = true
+            func restoreBusy(files: [SaveFile]) throws -> Bool { busy }
+        }
+        let f = try Fixture(home, "direct-hot-retry", hot: true)
+        let backup = try f.service.backup()
+        try f.value(7).write(to: f.service.live(f.key).url)
+        let spec = SaveManagement(roots: f.service.spec.roots, hotBackup: true, restorePolicy: "hotPreferred", stagedRestore: true)
+        let gate = Gate()
+        let owner = try CoreSaveService(gameID: f.service.gameID, spec: spec, dataDirectory: f.service.dataDirectory,
+                                        home: f.home, provider: gate, running: { true })
+        XCTAssertNil(try pending(owner))
+        XCTAssertEqual(try owner.restore(backup.id, preserve: true)["staged"] as? Bool, true)
+        expect("save_busy", "host.save.error.busy") { _ = try owner.applyStaged(expected: backup.id) }
+        XCTAssertEqual(try owner.live(f.key).data(), f.value(7))
+        gate.busy = false
+        let applied = try owner.applyStaged(expected: backup.id)
+        XCTAssertEqual(applied["applied"] as? Bool, true)
+        XCTAssertEqual(try owner.live(f.key).data(), f.value(1))
+        XCTAssertNil(try pending(owner))
+
+        // The startup path runs without a user review or a prior list.
+        try f.value(8).write(to: f.service.live(f.key).url)
+        _ = try f.service.restore(backup.id, preserve: true)
+        let startup = try stopped(f)
+        XCTAssertEqual(try startup.applyStaged(expected: nil)["applied"] as? Bool, true)
+        XCTAssertEqual(try startup.live(f.key).data(), f.value(1))
+    }
+
     func testImmediateCommitKeepsAReplacedMarkerEvenWithIdenticalBytes() throws {
         let f = try Fixture(home, "replaced-queue", hot: true)
         let first = try f.service.backup()
