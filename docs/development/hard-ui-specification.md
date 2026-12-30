@@ -16,7 +16,7 @@ Accessibility adaptations are a non-goal. The owner had the app's own VoiceOver,
 Every game uses the same order, so a player who knows one page knows the next:
 
 1. **Values** (`host.section.values`): everything the player edits as a number, such as vitals, currencies, stats and multipliers.
-2. **Common Controls** (`host.section.common`): the switches players reach for most, then game speed in a group of its own.
+2. **Common Controls** (`host.section.common`): two row groups. Put frequently used toggles first and the `gameSpeed` speed row alone second. Put choices and actions in the relevant game section.
 3. The game's own sections, in whatever order fits the game. Keep titles short: about 1–3 English words or 2–6 Chinese characters.
 4. **Game Management** (`host.section.management`), last, with `"separated": true` for the divider above it in the sidebar.
 
@@ -59,7 +59,7 @@ Report `active` only from a reading of the game. A click or a saved preference i
 - **Setting a value early.** Core can accept a number or a lock before the reading arrives, for the same bound owner or a [positively verified first acquisition](game-pack-workbench.md#control-state). The local draft never transfers to a later owner; the lock stays orange until the game confirms the effect.
 - **Actions that can be taken back.** While a plan is waiting in the game, report the action as `latched` and change its `button` to Cancel or Undo. Without the new title the player sees a lit Apply button that cancels.
 
-Reset to 100% is in a card's context menu (`resetTitle`), because the header slot belongs to the padlock.
+Give each multiplier card a reset value in its stored unit (1 for a 100% factor). Every editable `percent` card with a reset value needs a localized `resetTitle` for the context menu. Keep the header slot for the padlock. An added bonus in percentage points has no implied 100% reset.
 
 ### Wording
 

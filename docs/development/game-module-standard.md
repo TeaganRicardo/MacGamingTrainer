@@ -42,15 +42,15 @@ The `id` is lowercase `snake_case` and names the folder `Modules/<id>/`. `hostCa
 
 | Path in `Modules/<id>/` | Holds |
 | --- | --- |
-| `presentation/` | String tables and the sidebar icon (Dead Cells keeps them in `data/`) |
+| `presentation/` | `Localization/<id>.en.json`, `Localization/<id>.zh-CN.json` and `SidebarIcon.icns` (Dead Cells keeps its tables in `data/localization/` and icon in `data/`) |
 | `worker/` | The Swift Worker. Split save codec, session and command rules into files; the entry point only connects them |
 | `native/` | C sources of the in-game libraries, and the generated `SupportedBuildIdentity.h` |
 | `runtime/`, `data/` | In-game scripts and catalogs |
 | `tests/` | The game's own tests and fixtures. Root `tests/` is for shared contracts |
-| `tools/` | Generators for this game's catalogs |
+| `tools/` | Catalog generators and their support scripts |
 | `evidence/` | What was found out about this game. Records about one build go in that build's folder, which `supportedBuild.referenceDirectory` names |
 
-A file ships only if `appResources` lists it, evidence included.
+A file ships only if `appResources` lists it, evidence included. Install each table and the icon by filename. Set `hostCapabilities.sidebarIconResource` to `SidebarIcon.icns`. Omit the old top-level `app` object.
 
 ### 3.3 Identifiers
 
@@ -337,9 +337,17 @@ Add only functions for playing the game. Do not add unrelated file-export or mod
 
 Build [the real page with nothing working](game-pack-workbench.md#show-a-page-before-it-works), with every kept, changed and added function in its place. In a shipped pack, the existing controls keep working and only the new ones are planned. Each `help` says what the player gets. Give the owner the pack, a screenshot and the table, and ask everything at once: the `ask` rows, the additions and the `open` rows.
 
+In the existing decision column, flag permanent changes and say what the player will confirm for a bulk action. In the screenshot caption, explain which values a player needs most during a run. Keep that screenshot for the final comparison.
+
 Until the owner approves, build nothing that acts on the game. Afterwards, come back only if what the player gets would change. Hooks, order and code are yours.
 
-### 13.4 Build and test
+### 13.4 Verify the first working page
+
+For a new game, connect the page to its Worker before filling in the remaining gameplay controls. Run `bash Tools/validate_game_module.sh <id>` and mount the signed pack [as in §11](#11-tests--checks). Check the sidebar, both languages, management search and a real diagnostic report. Declare both `management.diagnostics` and the `diagnostics` command. Verify that saving game speed offline reports `setting` without a live value.
+
+Check default shortcut order and any saved bindings. Declare `shortcuts.slots` when page order should change independently of key assignments. If a restore changes what the page shows, verify that the restored values appear and use `session.refreshAfterSaveRestore` when a fresh read is needed.
+
+### 13.5 Build and test
 
 Work from the approved rows. Playing the real game is not a required step. Reading the game settles most questions, and these stand-in tests cover much of the rest. Each one that applies has to fail once its guard is removed:
 
@@ -352,7 +360,16 @@ Take addresses, replies and saves from the game's files or a capture. A value yo
 
 These cover the shared risks. Each different kind of effect also needs one test that shows it working and one that a plausible wrong version fails, such as a game speed that leaves the menus or enemies behind.
 
-### 13.5 Merge
+### 13.6 Review the finished pack
+
+Compare the branch with current `main` for changes to the starter, Core, Worker protocol, build tools and shared tests. Resolve relevant differences before building the final signed candidate. In the same independent review used for merge, compare that candidate with the approved table and screenshot. For an existing pack, cover the affected paths.
+
+- At minimum width in English and Chinese, check the first row, expanded groups, neighboring icons, search aliases and shortcut order. Explain any change to which values stay visible.
+- Cancel each permanent bulk operation and verify that no command was sent. Check that the confirmation identifies the affected progress and scope.
+- Review management separately. Compare profile help with the fields actually saved and Save Editor icons with every domain the codec exposes. Use representative saves, including domains absent from a fresh save.
+- Link the two final views and the test results in the PR. Recheck affected paths if the candidate changes. Return to §13.3 only for changes to what the player gets.
+
+### 13.7 Merge
 
 Only working controls ship. A function that you can't finish, such as an `open` row, stays on the list and off the page. Leaving out an approved one is the owner's decision.
 
@@ -364,13 +381,13 @@ jq -r '.sections[].groups[]|..|objects|select(.id and (.action or .edit or .icon
 while read -r c; do grep -q "^|[^|]*\`$c\`" $m/evidence/functions.md || echo "$c"; done
 ```
 
-Another session reviews the exact head and posts its findings. The PR names:
+The independent reviewer posts findings for the exact head. The PR names:
 
-- the commit, supported game build and Core version, and the SHA-256 of the signed pack that ran through its [mounted page test](#11-tests--checks). Two builds with the same name can differ
+- the tested base and head commits, supported game build and Core version, and the SHA-256 of the signed pack that ran through its [mounted page test](#11-tests--checks). Two builds with the same name can differ
 - for each kind of effect, what was shown working and which wrong version was caught
 - what only the running game would show, such as a start from Steam or how an effect looks. This doesn't block the merge
 - for a fix, whether each other command and pack with the same mechanism has the fault
 
-### 13.6 Replacing something that works
+### 13.8 Replacing something that works
 
 First list what the old one does: every control, the selection after an action, a second press, refusals, what it checks and how often, help and layout. Compare both, then delete the old one in the same PR. Keep both for a while only if a migration needs it. If you delete a test, name what catches that fault now. A format that no release ever wrote needs no migration.
