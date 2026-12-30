@@ -121,7 +121,7 @@ private final class Journey {
         // space. This journey restarts inside the same process and holds old
         // contexts for identity assertions. Retire their leases only after
         // their Workers have actually exited, just as a replaced page does.
-        let closing = application.contexts.map { $0.typed(as: TrainerPackGame.self)! }
+        let closing = application.contexts.map { $0 as! TrainerPackContext }
         wait("the old Workers exited") { closing.allSatisfy { !$0.session.isStarted } }
         library = nil
         closing.forEach { $0.release(localization) }
@@ -150,8 +150,8 @@ private final class Journey {
     func row(_ id: String) -> TrainerPackLibrary.Row? { library.rows.first { $0.id == id } }
     func status(_ id: String = game) -> TrainerPackLibrary.Status? { row(id)?.status }
     func version(_ id: String = game) -> String? { row(id)?.version }
-    func context(_ id: String = game) -> TrainerGameContext<TrainerPackGame>? {
-        application.context(id: id)?.typed(as: TrainerPackGame.self)
+    func context(_ id: String = game) -> TrainerPackContext? {
+        application.context(id: id) as? TrainerPackContext
     }
     func value(_ control: String) -> BackendValue? { context()?.model.state?.controls[control]?.value }
     func refused(_ reason: String, _ argument: String = "reference_pack.mgtpack") -> TrainerPackLibrary.Status {
@@ -715,10 +715,10 @@ private func protectedActiveCopy(_ packs: URL) throws {
 
 @MainActor
 private func holdCopy(_ directory: URL) throws {
-    let context = try { () -> TrainerGameContext<TrainerPackGame> in
+    let context = try { () -> TrainerPackContext in
         let version = TrainerPackStore(directory: directory).lastActive(id: Journey.game)!.version
         let pack = try TrainerGamePack(verifying: version.directory, name: version.name, versionLease: version.lease)
-        return TrainerGameContext(pack: pack, defaults: InMemoryDefaults())
+        return TrainerPackContext(pack: pack, defaults: InMemoryDefaults())
     }()
     try FileHandle.standardOutput.write(contentsOf: Data("copy-held\n".utf8))
     guard readLine() == "verify" else { fail("Missing verification request") }
@@ -1201,7 +1201,7 @@ private func changes(_ app: Journey, game: String) throws {
     // The player edits a save. Version 1's Worker holds the draft.
     let save = BackendDataLayout.home.appendingPathComponent("ReferencePack/Saves/Slot1.sav")
     func saved(_ gold: Int) throws -> Bool { try String(contentsOf: save, encoding: .utf8) == "name=Hero\ngold=\(gold)\n" }
-    func openSave(in context: TrainerGameContext<TrainerPackGame>) -> (TrainerSaveEditorModel, NSWindow) {
+    func openSave(in context: TrainerPackContext) -> (TrainerSaveEditorModel, NSWindow) {
         let editor = context.model.makeSaveEditorModel()
         let window = context.toolWindows.open(id: "save-editor", title: "Save Editor", localization: app.localization, theme: .standard) {
             editor.windowContent()

@@ -1,31 +1,13 @@
 """Waive the cell cost only at the native Collector and Legendary Forge."""
 
-from crashlink.core import tIndex
+from hl_bytecode import tIndex
+from opcode_patch import instruction, splice
 
 COLLECTOR_CAN_INVEST = 14745
 COLLECTOR_TRY_INVEST = 14754
 FORGE_TRY_INVEST = 14700
 ITEM_INVEST = 5570
 CELL_INVESTMENT_FUNCTIONS = (COLLECTOR_CAN_INVEST, COLLECTOR_TRY_INVEST, FORGE_TRY_INVEST, ITEM_INVEST)
-
-
-def _insert(function, index, prefix):
-    """Keep stock jump targets while inserting before a known native seam."""
-    for position, operation in enumerate(function.ops):
-        offset = operation.df.get('offset')
-        if offset is None:
-            continue
-        destination = position + 1 + offset.value
-        if position < index < destination:
-            offset.value += len(prefix)
-        elif destination <= index <= position:
-            offset.value -= len(prefix)
-    function.ops[index:index] = prefix
-    function.debuginfo.value[index:index] = [function.debuginfo.value[index]] * len(prefix)
-    for _name, position in function.assigns:
-        if position.value > index:
-            position.value += len(prefix)
-    function.nops.value = len(function.ops)
 
 
 def _completion_guard(function, progress, scope_global, skip, encode):
@@ -35,10 +17,6 @@ def _completion_guard(function, progress, scope_global, skip, encode):
         encode('GetGlobal', {'dst': scoped, 'global': scope_global}),
         encode('JEq', {'a': scoped, 'b': progress, 'offset': skip}),
     )
-
-
-def _signature(operation):
-    return operation.op, {key: value.value for key, value in operation.df.items()}
 
 
 def install_cell_investment_guards(code, encode, enabled_global, completion_global):
@@ -74,7 +52,7 @@ def install_cell_investment_guards(code, encode, enabled_global, completion_glob
             code.full_func_name(function) != method
             or len(function.ops) != original_size
             or any(op.op in ('Switch', 'Trap') for op in function.ops)
-            or any(_signature(function.ops[position]) != witness for position, _, witness in sites)
+            or any(instruction(function.ops[position]) != witness for position, _, witness in sites)
         ):
             raise ValueError(f'The native Dead Cells cell investment site was not found: {method}.')
         flag = len(function.regs)
@@ -91,17 +69,17 @@ def install_cell_investment_guards(code, encode, enabled_global, completion_glob
                 encode('JTrue', {'cond': flag, 'offset': skip + len(completion)}),
                 *completion,
             )
-            _insert(function, position, prefix)
+            splice(function, position, prefix)
 
     invest = code.fn(ITEM_INVEST)
     if (
         code.full_func_name(invest) != 'tool.ItemMetaManager.investOnItemProgress'
         or len(invest.ops) != 31
-        or _signature(invest.ops[20]) != ('JSLt', {'a': 4, 'b': 5, 'offset': 8})
-        or _signature(invest.ops[22]) != ('SetField', {'obj': 2, 'field': 1, 'src': 4})
-        or _signature(invest.ops[26]) != ('SetField', {'obj': 2, 'field': 3, 'src': 6})
+        or instruction(invest.ops[20]) != ('JSLt', {'a': 4, 'b': 5, 'offset': 8})
+        or instruction(invest.ops[22]) != ('SetField', {'obj': 2, 'field': 1, 'src': 4})
+        or instruction(invest.ops[26]) != ('SetField', {'obj': 2, 'field': 3, 'src': 6})
     ):
         raise ValueError('The native Dead Cells Collector completion site was not found.')
     # Select the real completion branch for exactly this row; the stock
     # code resets invested cells and marks the original record unlocked.
-    _insert(invest, 20, _completion_guard(invest, 2, completion_global, 1, encode))
+    splice(invest, 20, _completion_guard(invest, 2, completion_global, 1, encode))

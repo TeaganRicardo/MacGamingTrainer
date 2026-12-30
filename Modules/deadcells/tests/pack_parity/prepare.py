@@ -28,6 +28,7 @@ def prepare(*, home: Path, module: Path, pack: Path) -> None:
     peer = fixtures / "live-peer"
     peer.mkdir()
     binary = build_live_commands_fixture(peer)
+    (fixtures / "layout-reports.json").write_bytes(subprocess.check_output([str(binary), "--layout-reports"]))
     (peer / "config.json").write_text(json.dumps({
         "binary": str(binary), "protocol": manifest["moduleProtocolVersion"],
         "python": sys.executable, "script": str(module / "tests/fixtures/PackLivePeer.py"),

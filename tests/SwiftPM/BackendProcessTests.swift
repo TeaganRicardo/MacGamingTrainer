@@ -24,6 +24,32 @@ final class BackendProcessTests: XCTestCase {
         XCTAssertEqual(array[4] as? String, "0")
         XCTAssertEqual((array[5] as? [String: Any])?.count, 0)
         XCTAssertEqual((array[6] as? [Any])?.count, 0)
+        struct ExactResult: Decodable {
+            let signed: BackendValue
+            let unsigned: BackendValue
+            let negativeZero: BackendValue
+            let array: [BackendValue]
+        }
+        let exact = try TrainerJSON.decode(ExactResult.self, exact: result)
+        XCTAssertEqual(exact.signed, .integer(Int64.min))
+        XCTAssertEqual(exact.unsigned, .unsigned(UInt64.max))
+        XCTAssertTrue(exact.negativeZero.sameWireIdentity(as: .real(-0.0)))
+        XCTAssertEqual(exact.array, [.bool(true), .bool(false), .null, .real(1.25), .string("0"), .object([:]), .array([])])
+        // Dictionary keys which happen to be numeric are still object keys;
+        // only an unkeyed container may interpret coding keys as indices.
+        let savedRaw: Any = ["1": [["value": result["negativeZero"]!], result["unsigned"]!, NSNull()]]
+        let saved = try TrainerJSON.decode(TrainerSaveEditorJSONValue.self, exact: savedRaw)
+        XCTAssertEqual(saved, TrainerSaveEditorJSONValue(any: savedRaw))
+        XCTAssertTrue(saved.jsonText.contains("18446744073709551615"))
+        XCTAssertTrue(saved.jsonText.contains("-0.0"))
+        XCTAssertNil(TrainerSaveEditorJSONValue.parseJSON(saved.jsonText)) // unrepresentable authored integer
+        XCTAssertNil(TrainerSaveEditorJSONValue(any: [Double.infinity]))
+        let action = try TrainerJSON.decode(TrainerSaveEditorRow.RowAction.self, exact: ["title": "Set", "operation": "set", "value": NSNull()])
+        XCTAssertEqual(action.value, .null)
+        let omitted = try TrainerJSON.decode(TrainerSaveEditorRow.RowAction.self, exact: ["title": "Set", "operation": "set"])
+        XCTAssertNil(omitted.value)
+        let navigation = try TrainerJSON.decode(TrainerSaveEditorNavigation.self, exact: savedRaw)
+        XCTAssertEqual(navigation, try TrainerJSON.decode(TrainerSaveEditorNavigation.self, exact: savedRaw))
         let state = try XCTUnwrap(receipt.object("state"))
         XCTAssertTrue(state["missingIsNotNull"] is NSNull)
         XCTAssertNil(state["missing"])

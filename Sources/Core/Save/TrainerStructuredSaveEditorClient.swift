@@ -274,8 +274,6 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     }
 
     package static func decode<T: Decodable>(_ type: T.Type, from object: [String: Any]) -> T? {
-        guard JSONSerialization.isValidJSONObject(object),
-              let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
-        return try? JSONDecoder().decode(T.self, from: data)
+        try? TrainerJSON.decode(type, exact: object)
     }
 }

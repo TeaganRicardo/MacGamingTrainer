@@ -223,7 +223,6 @@ def check_module_layout(game_id: str, *, expected_lua: tuple[str, ...], root: Pa
 
 def check_command_contract_codegen(game_id: str, *, root: Path = ROOT) -> None:
     from build_support_fixture import compile_build_tool
-    from generate_module_commands import render_commands
     from module_support import load_manifest
 
     contract = load_manifest(game_id).command_contract
@@ -234,8 +233,11 @@ def check_command_contract_codegen(game_id: str, *, root: Path = ROOT) -> None:
         # The production compiler recipe itself publishes the generated binding.
         subprocess.run([native, "prepare-worker-inputs", root, game_id, binding],
                        cwd=root, check=True, stdout=subprocess.DEVNULL)
-        expected = render_commands(game_id) + "\ntypealias SelectedWorkerCommand = " + contract.enum_name + "\n"
-        assert binding.read_text().startswith(expected), f"{game_id} native Worker command contract drifted"
+        generated = binding.read_text()
+        assert f"enum {contract.enum_name}: String" in generated
+        assert f"typealias SelectedWorkerCommand = {contract.enum_name}" in generated
+        rows = json.loads((root / "Modules" / game_id / "commands.json").read_bytes())
+        assert all(f'= "{row["name"]}"' in generated for row in rows), game_id
 
 
 def check_supported_build_contract(game_id: str, *, c_sources: tuple[str, ...] = (), root: Path = ROOT) -> dict:

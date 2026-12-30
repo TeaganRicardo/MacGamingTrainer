@@ -10,14 +10,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 MODULE = ROOT / "Modules/hades2"
 FIXTURES = MODULE / "tests/fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 import build_swift_worker
-from build_inputs import runtime_source_files
 from diagnostics_report_contract import assert_diagnostic_report
 from hades2_session_contract import fixture_text, run
 from hades2_worker_scenes import DATA_DIR
@@ -33,12 +31,9 @@ HOST = (FIXTURES / "Hades2RecordedReadsHost.swift").read_text(encoding="utf-8")
 
 
 def build(root, optimize=False):
-    def files(checkout, directory):
-        for path in runtime_source_files(checkout, directory):
-            yield FIXTURES / "Hades2RecordedReads.swift" if path.name == "Hades2WorkerEntry.swift" else path
-
-    with patch.object(build_swift_worker, "runtime_source_files", files):
-        build_swift_worker.build_worker("hades2", root / "worker", optimize=optimize, direct=True)
+    build_swift_worker.build_worker("hades2", root / "worker", optimize=optimize, source_overrides={
+        "Hades2WorkerEntry.swift": (FIXTURES / "Hades2RecordedReads.swift").read_text(encoding="utf-8"),
+    })
     main = root / "main.swift"
     main.write_text("import Foundation\n" + main_actor_entrypoint(HOST))
     build_probe("hades2_recorded_reads_host", core=True,

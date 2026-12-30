@@ -12,7 +12,6 @@ import struct
 import sys
 from difflib import SequenceMatcher
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 from hl_bytecode import (
@@ -29,14 +28,6 @@ from hl_bytecode import (
 
 RECEIPT_SEPARATOR = "\x1f"
 
-# Supply tIndex for splice modules that import from crashlink.core when the
-# optional external crashlink package is not installed.
-if "crashlink.core" not in sys.modules:
-    _crashlink_pkg = sys.modules.setdefault("crashlink", ModuleType("crashlink"))
-    _crashlink_core = ModuleType("crashlink.core")
-    _crashlink_core.tIndex = tIndex
-    _crashlink_pkg.core = _crashlink_core
-    sys.modules["crashlink.core"] = _crashlink_core
 from air_jump import observe_extra_jumps, patch_air_jump
 from ammunition_observation import observe_ammunition
 from ammo_consume import install_ammo_guards

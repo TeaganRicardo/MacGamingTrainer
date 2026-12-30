@@ -8,7 +8,7 @@ import TrainerCore
 /// and native actions run through the actual Dead Cells Swift controller.
 @MainActor
 enum DeadCellsPackLiveJourney {
-    static func run(home: URL, signed: TrainerGameContext<TrainerPackGame>, localization: TrainerLocalizationStore) throws {
+    static func run(home: URL, signed: TrainerPackContext, localization: TrainerLocalizationStore) throws {
         let fixture = home.appendingPathComponent("DeadCellsPackFixtures/live-peer", isDirectory: true)
         let config = try JSONSerialization.jsonObject(with: Data(contentsOf: fixture.appendingPathComponent("config.json"))) as! [String: Any]
         let target = fixture.appendingPathComponent("target.json")
@@ -26,7 +26,7 @@ enum DeadCellsPackLiveJourney {
                                      argumentsPrefix: ["-I", "-S", "-u", config["script"] as! String])
         let session = signed.session.mountedFixtureSession(process: process, ownershipDirectory: fixture)
         defer { session.stop(suppressTerminationError: true) }
-        let context = TrainerGameContext<TrainerPackGame>(
+        let context = TrainerPackContext(
             identity: signed.identity, session: session,
             logSink: TrainerLogSink(url: fixture.appendingPathComponent("host.log")),
             targetMonitor: monitor,

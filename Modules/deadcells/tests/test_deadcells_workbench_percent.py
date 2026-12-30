@@ -60,8 +60,10 @@ if __name__ == "__main__":
             test_sources=[
                 *worker_contract_sources("deadcells", Path(tmp), [
                     "DeadCellsLiveFields", "DeadCellsPackWorkbench", "DeadCellsPreferences",
+                    "DeadCellsLiveObservation", "DeadCellsLivePayload", "DeadCellsLiveReceipt", "Workshop/DeadCellsLiveCatalog",
                 ]),
                 fixtures / "DeadCellsPreferenceTests.swift", fixtures / "OfflineWorkbenchPreferences.swift",
+                module / "tests/fixtures/DeadCellsFixtureState.swift",
             ],
             inputs={"ROOT": ROOT}, support_flags=worker_headers(),
         )

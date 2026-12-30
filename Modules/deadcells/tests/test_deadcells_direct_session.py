@@ -16,18 +16,21 @@ from deadcells_direct import prepare, run  # noqa: E402
 from macos_fixture_policy import launch_fixture  # noqa: E402
 
 
-def main():
-    with tempfile.TemporaryDirectory(prefix="dc-", dir="/tmp") as tmp:
-        root = Path(tmp).resolve()
-        target = prepare(root)
-        # Observe the actual Direct receipt at the pack boundary before its
-        # public projection drops native-only fields. The test binary still
-        # accepts only the production pack's declared commands.
-        source = ROOT / "Modules/deadcells/worker/DeadCellsPackSession.swift"
-        anchor = '        guard var next = reply.payload["live"] as? Fields else { return }'
-        code = source.read_text()
-        assert code.count(anchor) == 1
-        observed = code.replace(anchor, anchor + r"""
+def instrumented_session(source: Path) -> str:
+    # Capture the same admitted native receipt at the typed Pack boundary, not
+    # a retired frontend dictionary. Reuse the scripted native evidence view.
+    code = source.read_text()
+    anchor = "    private func observe(_ reply: DeadCellsLiveState) {"
+    assert code.count(anchor) == 1
+    code = code.replace(anchor, r"""
+    private func observe(_ reply: DeadCellsLiveState, preferencesPending: Bool = false) {
+        var next: Fields = ["phase": reply.phase.rawValue, "rows": []]
+        next["pid"] = reply.pid.map { Int($0) }
+        if let presentation = reply.presentation, let pid = reply.pid {
+            next = presentationEvidence(presentation, pid: pid)
+            if preferencesPending { next["preferencesPending"] = true }
+        }
+        next["metricPreEntry"] = reply.preEntry?.reportValue.foundation
         let path = URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"]!)
             .appendingPathComponent("direct-native-observations.jsonl")
         var evidence = try! JSONSerialization.data(withJSONObject: next)
@@ -37,8 +40,19 @@ def main():
         _ = try! output.seekToEnd()
         try! output.write(contentsOf: evidence)
 """)
+    send = "            observe(reply)"
+    assert code.count(send) == 1
+    code = code.replace(send, """            observe(reply, preferencesPending: command == .state && params.isEmpty && prefs.preferencesPending)""")
+    return code + "\n" + (Path(__file__).parent / "fixtures/ObservationProjection.swift").read_text()
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="dc-", dir="/tmp") as tmp:
+        root = Path(tmp).resolve()
+        target = prepare(root)
+        source = ROOT / "Modules/deadcells/worker/DeadCellsPackSession.swift"
         build_swift_worker.build_worker("deadcells", root / "worker", optimize=False, direct=True,
-                                        source_overrides={source.name: observed})
+                                        source_overrides={source.name: instrumented_session(source)})
         launch_fixture([sys.executable, __file__, "--owned", str(root), str(target)],
                        journey="deadcells.direct_session", provisional=True, check=True)
 

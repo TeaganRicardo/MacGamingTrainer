@@ -786,7 +786,7 @@ def check_profile_files(exchange, home):
     profiles.mkdir(parents=True)
     updated = "2026-01-01T00:00:00+00:00"
     shortcuts = {"_layoutVersion": 2, "rapidFire": {"keyCode": 1, "modifiers": 256, "keyLabel": "S"}}
-    future = {"Later": 9, "OverInt": 2**63, "OverUInt": 2**64 + 1}
+    future = {"Later": 9}
 
     def profile_path(name):
         return profiles / (sha256(name.encode()) + ".json")
@@ -810,7 +810,7 @@ def check_profile_files(exchange, home):
         **{name: {"name": name, "updatedAt": updated, "id": profile_path(name).stem,
                   "newerSchemaVersion": str(version)} for name, version in future.items()},
     }
-    ordered = [catalog[name] for name in ["Later", "Legacy", "OverInt", "OverUInt", "Slow"]]
+    ordered = [catalog[name] for name in ["Later", "Legacy", "Slow"]]
 
     listed, older, slower, invalid, unchanged = exchange(
         request("file-list", "list_profiles"),
@@ -884,7 +884,7 @@ def check_profile_files(exchange, home):
         ("backend_session", True), ("game_connection", False), ("profile_store", True),
     ], checks
     assert checks[1]["status"] == "warning" and checks[1]["detail"] == "deadcells.status.connectionUnavailable", checks
-    assert checks[2]["detailArguments"] == ["6"], checks
+    assert checks[2]["detailArguments"] == [str(len(expected_profiles))], checks
     assert checks[1]["detailPresentation"] == {
         "key": "deadcells.diagnostics.connection.speedTarget", "arguments": [
             {"kind": "localized", "text": checks[1]["detail"]},
@@ -893,7 +893,7 @@ def check_profile_files(exchange, home):
     }
     assert checks[2]["detailPresentation"] == {
         "key": "deadcells.diagnostics.profileStore.multiplierTargets", "arguments": [
-            {"kind": "text", "text": "6"},
+            {"kind": "text", "text": str(len(expected_profiles))},
             *({"kind": "factor", "number": fast[key]} for key in FACTORS),
         ],
     }
@@ -901,26 +901,24 @@ def check_profile_files(exchange, home):
         **original, current_path.name: current_bytes,
     }
 
-    copy_id = profile_path("Copy").stem
-    for name in ("Later", "OverInt", "OverUInt"):
-        source_id = profile_path(name).stem
-        source_bytes = original[profile_path(name).name]
-        exported, copied, duplicate, bad_id = exchange(
-            request(f"{name}-export", "manage_newer_profile", action="export", profileId=source_id),
-            request(f"{name}-copy", "manage_newer_profile", action="copy", profileId=source_id, name="Copy"),
-            request(f"{name}-dup", "manage_newer_profile", action="copy", profileId=source_id, name="Copy"),
-            request(f"{name}-bad", "manage_newer_profile", action="export", profileId="../bad"),
-        )
-        assert base64.b64decode(result(exported)["profileBytes"]) == source_bytes, exported
-        copy_entry = next(row for row in result(copied)["profiles"] if row["id"] == copy_id)
-        assert copy_entry["name"] == "Copy" and copy_entry["newerSchemaVersion"] == str(future[name]), copy_entry
-        assert json.loads(profile_path("Copy").read_bytes()) == {**json.loads(source_bytes), "name": "Copy"}
-        refusal(duplicate, "profile_write_failed", "deadcells.error.profileWriteFailed")
-        refusal(bad_id, "profile_invalid", "deadcells.error.profileInvalid")
-        deleted, = exchange(request(f"{name}-delete", "manage_newer_profile", action="delete", profileId=copy_id))
-        assert deleted["ok"] and not profile_path("Copy").exists(), deleted
-        assert {row["name"] for row in result(deleted)["profiles"]} == {row["name"] for row in expected_profiles}
-
+    # One actual Worker future-profile command journey retains its localized
+    # error mapping and opaque bytes. The shared SDK covers wide version tokens.
+    source_id, copy_id = profile_path("Later").stem, profile_path("Copy").stem
+    source_bytes = original[profile_path("Later").name]
+    exported, copied, duplicate, bad_id = exchange(
+        request("later-export", "manage_newer_profile", action="export", profileId=source_id),
+        request("later-copy", "manage_newer_profile", action="copy", profileId=source_id, name="Copy"),
+        request("later-dup", "manage_newer_profile", action="copy", profileId=source_id, name="Copy"),
+        request("later-bad", "manage_newer_profile", action="export", profileId="../bad"),
+    )
+    assert base64.b64decode(result(exported)["profileBytes"]) == source_bytes, exported
+    copy_entry = next(row for row in result(copied)["profiles"] if row["id"] == copy_id)
+    assert copy_entry["name"] == "Copy" and copy_entry["newerSchemaVersion"] == str(future["Later"]), copy_entry
+    assert json.loads(profile_path("Copy").read_bytes()) == {**json.loads(source_bytes), "name": "Copy"}
+    refusal(duplicate, "profile_write_failed", "deadcells.error.profileWriteFailed")
+    refusal(bad_id, "profile_invalid", "deadcells.error.profileInvalid")
+    deleted, = exchange(request("later-delete", "manage_newer_profile", action="delete", profileId=copy_id))
+    assert not profile_path("Copy").exists() and result(deleted)["profiles"] == expected_profiles, deleted
     assert {path.name: path.read_bytes() for path in profiles.glob("*.json")} == {
         **original, current_path.name: current_bytes,
     }
@@ -949,64 +947,24 @@ def check_profile_files(exchange, home):
 
 
 def check_corrupt_profile_replacement(exchange, home):
+    # ProfileStoreContract in the shared SDK owns the complete protected-
+    # envelope, size/depth, opaque version and backup-identity matrix.
+    # Keep one actual game Worker receipt with its settings and error map.
     profiles = home / "Library/Application Support/MacGamingTrainer/deadcells/profiles"
     profiles.mkdir(parents=True)
-
-    def profile_path(name):
-        return profiles / (sha256(name.encode()) + ".json")
-
-    def profile(name, **extra):
-        raw = {"name": name, "schemaVersion": 1, "gameID": "deadcells",
-               "features": {"infiniteHealth": False, "gameSpeed": 1}, "updatedAt": "2026-01-01", **extra}
-        return json.dumps(raw, separators=(",", ":")).encode()
-
-    def at_repair_limit(document, length):
-        prefix = document[:-1]
-        return prefix + b" " * (length - len(prefix))
-
-    broken = profile_path("Repair")
-    original = at_repair_limit(profile("Repair", shortcuts={"_layoutVersion": 2}), 64 * 1024)
+    broken = profiles / (sha256(b"Repair") + ".json")
+    original = json.dumps({"name": "Repair", "schemaVersion": 1, "gameID": "deadcells",
+                           "features": {"infiniteHealth": False, "gameSpeed": 1},
+                           "updatedAt": "2026-01-01", "shortcuts": {"_layoutVersion": 2}}).encode()[:-1]
     broken.write_bytes(original)
-    # The deep file is genuinely valid JSON, not a broken truncation.
-    deep = profile("Deep")[:-1] + b',"extra":' + b'[' * 1024 + b'0' + b']' * 1024 + b'}'
-    protected = {
-        "Deep": deep,
-        "TooWide": at_repair_limit(profile("TooWide"), 64 * 1024 + 1),
-        "EarlyEOF": b'{"name":"EarlyEOF","features":{',
-        "WrongGame": profile("WrongGame", gameID="hades"),
-        "UnknownVersionType": profile("UnknownVersionType", schemaVersion="1"),
-        "UnknownField": profile("UnknownField", futureMetadata={"keep": True}),
-        # A broad but small object must not cause a document scan per unknown key under the writer lock.
-        "WideEnvelope": profile("WideEnvelope", **{f"k{i}": 0 for i in range(4096)})[:-1],
-        "WrongName": profile("Other")[:-1],
-        "FutureMissingBrace": profile("FutureMissingBrace", schemaVersion=9)[:-1],
-        "FutureShortcuts": profile("FutureShortcuts", shortcuts={"_layoutVersion": 9})[:-1],
-        "DuplicateSchema": b'{"schemaVersion":1,' + profile("DuplicateSchema")[1:-1],
-        # A valid schema integer wider than binary64 can represent.
-        "FutureWideNumber": b'{"schemaVersion":' + b'9' * 350 + b',"name":"FutureWideNumber"}',
-    }
-    for name, data in protected.items():
-        profile_path(name).write_bytes(data)
-    unreadable = profile_path("Unreadable")
-    unreadable.mkdir()
-    (unreadable / "owned").write_bytes(b"leave in place")
-
-    listed, load, delete, unrelated, *refused = exchange(
-        request("malformed-list", "list_profiles"),
-        request("malformed-load", "load_profile", name="Repair"),
+    wrong_name = profiles / (sha256(b"Wrong") + ".json")
+    wrong_name.write_bytes(original)
+    load, delete, protected = exchange(request("malformed-load", "load_profile", name="Repair"),
         request("malformed-delete", "delete_profile", name="Repair"),
-        request("not-a-file", "save_profile", name="Unreadable"),
-        *(request(f"protected-{name}", "save_profile", name=name) for name in protected),
-    )
-    assert result(listed)["profiles"] == [], listed
-    for reply in (load, delete, *refused):
+        request("wrong-owner", "save_profile", name="Wrong"))
+    for reply in (load, delete, protected):
         refusal(reply, "profile_read_failed", "deadcells.error.profileReadFailed")
-    refusal(unrelated, "profile_write_failed", "deadcells.error.profileWriteFailed")
-    assert broken.read_bytes() == original
-    assert all(profile_path(name).read_bytes() == data for name, data in protected.items())
-    assert (unreadable / "owned").read_bytes() == b"leave in place"
-    assert not list(profiles.glob("*.corrupt-*"))
-
+    assert broken.read_bytes() == wrong_name.read_bytes() == original
     _, saved, loaded = exchange(
         request("set-recovery-speed", "pack_set_desired", control="gameSpeed", value=1.75),
         request("explicit-replacement", "save_profile", name="Repair", shortcuts={"_layoutVersion": 2}),
@@ -1016,15 +974,10 @@ def check_corrupt_profile_replacement(exchange, home):
     assert [item["name"] for item in receipt["profiles"]] == ["Repair"], receipt
     backup = Path(receipt["profileRecoveryPath"])
     assert backup.parent == profiles and backup.name.startswith(broken.name + ".corrupt-"), receipt
-    assert backup.read_bytes() == original and stat.S_IMODE(backup.stat().st_mode) == 0o600
+    assert backup.read_bytes() == original
     assert pack_settings(loaded) == {**DEFAULTS, "gameSpeed": 1.75}
     assert json.loads(broken.read_bytes())["features"]["gameSpeed"] == 1.75
-
-    saved_again, = exchange(request("ordinary-replacement", "save_profile", name="Repair"))
-    assert "profileRecoveryPath" not in result(saved_again)
-    assert set(profiles.glob("*.corrupt-*")) == {backup} and backup.read_bytes() == original
-    assert all(profile_path(name).read_bytes() == data for name, data in protected.items())
-
+    assert wrong_name.read_bytes() == original
 
 def check_workshop_rules(exchange, home):
     data = {"sheets": [

@@ -224,10 +224,10 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
             let identity = TrainerGameIdentity(descriptor: descriptor, presentation: { TrainerGamePresentation() },
                 quitResetSettingsPaths: [], recoversLostOutcomes: false, presentationKeyPrefix: "",
                 presentationText: { key, _, _ in key })
-            return AnyTrainerGameContext(TrainerGameContext<SidebarPage>(identity: identity,
+            return FixtureGameContext<SidebarPage>(identity: identity,
                 session: TrainerBackendSession(bundledFor: descriptor), targetMonitor: TrainerTargetProcessMonitor(snapshot: {
                     TrainerTargetObservation(isRunning: false, launchGeneration: 0)
-                }), startsBackendOnDemand: true) { _ in LifecycleStubModel() })
+                }), startsBackendOnDemand: true) { _ in LifecycleStubModel() }
         }
         check(application.addGame(game) == nil, "failed to add a sidebar game")
     }
@@ -878,11 +878,11 @@ func verifyRetainedHostPages() {
     verifyMetricReflow()
     verifyLocalizedMetricLayout()
     localization.language = .zhCN
-    let alpha = TrainerGameContext<ProbeModule<AlphaPageProbe>>(
+    let alpha = FixtureGameContext<ProbeModule<AlphaPageProbe>>(
         session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor))
-    let beta = TrainerGameContext<ProbeModule<BetaPageProbe>>(
+    let beta = FixtureGameContext<ProbeModule<BetaPageProbe>>(
         session: TrainerBackendSession(bundledFor: ProbeModule<BetaPageProbe>.descriptor))
-    let application = TrainerApplicationCoordinator(contexts: [AnyTrainerGameContext(alpha), AnyTrainerGameContext(beta)], localization: localization)
+    let application = TrainerApplicationCoordinator(contexts: [alpha, beta], localization: localization)
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let host = NSHostingView(rootView: TrainerGamePages(application: application).trainerTheme(.standard).environmentObject(localization))
@@ -1027,8 +1027,8 @@ func verifyRetainedHostPages() {
     check(application.selectedGameID == b && application.mountedGameIDs == [b],
           "a removed sidebar button selected an absent game")
     let replacement = TrainerModuleVersion(id: a, version: "2", presentationKeyPrefix: "") {
-        AnyTrainerGameContext(TrainerGameContext<ProbeModule<AlphaPageProbe>>(
-            session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor)), version: "2")
+        FixtureGameContext<ProbeModule<AlphaPageProbe>>(
+            session: TrainerBackendSession(bundledFor: ProbeModule<AlphaPageProbe>.descriptor), version: "2")
     }
     check(application.addGame(replacement) == nil, "sidebar game refused reinstallation")
     waitWindow(host, message: "replacement sidebar game") { sidebarButton() != nil }

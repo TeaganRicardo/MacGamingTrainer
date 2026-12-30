@@ -1,0 +1,127 @@
+import Foundation
+
+/// Shared persisted-envelope properties. Pack tests retain their payload migrations,
+/// localized Worker errors and emitted settings/shortcut receipts.
+func checkProfileStoreContract(_ root: URL) throws {
+    typealias Fields = [String: Any]
+    let fm = FileManager.default
+    func verify(_ condition: Bool, _ label: String) { precondition(condition, label) }
+    func expectRefusal(_ label: String, _ run: () throws -> Void) {
+        do { try run(); preconditionFailure("Unexpected profile acceptance: \(label)") }
+        catch {}
+    }
+    func encoded(_ fields: Fields) throws -> Data {
+        try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys])
+    }
+    let payload: Fields = ["count": 7]
+    let direct = ProfileStore(root: root.appendingPathComponent("direct"), versions: 1...3,
+        payloadKey: "features", gameID: "sample", requireSupportedVersionForEdit: true) { fields, _ in
+        guard fields.keys == payload.keys, BackendFiles.integer(fields["count"]) != nil else {
+            throw BackendStorageError.invalidPayload
+        }
+        return fields
+    }
+    try fm.createDirectory(at: direct.root, withIntermediateDirectories: true)
+    func envelope(_ name: String) -> Fields {
+        ["name": name, "schemaVersion": 1, "gameID": "sample",
+         "features": payload, "updatedAt": "2026-01-01"]
+    }
+    func retained(_ path: URL, _ bytes: Data) throws { verify(try Data(contentsOf: path) == bytes, path.lastPathComponent) }
+
+    // The ordinary envelope, opaque newer versions and exact raw-copy semantics.
+    let futureNumbers = ["9", "9223372036854775808", "18446744073709551617"]
+    for (index, version) in futureNumbers.enumerated() {
+        let name = "Future \(index)"
+        let path = direct.path(name), id = path.deletingPathExtension().lastPathComponent
+        let raw = Data("{\"name\":\"\(name)\",\"schemaVersion\":\(version),\"opaque\":{\"name\":\"nested\",\"n\":590295810358705651712}}\r\n".utf8)
+        try raw.write(to: path)
+        let row = try direct.list().first { $0["id"] as? String == id }
+        verify(row?["newerSchemaVersion"] as? String == version, "wide future version")
+        expectRefusal(name) { _ = try direct.load(name) }
+        expectRefusal(name) { _ = try direct.save(name, payload: payload) }
+        expectRefusal(name) { _ = try direct.delete(name) }
+        let result = try direct.manageNewer(action: "export", identifier: id)
+        verify(result["profileBytes"] as? String == raw.base64EncodedString(), "exact opaque export")
+        _ = try direct.manageNewer(action: "copy", identifier: id, name: "Copy")
+        let copied = direct.path("Copy")
+        try retained(copied, Data(String(decoding: raw, as: UTF8.self).replacingOccurrences(of: "\"name\":\"\(name)\"", with: "\"name\":\"Copy\"").utf8))
+        expectRefusal("duplicate copy") { _ = try direct.manageNewer(action: "copy", identifier: id, name: "Copy") }
+        _ = try direct.manageNewer(action: "delete", identifier: copied.deletingPathExtension().lastPathComponent)
+        verify(!fm.fileExists(atPath: copied.path), "explicit opaque deletion")
+        try retained(path, raw)
+        try fm.removeItem(at: path)
+    }
+    expectRefusal("invalid opaque ID") { _ = try direct.manageNewer(action: "export", identifier: "../bad") }
+
+    // Only a missing final terminator of a uniquely owned, current-compatible
+    // envelope with no opaque future shortcut fields is repairable.
+    func truncated(_ fields: Fields, length: Int? = nil) throws -> Data {
+        let prefix = try encoded(fields).dropLast()
+        return Data(prefix) + Data(repeating: 32, count: (length ?? prefix.count) - prefix.count)
+    }
+    func merged(_ name: String, _ extra: Fields) -> Fields { envelope(name).merging(extra) { _, new in new } }
+    let repair = direct.path("Repair")
+    let original = try truncated(merged("Repair", ["shortcuts": ["_layoutVersion": 2]]), length: 64 * 1024)
+    try original.write(to: repair)
+    let deep = try encoded(envelope("Deep")).dropLast() + Data((",\"extra\":" + String(repeating: "[", count: 1024) + "0" + String(repeating: "]", count: 1024) + "}").utf8)
+    let protected: [String: Data] = try [
+        "Deep": Data(deep),
+        "TooWide": truncated(envelope("TooWide"), length: 64 * 1024 + 1),
+        "EarlyEOF": Data("{\"name\":\"EarlyEOF\",\"features\":{".utf8),
+        "WrongGame": encoded(merged("WrongGame", ["gameID": "other"])),
+        "UnknownVersionType": encoded(merged("UnknownVersionType", ["schemaVersion": "1"])),
+        "UnknownField": encoded(merged("UnknownField", ["futureMetadata": ["keep": true]])),
+        "WideEnvelope": truncated(merged("WideEnvelope", Dictionary(uniqueKeysWithValues: (0..<4096).map { ("k\($0)", 0) }))),
+        "WrongName": truncated(envelope("Other")),
+        "FutureMissingBrace": truncated(merged("FutureMissingBrace", ["schemaVersion": 9])),
+        "FutureShortcuts": truncated(merged("FutureShortcuts", ["shortcuts": ["_layoutVersion": 9]])),
+        "DuplicateSchema": Data("{\"schemaVersion\":1,".utf8) + truncated(envelope("DuplicateSchema")).dropFirst(),
+        "FutureWideNumber": Data(("{\"schemaVersion\":" + String(repeating: "9", count: 350) + ",\"name\":\"FutureWideNumber\"}").utf8),
+    ]
+    for (name, bytes) in protected {
+        let path = direct.path(name)
+        try bytes.write(to: path)
+        expectRefusal(name) { _ = try direct.save(name, payload: payload, shortcuts: ["_layoutVersion": 2], repairingCorruptJSON: true) }
+        try retained(path, bytes)
+    }
+    let unreadable = direct.path("Unreadable")
+    try fm.createDirectory(at: unreadable, withIntermediateDirectories: true)
+    try Data("owned".utf8).write(to: unreadable.appendingPathComponent("file"))
+    expectRefusal("directory conflict") { _ = try direct.save("Unreadable", payload: payload, shortcuts: nil, repairingCorruptJSON: true) }
+    try retained(unreadable.appendingPathComponent("file"), Data("owned".utf8))
+    expectRefusal("ordinary load") { _ = try direct.load("Repair") }
+    expectRefusal("ordinary delete") { _ = try direct.delete("Repair") }
+    try retained(repair, original)
+    let stored = try direct.save("Repair", payload: payload, shortcuts: ["_layoutVersion": 2], repairingCorruptJSON: true)
+    let backup = stored.recovery!
+    try retained(backup, original)
+    verify((try fm.attributesOfItem(atPath: backup.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600, "private repair backup")
+    verify(try BackendFiles.integer((direct.load("Repair")["features"] as? Fields)?["count"]) == 7, "exact repaired payload")
+    verify(try direct.save("Repair", payload: payload, shortcuts: nil, repairingCorruptJSON: true).recovery == nil, "no second repair")
+    verify(try fm.contentsOfDirectory(atPath: direct.root.path).filter { $0.contains(".corrupt-") } == [backup.lastPathComponent], "only known repair copied")
+    for (name, bytes) in protected { try retained(direct.path(name), bytes) }
+
+    // A future embedded payload is opaque inside every supported historical
+    // outer envelope before the game-specific migration may run.
+    enum Future: Error, Equatable { case field(String, String) }
+    let nested = ProfileStore(root: root.appendingPathComponent("nested"), versions: 3...7,
+        payloadKey: "desired", slugLength: 24, payloadVersion: ("desiredSchemaVersion", 16),
+        quarantineCorrupt: true, futureError: { Future.field($0, $1) },
+        migrate: { _, _ in preconditionFailure("future payload reached migration") },
+        normalize: { fields, _ in fields })
+    try fm.createDirectory(at: nested.root, withIntermediateDirectories: true)
+    for outer in 3...7 {
+        let name = "Nested \(outer)", path = nested.path(name)
+        let bytes = try encoded(["name": name, "updatedAt": "2026-01-01", "schemaVersion": outer,
+                                 "desiredSchemaVersion": 17, "desired": ["future": true]]) + Data("\r\n".utf8)
+        try bytes.write(to: path)
+        let row = try nested.list().first { $0["name"] as? String == name }
+        verify(row?["newerPayloadVersion"] as? String == "17" && row?["newerSchemaVersion"] == nil, "nested future listing")
+        for action in [{ _ = try nested.load(name) }, { _ = try nested.save(name, payload: payload) }, { _ = try nested.delete(name) }] {
+            do { try action(); preconditionFailure("future nested payload changed") }
+            catch { verify(error as? Future == .field("newerPayloadVersion", "17"), "typed nested refusal") }
+            try retained(path, bytes)
+        }
+    }
+    verify(try fm.contentsOfDirectory(atPath: nested.root.path).allSatisfy { !$0.contains(".corrupt-") }, "future payload never quarantined")
+}

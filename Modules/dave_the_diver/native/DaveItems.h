@@ -47,13 +47,6 @@ static size_t offsetOf(Class *owner, const char *name, Class *type) {
     return field ? engine.field_get_offset(field) : 0;
 }
 
-// The save object exists on the title screen too. Only a loaded one counts.
-static Object *loadedSave(void) {
-    const Activity *a = &gameAPI;
-    Object *system = existing(a->saveSystem);
-    return system && flag(system, a->gameLoaded, true) ? call(a->save, NULL, NULL) : NULL;
-}
-
 static Object *storeTable(DaveStore store, Object *save) {
     switch (store) {
         case STORE_INGREDIENTS: {
@@ -134,40 +127,31 @@ static bool owned(DaveStore store, Object *save, int32_t wanted, int32_t *total)
 
 static uint32_t readCounts(DaveStock *out, unsigned capacity, unsigned *count) {
     *count = 0;
-    Object *save = verifiedAssembly && currentRoom() != NONE ? loadedSave() : NULL;
+    Object *save = verifiedAssembly && currentRoom() != NONE ? loadedSave(NULL) : NULL;
     uint32_t stores = 0;
     for (DaveStore store = 0; save && store < STORE_COUNT; ++store)
         if (readStore(store, save, out, capacity, count)) stores |= 1u << store;
     return stores;
 }
 
-static bool addItems(DaveStore store, Object *save, int32_t id, int32_t count) {
-    int32_t place = gameAPI.main;
-    bool no = false;
-    const Method *add = items.add[store];
-    switch (store) {
-        case STORE_INGREDIENTS: return invoke(add, existing(items.ingredients), (void *[]){&id, &count, &place});
-        case STORE_INVENTORY: return invoke(add, save, (void *[]){&id, &count, NULL});
-        case STORE_SEA_PEOPLE: return invoke(add, existing(items.seaPeople), (void *[]){&id, &count});
-        case STORE_JUNGLE_INGREDIENTS: return invoke(add, existing(items.jungleIngredients), (void *[]){&id, &count});
-        case STORE_JUNGLE_ITEMS:
-            return invoke(add, member(save, "m_JDLCContents", NULL), (void *[]){&id, &count, NULL, &no, &no, &no});
-        default: return false;
-    }
-}
-
-static bool takeItems(DaveStore store, Object *save, int32_t id, int32_t count) {
+static bool changeItems(DaveStore store, Object *save, int32_t id, int32_t count, bool adding) {
     int32_t place = gameAPI.main;
     bool yes = true, no = false;
-    const Method *take = items.take[store];
+    const Method *method = adding ? items.add[store] : items.take[store];
     switch (store) {
-        case STORE_INGREDIENTS: return invoke(take, existing(items.ingredients), (void *[]){&id, &place, &count, &yes});
-        case STORE_INVENTORY: return invoke(take, save, (void *[]){&id, &count});
-        case STORE_SEA_PEOPLE: return invoke(take, existing(items.seaPeople), (void *[]){&id, &count});
+        case STORE_INGREDIENTS:
+            return invoke(method, existing(items.ingredients), adding
+                          ? (void *[]){&id, &count, &place} : (void *[]){&id, &place, &count, &yes});
+        case STORE_INVENTORY:
+            return invoke(method, save, adding ? (void *[]){&id, &count, NULL} : (void *[]){&id, &count});
+        case STORE_SEA_PEOPLE:
+            return invoke(method, existing(items.seaPeople), (void *[]){&id, &count});
         case STORE_JUNGLE_INGREDIENTS:
-            return invoke(take, existing(items.jungleIngredients), (void *[]){&id, &count, &yes, &no});
+            return invoke(method, existing(items.jungleIngredients), adding
+                          ? (void *[]){&id, &count} : (void *[]){&id, &count, &yes, &no});
         case STORE_JUNGLE_ITEMS:
-            return invoke(take, member(save, "m_JDLCContents", NULL), (void *[]){&id, &count, &no});
+            return invoke(method, member(save, "m_JDLCContents", NULL), adding
+                          ? (void *[]){&id, &count, NULL, &no, &no, &no} : (void *[]){&id, &count, &no});
         default: return false;
     }
 }
@@ -176,7 +160,7 @@ static bool takeItems(DaveStore store, Object *save, int32_t id, int32_t count) 
 // Report what it kept instead of retrying.
 static int setStock(DaveStock wanted, int32_t *before, int32_t *after) {
     DaveStore store = (DaveStore)wanted.store;
-    Object *save = verifiedAssembly && currentRoom() != NONE ? loadedSave() : NULL;
+    Object *save = verifiedAssembly && currentRoom() != NONE ? loadedSave(NULL) : NULL;
     if (!save || !items.add[store] || !items.take[store] || !owned(store, save, wanted.id, before)) return 1;
     *after = *before;
     if (wanted.count == *before) return 0;
@@ -186,9 +170,9 @@ static int setStock(DaveStock wanted, int32_t *before, int32_t *after) {
         Object *box = call(items.jungleTotal, existing(items.jungleIngredients), (void *[]){&wanted.id});
         if (!unpack(box, gameAPI.integer, &working, sizeof(working)) || working != *before) return 1;
     }
-    bool done = wanted.count > *before ? addItems(store, save, wanted.id, wanted.count - *before)
-                                       : takeItems(store, save, wanted.id, *before - wanted.count);
-    if (loadedSave() != save || !owned(store, save, wanted.id, after) || !done) return -1;
+    bool adding = wanted.count > *before;
+    bool done = changeItems(store, save, wanted.id, adding ? wanted.count - *before : *before - wanted.count, adding);
+    if (loadedSave(NULL) != save || !owned(store, save, wanted.id, after) || !done) return -1;
     return *after == *before ? 1 : 0;
 }
 

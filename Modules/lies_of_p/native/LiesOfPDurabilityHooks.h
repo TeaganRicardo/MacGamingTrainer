@@ -343,10 +343,7 @@ __attribute__((used)) static uintptr_t lop_durability_bp_resume;
 static inline bool lop_durability_bp_hook_ready(void) {
     return lop_durability_direct_hook_ready()&&lop_durability_bp_installed;
 }
-static bool lop_durability_bp_read(const void *base,size_t off,void *out,size_t n) {
-    return base&&(uintptr_t)base<=UINTPTR_MAX-off&&n<=UINTPTR_MAX-((uintptr_t)base+off)&&
-        readSelf((uintptr_t)base+off,out,n);
-}
+#include "Unreal/NativeField.h"
 static bool lop_durability_bp_name(uint64_t *out,const char *name) {
     *out=0;
     if(!lop_durability_image)return false;
@@ -355,9 +352,9 @@ static bool lop_durability_bp_name(uint64_t *out,const char *name) {
 }
 static bool lop_durability_bp_child(void *object,uintptr_t cls) {
     uintptr_t header=0,raw_class=0,class_header=0;
-    if(!lop_durability_bp_read(object,0,&header,sizeof header)||!header||
-       !lop_durability_bp_read(object,0x10,&raw_class,sizeof raw_class)||!raw_class||
-       !lop_durability_bp_read((void*)raw_class,0,&class_header,sizeof class_header)||!class_header||
+    if(!lop_read_span(object,0,&header,sizeof header)||!header||
+       !lop_read_span(object,0x10,&raw_class,sizeof raw_class)||!raw_class||
+       !lop_read_span((void*)raw_class,0,&class_header,sizeof class_header)||!class_header||
        !mgt_unreal_identity(&api.ue,object))return false;
     void *actual=api.ue.get_class(object),*base=((void *(*)(void))(lop_durability_image+cls))();
     return actual==(void*)raw_class&&base&&api.ue.is_child(actual,base);
@@ -367,9 +364,9 @@ static bool lop_durability_bp_generated(void *object,uintptr_t base,const char *
     void *cls=api.ue.get_class(object),*package=NULL;
     uint64_t actual_class=0,actual_package=0,expected_class=0,expected_package=0;
     return lop_structural_class(&api,cls,0x3eec63c)&&
-        lop_durability_bp_read(cls,0x18,&actual_class,sizeof actual_class)&&
-        lop_durability_bp_read(cls,0x20,&package,sizeof package)&&lop_structural_class(&api,package,0x1db7550)&&
-        lop_durability_bp_read(package,0x18,&actual_package,sizeof actual_package)&&
+        lop_read_span(cls,0x18,&actual_class,sizeof actual_class)&&
+        lop_read_span(cls,0x20,&package,sizeof package)&&lop_structural_class(&api,package,0x1db7550)&&
+        lop_read_span(package,0x18,&actual_package,sizeof actual_package)&&
         lop_durability_bp_name(&expected_class,class_name)&&lop_durability_bp_name(&expected_package,package_name)&&
         actual_class==expected_class&&actual_package==expected_package;
 }
@@ -383,18 +380,18 @@ static void *lop_durability_bp_property(void *structure,const char *property,uin
     if(!structure||!offset||!lop_durability_bp_name(&name,property))return NULL;
     void *field=((void *(*)(void*,uint64_t))(lop_durability_image+0x1dbc604))(structure,name);
     void *actual_class=NULL;int32_t size=0,dimensions=0,at=-1,properties=0;
-    if(!field||!lop_durability_bp_read(field,8,&actual_class,sizeof actual_class)||
+    if(!field||!lop_read_span(field,8,&actual_class,sizeof actual_class)||
        actual_class!=((void *(*)(void))(lop_durability_image+field_class))()||
-       !lop_durability_bp_read(field,0x34,&dimensions,4)||dimensions!=1||
-       !lop_durability_bp_read(field,0x38,&size,4)||size!=bytes||
-       !lop_durability_bp_read(field,0x4c,&at,4)||at<0||
-       !lop_durability_bp_read(structure,0x58,&properties,4)||properties<=0||properties>1048576||at>properties-size||
+       !lop_read_span(field,0x34,&dimensions,4)||dimensions!=1||
+       !lop_read_span(field,0x38,&size,4)||size!=bytes||
+       !lop_read_span(field,0x4c,&at,4)||at<0||
+       !lop_read_span(structure,0x58,&properties,4)||properties<=0||properties>1048576||at>properties-size||
        ((void *(*)(void*))(lop_durability_image+0x1d6f46c))(field)!=structure)return NULL;
     *offset=at;return field;
 }
 static bool lop_durability_bp_bool(void *field) {
     uint8_t shape[4];
-    return lop_durability_bp_read(field,0x78,shape,sizeof shape)&&lop_durability_bp_native_bool(shape);
+    return lop_read_span(field,0x78,shape,sizeof shape)&&lop_durability_bp_native_bool(shape);
 }
 static bool lop_durability_bp_role_context(LOPDurabilityBPWitness *w) {
     void *ctx=NULL,*cached=NULL,*outer=NULL,*attacker=NULL,*victim=NULL,*attacker_comp=NULL,*victim_comp=NULL,*weapon=NULL;
@@ -402,16 +399,16 @@ static bool lop_durability_bp_role_context(LOPDurabilityBPWitness *w) {
     const void *row=NULL;uint8_t hit_type=0;uint16_t guard=0;
     if(!lop_durability_scope_current(&w->selection)||!lop_durability_bp_identity(w->component,w->component_id)||
        !lop_durability_bp_identity(w->context,w->context_id)||!lop_durability_bp_identity(w->other,w->other_id)||
-       !lop_durability_bp_read(w->component,0x128,&ctx,sizeof ctx)||ctx!=w->context||
-       !lop_durability_bp_read(w->component,(size_t)w->cached_offset,&cached,sizeof cached)||cached!=ctx||
+       !lop_read_span(w->component,0x128,&ctx,sizeof ctx)||ctx!=w->context||
+       !lop_read_span(w->component,(size_t)w->cached_offset,&cached,sizeof cached)||cached!=ctx||
        !lop_durability_bp_generated(ctx,0x18cdc44,"BP_HitProcContext_C","/Game/Blueprints/BP_HitProcContext")||
-       !lop_durability_bp_read(ctx,0x20,&outer,sizeof outer)||outer!=w->component||
-       !lop_durability_bp_read(ctx,0x28,&attacker,sizeof attacker)||
-       !lop_durability_bp_read(ctx,0x30,&victim,sizeof victim)||
-       !lop_durability_bp_read(ctx,0x2e8,&attacker_comp,sizeof attacker_comp)||
-       !lop_durability_bp_read(ctx,0x310,&victim_comp,sizeof victim_comp)||
-       !lop_durability_bp_read(w->component,LOP_STAT_COMPONENT_OWNER_OFFSET,&component_owner,sizeof component_owner)||
-       !lop_durability_bp_read(w->component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&component_flags,sizeof component_flags)||
+       !lop_read_span(ctx,0x20,&outer,sizeof outer)||outer!=w->component||
+       !lop_read_span(ctx,0x28,&attacker,sizeof attacker)||
+       !lop_read_span(ctx,0x30,&victim,sizeof victim)||
+       !lop_read_span(ctx,0x2e8,&attacker_comp,sizeof attacker_comp)||
+       !lop_read_span(ctx,0x310,&victim_comp,sizeof victim_comp)||
+       !lop_read_span(w->component,LOP_STAT_COMPONENT_OWNER_OFFSET,&component_owner,sizeof component_owner)||
+       !lop_read_span(w->component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&component_flags,sizeof component_flags)||
        (component_flags&((1u<<24)|(1u<<25)))!=(1u<<24))return false;
     bool local_attacker=w->role==LOP_DURABILITY_MELEE_ATTACKER;
     void *local=local_attacker?attacker:victim,*other=local_attacker?victim:attacker;
@@ -420,9 +417,9 @@ static bool lop_durability_bp_role_context(LOPDurabilityBPWitness *w) {
     if(local!=w->owner.player||other!=w->other||local==other||
        local_comp!=w->local_component||!lop_durability_bp_identity(local_comp,w->local_component_id)||
        !lop_durability_bp_generated(local_comp,0x18cc174,"BP_HitProcComponent_C","/Game/Blueprints/BP_HitProcComponent")||
-       !lop_durability_bp_read(local_comp,LOP_STAT_COMPONENT_OWNER_OFFSET,&local_component_owner,sizeof local_component_owner)||
+       !lop_read_span(local_comp,LOP_STAT_COMPONENT_OWNER_OFFSET,&local_component_owner,sizeof local_component_owner)||
        local_component_owner!=local||
-       !lop_durability_bp_read(local_comp,LOP_STAT_COMPONENT_FLAGS_OFFSET,&local_component_flags,sizeof local_component_flags)||
+       !lop_read_span(local_comp,LOP_STAT_COMPONENT_FLAGS_OFFSET,&local_component_flags,sizeof local_component_flags)||
        (local_component_flags&((1u<<24)|(1u<<25)))!=(1u<<24)||
        !((component_owner==attacker&&w->component==attacker_comp)||(component_owner==victim&&w->component==victim_comp))||
        !lop_durability_bp_child(other,0x192079c)|| // actual hostile NPC, not a generic script or volume
@@ -430,12 +427,12 @@ static bool lop_durability_bp_role_context(LOPDurabilityBPWitness *w) {
        !((bool (*)(void*,void*))(lop_durability_image+0x1322948))(local,other)||
        ((void *(*)(void*))(lop_durability_image+0x13020cc))(component_owner)!=w->component||
        ((void *(*)(void*))(lop_durability_image+0x13020cc))(local)!=local_comp||
-       !lop_durability_bp_read(ctx,local_attacker?0x308:0x330,&weapon,sizeof weapon)||weapon!=w->owner.weapon||
-       !lop_durability_bp_read(ctx,0x2d8,&skill,sizeof skill)||!skill||
-       !lop_durability_bp_read(ctx,0x2e0,&row,sizeof row)||!row||
-       !lop_durability_bp_read(row,0x28,&row_skill,sizeof row_skill)||row_skill!=skill||
-       !lop_durability_bp_read(row,0x30,&hit_type,sizeof hit_type)||
-       !lop_durability_bp_read(ctx,0x800,&guard,sizeof guard)||!lop_durability_bp_ordinary(w->role,hit_type,guard))return false;
+       !lop_read_span(ctx,local_attacker?0x308:0x330,&weapon,sizeof weapon)||weapon!=w->owner.weapon||
+       !lop_read_span(ctx,0x2d8,&skill,sizeof skill)||!skill||
+       !lop_read_span(ctx,0x2e0,&row,sizeof row)||!row||
+       !lop_read_span(row,0x28,&row_skill,sizeof row_skill)||row_skill!=skill||
+       !lop_read_span(row,0x30,&hit_type,sizeof hit_type)||
+       !lop_read_span(ctx,0x800,&guard,sizeof guard)||!lop_durability_bp_ordinary(w->role,hit_type,guard))return false;
     return lop_durability_scope_current(&w->selection)&&lop_durability_bp_identity(ctx,w->context_id)&&
         lop_durability_bp_identity(other,w->other_id)&&lop_durability_bp_identity(w->component,w->component_id)&&
         lop_durability_bp_identity(local_comp,w->local_component_id);
@@ -445,26 +442,26 @@ static bool lop_durability_bp_frame(LOPDurabilityBPWitness *w,bool final) {
     LOPDurabilityBPArray script={0};uint8_t shape[60];
     if(!lop_durability_bp_identity(w->node,w->node_id)||!lop_durability_bp_identity(w->component,w->component_id)||
        !lop_durability_bp_identity(w->function,w->function_id)||
-       !lop_durability_bp_read(w->frame,0x10,&node,sizeof node)||node!=w->node||
-       !lop_durability_bp_read(w->frame,0x18,&object,sizeof object)||object!=w->component||
-       !lop_durability_bp_read(w->frame,0x20,&code,sizeof code)||code!=(final?w->code_end:w->code)||
-       !lop_durability_bp_read(w->frame,0x28,&locals,sizeof locals)||locals!=w->locals||
-       !lop_durability_bp_read(w->frame,0x88,&function,sizeof function)||function!=w->function||
-       !lop_durability_bp_read(function,0xd8,&native_fn,sizeof native_fn)||native_fn!=(void*)(lop_durability_image+0x18e3b74)||
-       !lop_durability_bp_read(node,0x60,&script,sizeof script)||!script.data||
+       !lop_read_span(w->frame,0x10,&node,sizeof node)||node!=w->node||
+       !lop_read_span(w->frame,0x18,&object,sizeof object)||object!=w->component||
+       !lop_read_span(w->frame,0x20,&code,sizeof code)||code!=(final?w->code_end:w->code)||
+       !lop_read_span(w->frame,0x28,&locals,sizeof locals)||locals!=w->locals||
+       !lop_read_span(w->frame,0x88,&function,sizeof function)||function!=w->function||
+       !lop_read_span(function,0xd8,&native_fn,sizeof native_fn)||native_fn!=(void*)(lop_durability_image+0x18e3b74)||
+       !lop_read_span(node,0x60,&script,sizeof script)||!script.data||
        memcmp(&script,&w->script,sizeof script)||script.count<=0||script.count>4194304||
        script.capacity<script.count||script.capacity>4194304||
        w->code<script.data||w->code-script.data<9||w->code-script.data>(uintptr_t)script.count||
        (uintptr_t)script.count-(w->code-script.data)<51||w->code_end<script.data||
        w->code_end-script.data>(uintptr_t)script.count||
-       !lop_durability_bp_read((void*)(w->code-9),0,shape,sizeof shape)||memcmp(shape,w->shape,sizeof shape))return false;
+       !lop_read_span((void*)(w->code-9),0,shape,sizeof shape)||memcmp(shape,w->shape,sizeof shape))return false;
     int32_t cost=0,out_at=-1;
     return lop_durability_bp_bool(w->out_property)&&
-        lop_durability_bp_read(w->out_property,0x4c,&out_at,4)&&out_at>=0&&
+        lop_read_span(w->out_property,0x4c,&out_at,4)&&out_at>=0&&
         (uintptr_t)w->locals<=UINTPTR_MAX-(uintptr_t)out_at&&
         (bool*)((uintptr_t)w->locals+(uintptr_t)out_at)==w->out&&
-        lop_durability_bp_read(w->cost_property,0x4c,&cost,4)&&cost>=0&&
-        lop_durability_bp_read(w->locals,(size_t)cost,&cost,4)&&cost==w->cost;
+        lop_read_span(w->cost_property,0x4c,&cost,4)&&cost>=0&&
+        lop_read_span(w->locals,(size_t)cost,&cost,4)&&cost==w->cost;
 }
 static bool lop_durability_bp_capture(void *item,void *frame,LOPDurabilityBPWitness *w) {
     if(!item||!frame||!lop_durability_bp_hook_ready()||!(atomic_load(&lop_stat_effects)&LOP_EFFECT_DURABILITY))return false;
@@ -472,21 +469,21 @@ static bool lop_durability_bp_capture(void *item,void *frame,LOPDurabilityBPWitn
     if(!lop_durability_scope(&lop_durability_bindings,item,&w->selection,&w->owner))return false;
     void *component=NULL,*node=NULL,*function=NULL,*locals=NULL,*outer=NULL,*context=NULL,*native_fn=NULL;
     uintptr_t code=0;uint64_t name=0;LOPDurabilityBPArray script={0};
-    if(!lop_durability_bp_read(frame,0x10,&node,sizeof node)||!lop_structural_class(&api,node,0x1cf09bc)||
-       !lop_durability_bp_read(frame,0x18,&component,sizeof component)||
+    if(!lop_read_span(frame,0x10,&node,sizeof node)||!lop_structural_class(&api,node,0x1cf09bc)||
+       !lop_read_span(frame,0x18,&component,sizeof component)||
        !lop_durability_bp_generated(component,0x18cc174,"BP_HitProcComponent_C","/Game/Blueprints/BP_HitProcComponent")||
-       !lop_durability_bp_read(frame,0x20,&code,sizeof code)||!code||
-       !lop_durability_bp_read(frame,0x28,&locals,sizeof locals)||!locals||
-       !lop_durability_bp_read(frame,0x88,&function,sizeof function)||!lop_structural_class(&api,function,0x1cf09bc)||
+       !lop_read_span(frame,0x20,&code,sizeof code)||!code||
+       !lop_read_span(frame,0x28,&locals,sizeof locals)||!locals||
+       !lop_read_span(frame,0x88,&function,sizeof function)||!lop_structural_class(&api,function,0x1cf09bc)||
        !lop_durability_bp_name(&name,"ExecuteUbergraph_BP_HitProcComponent")||
        ((void *(*)(void*,uint64_t))(lop_durability_image+0x1e02780))(component,name)!=node||
-       !lop_durability_bp_read(node,0x20,&outer,sizeof outer)||outer!=api.ue.get_class(component)||
+       !lop_read_span(node,0x20,&outer,sizeof outer)||outer!=api.ue.get_class(component)||
        !lop_durability_bp_name(&name,"ConsumeSharpness")||
        ((void *(*)(void*,uint64_t))(lop_durability_image+0x1e02780))(item,name)!=function||
-       !lop_durability_bp_read(function,0x20,&outer,sizeof outer)||
+       !lop_read_span(function,0x20,&outer,sizeof outer)||
        outer!=((void *(*)(void))(lop_durability_image+0x18e45b0))()||
-       !lop_durability_bp_read(function,0xd8,&native_fn,sizeof native_fn)||native_fn!=(void*)(lop_durability_image+0x18e3b74)||
-       !lop_durability_bp_read(node,0x60,&script,sizeof script)||!script.data||
+       !lop_read_span(function,0xd8,&native_fn,sizeof native_fn)||native_fn!=(void*)(lop_durability_image+0x18e3b74)||
+       !lop_read_span(node,0x60,&script,sizeof script)||!script.data||
        script.count<=0||script.count>4194304||script.capacity<script.count||script.capacity>4194304||
        code<script.data||code-script.data<9||code-script.data>(uintptr_t)script.count||
        (uintptr_t)script.count-(code-script.data)<51)return false;
@@ -500,19 +497,19 @@ static bool lop_durability_bp_capture(void *item,void *frame,LOPDurabilityBPWitn
     void *weapon_field=lop_durability_bp_property(context_base,"Attacker_Weapon",0x1dc4414,8,&wo);
     uint8_t shape[60];
     if(!ac||!vc||!ab||!vb||!lop_durability_bp_bool(ab)||!lop_durability_bp_bool(vb)||!cache||!weapon_field||wo!=0x308||
-       !lop_durability_bp_read((void*)(code-9),0,shape,sizeof shape))return false;
+       !lop_read_span((void*)(code-9),0,shape,sizeof shape))return false;
     LOPDurabilityAdmission role=lop_durability_bp_shape(shape,sizeof shape,(LOPDurabilityBPProperties){
         (uintptr_t)function,(uintptr_t)ac,(uintptr_t)vc,(uintptr_t)ab,(uintptr_t)vb,(uintptr_t)cache,(uintptr_t)weapon_field});
     bool attacker=role==LOP_DURABILITY_MELEE_ATTACKER;
     if(!attacker&&role!=LOP_DURABILITY_MELEE_VICTIM)return false;
     int32_t cost_at=attacker?ai:vi,out_at=attacker?ao:vo;
-    if(!lop_durability_bp_read(locals,(size_t)cost_at,&w->cost,4)||w->cost<=0||
+    if(!lop_read_span(locals,(size_t)cost_at,&w->cost,4)||w->cost<=0||
        (uintptr_t)locals>UINTPTR_MAX-(uintptr_t)out_at||
-       !lop_durability_bp_read(component,0x128,&context,sizeof context)||
+       !lop_read_span(component,0x128,&context,sizeof context)||
        !lop_durability_bp_generated(context,0x18cdc44,"BP_HitProcContext_C","/Game/Blueprints/BP_HitProcContext"))return false;
     void *other=NULL,*local_component=NULL;
-    if(!lop_durability_bp_read(context,attacker?0x30:0x28,&other,sizeof other)||!lop_durability_bp_child(other,0x192079c)||
-       !lop_durability_bp_read(context,attacker?0x2e8:0x310,&local_component,sizeof local_component)||
+    if(!lop_read_span(context,attacker?0x30:0x28,&other,sizeof other)||!lop_durability_bp_child(other,0x192079c)||
+       !lop_read_span(context,attacker?0x2e8:0x310,&local_component,sizeof local_component)||
        local_component!=((void *(*)(void*))(lop_durability_image+0x13020cc))(w->owner.player)||
        !lop_durability_bp_generated(local_component,0x18cc174,"BP_HitProcComponent_C","/Game/Blueprints/BP_HitProcComponent"))return false;
     w->node=node;w->function=function;w->component=component;w->context=context;w->other=other;w->locals=locals;

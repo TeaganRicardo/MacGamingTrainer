@@ -361,24 +361,20 @@ __attribute__((used)) static int lop_install_invincible_status_entries(uintptr_t
        !atomic_load(&lop_abnormal_put_on_installed)||!lop_invul_hook_ready())return INSTALL_FAILURE;
     const uint32_t bp[]={0xd10183ff,0xa9044ff4,0xa9057bfd,0x910143fd};
     const uint32_t carcass[]={0xd101c3ff,0xa90267fa,0xa9035ff8,0xa90457f6};
-    const uint32_t reflected[]={0x910003e1,0xaa1303e0,0x97ea818d};
-    const uint32_t build[]={0xf9400261,0xb9400a62,0xbd400e60,0xf94003e3,0xd360fd04,0xaa1403e0};
-    const uint32_t buildcall[]={0x94000005};
-    const uint32_t native_carcass[]={0x910023e1,0x910003e2,0xaa1603e0,0x97f81870};
-    const uint32_t reason[]={0x910003e2,0xaa1403e0,0xaa1303e1,0x97ffacf4};
-    const uint32_t prop[]={0xf9446660,0x9100e3e1,0x910023e2,0x97f6787f};
-    const uint32_t failure[]={0x92800013,0xaa1303e0};
-    const uint32_t invoke[]={0xf9406ea8,0xaa1603e0,0xaa1303e1,0xaa1403e2,0xd63f0100};
-    if(!lop_item_exact_words(image,0x17ae218,reflected,3)||!lop_item_exact_words(image,0x124e890,build,6)||
-       !lop_item_exact_words(image,0x124e8a8,buildcall,1)||!lop_item_exact_words(image,0x1440f3c,native_carcass,4)||
-       !lop_item_exact_words(image,0x124715c,reason,4)||!lop_item_exact_words(image,0x1494330,prop,4)||
-       !lop_item_exact_words(image,0x1232700,failure,2)||!lop_item_exact_words(image,0x1cef884,invoke,5))
-        return INSTALL_RESTART_REQUIRED;
-    int r=lop_item_pinned_install(image,LOP_IVSTATUS_BP_EXEC,bp,(uintptr_t)lop_inv_status_bp_entry,
-      &lop_inv_status_bp_resume,&lop_inv_status_bp_installed,deadline);
-    if(r)return r;
-    return lop_item_pinned_install(image,LOP_IVSTATUS_CARCASS_BEGIN,carcass,(uintptr_t)lop_inv_status_carcass_entry,
-       &lop_inv_status_carcass_resume,&lop_inv_status_carcass_installed,deadline);
+    const LOPCodeWitness witnesses[]={
+        {0x17ae218,3,{0x910003e1,0xaa1303e0,0x97ea818d}},
+        {0x124e890,6,{0xf9400261,0xb9400a62,0xbd400e60,0xf94003e3,0xd360fd04,0xaa1403e0}},
+        {0x124e8a8,1,{0x94000005}},
+        {0x1440f3c,4,{0x910023e1,0x910003e2,0xaa1603e0,0x97f81870}},
+        {0x124715c,4,{0x910003e2,0xaa1403e0,0xaa1303e1,0x97ffacf4}},
+        {0x1494330,4,{0xf9446660,0x9100e3e1,0x910023e2,0x97f6787f}},
+        {0x1232700,2,{0x92800013,0xaa1303e0}},
+        {0x1cef884,5,{0xf9406ea8,0xaa1603e0,0xaa1303e1,0xaa1403e2,0xd63f0100}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
+    const LOPEntryDescriptor entries[]={
+        {LOP_IVSTATUS_BP_EXEC,bp,(uintptr_t)lop_inv_status_bp_entry,&lop_inv_status_bp_resume,&lop_inv_status_bp_installed},
+        {LOP_IVSTATUS_CARCASS_BEGIN,carcass,(uintptr_t)lop_inv_status_carcass_entry,&lop_inv_status_carcass_resume,&lop_inv_status_carcass_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

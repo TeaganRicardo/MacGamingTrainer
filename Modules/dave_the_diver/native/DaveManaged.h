@@ -54,14 +54,16 @@ typedef struct {
 typedef struct {
     Class *player, *gun;
     const Method *find, *identity, *instance, *enabled, *initialized, *itemsLoaded;
-    const Method *breath, *surface, *tutorial, *hp, *maximum, *depleting, *immune;
-    const Method *inventory, *handler, *spec, *ammo, *base, *extra, *setAmmo;
-    const Method *get[METRIC_COUNT], *set[METRIC_COUNT];
+    const Method *breath, *surface, *tutorial, *depleting, *immune;
+    const Method *inventory, *handler, *spec, *base;
     int32_t gunSlot;
     bool hasGun;
 } Dive;
 static Engine engine;
 static Dive dive;
+// One native getter/setter pair per metric. The specialized accessors
+// still own conversion, dynamic bounds and multi-argument writes.
+static const Method *metricGet[METRIC_COUNT], *metricSet[METRIC_COUNT];
 
 // Nested C# declarations have no top-level entry in the assembly name index.
 // Restrict lookup to the declaring class, including when names are reused.
@@ -101,6 +103,12 @@ static const Method *method(Class *owner, const char *name, bool isStatic, Class
     return result ? signature(owner, name, isStatic, result, input ? 1 : 0, &input) : NULL;
 }
 
+static void bindProperty(DaveMetric key, Class *owner, Class *type, Class *empty,
+                         const char *get, const char *set) {
+    metricGet[key] = method(owner, get, false, type, NULL);
+    metricSet[key] = method(owner, set, false, empty, type);
+}
+
 static Object *call(const Method *method, Object *target, void **args) {
     if (!method) return NULL;
     Exception *exception = NULL;
@@ -128,12 +136,15 @@ typedef struct {
     DaveFlags locks;
 } Scene;
 
-static bool setValue(const Method *setter, Object *target, void *value) {
+static bool invoke(const Method *m, Object *target, void **args) {
+    if (!m) return false;
     Exception *exception = NULL;
-    if (!setter) return false;
-    void *args[] = {value};
-    engine.runtime_invoke(setter, target, args, &exception);
-    return exception == NULL;
+    engine.runtime_invoke(m, target, args, &exception);
+    return !exception;
+}
+
+static bool setValue(const Method *setter, Object *target, void *value) {
+    return invoke(setter, target, (void *[]){value});
 }
 
 static uint32_t identity(Object *target) {

@@ -1,5 +1,7 @@
 """Optional non-outfit blueprint allocation on the pinned native LootGen path."""
 
+from opcode_patch import instruction
+
 GENERATE_MOB_LOOT = 18965
 DRAW_MOB_BLUEPRINT = 18967
 PUSH_BLUEPRINT = 18968
@@ -10,13 +12,6 @@ I32, BOOL, DYNAMIC, STRING, ARRAY, RAND, RAND_FN, CARRIER = 3, 7, 9, 13, 37, 520
 BLUEPRINT_PICK, BLUEPRINT_LOOT, LOOT_GEN = 18042, 1436, 2808
 RAND_SEED, RAND_RANDOM, RAND_ARRAY, RAND_DRAW = 3260, 3253, 3255, 15607
 ARRAY_REMOVE = 61
-
-
-def _shape(op):
-    return op.op, {
-        name: [entry.value for entry in operand.value] if isinstance(operand.value, list) else operand.value
-        for name, operand in op.df.items()
-    }
 
 
 class _Code:
@@ -84,21 +79,21 @@ def install_blueprint_drop(code, encode, probability_global, register_type):
     draw_call = ("Call3", {"dst": 5, "fun": DRAW_MOB_BLUEPRINT, "arg0": 0, "arg1": 8, "arg2": 68})
     if (
         tuple(len(f.ops) for f in (mobs, draw, push, publish)) != (1560, 285, 26, 242)
-        or _shape(mobs.ops[634]) != ("StaticClosure", {"dst": 68, "fun": 32430})
-        or _shape(mobs.ops[635]) != draw_call
-        or _shape(mobs.ops[636]) != ("StaticClosure", {"dst": 68, "fun": 32431})
-        or _shape(mobs.ops[637]) != draw_call
-        or _shape(draw.ops[256]) != ("JTrue", {"cond": 10, "offset": 9})
-        or _shape(draw.ops[265]) != ("Call3", {"dst": 44, "fun": 15603, "arg0": 3, "arg1": 45, "arg2": 46})
-        or _shape(draw.ops[276]) != ("CallMethod", {"dst": 12, "field": 5, "args": [1, 15]})
-        or _shape(draw.ops[269]) != ("ToVirtual", {"dst": 45, "src": 12})
-        or _shape(draw.ops[270]) != ("JNull", {"reg": 45, "offset": 13})
-        or _shape(draw.ops[283]) != ("Call3", {"dst": 8, "fun": PUSH_BLUEPRINT, "arg0": 0, "arg1": 41, "arg2": 15})
-        or _shape(push.ops[15]) != ("MakeEnum", {"dst": 14, "construct": 4, "args": [2]})
-        or _shape(push.ops[23]) != _shape(push.ops[15])
-        or _shape(publish.ops[239]) != ("JTrue", {"cond": 9, "offset": 1})
-        or _shape(publish.ops[240]) != ("Call1", {"dst": 16, "fun": 18970, "arg0": 0})
-        or _shape(publish.ops[241]) != ("Ret", {"ret": 16})
+        or instruction(mobs.ops[634]) != ("StaticClosure", {"dst": 68, "fun": 32430})
+        or instruction(mobs.ops[635]) != draw_call
+        or instruction(mobs.ops[636]) != ("StaticClosure", {"dst": 68, "fun": 32431})
+        or instruction(mobs.ops[637]) != draw_call
+        or instruction(draw.ops[256]) != ("JTrue", {"cond": 10, "offset": 9})
+        or instruction(draw.ops[265]) != ("Call3", {"dst": 44, "fun": 15603, "arg0": 3, "arg1": 45, "arg2": 46})
+        or instruction(draw.ops[276]) != ("CallMethod", {"dst": 12, "field": 5, "args": [1, 15]})
+        or instruction(draw.ops[269]) != ("ToVirtual", {"dst": 45, "src": 12})
+        or instruction(draw.ops[270]) != ("JNull", {"reg": 45, "offset": 13})
+        or instruction(draw.ops[283]) != ("Call3", {"dst": 8, "fun": PUSH_BLUEPRINT, "arg0": 0, "arg1": 41, "arg2": 15})
+        or instruction(push.ops[15]) != ("MakeEnum", {"dst": 14, "construct": 4, "args": [2]})
+        or instruction(push.ops[23]) != instruction(push.ops[15])
+        or instruction(publish.ops[239]) != ("JTrue", {"cond": 9, "offset": 1})
+        or instruction(publish.ops[240]) != ("Call1", {"dst": 16, "fun": 18970, "arg0": 0})
+        or instruction(publish.ops[241]) != ("Ret", {"ret": 16})
         or code.global_types[probability_global].value != I32
     ):
         raise ValueError("The pinned Dead Cells optional blueprint lottery did not match.")

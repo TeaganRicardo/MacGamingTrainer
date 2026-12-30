@@ -42,8 +42,10 @@ extension MGTModuleManifestContract {
     static func resolved(_ base: URL, _ value: Any?, _ field: String, directory: Bool = false) throws -> URL {
         let rel = try relative(value, field)
         let path = base.appendingPathComponent(rel).resolvingSymlinksInPath().standardizedFileURL
-        var isDir: ObjCBool = false
-        try check(within(path, base) && fm.fileExists(atPath: path.path, isDirectory: &isDir) && isDir.boolValue == directory, "\(field) must exist inside its module.")
+        let kind = try? fm.attributesOfItem(atPath: path.path)[.type] as? FileAttributeType
+        let expected: FileAttributeType = directory ? .typeDirectory : .typeRegular
+        try check(within(path, base) && kind == expected,
+                  "\(field) must be a \(directory ? "directory" : "regular file") inside its module: \(rel).")
         return path
     }
     static func repoRelative(_ path: URL, _ root: URL) -> String {
@@ -230,8 +232,8 @@ extension MGTModuleManifestContract {
             try check(rel.hasSuffix(".lua") && !lua.contains(rel), "luaScripts must contain unique Lua destinations.")
             guard let source = resourceSources[rel] else { throw MGTManifestError("Lua script must name an appResources destination.") }
             let file = module.appendingPathComponent(source)
-            try check(file.path == file.resolvingSymlinksInPath().path && file.pathExtension == "lua" && !source.split(separator: "/").contains("__pycache__"), "Lua resource must be a tracked Lua build input.")
-            try check(try tracked(root: root, path: repoRelative(file, root)), "Lua resource must be a tracked Lua build input.")
+            try check(file.path == file.resolvingSymlinksInPath().path && file.pathExtension == "lua" && !source.split(separator: "/").contains("__pycache__"), "Lua resource must be a tracked Lua build input: \(source).")
+            try check(try tracked(root: root, path: repoRelative(file, root)), "Lua resource must be a tracked Lua build input: \(source).")
             lua.append(rel)
         }
         if !lua.isEmpty { buildReq["luaScripts"] = lua }
@@ -356,56 +358,26 @@ extension MGTModuleManifestContract {
 
     static func normalizedSelection(root input: URL, selection: String = "all", swiftWorker: String? = nil) throws -> Object {
         let root = input.resolvingSymlinksInPath().standardizedFileURL
-        let product = ["all", "--all", ":core"].contains(selection) || selection.contains(",")
-        let raw = product ? try json(root.appendingPathComponent("app.json")) : Object()
-        if product { try validateProductSchema(raw) }
-        let ids: [String]
-        if selection == ":core" { ids = [] }
-        else if selection.contains(",") { ids = selection.components(separatedBy: ",") }
-        else if product { guard let v = raw["modules"] as? [String] else { throw MGTManifestError("app.json modules must be an array of unique game IDs.") }; ids = v }
-        else { ids = [selection] }
-        // An empty bundled product is the one Core-only selection. Explicit
-        // diagnostic/list selections must still name actual modules.
-        try check((product && !selection.contains(",") || !ids.isEmpty) && Set(ids).count == ids.count,
-                  "Selection modules must be unique.")
-        let modules = try ids.map { try loadModule(root: root, id: $0) }
-        if let swiftWorker { try check(ids.contains(swiftWorker), "Swift worker is not in the selected App: \(swiftWorker)") }
-        let fronts = try modules.map { module -> Object in
-            guard let frontend = module["frontend"] as? Object else {
-                throw MGTManifestError("\(module["id"]!): standalone pack has no bundled App frontend.")
-            }
-            return frontend
+        try check(["all", "--all", ":core"].contains(selection), "A standalone pack has no bundled App frontend.")
+        try check(swiftWorker == nil, "A Core-only App has no bundled Swift Worker.")
+        let raw = try json(root.appendingPathComponent("app.json"))
+        try validateProductSchema(raw)
+        if selection != ":core" {
+            try check((raw["modules"] as? [String])?.isEmpty == true, "A Core-only App cannot declare bundled modules.")
         }
-        let gameNames = fronts.map { $0["swiftModule"] as! String }, types = fronts.map { $0["moduleType"] as! String }, dirs = fronts.map { $0["sourceDirectory"] as! String }
-        try check(Set(gameNames.map { $0.lowercased() }).count == gameNames.count, "Duplicate Swift module name.")
-        try check(Set(types).count == types.count && Set(dirs).count == dirs.count, "Product modules must have distinct frontend types and directories.")
-        var layout: [Object] = [["name": "TrainerCore", "role": "core", "sources": [MGTProductInputPaths.coreSources], "dependencies": [String]()]]
-        for (i, id) in ids.enumerated() { layout.append(["name": gameNames[i], "role": "game", "gameID": id, "sources": [dirs[i]], "dependencies": ["TrainerCore"]]) }
-        layout.append(["name": "TrainerApp", "role": "app", "sources": MGTProductInputPaths.appSources, "dependencies": ["TrainerCore"] + gameNames])
+        let layout: [Object] = [
+            ["name": "TrainerCore", "role": "core", "sources": [MGTProductInputPaths.coreSources], "dependencies": [String]()],
+            ["name": "TrainerApp", "role": "app", "sources": MGTProductInputPaths.appSources, "dependencies": ["TrainerCore"]],
+        ]
         try validateSwiftOwnership(layout, root: root)
-        let application = product ? try app(raw, id: "product", displayName: "Product", executable: appExecutable(root)) : modules[0]["app"] as! Object
-        var minimum = product ? try version(raw["minimumMacOS"], "app.json minimumMacOS") : fronts[0]["minimumMacOS"] as! String
-        for f in fronts {
-            let candidate = f["minimumMacOS"] as! String
-            let lhs = minimum.split(separator: ".").map { Int($0)! }, rhs = candidate.split(separator: ".").map { Int($0)! }
-            if lhs.lexicographicallyPrecedes(rhs) { minimum = candidate }
-        }
-        var architectures = product ? try arches(raw["architectures"], "app.json architectures", nonempty: true) : fronts[0]["architectures"] as! [String]
-        if architectures.isEmpty {
-            #if arch(arm64)
-            architectures = ["arm64"]
-            #else
-            architectures = ["x86_64"]
-            #endif
-        }
-        var resources: [Object] = [], entitlements: [String] = [], debug = false, timewarp = false
-        for m in modules {
-            let req = m["buildRequirements"] as! Object
-            debug = debug || req["debuggerEntitlement"] as! Bool; timewarp = timewarp || req["processTimeWarp"] as! Bool
-            let ent = req["entitlements"] as! String
-            if !ent.isEmpty && !entitlements.contains(ent) { entitlements.append(ent) }
-            for r in m["appResources"] as! [Object] { resources.append(["source": r["source"]!, "destination": "Modules/\(m["id"]!)/\(r["destination"]!)"]) }
-        }
-        return ["id": ids.isEmpty ? "core-only" : product ? "all" : ids[0], "moduleIDs": ids, "swiftWorkerIDs": ids, "modules": modules, "app": application, "frontend": ["architectures": architectures, "minimumMacOS": minimum, "swift": ["packageName": "MacGamingTrainer", "modules": layout]], "buildRequirements": ["processTimeWarp": timewarp, "debuggerEntitlement": debug, "entitlements": entitlements], "appResources": resources]
+        return [
+            "id": "core-only", "moduleIDs": [String](), "swiftWorkerIDs": [String](), "modules": [Object](),
+            "app": try app(raw, id: "product", displayName: "Product", executable: appExecutable(root)),
+            "frontend": ["architectures": try arches(raw["architectures"], "app.json architectures", nonempty: true),
+                         "minimumMacOS": try version(raw["minimumMacOS"], "app.json minimumMacOS"),
+                         "swift": ["packageName": "MacGamingTrainer", "modules": layout]],
+            "buildRequirements": ["processTimeWarp": false, "debuggerEntitlement": false, "entitlements": [String]()],
+            "appResources": [Object](),
+        ]
     }
 }

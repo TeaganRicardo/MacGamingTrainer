@@ -55,50 +55,41 @@ struct DeadCellsPackWorkbench {
         "HeavyBow", "MarkBow", "DualBow", "MagicBow", "Blowgun", "SonicCrossbow", "ThrowingKnife",
         "BulletBlade", "FrostCrossBow"]
 
-    let live: Fields?
+    let live: DeadCellsLiveState?
     let desired: Fields
     let waiting: Bool
     let descriptions: [String: [String: String]]
     let statusKey: String?
-    var preEntry: Fields? = nil
+    var preEntry: MetricPreEntry? = nil
 
-    var ready: Bool { live?["phase"] as? String == "ready" }
-    var pid: Int? { live?["pid"] as? Int }
-    var run: Int? { live?["runId"] as? Int }
-    var profile: Int? { (live?["permanentRunes"] as? Fields)?["profileGeneration"] as? Int }
-    private var scene: Int? { (live?["encounter"] as? Fields)?["sceneId"] as? Int }
+    private var presentation: DeadCellsLivePresentation? { live?.presentation }
+    private var observation: DeadCellsLiveObservation? { presentation?.observation }
+    var ready: Bool { live?.phase == .ready }
+    var pid: Int? { live?.pid.map(Int.init) }
+    var run: Int? { observation?.runID }
+    var profile: Int? { observation?.permanentRunes.profileGeneration }
+    private var scene: Int? { observation?.encounter.sceneID }
     private var rows: Fields {
-        Dictionary(uniqueKeysWithValues: (live?["rows"] as? [Fields] ?? []).compactMap { row in
-            guard let id = row["id"] as? String, let value = row["value"] else { return nil }
-            return (id, value)
-        })
+        Dictionary(uniqueKeysWithValues: (observation?.rows ?? []).map { ($0.field.id, $0.value.json) })
     }
-    private var metricLocks: [String: Int]? { live?["metricLocks"] as? [String: Int] }
-    private var hasMetricLocks: Bool { metricLocks?.values.contains(where: { $0 > 0 }) == true }
+    private var metricLocks: [String: Int]? { observation?.metricLocks }
 
-    var effectsCleared: Bool {
-        let fields = rows
-        return !hasMetricLocks && fields["lifeLock"] as? Bool == false && fields["stopGameTime"] as? Bool == false
-            && (fields["gameSpeed"] as? Double) == 1
-            && ["movementSpeed", "damageMultiplier", "cellsMultiplier"].allSatisfy { (fields[$0] as? NSNumber)?.doubleValue ?? 1 == 1 }
-            && !DeadCellsLiveFields.dropChances.contains { (fields[$0] as? Int ?? -1) >= 0 }
-            && !Self.settings.filter(\.toggle).contains { fields[$0.field] as? Bool == true }
-            && fields["extraJumpsOverridden"] as? Bool != true
-    }
+    var effectsCleared: Bool { observation?.effectsReadBackAsCleared == true }
     var hasActiveEffects: Bool {
         let fields = rows
-        return hasMetricLocks || ["gameSpeed", "movementSpeed", "damageMultiplier", "cellsMultiplier"].contains {
-            (fields[$0] as? NSNumber).map { $0.doubleValue != 1 } == true
-        } || DeadCellsLiveFields.dropChances.contains { (fields[$0] as? Int ?? -1) >= 0 }
+        return metricLocks?.values.contains(where: { $0 > 0 }) == true ||
+            ["gameSpeed", "movementSpeed", "damageMultiplier", "cellsMultiplier"].contains {
+                (fields[$0] as? NSNumber).map { $0.doubleValue != 1 } == true
+            } || DeadCellsLiveFields.dropChances.contains { (fields[$0] as? Int ?? -1) >= 0 }
             || Self.settings.filter(\.toggle).contains { fields[$0.field] as? Bool == true }
             || fields["extraJumpsOverridden"] as? Bool == true
     }
-    var gear: [Fields] { live?["equipment"] as? [Fields] ?? [] }
+    private var gear: [DeadCellsLiveObservation.LoadoutItem] { observation?.loadout ?? [] }
     private var unavailable: String { ready ? "deadcells.status.notAvailableInRun" : statusKey ?? "deadcells.status.connectionUnavailable" }
     private var runOwner: Fields? { guard ready, let pid, let run else { return nil }; return ["pid": pid, "runId": run] }
     private var metricOwner: Fields? {
-        guard var owner = runOwner, let token = live?["metricOwner"] as? Int, token > 0 else { return nil }
-        owner["metricOwner"] = token
+        guard var owner = runOwner, let token = observation?.metricOwner, token > 0 else { return nil }
+        owner["metricOwner"] = Int(token)
         return owner
     }
 
@@ -109,12 +100,12 @@ struct DeadCellsPackWorkbench {
             let owner = metricOwner
             var result = control(value: value, binding: value != nil ? owner : nil,
                                  issue: value == nil || owner == nil ? unavailable : nil)
-            if preEntryEligible, value != nil, owner != nil, preEntry?["phase"] as? String == "eligibleOwner" {
-                result["preEntry"] = preEntry
+            if preEntryEligible, value != nil, owner != nil, preEntry?.phase == .eligibleOwner {
+                result["preEntry"] = preEntry.map { $0.reportValue.foundation }
             }
             return result
         }
-        if preEntryEligible, let preEntry, preEntry["phase"] as? String == "awaitingOwner" { return ["preEntry": preEntry] }
+        if preEntryEligible, let preEntry, preEntry.phase == .awaitingOwner { return ["preEntry": preEntry.reportValue.foundation] }
         return control(issue: unavailable)
     }
     private var sceneOwner: Fields? {
@@ -128,11 +119,9 @@ struct DeadCellsPackWorkbench {
     private var equipmentOwner: Fields? {
         guard var owner = runOwner, !gear.isEmpty else { return nil }
         var slots: [String: Int] = [:]
-        for row in gear {
-            guard let slot = row["slot"] as? String, DeadCellsLiveFields.equipmentSlots.contains(slot),
-                  let token = row["token"], case .integer(let number) = try? BackendValue(token),
-                  let exact = Int(exactly: number), exact > 0, slots[slot] == nil else { return nil }
-            slots[slot] = exact
+        for item in gear {
+            guard DeadCellsLiveFields.equipmentSlots.contains(item.slot), item.token > 0, slots[item.slot] == nil else { return nil }
+            slots[item.slot] = item.token
         }
         owner["slots"] = slots
         return owner
@@ -150,16 +139,18 @@ struct DeadCellsPackWorkbench {
     private func owned(_ owner: Fields?, issue: String? = nil) -> Fields {
         control(binding: owner, issue: owner == nil ? unavailable : issue)
     }
-    private func choice(_ row: Fields, id: String? = nil, group: String? = nil) -> Fields? {
-        guard let identifier = id ?? row["id"] as? String else { return nil }
-        let names = row["names"] as? [String: String] ?? [:]
-        let fallback = (row["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? row["itemId"] as? String ?? identifier
-        var result: Fields = ["id": identifier, "names": ["en": names["en"] ?? fallback, "zh-CN": names["zh-CN"] ?? fallback]]
+    private typealias Choice = DeadCellsLiveCatalog.Choice
+    private func choice(_ row: Choice, id: String? = nil, group: String? = nil) -> Fields {
+        let fallback = row.title.isEmpty ? row.id : row.title
+        var result: Fields = ["id": id ?? row.id,
+                              "names": ["en": row.names["en"] ?? fallback, "zh-CN": row.names["zh-CN"] ?? fallback]]
         result["group"] = group
-        result["help"] = descriptions[row["itemId"] as? String ?? row["id"] as? String ?? identifier]
+        result["help"] = descriptions[row.id]
         return result
     }
-    private func choices(_ key: String) -> [Fields] { (live?[key] as? [Fields] ?? []).compactMap { choice($0) } }
+    private func itemChoice(_ item: DeadCellsLiveObservation.LoadoutItem) -> Choice {
+        presentation?.catalog.items[item.itemID] ?? .init(id: item.itemID, title: "", names: [:], category: nil)
+    }
     private func optionControl(_ entries: [Fields], value: Any? = nil, selected: Any? = nil, issue: String? = nil) -> Fields {
         var result = control(value: value, issue: issue ?? (entries.isEmpty ? unavailable : nil))
         result["choices"] = entries; result["selected"] = selected; return result
@@ -197,12 +188,12 @@ struct DeadCellsPackWorkbench {
         }
         controls["health"]?["maximum"] = ready ? observed["maxLife"] : nil
         for (id, slot) in [("ammo", "weapon1"), ("ammoSecondary", "weapon2")] {
-            let ammo = (live?["ammunition"] as? [String: Fields])?[slot]
+            let ammo = observation?.ammunition[slot]
             var owner = runOwner
-            owner?["slot"] = slot; owner?["token"] = ammo?["token"]
-            var result = control(value: ready ? ammo?["current"] : nil, binding: ammo == nil ? nil : owner,
+            owner?["slot"] = slot; owner?["token"] = ammo?.token
+            var result = control(value: ready ? ammo?.current : nil, binding: ammo == nil ? nil : owner,
                                  issue: ready && ammo != nil ? nil : unavailable)
-            result["capacity"] = ready ? ammo?["capacity"] : nil
+            result["capacity"] = ready ? ammo?.capacity : nil
             controls[id] = result
         }
         for setting in Self.settings {
@@ -217,9 +208,9 @@ struct DeadCellsPackWorkbench {
             }
             if setting.toggle, let value = reading as? Bool {
                 let equipped = gear.contains { item in
-                    guard ["weapon1", "weapon2"].contains(item["slot"] as? String ?? "") else { return false }
-                    if setting.id == "rapidFire" { return item["ranged"] as? Bool == true }
-                    return Self.finiteAmmo.contains(item["itemId"] as? String ?? "")
+                    guard ["weapon1", "weapon2"].contains(item.slot) else { return false }
+                    if setting.id == "rapidFire" { return presentation?.catalog.rangedWeapons.contains(item.itemID) == true }
+                    return Self.finiteAmmo.contains(item.itemID)
                 }
                 let dormant = ["rapidFire", "infiniteAmmo"].contains(setting.id) && !equipped
                 result["active"] = ready && value && !dormant
@@ -233,15 +224,16 @@ struct DeadCellsPackWorkbench {
         }
         controls["addScroll"] = owned(runOwner)
         for id in ["revealMap", "activateTeleporters", "refreshShop", "restockShop"] { controls[id] = owned(sceneOwner) }
-        let exits = choices("exitChoices")
+        let exits = (presentation?.exitChoices ?? []).map { choice($0) }
         controls["teleportToExit"] = owned(sceneOwner, issue: exits.isEmpty ? "deadcells.status.noExitAvailable" : nil)
         controls["exitChoice"] = optionControl(exits, selected: exits.first?["id"])
-        let current = choices("activeMutations")
-        let currentIDs = Set(current.compactMap { $0["id"] as? String })
-        let mutationRows = (live?["mutationChoices"] as? [Fields] ?? []).filter { !currentIDs.contains($0["id"] as? String ?? "") }
+        let currentChoices = presentation?.activeMutations ?? []
+        let current = currentChoices.map { choice($0) }
+        let currentIDs = Set(currentChoices.map(\.id))
+        let mutationRows = (presentation?.mutationChoices ?? []).filter { !currentIDs.contains($0.id) }
         let groups = ["brutality", "tactics", "survival", "general"]
-        func mutationGroup(_ row: Fields) -> String {
-            let category = (row["category"] as? String ?? "").lowercased()
+        func mutationGroup(_ row: Choice) -> String {
+            let category = (row.category ?? "").lowercased()
             return groups.contains(category) ? category : "general"
         }
         let availableGroups: [Fields] = groups.filter { g in mutationRows.contains { mutationGroup($0) == g } }.map {
@@ -252,7 +244,7 @@ struct DeadCellsPackWorkbench {
         controls["resetMutations"] = owned(runOwner)
         controls["acquireMutation"] = owned(runOwner)
         controls["mutationGroup"] = optionControl(availableGroups, selected: availableGroups.first?["id"])
-        controls["mutationChoice"] = optionControl(mutationRows.compactMap { choice($0, group: mutationGroup($0)) },
+        controls["mutationChoice"] = optionControl(mutationRows.map { choice($0, group: mutationGroup($0)) },
                                                    issue: mutationRows.isEmpty ? "deadcells.status.selectMutation" : nil)
         equipmentControls(into: &controls)
         progressionControls(into: &controls)
@@ -264,38 +256,38 @@ struct DeadCellsPackWorkbench {
     }
 
     private func equipmentControls(into controls: inout [String: Fields]) {
-        let spawnRows = live?["spawnChoices"] as? [Fields] ?? []
-        func category(_ row: Fields) -> Fields? {
-            guard let value = row["category"] as? String, ["weapon", "skill"].contains(value) else { return nil }
+        let spawnRows = presentation?.spawnChoices ?? []
+        func category(_ row: Choice) -> Fields? {
+            guard let value = row.category, ["weapon", "skill"].contains(value) else { return nil }
             return Self.text("deadcells.feature.equipment." + value)
         }
-        func sharesName(_ first: Fields, _ second: Fields) -> Bool {
-            let a = first["names"] as? [String: String] ?? [:], b = second["names"] as? [String: String] ?? [:]
-            return ["en", "zh-CN"].contains { language in
-                let one = a[language] ?? first["title"] as? String
-                let two = b[language] ?? second["title"] as? String
-                return one != nil && one == two
+        func sharesName(_ first: Choice, _ second: Choice) -> Bool {
+            ["en", "zh-CN"].contains { language in
+                (first.names[language] ?? first.title) == (second.names[language] ?? second.title)
             }
         }
-        func grade(_ row: Fields) -> String {
-            let quality = row["quality"] as? Int ?? 0
-            if row["legendary"] as? Bool == true { return "deadcells.feature.quality.legendary" }
-            return quality == 0 ? "deadcells.feature.quality.normal" : "deadcells.pack.quality." + String(quality)
+        func quality(_ item: DeadCellsLiveObservation.LoadoutItem) -> Int { item.affixes.filter { $0 == "QualityUp" }.count }
+        func legendary(_ item: DeadCellsLiveObservation.LoadoutItem) -> Bool { item.affixes.contains("Legendary") }
+        func grade(_ item: DeadCellsLiveObservation.LoadoutItem) -> String {
+            if legendary(item) { return "deadcells.feature.quality.legendary" }
+            let value = quality(item)
+            return value == 0 ? "deadcells.feature.quality.normal" : "deadcells.pack.quality." + String(value)
         }
-        let slots = gear.compactMap { row -> Fields? in
-            guard let slot = row["slot"] as? String, var entry = choice(row, id: slot) else { return nil }
-            let matches = gear.filter { sharesName(row, $0) }
+        let slots = gear.map { item -> Fields in
+            let names = itemChoice(item)
+            var entry = choice(names, id: item.slot)
+            let matches = gear.filter { sharesName(names, itemChoice($0)) }
             if matches.count > 1 {
-                let copies = matches.filter { $0["itemId"] as? String == row["itemId"] as? String }
+                let copies = matches.filter { $0.itemID == item.itemID }
                 var detail: [Fields] = []
                 if copies.count < matches.count,
-                   let source = spawnRows.first(where: { $0["id"] as? String == row["itemId"] as? String }), let label = category(source) {
+                   let source = spawnRows.first(where: { $0.id == item.itemID }), let label = category(source) {
                     detail.append(label)
                 }
-                if copies.count > 1, let level = row["level"] as? Int {
-                    detail += [Self.text("deadcells.pack.equipmentLevel", arguments: [String(level)]), Self.text(grade(row))]
-                    let identical = copies.filter { $0["level"] as? Int == level && grade($0) == grade(row) }
-                    if identical.count > 1, let index = identical.firstIndex(where: { $0["slot"] as? String == slot }) {
+                if copies.count > 1 {
+                    detail += [Self.text("deadcells.pack.equipmentLevel", arguments: [String(item.level)]), Self.text(grade(item))]
+                    let identical = copies.filter { $0.level == item.level && grade($0) == grade(item) }
+                    if identical.count > 1, let index = identical.firstIndex(where: { $0.slot == item.slot }) {
                         detail.append(Self.text("deadcells.pack.equipmentCopy", arguments: [String(index + 1)]))
                     }
                 }
@@ -316,40 +308,40 @@ struct DeadCellsPackWorkbench {
             else { allowed[operation, default: []].append(slot) }
         }
         for item in gear where equipmentOwner != nil {
-            guard let slot = item["slot"] as? String else { continue }
-            let legendary = item["legendary"] as? Bool == true
-            let quality = item["quality"] as? Int
-            let levelIssue = item["level"] == nil ? unavailable : nil
-            levelVariants[slot] = control(value: item["level"], issue: levelIssue)
-            allow("gearLevel", slot, issue: levelIssue)
-            let qualityIssue = slot == "amulet" ? "deadcells.feature.equipment.amuletQualityUnavailable" : legendary
-                ? "deadcells.feature.equipment.legendaryQualityUnavailable" : quality.map { (0...3).contains($0) } == true
-                ? nil : unavailable
-            qualityVariants[slot] = optionControl(Self.qualityChoices, value: quality.map(String.init), issue: qualityIssue)
+            let slot = item.slot
+            let isLegendary = legendary(item), quality = quality(item)
+            levelVariants[slot] = control(value: item.level)
+            allow("gearLevel", slot, issue: nil)
+            let qualityIssue = slot == "amulet" ? "deadcells.feature.equipment.amuletQualityUnavailable" : isLegendary
+                ? "deadcells.feature.equipment.legendaryQualityUnavailable" : (0...3).contains(quality) ? nil : unavailable
+            qualityVariants[slot] = optionControl(Self.qualityChoices, value: String(quality), issue: qualityIssue)
             allow("quality", slot, issue: qualityIssue)
-            allow("makeLegendary", slot, issue: legendary ? "deadcells.feature.equipment.alreadyLegendary" :
-                item["canMakeLegendary"] as? Bool == true ? nil : "deadcells.feature.equipment.legendaryUnavailable")
+            let canMakeLegendary = slot != "amulet" && presentation?.catalog.legendaryCandidates.contains(item.itemID) == true
+            allow("makeLegendary", slot, issue: isLegendary ? "deadcells.feature.equipment.alreadyLegendary" :
+                canMakeLegendary ? nil : "deadcells.feature.equipment.legendaryUnavailable")
             allow("reforge", slot, issue: slot == "amulet" ? "deadcells.feature.equipment.amuletReforgeUnavailable" : nil)
-            let activeAffixes = item["affixes"] as? [Fields] ?? []
-            let allAffixes = activeAffixes + (item["inactiveAffixes"] as? [Fields] ?? [])
-            let activeIDs = Set(activeAffixes.compactMap { $0["id"] as? String })
-            let currentIDs = Set(allAffixes.compactMap { $0["id"] as? String })
-            let compatible = live?["compatibleAffixChoices"] as? [String: Fields] ?? [:]
+            let affixes = presentation?.catalog.affixes ?? [:]
+            let activeAffixes = item.affixes.compactMap { affixes[$0] }
+            let allAffixes = activeAffixes + item.inactiveAffixes.compactMap { affixes[$0] }
+            let activeIDs = Set(activeAffixes.map(\.id)), currentIDs = Set(allAffixes.map(\.id))
             var seen = Set<String>()
             let remove = allAffixes.compactMap { row -> Fields? in
-                guard let id = row["id"] as? String, seen.insert(id).inserted, var entry = choice(row, id: "remove:" + id) else { return nil }
-                let count = allAffixes.filter { $0["id"] as? String == id }.count
+                let id = row.id
+                guard seen.insert(id).inserted else { return nil }
+                var entry = choice(row, id: "remove:" + id)
+                let count = allAffixes.filter { $0.id == id }.count
                 if count > 1 { entry["count"] = count }
                 if !activeIDs.contains(id) { entry["detail"] = [Self.text("deadcells.feature.equipment.inactiveModifier")] }
-                entry["enabled"] = row["category"] as? String != "traits"
+                entry["enabled"] = row.category != "traits"
                 entry["button"] = Self.text("deadcells.feature.equipment.removeModifier")
                 entry["destructive"] = true
                 entry["section"] = Self.text("deadcells.feature.equipment.currentModifiers")
                 return entry
             }
-            let add = (item["compatibleAffixes"] as? [String] ?? []).filter { !currentIDs.contains($0) }.compactMap { id -> Fields? in
-                guard let row = compatible[id], var entry = choice(row, id: "add:" + id) else { return nil }
-                entry["enabled"] = row["category"] as? String != "traits"
+            let add = item.compatibleAffixes.filter { !currentIDs.contains($0) }.compactMap { id -> Fields? in
+                guard let row = affixes[id] else { return nil }
+                var entry = choice(row, id: "add:" + id)
+                entry["enabled"] = row.category != "traits"
                 entry["button"] = Self.text("deadcells.feature.equipment.addModifier")
                 entry["section"] = Self.text("deadcells.feature.equipment.compatibleModifiers")
                 return entry
@@ -367,8 +359,8 @@ struct DeadCellsPackWorkbench {
             action["subjectActions"] = subjectActions[operation]
             controls[operation] = action
         }
-        let spawn = spawnRows.compactMap { row -> Fields? in
-            guard var entry = choice(row) else { return nil }
+        let spawn = spawnRows.map { row -> Fields in
+            var entry = choice(row)
             if spawnRows.filter({ sharesName(row, $0) }).count > 1, let label = category(row) { entry["detail"] = [label] }
             return entry
         }
@@ -377,44 +369,43 @@ struct DeadCellsPackWorkbench {
         if spawn.isEmpty { controls["spawnLevel"]?["issue"] = Self.text(unavailable) }
         controls["spawnQuality"] = optionControl(Self.qualityChoices, selected: "0", issue: spawn.isEmpty ? unavailable : nil)
         controls["spawnChoice"] = optionControl(spawn)
-        for (id, key) in [("wearOutfit", "outfitSelection"), ("wearHead", "headSelection")] {
-            let selection = live?[key] as? Fields
+        for (id, head) in [("wearOutfit", false), ("wearHead", true)] {
+            let selection = presentation?.wardrobe(head: head)
             var owner = runOwner
-            owner?["generation"] = selection?["generation"]
-            let entries = (selection?["choices"] as? [Fields] ?? []).compactMap { choice($0) }
+            owner?["generation"] = selection?.generation
+            let entries = (selection?.choices ?? []).map { choice($0) }
             controls[id] = owned(selection == nil ? nil : owner)
-            controls[id + "Choice"] = optionControl(entries, value: selection?["currentID"])
+            controls[id + "Choice"] = optionControl(entries, value: selection?.currentID)
         }
     }
 
     private func progressionControls(into controls: inout [String: Fields]) {
-        let discovery = (live?["blueprintDiscovery"] as? Fields)?["choices"] as? [Fields] ?? []
+        let discovery = presentation?.blueprintChoices ?? []
         for (id, category) in [("unlockBlueprint", "gear"), ("unlockOutfit", "outfit")] {
-            let entries = discovery.filter { $0["category"] as? String == category }.compactMap { choice($0) }
+            let entries = discovery.filter { $0.category == category }.map { choice($0) }
             controls[id] = owned(profileOwner)
             controls[id + "Choice"] = optionControl(entries, selected: entries.first?["id"])
         }
-        let grants = (live?["permanentRunes"] as? Fields)?["grants"] as? [Fields] ?? []
-        let entries = grants.compactMap { row -> Fields? in
-            guard let raw = row["choice"] as? Fields, var entry = choice(raw, id: row["id"] as? String) else { return nil }
-            let owned = row["owned"] as? Bool == true
-            let available = row["available"] as? Bool == true
-            entry["enabled"] = !owned && available
-            if owned || !available { entry["detail"] = [Self.text(owned ? "deadcells.feature.unlockRune.owned" : "deadcells.feature.unlockRune.unavailable")] }
+        let entries = (observation?.permanentRunes.grants ?? []).compactMap { grant -> Fields? in
+            guard let row = presentation?.catalog.items[grant.id] else { return nil }
+            var entry = choice(row, id: grant.id)
+            entry["enabled"] = !grant.owned && grant.available
+            if grant.owned || !grant.available { entry["detail"] = [Self.text(grant.owned ? "deadcells.feature.unlockRune.owned" : "deadcells.feature.unlockRune.unavailable")] }
             return entry
         }
         controls["unlockRune"] = owned(profileOwner)
         controls["unlockRuneChoice"] = optionControl(entries, selected: entries.first(where: { $0["enabled"] as? Bool == true })?["id"])
-        let collector = live?["collectorSelection"] as? Fields
+        let collector = observation?.collectorSelection
         var owner = profileOwner
-        owner?["menuID"] = collector?["menuID"]; owner?["id"] = collector?["id"]
-        let unlocked = collector?["unlocked"] as? Bool == true
+        owner?["menuID"] = collector?.menuID; owner?["id"] = collector?.id
+        let unlocked = collector?.unlocked == true
         let issue = collector == nil ? "deadcells.feature.collectorProgress.help" : unlocked ? "deadcells.feature.collectorProgress.unlocked" :
-            collector?["available"] as? Bool == true ? nil : unavailable
+            collector?.available == true ? nil : unavailable
         var result = owned(collector == nil ? nil : owner, issue: issue)
-        if let collector, let raw = collector["choice"] as? Fields, var subject = choice(raw) {
+        if let collector, let row = presentation?.catalog.items[collector.id] {
+            var subject = choice(row)
             let progress = unlocked ? Self.text("deadcells.feature.collectorProgress.unlocked") :
-                Self.text("deadcells.pack.collectorProgress", arguments: [String(collector["investedCells"] as? Int ?? 0), String(collector["cost"] as? Int ?? 0)])
+                Self.text("deadcells.pack.collectorProgress", arguments: [String(collector.investedCells), String(collector.cost)])
             subject["detail"] = [progress]; result["subject"] = subject
         }
         controls["collectorProgress"] = result

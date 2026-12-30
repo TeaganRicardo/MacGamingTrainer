@@ -784,7 +784,7 @@ enum RetentionJourney {
         // TrainerHostView + TrainerHostSidebarCard Save Management wiring.
         let fixtureHome = log.deletingLastPathComponent()
         HostSaveProbeBridge.captured = nil
-        let unsupportedContext = TrainerGameContext<HostUnsupportedSaveModule>(session: session,
+        let unsupportedContext = FixtureGameContext<HostUnsupportedSaveModule>(session: session,
             logSink: TrainerLogSink(gameID: HostUnsupportedSaveModule.descriptor.id, homeDirectory: fixtureHome))
         check(unsupportedContext.resolvedManagementCatalog(localization: localization)?.saveManagement == nil,
               "module override exposed the unsupported Host Save slot")
@@ -794,7 +794,7 @@ enum RetentionJourney {
         )
         unsupportedWindow.isReleasedWhenClosed = false
         let unsupportedHost = NSHostingView(
-            rootView: TrainerHostView(context: unsupportedContext)
+            rootView: unsupportedContext.content
                 .environmentObject(localization)
                 .trainerTheme(.standard)
         )
@@ -808,7 +808,7 @@ enum RetentionJourney {
         unsupportedWindow.close()
 
         HostSaveProbeBridge.captured = nil
-        let supportedContext = TrainerGameContext<HostSupportedSaveModule>(session: session,
+        let supportedContext = FixtureGameContext<HostSupportedSaveModule>(session: session,
             logSink: TrainerLogSink(gameID: HostSupportedSaveModule.descriptor.id, homeDirectory: fixtureHome))
         let defaultCatalog = supportedContext.resolvedManagementCatalog(localization: localization)
         check(defaultCatalog?.saveManagement != nil && defaultCatalog?.log != nil &&
@@ -825,7 +825,7 @@ enum RetentionJourney {
         )
         hostWindow.isReleasedWhenClosed = false
         let supportedHost = NSHostingView(
-            rootView: TrainerHostView(context: supportedContext)
+            rootView: supportedContext.content
                 .environmentObject(localization)
                 .trainerTheme(.standard)
         )

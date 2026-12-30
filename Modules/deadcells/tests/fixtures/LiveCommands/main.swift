@@ -264,46 +264,49 @@ func checkReadyLifecycleScoping() {
     print("deadcells_ready_lifecycle_scoping_ok")
 }
 
-// Feed the real Pack projection full/partial observations without a live game.
+// Feed the real Pack projection current typed observations. No prior choice
+// list can supply authority for another process, run, profile or wardrobe.
 func checkWardrobeChoiceScope() {
-    typealias Fields = [String: Any]
     let pack = DeadCellsPackSession { [:] }, prefs = DeadCellsPreferences()
-    let witness: Fields = ["generation": 7, "outfitID": "Coat", "headID": "Head"]
-    let base: Fields = ["phase": "ready", "pid": 31, "runId": 27, "permanentRunes": ["profileGeneration": 4],
-                        "wardrobeWitness": witness, "ownedDlc": ["one", "two"], "rows": []]
-    func lists(_ input: Fields, full: Bool = false) -> [[String]] {
-        var live = input
-        if full {
-            for (key, id) in [("outfitSelection", "Coat"), ("headSelection", "Head")] {
-                live[key] = ["currentID": id, "choices": [["id": id]] ] as Fields
-            }
-        }
-        let result = pack.errorState(WorkerReply(["live": live], scope: .process(31)), prefs: prefs)!
-        let page = result.fields["workbench"]!.foundation(exactIntegers: true) as! Fields
-        let controls = page["controls"] as! [String: Fields]
-        return ["wearOutfitChoice", "wearHeadChoice"].map { key in
-            (controls[key]?["choices"] as? [Fields] ?? []).compactMap { $0["id"] as? String }
-        }
+    let catalog = DeadCellsLiveCatalog(rows: [
+        "item": [["id": "Coat", "name": "Coat", "group": 13, "dlc": "one"],
+                 ["id": "Head", "name": "Head", "group": 14, "dlc": "two"]],
+        "skin": [["item": "Coat", "group": 1, "head": true]], "customHead": [["item": "Head"]],
+    ], names: [:])
+    let witness = DeadCellsLiveObservation.WardrobeWitness(generation: 7, outfitID: "Coat", headID: "Head")
+    func state(pid: Int32 = 31, run: Int = 27, profile: Int = 4, generation: Int = 7,
+               outfit: String = "Coat", dlc: [String] = ["one", "two"]) -> DeadCellsLiveState {
+        deadCellsFixtureState(pid: pid, run: run, profile: profile,
+            wardrobe: .init(generation: generation, outfitID: outfit, headID: "Head"), dlc: dlc, catalog: catalog)
+    }
+    func page(_ state: DeadCellsLiveState) -> WorkbenchState {
+        let result = pack.errorState(state, prefs: prefs)!
+        return try! JSONDecoder().decode(WorkbenchState.self,
+            from: JSONSerialization.data(withJSONObject: result.fields["workbench"]!.foundation(exactIntegers: true)))
+    }
+    func lists(_ page: WorkbenchState) -> [[String]] {
+        ["wearOutfitChoice", "wearHeadChoice"].map { page.controls[$0]?.choices?.map(\.id) ?? [] }
     }
     let expected = [["Coat"], ["Head"]], empty: [[String]] = [[], []]
-    precondition(lists(base, full: true) == expected)
-    var reordered = base; reordered["ownedDlc"] = ["two", "one"]
-    precondition(lists(reordered) == expected)
-    for (key, changed) in [("pid", 32 as Any), ("runId", 28), ("permanentRunes", ["profileGeneration": 5]),
-                           ("wardrobeWitness", ["generation": 8, "outfitID": "Coat", "headID": "Head"] as Fields),
-                           ("wardrobeWitness", ["generation": 7, "outfitID": "Other", "headID": "Head"] as Fields),
-                           ("ownedDlc", ["one"]), ("phase", "waiting")] {
-        _ = lists(base, full: true)
-        var other = base; other[key] = changed
-        precondition(lists(other) == empty && lists(base) == empty)
+    let baseline = page(state())
+    precondition(lists(baseline) == expected && lists(page(state(dlc: ["two", "one"]))) == expected)
+    for fresh in [state(pid: 32), state(run: 28), state(generation: 8)] {
+        let next = page(fresh)
+        precondition(lists(next) == expected && next.controls["wearOutfit"]?.binding != baseline.controls["wearOutfit"]?.binding)
     }
-    // nil == nil is not evidence. An actual local list may still be displayed
-    // once, but a subsequent partial observation cannot inherit it.
-    for key in ["pid", "runId", "permanentRunes", "wardrobeWitness", "ownedDlc"] {
-        var missing = base; missing[key] = nil
-        _ = lists(missing, full: true)
-        precondition(lists(missing) == empty)
-    }
+    precondition(lists(page(state(profile: 5))) == expected)
+    precondition(lists(page(state(dlc: ["one"]))) == [["Coat"], []])
+    precondition(lists(page(state(outfit: "Other"))) == empty)
+    precondition(lists(page(.waiting(pid: 31))) == empty)
+    precondition(lists(page(deadCellsFixtureState(pid: 31, run: 27, profile: 4, catalog: catalog))) == empty)
+    precondition(lists(page(deadCellsFixtureState(pid: 31, run: 27, profile: 4, wardrobe: witness, catalog: catalog))) == empty)
+    precondition(lists(page(state())) == expected)
+}
+
+if CommandLine.arguments[1] == "--layout-reports" {
+    let data = try JSONSerialization.data(withJSONObject: deadCellsLayoutReports(), options: [.sortedKeys])
+    FileHandle.standardOutput.write(data)
+    exit(0)
 }
 
 if CommandLine.arguments[1] == "--runtime-ready-lifecycle" {
@@ -320,6 +323,25 @@ let route = FakeRoute()
 let controller = DeadCellsLiveController(route: route) { catalog }
 var preferences = DeadCellsPreferences()
 let pack = DeadCellsPackSession { [:] }
+
+// Expose typed native evidence only to these existing packet vectors.
+func fixtureReply(_ state: DeadCellsLiveState, command: String, params: [String: Any]) -> WorkerReply {
+    var live: [String: Any] = ["phase": state.phase.rawValue, "rows": []]
+    live["pid"] = state.pid.map { Int($0) }
+    if let presentation = state.presentation, let pid = state.pid {
+        live = presentationEvidence(presentation, pid: pid)
+        let observation = presentation.observation
+        if command == "live_state", params.isEmpty, preferences.preferencesPending { live["preferencesPending"] = true }
+        if command == "live_encounter", params["action"] as? String == "teleporters" { live["activatedTeleporters"] = Int(observation.detail) }
+        if command == "live_encounter", params["action"] as? String == "exit" { live["exitReached"] = observation.detail }
+        if command == "live_refresh_shop", let reroll = observation.shopReroll {
+            live["shopReroll"] = ["previousUses": reroll.previous, "remainingUses": reroll.remaining]
+        }
+        if command == "live_restock_shop", let stocked = Int(observation.detail) { live["shopRestock"] = ["stocked": stocked] }
+    }
+    live["metricPreEntry"] = state.preEntry?.reportValue.foundation
+    return WorkerReply(["live": live, "connected": state.phase == .ready, "desired": preferences.desired], scope: state.scope)
+}
 
 while let line = readLine() {
     let request = try JSONSerialization.jsonObject(with: Data(line.utf8)) as! [String: Any]
@@ -348,8 +370,10 @@ while let line = readLine() {
         case "restore_desired": reply = try preferences.restore(params)
         case "set_desired": reply = try preferences.set(params)
         case "disable_all": reply = preferences.commit(DeadCellsPreferences.defaults)
-        default: reply = try controller.dispatch(command, params: params, requestID: "host-request",
-                                                           preferences: &preferences)
+        default:
+            guard let liveCommand = DeadCellsLiveCommand(rawValue: command) else { throw DeadCellsPreferences.invalid }
+            reply = fixtureReply(try controller.dispatch(liveCommand, params: params, requestID: "host-request",
+                                                           preferences: &preferences), command: command, params: params)
         }
         emit(["ok": true, "result": reply.payload, "target": reply.target, "desired": preferences.desired])
     } catch let failure as WorkerFailure {
@@ -363,8 +387,9 @@ while let line = readLine() {
             payload["state"] = reply.payload
             payload["stateTarget"] = reply.target
         } else if let state {
-            payload["state"] = state.payload
-            payload["stateTarget"] = state.target
+            let reply = fixtureReply(state, command: command, params: params)
+            payload["state"] = reply.payload
+            payload["stateTarget"] = reply.target
         }
         emit(payload)
     } catch {
