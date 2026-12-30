@@ -38,6 +38,12 @@ for raw in sys.stdin:
         continue
     if command == 'status' and previous_reply is not None:
         print(json.dumps(previous_reply), flush=True)
+    if command == 'fixture_launch_lost':
+        continue  # The launcher request was received, but its reply never arrives.
+    if command == 'fixture_launch_declined':
+        print(json.dumps({**envelope, 'ok':False, 'targetScope':{'kind':'independent'},
+                          'error':{'code':'not_ready', 'presentation':'stub.declined'}}), flush=True)
+        continue
     result = {'snapshots':[{'id':'snap-1'}]} if command == 'core.save.list' else {'connected':True}
     if command == 'fixture_edit':
         result = {'workbench': {'connected': False, 'controls': {}}, 'edited': req['params']}

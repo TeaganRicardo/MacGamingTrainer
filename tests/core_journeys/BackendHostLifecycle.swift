@@ -526,6 +526,70 @@ private func checkQueuedVariants(_ session: TrainerBackendSession, commands: Tra
 }
 
 @MainActor
+private func checkLaunchFeedback(_ session: TrainerBackendSession, descriptor: GameModuleDescriptor, root: URL) throws {
+    // The peer only echoes fixture_edit. No application or launcher is opened.
+    let absent = TrainerTargetObservation(isRunning: false, launchGeneration: 0)
+    let seen = TrainerTargetObservation(isRunning: true, launchGeneration: 1)
+    let launch = TrainerGameLaunch(limit: .milliseconds(30))
+    var atFinalCheck: (() -> Void)?
+    let services = TrainerModuleServices(descriptor: descriptor, session: session,
+        logSink: TrainerLogSink(gameID: descriptor.id, homeDirectory: root), targetObservation: absent, launch: launch,
+        refreshTargetPresence: { if !launch.isPending { atFinalCheck?() } })
+    let commands = try TrainerCommandAdmissionTable(packCommands: [
+        "fixture_edit", "fixture_launch_lost", "fixture_launch_declined", "status",
+    ].map { name in
+        TrainerCommandRule(name: name, timeoutSeconds: name == "fixture_launch_lost" ? 0.20 : requestTimeout,
+                           requiresTrustedTarget: false, requiresTargetOwnership: name != "status", supportsOfflineIntent: false)
+    })
+    func model(_ command: String) throws -> TrainerPackModel {
+        let declaration = #"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"},"launch":{"command":"\#(command)"},
+          "disconnect":{"command":"fixture_edit"}},"sections":[]}
+        """#
+        return TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+            commands: commands, services: services, defaults: InMemoryDefaults())
+    }
+    let feedback = services.feedback
+    let warning = "host.launchUnconfirmed"
+    func warns() -> Bool { feedback.currentIssues.contains { $0.text.key == warning } }
+    func submit(_ model: TrainerPackModel, during: () -> Void = {}) {
+        feedback.clearNotice()
+        model.launchActionFromHost?()
+        guard launch.isSending else { fail("synthetic launch was not submitted") }
+        during()
+        guard waitUntil(waitBudget, { !launch.isPending && session.hasNothingPending }) else {
+            fail("launch feedback kept the game pending")
+        }
+    }
+    let accepted = try model("fixture_edit")
+    submit(accepted)
+    guard warns(), feedback.notice?.text.key == warning else { fail("missing launch expiry warning") }
+    accepted.disconnectFromHost()
+    guard waitUntil(waitBudget, { session.hasNothingPending }), !warns(), feedback.notice == nil else {
+        fail("user disconnect retained an expired launch")
+    }
+    submit(accepted) { services.targetObservation = seen }
+    guard !warns() else { fail("late acceptance reported an unconfirmed launch") }
+    services.targetObservation = absent
+    submit(accepted) { atFinalCheck = { [weak services] in services?.targetObservation = seen } }
+    atFinalCheck = nil
+    guard !warns() else { fail("launch warning preceded its final target check") }
+    services.targetObservation = absent
+    submit(accepted) { session.invalidateTargetObservation() }
+    guard !warns() else { fail("launch expiry reached a replacement observation") }
+    submit(accepted) { feedback.present("stub.specific", tone: .warning) }
+    guard warns(), feedback.notice?.text.key == "stub.specific" else { fail("expiry overwrote a warning") }
+    try submit(model("fixture_launch_declined"))
+    guard !warns(), feedback.notice?.text.key == "stub.declined" else { fail("definite launch refusal was hidden") }
+    let lost = try model("fixture_launch_lost")
+    submit(lost)
+    guard waitUntil(waitBudget, { session.currentStatus.notice == "host.backend.notice.recovered" && session.isRunning }),
+          warns(), feedback.notice?.text.key == warning else { fail("Worker recovery hid the launch uncertainty") }
+    services.targetObservation = seen
+    guard !warns(), feedback.notice == nil else { fail("an observed game retained the launch warning") }
+}
+
+@MainActor
 private func checkReplyCallbacks(args: [String]) throws {
     if args.count != 4 { fail("expected python + worker + receipt vectors") }
     let data = try Data(contentsOf: URL(fileURLWithPath: args[3]))
@@ -688,6 +752,7 @@ private func checkReplyCallbacks(args: [String]) throws {
     try checkQueuedPackControls(session, descriptor: descriptor, root: URL(fileURLWithPath: args[2]).deletingLastPathComponent()) {
         applied.compactMap { $0["edited"] as? [String: Any] }
     }
+    try checkLaunchFeedback(session, descriptor: descriptor, root: URL(fileURLWithPath: args[2]).deletingLastPathComponent())
     session.stop()
     _ = waitUntil(waitBudget) { !session.isStarted }
 

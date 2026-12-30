@@ -225,6 +225,7 @@
 "host.logs.clearFailed" = "无法清除已结束会话日志。";
 "host.launchGame" = "启动游戏";
 "host.launchingGame" = "正在等待游戏打开…";
+"host.launchUnconfirmed" = "无法确认游戏是否已启动。请先检查启动器，再决定是否重试。";
 "host.refreshStatus" = "刷新状态";
 "host.disableAll" = "全部关闭";
 "host.hotkeys.help" = "点击可编辑快捷键，再按下新的组合键。Esc 取消捕获；支持 Control / Option / Shift / Command 与数字、字母、方向键、F 键等组合。";

@@ -225,6 +225,7 @@
 "host.logs.clearFailed" = "Could not clear completed log history.";
 "host.launchGame" = "Launch Game";
 "host.launchingGame" = "Waiting for the game to open…";
+"host.launchUnconfirmed" = "Couldn’t confirm that the game opened. Check the launcher before trying again.";
 "host.refreshStatus" = "Refresh Status";
 "host.disableAll" = "Disable All";
 "host.hotkeys.help" = "Select an editable shortcut, then press a new key combination. Esc cancels capture; Control / Option / Shift / Command with numbers, letters, arrow keys, and function keys are supported.";

@@ -424,6 +424,7 @@ final class TrainerPackModel: TrainerHostModel {
     func disconnectFromHost() {
         if localDisconnectAvailable && (!status.backendAvailable || !status.protocolCompatible) {
             guard !status.busy else { return }
+            services.feedback.setLaunchUnconfirmed(false)
             following.disconnected = .init(process: services.targetObservation.processIdentifier)
             following.runtimeReadiness = nil
             launchReadiness.cancel()
@@ -433,6 +434,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         guard let disconnect = sessionAction(.disconnect), transportActionsEnabled, sessionIssue(.disconnect) == nil,
               localSessionAction(.disconnect) != nil || !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
+        services.feedback.setLaunchUnconfirmed(false)
         retirePendingMetricIntents()
         following.disconnected = .init(process: services.targetObservation.processIdentifier)
         following.runtimeReadiness = nil
@@ -447,9 +449,20 @@ final class TrainerPackModel: TrainerHostModel {
         return { [weak self] in
             guard let self, !self.following.ending, self.transportActionsEnabled, self.sessionIssue(.launch) == nil,
                   !self.workbench.session.observedReadiness || self.connectionMode != .offlineOnly else { return }
-            self.services.launchGame { finished in
+            let target = self.services.targetObservation, session = self.services.session
+            let worker = session.lifecycleID, observation = session.currentTargetObservationID
+            let unconfirmed = { [weak self] in
+                guard let self, !self.following.ending, !self.isHeld, !self.connected,
+                      self.services.targetObservation == target, !target.isRunning,
+                      self.services.session.lifecycleID == worker,
+                      self.services.session.canFollowUpObservation(admittedObservation: observation) else { return }
+                self.services.feedback.setLaunchUnconfirmed(true)
+            }
+            self.services.launchGame(afterExpiry: unconfirmed) { finished in
                 self.following.disconnected = nil
-                self.send(launch, operation: "host.launchGame", announceSuccess: false, completion: { [weak self] success in
+                self.send(launch, operation: "host.launchGame", announceSuccess: false, failed: { failure in
+                    if failure.outcomeUnknown && !failure.earlierAction { unconfirmed() }
+                }, completion: { [weak self] success in
                     finished(success)
                     self?.searchForLaunchedGame()
                 })
@@ -612,7 +625,10 @@ final class TrainerPackModel: TrainerHostModel {
         state?.sessionIssues = nil
     }
 
-    func backendWillRestart() { retire() }
+    func backendWillRestart() {
+        services.feedback.setLaunchUnconfirmed(false)
+        retire()
+    }
     func backendDidStop() { retire() }
 
     func retire(newResourceOwner: Bool = true, keepingAwaiting: Bool = false) {
