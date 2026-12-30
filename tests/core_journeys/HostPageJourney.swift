@@ -297,10 +297,11 @@ private func verifyNativeVisibilityOwnership() {
 
 @MainActor
 private func verifyPopupRefresh() {
-    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true) -> some View {
-        TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]),
-            entries: [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)],
-            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, onSelect: { _ in })
+    var selections: [String] = []
+    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true,
+                 entries: [TrainerPopupMenuEntry] = [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)]) -> some View {
+        TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]), entries: entries,
+            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, onSelect: { selections.append($0) })
             .disabled(!enabled).frame(width: 200, height: 40)
     }
     func popup(in view: NSView) -> TrainerPopupDescriptionButton? {
@@ -337,6 +338,22 @@ private func verifyPopupRefresh() {
             && (cell.menuItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
                 == .disabledControlTextColor
     }
+    let first = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "First"), enabled: true, selected: false)
+    let second = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second"), enabled: true, selected: true)
+    host.rootView = control("empty", title: "Choose", entries: [first])
+    waitWindow(host, message: "unselected popup has no implicit first choice") {
+        button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
+    }
+    host.rootView = control("nested", entries: [first, .submenu(label: .init(primary: "More"), enabled: true, entries: [second])])
+    waitWindow(host, message: "only the selected child carries a checkmark") {
+        button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
+            && button.menu?.items.last?.submenu?.items.first?.state == .on
+    }
+    host.rootView = control("flat", entries: [first, second])
+    waitWindow(host, message: "top-level selection matches the declared item") {
+        button.indexOfSelectedItem == 1 && button.menu?.items.map(\.state) == [.off, .on]
+    }
+    check(selections.isEmpty, "refreshing popup state delivered a user selection")
 }
 
 @MainActor
