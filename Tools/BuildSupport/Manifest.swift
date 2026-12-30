@@ -62,9 +62,8 @@ extension MGTModuleManifestContract {
         try check(matches(result, macPattern), "\(field) must be a macOS version.")
         return result
     }
-    /// A bundled frontend owns its legacy build platform; a pure source pack
-    /// owns the Worker platform directly. There cannot be two declarations.
-    /// Missing architectures mean the native build host, as before.
+    /// A standalone Pack owns its Worker platform. Missing architectures
+    /// mean the native build host.
     struct WorkerPlatform {
         let minimumMacOS: String
         let architectures: [String]
@@ -86,17 +85,10 @@ extension MGTModuleManifestContract {
     }
 
     static func workerPlatform(_ raw: Object) throws -> WorkerPlatform {
+        try check(raw["frontend"] == nil, "Bundled frontend is no longer supported; declare buildRequirements.")
         let requirements = try object(raw["buildRequirements"] ?? Object(), "buildRequirements")
-        let owner: Object, name: String
-        if let frontend = raw["frontend"] {
-            try check(requirements["minimumMacOS"] == nil && requirements["architectures"] == nil,
-                      "Worker platform cannot be declared in both frontend and buildRequirements.")
-            owner = try object(frontend, "frontend"); name = "frontend"
-        } else {
-            owner = requirements; name = "buildRequirements"
-        }
-        return WorkerPlatform(minimumMacOS: try version(owner["minimumMacOS"] ?? "26.0", name + ".minimumMacOS"),
-                              architectures: try arches(owner["architectures"], name + ".architectures"))
+        return WorkerPlatform(minimumMacOS: try version(requirements["minimumMacOS"] ?? "26.0", "buildRequirements.minimumMacOS"),
+                              architectures: try arches(requirements["architectures"], "buildRequirements.architectures"))
     }
 
     static func app(_ raw: Object, id: String, displayName: String, executable: String) throws -> Object {
@@ -185,19 +177,8 @@ extension MGTModuleManifestContract {
         try check(result["id"] as? String == id, "Module id must match its directory.")
         let executable = try appExecutable(root)
         let platform = try workerPlatform(raw)
-        var defaultEnum = "PackCommand"
-        if let frontend = raw["frontend"] {
-            let f = try object(frontend, "frontend")
-            let source = try resolved(module, f["sourceDirectory"], "frontend.sourceDirectory", directory: true)
-            let swift = try string(f["swiftModule"], "frontend.swiftModule"), type = try string(f["moduleType"], "frontend.moduleType")
-            try check(matches(swift, swiftPattern) && matches(type, swiftPattern) && swift != type && !["trainercore", "trainerapp"].contains(swift.lowercased()), "Invalid or reserved frontend Swift module/type.")
-            _ = try version(f["minimumMacOS"], "frontend.minimumMacOS")
-            result["frontend"] = ["sourceDirectory": repoRelative(source, root), "swiftModule": swift, "moduleType": type, "architectures": platform.architectures, "minimumMacOS": platform.minimumMacOS]
-            defaultEnum = swift + "Command"
-        } else {
-            try check(try hostCapabilities(raw: raw) != nil && raw["commandContract"] != nil,
-                      "A module without a frontend must declare hostCapabilities and commandContract for a standalone pack.")
-        }
+        try check(try hostCapabilities(raw: raw) != nil && raw["commandContract"] != nil,
+                  "A standalone Pack must declare hostCapabilities and commandContract.")
         result["app"] = try app(raw, id: id, displayName: result["displayName"] as! String, executable: executable)
         let req = try object(raw["buildRequirements"], "buildRequirements")
         try check(try bool(req["swiftWorker"], false, "swiftWorker"), "buildRequirements.swiftWorker must be true.")
@@ -207,10 +188,8 @@ extension MGTModuleManifestContract {
         let entitlement = try string(req["entitlements"] ?? "", "entitlements")
         try check(!debug || !entitlement.isEmpty, "debuggerEntitlement requires an entitlements file.")
         var buildReq: Object = ["swiftWorker": true, "debuggerEntitlement": debug, "processTimeWarp": timewarp, "entitlements": entitlement.isEmpty ? "" : try repoRelative(resolved(module, entitlement, "entitlements"), root)]
-        if raw["frontend"] == nil {
-            buildReq["architectures"] = platform.architectures
-            buildReq["minimumMacOS"] = platform.minimumMacOS
-        }
+        buildReq["architectures"] = platform.architectures
+        buildReq["minimumMacOS"] = platform.minimumMacOS
         var prereqs = Set<String>()
         for item in try array(req["testPrerequisites"], "testPrerequisites") {
             let name = try string(item, "testPrerequisite")
@@ -244,7 +223,7 @@ extension MGTModuleManifestContract {
         if let c = raw["commandContract"] {
             let c = try object(c, "commandContract")
             try check(Set(c.keys).isSubset(of: ["metadata", "enumName", "defaultTimeoutSeconds", "portableNumericTest"]) && c["metadata"] as? String == "commands.json", "Invalid commandContract fields.")
-            let e = try string(c["enumName"] ?? defaultEnum, "enumName")
+            let e = try string(c["enumName"] ?? "PackCommand", "enumName")
             let n = c["defaultTimeoutSeconds"] as? NSNumber ?? (c["defaultTimeoutSeconds"] == nil ? NSNumber(value: 6.0) : NSNumber(value: Double.nan))
             try check(matches(e, swiftPattern) && CFGetTypeID(n) != CFBooleanGetTypeID() && isValidCommandTimeout(n.doubleValue), "Invalid commandContract enum or timeout.")
             if let p = c["portableNumericTest"], !(p is NSNull) { try check(matches(try string(p, "portableNumericTest"), "test_[A-Za-z0-9_]+\\.py"), "Invalid portableNumericTest.") }
@@ -267,7 +246,7 @@ extension MGTModuleManifestContract {
         result["appResources"] = resources; result["nativeLibraries"] = natives; result["buildRequirements"] = buildReq
         return result
     }
-    // Both standalone pack and bundled product builds accept the same source
+    // Independent Pack builds accept the same source
     // declarations. BuildNative's extra internal helper inputs are not a
     // supported module manifest surface.
     static func normalizedNativeLibraries(_ raw: Object, module: URL) throws -> [Object] {

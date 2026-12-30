@@ -87,16 +87,13 @@ extension MGTBuildManifest {
         let id = module["id"] as! String, application = module["app"] as! Object
         let executable = application["executable"] as! String
         let productURL = root.appendingPathComponent("app.json")
-        var product: Object?
         if fm.fileExists(atPath: productURL.path) {
-            product = try json(productURL)
-            try validateProductSchema(product!)
-            let p = try app(product!, id: "product", displayName: "Product", executable: executable)
+            let product = try json(productURL)
+            try validateProductSchema(product)
+            try check(!(product["modules"] as? [String] ?? []).contains(id), "\(id): standalone pack has no bundled App frontend.")
+            let p = try app(product, id: "product", displayName: "Product", executable: executable)
             for field in ["displayName", "bundleIdentifier"] { try check(folded(p[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with product.") }
         }
-        let productIDs = Set((product?["modules"] as? [Any] ?? []).compactMap { $0 as? String })
-        let front = module["frontend"] as? Object
-        try check(!productIDs.contains(id) || front != nil, "\(id): standalone pack has no bundled App frontend.")
         for entry in try fm.contentsOfDirectory(at: root.appendingPathComponent("Modules"), includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
             let dir = entry.resolvingSymlinksInPath()
             if dir.lastPathComponent == id { continue }
@@ -107,13 +104,7 @@ extension MGTBuildManifest {
                let app = try? app(sibling, id: sid, displayName: trimmed(name), executable: executable) {
                 for field in ["displayName", "bundleIdentifier"] { try check(folded(app[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with \(sid).") }
             }
-            if productIDs.contains(id) && productIDs.contains(sid), let front, let f = sibling["frontend"] as? Object,
-               let t = f["moduleType"] as? String, let n = f["swiftModule"] as? String,
-               let s = f["sourceDirectory"] as? String, !trimmed(s).isEmpty {
-                let source = root.appendingPathComponent(front["sourceDirectory"] as! String).resolvingSymlinksInPath()
-                let other = dir.appendingPathComponent(s).resolvingSymlinksInPath()
-                try check(t != front["moduleType"] as! String && folded(n) != folded(front["swiftModule"] as! String) && source != other && !within(source, other) && !within(other, source), "Product modules must have distinct frontend identities.")
-            }
+
         }
     }
 }
