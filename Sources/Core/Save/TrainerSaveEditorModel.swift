@@ -947,21 +947,17 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             stale(row.id)
             return .rejected(TrainerTextToken(key: "host.saveEditor.staleBaseline"))
         }
+        func rejected(_ token: TrainerTextToken = .init(key: "host.saveEditor.invalidValue")) -> ScalarParseOutcome {
+            invalid(row, token: token)
+            return .rejected(token)
+        }
+        func exceedsBounds(_ number: Double) -> Bool {
+            row.constraints?.min.map { number < $0 } == true || row.constraints?.max.map { number > $0 } == true
+        }
         switch row.valueType {
         case "integer":
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let integer = Int(trimmed) else {
-                invalid(row)
-                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
-            }
-            if let min = row.constraints?.min, Double(integer) < min {
-                invalid(row)
-                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
-            }
-            if let max = row.constraints?.max, Double(integer) > max {
-                invalid(row)
-                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
-            }
+            guard let integer = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  !exceedsBounds(Double(integer)) else { return rejected() }
             return .valid(value: integer, canonicalText: String(integer))
         case "number":
             if let field = row.percentField {
@@ -969,59 +965,30 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                     let number = try field.parse(text)
                     return .valid(value: number, canonicalText: field.display(number))
                 } catch let error as TrainerPercentField.InputError {
-                    let token = field.rejection(error)
-                    invalid(row, token: token)
-                    return .rejected(token)
+                    return rejected(field.rejection(error))
                 } catch {
-                    invalid(row)
-                    return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
+                    return rejected()
                 }
             }
-            guard let number = TrainerJSONNumericInput.number(text), number.isFinite else {
-                invalid(row)
-                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
-            }
-            if let min = row.constraints?.min, number < min {
-                invalid(row)
-                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
-            }
-            if let max = row.constraints?.max, number > max {
-                invalid(row)
-                return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
-            }
+            guard let number = TrainerJSONNumericInput.number(text), number.isFinite,
+                  !exceedsBounds(number) else { return rejected() }
             return .valid(value: number, canonicalText: TrainerJSONNumericInput.numberText(number))
         case "string":
             return .valid(value: text, canonicalText: text)
         default:
-            invalid(row)
-            return .rejected(TrainerTextToken(key: "host.saveEditor.invalidValue"))
+            return rejected()
         }
     }
 
-    package func commitText(_ row: TrainerSaveEditorRow, text: String, workspace captured: String?) -> String {
+    package func commitText(_ row: TrainerSaveEditorRow, text: String, workspace captured: String?,
+                            onRejection: ((TrainerTextToken) -> String)? = nil) -> String {
         switch parseScalarInput(row, text: text, workspace: captured) {
         case .valid(let value, let canonicalText):
             updateTextDraft(canonicalText, row: row, workspace: captured)
             stage(row.id, operation: "set", value: value, workspace: captured, baseline: row.baselineGeneration)
             return canonicalText
-        case .rejected:
-            return text
-        }
-    }
-
-    package func commitText(
-        _ row: TrainerSaveEditorRow,
-        completion: TrainerTextField.Completion,
-        workspace captured: String?,
-        localize: (TrainerTextToken) -> String
-    ) -> String {
-        switch parseScalarInput(row, text: completion.text, workspace: captured) {
-        case .valid(let value, let canonicalText):
-            updateTextDraft(canonicalText, row: row, workspace: captured)
-            stage(row.id, operation: "set", value: value, workspace: captured, baseline: row.baselineGeneration)
-            return canonicalText
         case .rejected(let token):
-            return completion.rejected(message: localize(token), restoring: completion.text)
+            return onRejection?(token) ?? text
         }
     }
 

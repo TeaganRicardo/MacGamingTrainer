@@ -856,55 +856,49 @@ final class TrainerPackModel: TrainerHostModel {
             // values and binding parameters rather than reinterpreting them
             // through Foundation's integral-Double/negative-zero JSON spelling.
             let controls = (report as! [String: Any])["controls"] as! [String: [String: Any]]
+            func exact(_ decoded: BackendValue?, _ key: String, in raw: [String: Any]) throws -> BackendValue? {
+                guard decoded != nil else { return nil }
+                return try BackendValue(raw[key]!)
+            }
             for (id, raw) in controls {
-                if let value = raw["value"] {
-                    next.controls[id]!.value = try BackendValue(value)
+                var control = next.controls[id]!
+                func bound(_ decoded: BackendValue?, _ key: String, error: String) throws -> BackendValue? {
+                    let value = try exact(decoded, key, in: raw)
+                    if let value, value.numberText == nil {
+                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: error))
+                    }
+                    return value
                 }
-                if next.controls[id]!.selected != nil {
-                    next.controls[id]!.selected = try BackendValue(raw["selected"]!)
-                }
-                if let report = next.controls[id]!.readback, report.value != nil {
+                if let value = raw["value"] { control.value = try BackendValue(value) }
+                control.selected = try exact(control.selected, "selected", in: raw)
+                if var reported = control.readback, reported.value != nil {
                     let value = try BackendValue((raw["readback"] as! [String: Any])["value"]!)
-                    guard report.kind == .configured, value.numberText != nil else {
+                    guard reported.kind == .configured, value.numberText != nil else {
                         throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid reported coefficient for \(id)"))
                     }
-                    next.controls[id]!.readback!.value = value
+                    reported.value = value
+                    control.readback = reported
                 }
-                if next.controls[id]!.ceiling != nil {
-                    let value = try BackendValue(raw["ceiling"]!)
-                    guard value.numberText != nil else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid ceiling for \(id)")) }
-                    next.controls[id]!.ceiling = value
-                }
-                if next.controls[id]!.minimum != nil {
-                    let floor = try BackendValue(raw["minimum"]!)
-                    guard floor.numberText != nil else {
-                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the minimum of \(id) is not a number"))
-                    }
-                    next.controls[id]!.minimum = floor
-                }
-                if next.controls[id]!.maximum != nil {
-                    let maximum = try BackendValue(raw["maximum"]!)
-                    guard maximum.numberText != nil else {
-                        throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "the maximum of \(id) is not a number"))
-                    }
-                    next.controls[id]!.maximum = maximum
-                }
+                control.ceiling = try bound(control.ceiling, "ceiling", error: "invalid ceiling for \(id)")
+                control.minimum = try bound(control.minimum, "minimum", error: "the minimum of \(id) is not a number")
+                control.maximum = try bound(control.maximum, "maximum", error: "the maximum of \(id) is not a number")
                 if let rawVariants = raw["variants"] as? [String: [String: Any]] {
                     for (owner, wire) in rawVariants {
-                        var variant = next.controls[id]!.variants![owner]!
-                        if variant.value != nil { variant.value = try BackendValue(wire["value"]!) }
-                        if variant.selected != nil { variant.selected = try BackendValue(wire["selected"]!) }
-                        if variant.minimum != nil { variant.minimum = try BackendValue(wire["minimum"]!) }
-                        if variant.ceiling != nil { variant.ceiling = try BackendValue(wire["ceiling"]!) }
-                        next.controls[id]!.variants![owner] = variant
+                        var variant = control.variants![owner]!
+                        variant.value = try exact(variant.value, "value", in: wire)
+                        variant.selected = try exact(variant.selected, "selected", in: wire)
+                        variant.minimum = try exact(variant.minimum, "minimum", in: wire)
+                        variant.ceiling = try exact(variant.ceiling, "ceiling", in: wire)
+                        control.variants![owner] = variant
                     }
                 }
-                if next.controls[id]!.binding != nil {
-                    next.controls[id]!.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
+                if control.binding != nil {
+                    control.binding = try (raw["binding"] as! [String: Any]).mapValues(BackendValue.init)
                 }
-                if next.controls[id]!.selectionOwner != nil {
-                    next.controls[id]!.selectionOwner = try (raw["selectionOwner"] as! [String: Any]).mapValues(BackendValue.init)
+                if control.selectionOwner != nil {
+                    control.selectionOwner = try (raw["selectionOwner"] as! [String: Any]).mapValues(BackendValue.init)
                 }
+                next.controls[id] = control
             }
             if !currentResourceReadings {
                 next.connected = connected
@@ -1276,32 +1270,34 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func setResource(_ editor: GamePackWorkbench.ResourceEditor, item: String, to value: Double, generation: UInt64) {
-        guard generation == resourceGeneration(editor, item: item), resourceIssue(editor, item: item) == nil,
-              editor.count.bounds(capacity: nil)?.contains(value) == true,
-              !editor.count.whole || value.rounded() == value,
-              resourceReading(editor, item: item)?.value?.number?.bitPattern != value.bitPattern,
-              var params = resourceParameters(editor, item: item, action: editor.action) else { return }
-        let request = editor.action.request(connected: connected)
-        params[request.valueParam!] = BackendValue(number: value).foundation
-        send(request.command, params: params, operation: editor.title, interaction: .queuedEdit, canDispatch: { [weak self] in
-            guard let self, !self.following.ending,
-                  generation == self.resourceGeneration(editor, item: item),
-                  self.resourceIssue(editor, item: item, afterBarrier: false) == nil else { return false }
-            return self.resourceReading(editor, item: item)?.value?.number?.bitPattern != value.bitPattern
-        })
+        guard editor.count.bounds(capacity: nil)?.contains(value) == true,
+              !editor.count.whole || value.rounded() == value else { return }
+        changeResource(editor, item: item, value: BackendValue(number: value).foundation, lock: false, generation: generation) {
+            $0?.value?.number?.bitPattern != value.bitPattern
+        }
     }
 
     func toggleResourceLock(_ editor: GamePackWorkbench.ResourceEditor, item: String, locked: Bool, generation: UInt64) {
-        guard generation == resourceLockGeneration(editor, item: item), resourceIssue(editor, item: item, lock: true) == nil,
-              resourceReading(editor, item: item)?.locked == locked,
-              let action = editor.lock,
+        changeResource(editor, item: item, value: !locked, lock: true, generation: generation) { $0?.locked == locked }
+    }
+
+    /// A queued resource action keeps its exact owner and required reading,
+    /// whether it edits the amount or toggles the lock.
+    private func changeResource(_ editor: GamePackWorkbench.ResourceEditor, item: String, value: Any,
+                                lock: Bool, generation: UInt64, when matches: @escaping (WorkbenchState.ResourceItem?) -> Bool) {
+        func admitted(_ model: TrainerPackModel, afterBarrier: Bool) -> Bool {
+            let current = lock ? model.resourceLockGeneration(editor, item: item) : model.resourceGeneration(editor, item: item)
+            return generation == current && model.resourceIssue(editor, item: item, lock: lock, afterBarrier: afterBarrier) == nil
+                && matches(model.resourceReading(editor, item: item))
+        }
+        let action = lock ? editor.lock : editor.action
+        guard admitted(self, afterBarrier: true), let action,
               var params = resourceParameters(editor, item: item, action: action) else { return }
         let request = action.request(connected: connected)
-        params[request.valueParam!] = !locked
-        send(request.command, params: params, operation: editor.title, canDispatch: { [weak self] in
-            guard let self, !self.following.ending, generation == self.resourceLockGeneration(editor, item: item),
-                  self.resourceIssue(editor, item: item, lock: true, afterBarrier: false) == nil else { return false }
-            return self.resourceReading(editor, item: item)?.locked == locked
+        params[request.valueParam!] = value
+        send(request.command, params: params, operation: editor.title, interaction: lock ? .barrier : .queuedEdit, canDispatch: { [weak self] in
+            guard let self, !self.following.ending else { return false }
+            return admitted(self, afterBarrier: false)
         })
     }
 
