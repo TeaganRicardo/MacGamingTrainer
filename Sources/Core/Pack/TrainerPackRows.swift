@@ -190,10 +190,11 @@ struct TrainerPackPicker: View {
     var body: some View {
         let current = choices.first { .string($0.id) == selected && (ownerGroup == nil || $0.group == ownerGroup) }
         let groupedKeys = Set(choices.map(\.id)).count != choices.count
+        let hasDescription = current?.help?[localization.language.rawValue]?.isEmpty == false
         TrainerNestedPopupButton(
             title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
             entries: menuCache.entries(self, selected: current.map { menuID($0, grouped: groupedKeys) }, grouped: groupedKeys),
-            menuTitle: title, accessibilityIdentifier: identifier, toolTip: current == nil ? reason : nil,
+            menuTitle: title, accessibilityIdentifier: identifier, toolTip: hasDescription ? nil : reason,
             selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: choices.map(\.identity)),
             onSelect: { id in
                 // AppKit can retain a canonically equivalent string. Dispatch

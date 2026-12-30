@@ -347,11 +347,12 @@ private func verifyPackPickerRefresh() {
                    Choice(id: "b", names: ["en": "Reward 2", "zh-CN": "奖励2"])]
     var picked: [String] = []
     func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String? = "a",
-                sorted: Bool = true, onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
+                sorted: Bool = true, reason: String? = nil, onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
         TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
-                          identifier: "rewards", generation: owner, onIdentity: onIdentity,
+                          identifier: "rewards", generation: owner, reason: reason, onIdentity: onIdentity,
                           onSelect: { picked.append(name + "." + $0) })
             .environmentObject(strings)
+            .disabled(reason != nil)
     }
     func popup(in view: NSView) -> NSPopUpButton? {
         if let popup = view as? NSPopUpButton { return popup }
@@ -399,6 +400,20 @@ private func verifyPackPickerRefresh() {
     host.rootView = picker(changed, "disabled", selected: "b")
     waitWindow(host, message: "same identities with new availability and help") {
         button.menu?.items.first?.isEnabled == false && button.menu?.items.first?.toolTip == "暂不可用"
+    }
+    guard let native = button as? TrainerPopupDescriptionButton else { fail("missing native picker help") }
+    let reason = strings.string("host.readback.unavailable")
+    host.rootView = picker(changed, "unavailable", selected: "b", reason: reason)
+    waitWindow(host, message: "unavailable selected option without a description falls back to the reason") {
+        !native.isEnabled && native.descriptionText == reason
+    }
+    host.rootView = picker(changed, "described", selected: "a", reason: reason)
+    waitWindow(host, message: "an option's own description still takes precedence") {
+        !native.isEnabled && native.descriptionText == "暂不可用"
+    }
+    host.rootView = picker(changed, "available", selected: "b")
+    waitWindow(host, message: "re-enabled picker drops the previous reason") {
+        native.isEnabled && native.descriptionText == nil
     }
     let grouped = [
         Choice(id: "before"),
