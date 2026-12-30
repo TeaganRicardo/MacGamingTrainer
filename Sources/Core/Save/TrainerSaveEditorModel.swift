@@ -129,6 +129,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     @Published package private(set) var sources: [TrainerSaveEditorFile] = []
     @Published package private(set) var targets: [TrainerSaveEditorFile] = []
+    private(set) var fileListingID = UUID()
     @Published package var selectedSourceID = ""
     @Published package private(set) var selectedTargetID = ""
     @Published package private(set) var source: TrainerSaveEditorSource?
@@ -465,6 +466,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         // A new listing retires the old recovery choices and one-use preview,
         // including when it fails or returns the same paths. Keep the open
         // document, its edits and any verified receipt.
+        fileListingID = UUID()
         recoveryInventoryLifecycle = nil
         var next = TrainerSaveRecoveryDraft()
         next.receipt = recovery.receipt

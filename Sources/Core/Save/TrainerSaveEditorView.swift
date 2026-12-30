@@ -98,13 +98,13 @@ package struct TrainerSaveEditorView: View {
         .onAppear { model.open(language: localization.language) }
         .onChange(of: localization.language) { _, value in model.setLanguage(value) }
         .onChange(of: model.search) { _, _ in model.searchChanged() }
-        .onChange(of: model.selectedSourceID) { _, identifier in
-            guard !identifier.isEmpty, identifier != loadedSourceID else { return }
+        .onChange(of: Data(model.selectedSourceID.utf8)) { _, identifier in
+            guard !identifier.isEmpty, !identifier.elementsEqual(loadedSourceID.utf8) else { return }
             if model.busy {
                 if model.workspaceID != nil { model.selectedSourceID = loadedSourceID }
                 return
             }
-            guard model.sources.contains(where: { $0.id == identifier }) else {
+            guard model.sources.contains(where: { identifier.elementsEqual($0.id.utf8) }) else {
                 model.selectedSourceID = loadedSourceID
                 return
             }
@@ -195,7 +195,7 @@ package struct TrainerSaveEditorView: View {
             busy: model.busy || model.queryLoading,
             refreshTitle: text("host.saveEditor.read"),
             refreshEnabled: !model.busy && !loadedSourceID.isEmpty
-                && model.sources.contains(where: { $0.id == loadedSourceID }),
+                && model.sources.contains(where: { $0.id.utf8.elementsEqual(loadedSourceID.utf8) }),
             doneTitle: text("host.done"),
             doneEnabled: !model.busy,
             onRefresh: requestCurrentSourceRead,
@@ -206,19 +206,31 @@ package struct TrainerSaveEditorView: View {
     }
 
     private var documentBar: some View {
-        TrainerSaveEditorDocumentBar(
+        // AppKit can finish tracking an old menu after the same paths or
+        // workspace IDs have been reported for a different document.
+        let listing = model.fileListingID, review = model.reviewIdentity
+        let lifecycle = model.client.backendLifecycleID
+        let current = {
+            listing == model.fileListingID && review == model.reviewIdentity
+                && lifecycle == model.client.backendLifecycleID
+                && !model.busy && !model.confirmingRead && !model.confirmingClose && !showingRecovery
+        }
+        return TrainerSaveEditorDocumentBar(
             sourceLabel: text("host.saveEditor.readSourcePicker"),
             sourcePlaceholder: text("host.saveEditor.chooseSource"),
-            sourceSelection: $model.selectedSourceID,
+            sourceSelection: Binding(
+                get: { model.selectedSourceID },
+                set: { if current(), !$0.isEmpty { model.selectedSourceID = $0 } }
+            ),
             sources: sourceOptions,
             sourceEnabled: !model.busy,
             sourceRefreshTitle: text("host.saveEditor.refreshFiles"),
-            onRefreshSources: { model.refreshInventory() },
+            onRefreshSources: { if current() { model.refreshInventory() } },
             targetLabel: text("host.saveEditor.target"),
             targetPlaceholder: text("host.saveEditor.chooseTarget"),
             targetSelection: Binding(
                 get: { model.selectedTargetID },
-                set: { model.selectTarget($0, baseline: model.baselineGeneration) }
+                set: { if current() { model.selectTarget($0, baseline: model.baselineGeneration) } }
             ),
             targets: targetOptions,
             targetEnabled: model.canSelectTarget

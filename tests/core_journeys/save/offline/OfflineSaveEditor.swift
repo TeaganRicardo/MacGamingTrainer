@@ -413,6 +413,55 @@ import SwiftUI
                 !model.busy && !model.queryLoading && model.review.actions.map(\.value) == [.int(amount)]
             }
         }
+        @discardableResult
+        func fileMenu(_ view: NSView, _ title: String, _ id: String, choose: Bool = true) -> () -> Void {
+            // Exercise the actual SwiftUI Picker and its enabled native menu
+            // item in AppKit's nested tracking loop, without moving the mouse.
+            var action: (() -> Void)?
+            let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
+                                                                   object: nil, queue: .main) { notification in
+                MainActor.assumeIsolated {
+                    guard let menu = notification.object as? NSMenu else { return }
+                    RunLoop.main.perform(inModes: [.eventTracking]) {
+                        MainActor.assumeIsolated {
+                            defer { menu.cancelTrackingWithoutAnimation() }
+                            guard let index = menu.items.firstIndex(where: { $0.title == id && $0.isEnabled }) else { return }
+                            action = {
+                                guard menu.items.indices.contains(index), menu.items[index].title == id else { return }
+                                menu.performActionForItem(at: index)
+                            }
+                            if choose { action?() }
+                        }
+                    }
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            // SwiftUI's popup node can decline accessibility activation.
+            // Click only in this fixture's window or its own sheet.
+            guard let question = view.window, question === window || question === window.attachedSheet else {
+                fatalError("missing picker window for \(title)")
+            }
+            var center = NSPoint.zero
+            wait("visible enabled native \(title) picker") {
+                guard question.isVisible, let picker = namedNativeControl(view, role: "AXPopUpButton", name: title),
+                      picker.enabled, !picker.frame.isEmpty else { return false }
+                let rect = question.convertFromScreen(picker.frame)
+                center = NSPoint(x: rect.midX, y: rect.midY)
+                return view.bounds.contains(view.convert(center, from: nil))
+            }
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(
+                    with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: question.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+                ) else { fatalError("could not create native \(title) picker event") }
+                question.sendEvent(event)
+            }
+            wait("native menu item \(id)") { action != nil }
+            return action!
+        }
+        let readSource = localization.localized("host.saveEditor.readSourcePicker")
+        let writeTarget = localization.localized("host.saveEditor.target")
         func retarget(_ id: String) {
             model.selectTarget(id, baseline: "original")
             wait("Target \(id) did not release Apply") {
@@ -430,6 +479,27 @@ import SwiftUI
         }
 
         wait("Initial amount missing") { field(root)?.stringValue == "12" }
+        // The peer reuses workspace and baseline IDs across this round trip.
+        // An old menu must not read another file or redirect a later edit.
+        let slot1 = "main/Slot1.json", slot2 = "main/Slot2.json"
+        let retiredRead = fileMenu(root, readSource, slot2, choose: false)
+        let retiredTarget = fileMenu(root, writeTarget, slot2, choose: false)
+        for slot in [slot2, slot1] {
+            fileMenu(root, readSource, slot)
+            wait("Open \(slot)") {
+                !model.busy && !model.queryLoading && model.source?.id == slot && field(root)?.stringValue == "12"
+            }
+        }
+        retiredRead()
+        precondition(model.selectedSourceID == slot1 && !model.busy)
+        fileMenu(root, readSource, localization.localized("host.saveEditor.chooseSource"))
+        precondition(model.selectedSourceID == slot1 && model.source?.id == slot1)
+        let priorListing = fileMenu(root, writeTarget, slot2, choose: false)
+        model.refreshInventory()
+        wait("Replacement file listing") { !model.busy }
+        priorListing()
+        precondition(!model.busy && model.selectedTargetID == slot1)
+
         func editorControl(_ view: NSView, _ key: String) -> NativeAccessibilityControl? {
             namedNativeControl(view, role: "AXButton", name: localization.localized(key))
         }
@@ -467,6 +537,8 @@ import SwiftUI
         wait("Payload did not close") { model.editingRow == nil && window.attachedSheet == nil }
         edit(41)
         wait("First draft unavailable") { button()?.enabled == true }
+        retiredTarget()
+        precondition(!model.busy && model.selectedTargetID == slot1 && model.canApply)
         let priorApply = button()!
         let priorDiscard = editorControl(root, "host.saveEditor.discardPrompt.discard")!
         let priorRemove = namedNativeControl(root, role: "AXButton", name: "saveEditor.remove.amount")!
@@ -633,47 +705,9 @@ import SwiftUI
             return namedNativeControl(sheet, role: role, name: localization.localized("host.saveEditor.recovery." + suffix))
         }
         func pick(_ role: String, _ id: String) {
-            // Exercise the actual SwiftUI Picker and its enabled native menu
-            // item in AppKit's nested tracking loop, without moving the mouse.
-            var selected = false
-            let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification,
-                                                                   object: nil, queue: .main) { notification in
-                MainActor.assumeIsolated {
-                    guard let menu = notification.object as? NSMenu else { return }
-                    RunLoop.main.perform(inModes: [.eventTracking]) {
-                        MainActor.assumeIsolated {
-                            defer { menu.cancelTrackingWithoutAnimation() }
-                            guard let index = menu.items.firstIndex(where: { $0.title == id && $0.isEnabled }) else { return }
-                            menu.performActionForItem(at: index)
-                            selected = true
-                        }
-                    }
-                }
-            }
-            defer { NotificationCenter.default.removeObserver(observer) }
-            // SwiftUI's popup node can decline accessibility activation.
-            // Click once in this fixture's own sheet and observe the selection.
-            guard let question = sheet.window, question == window.attachedSheet else {
-                fatalError("missing attached Recovery sheet for \(role)")
-            }
-            var center = NSPoint.zero
-            wait("visible enabled native \(role) picker") {
-                guard question.isVisible, let picker = recoveryControl(role, role: "AXPopUpButton"),
-                      picker.enabled, !picker.frame.isEmpty else { return false }
-                let rect = question.convertFromScreen(picker.frame)
-                center = NSPoint(x: rect.midX, y: rect.midY)
-                return sheet.bounds.contains(sheet.convert(center, from: nil))
-            }
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                guard let event = NSEvent.mouseEvent(
-                    with: type, location: center, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: question.windowNumber, context: nil, eventNumber: 0,
-                    clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
-                ) else { fatalError("could not create native \(role) picker event") }
-                question.sendEvent(event)
-            }
+            fileMenu(sheet, localization.localized("host.saveEditor.recovery." + role), id)
             wait("native recovery \(role) selection") {
-                selected && recoveryControl(role, role: "AXPopUpButton")?.valueText == id
+                recoveryControl(role, role: "AXPopUpButton")?.valueText == id
             }
         }
         func selectFiles() {

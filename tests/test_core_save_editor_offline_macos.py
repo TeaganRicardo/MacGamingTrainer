@@ -315,9 +315,9 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
     )
     commands = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
-    # Only the original window and the new one for unresolved recovery may open.
+    # The deliberate round trip and unresolved-recovery reopen must be the only extra reads.
     reads = [r["params"]["source"]["relativePath"] for r in commands if r["command"] == "save_editor_open"]
-    assert reads == ["Slot1.json", "Slot1.json"], reads
+    assert reads == ["Slot1.json", "Slot2.json", "Slot1.json", "Slot1.json"], reads
     details = [r["params"]["entryId"] for r in commands if r["command"] == "save_editor_detail"]
     assert details == ["evidence", "payload"], details
     mutations = [(r["command"], r["params"]) for r in commands
