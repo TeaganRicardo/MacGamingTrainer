@@ -324,7 +324,7 @@ def check_inventory(root):
     assert outside.read_bytes() == b"untouched"
 
 
-check_pack_contract("dave_the_diver", swift_module="DaveTheDiver", namespace="daveTheDiver")
+check_pack_contract("dave_the_diver", namespace="daveTheDiver")
 with tempfile.TemporaryDirectory(prefix="mgt-dave-offline-") as scratch:
     check_install(Path(scratch))
     check_inventory(Path(scratch))

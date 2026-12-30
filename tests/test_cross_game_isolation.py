@@ -15,15 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
 from module_contract_helpers import (  # noqa: E402
     check_module_test_isolation,
-    check_single_module_production_isolation,
-    check_single_module_storage_keys,
-    discover_isolation_specs,
+    check_module_tool_isolation,
     git_tracked_paths,
     iter_isolated_python_files,
-    literal_game_target,
     non_docstring_string_literals,
     resolved_python_imports,
-    target_matches_any_games_pkg,
     target_matches_game,
 )
 from module_inventory import discover_module_manifests  # noqa: E402
@@ -44,22 +40,19 @@ def _non_comment_python_text(path: Path) -> str:
 def check_python_import_boundaries(root: Path) -> list[str]:
     """Verify shared host tools do not import game-specific code."""
     tracked = git_tracked_paths(root)
-    specs = discover_isolation_specs(root, verify_app_modules=True)
-    all_ids = {spec[0] for spec in specs}
+    all_ids = discover_module_manifests(root).keys()
     errors: list[str] = []
 
     shared_py = iter_isolated_python_files(root / "Tools", root, tracked)
 
     for path in shared_py:
         rel = path.relative_to(root).as_posix()
-        imports = resolved_python_imports(path, None)
+        imports = resolved_python_imports(path)
         for target in sorted(imports):
-            pkg = target_matches_any_games_pkg(target)
-            if pkg is not None or any(target_matches_game(target, gid) for gid in all_ids):
+            if any(target_matches_game(target, gid) for gid in all_ids):
                 errors.append(f"{rel}: shared Python must not import game module ({target})")
         for literal in non_docstring_string_literals(path):
-            lit_gid = literal_game_target(literal)
-            if lit_gid in all_ids:
+            if any(target_matches_game(literal, gid) or literal.startswith(f"Modules/{gid}/") for gid in all_ids):
                 errors.append(f"{rel}: shared Python references game module string {literal!r}")
 
     return errors
@@ -101,97 +94,43 @@ assert not check_python_import_boundaries(ROOT), check_python_import_boundaries(
 def check_test_isolation(root: Path) -> list[str]:
     """Verify Core tests in `tests/` reference no real module."""
     tracked = git_tracked_paths(root)
-    manifests = discover_module_manifests(root)
-    errors: list[str] = []
-    module_tokens: list[tuple[str, str]] = []
-    for game_id, manifest_path in sorted(manifests.items()):
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-        swift_module = str(raw.get("frontend", {}).get("swiftModule", "") or "")
-        module_tokens.append((game_id, swift_module))
-
+    ids = discover_module_manifests(root).keys()
+    errors = []
     for path in iter_isolated_python_files(root / "tests", root, tracked):
         rel = path.relative_to(root).as_posix()
-        imports = resolved_python_imports(path, None)
-        for target in sorted(imports):
-            pkg = target_matches_any_games_pkg(target)
-            if pkg in manifests:
-                errors.append(f"{rel}: Core test must not import game package {target!r}")
-        non_comment = _non_comment_python_text(path)
-        for game_id, swift_module in module_tokens:
-            if re.search(rf"(?<![A-Za-z0-9_./-])Modules/{re.escape(game_id)}(?![A-Za-z0-9_-])", non_comment):
-                errors.append(f"{rel}: Core test references Modules/{game_id}")
-            if re.search(rf"(?<![A-Za-z0-9_.-])games\.{re.escape(game_id)}(?![A-Za-z0-9_])", non_comment):
-                errors.append(f"{rel}: Core test references games.{game_id}")
-            if swift_module and re.search(rf"\b{re.escape(swift_module)}\b", non_comment):
-                errors.append(f"{rel}: Core test references Swift module {swift_module}")
-            if re.search(rf"\b{re.escape(game_id)}\b", non_comment, flags=re.IGNORECASE):
+        imports = resolved_python_imports(path)
+        source = _non_comment_python_text(path)
+        for game_id in ids:
+            if any(target_matches_game(target, game_id) for target in imports):
+                errors.append(f"{rel}: Core test imports Pack {game_id!r}")
+            if re.search(rf"\b{re.escape(game_id)}\b", source, flags=re.IGNORECASE):
                 errors.append(f"{rel}: Core test references game identifier {game_id}")
-
     return errors
 
 
 assert not check_test_isolation(ROOT), check_test_isolation(ROOT)
 
-with tempfile.TemporaryDirectory(prefix="mgt-storage-syntax-") as temporary:
+with tempfile.TemporaryDirectory(prefix="mgt-module-isolation-") as temporary:
     fixture = Path(temporary).resolve()
-    (fixture / "app.json").write_text(json.dumps({"modules": ["alpha"]}))
-    manifest = fixture / "Modules/alpha/module.json"
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text(
-        json.dumps(
-            {
-                "id": "alpha",
-                "frontend": {"sourceDirectory": "frontend", "moduleType": "AlphaModule"},
-            }
-        )
-    )
-    swift = fixture / "Modules/alpha/frontend/Probe.swift"
-    swift.parent.mkdir(parents=True)
-    for source in (
-        'let note = "Do not use @AppStorage directly"',
-        'let note = """\nDo not use @AppStorage directly\n"""',
-        "// @AppStorage is mentioned in a comment",
-    ):
-        swift.write_text(source)
-        assert check_single_module_storage_keys(fixture, "alpha") == [], source
-        assert check_single_module_production_isolation(fixture, "alpha") == [], source
-    swift.write_text('@AppStorage("alpha.fixture") var fixture = false')
-    errors = check_single_module_storage_keys(fixture, "alpha")
-    single_errors = check_single_module_production_isolation(fixture, "alpha")
-    assert len(errors) == 1 and "must not use @AppStorage directly" in errors[0], errors
-    assert single_errors == errors, (single_errors, errors)
-
-with tempfile.TemporaryDirectory(prefix="mgt-single-module-isolation-") as temporary:
-    fixture = Path(temporary).resolve()
-    (fixture / "app.json").write_text(json.dumps({"modules": ["alpha", "beta"]}))
-    for game_id, module_type in (("alpha", "AlphaModule"), ("beta", "BetaModule")):
-        mod_dir = fixture / "Modules" / game_id
-        (mod_dir / "backend").mkdir(parents=True)
-        (mod_dir / "frontend").mkdir(parents=True)
-        (mod_dir / "tests").mkdir(parents=True)
-        (mod_dir / "module.json").write_text(
-            json.dumps(
-                {
-                    "id": game_id,
-                    "frontend": {"sourceDirectory": "frontend", "moduleType": module_type, "swiftModule": game_id.title()},
-                }
-            ),
-            encoding="utf-8",
-        )
-        (mod_dir / "backend/__init__.py").write_text("")
-    (fixture / "Modules/alpha/tests/test_bad.py").write_text("from games import beta\n", encoding="utf-8")
-    test_errors = check_module_test_isolation(fixture, "alpha")
-    assert any("imports sibling game package 'games.beta'" in err for err in test_errors), test_errors
-    (fixture / "Modules/alpha/backend/leak_import.py").write_text("from games import beta\n", encoding="utf-8")
-    (fixture / "Modules/alpha/backend/leak.py").write_text(
-        'def path():\n    return trainer_data_directory("beta")\n', encoding="utf-8"
-    )
-    (fixture / "Modules/alpha/frontend/StorageLeak.swift").write_text(
-        'let bad = TrainerShortcutStorage<Int>(moduleID: "beta")\n', encoding="utf-8"
-    )
-    prod_errors = check_single_module_production_isolation(fixture, "alpha")
-    assert any("imports foreign game package 'games.beta'" in err for err in prod_errors), prod_errors
-    assert any("accesses foreign data directory 'beta'" in err for err in prod_errors), prod_errors
-    assert any("does not match module 'alpha'" in err for err in prod_errors), prod_errors
+    for game_id in ("alpha", "beta"):
+        module = fixture / "Modules" / game_id
+        (module / "tools").mkdir(parents=True)
+        (module / "tests").mkdir()
+        (module / "module.json").write_text(json.dumps({"id": game_id}))
+    alpha = fixture / "Modules/alpha"
+    tool = alpha / "tools/probe.py"
+    test = alpha / "tests/test_probe.py"
+    tool.write_text("import json\n")
+    test.write_text("import unittest\n")
+    assert check_module_tool_isolation(fixture, "alpha") == []
+    assert check_module_test_isolation(fixture, "alpha") == []
+    for code in ("import beta", 'import_module("Modules.beta.data")',
+                 'import_module(".data", package="Modules.beta")', '__import__("Modules", fromlist=["beta"])',
+                 'importlib.import_module(choice)', 'path = "Modules/beta/source"'):
+        tool.write_text(code + "\n")
+        assert check_module_tool_isolation(fixture, "alpha"), code
+    for code in ("import beta", 'from Modules.beta import data', 'path = "Modules/beta/data"'):
+        test.write_text(code + "\n")
+        assert check_module_test_isolation(fixture, "alpha"), code
 
 print("cross_game_isolation_ok")

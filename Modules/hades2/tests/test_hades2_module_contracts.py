@@ -20,7 +20,7 @@ from supported_build import resolved_resource_source, supported_reference_direct
 
 # 1. Single-folder module layout and declared resources.
 tables = check_pack_contract(
-    "hades2", swift_module="Hades2", namespace="hades2", lua=("backend/runtime/hades.lua",),
+    "hades2", namespace="hades2", lua=("backend/runtime/hades.lua",),
     # Native display alias used as a lookup identity.
     worker_native_identities={"Hades2CatalogRules.swift": {"卡戎之井"}},
 )
