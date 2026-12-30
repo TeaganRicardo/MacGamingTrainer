@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "lies_of_p",
   "displayName": "Lies of P",
-  "packVersion": "1.1.0",
+  "packVersion": "1.1.1",
   "protocolVersion": 1,
   "commandContract": {
     "metadata": "commands.json",
