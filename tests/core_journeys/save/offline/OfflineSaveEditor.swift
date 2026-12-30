@@ -731,7 +731,18 @@ import SwiftUI
             pick("target", "main/Damaged.json")
             wait("preview enabled") { model.canPreviewRepair && recoveryControl("preview")?.enabled == true }
         }
+        let sourceMenu = localization.localized("host.saveEditor.recovery.source")
+        let targetMenu = localization.localized("host.saveEditor.recovery.target")
+        let oldSource = fileMenu(sheet, sourceMenu, slot2, choose: false)
+        let oldTarget = fileMenu(sheet, targetMenu, "main/Damaged.json", choose: false)
+        model.refreshRecoveryInventory()
+        wait("Replacement recovery listing") { !model.busy && model.canChooseRepair }
+        oldSource()
+        oldTarget()
+        precondition(model.repairSourceID.isEmpty && model.repairTargetID.isEmpty && !model.canPreviewRepair,
+                     "Old menus repopulated a new recovery listing")
         selectFiles()
+        let beforePreview = fileMenu(sheet, sourceMenu, slot2, choose: false)
         model.confirmRepair() // No write without a preview receipt, even outside the buttons.
         precondition(model.canPreviewRepair)
         func preview() {
@@ -752,6 +763,8 @@ import SwiftUI
                 && recoveryControl("source", role: "AXPopUpButton")?.valueText == "main/Slot1.json"
                 && recoveryControl("target", role: "AXPopUpButton")?.valueText == "main/Damaged.json"
         }
+        beforePreview()
+        precondition(model.repairSourceID == slot1 && model.canPreviewRepair, "Old menu changed the next recovery")
         preview()
         // The peer deliberately reuses the first opaque value. AppKit may
         // retain both old actions even though the visible preview is new.

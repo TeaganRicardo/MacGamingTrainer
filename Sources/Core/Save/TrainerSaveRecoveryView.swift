@@ -24,7 +24,11 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
     package var body: some View {
         // A native control can outlive its sheet or a particular preview.
         let active = { showingRecovery && !model.busy }
-        let choosing = { active() && model.repairPlan == nil && model.repairReceipt == nil && !model.repairUnconfirmed }
+        let selection = model.recovery.id
+        let choosing = {
+            active() && selection == model.recovery.id && model.repairPlan == nil
+                && model.repairReceipt == nil && !model.repairUnconfirmed
+        }
         TrainerSheetScaffold(title: text("title"), icon: TrainerSemanticIcon.Tool.saveManagement, width: 660) {
             if model.busy { TrainerLoadingIndicator() }
         } content: {
