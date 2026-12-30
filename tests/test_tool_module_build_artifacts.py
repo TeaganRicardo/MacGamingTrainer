@@ -16,6 +16,8 @@ import tempfile
 
 from build_support_fixture import compile_build_tool
 
+ROOT = Path(__file__).resolve().parents[1]
+
 # Minimal external tool transcripts, including a second architecture. Do not
 # reimplement the native verifier in Python to test a different implementation.
 SHIM = r'''
@@ -26,9 +28,7 @@ mode = os.environ.get("MGT_FIXTURE_MODE", "")
 if name == "xcrun":
     if args[0] == "lipo":
         if "-archs" in args:
-            print("arm64 x86_64")
-        elif mode == "missing-arch" and args[1].endswith("fixture.dylib") and args[-1] == "x86_64":
-            sys.exit("missing target slice")
+            print("arm64" if mode == "missing-arch" else "arm64 x86_64")
     elif args[0] == "otool":
         file = pathlib.Path(args[-1])
         fat = file.read_bytes()[:4] == bytes.fromhex("cafebabe")
@@ -54,7 +54,6 @@ if name == "xcrun":
         print(args[2])
     elif args[0] == "swift-demangle":
         arch = sys.stdin.read().strip()
-        print("nominal type descriptor for ExampleA.ExampleAGameModuleBinding")
         if mode == "host-mismatch" and arch == "x86_64":
             print("nominal type descriptor for ExampleB.ExampleBGameModuleBinding")
     else:
@@ -64,8 +63,6 @@ elif name == "codesign":
         if mode == "damaged":
             sys.exit("damaged signature")
     elif args[0] == "--display":
-        identity = "org.example.game.fixture-worker" if mode != "wrong-identity" else "org.example.app.fixture-worker"
-        print("Identifier=" + identity, file=sys.stderr)
         if mode == "entitlements":
             sys.stdout.buffer.write(plistlib.dumps({"unexpected": True}))
     else:
@@ -82,15 +79,13 @@ elif name == "ditto":
 
 
 def run_contract(root: Path, tool: Path) -> None:
-    source = root / "source"
     dist = root / "dist"
     contents = dist / "Fixture.app/Contents"
     resources = contents / "Resources"
     helpers = contents / "Helpers"
-    module = source / "Modules/fixture"
-    packaged = resources / "Modules/fixture"
+    modules = resources / "Modules"
     nested = resources / "en.lproj/nested"
-    for directory in (module, packaged / "native", packaged / "scripts", helpers, contents / "MacOS", nested):
+    for directory in (modules, helpers, contents / "MacOS", nested):
         directory.mkdir(parents=True)
     arches = ["arm64", "x86_64"]
     app = {"bundleIdentifier": "org.example.app", "displayName": "Fixture", "executable": "Fixture"}
@@ -98,32 +93,14 @@ def run_contract(root: Path, tool: Path) -> None:
         "CFBundleIdentifier": app["bundleIdentifier"], "CFBundleName": app["displayName"],
         "CFBundleDisplayName": app["displayName"], "CFBundleExecutable": app["executable"],
     }))
-    (resources / "ACTIVE_GAME_ID").write_text("fixture\n")
+    (resources / "ACTIVE_GAME_ID").write_text("core-only\n")
+    (resources / "GAME_MODULES.json").write_text("[]")
     thin = bytes.fromhex("cffaedfe") + bytes(28)
     fat = bytes.fromhex("cafebabe00000002") + bytes(40)
     (contents / "MacOS/Fixture").write_bytes(thin)
-    worker = helpers / "fixture-worker"
-    worker.write_bytes(thin)
-    worker.chmod(0o755)
-    (packaged / "module.json").write_text("{}")
-    shutil.copyfile(packaged / "module.json", module / "module.json")
-    library = packaged / "native/fixture.dylib"
-    library.write_bytes(fat)
-    runtime = '驻留 "runtime".lua'
-    source_lua, packaged_lua = module / runtime, packaged / "scripts" / runtime
-    original = 'error("verification must not execute resident code")\n'
-    source_lua.write_text(original)
-    shutil.copyfile(source_lua, packaged_lua)
-    selection = {
-        "id": "fixture", "moduleIDs": ["fixture"], "swiftWorkerIDs": ["fixture"],
-        "app": app, "frontend": {"architectures": arches, "minimumMacOS": "26.0",
-                                "swift": {"modules": [{"role": "game", "name": "ExampleA"}]}},
-        "modules": [{"id": "fixture", "app": {"bundleIdentifier": "org.example.game"},
-                     "manifestPath": "Modules/fixture/module.json", "moduleDirectory": "Modules/fixture",
-                     "buildRequirements": {"entitlements": "", "luaScripts": ["scripts/" + runtime]},
-                     "nativeLibraries": [{"filename": library.name, "architectures": arches}],
-                     "appResources": [{"source": "Modules/fixture/" + runtime, "destination": "scripts/" + runtime}]}],
-    }
+    selection = json.loads(subprocess.check_output([tool, "product-selection", ":core"], cwd=ROOT))
+    selection["app"] = app
+    selection["frontend"]["architectures"] = arches
     plan = root / "selection.json"
     plan.write_text(json.dumps(selection))
     bin_path = root / "fixture-bin"
@@ -133,8 +110,8 @@ def run_contract(root: Path, tool: Path) -> None:
     shim.chmod(0o755)
     for name in ("xcrun", "codesign", "ditto"):
         (bin_path / name).symlink_to(shim)
-    env = dict(os.environ, MGT_BUILD_ROOT=str(source), PATH=str(bin_path) + os.pathsep + os.environ["PATH"])
-    args = [str(tool), "verify-module-build", "fixture", "--manifest", str(plan), "--dist-dir", str(dist)]
+    env = dict(os.environ, MGT_BUILD_ROOT=str(ROOT), PATH=str(bin_path) + os.pathsep + os.environ["PATH"])
+    args = [str(tool), "verify-module-build", "core-only", "--manifest", str(plan), "--dist-dir", str(dist)]
 
     def verify(*extra, mode="", reject=None):
         result = subprocess.run([*args, *extra], env=dict(env, MGT_FIXTURE_MODE=mode), capture_output=True, text=True)
@@ -145,22 +122,19 @@ def run_contract(root: Path, tool: Path) -> None:
 
     free = ["--require-python-free", "--require-lldb-free"]
     verify(*free)
-    for mode, reason in (("missing-arch", "missing target slice"), ("damaged", "damaged signature"),
-                         ("wrong-identity", "Worker signature identity mismatch"),
-                         ("entitlements", "Worker entitlement mismatch")):
+    for mode, reason in (("missing-arch", "Core-only Host architectures differ"),
+                         ("damaged", "damaged signature"), ("entitlements", "must not have entitlements")):
         verify(*free, mode=mode, reject=reason)
-    worker.chmod(0o644)
-    verify(*free, reject="Worker is not executable")
-    worker.chmod(0o755)
-    worker.rename(root / "worker")
-    verify(*free, reject="Workers differ from selection")
-    (root / "worker").rename(worker)
+    for inventory in (helpers, modules):
+        extra = inventory / "unexpected"
+        extra.touch()
+        verify(*free, reject="Unexpected Core-only " + inventory.name + " inventory")
+        extra.unlink()
     helpers.rename(root / "helpers")
     helpers.touch()
     verify(*free, reject="Expected directory")
     helpers.unlink()
     (root / "helpers").rename(helpers)
-
     for relative in ("Frameworks/Python.framework", "MacOS/libpython3.13.dylib"):
         extra = contents / relative
         extra.parent.mkdir(exist_ok=True)
@@ -193,15 +167,6 @@ def run_contract(root: Path, tool: Path) -> None:
     verify("--require-lldb-free", mode="python")
     verify("--require-python-free", mode="lldb")
     image.unlink()
-    # The real Lua parser verifies the actual packaged Unicode path without executing it.
-    packaged_lua.write_text("return false")
-    verify(*free, reject="Packaged file differs from source")
-    source_lua.write_text("local = invalid syntax\n")
-    shutil.copyfile(source_lua, packaged_lua)
-    verify(*free, reject="Command failed")
-    source_lua.write_text(original)
-    shutil.copyfile(source_lua, packaged_lua)
-
     archive = root / "Trainer ZIP.zip"
     archive.write_bytes(b"prior")
     archive.chmod(0o600)
@@ -222,13 +187,57 @@ def run_contract(root: Path, tool: Path) -> None:
     assert archive.is_symlink() and target.read_bytes() == b"keep"
     assert not list(root.glob(".mgt-archive-*"))
     # Explicit legacy interpreter inventory must never reach the archive writer.
-    selection["swiftWorkerIDs"] = []
+    selection["swiftWorkerIDs"] = ["fixture"]
     plan.write_text(json.dumps(selection))
-    verify(*free, reject="Every selected module requires a Swift worker")
+    verify(*free, reject="Invalid core-only inventory")
+    result = subprocess.run([tool, "verify-module-build", "fixture", "--manifest", plan, "--dist-dir", dist],
+                            capture_output=True, text=True)
+    assert result.returncode == 2 and "use verify-pack" in result.stderr
+
+
+def verify_pack_lua(root: Path, tool: Path) -> None:
+    source = root / "source"
+    shutil.copytree(ROOT / "ContractFixtures/reference_module", source)
+    declaration = source / "module.json"
+    raw = json.loads(declaration.read_bytes())
+    runtime = '驻留 "runtime".lua'
+    raw["buildRequirements"]["luaScripts"] = [runtime]
+    raw["appResources"].append({"source": runtime, "destination": runtime})
+    declaration.write_text(json.dumps(raw))
+    original = 'error("verification must not execute resident code")\n'
+    (source / runtime).write_text(original)
+    pack = root / "reference.pack"
+    worker = pack / "worker/reference_fixture-worker"
+    worker.parent.mkdir(parents=True)
+    worker.write_text("#!/bin/sh\nexit 0\n")
+    worker.chmod(0o755)
+    for item in raw["appResources"]:
+        path = pack / item["destination"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / item["source"], path)
+    args = [tool, "verify-pack", pack, "--module-dir", source]
+
+    def seal():
+        subprocess.run([tool, "emit-pack-manifest", "--manifest", declaration,
+                        "--pack-dir", pack, "--worker", worker.relative_to(pack)], check=True, capture_output=True)
+
+    seal()
+    subprocess.run(args, check=True, capture_output=True)
+    (pack / runtime).write_text("return false")
+    seal()
+    rejected = subprocess.run(args, capture_output=True, text=True)
+    assert rejected.returncode == 2 and "differs from source" in rejected.stderr, rejected.stderr
+    (source / runtime).write_text("local = invalid syntax\n")
+    shutil.copyfile(source / runtime, pack / runtime)
+    seal()
+    rejected = subprocess.run(args, capture_output=True, text=True)
+    assert rejected.returncode == 2 and "Command failed" in rejected.stderr, rejected.stderr
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="mgt-native-verifier-") as directory:
         root = Path(directory)
-        run_contract(root, compile_build_tool(root / "build-tool"))
+        tool = compile_build_tool(root / "build-tool")
+        run_contract(root, tool)
+        verify_pack_lua(root, tool)
     print("module_build_artifacts_ok")

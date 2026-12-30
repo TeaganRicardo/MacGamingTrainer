@@ -40,7 +40,7 @@ build_app() {
   ./build.sh --core-only | tee "$RUNNER_TEMP/app-build.log"
   grep -F "MGT_BUILD_TIMING mode=release selection=:core phase=swift-optimized-frontend " "$RUNNER_TEMP/app-build.log"
   "$verifier" verify-module-build core-only --archive "$archive" --linked-sdk "$MGT_PACKAGING_SDK" \
-    --verify-host-selection --probe-local-swift-workers --require-python-free --require-lldb-free
+    --verify-host-selection --require-python-free --require-lldb-free
   shasum -a 256 "$archive" | tee -a "$GITHUB_STEP_SUMMARY"
   python3 tests/test_delivered_archive_macos.py --archive "$archive" --build-tool "$verifier"
   cd - >/dev/null
