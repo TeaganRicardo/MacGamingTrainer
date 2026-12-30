@@ -148,13 +148,12 @@ extension FixtureContracts {
     }
 
     func testProfileNestedSchemaBoundaries() throws {
-        enum FutureVersion: Error, Equatable { case field(String, String) }
         try withScratch { directory in
             let current = Hades2Preferences.versions.upperBound
             let profiles = ProfileStore(root: directory.appendingPathComponent("profiles"),
                 versions: 3...7, payloadKey: "desired", slugLength: 24,
                 payloadVersion: ("desiredSchemaVersion", current), quarantineCorrupt: true,
-                futureError: { FutureVersion.field($0, $1) }, normalize: Hades2Preferences.normalize)
+                normalize: Hades2Preferences.normalize)
             try FileManager.default.createDirectory(at: profiles.root, withIntermediateDirectories: true)
             let updated = "2026-09-23T00:00:00+0000"
             let legacy: Fields = ["godMode": true, "nextRoomReward": "RoomMoneyDrop"]
@@ -190,31 +189,6 @@ extension FixtureContracts {
             XCTAssertNil(savedDesired["godMode"])
             XCTAssertEqual((currentDocument["shortcuts"] as? [String: [String: Any]])?["invincibility"] as? NSDictionary,
                            chord as NSDictionary)
-
-            // A nested future version is opaque even inside every supported
-            // historical outer envelope; rejection must precede envelope migration.
-            for outer in 3...7 {
-                let name = "outer-v\(outer)-future-desired"
-                let path = profiles.path(name)
-                let future = String(current + 1)
-                let bytes = try JSONSerialization.data(withJSONObject: ["schemaVersion": outer,
-                    "desiredSchemaVersion": current + 1, "name": name, "updatedAt": updated,
-                    "desired": ["future": true]] as Fields, options: [.sortedKeys]) + Data("\r\n".utf8)
-                try bytes.write(to: path)
-                let row = try XCTUnwrap(try profiles.list().first { $0["name"] as? String == name })
-                XCTAssertEqual(row["newerPayloadVersion"] as? String, future, name)
-                XCTAssertNil(row["newerSchemaVersion"], name)
-                XCTAssertThrowsError(try profiles.load(name), name) {
-                    XCTAssertEqual($0 as? FutureVersion, .field("newerPayloadVersion", future), name)
-                }
-                XCTAssertEqual(try Data(contentsOf: path), bytes, name)
-                XCTAssertThrowsError(try profiles.save(name, payload: ["invincibility": false], shortcuts: [:] as Fields), name) {
-                    XCTAssertEqual($0 as? FutureVersion, .field("newerPayloadVersion", future), name)
-                }
-                XCTAssertEqual(try Data(contentsOf: path), bytes, name)
-                XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: profiles.root.path)
-                    .contains { $0.hasPrefix(path.lastPathComponent + ".corrupt-") }, name)
-            }
         }
     }
 

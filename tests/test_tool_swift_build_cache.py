@@ -495,53 +495,47 @@ class SwiftWorkerRouteTests(unittest.TestCase):
     def test_default_routes_to_the_indexed_worker_product(self):
         output = Path("fixture-worker")
         with (
-            mock.patch.object(build_swift_worker, "load_manifest") as legacy_manifest,
             mock.patch.object(build_swift_worker, "build_fixture_worker") as native,
-            mock.patch.object(build_swift_worker, "worker_inputs") as direct,
+            mock.patch.object(build_swift_worker.subprocess, "run") as direct,
         ):
             build_swift_worker.build_worker("fixture", output)
         native.assert_called_once_with(build_swift_worker.ROOT, "fixture", output, optimize=True)
         direct.assert_not_called()
-        legacy_manifest.assert_not_called()
 
     def test_failed_cached_build_is_not_retried_with_another_compiler(self):
         with (
             mock.patch.object(build_swift_worker, "build_fixture_worker",
                               side_effect=subprocess.CalledProcessError(1, ["build-fixture-worker"])),
-            mock.patch.object(build_swift_worker, "worker_inputs") as direct,
+            mock.patch.object(build_swift_worker.subprocess, "run") as direct,
         ):
             with self.assertRaises(subprocess.CalledProcessError):
                 build_swift_worker.build_worker("fixture", Path("worker"))
             direct.assert_not_called()
 
     def test_direct_flags_and_overrides_are_explicit(self):
+        # Native compiler has actual flag/override tests; check forwarding.
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            source = root / "Fixture.swift"
-            source.write_text("original")
-            output = root / "worker"
-            def verify(command, *, check):
+            output = Path(temporary) / "worker"
+            def verify(command, *, cwd, check):
                 self.assertTrue(check)
-                self.assertEqual(command[0], "explicit-swiftc")
-                self.assertIn("-typecheck", command)
-                self.assertIn("arm64-apple-macosx26.0", command)
-                self.assertNotIn("-o", command)
-                self.assertEqual(Path(command[-2]).read_text(), "variant")
-                self.assertEqual(Path(command[-1]).read_text(), "selected binding")
+                self.assertEqual(cwd, build_swift_worker.ROOT)
+                self.assertEqual(command[:6], ["bash", build_swift_worker.BUILD_TOOL, "build-swift-worker",
+                                               build_swift_worker.ROOT, "fixture", output])
+                self.assertEqual(command[6:-1], [
+                    "--compiler", "explicit-swiftc", "--target", "arm64-apple-macosx26.0",
+                    "--typecheck", "--source-override", "Fixture.swift",
+                ])
+                self.assertEqual(Path(command[-1]).read_text(), "variant")
             with (
-                mock.patch.object(build_swift_worker, "worker_inputs", return_value=([source], "selected binding")),
-                mock.patch.object(build_swift_worker, "build_fixture_worker") as native,
+                mock.patch.object(build_swift_worker, "build_fixture_worker") as cached,
                 mock.patch.object(build_swift_worker.subprocess, "run", side_effect=verify) as direct,
             ):
                 build_swift_worker.build_worker(
                     "fixture", output, typecheck=True, compiler="explicit-swiftc",
-                    target="arm64-apple-macosx26.0", source_overrides={source.name: "variant"},
+                    target="arm64-apple-macosx26.0", source_overrides={"Fixture.swift": "variant"},
                 )
-                with self.assertRaisesRegex(ValueError, "Expected one worker source"):
-                    build_swift_worker.build_worker("fixture", output, source_overrides={"absent.swift": "variant"})
-            native.assert_not_called()
+            cached.assert_not_called()
             direct.assert_called_once()
-            self.assertEqual(source.read_text(), "original")
             self.assertFalse(output.exists())
 
 

@@ -65,30 +65,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-reference-worker-") as directory:
     future_bytes = json.dumps({"schemaVersion": 9, "name": "Future profile", "updatedAt": "2026-01-01"}).encode()
     future.write_bytes(future_bytes)
     try:
-        incompat, absent, invalid, exported, copied, dup_copy, bad_id = worker_exchange(worker, manifest, home, [
+        # One real router export proves the opaque management reply surface;
+        # the full future-version, clone, collision and refusal matrix is SDK-owned.
+        incompat, exported = worker_exchange(worker, manifest, home, [
             {"id": "rpc-future", "command": "list_profiles"},
-            {"id": "rpc-absent", "command": "load_profile", "params": {"name": profile_name}},
-            {"id": "rpc-invalid", "command": "save_profile", "params": {"name": 3}},
             {"id": "rpc-export", "command": "manage_newer_profile", "params": {"action": "export", "profileId": "opaque-future"}},
-            {"id": "rpc-copy", "command": "manage_newer_profile", "params": {"action": "copy", "profileId": "opaque-future", "name": "Future copy"}},
-            {"id": "rpc-dup", "command": "manage_newer_profile", "params": {"action": "copy", "profileId": "opaque-future", "name": "Future copy"}},
-            {"id": "rpc-bad-id", "command": "manage_newer_profile", "params": {"action": "export", "profileId": "../bad"}},
         ])
         assert incompat["result"] == {"profiles": [{"id": "opaque-future", "name": "Future profile",
                                                     "updatedAt": "2026-01-01", "newerSchemaVersion": "9"}]}
-        assert absent["ok"] is False and absent["error"]["code"] == "profile_not_found" and "result" not in absent
-        assert invalid["ok"] is False and invalid["error"]["code"] == "profile_invalid" and "result" not in invalid
-        assert exported["ok"] and base64.b64decode(exported["result"]["profileBytes"]) == future_bytes, exported
-        copy_entry = next(item for item in copied["result"]["profiles"] if item["name"] == "Future copy")
-        assert copy_entry["newerSchemaVersion"] == "9", copy_entry
-        assert not dup_copy["ok"] and dup_copy["error"]["code"] == "profile_write_failed", dup_copy
-        assert not bad_id["ok"] and bad_id["error"]["code"] == "profile_invalid", bad_id
-        deleted_copy, = worker_exchange(worker, manifest, home, [
-            {"id": "rpc-delete-copy", "command": "manage_newer_profile", "params": {"action": "delete", "profileId": copy_entry["id"]}},
-        ])
-        assert deleted_copy["ok"] and deleted_copy["result"] == {"profiles": [{
-            "id": "opaque-future", "name": "Future profile", "updatedAt": "2026-01-01", "newerSchemaVersion": "9",
-        }]}, deleted_copy
+        assert exported["ok"] and base64.b64decode(exported["result"]["profileBytes"]) == future_bytes
         assert future.read_bytes() == future_bytes
     finally:
         future.unlink()

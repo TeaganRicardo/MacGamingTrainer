@@ -86,7 +86,7 @@ struct HostFeedbackDiagnosticsTest {
             TrainerBackendSession(client: BackendClient(process: BackendProcess(executableURL: missingScript)))
         }
         let session = missingSession()
-        let context = TrainerGameContext<StubModule>(
+        let context = FixtureGameContext<StubModule>(
             session: session,
             backendScriptURL: missingScript,
             logSink: logSink
@@ -239,7 +239,7 @@ struct HostFeedbackDiagnosticsTest {
                      "ephemeral feedback hid an unresolved runtime outcome")
 
         // 3. Host-rendered feedback overlay renders directly via TrainerHostView without Module.makeFeedback.
-        _ = AnyTrainerGameContext(context)
+        _ = context.content
         _ = gameLogDir
 
         // 4. TrainerDiagnosticsService owns log clear + single Swift JSON export scoped to LogSink.

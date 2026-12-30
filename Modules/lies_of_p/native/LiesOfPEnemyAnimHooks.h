@@ -61,25 +61,25 @@ static inline bool lop_enemy_anim_bindings_ok(const LOPEnemyAnimBindings *b) {
 }
 static inline bool lop_enemy_anim_same_npc(const LOPEnemyAnimScope *s) {
     const void *info=NULL;
-    return lop_item_field(s->npc,0xf38,&info,sizeof info)&&info&&info==s->info;
+    return lop_read_field(s->npc,0xf38,&info,sizeof info)&&info&&info==s->info;
 }
 static inline bool lop_enemy_anim_component(const LOPEnemyAnimScope *s,void *p,LOPEnemyAnimKind kind) {
     uint32_t flags=0;void *owner=NULL;
     return s->bindings->kind(p,kind)&&
-        lop_item_field(p,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)&&
+        lop_read_field(p,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)&&
         (flags&((1u<<24)|(1u<<25)))==(1u<<24)&&
-        lop_item_field(p,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)&&owner==s->npc;
+        lop_read_field(p,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)&&owner==s->npc;
 }
 static inline bool lop_enemy_anim_weapons(LOPEnemyAnimScope *s,bool capture) {
     const void *data=NULL;int32_t count=-1,capacity=-1;
-    if(!lop_item_field(s->manager,0x5d8,&data,sizeof data)||
-       !lop_item_field(s->manager,0x5e0,&count,sizeof count)||
-       !lop_item_field(s->manager,0x5e4,&capacity,sizeof capacity)||
+    if(!lop_read_field(s->manager,0x5d8,&data,sizeof data)||
+       !lop_read_field(s->manager,0x5e0,&count,sizeof count)||
+       !lop_read_field(s->manager,0x5e4,&capacity,sizeof capacity)||
        count<0||count>LOP_ENEMY_ANIM_MAX_WEAPONS||capacity<count||capacity>64||(!data&&count))return false;
     if(!capture&&(data!=s->weapon_data||count!=s->weapon_count))return false;
     for(int32_t i=0;i<count;i++) {
         MGTUnrealWeakObject weak={-1,0};
-        if(!lop_item_field(data,(size_t)i*sizeof weak,&weak,sizeof weak)||weak.index<0||weak.serial<=0)return false;
+        if(!lop_read_field(data,(size_t)i*sizeof weak,&weak,sizeof weak)||weak.index<0||weak.serial<=0)return false;
         if(!capture&&(weak.index!=s->weapons[i].index||weak.serial!=s->weapons[i].serial))return false;
         void *weapon=api.ue.weak_get(&weak);
         if(!weapon||!s->bindings->kind(weapon,LOP_ENEMY_ANIM_WEAPON)||
@@ -98,8 +98,8 @@ static inline bool lop_enemy_anim_current(LOPEnemyAnimScope *s) {
        !lop_enemy_anim_id(s->mesh,s->mesh_id)||!b->kind(s->npc,LOP_ENEMY_ANIM_NPC)||
        !lop_enemy_anim_same_npc(s)||!lop_enemy_anim_component(s,s->manager,LOP_ENEMY_ANIM_ACT_MGR)||
        !lop_enemy_anim_component(s,s->mesh,LOP_ENEMY_ANIM_MESH)||
-       !lop_item_field(s->npc,0x900,&manager,sizeof manager)||manager!=s->manager||b->manager(s->npc)!=manager||
-       !lop_item_field(s->npc,0x240,&mesh,sizeof mesh)||mesh!=s->mesh||
+       !lop_read_field(s->npc,0x900,&manager,sizeof manager)||manager!=s->manager||b->manager(s->npc)!=manager||
+       !lop_read_field(s->npc,0x240,&mesh,sizeof mesh)||mesh!=s->mesh||
        s->local.scope.player==s->npc||!b->same_world(s->npc,s->local.scope.world)||
        !b->same_world(s->local.scope.player,s->local.scope.world)||
        !b->enemy(s->npc,s->local.scope.player)||!b->living(s->npc)||b->protected_state(s->npc)||
@@ -108,8 +108,8 @@ static inline bool lop_enemy_anim_current(LOPEnemyAnimScope *s) {
     // method follows the final effect fence in compose_dispatch.
     return lop_enemy_anim_id(s->npc,s->npc_id)&&lop_enemy_anim_id(s->manager,s->manager_id)&&
         lop_enemy_anim_id(s->mesh,s->mesh_id)&&lop_enemy_anim_same_npc(s)&&
-        lop_item_field(s->npc,0x900,&manager,sizeof manager)&&manager==s->manager&&
-        lop_item_field(s->npc,0x240,&mesh,sizeof mesh)&&mesh==s->mesh&&
+        lop_read_field(s->npc,0x900,&manager,sizeof manager)&&manager==s->manager&&
+        lop_read_field(s->npc,0x240,&mesh,sizeof mesh)&&mesh==s->mesh&&
         lop_enemy_anim_component(s,s->manager,LOP_ENEMY_ANIM_ACT_MGR)&&
         lop_enemy_anim_component(s,s->mesh,LOP_ENEMY_ANIM_MESH)&&
         lop_stat_hook_current(&s->local)&&atomic_load(&lop_enemy_anim_factor_bits)==s->factor_bits;
@@ -123,10 +123,10 @@ static inline bool lop_enemy_anim_capture(const LOPEnemyAnimBindings *b,void *ma
     if(!lop_enemy_anim_bindings_ok(b)||!npc||!manager||!isfinite(delta)||delta<=0||
        !lop_enemy_anim_factor_valid(factor)||factor==1||!lop_item_base_scope(&s->local,&owner)||
        npc==owner.player||!b->kind(npc,LOP_ENEMY_ANIM_NPC)||
-       !lop_item_field(npc,0x240,&s->mesh,sizeof s->mesh)||!s->mesh||
+       !lop_read_field(npc,0x240,&s->mesh,sizeof s->mesh)||!s->mesh||
        !lop_enemy_anim_component(s,manager,LOP_ENEMY_ANIM_ACT_MGR)||
        !lop_enemy_anim_component(s,s->mesh,LOP_ENEMY_ANIM_MESH)||
-       !lop_item_field(npc,0xf38,&s->info,sizeof s->info)||!s->info)return false;
+       !lop_read_field(npc,0xf38,&s->info,sizeof s->info)||!s->info)return false;
     s->npc_id=mgt_unreal_identity(&api.ue,npc);s->manager_id=mgt_unreal_identity(&api.ue,manager);
     s->mesh_id=mgt_unreal_identity(&api.ue,s->mesh);
     return lop_enemy_anim_id(npc,s->npc_id)&&lop_enemy_anim_id(manager,s->manager_id)&&
@@ -210,22 +210,20 @@ __attribute__((used,noinline)) static float lop_enemy_anim_compose_entry(void *m
 __attribute__((used)) static int lop_install_enemy_anim_entries(uintptr_t image,uint64_t deadline) {
     if(!MGT_MAILBOX_ON_GAME_THREAD()||!image||image!=resident_image||image>UINTPTR_MAX-0x64c9000||
        (lop_enemy_anim_image&&lop_enemy_anim_image!=image)||!lop_item_bind_native(image))return INSTALL_FAILURE;
-    const uint32_t tick[]={0xaa1303e0,0x1e204100,0xaa1403e1,0x940004e1};
-    const uint32_t global[]={0x9110c001,0x94000df8,0x1e204008};
-    const uint32_t mesh[]={0x5298b588,0x72a6e4e8,0x1e270100,0x1e206908,0xf94007e8,0xbd08a108};
-    const uint32_t weapon[]={0x52800021,0x1e204100,0x940a9ac9};
-    const uint32_t montage[]={0xaa1303e0,0x1e204120,0xaa1603e1,0x94000d50};
     const uint32_t outer[]={0xd102c3ff,0x6d032beb,0x6d0423e9,0xa9056ffc};
     const uint32_t compose[]={0xd103c3ff,0x6d0633ed,0x6d072beb,0x6d0823e9};
-    if(!lop_item_exact_words(image,0x126a9a4,tick,4)||!lop_item_exact_words(image,0x126bd68,global,3)||
-       !lop_item_exact_words(image,0x126beb8,mesh,6)||!lop_item_exact_words(image,0x126bf08,weapon,3)||
-       !lop_item_exact_words(image,0x126c000,montage,4))return INSTALL_RESTART_REQUIRED;
+    const LOPCodeWitness witnesses[]={
+        {0x126a9a4,4,{0xaa1303e0,0x1e204100,0xaa1403e1,0x940004e1}},
+        {0x126bd68,3,{0x9110c001,0x94000df8,0x1e204008}},
+        {0x126beb8,6,{0x5298b588,0x72a6e4e8,0x1e270100,0x1e206908,0xf94007e8,0xbd08a108}},
+        {0x126bf08,3,{0x52800021,0x1e204100,0x940a9ac9}},
+        {0x126c000,4,{0xaa1303e0,0x1e204120,0xaa1603e1,0x94000d50}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
     lop_enemy_anim_image=image;
-    int rc=lop_item_pinned_install(image,LOP_ENEMY_ANIM_OUTER_RVA,outer,(uintptr_t)lop_enemy_anim_outer_entry,
-        &lop_enemy_anim_outer_resume,&lop_enemy_anim_outer_installed,deadline);
-    if(rc)return rc;
-    return lop_item_pinned_install(image,LOP_ENEMY_ANIM_COMPOSE_RVA,compose,(uintptr_t)lop_enemy_anim_compose_entry,
-        &lop_enemy_anim_compose_resume,&lop_enemy_anim_compose_installed,deadline);
+    const LOPEntryDescriptor entries[]={
+        {LOP_ENEMY_ANIM_OUTER_RVA, outer, (uintptr_t)lop_enemy_anim_outer_entry, &lop_enemy_anim_outer_resume, &lop_enemy_anim_outer_installed},
+        {LOP_ENEMY_ANIM_COMPOSE_RVA, compose, (uintptr_t)lop_enemy_anim_compose_entry, &lop_enemy_anim_compose_resume, &lop_enemy_anim_compose_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

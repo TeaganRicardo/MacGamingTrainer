@@ -678,7 +678,7 @@ struct DeclaredPackJourney {
         guard application.contexts.map(\.id) == ["reference_pack"],
               application.contexts[0].moduleVersion.hasPrefix("1.0.0-"),
               application.selectedGameID == "reference_pack",
-              let context = application.context(id: "reference_pack")?.typed(as: TrainerPackGame.self) else {
+              let context = application.context(id: "reference_pack") as? TrainerPackContext else {
             fail("Wrong packs opened: \(log)")
         }
         guard log.contains(where: { $0.hasPrefix("Game pack damaged refused:") && $0.contains("workbench.json") }),

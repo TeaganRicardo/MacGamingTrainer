@@ -57,7 +57,7 @@ private func requestCount(_ log: URL, _ command: String, sink: TrainerLogSink) t
         case lootPrice, cargoPrice, research, trust, serving, likes, charm, tips, otherSales, battery, damageMultiplier, itemCount
     }
     enum Gain: String { case moneyMultiplier, itemMultiplier }
-    let context: TrainerGameContext<TrainerPackGame>
+    let context: TrainerPackContext
     var actual: TrainerPackModel { context.model }
     var ready: Bool { actual.transportActionsEnabled && !context.backendStatus.requiresTargetRestart }
     var connected: Bool { actual.connected }
@@ -151,7 +151,7 @@ private struct DavePackHost {
                 TrainerTargetObservation(isRunning: true, launchGeneration: numeric ? 0 : 1, processIdentifier: getpid())
             })
             let logSink = TrainerLogSink(url: log)
-            let context = TrainerGameContext<TrainerPackGame>(identity: pack.identity, session: session,
+            let context = TrainerPackContext(identity: pack.identity, session: session,
                 logSink: logSink, targetMonitor: monitor, localization: localization,
                 makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: InMemoryDefaults()) })
             defer { session.stop() }
@@ -608,7 +608,7 @@ private struct DavePackHost {
             return
         }
         let monitor = TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) })
-        let context = TrainerGameContext<TrainerPackGame>(identity: pack.identity, session: session,
+        let context = TrainerPackContext(identity: pack.identity, session: session,
             logSink: TrainerLogSink(url: log), targetMonitor: monitor, localization: localization,
             makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: InMemoryDefaults()) })
         defer { session.stop() }

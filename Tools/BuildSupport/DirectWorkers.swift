@@ -226,10 +226,14 @@ enum DirectWorkers {
     static func run(_ command: String, _ args: [String]) throws -> Bool {
         switch command {
         case "prepare-worker-inputs":
-            guard args.count == 3 else { throw BuildToolError("prepare-worker-inputs ROOT ID BINDING") }
+            guard args.count == 3 || (args.count == 4 && args[1] == "--module-dir") else {
+                throw BuildToolError("prepare-worker-inputs ROOT ID|--module-dir MODULE BINDING")
+            }
             let root = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath()
-            let inputs = try inputs(root: root, id: args[1])
-            try inputs.binding.write(toFile: args[2], atomically: true, encoding: .utf8)
+            let inputs = args.count == 3
+                ? try inputs(root: root, id: args[1])
+                : try inputs(root: root, moduleDirectory: URL(fileURLWithPath: args[2]))
+            try inputs.binding.write(toFile: args.last!, atomically: true, encoding: .utf8)
             FileHandle.standardOutput.write(try JSONEncoder().encode(inputs.sources.map(\.path)))
         case "build-swift-workers":
             try buildSelection(args)

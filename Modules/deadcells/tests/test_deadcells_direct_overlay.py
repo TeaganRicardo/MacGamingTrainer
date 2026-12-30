@@ -30,6 +30,7 @@ from build_live_boot import (  # noqa: E402
     FILE_IO_FINDEXES,
     LiveUpdate,
 )
+from opcode_patch import splice  # noqa: E402
 from overlay_fields import EDITABLE, FACTOR_LOCKS, REQUEST_HEADER, RUN_LOCKS, SESSION_PLACEHOLDER, SET_METRIC_LOCK  # noqa: E402
 from hl_bytecode import (  # noqa: E402
     Bytecode,
@@ -465,6 +466,30 @@ def _shipped_overlay_functions():
 
 
 class DirectOverlayTests(unittest.TestCase):
+    def test_stock_branch_and_debug_relocation_at_splice(self):
+        # All signed relative edges, including forward and backward branches
+        # into the seam, survive a real Function splice at each stock opcode.
+        for anchor in range(5):
+            for source in range(5):
+                for target in range(6):
+                    ops = [Opcode("Nop", {}) for _ in range(5)]
+                    branch = Opcode("JAlways", {"offset": VarInt(target - source - 1)})
+                    ops[source] = branch
+                    debug = DebugInfo(b"", 5)
+                    debug.value = [(0, line) for line in range(5)]
+                    assignments = [(VarInt(0), VarInt(marker)) for marker in range(6)]
+                    function = Function(tIndex(0), VarInt(0), [tIndex(3)], ops, debug, assignments)
+                    function.regs.append(tIndex(3))
+                    splice(function, anchor, [Opcode("Nop", {}), Opcode("Nop", {})])
+                    relocated = source + 2 * (source >= anchor)
+                    self.assertIs(function.ops[relocated], branch)
+                    self.assertEqual(relocated + 1 + branch.df["offset"].value, target + 2 * (target > anchor))
+                    self.assertEqual(function.debuginfo.value, [(0, line) for line in
+                        [*range(anchor), anchor, anchor, *range(anchor, 5)]])
+                    self.assertEqual([marker.value for _, marker in function.assigns],
+                                     [marker + 2 * (marker > anchor) for marker in range(6)])
+                    self.assertEqual((function.nops.value, function.nregs.value), (7, 2))
+
     def test_shipped_health_debit_guards(self):
         # Execute the actual shipped recipe's two life debit sites, rather
         # than reimplementing trainer logic or checking an existing patch index.

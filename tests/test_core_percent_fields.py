@@ -5,17 +5,18 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import sys
+import shutil
+import tempfile
 from unittest import TestCase
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
-from command_metadata import load_command_rows, parse_command_contract  # noqa: E402
-from generate_module_commands import render_contract  # noqa: E402
+from command_metadata import load_command_rows  # noqa: E402
+from native_build_tool import native_run  # noqa: E402
 
 def check_reference_numeric_contract():
     manifest_path = ROOT / "ContractFixtures/reference_module/module.json"
-    spec = parse_command_contract(json.loads(manifest_path.read_text(encoding="utf-8")))
     rows = load_command_rows(manifest_path)
     keys = ("meaning", "basis", "unit", "storageUnit", "step", "neutral",
             "clear", "toggleId", "precision", "rounding", "lock")
@@ -66,7 +67,11 @@ def check_reference_numeric_contract():
         modified = deepcopy(rows)
         control = next(item for row in modified for item in row.get("controls", ()) if item["id"] == identity)
         control["numeric"].update(changed)
-        render_contract(spec, modified)
+        with tempfile.TemporaryDirectory(prefix="mgt-reference-numeric-") as directory:
+            module = Path(directory) / "reference"
+            shutil.copytree(manifest_path.parent, module)
+            (module / "commands.json").write_text(json.dumps(modified))
+            native_run(ROOT, "prepare-worker-inputs", ROOT, "--module-dir", module, Path(directory) / "binding.swift")
         with TestCase().assertRaisesRegex(AssertionError, rf"reference_fixture {identity} .*: {rule}; expected .* got"):
             audit(modified)
 

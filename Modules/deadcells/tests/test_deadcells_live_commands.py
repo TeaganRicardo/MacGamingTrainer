@@ -1557,6 +1557,8 @@ def build_live_commands_fixture(work):
     sources = [
         WORKER / "DeadCellsLiveFields.swift", WORKER / "DeadCellsLiveObservation.swift",
         WORKER / "DeadCellsLivePayload.swift", WORKER / "DeadCellsLiveReceipt.swift",
+        Path(__file__).with_name("fixtures") / "ObservationProjection.swift",
+        Path(__file__).with_name("fixtures") / "DeadCellsFixtureState.swift",
         WORKER / "DeadCellsLiveCommands.swift", WORKER / "DeadCellsPreferences.swift",
         ROOT / "Sources/Backend/State/WorkerMailboxLifecycle.swift",
         WORKER / "DeadCellsPackSession.swift", WORKER / "DeadCellsPackWorkbench.swift",
@@ -1795,9 +1797,9 @@ def check_commands(binary, work):
     assert live["headSelection"]["currentID"] == "BaseFlame"
     assert [choice["id"] for choice in live["headSelection"]["choices"]] == [
         "BaseFlame", "FreeFlame", "PremiumFlame"]
-    # A second read with the same wardrobe owner does not repeat the selections.
+    # Same exact wardrobe owner keeps the same choices in the typed projection.
     repeated = harness.ok("live_state")["result"]["live"]
-    assert "outfitSelection" not in repeated and "headSelection" not in repeated
+    assert repeated["outfitSelection"] == live["outfitSelection"] and repeated["headSelection"] == live["headSelection"]
     assert repeated["collectorSelection"]["choice"]["id"] == "QuickSword"
     assert repeated["wardrobeWitness"] == {
         "generation": 61, "outfitID": "SkinBase", "headID": "BaseFlame"}

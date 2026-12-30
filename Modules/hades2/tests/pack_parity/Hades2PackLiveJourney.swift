@@ -19,7 +19,7 @@ enum Hades2PackLiveJourney {
         journey.checkEditorLayouts(model, state: state, lines: ["exactBoons": exact, "traitManagement": effects])
     }
 
-    static func run(_ journey: MountedPackParity, signed: TrainerGameContext<TrainerPackGame>) throws {
+    static func run(_ journey: MountedPackParity, signed: TrainerPackContext) throws {
         let fixture = journey.home.appendingPathComponent("Hades2PackFixtures/live", isDirectory: true)
         let scene = fixture.appendingPathComponent("game.json")
         func game() -> [String: Any] {
@@ -42,7 +42,7 @@ enum Hades2PackLiveJourney {
         let process = BackendProcess(executableURL: fixture.appendingPathComponent("hades2-worker"))
         let session = signed.session.mountedFixtureSession(process: process, ownershipDirectory: fixture)
         defer { session.stop(suppressTerminationError: true) }
-        let context = TrainerGameContext<TrainerPackGame>(
+        let context = TrainerPackContext(
             identity: signed.identity, session: session,
             logSink: TrainerLogSink(url: fixture.appendingPathComponent("host.log")), targetMonitor: monitor,
             makeModel: { TrainerPackModel(workbench: signed.model.workbench, commands: signed.model.commands,

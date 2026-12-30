@@ -563,7 +563,7 @@ private struct TrainerSaveEditorFieldRow: View {
 
     private func isUnsetOrBool(_ value: TrainerSaveEditorJSONValue?) -> Bool {
         guard let value else { return true }
-        switch value {
+        switch value.wire {
         case .null, .bool:
             return true
         default:
@@ -625,7 +625,7 @@ private struct TrainerSaveEditorFieldRow: View {
                         .padding(.horizontal, theme.rowHorizontalPadding)
                 }
             }
-            if !row.typedText, case .some(.string(let content)) = effectiveValue,
+            if !row.typedText, case .some(.string(let content)) = effectiveValue?.wire,
                content.count > 80 || content.contains("\n") {
                 Text(content)
                     .font(.caption)
@@ -690,7 +690,7 @@ private struct TrainerSaveEditorFieldRow: View {
             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
             .help(warningHelp ?? "")
         } else if row.valueType == "boolean", isUnsetOrBool(effectiveValue) {
-            let enabled: Bool = if case .some(.bool(let value)) = effectiveValue { value } else { false }
+            let enabled: Bool = if case .some(.bool(let value)) = effectiveValue?.wire { value } else { false }
             TrainerToggleControl(
                 title: row.name,
                 isOn: enabled,
@@ -1070,7 +1070,7 @@ private struct TrainerSaveJSONSheet: View {
         }
         .onAppear {
             appending = action?.operation == "append" || (!row.operations.contains("set") && row.operations.contains("append"))
-            if appending, let value = action?.value, case .object(let pair) = value {
+            if appending, let pair = action?.value?.object {
                 appendKey = (pair["key"] ?? .null).jsonText
                 json = (pair["value"] ?? .null).jsonText
             } else {

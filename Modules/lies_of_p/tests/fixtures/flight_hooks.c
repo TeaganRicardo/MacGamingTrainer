@@ -30,7 +30,7 @@ static struct {
     struct {void *(*get_class)(void *);bool (*is_child)(void *,void *);} ue;
     struct {int player_class;} stats;
 } api = {{get_class,is_child},{4}};
-static bool lop_movement_field(const void *obj,size_t offset,void *out,size_t size) {
+static bool lop_read_field(const void *obj,size_t offset,void *out,size_t size) {
     if (!obj) return false;
     memcpy(out,(const uint8_t *)obj+offset,size);
     return true;

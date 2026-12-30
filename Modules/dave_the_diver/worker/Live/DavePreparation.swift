@@ -74,7 +74,7 @@ struct DavePreparation {
         case .stock, .missing:
             return false
         case .prepared, .repair:
-            try plugin.change(install: false, stopped: stopped)
+            try plugin.restore(stopped: stopped)
             return true
         case .conflict:
             throw DaveUnityPlugin.conflict

@@ -43,7 +43,7 @@ static bool lop_item_base_scope(LOPStatHookScope *s,LOPEventOwner *owner){
 static bool lop_stat_effect_current(LOPEventBinding b,uint32_t bit){
     return on_thread&&live&&!memcmp(&b,&binding,sizeof b)&&(atomic_load(&lop_stat_effects)&bit);
 }
-static bool lop_item_field(const void *obj,size_t off,void *out,size_t len){
+static bool lop_read_field(const void *obj,size_t off,void *out,size_t len){
     const struct {const void *p;size_t n;} ranges[]={
         {player,sizeof player},{npc,sizeof npc},{manager,sizeof manager},{mesh,sizeof mesh},
         {weapon,sizeof weapon},{info,sizeof info},{foreign,sizeof foreign},{weapon_slots,sizeof weapon_slots}};

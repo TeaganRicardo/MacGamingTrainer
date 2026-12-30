@@ -52,11 +52,11 @@ static inline bool lop_hit_field_offset(void *node,void *field,const char *name,
     int32_t dimension=0,width=0,extent=0;
     if(!field || !node || !key ||
        ((void*(*)(void*,uint64_t))(resident_image+0x1dbc604))(node,key)!=field ||
-       !lop_item_field(field,8,&cls,8) || cls!=((void*(*)(void))(resident_image+type))() ||
-       !lop_item_field(field,0x34,&dimension,4) || dimension!=1 ||
-       !lop_item_field(field,0x38,&width,4) || width!=size ||
-       !lop_item_field(field,0x4c,offset,4) || *offset<0 ||
-       !lop_item_field(node,0x58,&extent,4) || extent<=0 || extent>1048576 || *offset>extent-size)
+       !lop_read_field(field,8,&cls,8) || cls!=((void*(*)(void))(resident_image+type))() ||
+       !lop_read_field(field,0x34,&dimension,4) || dimension!=1 ||
+       !lop_read_field(field,0x38,&width,4) || width!=size ||
+       !lop_read_field(field,0x4c,offset,4) || *offset<0 ||
+       !lop_read_field(node,0x58,&extent,4) || extent<=0 || extent>1048576 || *offset>extent-size)
        return false;
     return ((void*(*)(void*))(resident_image+0x1d6f46c))(field)==node;
 }
@@ -71,17 +71,17 @@ static inline bool lop_hit_query(LOPHitQuery *q,void *frame,void *component,
     void *outer=NULL;
     if(!component||!frame||size>sizeof bytes||size<LOP_HIT_MATH_ARGS||
        start>LOP_HIT_SCRIPT_SIZE-size||end<start+LOP_HIT_MATH_ARGS||end>start+size||
-       !lop_item_field(frame,0x10,&f,sizeof f)||f.component!=component||!f.node||!f.locals||
-       !lop_item_field(f.node,0x60,&script,sizeof script)||!script.data||
+       !lop_read_field(frame,0x10,&f,sizeof f)||f.component!=component||!f.node||!f.locals||
+       !lop_read_field(f.node,0x60,&script,sizeof script)||!script.data||
        script.count!=LOP_HIT_SCRIPT_SIZE||script.capacity<script.count||script.capacity>4194304||
        script.data>UINTPTR_MAX-(uintptr_t)script.capacity||
        f.code!=script.data+(final?end:start+LOP_HIT_MATH_ARGS)||
        !lop_structural_class(&api,f.node,0x1cf09bc)||
-       !lop_item_field(f.node,0x20,&outer,sizeof outer)||outer!=api.ue.get_class(component)||
-       !lop_item_field(f.node,0x18,&name,8)||!name||
+       !lop_read_field(f.node,0x20,&outer,sizeof outer)||outer!=api.ue.get_class(component)||
+       !lop_read_field(f.node,0x18,&name,8)||!name||
        name!=lop_item_native_find("ExecuteUbergraph_BP_HitProcComponent")||
-       !lop_item_field((void*)script.data,start,bytes,size)||!lop_hit_math_shape(bytes)||
-       !lop_item_field((void*)lop_hit_ptr(bytes,11),0xd8,&native,sizeof native)||
+       !lop_read_field((void*)script.data,start,bytes,size)||!lop_hit_math_shape(bytes)||
+       !lop_read_field((void*)lop_hit_ptr(bytes,11),0xd8,&native,sizeof native)||
        native!=resident_image+exec_rva)return false;
     if(final)return q->frame.node==f.node&&q->frame.component==f.component&&q->frame.locals==f.locals&&
         q->script.data==script.data&&q->script.capacity==script.capacity&&!memcmp(q->shape,bytes,size);

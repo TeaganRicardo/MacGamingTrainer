@@ -10,14 +10,7 @@ struct DeadCellsLiveObservation: Equatable {
         let value: DeadCellsLiveValue
         let editable: Bool
 
-        var json: [String: Any] {
-            [
-                "id": field.id, "category": field.category, "titleKey": field.titleKey,
-                "nativeName": NSNull(), "kind": field.kind.rawValue,
-                "minimum": field.minimum.map(\.json) ?? NSNull(), "maximum": field.maximum.map(\.json) ?? NSNull(),
-                "value": value.json, "editable": editable,
-            ]
-        }
+
     }
 
     struct RuneGrant: Equatable {
@@ -137,6 +130,51 @@ struct DeadCellsLiveObservation: Equatable {
     /// reported; the payload turns them into catalog choices.
     var blueprintDiscovery: [String]?
 
+    static func isIdentifier(_ value: String) -> Bool {
+        !value.isEmpty && value != "-" && !value.contains(",") && !value.contains(":")
+    }
+
+    /// Comma-separated identifiers may contain the documented "-" placeholder.
+    private static func identifiers(_ raw: String) -> [String]? {
+        let parts = raw.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+        guard parts.allSatisfy({ $0 == "-" || isIdentifier($0) }) else { return nil }
+        return parts.filter { $0 != "-" }
+    }
+
+    private enum MissingValue: Error { case invalid }
+
+    private static func optionalInt(_ token: String) throws -> Int? {
+        if token == "-" { return nil }
+        guard let value = Int(token) else { throw MissingValue.invalid }
+        return value
+    }
+
+    private static func boolean(_ token: String) -> Bool? {
+        switch token {
+        case "true": return true
+        case "false": return false
+        default: return nil
+        }
+    }
+
+    /// The observed value of one field row, nil when the row is absent.
+    func fieldValue(_ id: String) -> DeadCellsLiveValue? {
+        rows.first { $0.field.id == id }?.value
+    }
+
+    /// The comma-separated detail identifiers, dropping the "-" placeholder
+    /// (the adapter's `_identifiers`).
+    static func detailIdentifiers(_ raw: String) -> [String] {
+        raw.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            .filter { !$0.isEmpty && $0 != "-" }
+    }
+
+    /// A decoded receipt is not itself a successful status observation.
+    var confirmsStatus: Bool { outcome == "-" || outcome == "blocked" }
+
+}
+
+extension DeadCellsLiveObservation {
     /// Decode the fixed base and, for the current overlay, its typed lock trailer.
     init?(tokens: [String], sequence: UInt64) {
         if (Self.tokenCount + 1...Self.tokenCount + 2).contains(tokens.count) {
@@ -272,103 +310,6 @@ struct DeadCellsLiveObservation: Equatable {
         blueprintDiscovery = nil
     }
 
-    static func isIdentifier(_ value: String) -> Bool {
-        !value.isEmpty && value != "-" && !value.contains(",") && !value.contains(":")
-    }
-
-    /// Comma-separated identifiers may contain the documented "-" placeholder.
-    private static func identifiers(_ raw: String) -> [String]? {
-        let parts = raw.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-        guard parts.allSatisfy({ $0 == "-" || isIdentifier($0) }) else { return nil }
-        return parts.filter { $0 != "-" }
-    }
-
-    private enum MissingValue: Error { case invalid }
-
-    private static func optionalInt(_ token: String) throws -> Int? {
-        if token == "-" { return nil }
-        guard let value = Int(token) else { throw MissingValue.invalid }
-        return value
-    }
-
-    private static func boolean(_ token: String) -> Bool? {
-        switch token {
-        case "true": return true
-        case "false": return false
-        default: return nil
-        }
-    }
-
-    /// The observed value of one field row, nil when the row is absent.
-    func fieldValue(_ id: String) -> DeadCellsLiveValue? {
-        rows.first { $0.field.id == id }?.value
-    }
-
-    /// The comma-separated detail identifiers, dropping the "-" placeholder
-    /// (the adapter's `_identifiers`).
-    static func detailIdentifiers(_ raw: String) -> [String] {
-        raw.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-            .filter { !$0.isEmpty && $0 != "-" }
-    }
-
-    /// Only the normal status markers may produce a ready read snapshot.
-    /// An opaque detail or a well-formed set of fields does not confirm an outcome.
-    func confirmedJSON(pid: Int32) -> [String: Any]? {
-        guard outcome == "-" || outcome == "blocked" else { return nil }
-        return json(pid: pid)
-    }
-
-    /// The live state for a decoded receipt whose outcome the caller has
-    /// already classified against the command it issued.
-    func json(pid: Int32) -> [String: Any] {
-        var live: [String: Any] = [
-            "phase": "ready", "pid": Int(pid), "runId": runID,
-            "rows": rows.map(\.json),
-            "permanentRunes": [
-                "profileGeneration": permanentRunes.profileGeneration,
-                "grants": permanentRunes.grants.map {
-                    ["id": $0.id, "available": $0.available, "owned": $0.owned, "active": $0.active] as [String: Any]
-                },
-            ],
-            "loadout": loadout.map { item in
-                [
-                    "slot": item.slot, "token": item.token, "itemId": item.itemID, "level": item.level,
-                    "affixes": item.affixes, "inactiveAffixes": item.inactiveAffixes,
-                    "compatibleAffixes": item.compatibleAffixes,
-                ] as [String: Any]
-            },
-            "collectorSelection": collectorSelection.map { selection -> Any in
-                [
-                    "menuID": selection.menuID, "id": selection.id, "cost": selection.cost,
-                    "investedCells": selection.investedCells, "unlocked": selection.unlocked,
-                    "available": selection.available,
-                ] as [String: Any]
-            } ?? NSNull(),
-            "wardrobeWitness": wardrobeWitness.map { witness -> Any in
-                ["generation": witness.generation, "outfitID": witness.outfitID, "headID": witness.headID]
-            } ?? NSNull(),
-            "ammunition": ammunition.mapValues {
-                ["current": $0.current, "capacity": $0.capacity, "token": $0.token] as [String: Any]
-            },
-            "mutations": mutations,
-            "ownedDlc": ownedDLC,
-            "encounter": [
-                "sceneId": encounter.sceneID, "levelId": encounter.levelID,
-                "remainingEnemies": Self.optional(encounter.remainingEnemies),
-                "totalEnemies": Self.optional(encounter.totalEnemies),
-                "mapRevealed": encounter.mapRevealed,
-                "shopRerollAvailable": encounter.shopRerollAvailable,
-            ] as [String: Any],
-            "spawnedItem": Self.optional(spawnedItem),
-            "spawnedLevel": Self.optional(spawnedLevel),
-        ]
-        live["metricLocks"] = metricLocks
-        live["metricOwner"] = metricOwner.map { Int($0) }
-        if let blueprintDiscovery { live["blueprintDiscovery"] = ["choiceIDs": blueprintDiscovery] }
-        return live
-    }
-
-    private static func optional(_ value: Any?) -> Any { value ?? NSNull() }
 }
 
 private extension DeadCellsLiveFieldKind {
@@ -576,7 +517,7 @@ extension DeadCellsLiveObservation {
         }
     }
 
-    private var effectsReadBackAsCleared: Bool {
+    var effectsReadBackAsCleared: Bool {
         let toggleFields = DeadCellsLiveFields.preferenceFlags + ["extraJumpsOverridden"]
         let factors = ["gameSpeed", "movementSpeed", "damageMultiplier", "cellsMultiplier"]
         return metricLocks?.values.contains(where: { $0 > 0 }) != true &&

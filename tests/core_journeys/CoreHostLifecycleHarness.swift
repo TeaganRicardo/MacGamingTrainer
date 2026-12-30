@@ -773,12 +773,12 @@ struct Runner {
             localization: TrainerLocalizationStore? = nil,
             backendScriptURL: URL? = nil,
             targetMonitor: TrainerTargetProcessMonitor? = nil
-        ) -> TrainerGameContext<Module> {
+        ) -> FixtureGameContext<Module> {
             let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
                 executableURL: pythonURL, argumentsPrefix: ["-u"], forceKillDelay: 0.05
             )))
             let log = TrainerLogSink(url: workerURL.deletingLastPathComponent().appendingPathComponent(UUID().uuidString))
-            return TrainerGameContext<Module>(session: session, backendScriptURL: backendScriptURL ?? workerURL,
+            return FixtureGameContext<Module>(session: session, backendScriptURL: backendScriptURL ?? workerURL,
                 logSink: log, targetMonitor: targetMonitor, localization: localization) { _ in model }
         }
 
@@ -1485,7 +1485,7 @@ struct Runner {
                 )
                 hostViewWindow.isReleasedWhenClosed = false
                 let hostViewHosting = NSHostingView(
-                    rootView: TrainerHostView(context: context)
+                    rootView: context.content
                         .environmentObject(stepLocalization)
                         .trainerTheme(.standard)
                 )

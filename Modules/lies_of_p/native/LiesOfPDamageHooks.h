@@ -132,15 +132,12 @@ static inline bool lop_damage_set_one_hit(bool enabled) {
 }
 static inline bool lop_damage_one_hit_enabled(void) {return atomic_load(&lop_damage_one_hit);}
 
-static bool lop_damage_read(const void *base,size_t off,void *value,size_t size) {
-    return base&&(uintptr_t)base<=UINTPTR_MAX-off&&size<=UINTPTR_MAX-((uintptr_t)base+off)&&
-        readSelf((uintptr_t)base+off,value,size);
-}
+#include "Unreal/NativeField.h"
 static bool lop_damage_class(void *obj,uintptr_t cls) {
     uintptr_t image=lop_damage_bound_image(),header=0,raw_class=0,class_header=0;
-    if(!image || !lop_damage_read(obj,0,&header,sizeof header)||!header||
-       !lop_damage_read(obj,0x10,&raw_class,sizeof raw_class)||!raw_class||
-       !lop_damage_read((const void*)raw_class,0,&class_header,sizeof class_header)||!class_header||
+    if(!image || !lop_read_span(obj,0,&header,sizeof header)||!header||
+       !lop_read_span(obj,0x10,&raw_class,sizeof raw_class)||!raw_class||
+       !lop_read_span((const void*)raw_class,0,&class_header,sizeof class_header)||!class_header||
        !mgt_unreal_identity(&api.ue,obj))return false;
     void *actual=api.ue.get_class(obj),*expected=((void *(*)(void))(image+cls))();
     return (uintptr_t)actual==raw_class&&expected&&api.ue.is_child(actual,expected);
@@ -155,11 +152,11 @@ static bool lop_damage_context_class(void *context) {
     // context, never from a name search or arbitrary external pointer.
     uint64_t class_name=0,package_name=0;
     void *package=NULL;
-    if(!lop_damage_read(actual,0x18,&class_name,sizeof class_name)||
-       !lop_damage_read(actual,0x20,&package,sizeof package)||
+    if(!lop_read_span(actual,0x18,&class_name,sizeof class_name)||
+       !lop_read_span(actual,0x20,&package,sizeof package)||
        !lop_structural_class(&api,actual,0x3eec63c)|| // UBlueprintGeneratedClass
        !lop_structural_class(&api,package,0x1db7550)|| // UPackage
-       !lop_damage_read(package,0x18,&package_name,sizeof package_name))return false;
+       !lop_read_span(package,0x18,&package_name,sizeof package_name))return false;
     static uint64_t expected_class,expected_package;
     if(!expected_class||!expected_package) {
         uint64_t cls=0,pkg=0;
@@ -177,7 +174,7 @@ static bool lop_damage_npc(void *actor) {return lop_damage_class(actor,0x192079c
 static bool lop_damage_projectile(void *actor) {return lop_damage_class(actor,0x196d60c);}
 static void *lop_damage_projectile_owner(void *actor) {
     void *owner=NULL;
-    return lop_damage_projectile(actor)&&lop_damage_read(actor,0x208,&owner,sizeof owner)&&
+    return lop_damage_projectile(actor)&&lop_read_span(actor,0x208,&owner,sizeof owner)&&
         lop_damage_character(owner)?owner:NULL;
 }
 static bool lop_damage_world(void *actor,void *world) {
@@ -188,18 +185,18 @@ static bool lop_damage_actor_component(void *actor,void *component,uintptr_t cls
     uint32_t flags=0;void *owner=NULL;
     if(cls==0x17ea3c8)return lop_stock_act_manager(actor,component);
     return lop_structural_class(&api,component,cls)&&
-        lop_damage_read(component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)&&
-        lop_damage_read(component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)&&owner==actor&&
+        lop_read_span(component,LOP_STAT_COMPONENT_FLAGS_OFFSET,&flags,sizeof flags)&&
+        lop_read_span(component,LOP_STAT_COMPONENT_OWNER_OFFSET,&owner,sizeof owner)&&owner==actor&&
         (flags&((1u<<24)|(1u<<25)))==(1u<<24);
 }
 static bool lop_damage_hp(void *actor,int32_t *hp,int32_t *maximum) {
     void *component=NULL,*list=NULL;MGTUnrealWeakObject weak={-1,0};
     if(!hp||!maximum||!lop_damage_character(actor)||api.stats.is_dead(actor)||
-       !lop_damage_read(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
+       !lop_read_span(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
        !lop_damage_actor_component(actor,component,0x19acdd4)||
-       !lop_damage_read(component,0xb0,&weak,sizeof weak)||weak.index<0||!weak.serial||
+       !lop_read_span(component,0xb0,&weak,sizeof weak)||weak.index<0||!weak.serial||
        api.ue.weak_get(&weak)!=actor||api.stats.stat_component(actor)!=component||
-       !lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&list,sizeof list)||
+       !lop_read_span(component,LOP_STAT_COMPONENT_LIST_OFFSET,&list,sizeof list)||
        !lop_structural_class(&api,list,0x19ac364))return false;
     LOPStatValue current;LOPStatsOwner owner={component,list};
     uint64_t actor_id=mgt_unreal_identity(&api.ue,actor),component_id=mgt_unreal_identity(&api.ue,component),
@@ -210,9 +207,9 @@ static bool lop_damage_hp(void *actor,int32_t *hp,int32_t *maximum) {
         wc={(int32_t)(uint32_t)component_id,(int32_t)(component_id>>32)},
         wl={(int32_t)(uint32_t)list_id,(int32_t)(list_id>>32)};
     if(api.ue.weak_get(&wa)!=actor||api.ue.weak_get(&wc)!=component||api.ue.weak_get(&wl)!=list||
-       !lop_damage_read(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&final_component,sizeof final_component)||
+       !lop_read_span(actor,LOP_PAWN_STAT_COMPONENT_OFFSET,&final_component,sizeof final_component)||
        final_component!=component||!lop_damage_actor_component(actor,component,0x19acdd4)||
-       !lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&final_list,sizeof final_list)||
+       !lop_read_span(component,LOP_STAT_COMPONENT_LIST_OFFSET,&final_list,sizeof final_list)||
        final_list!=list||api.stats.is_dead(actor))return false;
     *hp=current.current;*maximum=current.maximum;return true;
 }
@@ -240,23 +237,23 @@ static bool lop_damage_read_witness_for(LOPNativeDamageScope *scope,LOPOrdinaryH
     MGTUnrealWeakObject weak={-1,0};
     const void *row=NULL,*npc_info=NULL;
     *w=(LOPOrdinaryHitWitness){.received_actor=scope->actor};
-    if(!lop_damage_read(scope->params,0,&weak,sizeof weak)||weak.index<0||!weak.serial||
+    if(!lop_read_span(scope->params,0,&weak,sizeof weak)||weak.index<0||!weak.serial||
        api.ue.weak_get(&weak)!=scope->context||
        !lop_damage_context_class(scope->context)||
-       !lop_damage_read(scope->params,0x10,&w->attacker,sizeof w->attacker)||
-       !lop_damage_read(scope->params,0x18,&w->skill,sizeof w->skill)||
-       !lop_damage_read(scope->params,0xc8,&w->flags,sizeof w->flags)||
-       !lop_damage_read(scope->context,0x28,&w->context_attacker,sizeof w->context_attacker)||
-       !lop_damage_read(scope->context,0x30,&w->context_victim,sizeof w->context_victim)||
-       !lop_damage_read(scope->context,0x2d8,&w->context_skill,sizeof w->context_skill)||
+       !lop_read_span(scope->params,0x10,&w->attacker,sizeof w->attacker)||
+       !lop_read_span(scope->params,0x18,&w->skill,sizeof w->skill)||
+       !lop_read_span(scope->params,0xc8,&w->flags,sizeof w->flags)||
+       !lop_read_span(scope->context,0x28,&w->context_attacker,sizeof w->context_attacker)||
+       !lop_read_span(scope->context,0x30,&w->context_victim,sizeof w->context_victim)||
+       !lop_read_span(scope->context,0x2d8,&w->context_skill,sizeof w->context_skill)||
        // The actual hit-context reflected SetBit writers at 18cdbc4,d4,e4,f4
        // set GuardSucceed/PerfectGuardSucceed/GuardBreak/GuardReflect here.
        // Params bIsGuarding alone is not a complete negative guard proof.
-       !lop_damage_read(scope->context,0x800,&w->processed_guard,sizeof w->processed_guard)||
-       !lop_damage_read(scope->context,0x2e0,&row,sizeof row)||row!=scope->row||
-       !lop_damage_read(row,0x28,&w->row_skill,sizeof w->row_skill)||
-       !lop_damage_read(row,0x30,&w->skill_type,sizeof w->skill_type)||
-       !lop_damage_read(scope->npc,0xf38,&npc_info,sizeof npc_info)||npc_info!=scope->npc_info)return false;
+       !lop_read_span(scope->context,0x800,&w->processed_guard,sizeof w->processed_guard)||
+       !lop_read_span(scope->context,0x2e0,&row,sizeof row)||row!=scope->row||
+       !lop_read_span(row,0x28,&w->row_skill,sizeof w->row_skill)||
+       !lop_read_span(row,0x30,&w->skill_type,sizeof w->skill_type)||
+       !lop_read_span(scope->npc,0xf38,&npc_info,sizeof npc_info)||npc_info!=scope->npc_info)return false;
     // A source may attack during its own i-frames. Protection belongs to the
     // receiving actor and must not disable the player's outgoing/incoming policy.
     w->protected_state=lop_damage_protected(scope->actor);
@@ -265,13 +262,13 @@ static bool lop_damage_read_witness_for(LOPNativeDamageScope *scope,LOPOrdinaryH
     // A skill that ignores i-frames is still a real HP debit. Preserve its
     // hit feedback and guard break; only the HP consumption is skipped.
     uint8_t ignore_dead=1,ignore_grabbed=1,guard=0,perfect=0,paralyze=1,original_flags=3,following_part=1;
-    if(!lop_damage_read(row,0x8f,&ignore_dead,1)||ignore_dead||
-       !lop_damage_read(row,0x96,&ignore_grabbed,1)||ignore_grabbed||
-       !lop_damage_read(scope->context,0x228,&guard,1)||guard>1||
-       !lop_damage_read(scope->context,0x229,&perfect,1)||perfect>1||
-       !lop_damage_read(scope->context,0x22a,&paralyze,1)||paralyze||
-       !lop_damage_read(scope->context,0x230,&original_flags,1)||(original_flags&3)||
-       !lop_damage_read(scope->context,0x270,&following_part,1)||(following_part&1)||
+    if(!lop_read_span(row,0x8f,&ignore_dead,1)||ignore_dead||
+       !lop_read_span(row,0x96,&ignore_grabbed,1)||ignore_grabbed||
+       !lop_read_span(scope->context,0x228,&guard,1)||guard>1||
+       !lop_read_span(scope->context,0x229,&perfect,1)||perfect>1||
+       !lop_read_span(scope->context,0x22a,&paralyze,1)||paralyze||
+       !lop_read_span(scope->context,0x230,&original_flags,1)||(original_flags&3)||
+       !lop_read_span(scope->context,0x270,&following_part,1)||(following_part&1)||
        ((guard||perfect)&&!(w->processed_guard&0x38u)))return false;
     return lop_damage_native_health_hit(*w);
 }
@@ -340,7 +337,7 @@ static bool lop_damage_health_current(void *raw){return lop_damage_scope_current
 static bool lop_damage_capture_for(void *actor,const void *params,uintptr_t lr,LOPNativeDamageScope *scope,bool health) {
     if(!actor||!params||!lop_damage_hook_ready())return false;
     uintptr_t image=lop_damage_image,vptr=0;
-    if(!lop_damage_read(actor,0,&vptr,sizeof vptr))return false;
+    if(!lop_read_span(actor,0,&vptr,sizeof vptr))return false;
     bool npc=vptr==image+LOP_DAMAGE_NPC_VPTR;
     if(!npc&&vptr!=image+LOP_DAMAGE_PC_VPTR)return false;
     if(!lop_damage_native_base_call(image,lr,npc)||
@@ -350,11 +347,11 @@ static bool lop_damage_capture_for(void *actor,const void *params,uintptr_t lr,L
         .one_hit=lop_damage_one_hit_enabled()};
     if(!health&&scope->attack_bits==UINT32_C(0x3f800000)&&scope->defense_bits==UINT32_C(0x3f800000)&&
        (!scope->one_hit||!npc))return false;
-    if(health){int32_t amount=0;if(!lop_damage_read(params,8,&amount,4)||amount<=0)return false;}
+    if(health){int32_t amount=0;if(!lop_read_span(params,8,&amount,4)||amount<=0)return false;}
     void *local=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
     LOPEventOwner owner;
     if(!local||!lop_stat_hook_scope(&scope->local,api.stats.stat_component(local),&owner))return false;
-    if(!lop_damage_read(params,0x10,&scope->attacker,sizeof scope->attacker)||!scope->attacker)return false;
+    if(!lop_read_span(params,0x10,&scope->attacker,sizeof scope->attacker)||!scope->attacker)return false;
     scope->instigator=lop_damage_character(scope->attacker)?scope->attacker:
         lop_damage_projectile_owner(scope->attacker);
     if(!scope->instigator||!lop_damage_character(actor)||scope->instigator==actor)return false;
@@ -362,11 +359,11 @@ static bool lop_damage_capture_for(void *actor,const void *params,uintptr_t lr,L
     else if(!npc&&actor==local&&lop_damage_npc(scope->instigator))scope->npc=scope->instigator;
     else return false;
     MGTUnrealWeakObject weak={-1,0};
-    if(!lop_damage_read(params,0,&weak,sizeof weak)||weak.index<0||!weak.serial)return false;
+    if(!lop_read_span(params,0,&weak,sizeof weak)||weak.index<0||!weak.serial)return false;
     scope->context=api.ue.weak_get(&weak);
     if(!lop_damage_context_class(scope->context)||
-       !lop_damage_read(scope->context,0x2e0,&scope->row,sizeof scope->row)||!scope->row||
-       !lop_damage_read(scope->npc,0xf38,&scope->npc_info,sizeof scope->npc_info)||!scope->npc_info)return false;
+       !lop_read_span(scope->context,0x2e0,&scope->row,sizeof scope->row)||!scope->row||
+       !lop_read_span(scope->npc,0xf38,&scope->npc_info,sizeof scope->npc_info)||!scope->npc_info)return false;
     scope->actor_id=mgt_unreal_identity(&api.ue,actor);
     scope->attacker_id=mgt_unreal_identity(&api.ue,scope->attacker);
     scope->instigator_id=mgt_unreal_identity(&api.ue,scope->instigator);
@@ -395,13 +392,13 @@ static bool lop_damage_defeat_context(void *attacker,void *source,void *victim) 
     void *component=NULL,*list=NULL;MGTUnrealWeakObject weak={-1,0};
     uint8_t floor=1,blocked=1;uint64_t code=0;
     if(!lop_damage_read_witness(s,&current)||
-       !lop_damage_read(victim,0xee0,&floor,sizeof floor)||floor||
-       !lop_damage_read(s->npc_info,0x98,&code,sizeof code)||!code||
-       !lop_damage_read(victim,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
+       !lop_read_span(victim,0xee0,&floor,sizeof floor)||floor||
+       !lop_read_span(s->npc_info,0x98,&code,sizeof code)||!code||
+       !lop_read_span(victim,LOP_PAWN_STAT_COMPONENT_OFFSET,&component,sizeof component)||
        !lop_damage_actor_component(victim,component,0x19acdd4)||api.stats.stat_component(victim)!=component||
-       !lop_damage_read(component,0xb0,&weak,sizeof weak)||weak.index<0||!weak.serial||api.ue.weak_get(&weak)!=victim||
-       !lop_damage_read(component,0x180,&blocked,sizeof blocked)||
-       !lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&list,sizeof list)||!lop_structural_class(&api,list,0x19ac364)||
+       !lop_read_span(component,0xb0,&weak,sizeof weak)||weak.index<0||!weak.serial||api.ue.weak_get(&weak)!=victim||
+       !lop_read_span(component,0x180,&blocked,sizeof blocked)||
+       !lop_read_span(component,LOP_STAT_COMPONENT_LIST_OFFSET,&list,sizeof list)||!lop_structural_class(&api,list,0x19ac364)||
        !lop_damage_native_defeat_possible(current,true,code,floor,blocked))return false;
     if(!s->defeat_component_id) {
         uint64_t ci=mgt_unreal_identity(&api.ue,component),li=mgt_unreal_identity(&api.ue,list);
@@ -415,11 +412,11 @@ static bool lop_damage_defeat_context(void *attacker,void *source,void *victim) 
     // Recheck the protected floor and blocked stat after all other native
     // lookups, including callbacks from the combat relationship lookup.
     void *final_component=NULL,*final_list=NULL;uint64_t final_code=0;
-    return lop_damage_read(victim,LOP_PAWN_STAT_COMPONENT_OFFSET,&final_component,sizeof final_component)&&final_component==component&&
-        lop_damage_read(component,LOP_STAT_COMPONENT_LIST_OFFSET,&final_list,sizeof final_list)&&final_list==list&&
-        lop_damage_read(s->npc_info,0x98,&final_code,sizeof final_code)&&final_code==s->defeat_npc_code&&
-        lop_damage_read(victim,0xee0,&floor,sizeof floor)&&!floor&&
-        lop_damage_read(component,0x180,&blocked,sizeof blocked)&&!blocked&&
+    return lop_read_span(victim,LOP_PAWN_STAT_COMPONENT_OFFSET,&final_component,sizeof final_component)&&final_component==component&&
+        lop_read_span(component,LOP_STAT_COMPONENT_LIST_OFFSET,&final_list,sizeof final_list)&&final_list==list&&
+        lop_read_span(s->npc_info,0x98,&final_code,sizeof final_code)&&final_code==s->defeat_npc_code&&
+        lop_read_span(victim,0xee0,&floor,sizeof floor)&&!floor&&
+        lop_read_span(component,0x180,&blocked,sizeof blocked)&&!blocked&&
         lop_damage_identity_current(component,s->defeat_component_id)&&
         lop_damage_identity_current(list,s->defeat_list_id);
 }

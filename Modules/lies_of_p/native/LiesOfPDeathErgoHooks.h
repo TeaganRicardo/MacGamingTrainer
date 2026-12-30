@@ -321,20 +321,19 @@ __attribute__((used)) static int lop_install_death_ergo_entries(uintptr_t image,
        (lop_death_ergo_image && (lop_death_ergo_image!=image || lop_death_ergo_bindings.desired!=desired)) ||
        !lop_item_bind_native(image))return INSTALL_FAILURE;
     // Exact outer base-death/story branch and nested ActMgr/FName query.
-    const uint32_t death_call[]={0x9405f8fc,0x52800061,0x9400afa0,0x37000060,0xaa1303e0,0x97fff965};
-    const uint32_t query_call[]={0x97f5b9c6,0xb4000100,0xb00284a8,0x910ec108,0xf9400101,0x97f31b60};
     const uint32_t make_words[]={0xd10243ff,0xa9055ff8,0xa90657f6,0xa9074ff4};
     const uint32_t query_words[]={0x6dbc23e9,0xa90157f6,0xa9024ff4,0xa9037bfd};
-    if(!lop_item_exact_words(image,0x1581f44,death_call,6) ||
-       !lop_item_exact_words(image,0x1580508,query_call,6))return INSTALL_RESTART_REQUIRED;
+    const LOPCodeWitness witnesses[]={
+        {0x1581f44,6,{0x9405f8fc,0x52800061,0x9400afa0,0x37000060,0xaa1303e0,0x97fff965}},
+        {0x1580508,6,{0x97f5b9c6,0xb4000100,0xb00284a8,0x910ec108,0xf9400101,0x97f31b60}}};
+    if(!lop_verify_witnesses(image,witnesses,sizeof witnesses/sizeof *witnesses))return INSTALL_RESTART_REQUIRED;
     lop_death_ergo_image=image;
-    lop_death_ergo_bindings=(LOPDeathErgoBindings){lop_item_field,lop_death_native_kind,lop_death_native_story,
+    lop_death_ergo_bindings=(LOPDeathErgoBindings){lop_read_field,lop_death_native_kind,lop_death_native_story,
         lop_death_native_data,lop_death_native_manager,lop_death_native_wallet,lop_death_native_key,desired};
-    int result=lop_item_pinned_install(image,LOP_DEATH_MAKE_RVA,make_words,(uintptr_t)lop_death_make_entry,
-        &lop_death_make_resume,&lop_death_make_installed,deadline);
-    if(result)return result;
-    return lop_item_pinned_install(image,LOP_DEATH_QUERY_RVA,query_words,(uintptr_t)lop_death_query_entry,
-        &lop_death_query_resume,&lop_death_query_installed,deadline);
+    const LOPEntryDescriptor entries[]={
+        {LOP_DEATH_MAKE_RVA, make_words, (uintptr_t)lop_death_make_entry, &lop_death_make_resume, &lop_death_make_installed},
+        {LOP_DEATH_QUERY_RVA, query_words, (uintptr_t)lop_death_query_entry, &lop_death_query_resume, &lop_death_query_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

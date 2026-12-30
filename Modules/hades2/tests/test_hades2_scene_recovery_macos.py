@@ -11,7 +11,7 @@ MODULE = ROOT / "Modules/hades2"
 FIXTURES = MODULE / "tests/fixtures"
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
-from generate_module_commands import render_commands
+from build_swift_worker import worker_inputs
 from lua_runtime_support import require_lua52
 from swift_build import build_probe
 
@@ -22,7 +22,7 @@ def main() -> None:
         work = Path(directory)
         binding = work / "SelectedCommand.swift"
         binding.write_text(
-            render_commands("hades2") + "\ntypealias SelectedWorkerCommand = Hades2Command\n",
+            worker_inputs("hades2")[1].split("enum WorkerConfiguration", 1)[0],
             encoding="utf-8",
         )
         binary = work / "Hades2SceneRecoveryContract"

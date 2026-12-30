@@ -1,5 +1,7 @@
 """Scale newly materialized enemy cells, without altering stock loot selection."""
 
+from opcode_patch import instruction, splice
+
 _DELAYED_LOOT = 2385
 _GENERIC_CELL = 2204
 _INSERT_AT = 301
@@ -20,9 +22,7 @@ def install_enemy_cell_drops(code, encode, bonus_global):
         code.full_func_name(function) != "pr.Level.updatedDelayedLoots"
         or len(function.ops) != 334
         or any(
-            (operation.op, {name: value.value for name, value in operation.df.items()}) != expected
-            for index, expected in witnesses.items()
-            for operation in (function.ops[index],)
+            instruction(function.ops[index]) != expected for index, expected in witnesses.items()
         )
     ):
         raise ValueError("The supported native Dead Cells enemy cell drop seam was not found.")
@@ -46,24 +46,5 @@ def install_enemy_cell_drops(code, encode, bonus_global):
         ("SetField", {"obj": cell, "field": value_field, "src": count}),
     )
 
-    # Leave the native queue and branches untouched except for re-anchoring.
-    # No pinned switch/table crosses this seam.
-    length = len(operations)
-    for index, operation in enumerate(function.ops):
-        if operation.op == "Switch":
-            offsets = [*(entry.value for entry in operation.df["offsets"].value), operation.df["end"].value]
-            if any((index >= _INSERT_AT) != (index + 1 + offset > _INSERT_AT) for offset in offsets):
-                raise ValueError("A native loot switch crosses the enemy cell drop seam.")
-        offset = operation.df.get("offset")
-        if offset is not None:
-            destination = index + 1 + offset.value
-            offset.value += length * (int(destination > _INSERT_AT) - int(index >= _INSERT_AT))
-    function.ops[_INSERT_AT:_INSERT_AT] = [encode(op, args) for op, args in operations]
-    debug = function.debuginfo.value
-    debug[_INSERT_AT:_INSERT_AT] = [debug[_INSERT_AT]] * length
-    for _, position in function.assigns:
-        if position.value > _INSERT_AT:
-            position.value += length
-    function.nops.value = len(function.ops)
-    function.nregs.value = len(function.regs)
+    splice(function, _INSERT_AT, [encode(op, args) for op, args in operations])
     return code.functions.index(function)

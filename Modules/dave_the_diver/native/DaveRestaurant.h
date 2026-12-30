@@ -20,13 +20,13 @@ static void bindRestaurant(const Image *game, const Image *core, Class *object) 
     property(CHARM, a->staffData, a->integer, "get_Charm", "set_Charm");
     a->analytics = engine.class_from_name(game, "", "SushiBarAnalyticsManager");
     a->today = engine.class_from_name(game, "", "SushiBarAnalyticsTodayData");
-    a->get[TIPS] = method(a->today, "get_StaffTips", false, a->integer, NULL);
-    a->get[OTHER_SALES] = method(a->today, "get_SalesEtc", false, a->integer, NULL);
+    metricGet[TIPS] = method(a->today, "get_StaffTips", false, a->integer, NULL);
+    metricGet[OTHER_SALES] = method(a->today, "get_SalesEtc", false, a->integer, NULL);
     Class *saleArgs[] = {a->place, a->integer};
-    a->set[TIPS] = signature(a->today, "AddStaffTips", false, a->empty, 2, saleArgs);
-    a->set[OTHER_SALES] = signature(a->today, "AddSalesEtc", false, a->empty, 2, saleArgs);
+    metricSet[TIPS] = signature(a->today, "AddStaffTips", false, a->empty, 2, saleArgs);
+    metricSet[OTHER_SALES] = signature(a->today, "AddSalesEtc", false, a->empty, 2, saleArgs);
     a->grater = method(operation, "WasabiGraters", false, grater, a->place);
-    a->get[WASABI] = method(grater, "get_NowCount", false, a->integer, NULL);
+    metricGet[WASABI] = method(grater, "get_NowCount", false, a->integer, NULL);
     a->update = signature(grater, "UpdateWasabiCount", false, a->boolean, 2, (Class *[]){a->place, a->integer});
     a->rank = engine.class_from_name(game, "", "SNSInfoManager");
     a->nowRank = method(a->rank, "get_NowCookStar", false, engine.class_from_name(game, "DR", "CookStarEntity"), NULL);
@@ -50,31 +50,16 @@ static void bindRestaurant(const Image *game, const Image *core, Class *object) 
 
 static void readServiceValues(Scene *s, DaveFrame *f, Object *staff) {
     const Activity *a = &gameAPI;
-    float serving;
-    s->owner[SERVING] = member(staff, "m_Data", a->staffData);
-    if (s->owner[SERVING] && a->set[SERVING] &&
-        readValue(a->get[SERVING], s->owner[SERVING], &serving, sizeof(serving)) &&
-        isfinite(serving) && serving >= 0) daveRecord(f, SERVING, serving);
-
-    int32_t charm;
-    if (s->owner[SERVING] && a->set[CHARM] &&
-        readValue(a->get[CHARM], s->owner[SERVING], &charm, sizeof(charm)) && charm >= 0 && charm <= 9999) {
-        s->owner[CHARM] = s->owner[SERVING];
-        daveRecord(f, CHARM, charm);
-    }
+    Object *staffData = member(staff, "m_Data", a->staffData);
+    (void)readScalar(s, f, SERVING, staffData, 0, INFINITY);
+    (void)readScalar(s, f, CHARM, staffData, 0, 9999);
 
     // get_TodayData creates a report when missing. Only use an already live
     // report, and reject pending edits if the day rolls over mid-service.
     Object *today = member(existing(a->analytics), "m_TodayData", a->today);
     if (today && unpack(call(a->hash, NULL, (void *[]){today}), a->integer, &f->report, sizeof(f->report)) && f->report) {
-        for (DaveMetric key = TIPS; key <= OTHER_SALES; key++) {
-            int32_t amount;
-            if (a->set[key] && readValue(a->get[key], today, &amount, sizeof(amount)) &&
-                amount >= 0 && amount <= 16777216) {
-                s->owner[key] = today;
-                daveRecord(f, key, amount);
-            }
-        }
+        for (DaveMetric key = TIPS; key <= OTHER_SALES; key++)
+            (void)readScalar(s, f, key, today, 0, 16777216);
     }
 }
 
@@ -96,10 +81,10 @@ static void readRestaurant(Scene *s, DaveFrame *f) {
     s->movement = call(a->move, staff, NULL);
     Object *data = s->movement ? call(a->moveData, s->movement, NULL) : NULL;
     float energy;
-    if (data && a->set[STAMINA] &&
+    if (data && metricSet[STAMINA] &&
         unpack(member(data, "staminaMax", a->single), a->single, &s->staminaMax, sizeof(float)) &&
         isfinite(s->staminaMax) && s->staminaMax > 0 &&
-        readValue(a->get[STAMINA], s->movement, &energy, sizeof(energy)) &&
+        readValue(metricGet[STAMINA], s->movement, &energy, sizeof(energy)) &&
         energy >= 0 && energy <= s->staminaMax) {
         daveRecord(f, STAMINA, energy / s->staminaMax);
         if (ruleReady(DAVE_STAMINA)) f->supported |= DAVE_STAMINA;
@@ -110,7 +95,7 @@ static void readRestaurant(Scene *s, DaveFrame *f) {
     Object *rank = sns ? call(a->nowRank, sns, NULL) : NULL;
     s->grater = call(a->grater, operation, (void *[]){&place});
     if (s->grater && rank && a->update && readValue(a->portions, rank, &max, sizeof(max)) && max > 0 && max <= 999 &&
-        readValue(a->get[WASABI], s->grater, &count, sizeof(count)) && count >= 0 && count <= max) {
+        readValue(metricGet[WASABI], s->grater, &count, sizeof(count)) && count >= 0 && count <= max) {
         f->max_wasabi = max;
         daveRecord(f, WASABI, count);
         if (a->places && ruleReady(DAVE_WASABI))

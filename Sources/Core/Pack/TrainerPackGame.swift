@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The page of any installed game pack. Everything that differs between packs
 /// is data in the model, never a type.
-enum TrainerPackGame: TrainerGameWorkbench {
+@MainActor
+enum TrainerPackGame {
     static func makeContent(model: TrainerPackModel) -> TrainerPackView { TrainerPackView(model: model) }
 
     static func workbenchSections(model: TrainerPackModel) -> [TrainerWorkbenchSectionItem] {
@@ -141,19 +142,36 @@ package struct TrainerGamePack {
     }
 }
 
-extension TrainerGameContext where Module == TrainerPackGame {
+/// The one production page context. The typed Pack model is the same object
+/// used by the shared Host lifecycle, never a second observable wrapper.
+@MainActor
+final class TrainerPackContext: TrainerGameContext {
+    var model: TrainerPackModel { hostModel as! TrainerPackModel }
+
+    init(identity: TrainerGameIdentity, session: TrainerBackendSession, backendScriptURL: URL? = nil,
+         logSink: TrainerLogSink? = nil, targetMonitor: TrainerTargetProcessMonitor? = nil,
+         localization: TrainerLocalizationStore? = nil, startsBackendOnDemand: Bool = false,
+         packVersionLease: TrainerPackStore.VersionLease? = nil, version: String = "",
+         makeModel: (TrainerModuleServices) -> TrainerPackModel) {
+        super.init(identity: identity, session: session, backendScriptURL: backendScriptURL, logSink: logSink,
+                   targetMonitor: targetMonitor, localization: localization, startsBackendOnDemand: startsBackendOnDemand,
+                   packVersionLease: packVersionLease, version: version, makeModel: makeModel) { model in
+            TrainerContextPresentation(content: { AnyView(TrainerPackGame.makeContent(model: model)) },
+                sections: { TrainerPackGame.workbenchSections(model: model) },
+                search: { TrainerPackGame.workbenchSearch(model: model) },
+                management: { TrainerPackGame.makeManagementCatalog(model: model, localization: $0, toolWindows: $1) },
+                backupEditor: TrainerPackGame.managedBackupEditor.map { open in { open(model, $0) } })
+        }
+    }
+
     /// Nothing of the pack's game is compiled into the App.
     convenience init(pack: TrainerGamePack, defaults: UserDefaults, shortcutStorageAllowed: Bool = true,
                      allowShortcutPersistence: Bool = true) {
-        self.init(
-            identity: pack.identity,
+        self.init(identity: pack.identity,
             session: TrainerBackendSession(packLocation: pack.location, descriptor: pack.identity.descriptor,
-                                           admission: pack.commands,
-                                           recoversLostOutcomes: pack.identity.recoversLostOutcomes),
-            startsBackendOnDemand: true,
-            packVersionLease: pack.versionLease,
+                                           admission: pack.commands, recoversLostOutcomes: pack.identity.recoversLostOutcomes),
+            startsBackendOnDemand: true, packVersionLease: pack.versionLease, version: pack.version,
             makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: defaults,
-                                          shortcutStorageAllowed: shortcutStorageAllowed, allowShortcutPersistence: allowShortcutPersistence) }
-        )
+                shortcutStorageAllowed: shortcutStorageAllowed, allowShortcutPersistence: allowShortcutPersistence) })
     }
 }

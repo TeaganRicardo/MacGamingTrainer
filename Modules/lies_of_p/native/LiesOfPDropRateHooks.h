@@ -54,7 +54,7 @@ static inline bool lop_drop_rate_eligible(const LOPDropRateCall *call) {
     uint8_t simulate[2], generate;
     if (!lop_item_base_scope(&stats,&owner) || actor==owner.player ||
         b->drop_system()!=drop || !b->kind(drop,LOP_ITEM_KIND_DROP) ||
-        !lop_item_field(drop,0xf8,simulate,sizeof simulate) || simulate[0] || simulate[1] ||
+        !lop_read_field(drop,0xf8,simulate,sizeof simulate) || simulate[0] || simulate[1] ||
         !b->kind(actor,LOP_ITEM_KIND_NPC) || b->actor_world(actor)!=stats.scope.world ||
         !api.stats.is_dead(actor)) return false;
     const uint64_t actor_id=mgt_unreal_identity(&api.ue,actor);
@@ -63,7 +63,7 @@ static inline bool lop_drop_rate_eligible(const LOPDropRateCall *call) {
     // Native bEnableGenerateItem and hostility apply to every enemy grade. There
     // is no requirement for a melee killing blow, respawn or Ergo payout.
     return b->kind(death,LOP_ITEM_KIND_DEATH_INFO) && lop_item_resolve_weak(death,0x28,actor) &&
-        lop_item_field(death,0x262,&generate,1) && generate==1 &&
+        lop_read_field(death,0x262,&generate,1) && generate==1 &&
         lop_damage_enemy(owner.player,actor) && lop_item_identity_is(actor,actor_id) &&
         lop_item_identity_is(drop,drop_id) && b->drop_system()==drop &&
         lop_stat_hook_current(&stats) && lop_stat_effect_current(stats.binding,LOP_DROP_RATE_EFFECT_BIT);
@@ -110,7 +110,7 @@ __attribute__((used)) static int lop_install_drop_rate_entries(uintptr_t image,u
     if (!MGT_MAILBOX_ON_GAME_THREAD() || !lop_item_bind_native(image)) return INSTALL_FAILURE;
     static const uint32_t package[]={0x1e380009,0x7101913f,0x52800c8a,0x1a8ab129};
     static const uint32_t group[]={0x1e380008,0x7101911f,0x52800c89,0x1a89b108};
-    static const struct { uintptr_t rva; size_t count; uint32_t words[6]; } pins[]={
+    static const LOPCodeWitness pins[]={
         // DeadCharacter -> AddDropItemData -> MakeDropItemData -> CheckPackageConfigure
         {0x1527270,6,{0x340000c8,0x9407614b,0xaa1303e1,0x52800022,0x52800023,0x9403bad2}},
         {0x1615ddc,5,{0xa90557f6,0xa9064ff4,0xa9077bfd,0x9101c3fd,0xaa0003f5}},
@@ -129,17 +129,14 @@ __attribute__((used)) static int lop_install_drop_rate_entries(uintptr_t image,u
         {0x1617f60,2,{0x6b08027f,0x54fff78b}},
         {0x1617f7c,1,{0x94cd06b7}}
     };
-    for (size_t i=0;i<sizeof pins/sizeof *pins;i++)
-        if (!lop_item_exact_words(image,pins[i].rva,pins[i].words,pins[i].count))
-            return INSTALL_RESTART_REQUIRED;
-    if ((!atomic_load(&lop_drop_rate_package_installed) && !lop_item_exact_words(image,LOP_DROP_RATE_PACKAGE,package,4)) ||
-        (!atomic_load(&lop_drop_rate_group_installed) && !lop_item_exact_words(image,LOP_DROP_RATE_GROUP,group,4)))
+    if (!lop_verify_witnesses(image,pins,sizeof pins/sizeof *pins)) return INSTALL_RESTART_REQUIRED;
+    if ((!atomic_load(&lop_drop_rate_package_installed) && !lop_exact_words(image,LOP_DROP_RATE_PACKAGE,package,4)) ||
+        (!atomic_load(&lop_drop_rate_group_installed) && !lop_exact_words(image,LOP_DROP_RATE_GROUP,group,4)))
         return INSTALL_RESTART_REQUIRED;
-    int rc=lop_item_pinned_install(image,LOP_DROP_RATE_PACKAGE,package,(uintptr_t)lop_drop_rate_package_entry,
-        &lop_drop_rate_package_resume,&lop_drop_rate_package_installed,deadline);
-    if (rc) return rc;
-    return lop_item_pinned_install(image,LOP_DROP_RATE_GROUP,group,(uintptr_t)lop_drop_rate_group_entry,
-        &lop_drop_rate_group_resume,&lop_drop_rate_group_installed,deadline);
+    const LOPEntryDescriptor entries[]={
+        {LOP_DROP_RATE_PACKAGE, package, (uintptr_t)lop_drop_rate_package_entry, &lop_drop_rate_package_resume, &lop_drop_rate_package_installed},
+        {LOP_DROP_RATE_GROUP, group, (uintptr_t)lop_drop_rate_group_entry, &lop_drop_rate_group_resume, &lop_drop_rate_group_installed}};
+    return lop_install_entries(image,entries,sizeof entries/sizeof *entries,deadline);
 }
 #endif
 #endif

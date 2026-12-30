@@ -123,7 +123,7 @@ static bool cropsBound(void) {
 }
 
 static int runFarm(DaveRun action, uint32_t *changed) {
-    Object *save = currentRoom() != NONE ? loadedSave() : NULL;
+    Object *save = currentRoom() != NONE ? loadedSave(NULL) : NULL;
     *changed = 0;
     if (!save) return 1;
     if (action == BREED_FISH) return verifiedAssembly && farm.breed ? breedFish(save, changed) : 1;
@@ -133,7 +133,7 @@ static int runFarm(DaveRun action, uint32_t *changed) {
 }
 
 static void readActions(DaveFrame *f) {
-    Object *save = verifiedAssembly ? loadedSave() : NULL;
+    Object *save = verifiedAssembly ? loadedSave(NULL) : NULL;
     if (!save) return;
     f->actions |= DAVE_STORAGE;
     int32_t count = 0, fish;

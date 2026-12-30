@@ -7,11 +7,9 @@ import shutil
 import subprocess
 import sys
 from time import perf_counter
-from unittest.mock import patch
 
 import build_swift_worker
 from diagnostics_report_contract import assert_diagnostic_report
-from build_inputs import runtime_source_files
 from hades_journey_budgets import JOURNEY_BUDGETS
 from macos_fixture_policy import FixtureWorker, launch_fixture
 
@@ -58,17 +56,14 @@ def check_stale_session(root, launcher, invoke, worker):
 
 
 def check_worker_session(root, launcher, invoke, metric_manifest=None):
-    def files(checkout, directory):
-        for path in runtime_source_files(checkout, directory):
-            yield Path(__file__).with_name("WorkerSession.swift") if path.name == "HadesWorkerRuntime.swift" else path
-
     worker = root / "session-worker"
     home = root / "session"
     home.mkdir()
-    with patch.object(build_swift_worker, "runtime_source_files", files):
-        started = perf_counter()
-        build_swift_worker.build_worker("hades", worker, optimize=False, direct=True)
-        print(f"mgt_hades_catalog_compile build=session-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
+    started = perf_counter()
+    build_swift_worker.build_worker("hades", worker, optimize=False, source_overrides={
+        "HadesWorkerRuntime.swift": Path(__file__).with_name("WorkerSession.swift").read_text(encoding="utf-8"),
+    })
+    print(f"mgt_hades_catalog_compile build=session-worker wall_seconds={perf_counter() - started:.3f}", flush=True)
     started = perf_counter()
     subprocess.run(["swiftc", build_swift_worker.ROOT / "tests/fixtures/swift/BootstrapChild.swift",
                     "-o", home / "Child"], check=True, timeout=90)
