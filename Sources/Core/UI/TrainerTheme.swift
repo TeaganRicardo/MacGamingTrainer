@@ -1,6 +1,6 @@
 import SwiftUI
 
-package struct TrainerTheme {
+package struct TrainerTheme: Equatable {
     /// Inline label/control and field/unit groups share the same rhythm in every game.
     package static let inlinePairSpacing: CGFloat = 6
     package static let inlineGroupSpacing: CGFloat = 12

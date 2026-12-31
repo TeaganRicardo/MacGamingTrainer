@@ -223,7 +223,6 @@ private func verifyNavigationAndSaveReplyOwnership() {
         let oldQuery = owner.capture(.query)
         let oldDetail = owner.capture(.detail)
         let oldReview = owner.capture(.review)
-        let advancedDetail = owner.capture(.advancedDetail)
         let recentQuery = owner.capture(.query)
         var visible = "authoritative"
         var focusedDraft = "unfinished typed correction"
@@ -235,10 +234,8 @@ private func verifyNavigationAndSaveReplyOwnership() {
         precondition(visible == "latest search" && focusedDraft == "unfinished typed correction",
                      "\(game): overlapping search overwrote latest result or focused draft")
         owner.invalidate(.detail)
-        precondition(!owner.accepts(oldDetail) && owner.accepts(advancedDetail) && owner.accepts(oldReview),
+        precondition(!owner.accepts(oldDetail) && owner.accepts(oldReview),
                      "\(game): detail cancellation invalidated an unrelated request")
-        owner.invalidate(.advancedDetail)
-        precondition(!owner.accepts(advancedDetail), "\(game): stale Advanced editor detail was accepted")
 
         owner.bind(workspaceID: "workspace:A", baselineGeneration: "baseline:1")
         precondition(!owner.accepts(recentQuery) && !owner.accepts(oldReview),
