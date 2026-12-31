@@ -320,7 +320,7 @@ final class SourceIndex {
         guard content.count == 1, let metadata = content[0].split(separator: "\t", maxSplits: 1).first else { return false }
         let fields = metadata.split(separator: " ")
         guard fields.count == 3, fields[1] == "blob", ["100644", "100755"].contains(fields[0]) else { return false }
-        return PythonFacts(try router.git("show", "\(ref):\(path)")).platform == "linux"
+        return PythonFacts.platform(try router.git("show", "\(ref):\(path)")) == "linux"
     }
 
     private func historicalBlobs(_ objects: Set<String>) throws -> [String: Data] {
@@ -374,7 +374,7 @@ final class SourceIndex {
             guard let bytes = blobs[object], let text = String(data: bytes, encoding: .utf8) else {
                 throw RoutingFailure("invalid UTF-8 in git output")
             }
-            let result = PythonFacts(text).platform
+            let result = PythonFacts.platform(text)
             platform[object] = result
             return result == "linux"
         }

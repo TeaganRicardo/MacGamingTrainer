@@ -12,11 +12,9 @@ struct PythonFacts {
         // identical Python newlines. Most tracked sources already use LF.
         let source = text.utf8.contains(13)
             ? text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") : text
-        let header = Self.platformHeader(source)
+        platform = Self.platform(source)
         var reader = PythonSourceReader(source)
         let statements = reader.statements()
-        platform = header ?? (reader.uncertain || statements.contains(where: Self.hasUnfinishedAssignment)
-                              ? "both" : Self.legacyPlatform(statements))
         var used = Set<String>()
         if let path, text.contains("__file__") {
             used = Self.packScans(path, statements)
@@ -247,14 +245,14 @@ struct PythonFacts {
         return result
     }
 
-    private static func platformHeader(_ source: String) -> String? {
+    static func platform(_ source: String) -> String {
         // Match test_platform.swift's first two lines, including a shebang
         // terminated by a separator that Python's lexer doesn't count as LF.
-        guard source.hasPrefix("#") else { return nil }
+        guard source.hasPrefix("#") else { return "linux" }
         let lines = source.split(maxSplits: 2, omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let i = lines.first?.hasPrefix("#!") == true ? 1 : 0
         let prefix = "# mgt-test:"
-        guard lines.indices.contains(i), lines[i].hasPrefix(prefix) else { return nil }
+        guard lines.indices.contains(i), lines[i].hasPrefix(prefix) else { return "linux" }
         let values = lines[i].dropFirst(prefix.count).split(whereSeparator: \.isWhitespace)
         guard [1, 3].contains(values.count), ["macos", "both"].contains(values[0]),
               values.dropFirst().allSatisfy({
@@ -265,47 +263,6 @@ struct PythonFacts {
 
     private static func assignments(_ tokens: [PythonToken]) -> [Int] {
         tokens.indices.filter { tokens[$0].depth == 0 && tokens[$0].symbol == "=" }
-    }
-
-    private static func hasUnfinishedAssignment(_ statement: PythonStatement) -> Bool {
-        // We need evidence of Linux-only at both revisions before skipping a
-        // Mac run. A source ending at an assignment operator is not evidence.
-        guard let last = statement.tokens.last, let symbol = last.symbol else { return false }
-        return ["=", ":=", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", "**=", "//=", "<<=", ">>="].contains(symbol)
-    }
-
-    private static func unwrapParentheses(_ tokens: ArraySlice<PythonToken>) -> ArraySlice<PythonToken> {
-        var tokens = tokens
-        while let first = tokens.first, let last = tokens.last,
-              first.symbol == "(", last.symbol == ")", last.depth == first.depth + 1,
-              tokens.count > 2, tokens.dropFirst().dropLast().allSatisfy({ $0.depth > first.depth }) {
-            tokens = tokens.dropFirst().dropLast()
-        }
-        return tokens
-    }
-
-    private static func legacyPlatform(_ statements: [PythonStatement]) -> String {
-        var values: [String] = []
-        for statement in statements where statement.topLevel {
-            let tokens = statement.tokens
-            let marker = "MGT_PLATFORM"
-            guard tokens.contains(where: { $0.name == marker }) else { continue }
-            var start = 0
-            var count = 0
-            for end in assignments(tokens) {
-                let target = tokens[start..<end].prefix { $0.symbol != ":" || $0.depth != 0 }
-                let name = unwrapParentheses(target)
-                if name.count == 1, name.first?.name == marker { count += 1 }
-                start = end + 1
-            }
-            // A marker in an unrecognized top-level form cannot prove Linux.
-            guard count > 0 else { return "both" }
-            let rhs = unwrapParentheses(tokens[start...])
-            guard count == 1, rhs.count == 1, let literal = rhs.first?.literal,
-                  ["macos", "both"].contains(literal) else { return "both" }
-            values.append(literal)
-        }
-        return values.isEmpty ? "linux" : values.count == 1 ? values[0] : "both"
     }
 
     private static func expressionBoundary(_ token: PythonToken, at level: Int) -> Bool {
@@ -353,7 +310,6 @@ private struct PythonToken {
     let kind: Kind
     let line: Int
     let endLine: Int
-    let column: Int
     let depth: Int
     var symbol: String? { if case let .symbol(value) = kind { return value }; return nil }
     var name: String? { if case let .name(value) = kind { return value }; return nil }
@@ -362,14 +318,12 @@ private struct PythonToken {
 
 private struct PythonStatement {
     let tokens: [PythonToken]
-    let topLevel: Bool
 }
 
 private struct PythonSourceReader {
     let bytes: [UInt8]
     var offset = 0
     var line = 0
-    var lineStart = 0
     var brackets = [UInt8]()
     var uncertain = false
     static let prefixes: Set<String> = ["r", "u", "f", "fr", "rf", "b", "br", "rb", "t", "tr", "rt"]
@@ -385,16 +339,16 @@ private struct PythonSourceReader {
 
     func nameStart(_ c: UInt8) -> Bool { (65...90).contains(c) || (97...122).contains(c) || c == 95 || c >= 128 }
     func digit(_ c: UInt8) -> Bool { (48...57).contains(c) }
-    mutating func newline() { offset += 1; line += 1; lineStart = offset }
+    mutating func newline() { offset += 1; line += 1 }
 
     mutating func statements() -> [PythonStatement] {
-        var result = [PythonStatement](), tokens = [PythonToken](), top = false, physicalTop = false
+        var result = [PythonStatement](), tokens = [PythonToken]()
         func flush() {
-            if !tokens.isEmpty { result.append(.init(tokens: tokens, topLevel: top)); tokens.removeAll(keepingCapacity: true) }
+            if !tokens.isEmpty { result.append(.init(tokens: tokens)); tokens.removeAll(keepingCapacity: true) }
         }
         while let c = byte(), !uncertain {
             if c == 10 {
-                if brackets.isEmpty { flush(); physicalTop = false }
+                if brackets.isEmpty { flush() }
                 newline()
                 continue
             }
@@ -405,11 +359,7 @@ private struct PythonSourceReader {
             }
             if c == 92 && byte(1) == 10 { offset += 1; newline(); continue }
             if c == 59 && brackets.isEmpty { flush(); offset += 1; continue }
-            if tokens.isEmpty {
-                top = offset == lineStart || physicalTop
-                physicalTop = top
-            }
-            let start = offset, startLine = line, column = offset - lineStart, level = brackets.count
+            let start = offset, startLine = line, level = brackets.count
             let kind: PythonToken.Kind
             if c == 34 || c == 39 {
                 kind = stringLiteral(prefix: "")
@@ -444,10 +394,10 @@ private struct PythonSourceReader {
                 default: break
                 }
             }
-            let token = PythonToken(kind: kind, line: startLine, endLine: line, column: column, depth: level)
+            let token = PythonToken(kind: kind, line: startLine, endLine: line, depth: level)
             if let current = token.literal, let previous = tokens.last, let left = previous.literal, previous.depth == level {
                 tokens[tokens.count - 1] = .init(kind: .string(left + current), line: previous.line, endLine: line,
-                                                column: previous.column, depth: level)
+                                                depth: level)
             } else { tokens.append(token) }
         }
         if !brackets.isEmpty { uncertain = true }
