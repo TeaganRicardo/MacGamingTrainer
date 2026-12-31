@@ -12,10 +12,6 @@
 // performs a timer or polls the game. The adapter must prove current local
 // living loaded story owner, game thread, supported image, weak identities,
 // exact current shared durable membership where applicable, epoch and lease.
-#define LOP_ABNORMAL_IMMUNE_QUERY_RETURN UINT64_C(0x10124e968)
-#define LOP_ABNORMAL_BUILDUP_BP_RETURN UINT64_C(0x10124e8ac)
-#define LOP_ABNORMAL_BUILDUP_CARCASS_RETURN UINT64_C(0x101441b18)
-#define LOP_ABNORMAL_BUILDUP_VOLUME_RETURN UINT64_C(0x101495aa4)
 #define LOP_ABNORMAL_DURATION_RETURN UINT64_C(0x101243b44)
 
 typedef struct {
@@ -106,38 +102,6 @@ static inline const LOPAbnormalStockRule *lop_abnormal_buff(LOPAbnormalStock a) 
 }
 
 typedef struct {
-    uint64_t buildup_caller, query_caller;
-    uint64_t state_key, canonical_native_immunity_key;
-    LOPAbnormalStock stock;
-    int32_t requested_amount;
-    float factor;
-    bool native_default_buildup_payload;
-    bool canonical_key_verified;
-    bool ordinary_hit_or_environment_source_verified;
-} LOPAbnormalBuildupEvent;
-
-// Historical pure predicate only: do not bind it to a game action state.
-// Fresh exact ARM64 correction: BuildupHit's BL0x10124e964 loads Dying
-// (ADRP0x106615000 + ADD#0x78 ->0x106615078), NOT the separately named
-// Immune_Abnormal_Fire_Point at0x1066151f0. The actual native adapter uses
-// direct scoped void-event prevention for verified ordinary local carcass/
-// prop-volume only and never alters, spoofs or queries Dying. No generic
-// Blueprint/script, HP, status cleanup or zero-cost BuildupHit route is
-// admitted. This original pure key-predicate remains unregistered.
-static inline bool lop_abnormal_immunity(LOPAbnormalPolicyOwner o, LOPAbnormalPolicyContext c,
-                                        LOPAbnormalBuildupEvent e, bool enabled, bool native_result) {
-    if (native_result || !enabled) return native_result;
-    if (e.query_caller!=LOP_ABNORMAL_IMMUNE_QUERY_RETURN ||
-        (e.buildup_caller!=LOP_ABNORMAL_BUILDUP_BP_RETURN && e.buildup_caller!=LOP_ABNORMAL_BUILDUP_CARCASS_RETURN &&
-         e.buildup_caller!=LOP_ABNORMAL_BUILDUP_VOLUME_RETURN) ||
-        !e.canonical_key_verified || !e.canonical_native_immunity_key || e.state_key!=e.canonical_native_immunity_key ||
-        !e.ordinary_hit_or_environment_source_verified || !isfinite(e.factor) || e.factor<=0 ||
-        (e.native_default_buildup_payload?e.stock.default_buildup<=0:e.requested_amount<=0) ||
-        !lop_abnormal_policy_current(o,c)) return native_result;
-    return lop_abnormal_harm(e.stock) && lop_abnormal_policy_current(o,c) ? true : native_result;
-}
-
-typedef struct {
     const void *actual_durable;
     const void *admitted_durable;
     int64_t actual_unique_id;
@@ -152,47 +116,6 @@ static inline bool lop_abnormal_durable(LOPAbnormalDurableWitness w) {
     return w.actual_durable && w.actual_durable==w.admitted_durable && w.actual_unique_id>0 &&
         w.actual_unique_id==w.admitted_unique_id && w.exact_current_shared_membership &&
         w.proven_ordinary_source && w.active_or_buildup && !w.pending_removal;
-}
-
-typedef enum {
-    LOP_ABNORMAL_CLEAR_UNVERIFIED, LOP_ABNORMAL_CLEAR_NEW, LOP_ABNORMAL_CLEAR_ATTEMPTED,
-    LOP_ABNORMAL_CLEAR_UNKNOWN, LOP_ABNORMAL_CLEAR_CONFIRMED
-} LOPAbnormalClearState;
-typedef struct {
-    uint64_t operation;
-    int64_t unique_id;
-    LOPAbnormalClearState state;
-    bool explicitly_requested;
-    bool safe_outside_native_iteration_or_reentry;
-    bool linked_native_cleanup_bounded;
-} LOPAbnormalClearTicket;
-
-// Exact native TakeOffByUniqueId(comp,int64 uniqueId,bool Immediately),
-// 0x10124b9a0 matches durable+0x80 and forwards to TakeOffByPredicate.
-// Native Immediately=true marks removal, restores frozen material where
-// appropriate and invokes ordinary TakeOffImpl. That may clean linked UIDs,
-// so unknown/unrelated links or an unsafe native iteration/reentry are NOT
-// admitted. Never TakeOffAll, blanket group clear, stale pointer or spell
-// synthesis. Native clear is void: actual selected effect/gauge absence must
-// be re-observed after dispatch, not presumed. Ticket is consumed BEFORE
-// dispatch (one call maximum); attempted or unknown can NEVER replay.
-static inline bool lop_abnormal_admit_clear(LOPAbnormalPolicyOwner o, LOPAbnormalPolicyContext c,
-                                           LOPAbnormalDurableWitness w, LOPAbnormalClearTicket *ticket) {
-    if (!ticket || !ticket->operation || ticket->state!=LOP_ABNORMAL_CLEAR_NEW ||
-        !ticket->explicitly_requested || !ticket->safe_outside_native_iteration_or_reentry ||
-        !ticket->linked_native_cleanup_bounded || ticket->unique_id!=w.actual_unique_id ||
-        !lop_abnormal_durable(w) || !lop_abnormal_policy_current(o,c) || !lop_abnormal_harm(w.stock) ||
-        !lop_abnormal_policy_current(o,c)) return false;
-    ticket->state=LOP_ABNORMAL_CLEAR_ATTEMPTED;
-    return true;
-}
-static inline bool lop_abnormal_finish_clear(LOPAbnormalClearTicket *ticket, uint64_t operation,
-                                            bool exact_same_owner_operation_observed, bool effect_and_gauge_absent) {
-    if (!ticket || !operation || ticket->operation!=operation || ticket->state!=LOP_ABNORMAL_CLEAR_ATTEMPTED)
-        return false;
-    ticket->state=exact_same_owner_operation_observed&&effect_and_gauge_absent?
-        LOP_ABNORMAL_CLEAR_CONFIRMED:LOP_ABNORMAL_CLEAR_UNKNOWN;
-    return ticket->state==LOP_ABNORMAL_CLEAR_CONFIRMED;
 }
 
 typedef struct {

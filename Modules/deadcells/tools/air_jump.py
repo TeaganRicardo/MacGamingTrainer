@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from opcode_patch import OpcodeBlock, expect, splice
 
-AIR_JUMP_LIMIT_ACTION = 121
 _CAN_USE = 34909
 _COMPARE = 69
 _RESULT = 12

@@ -44,9 +44,7 @@ final class DeadCellsLiveController {
         static let addAffix: Int32 = 104
         static let removeAffix: Int32 = 105
         static let revealMap: Int32 = 106
-        static let spawnEnemy: Int32 = 107
         static let takeExit: Int32 = 108
-        static let clearRoom: Int32 = 110
         static let addScroll: Int32 = 111
         static let refillFlasks: Int32 = 112
         static let refreshShop: Int32 = 113
@@ -76,7 +74,6 @@ final class DeadCellsLiveController {
     private static let decimalScale = DeadCellsLiveWrite.decimalScale
     private static let blueprintChanceShift = 17
     private static let dropChanceBits = 7
-    private static let dropChanceMask = (1 << 7) - 1
     private static let cellDropBonusShift = 17 + 7
     private static let multiplierBits = 9
     private static let multiplierMask = (1 << 9) - 1

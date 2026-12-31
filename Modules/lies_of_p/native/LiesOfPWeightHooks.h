@@ -481,9 +481,6 @@ static LOPWeightCleanupResult lop_weight_restore_result(void) {
     void *actor=mgt_unreal_player(&api.ue,mgt_unreal_world(&api.ue),api.stats.player_class);
     return lop_weight_try_cleanup(actor,false);
 }
-static inline bool lop_weight_restore(void) {
-    return lop_weight_restore_result()==LOP_WEIGHT_CLEAN;
-}
 static int lop_weight_apply(bool enabled,uint64_t token) {
     if(!enabled) {
         LOPWeightCleanupResult result=lop_weight_restore_result();
@@ -539,13 +536,6 @@ static inline bool lop_weight_observe(bool *active) {
     // Naturally light, normal or special native gameplay remains known
     // passthrough only if the actual native readback corroborates this.
     return lop_weight_readback(&scope,row,ordinary);
-}
-static inline bool lop_weight_active(void) {
-    bool active=false;
-    return lop_weight_observe(&active)&&active;
-}
-static inline bool lop_weight_may_be_owned(void) {
-    return lop_weight_owner.armed||lop_weight_owner.may_own||lop_weight_owner.unknown||lop_weight_owner.pending;
 }
 __attribute__((used)) static int lop_install_weight_entry(uintptr_t image,uint64_t deadline) {
     if(!MGT_MAILBOX_ON_GAME_THREAD() || !image || image!=resident_image ||

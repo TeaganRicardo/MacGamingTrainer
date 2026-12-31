@@ -428,7 +428,6 @@ int main(void) {
     id = 7; memcpy(fixtureUnit + 0x48, &id, 4);
 
     lua_State *L = lua_newstate(allocator, NULL); assert(L);
-    assert(MGTNativeEffectQueryABI() == 3);
 #ifdef __APPLE__
     testNativeFireFx(L);
 #endif

@@ -149,10 +149,4 @@ static inline float mgt_unreal_speed(const MGTUnrealAPI *api, void *world) {
     return isfinite(speed) && speed > 0 ? speed : NAN;
 }
 
-static inline float mgt_unreal_set_speed(const MGTUnrealAPI *api, void *world, float factor) {
-    if (!isfinite(factor) || factor <= 0 || !isfinite(mgt_unreal_speed(api, world))) return NAN;
-    api->set_dilation(world, factor);
-    return mgt_unreal_speed(api, world); // The world can clamp the requested dilation.
-}
-
 #endif

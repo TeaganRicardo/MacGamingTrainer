@@ -333,7 +333,6 @@ static inline LOPGrindstoneGuard lop_grindstone_begin_debit(LOPGrindstoneDebit *
        verified&&image==resident_image&&lop_grindstone_hooks_ready()&&(atomic_load(&lop_stat_effects)&LOP_GRINDSTONE_BIT),
        d,image,lr,system,main,cost);
 }
-static inline void lop_grindstone_end(LOPGrindstoneGuard guard){lop_grindstone_gate_end(&lop_grindstone_gate,guard);}
 
 __attribute__((used,naked,noinline)) static void lop_grindstone_low_original(void *main,int32_t cost){
     __asm__ volatile(".long 0xa9bc5ff8\n.long 0xa90157f6\n.long 0xa9024ff4\n.long 0xa9037bfd\n"

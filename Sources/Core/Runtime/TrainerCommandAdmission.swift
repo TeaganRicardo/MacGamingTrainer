@@ -217,8 +217,4 @@ public struct TrainerCommandAdmissionTable: Hashable, Sendable {
     public func rule(for command: String) -> TrainerCommandRule? {
         rulesByName[command]
     }
-
-    public var declaredCommands: [TrainerCommandRule] {
-        rulesByName.values.sorted { $0.name < $1.name }
-    }
 }

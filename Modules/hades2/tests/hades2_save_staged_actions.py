@@ -197,7 +197,7 @@ class StagedActions(SwiftSaveCase):
         self.counts(self.review(), [], 0)
         assert self.path.read_bytes() == ambiguous
         # A refusal after transaction staging keeps the same editable projection for a retry.
-        # hades2_save_transaction.py separately forces post-install verification failure and rollback.
+        # hades2_save_edit_transactions.py separately forces post-install verification failure and rollback.
         self.install(baseline())
         self.stage(ASHES, "set", 42)
         previous = self.review()

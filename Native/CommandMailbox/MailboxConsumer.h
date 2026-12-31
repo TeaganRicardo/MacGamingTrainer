@@ -195,7 +195,7 @@ static int mgtMailboxRetainReceipt(const MGTMailboxSlot *slot, uint64_t sequence
 }
 #endif
 
-#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST)
 #include <sys/socket.h>
 
 static int mgtMailboxIsReady(void);
@@ -229,7 +229,7 @@ enum {
 #endif
 
 static int mgtMailboxSignalEvent(uint8_t code) {
-#if (defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)) || (defined(MGT_MAILBOX_RUNTIME_TEST) && defined(MGT_MAILBOX_TEST_WAKE_SOCKET))
+#if (defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST)) || (defined(MGT_MAILBOX_RUNTIME_TEST) && defined(MGT_MAILBOX_TEST_WAKE_SOCKET))
     if (active_wake_fd < 0 || code == 0) return 0;
     ssize_t sent;
     do {
@@ -523,7 +523,7 @@ __attribute__((used, noinline)) static void mgtCommandMailboxPump(void) {
     /* A callback from any other engine thread may keep running its original
      * update, but it must never read/write the main-thread payload owner. */
     if (!MGT_MAILBOX_ON_GAME_THREAD()) return;
-#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST)
     if (!in_pump && !installing && atomic_load_explicit(&mgt_rdv_pending, memory_order_acquire) != 0) {
         mgtRdvDrainMainThread();
 #if defined(MGT_MAILBOX_RDV_WORK_EXCLUSIVE)

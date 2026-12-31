@@ -10,11 +10,8 @@ typedef struct Actor {
     int32_t hp, max_hp;
 } Actor;
 typedef struct {
-    bool current, retire_on_original, retire_on_hp, change_on_hp, phase_on_hp;
-    unsigned checks, retire_at, original_calls, hp_reads, enemy_calls, change_hp_on_read;
-    int32_t original_total, result;
-    void *original_receiver, *original_attacker, *original_victim;
-    int32_t *original_out;
+    bool current, retire_on_hp, change_on_hp, phase_on_hp;
+    unsigned checks, retire_at, hp_reads, enemy_calls, change_hp_on_read;
 } Witness;
 
 static Actor player, npc, projectile, other_npc, unknown;
@@ -58,16 +55,6 @@ static bool read_hp(void *raw, int32_t *hp, int32_t *max_hp) {
 static LOPDamagePolicyAPI api = {is_character,is_npc,is_projectile,projectile_owner,is_living,
                                  is_enemy,ordinary_context,defeat_context,read_hp};
 
-static void original(void *self, void *attacker, void *victim, int32_t *out) {
-    ++witness.original_calls;
-    witness.original_receiver=self;
-    witness.original_attacker=attacker;
-    witness.original_victim=victim;
-    witness.original_out=out;
-    if (out) *out=witness.original_total;
-    if (witness.retire_on_original) witness.current=false;
-}
-
 static LOPDamageOwner reset(bool incoming, bool use_projectile) {
     player=(Actor){.kind=PLAYER,.living=true,.ordinary=true,.hp_known=true,.hp=60,.max_hp=100};
     npc=(Actor){.kind=NPC,.living=true,.hostile=true,.ordinary=true,.defeat_safe=true,
@@ -76,20 +63,14 @@ static LOPDamageOwner reset(bool incoming, bool use_projectile) {
     unknown=(Actor){.kind=OTHER,.living=true,.hp_known=true,.hp=40,.max_hp=100};
     Actor *source=incoming?&npc:&player;
     projectile=(Actor){.kind=PROJECTILE,.owner=source,.ordinary=true};
-    witness=(Witness){.current=true,.original_total=30};
+    witness=(Witness){.current=true};
     return (LOPDamageOwner){&player,use_projectile?&projectile:source,source,
                             incoming?&player:&npc,{current,&witness}};
 }
 static int32_t run(LOPDamageOwner owner, LOPDamageAdmission admission, int32_t value,
                    double attack, double defense, bool kill) {
-    witness.result = 12345; // The original call must replace the sentinel.
-    witness.original_total=value;
-    lop_damage_dispatch_total(original,&api,owner,admission,owner.victim,owner.attacker,
-                              owner.victim,&witness.result,attack,defense,kill);
-    assert(witness.original_calls==1 && witness.original_receiver==owner.victim &&
-           witness.original_attacker==owner.attacker && witness.original_victim==owner.victim &&
-           witness.original_out==&witness.result);
-    return witness.result;
+    return lop_damage_transform(&api,owner,admission,owner.victim,owner.attacker,
+                                owner.victim,value,attack,defense,kill);
 }
 #define TOTAL LOP_DAMAGE_ORDINARY_TOTAL
 #define DEFEAT LOP_DAMAGE_ORDINARY_DEFEAT_TOTAL
@@ -176,7 +157,7 @@ int main(void) {
     assert(run(owner,TOTAL,30,3,3,true)==30);
     owner=reset(false,false); owner.current=(LOPOwnerFence){0};
     assert(run(owner,TOTAL,30,3,3,true)==30);
-    owner=reset(false,false); witness.retire_on_original=true;
+    owner=reset(false,false); witness.current=false;
     assert(run(owner,TOTAL,30,3,3,true)==30);
 
     // A strong hypothetical proven-ordinary defeat admission raises only a
@@ -220,12 +201,6 @@ int main(void) {
         owner=reset(false,true); witness.retire_at=retire;
         assert(run(owner,DEFEAT,30,2,1,true)==30 && !witness.current);
     }
-
-    // Native original must be retained only once, even absent output.
-    owner=reset(false,false);
-    lop_damage_dispatch_total(original,&api,owner,TOTAL,owner.victim,owner.attacker,
-                              owner.victim,NULL,3,3,true);
-    assert(witness.original_calls==1 && witness.original_out==NULL);
 
     puts("damage event policy fixture passed");
     return 0;

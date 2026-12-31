@@ -2,7 +2,6 @@
 
 from opcode_patch import instruction
 
-NO_SKILL_COOLDOWN_ACTION = 127
 HERO_ON_ACTIVE_SKILL = 4603
 _START_COOLDOWN = 14
 _STOCK_START = {"dst": 9, "fun": 4635, "arg0": 6, "arg1": 11}

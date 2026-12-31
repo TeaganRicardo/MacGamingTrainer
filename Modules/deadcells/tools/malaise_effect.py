@@ -4,7 +4,6 @@ from hl_bytecode import tIndex
 
 HERO_ADD_INFECTION = 1948
 HERO_SET_INFECTION = 1944
-HERO_SUB_INFECTION = 1949
 
 
 def install_malaise_guard(code, encode, enabled_global):

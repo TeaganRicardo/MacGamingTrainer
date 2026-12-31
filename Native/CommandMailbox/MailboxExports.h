@@ -34,9 +34,6 @@ EXPORT int MGTMailboxClose(void *memory, uint64_t hi, uint64_t lo) {
 EXPORT int MGTMailboxPoison(void *memory, uint64_t hi, uint64_t lo) {
     return mgt_mailbox_poison(memory, hi, lo);
 }
-EXPORT uint32_t MGTMailboxGetState(void *memory) {
-    return memory == NULL ? UINT32_MAX : mgt_mailbox_state(memory);
-}
 
 /* Diagnostic snapshots never claim or acknowledge a request. Counters can
  * advance independently while sampled; receipt identity remains authoritative. */
