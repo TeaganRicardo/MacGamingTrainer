@@ -2,52 +2,38 @@ import Foundation
 
 /// Project only the fields needed for presentation. Future fields remain in
 /// the validated receipt; a bad optional row value doesn't invalidate others.
-private enum SaveObservationRow {
-    case wire(BackendFields)
-    case legacy([String: Any])
+private struct SaveObservationRow {
+    let fields: BackendFields
 
-    private func scalar<T>(_ key: String, _ decode: (BackendValue) -> T?) -> T? {
-        switch self {
-        case .wire(let fields): return fields[key].flatMap(decode)
-        case .legacy(let fields): return fields[key] as? T
-        }
-    }
+    init(_ fields: BackendFields) { self.fields = fields }
 
     func string(_ key: String) -> String? {
-        scalar(key) { if case .string(let value) = $0 { return value }; return nil }
+        if case .string(let value) = fields[key] { return value }
+        return nil
     }
 
     func strings(_ key: String) -> [String]? {
-        scalar(key) {
-            guard case .array(let array) = $0 else { return nil }
-            let strings = array.compactMap { field -> String? in
-                if case .string(let value) = field { return value }
-                return nil
-            }
-            return strings.count == array.count ? strings : nil
+        guard case .array(let array) = fields[key] else { return nil }
+        let strings = array.compactMap { field -> String? in
+            if case .string(let value) = field { return value }
+            return nil
         }
+        return strings.count == array.count ? strings : nil
     }
 
     func integer(_ key: String) -> Int? {
-        scalar(key) { value in
-            switch value {
-            case .integer(let n): return Int(exactly: n)
-            case .unsigned(let n): return Int(exactly: n)
-            // Keep the old presentation-only cast for legacy numeric kinds.
-            case .real, .decimal, .bool: return Self.legacyNumber(value).flatMap { $0 as? Int }
-            default: return nil
-            }
+        switch fields[key] {
+        case .integer(let n): return Int(exactly: n)
+        case .unsigned(let n): return Int(exactly: n)
+        // Keep the old presentation-only cast for legacy numeric kinds.
+        case .some(let value): return Self.legacyNumber(value).flatMap { $0 as? Int }
+        case nil: return nil
         }
     }
 
     func bool(_ key: String) -> Bool? {
-        scalar(key) { value in
-            switch value {
-            case .bool(let flag): return flag
-            case .integer, .unsigned, .real, .decimal: return Self.legacyNumber(value).flatMap { $0 as? Bool }
-            default: return nil
-            }
-        }
+        if case .bool(let flag) = fields[key] { return flag }
+        return fields[key].flatMap(Self.legacyNumber).flatMap { $0 as? Bool }
     }
 
     // Some historical display rows used a numeric flag or an integral float.
@@ -64,14 +50,8 @@ private enum SaveObservationRow {
     }
 
     func objectRows(_ key: String) -> [String: Self] {
-        switch self {
-        case .wire(let fields):
-            guard case .object(let rows) = fields[key] else { return [:] }
-            return rows.compactMapValues { if case .object(let row) = $0 { return .wire(row) }; return nil }
-        case .legacy(let fields):
-            guard let rows = fields[key] as? [String: Any] else { return [:] }
-            return rows.compactMapValues { ($0 as? [String: Any]).map(Self.legacy) }
-        }
+        guard case .object(let rows) = fields[key] else { return [:] }
+        return rows.compactMapValues { if case .object(let row) = $0 { return Self(row) }; return nil }
     }
 }
 
@@ -110,10 +90,8 @@ package struct TrainerSaveSnapshot: Identifiable, Equatable {
     // and visible metadata can reappear after an intervening removal.
     private(set) var observationID: UUID?
 
-    init?(row: [String: Any]) { self.init(.legacy(row)) }
-
     init?(wire: BackendFields, observationID: UUID? = nil) {
-        self.init(.wire(wire))
+        self.init(SaveObservationRow(wire))
         self.observationID = observationID
     }
 
@@ -176,9 +154,7 @@ struct TrainerPendingRestore: Equatable {
     var blocksRestore: Bool { indeterminate || unreadable || newerSchemaVersion != nil }
     var needsAttention: Bool { blocksRestore || backupUnavailable }
 
-    init?(row: [String: Any]) { self.init(.legacy(row)) }
-
-    init?(wire: BackendFields) { self.init(.wire(wire)) }
+    init?(wire: BackendFields) { self.init(SaveObservationRow(wire)) }
 
     private init?(_ row: SaveObservationRow) {
         let indeterminate = row.bool("indeterminate") ?? false
@@ -202,9 +178,7 @@ struct TrainerSaveRetention: Equatable {
     let policyValid: Bool
     var writtenByNewerVersion: Bool { warning == "policy_newer" }
 
-    init?(row: [String: Any]) { self.init(.legacy(row)) }
-
-    init?(wire: BackendFields) { self.init(.wire(wire)) }
+    init?(wire: BackendFields) { self.init(SaveObservationRow(wire)) }
 
     private init?(_ row: SaveObservationRow) {
         guard let count = row.integer("maxCount"), let bytes = row.integer("maxBytes"),
@@ -227,7 +201,7 @@ struct TrainerSaveLeftover: Identifiable, Equatable {
     let storageBytes: Int?
 
     init?(wire: BackendFields) {
-        let row = SaveObservationRow.wire(wire)
+        let row = SaveObservationRow(wire)
         guard let name = row.string("name"), !name.isEmpty, let kind = row.string("kind") else { return nil }
         self.name = name
         self.kind = kind
@@ -249,9 +223,7 @@ struct TrainerSaveStorageUsage: Equatable {
     let interruptedBytes: Int
     let unknownSizes: Int
 
-    init(row: [String: Any]) { self.init(.legacy(row)) }
-
-    init(wire: BackendFields) { self.init(.wire(wire)) }
+    init(wire: BackendFields) { self.init(SaveObservationRow(wire)) }
 
     private init(_ row: SaveObservationRow) {
         snapshotCount = row.integer("snapshotCount") ?? 0

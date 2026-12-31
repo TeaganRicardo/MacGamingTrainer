@@ -339,7 +339,6 @@ final class ReferenceTests: XCTestCase {
         let reply = try JSONDecoder().decode(BackendSaveReply.Read.self, from: payload).result
         let rows = try XCTUnwrap(reply.snapshots)
         let typedRows = rows.compactMap { TrainerSaveSnapshot(wire: $0) }
-        XCTAssertEqual(typedRows, rows.compactMap { TrainerSaveSnapshot(row: $0.mapValues(\.foundation)) })
         XCTAssertEqual(typedRows.map(\.id), ["wide", "legacy", "unsigned", "later"])
         XCTAssertEqual(typedRows.map(\.newerSchemaVersion), [nil, nil, nil, "2"])
         XCTAssertEqual(typedRows[0].storageBytes, 9_007_199_254_740_993)
@@ -350,12 +349,10 @@ final class ReferenceTests: XCTestCase {
         XCTAssertNil(typedRows[2].storageBytes)
 
         let retention = try XCTUnwrap(reply.retention)
-        XCTAssertEqual(TrainerSaveRetention(wire: retention), TrainerSaveRetention(row: retention.mapValues(\.foundation)))
         XCTAssertEqual(TrainerSaveRetention(wire: retention)?.maxBytes, 9_007_199_254_740_993)
         XCTAssertNil(TrainerSaveRetention(wire: ["maxCount": .integer(0), "maxBytes": .integer(4096)]))
 
         let usage = try XCTUnwrap(reply.storageUsage)
-        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage), TrainerSaveStorageUsage(row: usage.mapValues(\.foundation)))
         XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).unknownSizes, 4)
         XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).interruptedBytes, 4096)
 
@@ -364,7 +361,6 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(leftovers.map(\.storageBytes), [4096, nil])
 
         guard case .object(let pending) = reply.pendingRestore else { return XCTFail("Missing staged observation") }
-        XCTAssertEqual(TrainerPendingRestore(wire: pending), TrainerPendingRestore(row: pending.mapValues(\.foundation)))
         XCTAssertEqual(TrainerPendingRestore(wire: pending)?.preserveCurrent, false)
         XCTAssertEqual(TrainerPendingRestore(wire: pending)?.blocksRestore, false)
         var unavailable = pending

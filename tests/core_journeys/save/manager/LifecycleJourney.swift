@@ -239,18 +239,18 @@ enum LifecycleJourney {
         if !waitUntil(2.0, { !model.busy }) || model.snapshots.first?.protected != true || model.storageUsage?.protectedBytes != 4321 {
             fail("protecting an automatic snapshot did not refresh inventory/usage")
         }
-        let old = TrainerSaveSnapshot(row: ["id": "old", "name": "Unknown"])
+        let old = TrainerSaveSnapshot(wire: ["id": .string("old"), "name": .string("Unknown")])
         if old?.origin != "unclassified" || old?.protected != true || old?.storageBytes != nil {
             fail("legacy snapshot decode inferred automatic ownership or zero bytes")
         }
-        let autoSnap = TrainerSaveSnapshot(row: [
-            "id": "auto-1",
-            "name": "自动名称",
-            "nameDetails": ["默认详情"],
-            "automaticName": true,
-            "localizedPresentation": ["en": ["name": "Auto Name", "details": ["English detail"]]],
-            "hot": true,
-            "valid": true,
+        let autoSnap = TrainerSaveSnapshot(wire: [
+            "id": .string("auto-1"),
+            "name": .string("自动名称"),
+            "nameDetails": .array([.string("默认详情")]),
+            "automaticName": .bool(true),
+            "localizedPresentation": .object(["en": .object(["name": .string("Auto Name"), "details": .array([.string("English detail")])])]),
+            "hot": .bool(true),
+            "valid": .bool(true),
         ])!
         if autoSnap.displayName(for: "en") != "Auto Name" ||
             autoSnap.displayName(for: "zh-CN") != "自动名称" ||
@@ -259,29 +259,29 @@ enum LifecycleJourney {
             !autoSnap.hot || !autoSnap.valid {
             fail("automatic snapshot localization or hot/valid decoding failed")
         }
-        let customSnap = TrainerSaveSnapshot(row: [
-            "id": "custom-1",
-            "name": "Custom Name",
-            "automaticName": false,
-            "localizedPresentation": ["en": ["name": "Auto Name", "details": ["English detail"]]],
+        let customSnap = TrainerSaveSnapshot(wire: [
+            "id": .string("custom-1"),
+            "name": .string("Custom Name"),
+            "automaticName": .bool(false),
+            "localizedPresentation": .object(["en": .object(["name": .string("Auto Name"), "details": .array([.string("English detail")])])]),
         ])!
         if customSnap.displayName(for: "en") != "Custom Name" ||
             customSnap.displayDetails(for: "en") != ["English detail"] ||
             customSnap.hot || customSnap.valid {
             fail("user-renamed snapshot did not preserve custom name or defaulted hot/valid")
         }
-        let omittedAuto = TrainerSaveSnapshot(row: [
-            "id": "omitted-auto",
-            "name": "Stored Name",
-            "localizedPresentation": ["en": ["name": "Localized Name"]],
+        let omittedAuto = TrainerSaveSnapshot(wire: [
+            "id": .string("omitted-auto"),
+            "name": .string("Stored Name"),
+            "localizedPresentation": .object(["en": .object(["name": .string("Localized Name")])]),
         ])!
         if omittedAuto.automaticName || omittedAuto.displayName(for: "en") != "Stored Name" {
             fail("snapshot with omitted automaticName defaulted to localized automatic display")
         }
-        let stagedPending = TrainerPendingRestore(row: [
-            "snapshotId": "snap-1",
-            "preserveCurrent": true,
-            "stagedAt": "2026-11-19T00:00:00",
+        let stagedPending = TrainerPendingRestore(wire: [
+            "snapshotId": .string("snap-1"),
+            "preserveCurrent": .bool(true),
+            "stagedAt": .string("2026-11-19T00:00:00"),
         ])!
         if stagedPending.indeterminate {
             fail("pending restore with omitted indeterminate defaulted to indeterminate")
