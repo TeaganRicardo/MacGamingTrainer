@@ -25,7 +25,6 @@
 "host.modules.title" = "游戏模块";
 "host.modules.unavailable" = "无法读取模块文件夹，列表可能已过时。请检查访问权限后刷新。";
 "host.modules.updating" = "版本 {0} 已就绪。";
-"host.gameLibrary" = "游戏库";
 "host.language" = "语言";
 "host.language.zhCN" = "简体中文";
 "host.language.en" = "English";
@@ -52,9 +51,6 @@
 "host.clock.range" = "请输入 0 至 {0} 秒的整数，或使用 分:秒 格式。";
 "host.unit.seconds" = "秒";
 "host.amount" = "数量";
-"host.input.refreshNotApplied" = "未发送此次修改。请检查刷新后的数值，再重新输入。";
-"host.lock" = "锁定";
-"host.unlock" = "解锁";
 "host.lockValue" = "锁定{0}";
 "host.unlockValue" = "解锁{0}";
 "host.resource.searchPlaceholder" = "搜索名称或资源 ID";
@@ -85,7 +81,6 @@
 "host.backend.admission.targetRestartRequired" = "此操作所需的游戏连接需要重启游戏。";
 "host.backend.error.observationUnavailable" = "无法读取当前游戏状态，未发送新的游戏修改请求。";
 "host.backend.error.earlierOutcomeUnresolved" = "此前的游戏改动尚未确认，本次请求未发送。";
-"host.backend.admission.earlierOutcomeUnresolved" = "影响此操作的此前改动尚未确认。";
 "host.backend.error.effectsUnconfirmed" = "无法确认当前游戏内效果已关闭。";
 "host.backend.error.intentClearedEffectsUnconfirmed" = "已清除后续启用设置，但无法确认当前游戏内效果已关闭。";
 "host.backend.error.intentClearUnconfirmed" = "无法确认后续启用设置已清除。请再次禁用全部，再重新连接。";
@@ -234,8 +229,6 @@
 "host.hotkeys.captureUnavailable" = "无法开始捕获快捷键，请重新打开快捷键设置后重试。";
 "host.hotkeys.listenerFailed" = "快捷键监听初始化失败（{0}）。";
 "host.hotkeys.registrationFailed" = "部分快捷键注册失败，可能已被系统或其他应用占用：{0}";
-"host.feature.enable" = "启用功能";
-"host.feature.disable" = "关闭功能";
 "host.feature.phase.waiting" = "此设置会保持开启，满足条件后自动生效。";
 "host.feature.phase.detached" = "已保留开启状态；重新连接后自动恢复。";
 "host.feature.phase.mismatch" = "已请求开启此功能，但尚未确认它已在游戏中生效。";
@@ -307,8 +300,6 @@
 
 "host.diagnostics.unreadable" = "无法读取最新的自检结果。请重新运行自检。";
 "host.diagnostics.empty" = "暂无自检结果。";
-"host.diagnostics.failed" = "未通过";
-"host.diagnostics.unknown" = "未知";
 "host.error.logOpen" = "无法打开日志目录，请检查文件访问权限。";
 "host.error.diagnosticsExport" = "无法导出诊断；请检查日志和目标文件的访问权限。";
 
@@ -343,7 +334,6 @@
 "host.saveEditor.invalidResponse" = "存档编辑器无法识别返回的内容。";
 "host.saveEditor.staleBaseline" = "此字段已不是最新状态。请刷新后再编辑。";
 "host.saveEditor.targetChanged" = "本次写入未能核实所选存档槽。草稿已保留。请重新选择写入目标后重试。";
-"host.saveEditor.error" = "存档编辑器错误：{0}";
 
 "host.diagnostics.targetChanged" = "自检期间游戏进程发生变化。请重新运行自检。";
 
@@ -411,13 +401,7 @@
 "host.saveEditor.chooseSource" = "选择来源文件";
 "host.saveEditor.chooseTarget" = "选择物理写入文件";
 "host.saveEditor.refreshFiles" = "刷新文件列表";
-"host.saveEditor.searchContent" = "搜索名称或内容";
-"host.saveEditor.refreshDocument" = "刷新当前文档的显示";
-"host.saveEditor.noMatchingEntries" = "没有匹配项目。";
-"host.saveEditor.pageSummary" = "第 {0}–{1} 项，共 {2} 项";
 "host.saveEditor.review" = "修改预览";
-"host.saveEditor.basket.summary" = "{0} 项修改 · {1} 项关联影响";
-"host.saveEditor.basket.remove" = "移除“{0}”的改动";
 "host.saveEditor.applyChanges" = "应用修改";
 "host.saveEditor.retiredDrafts" = "上一份文档基线的草稿（复制文本后可在当前文档中重新编辑）";
 "host.saveEditor.append" = "追加条目";
@@ -425,12 +409,6 @@
 "host.saveEditor.appendValue" = "值";
 "host.saveEditor.detail" = "详情";
 "host.saveEditor.browse" = "浏览";
-"host.saveEditor.allContent" = "全部内容";
-"host.saveEditor.applyOutcome.disk" = "磁盘写入：{0} · {1}";
-"host.saveEditor.applyOutcome.sourceTarget" = "来源：{0} → 目标：{1}";
-"host.saveEditor.applyOutcome.recovery" = "恢复快照：{0}";
-"host.saveEditor.applyOutcome.memory.reloaded" = "游戏内存已重新加载";
-"host.saveEditor.applyOutcome.memory.notReloaded" = "游戏内存未重新加载";
 "host.saveEditor.recovery.title" = "恢复损坏存档";
 "host.saveEditor.recovery.source" = "恢复来源";
 "host.saveEditor.recovery.target" = "当前存档中的恢复目标";

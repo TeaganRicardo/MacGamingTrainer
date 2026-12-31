@@ -1581,8 +1581,6 @@ struct Runner {
                     && namedNativeControl(sidebarHosting, role: "AXButton", name: issuesTitle) == nil
             }
 
-            check(!hasAXText(localization.localized("host.gameLibrary"), in: sidebarHosting),
-                  "sidebar card must not inject host.gameLibrary heading")
             check(namedNativeControl(sidebarHosting, role: "AXButton",
                                      name: localization.localized("host.launchGame"))!.press(),
                   "Launch button refused AX press")

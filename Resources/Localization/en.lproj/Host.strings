@@ -25,7 +25,6 @@
 "host.modules.title" = "Game Modules";
 "host.modules.unavailable" = "The Modules folder couldn’t be read. The list may be out of date. Check access, then refresh.";
 "host.modules.updating" = "Version {0} is ready.";
-"host.gameLibrary" = "Game Library";
 "host.language" = "Language";
 "host.language.zhCN" = "Simplified Chinese";
 "host.language.en" = "English";
@@ -52,9 +51,6 @@
 "host.clock.range" = "Enter 0 to {0} seconds, or minutes:seconds.";
 "host.unit.seconds" = "s";
 "host.amount" = "Amount";
-"host.input.refreshNotApplied" = "The edit wasn’t sent. Check the refreshed value and enter the change again.";
-"host.lock" = "Lock";
-"host.unlock" = "Unlock";
 "host.lockValue" = "Lock {0}";
 "host.unlockValue" = "Unlock {0}";
 "host.resource.searchPlaceholder" = "Search name or resource ID";
@@ -85,7 +81,6 @@
 "host.backend.admission.targetRestartRequired" = "This operation's game connection requires a game restart.";
 "host.backend.error.observationUnavailable" = "Unable to read the current game state. No new game change was sent.";
 "host.backend.error.earlierOutcomeUnresolved" = "A previous game change is still unconfirmed. This request was not sent.";
-"host.backend.admission.earlierOutcomeUnresolved" = "A previous game change affecting this operation is still unconfirmed.";
 "host.backend.error.effectsUnconfirmed" = "The active game effects could not be confirmed off.";
 "host.backend.error.intentClearedEffectsUnconfirmed" = "Saved enable settings were cleared, but active game effects could not be confirmed off.";
 "host.backend.error.intentClearUnconfirmed" = "Saved enable settings could not be confirmed cleared. Retry Disable All before reconnecting.";
@@ -234,8 +229,6 @@
 "host.hotkeys.captureUnavailable" = "Shortcut capture could not start. Reopen shortcut settings and try again.";
 "host.hotkeys.listenerFailed" = "Hotkey listener initialization failed ({0}).";
 "host.hotkeys.registrationFailed" = "Some hotkeys could not be registered because they may already be used by the system or another app: {0}";
-"host.feature.enable" = "Enable Feature";
-"host.feature.disable" = "Disable Feature";
 "host.feature.phase.waiting" = "This setting will stay on and take effect automatically when available.";
 "host.feature.phase.detached" = "The enabled state is retained and restores automatically after reconnecting.";
 "host.feature.phase.mismatch" = "The game hasn’t confirmed whether this feature is active.";
@@ -307,8 +300,6 @@
 
 "host.diagnostics.unreadable" = "The app couldn’t read the latest results. Run diagnostics again.";
 "host.diagnostics.empty" = "No diagnostic results yet.";
-"host.diagnostics.failed" = "Failed";
-"host.diagnostics.unknown" = "Unknown";
 "host.error.logOpen" = "Unable to open the log folder. Check file access permissions.";
 "host.error.diagnosticsExport" = "Unable to export diagnostics. Check access to the logs and destination file.";
 
@@ -343,7 +334,6 @@
 "host.saveEditor.invalidResponse" = "The Save Editor couldn’t read the response.";
 "host.saveEditor.staleBaseline" = "This field is out of date. Refresh before editing.";
 "host.saveEditor.targetChanged" = "The selected save slot could not be verified for this write. Your draft is still available. Select a write target again to retry.";
-"host.saveEditor.error" = "Save Editor error: {0}";
 
 "host.diagnostics.targetChanged" = "The game changed while diagnostics were running. Run diagnostics again.";
 
@@ -411,13 +401,7 @@
 "host.saveEditor.chooseSource" = "Choose a source file";
 "host.saveEditor.chooseTarget" = "Choose a physical file";
 "host.saveEditor.refreshFiles" = "Refresh Files";
-"host.saveEditor.searchContent" = "Search names and content";
-"host.saveEditor.refreshDocument" = "Refresh Current Document View";
-"host.saveEditor.noMatchingEntries" = "No matching entries.";
-"host.saveEditor.pageSummary" = "{0}–{1} of {2}";
 "host.saveEditor.review" = "Review Changes";
-"host.saveEditor.basket.summary" = "{0} requested · {1} linked effects";
-"host.saveEditor.basket.remove" = "Remove change for {0}";
 "host.saveEditor.applyChanges" = "Apply Changes";
 "host.saveEditor.retiredDrafts" = "Previous document drafts (copy the text to resume editing on the current document)";
 "host.saveEditor.append" = "Append entry";
@@ -425,12 +409,6 @@
 "host.saveEditor.appendValue" = "Value";
 "host.saveEditor.detail" = "Details";
 "host.saveEditor.browse" = "Browse";
-"host.saveEditor.allContent" = "All Content";
-"host.saveEditor.applyOutcome.disk" = "Disk write: {0} · {1}";
-"host.saveEditor.applyOutcome.sourceTarget" = "Source: {0} → Target: {1}";
-"host.saveEditor.applyOutcome.recovery" = "Recovery snapshot: {0}";
-"host.saveEditor.applyOutcome.memory.reloaded" = "game memory reloaded";
-"host.saveEditor.applyOutcome.memory.notReloaded" = "game memory was not reloaded";
 "host.saveEditor.recovery.title" = "Recover Damaged Save";
 "host.saveEditor.recovery.source" = "Recovery source";
 "host.saveEditor.recovery.target" = "Live recovery target";
