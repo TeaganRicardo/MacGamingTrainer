@@ -1095,24 +1095,6 @@ package struct BackendProfileInventory: Codable {
     package let profiles: [BackendProfileEntry]
 }
 
-/// Metadata a profile load can return alongside an opaque observation.
-package struct BackendProfileLoadMetadata: Decodable {
-    package let profiles: [BackendProfileEntry]?
-    private let shortcuts: ShortcutObject?
-
-    private struct ShortcutObject: Decodable {
-        private enum Member: String, CodingKey { case layoutVersion }
-        init(from decoder: Decoder) throws { _ = try decoder.container(keyedBy: Member.self) }
-    }
-
-    /// Read the opaque layout from the original token-aware projection.
-    /// JSONDecoder would turn an integral float (including -0.0) into Int.
-    package func shortcutPayload(from result: [String: Any]) -> [String: Any]? {
-        guard shortcuts != nil else { return nil }
-        return result["shortcuts"] as? [String: Any]
-    }
-}
-
 /// Unsolicited lifecycle messages carry no game log lines, request receipts,
 /// or mutation authority. The Host chooses a fresh subscription for each
 /// target lifetime and accepts only increasing events from its current Worker.

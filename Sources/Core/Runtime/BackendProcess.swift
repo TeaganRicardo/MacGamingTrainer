@@ -94,7 +94,6 @@ final class BackendProcess {
         task.executableURL = executableURL
         task.arguments = argumentsPrefix + [scriptURL.path, "--game", gameID]
         var environment = ProcessInfo.processInfo.environment
-        environment["MGT_GAME_ID"] = gameID
         environment["MGT_JSONL_SESSION_V1"] = session.channel.directory.path
         task.environment = environment
         task.standardInput = stdin

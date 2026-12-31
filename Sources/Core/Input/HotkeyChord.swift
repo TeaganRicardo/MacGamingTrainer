@@ -147,10 +147,6 @@ package enum TrainerHotkeyLayout {
         identity(lhs) == identity(rhs)
     }
 
-    package static func isDisableAllChord(_ chord: HotkeyChord) -> Bool {
-        sameKeys(chord, disableAllChord)
-    }
-
     package static func defaultLayout<Action: Hashable>(
         orderedActions: [Action], dedicated: [Action: HotkeyChord]
     ) -> [Action: HotkeyChord] {

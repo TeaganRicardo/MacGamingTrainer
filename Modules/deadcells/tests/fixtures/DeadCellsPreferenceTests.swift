@@ -49,9 +49,6 @@ final class DeadCellsPreferenceTests: XCTestCase {
             XCTAssertEqual(observed.controls[id]?.binding?["pid"]?.number, 1234)
             XCTAssertEqual(observed.controls[id]?.binding?["runId"]?.number, 12)
             XCTAssertEqual(field.display(factor), expected)
-            XCTAssertNil(field.receiptFactor(true))
-            XCTAssertNil(field.receiptFactor("1.25"))
-            XCTAssertNil(field.receiptFactor(nil))
             let missing = deadCellsFixtureState(pid: 1234, run: 12, values: observedValues.filter { $0.key != id })
             // An observed run's missing field must not consume the detached preference.
             XCTAssertNil(try report(live: missing, desired: desired).controls[id]?.value)

@@ -24,21 +24,6 @@ package struct TrainerDiagnosticCheck: Identifiable, Equatable {
         self.detail = detail
     }
 
-    package init(
-        name: String,
-        nameArguments: [String] = [],
-        ok: Bool,
-        detail: String,
-        detailArguments: [String] = []
-    ) {
-        self.init(
-            id: ([name] + nameArguments).joined(separator: ":"),
-            name: TrainerTextToken(key: name, arguments: nameArguments),
-            ok: ok,
-            detail: TrainerTextToken(key: detail, arguments: detailArguments)
-        )
-    }
-
     package init?(wire row: BackendDiagnosticCheck) {
         guard !row.name.isEmpty else { return nil }
         let labels = row.nameArguments ?? []

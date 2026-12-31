@@ -31,8 +31,6 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     package let session: TrainerBackendSession
     package let requests = TrainerSaveEditorReplyCoordinator()
     private let connected: () -> Bool
-    private let closeCommand: String
-    private let closeTimeout: TimeInterval
     private var lifecycleObserver: UUID?
 
     package var onLifecycleExpired: (() -> Void)?
@@ -55,14 +53,10 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
 
     package init(
         session: TrainerBackendSession,
-        closeCommand: String = "save_editor_close",
-        closeTimeout: TimeInterval = 10.0,
         connected: @escaping () -> Bool = { true }
     ) {
         self.session = session
         self.connected = connected
-        self.closeCommand = closeCommand
-        self.closeTimeout = closeTimeout
         requests.observeBackendGeneration(session.lifecycleID)
         lifecycleObserver = session.observeLifecycle { [weak self] generation in
             guard let self else { return }
@@ -129,12 +123,12 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
 
     package func releaseWorkspace(_ identifier: String) {
         session.send(
-            closeCommand,
+            "save_editor_close",
             params: ["workspaceId": identifier],
             connected: connected(),
             operation: "host.done",
             announceSuccess: false,
-            timeout: closeTimeout,
+            timeout: 10.0,
             requiresTrustedTarget: false
         )
     }
@@ -175,7 +169,6 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         explicitWorkspaceID: String? = nil,
         sendBaseline: Bool = false,
         explicitBaseline: String? = nil,
-        draftEntryIDs: [String]? = nil,
         lock: LockKind = .workspace,
         lane: TrainerSaveEditorReplyCoordinator.Lane? = nil,
         isOpenCommand: Bool = false,
@@ -214,7 +207,6 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         var payload = params
         if let targetWS { payload["workspaceId"] = targetWS }
         if sendBaseline, let targetGen { payload["baselineGeneration"] = targetGen }
-        if let draftEntryIDs { payload["draftEntryIds"] = draftEntryIDs }
 
         let connected = self.connected()
         session.send(

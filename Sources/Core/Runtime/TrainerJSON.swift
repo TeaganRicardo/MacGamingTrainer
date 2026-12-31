@@ -793,11 +793,6 @@ package struct LosslessJSONScalars {
         return wideEdits[index] ?? String(decoding: source[ranges[index]], as: UTF8.self)
     }
 
-    package func comparedToZero(_ index: Int) -> ComparisonResult? {
-        if let number = values[index] { return number.compare(0) }
-        return wideInteger(index).map { $0.hasPrefix("-") ? .orderedAscending : .orderedDescending }
-    }
-
     package mutating func replace(_ index: Int, withInteger token: String) {
         if let n = Int(token) {
             replace(index, with: NSNumber(value: n))

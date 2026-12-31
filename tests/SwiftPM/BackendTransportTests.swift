@@ -196,13 +196,11 @@ final class BackendTransportTests: XCTestCase {
             let payload = try XCTUnwrap(reply.result)
             XCTAssertEqual(payload["connected"] as? Bool, true)
             XCTAssertEqual(((payload["opaque"] as? [String: Any])?["value"] as? NSNumber)?.stringValue, "9007199254740993")
-            let metadata = reply.decodeManagementResult(BackendProfileLoadMetadata.self)
             if form == "legacy" {
-                XCTAssertNil(metadata, "An older shortcut shape must continue through the legacy display path")
                 XCTAssertEqual(payload["shortcuts"] as? String, "older uninterpreted shortcut value")
             } else {
-                XCTAssertEqual(metadata?.profiles?.map(\.id), ["", "fixture"])
-                let future = try XCTUnwrap(metadata?.shortcutPayload(from: payload)?["future"] as? [Any])
+                XCTAssertEqual(reply.decodeManagementResult(BackendProfileInventory.self)?.profiles.map(\.id), ["", "fixture"])
+                let future = try XCTUnwrap((payload["shortcuts"] as? [String: Any])?["future"] as? [Any])
                 XCTAssertEqual((future.first as? NSNumber)?.stringValue, "18446744073709551615")
                 XCTAssertEqual(future.count, 3)
                 XCTAssertTrue(future.dropFirst().first is NSNull)

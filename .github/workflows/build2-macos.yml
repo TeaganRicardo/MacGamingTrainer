@@ -153,7 +153,6 @@ jobs:
         run: jq -er '"version=" + .version' Tools/python_runtime.json >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        id: test-python
         with:
           python-version: ${{ steps.python-runtime.outputs.version }}
           cache: pip

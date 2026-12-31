@@ -13,8 +13,8 @@ enum BuildAssets {
 
     static func run(_ command: String, _ args: [String]) throws -> Bool {
         switch command {
-        case "compile-app-assets", "asset-catalog":
-            guard args.count == 7 else { throw Failure("compile-app-assets expects actool, catalog, resources, info, sdk, minimum and accent") }
+        case "asset-catalog":
+            guard args.count == 7 else { throw Failure("asset-catalog expects actool, catalog, resources, info, sdk, minimum and accent") }
             try compileAssets(args)
         case "patch-info-plist":
             try patchInfo(args)

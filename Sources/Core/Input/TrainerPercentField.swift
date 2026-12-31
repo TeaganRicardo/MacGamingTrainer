@@ -10,18 +10,6 @@ package struct TrainerPercentField: Sendable {
         case invalid, outsideRange, invalidStep, legacyFactor(percent: String)
     }
 
-    /// Generated fields carry their own identity through to the rendering site.
-    package struct Binding: Sendable {
-        package let valueID: String
-        package let toggleID: String?
-
-        package init(valueID: String, toggleID: String? = nil) {
-            self.valueID = valueID
-            self.toggleID = toggleID
-        }
-    }
-
-    package let binding: Binding?
     package let meaning: Meaning
     package let unit: Unit
     package let bounds: ClosedRange<Decimal>
@@ -30,9 +18,7 @@ package struct TrainerPercentField: Sendable {
     package let reset: Decimal?
 
     package init(_ meaning: Meaning, encodedAs unit: Unit, basis: String,
-                 percent bounds: ClosedRange<Decimal>, step: Decimal? = nil, reset: Decimal? = nil,
-                 binding: Binding? = nil) {
-        self.binding = binding
+                 percent bounds: ClosedRange<Decimal>, step: Decimal? = nil, reset: Decimal? = nil) {
         self.meaning = meaning
         self.unit = unit
         self.basis = basis
@@ -71,16 +57,6 @@ package struct TrainerPercentField: Sendable {
         let lower = Double(Self.decimalText(unit == .factor ? bounds.lowerBound / 100 : bounds.lowerBound))!
         let upper = Double(Self.decimalText(unit == .factor ? bounds.upperBound / 100 : bounds.upperBound))!
         return lower...upper
-    }
-
-    /// An explicit numeric factor from a backend receipt. A missing value
-    /// never becomes neutral, and Foundation's Boolean bridge is not numeric.
-    package func receiptFactor(_ raw: Any?) -> Double? {
-        guard unit == .factor, let number = raw as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        let factor = number.doubleValue
-        guard factor.isFinite, encodedBounds.contains(factor) else { return nil }
-        return factor
     }
 
     /// Shortcut offsets are percentage points, not a snap to the nearest slider detent.

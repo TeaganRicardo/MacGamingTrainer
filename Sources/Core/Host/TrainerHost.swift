@@ -64,7 +64,7 @@ struct TrainerHostSidebarSections: View {
                 Divider().padding(.vertical, 2)
                 ForEach(sections) { section in
                     if section.separatedFromPrevious { Divider().padding(.vertical, 2) }
-                    let button = TrainerSectionButton(
+                    TrainerSectionButton(
                         title: localization.string(section.titleKey),
                         icon: section.icon,
                         compact: true
@@ -79,11 +79,6 @@ struct TrainerHostSidebarSections: View {
                     .accessibilityIdentifier("trainer.section.\(section.id)")
                     .anchorPreference(key: TrainerSelectedSectionAnchor.self, value: .leading) {
                         selectedSection == section.id ? $0 : nil
-                    }
-                    if let shortcut = section.keyboardShortcut {
-                        button.keyboardShortcut(shortcut)
-                    } else {
-                        button
                     }
                 }
             }
@@ -114,12 +109,10 @@ extension TrainerWorkbenchSearchCatalog {
         guard let management else { return self }
         return Self(query: query, placeholderKey: placeholderKey, emptyLabelKey: emptyLabelKey) { query, localization in
             let detail = localization.string(management.titleKey)
-            var reserved = Set(management.existingResultIDs.values)
             var seen: Set<String> = []
             let actions = source.groups.flatMap(\.actions).compactMap { action -> (result: Result, keys: [String])? in
                 let id = management.resultID(for: action.id)
                 guard seen.insert(id).inserted else { return nil }
-                reserved.insert(id)
                 let isAvailable = action.isEnabled
                 let result = Result(id: id, title: action.title, detail: detail, icon: action.icon,
                     sectionID: management.sectionID, isAvailable: isAvailable, canNavigate: true,
@@ -128,7 +121,7 @@ extension TrainerWorkbenchSearchCatalog {
                 return (result, [management.titleKey] + (action.searchTitleKey.map { [$0] } ?? []) + action.searchAliasKeys
                                 + (management.aliasKeysByActionID[action.id] ?? []))
             }
-            let moduleResults = search(query, localization).filter { !reserved.contains($0.id) }
+            let moduleResults = search(query, localization).filter { !seen.contains($0.id) }
             let matching = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? actions
                 : TrainerWorkbenchSearch.matches(query, entries: actions) { entry in
                     [entry.result.title, entry.result.detail] + entry.keys.flatMap { key in
