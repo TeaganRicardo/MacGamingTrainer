@@ -66,9 +66,16 @@ enum DemonicMahjongShop {
             return domainLabel+" #"+String(id)
         }
         func choice(id choiceID:String?=nil,term:String?,names:DemonicMahjongInventory.NameTerms)->WorkbenchState.Choice {
-            DemonicMahjongInventory.catalogChoice(id:choiceID ?? key,names:["en":label(language:"en",term:term,names:names),
+            let domain:[Int32:String]=[1:"spirit",2:"variant",3:"tileSpirit",4:"relic",5:"offering"]
+            let menuKey = "demonicMahjong.shop.type." + domain[type]!
+            var entry = DemonicMahjongInventory.catalogChoice(id:choiceID ?? key,names:["en":label(language:"en",term:term,names:names),
                 "zh-CN":label(language:"zh-CN",term:term,names:names)],
                 detail:[.init("demonicMahjong.shop.stockRarity",arguments:[String(rarity)])])
+            entry.menu = [
+                "en": BackendFiles.localizedText(menuKey, "en"),
+                "zh-CN": BackendFiles.localizedText(menuKey, "zh-CN"),
+            ]
+            return entry
         }
 
     }
@@ -160,12 +167,29 @@ enum DemonicMahjongShop {
         }
     }
     static func project(_ state:inout WorkbenchState,status:DemonicMahjongNativeStatus?,writable:Bool,names:DemonicMahjongInventory.NameTerms=[:]) {
-        let binding:BackendFields? = state.connected && writable ? status.flatMap { s in
-            guard available(s),let owner=s.shopOwner,let count=s.shopRefreshCount else{return nil}
-            return ["shopOwner":.string(owner),"nextRefreshCount":.integer(Int64(count)+1)]
-        }:nil
-        state.controls["refreshShop"] = .init(issue:binding==nil ? .init("demonicMahjong.issue.shopUnavailable"):nil,binding:binding)
-        let stockIssue=WorkbenchState.Text("demonicMahjong.issue.shopStockUnavailable")
+        let notConnected = WorkbenchState.Text("demonicMahjong.issue.notConnected")
+        let refreshIssue: WorkbenchState.Text?
+        let binding: BackendFields?
+        if !state.connected {
+            binding = nil
+            refreshIssue = notConnected
+        } else if let s = status, available(s), let owner = s.shopOwner, let count = s.shopRefreshCount {
+            if s.shopRefreshSufficient == false {
+                binding = nil
+                refreshIssue = .init("demonicMahjong.issue.insufficientCoins")
+            } else if writable {
+                binding = ["shopOwner":.string(owner),"nextRefreshCount":.integer(Int64(count)+1)]
+                refreshIssue = nil
+            } else {
+                binding = nil
+                refreshIssue = .init("demonicMahjong.issue.shopUnavailable")
+            }
+        } else {
+            binding = nil
+            refreshIssue = .init("demonicMahjong.issue.shopUnavailable")
+        }
+        state.controls["refreshShop"] = .init(issue: refreshIssue, binding: binding)
+        let stockIssue = state.connected ? WorkbenchState.Text("demonicMahjong.issue.shopStockUnavailable") : notConnected
         guard state.connected,let status,stockConsistent(status) else{
             state.controls["shopStockChoice"] = .init(issue:stockIssue,choices:[])
             state.controls["chooseShopStock"] = .init(issue:stockIssue);return

@@ -5,7 +5,7 @@ import Foundation
 /// This value never stores a save, run, slot, catalog generation or owner ID.
 struct DemonicMahjongSettings: Equatable {
     enum Key: String, CaseIterable, Codable {
-        case speedPoints, infiniteHealth, infiniteSoul, infiniteGold, keepOfferings
+        case speedPoints, infiniteHealth, infiniteSoul, infiniteGold, infiniteDraws, infiniteWinSlots, keepOfferings
         case freeMetaPurchases, infiniteAltarRerolls, opponentNoScore
         case coinMultiplierPoints, finalScorePoints, ordinaryScorePoints, independentScorePoints
 
@@ -37,6 +37,9 @@ struct DemonicMahjongSettings: Equatable {
         var vital: DemonicMahjongGuards.Kind? {
             switch self { case .infiniteHealth: .health; case .infiniteSoul: .soul; default: nil }
         }
+        var countGuard: DemonicMahjongCountGuards.Kind? {
+            switch self { case .infiniteDraws: .draws; case .infiniteWinSlots: .wins; default: nil }
+        }
         var scoped: DemonicMahjongScopedToggle.Kind? {
             switch self {
             case .infiniteGold: .infiniteGold
@@ -60,6 +63,7 @@ struct DemonicMahjongSettings: Equatable {
         // be mistaken for positive proof that a requested release is done.
         fileprivate func reportedPoints(_ status: DemonicMahjongNativeStatus) -> Int? {
             if let vital { return vital.enabled(status).map { $0 ? 1 : 0 } }
+            if let countGuard { return countGuard.enabled(status).map { $0 ? 1 : 0 } }
             if let scoped { return scoped.enabled(status).map { $0 ? 1 : 0 } }
             if let score { return score.points(status) }
             if self == .coinMultiplierPoints { return status.goldMultiplierPoints }
@@ -67,6 +71,7 @@ struct DemonicMahjongSettings: Equatable {
         }
         fileprivate func nativePoints(_ status: DemonicMahjongNativeStatus) -> Int? {
             if let vital { return vital.consistent(status) ? vital.enabled(status).map { $0 ? 1 : 0 } : nil }
+            if let countGuard { return countGuard.consistent(status) ? countGuard.enabled(status).map { $0 ? 1 : 0 } : nil }
             if let scoped { return scoped.consistent(status) ? scoped.enabled(status).map { $0 ? 1 : 0 } : nil }
             if let score { return score.consistent(status) ? score.points(status) : nil }
             if self == .coinMultiplierPoints { return DemonicMahjongGoldMultiplier.consistent(status) ? status.goldMultiplierPoints : nil }
@@ -76,6 +81,7 @@ struct DemonicMahjongSettings: Equatable {
         }
         func observedActive(_ status: DemonicMahjongNativeStatus) -> Bool? {
             if let vital { return vital.active(status) }
+            if let countGuard { return countGuard.active(status) }
             if let scoped { return scoped.active(status) }
             if let score { return score.active(status) }
             if self == .coinMultiplierPoints { return status.goldMultiplierActive }
@@ -100,11 +106,17 @@ struct DemonicMahjongSettings: Equatable {
         })
     }
 
-    /// Version 1 development presets contained only the acknowledged speed.
-    /// Missing settings are not silently accepted for the full payload.
+    private static let v1TwelveKeys: Set<String> = [
+        "speedPoints", "infiniteHealth", "infiniteSoul", "infiniteGold", "keepOfferings",
+        "freeMetaPurchases", "infiniteAltarRerolls", "opponentNoScore",
+        "coinMultiplierPoints", "finalScorePoints", "ordinaryScorePoints", "independentScorePoints"
+    ]
+
+    /// Earlier development presets contained only speed or the first twelve
+    /// reusable settings; migrate both cleanly while refusing arbitrary subsets.
     init(fields: BackendFields) throws {
         let keys = Set(fields.keys)
-        guard keys == ["speedPoints"] || keys == Set(Key.allCases.map(\.rawValue)) else {
+        guard keys == ["speedPoints"] || keys == Self.v1TwelveKeys || keys == Set(Key.allCases.map(\.rawValue)) else {
             throw WorkerFailure.invalid("Invalid restored trainer settings.")
         }
         for key in Key.allCases where fields[key.rawValue] != nil {
@@ -138,6 +150,10 @@ struct DemonicMahjongSettings: Equatable {
             guard case .string(let vital) = fields["vital"], let kind = DemonicMahjongGuards.Kind(rawValue:vital),
                   let found = Key.allCases.first(where: { $0.vital == kind }) else { throw WorkerFailure.invalid("Invalid resource guard.") }
             key = found; ownerKey = "guardOwner"; selector = "vital"
+        case "set_match_count_guard":
+            guard case .string(let counter) = fields["counter"], let kind = DemonicMahjongCountGuards.Kind(rawValue: counter),
+                  let found = Key.allCases.first(where: { $0.countGuard == kind }) else { throw WorkerFailure.invalid("Invalid match counter guard.") }
+            key = found; ownerKey = "countGuardOwner"; selector = "counter"
         case "keep_offerings", "free_meta", "gold_guard", "altar_guard":
             guard let kind = DemonicMahjongScopedToggle.Kind(rawValue:command),
                   let found = Key.allCases.first(where: { $0.scoped == kind }) else { return nil }
@@ -152,7 +168,7 @@ struct DemonicMahjongSettings: Equatable {
             key = found; ownerKey = "scoreEffectOwner"; selector = "effect"
         default: return nil
         }
-        let valueKey = key.boolean ? "enabled" : "value"
+        let valueKey = command == "set_match_count_guard" ? "locked" : (key.boolean ? "enabled" : "value")
         var expected: Set<String> = [valueKey]
         if let selector { expected.insert(selector) }
         if let ownerKey, fields[ownerKey] != nil {
@@ -188,6 +204,9 @@ struct DemonicMahjongSettings: Equatable {
         case "set_match_guard":
             key = parts.count == 4 && parts[0] == "match_guard" ?
                 Key.allCases.first { $0.vital?.rawValue == parts[2] } : nil
+        case "set_match_count_guard":
+            key = parts.count == 4 && parts[0] == "match_count_guard" ?
+                Key.allCases.first { $0.countGuard?.rawValue == parts[2] } : nil
         case "keep_offerings", "free_meta", "gold_guard", "altar_guard":
             key = parts.count == 3 && parts[0] == mutation.method ?
                 Key.allCases.first { $0.scoped?.rawValue == parts[0] } : nil
@@ -213,6 +232,10 @@ struct DemonicMahjongSettings: Equatable {
             let owner = neutral ? releaseOwner : vital.owner(status)
             guard vital.consistent(status),let owner,neutral || owner != releaseOwner else { return nil }
             mutation = try DemonicMahjongGuards.Request(["vital":.string(vital.rawValue),"guardOwner":.string(owner),"enabled":.bool(!neutral)]).mutation()
+        } else if let countGuard = key.countGuard {
+            let owner = neutral ? releaseOwner : countGuard.owner(status)
+            guard countGuard.consistent(status),let owner,neutral || owner != releaseOwner else { return nil }
+            mutation = try DemonicMahjongCountGuards.Request(["counter":.string(countGuard.rawValue),"countGuardOwner":.string(owner),"locked":.bool(!neutral)]).mutation()
         } else if let kind = key.scoped {
             let owner = neutral ? releaseOwner : kind.owner(status)
             guard kind.consistent(status),let owner,neutral || owner != releaseOwner else { return nil }

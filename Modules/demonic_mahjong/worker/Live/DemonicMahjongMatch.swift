@@ -413,6 +413,9 @@ enum DemonicMahjongMatch {
     }
 
     static func project(_ state: inout WorkbenchState, status: Status?, mapVitals: MapVitals? = nil, writable: Bool) {
+        let notConnected = WorkbenchState.Text("demonicMahjong.issue.notConnected")
+        let matchOnly = state.connected ? WorkbenchState.Text("demonicMahjong.issue.matchOnly") : notConnected
+        let runUnavailable = state.connected ? WorkbenchState.Text("demonicMahjong.issue.matchUnavailable") : notConnected
         let exactStatus = status
         let status = status.flatMap { $0.consistent ? $0 : nil }
         for vital in Vital.allCases {
@@ -422,7 +425,7 @@ enum DemonicMahjongMatch {
             let owner = resource?.owner
             let admitted = writable && owner.map(validOwner) == true
             state.controls[vital.rawValue] = .init(value: reading,
-                issue: admitted ? nil : .init("demonicMahjong.issue.matchUnavailable"),
+                issue: admitted ? nil : runUnavailable,
                 binding: admitted ? ["vitalOwner": .string(owner!)] : nil,
                 maximum: vital.isMaximum ? nil : cap,
                 ceiling: vital.isMaximum ? nil : cap)
@@ -431,14 +434,14 @@ enum DemonicMahjongMatch {
         let binding: BackendFields? = status?.drawOwner.flatMap { validOwner($0) ? ["drawOwner": .string($0)] : nil }
         let admitted = writable && status?.roundEnded == false && current != nil && binding != nil
         state.controls["drawsRemaining"] = .init(value: current,
-            issue: admitted ? nil : .init("demonicMahjong.issue.matchUnavailable"),
+            issue: admitted ? nil : matchOnly,
             binding: admitted ? binding : nil)
         let winTotal = state.connected ? status?.winSlots.map { BackendValue.integer(Int64($0)) } : nil
         let winRemaining = state.connected ? status?.winsRemaining : nil
         let winBinding: BackendFields? = status?.winOwner.flatMap { validOwner($0) ? ["winOwner": .string($0)] : nil }
         let winReady = writable && status?.roundEnded == false && winTotal != nil && winBinding != nil
         state.controls["winSlots"] = .init(value: winTotal,
-            issue: winReady ? nil : .init("demonicMahjong.issue.matchUnavailable"),
+            issue: winReady ? nil : matchOnly,
             binding: winReady ? winBinding : nil,
             minimum: winTotal == nil ? nil : status?.huSlotCursor.map { .integer(Int64($0)) },
             detail: winRemaining.map { .init("demonicMahjong.win.remaining", arguments: [String($0)]) })
@@ -450,7 +453,7 @@ enum DemonicMahjongMatch {
                   let owner = match.scoreOwner, validOwner(owner), let scene = match.sceneInstance else { return nil }
             return ["scoreOwner": .string(owner), "sceneInstance": .integer(Int64(scene))]
         }
-        state.controls["autoWin"] = .init(issue: forceWinBinding == nil ? .init("demonicMahjong.issue.matchUnavailable") : nil,
+        state.controls["autoWin"] = .init(issue: forceWinBinding == nil ? matchOnly : nil,
             binding: forceWinBinding)
         for side in ScoreSide.allCases {
             let reading = state.connected ? status.flatMap(side.reading) : nil
@@ -458,7 +461,7 @@ enum DemonicMahjongMatch {
             let scoreReady = writable && status?.roundEnded == false && score != nil && scoreBinding != nil
             let precision = reading != nil && score == nil
             state.controls[side.control] = .init(value: score,
-                issue: scoreReady ? nil : .init(precision ? "demonicMahjong.issue.scorePrecision" : "demonicMahjong.issue.matchUnavailable"),
+                issue: scoreReady ? nil : (precision ? .init("demonicMahjong.issue.scorePrecision") : matchOnly),
                 binding: scoreReady ? scoreBinding : nil,
                 detail: precision ? .init("demonicMahjong.score.reading", arguments: [reading!]) : nil)
         }

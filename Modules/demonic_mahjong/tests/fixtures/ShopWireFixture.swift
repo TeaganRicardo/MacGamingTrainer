@@ -43,8 +43,16 @@ enum ShopWireFixture {
             page.controls["shopStockChoice"]?.choices?.map(\.id)==[target,other],"actual generation binds stock picker")
         let firstChoice=page.controls["shopStockChoice"]?.choices?.first
         try check(firstChoice?.names?["en"]=="Exact figurine" && firstChoice?.names?["zh-CN"]=="正确灵俑" &&
+            firstChoice?.menu?["zh-CN"]=="灵俑" && firstChoice?.menu?["en"]=="Figurine" &&
             firstChoice?.detail?.first?.key=="demonicMahjong.shop.stockRarity" && firstChoice?.detail?.first?.arguments==["2"],
-            "exact actual term bypasses ambiguous numeric prefix and rarity is detail")
+            "exact actual term bypasses ambiguous numeric prefix, groups by category menu, and keeps rarity as detail")
+        let poorStatus=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(initial.merging(
+            ["shopRefreshSufficient":false]){_,n in n}))
+        DemonicMahjongShop.project(&page,status:poorStatus,writable:true,names:nameTerms)
+        try check(page.controls["refreshShop"]?.binding==nil &&
+            page.controls["refreshShop"]?.issue?.key=="demonicMahjong.issue.insufficientCoins" &&
+            page.controls["chooseShopStock"]?.binding==["shopStockOwner":.string(owner)],
+            "insufficient coins disables refreshShop early without blocking shop stock queuing")
         let bao=try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(initial.merging(
             ["shopStockChoices":["2:12345:2","3:12345:2"],"shopStockTerms":[:]]){_,n in n}))
         DemonicMahjongShop.project(&page,status:bao,writable:true,names:nameTerms)

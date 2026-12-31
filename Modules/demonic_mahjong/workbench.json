@@ -40,15 +40,17 @@
       "infiniteHealth",
       "infiniteSoul",
       "infiniteGold",
+      "infiniteDraws",
+      "infiniteWinSlots",
       "keepOfferings",
       "opponentNoScore",
-      "freeMetaPurchases",
       "decreaseGameSpeed",
       "increaseGameSpeed",
-      "clearCorpsePoison",
       "refreshShop",
       "infiniteAltarRerolls",
       "forceAltarReroll",
+      "clearCorpsePoison",
+      "freeMetaPurchases",
       "disableAll"
     ]
   },
@@ -162,7 +164,7 @@
                 },
                 "count": {
                   "minimum": 0,
-                  "maximum": 99999999,
+                  "maximum": 16777216,
                   "whole": true
                 }
               },
@@ -174,7 +176,8 @@
               "id": "drawsRemaining",
               "title": "demonicMahjong.control.drawsRemaining",
               "help": "demonicMahjong.control.drawsRemaining.help",
-              "icon": "layers",
+              "icon": "next",
+              "feature": "infiniteDraws",
               "edit": {
                 "action": {
                   "command": "set_draws_remaining",
@@ -184,16 +187,6 @@
                   "minimum": 0,
                   "maximum": 2147483647,
                   "whole": true
-                }
-              },
-              "lock": {
-                "id": "drawsRemainingLock",
-                "action": {
-                  "command": "set_match_count_guard",
-                  "params": {
-                    "counter": "draws"
-                  },
-                  "valueParam": "locked"
                 }
               },
               "tint": "tempo",
@@ -208,58 +201,32 @@
           "collapsed": true,
           "metrics": [
             {
-              "id": "merit",
-              "title": "demonicMahjong.control.merit",
-              "help": "demonicMahjong.control.merit.help",
-              "icon": "starBase",
+              "id": "winSlots",
+              "title": "demonicMahjong.control.winSlots",
+              "help": "demonicMahjong.control.winSlots.help",
+              "icon": "crown",
+              "feature": "infiniteWinSlots",
               "edit": {
                 "action": {
-                  "command": "set_profile_currency",
-                  "params": {
-                    "currency": "merit"
-                  },
+                  "command": "set_match_win_slots",
                   "valueParam": "value"
                 },
                 "count": {
                   "minimum": 0,
-                  "maximum": 2147483647,
+                  "maximum": 99,
                   "whole": true
                 }
               },
-              "tint": "economy",
+              "tint": "chance",
               "searchTerms": [
-                "demonicMahjong.search.merit"
-              ]
-            },
-            {
-              "id": "essence",
-              "title": "demonicMahjong.control.essence",
-              "help": "demonicMahjong.control.essence.help",
-              "icon": "crystal",
-              "edit": {
-                "action": {
-                  "command": "set_profile_currency",
-                  "params": {
-                    "currency": "essence"
-                  },
-                  "valueParam": "value"
-                },
-                "count": {
-                  "minimum": 0,
-                  "maximum": 2147483647,
-                  "whole": true
-                }
-              },
-              "tint": "charge",
-              "searchTerms": [
-                "demonicMahjong.search.essence"
+                "demonicMahjong.search.winSlots"
               ]
             },
             {
               "id": "playerScore",
               "title": "demonicMahjong.control.playerScore",
               "help": "demonicMahjong.control.playerScore.help",
-              "icon": "chart",
+              "icon": "flame",
               "edit": {
                 "action": {
                   "command": "set_match_score",
@@ -301,6 +268,30 @@
               "tint": "resistance",
               "searchTerms": [
                 "demonicMahjong.search.opponentScore"
+              ]
+            },
+            {
+              "id": "drawsPerTurn",
+              "title": "demonicMahjong.control.drawsPerTurn",
+              "help": "demonicMahjong.control.drawsPerTurn.help",
+              "icon": "gauge",
+              "edit": {
+                "action": {
+                  "command": "set_map_economy",
+                  "params": {
+                    "field": "drawsPerTurn"
+                  },
+                  "valueParam": "value"
+                },
+                "count": {
+                  "minimum": 0,
+                  "maximum": 99,
+                  "whole": true
+                }
+              },
+              "tint": "tempo",
+              "searchTerms": [
+                "demonicMahjong.search.drawsPerTurn"
               ]
             },
             {
@@ -372,92 +363,12 @@
               ]
             },
             {
-              "id": "winSlots",
-              "title": "demonicMahjong.control.winSlots",
-              "help": "demonicMahjong.control.winSlots.help",
-              "icon": "crown",
-              "edit": {
-                "action": {
-                  "command": "set_match_win_slots",
-                  "valueParam": "value"
-                },
-                "count": {
-                  "minimum": 0,
-                  "maximum": 99,
-                  "whole": true
-                }
-              },
-              "lock": {
-                "id": "winSlotsLock",
-                "action": {
-                  "command": "set_match_count_guard",
-                  "params": {
-                    "counter": "wins"
-                  },
-                  "valueParam": "locked"
-                }
-              },
-              "tint": "chance",
-              "searchTerms": [
-                "demonicMahjong.search.winSlots"
-              ]
-            },
-            {
-              "id": "drawsPerTurn",
-              "title": "demonicMahjong.control.drawsPerTurn",
-              "help": "demonicMahjong.control.drawsPerTurn.help",
-              "icon": "next",
-              "edit": {
-                "action": {
-                  "command": "set_map_economy",
-                  "params": {
-                    "field": "drawsPerTurn"
-                  },
-                  "valueParam": "value"
-                },
-                "count": {
-                  "minimum": 0,
-                  "maximum": 99,
-                  "whole": true
-                }
-              },
-              "tint": "tempo",
-              "searchTerms": [
-                "demonicMahjong.search.drawsPerTurn"
-              ]
-            },
-            {
-              "id": "coinMultiplier",
-              "title": "demonicMahjong.control.coinMultiplier",
-              "help": "demonicMahjong.control.coinMultiplier.help",
-              "icon": "coinStacks",
-              "style": "percent",
-              "tint": "currency",
-              "edit": {
-                "action": {
-                  "command": "gold_multiplier",
-                  "valueParam": "value"
-                },
-                "percent": {
-                  "minimum": 50,
-                  "maximum": 500,
-                  "step": 1,
-                  "factor": true,
-                  "reset": 1,
-                  "meaning": "relativeScale"
-                }
-              },
-              "searchTerms": [
-                "demonicMahjong.search.coinMultiplier"
-              ],
-              "resetTitle": "demonicMahjong.stat.resetMultiplier"
-            },
-            {
               "id": "scoreMultiplier",
               "title": "demonicMahjong.control.scoreMultiplier",
               "help": "demonicMahjong.control.scoreMultiplier.help",
               "icon": "percent",
               "style": "percent",
+              "resetTitle": "demonicMahjong.stat.resetMultiplier",
               "edit": {
                 "action": {
                   "command": "set_score_preference",
@@ -478,8 +389,7 @@
               "tint": "precision",
               "searchTerms": [
                 "demonicMahjong.search.scoreMultiplier"
-              ],
-              "resetTitle": "demonicMahjong.stat.resetMultiplier"
+              ]
             },
             {
               "id": "independentMultiplier",
@@ -487,6 +397,7 @@
               "help": "demonicMahjong.control.independentMultiplier.help",
               "icon": "spark",
               "style": "percent",
+              "resetTitle": "demonicMahjong.stat.resetMultiplier",
               "edit": {
                 "action": {
                   "command": "set_score_preference",
@@ -507,8 +418,7 @@
               "tint": "chance",
               "searchTerms": [
                 "demonicMahjong.search.independentMultiplier"
-              ],
-              "resetTitle": "demonicMahjong.stat.resetMultiplier"
+              ]
             },
             {
               "id": "finalScoreMultiplier",
@@ -516,6 +426,7 @@
               "help": "demonicMahjong.control.finalScoreMultiplier.help",
               "icon": "hit",
               "style": "percent",
+              "resetTitle": "demonicMahjong.stat.resetMultiplier",
               "edit": {
                 "action": {
                   "command": "set_score_preference",
@@ -536,8 +447,81 @@
               "tint": "impact",
               "searchTerms": [
                 "demonicMahjong.search.finalScoreMultiplier"
-              ],
-              "resetTitle": "demonicMahjong.stat.resetMultiplier"
+              ]
+            },
+            {
+              "id": "coinMultiplier",
+              "title": "demonicMahjong.control.coinMultiplier",
+              "help": "demonicMahjong.control.coinMultiplier.help",
+              "icon": "coinStacks",
+              "style": "percent",
+              "resetTitle": "demonicMahjong.stat.resetMultiplier",
+              "edit": {
+                "action": {
+                  "command": "gold_multiplier",
+                  "valueParam": "value"
+                },
+                "percent": {
+                  "minimum": 50,
+                  "maximum": 500,
+                  "step": 1,
+                  "factor": true,
+                  "reset": 1,
+                  "meaning": "relativeScale"
+                }
+              },
+              "tint": "currency",
+              "searchTerms": [
+                "demonicMahjong.search.coinMultiplier"
+              ]
+            },
+            {
+              "id": "merit",
+              "title": "demonicMahjong.control.merit",
+              "help": "demonicMahjong.control.merit.help",
+              "icon": "starBase",
+              "edit": {
+                "action": {
+                  "command": "set_profile_currency",
+                  "params": {
+                    "currency": "merit"
+                  },
+                  "valueParam": "value"
+                },
+                "count": {
+                  "minimum": 0,
+                  "maximum": 2147483647,
+                  "whole": true
+                }
+              },
+              "tint": "economy",
+              "searchTerms": [
+                "demonicMahjong.search.merit"
+              ]
+            },
+            {
+              "id": "essence",
+              "title": "demonicMahjong.control.essence",
+              "help": "demonicMahjong.control.essence.help",
+              "icon": "crystal",
+              "edit": {
+                "action": {
+                  "command": "set_profile_currency",
+                  "params": {
+                    "currency": "essence"
+                  },
+                  "valueParam": "value"
+                },
+                "count": {
+                  "minimum": 0,
+                  "maximum": 2147483647,
+                  "whole": true
+                }
+              },
+              "tint": "charge",
+              "searchTerms": [
+                "demonicMahjong.search.essence"
+              ]
             },
             {
               "id": "spiritSlots",
@@ -676,6 +660,42 @@
             },
             {
               "kind": "toggle",
+              "id": "infiniteDraws",
+              "title": "demonicMahjong.control.infiniteDraws",
+              "help": "demonicMahjong.control.infiniteDraws.help",
+              "icon": "next",
+              "action": {
+                "command": "set_match_count_guard",
+                "params": {
+                  "counter": "draws"
+                },
+                "valueParam": "locked"
+              },
+              "shortcut": true,
+              "searchTerms": [
+                "demonicMahjong.search.drawsRemaining"
+              ]
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteWinSlots",
+              "title": "demonicMahjong.control.infiniteWinSlots",
+              "help": "demonicMahjong.control.infiniteWinSlots.help",
+              "icon": "crown",
+              "action": {
+                "command": "set_match_count_guard",
+                "params": {
+                  "counter": "wins"
+                },
+                "valueParam": "locked"
+              },
+              "shortcut": true,
+              "searchTerms": [
+                "demonicMahjong.search.winSlots"
+              ]
+            },
+            {
+              "kind": "toggle",
               "id": "keepOfferings",
               "title": "demonicMahjong.control.keepOfferings",
               "help": "demonicMahjong.control.keepOfferings.help",
@@ -705,21 +725,6 @@
               "shortcut": true,
               "searchTerms": [
                 "demonicMahjong.search.opponentNoScore"
-              ]
-            },
-            {
-              "kind": "toggle",
-              "id": "freeMetaPurchases",
-              "title": "demonicMahjong.control.freeMetaPurchases",
-              "help": "demonicMahjong.control.freeMetaPurchases.help",
-              "icon": "crystal",
-              "action": {
-                "command": "free_meta",
-                "valueParam": "enabled"
-              },
-              "shortcut": true,
-              "searchTerms": [
-                "demonicMahjong.search.freeMetaPurchases"
               ]
             }
           ]
@@ -805,6 +810,30 @@
           "rows": [
             {
               "kind": "action",
+              "id": "nextEvent",
+              "title": "demonicMahjong.control.nextEvent",
+              "help": "demonicMahjong.control.nextEvent.help",
+              "icon": "map",
+              "button": "demonicMahjong.button.nextEvent",
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "nextEventChoice",
+                  "title": "demonicMahjong.input.nextEventChoice",
+                  "param": "event",
+                  "sorted": true
+                }
+              ],
+              "action": {
+                "command": "next_event"
+              },
+              "shortcut": false,
+              "searchTerms": [
+                "demonicMahjong.search.nextEvent"
+              ]
+            },
+            {
+              "kind": "action",
               "id": "refreshShop",
               "title": "demonicMahjong.control.refreshShop",
               "help": "demonicMahjong.control.refreshShop.help",
@@ -825,18 +854,19 @@
               "help": "demonicMahjong.control.chooseShopStock.help",
               "icon": "chest",
               "button": "demonicMahjong.button.chooseShopStock",
-              "action": {
-                "command": "choose_shop_stock"
-              },
               "inputs": [
                 {
                   "kind": "choice",
                   "id": "shopStockChoice",
                   "title": "demonicMahjong.input.shopStockChoice",
                   "param": "id",
+                  "sorted": true,
                   "retainChoice": true
                 }
               ],
+              "action": {
+                "command": "choose_shop_stock"
+              },
               "shortcut": false,
               "searchTerms": [
                 "demonicMahjong.search.chooseShopStock"
@@ -873,34 +903,6 @@
               ]
             }
           ]
-        },
-        {
-          "kind": "rows",
-          "rows": [
-            {
-              "kind": "action",
-              "id": "nextEvent",
-              "title": "demonicMahjong.control.nextEvent",
-              "help": "demonicMahjong.control.nextEvent.help",
-              "icon": "map",
-              "button": "demonicMahjong.button.nextEvent",
-              "action": {
-                "command": "next_event"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "nextEventChoice",
-                  "title": "demonicMahjong.input.nextEventChoice",
-                  "param": "event"
-                }
-              ],
-              "shortcut": false,
-              "searchTerms": [
-                "demonicMahjong.search.nextEvent"
-              ]
-            }
-          ]
         }
       ]
     },
@@ -910,104 +912,149 @@
       "icon": "box",
       "groups": [
         {
-          "kind": "acquisition",
-          "row": {
-            "kind": "action",
-            "id": "acquireSpirit",
-            "title": "demonicMahjong.control.acquireSpirit",
-            "help": "demonicMahjong.control.acquireSpirit.help",
-            "icon": "ghost",
-            "button": "demonicMahjong.button.acquireSpirit",
-            "action": {
-              "command": "map_spirit_acquire"
-            },
+          "kind": "editor",
+          "editor": {
+            "id": "inventoryAcquireEditor",
+            "title": "demonicMahjong.editor.inventoryAcquireEditor",
+            "icon": "plus",
+            "searchInput": "acquireItemChoice",
+            "searchTerms": [
+              "demonicMahjong.search.spirit",
+              "demonicMahjong.search.relic",
+              "demonicMahjong.search.offering"
+            ],
             "inputs": [
               {
                 "kind": "choice",
-                "id": "acquireSpiritChoice",
-                "title": "demonicMahjong.input.acquireSpiritChoice",
-                "param": "id",
+                "id": "acquireItemCategory",
+                "title": "demonicMahjong.input.acquireItemCategory",
+                "param": "category",
                 "retainChoice": true
+              },
+              {
+                "kind": "choice",
+                "id": "acquireItemChoice",
+                "title": "demonicMahjong.input.acquireItemChoice",
+                "param": "id",
+                "dependsOn": "acquireItemCategory",
+                "sorted": true
               }
             ],
-            "searchTerms": [
-              "demonicMahjong.search.spirit"
-            ]
+            "actions": [
+              {
+                "id": "acquireInventoryItem",
+                "button": "demonicMahjong.button.acquireInventoryItem",
+                "help": "demonicMahjong.control.acquireInventoryItem.help",
+                "action": {
+                  "command": "acquire_map_item"
+                },
+                "inputIDs": [
+                  "acquireItemCategory",
+                  "acquireItemChoice"
+                ],
+                "subject": "acquireItemChoice",
+                "searchTerms": [
+                  "demonicMahjong.search.spirit",
+                  "demonicMahjong.search.relic",
+                  "demonicMahjong.search.offering"
+                ]
+              }
+            ],
+            "layout": {
+              "header": [],
+              "rows": [
+                [
+                  "acquireItemCategory",
+                  "acquireItemChoice",
+                  "acquireInventoryItem"
+                ]
+              ]
+            }
           }
         },
         {
           "kind": "editor",
           "editor": {
-            "id": "spiritEditor",
-            "title": "demonicMahjong.editor.spiritEditor",
-            "icon": "ghost",
+            "id": "inventoryManageEditor",
+            "title": "demonicMahjong.editor.inventoryManageEditor",
+            "icon": "box",
+            "searchInput": "ownedItem",
+            "searchTerms": [
+              "demonicMahjong.search.spirit",
+              "demonicMahjong.search.relic",
+              "demonicMahjong.search.offering"
+            ],
             "inputs": [
               {
                 "kind": "choice",
-                "id": "spiritInstance",
-                "title": "demonicMahjong.input.spiritInstance",
+                "id": "ownedItem",
+                "title": "demonicMahjong.input.ownedItem",
                 "param": "instance",
                 "retainChoice": true
               },
               {
                 "kind": "choice",
-                "id": "spiritReplacement",
-                "title": "demonicMahjong.input.spiritReplacement",
+                "id": "replacementItem",
+                "title": "demonicMahjong.input.replacementItem",
                 "param": "replacement",
-                "dependsOn": "spiritInstance"
+                "dependsOn": "ownedItem",
+                "sorted": true
               },
               {
                 "kind": "number",
                 "id": "spiritGrowthInput",
                 "title": "demonicMahjong.input.spiritGrowthInput",
                 "param": "value",
+                "dependsOn": "ownedItem",
+                "optional": true,
                 "count": {
                   "minimum": 0,
-                  "maximum": 3.4028234663852886e+38,
+                  "maximum": 1000000000000000,
                   "whole": false
-                },
-                "dependsOn": "spiritInstance"
+                }
               },
               {
                 "kind": "number",
                 "id": "spiritChargeInput",
                 "title": "demonicMahjong.input.spiritChargeInput",
                 "param": "value",
+                "dependsOn": "ownedItem",
+                "optional": true,
                 "count": {
                   "minimum": 0,
-                  "maximum": 2147483647
-                },
-                "dependsOn": "spiritInstance"
+                  "maximum": 99,
+                  "whole": true
+                }
               }
             ],
             "actions": [
               {
-                "id": "replaceSpirit",
-                "button": "demonicMahjong.button.replaceSpirit",
-                "help": "demonicMahjong.control.replaceSpirit.help",
+                "id": "replaceInventoryItem",
+                "button": "demonicMahjong.button.replaceInventoryItem",
+                "help": "demonicMahjong.control.replaceInventoryItem.help",
                 "action": {
-                  "command": "map_spirit_replace"
+                  "command": "replace_map_item"
                 },
                 "inputIDs": [
-                  "spiritInstance",
-                  "spiritReplacement"
+                  "ownedItem",
+                  "replacementItem"
                 ],
-                "subject": "spiritInstance",
+                "subject": "ownedItem",
                 "changes": [
-                  "spiritReplacement"
+                  "replacementItem"
                 ]
               },
               {
-                "id": "removeSpirit",
-                "button": "demonicMahjong.button.removeSpirit",
-                "help": "demonicMahjong.control.removeSpirit.help",
+                "id": "removeInventoryItem",
+                "button": "demonicMahjong.button.removeInventoryItem",
+                "help": "demonicMahjong.control.removeInventoryItem.help",
                 "action": {
-                  "command": "remove_spirit"
+                  "command": "remove_inventory_item"
                 },
                 "inputIDs": [
-                  "spiritInstance"
+                  "ownedItem"
                 ],
-                "subject": "spiritInstance",
+                "subject": "ownedItem",
                 "destructive": true
               },
               {
@@ -1018,10 +1065,10 @@
                   "command": "spirit_growth"
                 },
                 "inputIDs": [
-                  "spiritInstance",
+                  "ownedItem",
                   "spiritGrowthInput"
                 ],
-                "subject": "spiritInstance",
+                "subject": "ownedItem",
                 "changes": [
                   "spiritGrowthInput"
                 ]
@@ -1034,10 +1081,10 @@
                   "command": "spirit_charge"
                 },
                 "inputIDs": [
-                  "spiritInstance",
+                  "ownedItem",
                   "spiritChargeInput"
                 ],
-                "subject": "spiritInstance",
+                "subject": "ownedItem",
                 "changes": [
                   "spiritChargeInput"
                 ]
@@ -1045,13 +1092,13 @@
             ],
             "layout": {
               "header": [
-                "spiritInstance"
+                "ownedItem"
               ],
               "rows": [
                 [
-                  "spiritReplacement",
-                  "replaceSpirit",
-                  "removeSpirit"
+                  "replacementItem",
+                  "replaceInventoryItem",
+                  "removeInventoryItem"
                 ],
                 [
                   "spiritGrowthInput",
@@ -1060,220 +1107,7 @@
                   "setSpiritCharge"
                 ]
               ]
-            },
-            "searchTerms": [
-              "demonicMahjong.search.spirit"
-            ]
-          }
-        },
-        {
-          "kind": "acquisition",
-          "row": {
-            "kind": "action",
-            "id": "acquireRelic",
-            "title": "demonicMahjong.control.acquireRelic",
-            "help": "demonicMahjong.control.acquireRelic.help",
-            "icon": "gem",
-            "button": "demonicMahjong.button.acquireRelic",
-            "action": {
-              "command": "map_relic",
-              "params": {
-                "operation": "add"
-              }
-            },
-            "inputs": [
-              {
-                "kind": "choice",
-                "id": "acquireRelicChoice",
-                "title": "demonicMahjong.input.acquireRelicChoice",
-                "param": "id",
-                "retainChoice": true
-              }
-            ],
-            "searchTerms": [
-              "demonicMahjong.search.relic"
-            ]
-          }
-        },
-        {
-          "kind": "editor",
-          "editor": {
-            "id": "relicEditor",
-            "title": "demonicMahjong.editor.relicEditor",
-            "icon": "gem",
-            "inputs": [
-              {
-                "kind": "choice",
-                "id": "relicInstance",
-                "title": "demonicMahjong.input.relicInstance",
-                "param": "instance",
-                "retainChoice": true
-              },
-              {
-                "kind": "choice",
-                "id": "relicReplacement",
-                "title": "demonicMahjong.input.relicReplacement",
-                "param": "replacement",
-                "dependsOn": "relicInstance"
-              }
-            ],
-            "actions": [
-              {
-                "id": "replaceRelic",
-                "button": "demonicMahjong.button.replaceRelic",
-                "help": "demonicMahjong.control.replaceRelic.help",
-                "action": {
-                  "command": "map_relic",
-                  "params": {
-                    "operation": "replace"
-                  }
-                },
-                "inputIDs": [
-                  "relicInstance",
-                  "relicReplacement"
-                ],
-                "subject": "relicInstance",
-                "changes": [
-                  "relicReplacement"
-                ]
-              },
-              {
-                "id": "removeRelic",
-                "button": "demonicMahjong.button.removeRelic",
-                "help": "demonicMahjong.control.removeRelic.help",
-                "action": {
-                  "command": "map_relic",
-                  "params": {
-                    "operation": "remove"
-                  }
-                },
-                "inputIDs": [
-                  "relicInstance"
-                ],
-                "subject": "relicInstance",
-                "destructive": true
-              }
-            ],
-            "layout": {
-              "header": [
-                "relicInstance"
-              ],
-              "rows": [
-                [
-                  "relicReplacement",
-                  "replaceRelic",
-                  "removeRelic"
-                ]
-              ]
-            },
-            "searchTerms": [
-              "demonicMahjong.search.relic"
-            ]
-          }
-        },
-        {
-          "kind": "acquisition",
-          "row": {
-            "kind": "action",
-            "id": "acquireOffering",
-            "title": "demonicMahjong.control.acquireOffering",
-            "help": "demonicMahjong.control.acquireOffering.help",
-            "icon": "gift",
-            "button": "demonicMahjong.button.acquireOffering",
-            "action": {
-              "command": "map_offering",
-              "params": {
-                "operation": "add"
-              }
-            },
-            "inputs": [
-              {
-                "kind": "choice",
-                "id": "acquireOfferingChoice",
-                "title": "demonicMahjong.input.acquireOfferingChoice",
-                "param": "id",
-                "retainChoice": true
-              }
-            ],
-            "searchTerms": [
-              "demonicMahjong.search.offering"
-            ]
-          }
-        },
-        {
-          "kind": "editor",
-          "editor": {
-            "id": "offeringEditor",
-            "title": "demonicMahjong.editor.offeringEditor",
-            "icon": "gift",
-            "inputs": [
-              {
-                "kind": "choice",
-                "id": "offeringInstance",
-                "title": "demonicMahjong.input.offeringInstance",
-                "param": "instance",
-                "retainChoice": true
-              },
-              {
-                "kind": "choice",
-                "id": "offeringReplacement",
-                "title": "demonicMahjong.input.offeringReplacement",
-                "param": "replacement",
-                "dependsOn": "offeringInstance"
-              }
-            ],
-            "actions": [
-              {
-                "id": "replaceOffering",
-                "button": "demonicMahjong.button.replaceOffering",
-                "help": "demonicMahjong.control.replaceOffering.help",
-                "action": {
-                  "command": "map_offering",
-                  "params": {
-                    "operation": "replace"
-                  }
-                },
-                "inputIDs": [
-                  "offeringInstance",
-                  "offeringReplacement"
-                ],
-                "subject": "offeringInstance",
-                "changes": [
-                  "offeringReplacement"
-                ]
-              },
-              {
-                "id": "removeOffering",
-                "button": "demonicMahjong.button.removeOffering",
-                "help": "demonicMahjong.control.removeOffering.help",
-                "action": {
-                  "command": "map_offering",
-                  "params": {
-                    "operation": "remove"
-                  }
-                },
-                "inputIDs": [
-                  "offeringInstance"
-                ],
-                "subject": "offeringInstance",
-                "destructive": true
-              }
-            ],
-            "layout": {
-              "header": [
-                "offeringInstance"
-              ],
-              "rows": [
-                [
-                  "offeringReplacement",
-                  "replaceOffering",
-                  "removeOffering"
-                ]
-              ]
-            },
-            "searchTerms": [
-              "demonicMahjong.search.offering"
-            ]
+            }
           }
         }
       ]
@@ -1293,9 +1127,6 @@
               "help": "demonicMahjong.control.nextPlayerDraw.help",
               "icon": "next",
               "button": "demonicMahjong.button.nextPlayerDraw",
-              "action": {
-                "command": "next_player_draw"
-              },
               "inputs": [
                 {
                   "kind": "choice",
@@ -1304,9 +1135,60 @@
                   "param": "face"
                 }
               ],
+              "action": {
+                "command": "next_player_draw"
+              },
               "shortcut": false,
               "searchTerms": [
                 "demonicMahjong.search.nextPlayerDraw"
+              ]
+            },
+            {
+              "kind": "action",
+              "id": "addHandTile",
+              "title": "demonicMahjong.control.addHandTile",
+              "help": "demonicMahjong.control.addHandTile.help",
+              "icon": "plus",
+              "button": "demonicMahjong.button.addHandTile",
+              "retainsSelection": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "addHandTileChoice",
+                  "title": "demonicMahjong.input.addHandTileChoice",
+                  "param": "kind"
+                }
+              ],
+              "action": {
+                "command": "add_hand_tile"
+              },
+              "shortcut": false,
+              "searchTerms": [
+                "demonicMahjong.search.handTile"
+              ]
+            },
+            {
+              "kind": "action",
+              "id": "addDeckTile",
+              "title": "demonicMahjong.control.addDeckTile",
+              "help": "demonicMahjong.control.addDeckTile.help",
+              "icon": "addScroll",
+              "button": "demonicMahjong.button.addDeckTile",
+              "retainsSelection": true,
+              "inputs": [
+                {
+                  "kind": "choice",
+                  "id": "addDeckTileChoice",
+                  "title": "demonicMahjong.input.addDeckTileChoice",
+                  "param": "kind"
+                }
+              ],
+              "action": {
+                "command": "add_deck_tile"
+              },
+              "shortcut": false,
+              "searchTerms": [
+                "demonicMahjong.search.deckTile"
               ]
             }
           ]
@@ -1316,7 +1198,10 @@
           "editor": {
             "id": "handTileEditor",
             "title": "demonicMahjong.editor.handTileEditor",
-            "icon": "layers",
+            "icon": "tablet",
+            "searchTerms": [
+              "demonicMahjong.search.handTile"
+            ],
             "inputs": [
               {
                 "kind": "choice",
@@ -1337,14 +1222,16 @@
                 "id": "handTileSpirit",
                 "title": "demonicMahjong.input.handTileSpirit",
                 "param": "spirit",
-                "dependsOn": "handTileInstance"
+                "dependsOn": "handTileInstance",
+                "sorted": true
               },
               {
                 "kind": "choice",
                 "id": "handTileVariant",
                 "title": "demonicMahjong.input.handTileVariant",
                 "param": "variant",
-                "dependsOn": "handTileInstance"
+                "dependsOn": "handTileInstance",
+                "sorted": true
               }
             ],
             "actions": [
@@ -1427,39 +1314,8 @@
                   "setHandTileVariant"
                 ]
               ]
-            },
-            "searchTerms": [
-              "demonicMahjong.search.handTile"
-            ]
-          }
-        },
-        {
-          "kind": "rows",
-          "rows": [
-            {
-              "kind": "action",
-              "id": "addHandTile",
-              "title": "demonicMahjong.control.addHandTile",
-              "help": "demonicMahjong.control.addHandTile.help",
-              "icon": "plus",
-              "button": "demonicMahjong.button.addHandTile",
-              "action": {
-                "command": "add_hand_tile"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "addHandTileChoice",
-                  "title": "demonicMahjong.input.addHandTileChoice",
-                  "param": "kind"
-                }
-              ],
-              "shortcut": false,
-              "searchTerms": [
-                "demonicMahjong.search.handTile"
-              ]
             }
-          ]
+          }
         },
         {
           "kind": "editor",
@@ -1467,6 +1323,10 @@
             "id": "deckTileEditor",
             "title": "demonicMahjong.editor.deckTileEditor",
             "icon": "layers",
+            "searchInput": "deckTileInstance",
+            "searchTerms": [
+              "demonicMahjong.search.deckTile"
+            ],
             "inputs": [
               {
                 "kind": "choice",
@@ -1525,39 +1385,8 @@
                   "removeDeckTile"
                 ]
               ]
-            },
-            "searchTerms": [
-              "demonicMahjong.search.deckTile"
-            ]
-          }
-        },
-        {
-          "kind": "rows",
-          "rows": [
-            {
-              "kind": "action",
-              "id": "addDeckTile",
-              "title": "demonicMahjong.control.addDeckTile",
-              "help": "demonicMahjong.control.addDeckTile.help",
-              "icon": "plus",
-              "button": "demonicMahjong.button.addDeckTile",
-              "action": {
-                "command": "add_deck_tile"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "addDeckTileChoice",
-                  "title": "demonicMahjong.input.addDeckTileChoice",
-                  "param": "kind"
-                }
-              ],
-              "shortcut": false,
-              "searchTerms": [
-                "demonicMahjong.search.deckTile"
-              ]
             }
-          ]
+          }
         }
       ]
     },
@@ -1570,27 +1399,42 @@
           "kind": "rows",
           "rows": [
             {
-              "kind": "action",
-              "id": "unlockCharacter",
-              "title": "demonicMahjong.control.unlockCharacter",
-              "help": "demonicMahjong.control.unlockCharacter.help",
-              "icon": "person",
-              "button": "demonicMahjong.button.unlockCharacter",
+              "kind": "toggle",
+              "id": "freeMetaPurchases",
+              "title": "demonicMahjong.control.freeMetaPurchases",
+              "help": "demonicMahjong.control.freeMetaPurchases.help",
+              "icon": "crystal",
               "action": {
-                "command": "unlock_character"
+                "command": "free_meta",
+                "valueParam": "enabled"
               },
+              "shortcut": true,
+              "searchTerms": [
+                "demonicMahjong.search.freeMetaPurchases"
+              ]
+            },
+            {
+              "kind": "action",
+              "id": "unlockDifficulty",
+              "title": "demonicMahjong.control.unlockDifficulty",
+              "help": "demonicMahjong.control.unlockDifficulty.help",
+              "icon": "flag",
+              "button": "demonicMahjong.button.unlockDifficulty",
               "inputs": [
                 {
                   "kind": "choice",
-                  "id": "unlockCharacterChoice",
-                  "title": "demonicMahjong.input.unlockCharacterChoice",
+                  "id": "unlockDifficultyChoice",
+                  "title": "demonicMahjong.input.unlockDifficultyChoice",
                   "param": "id",
                   "retainChoice": true
                 }
               ],
+              "action": {
+                "command": "unlock_difficulty"
+              },
               "shortcut": false,
               "searchTerms": [
-                "demonicMahjong.search.character"
+                "demonicMahjong.search.difficulty"
               ]
             }
           ]
@@ -1601,12 +1445,17 @@
             "id": "characterEditor",
             "title": "demonicMahjong.editor.characterEditor",
             "icon": "person",
+            "searchInput": "characterLevelSubject",
+            "searchTerms": [
+              "demonicMahjong.search.character"
+            ],
             "inputs": [
               {
                 "kind": "choice",
                 "id": "characterLevelSubject",
                 "title": "demonicMahjong.input.characterLevelSubject",
                 "param": "character",
+                "sorted": true,
                 "retainChoice": true
               },
               {
@@ -1614,36 +1463,57 @@
                 "id": "characterLevel",
                 "title": "demonicMahjong.input.characterLevel",
                 "param": "level",
+                "dependsOn": "characterLevelSubject",
+                "optional": true,
                 "count": {
                   "minimum": 1,
-                  "maximum": 7
-                },
-                "dependsOn": "characterLevelSubject"
+                  "maximum": 7,
+                  "whole": true
+                }
               },
               {
                 "kind": "number",
                 "id": "activeSkillLevel",
                 "title": "demonicMahjong.input.activeSkillLevel",
                 "param": "level",
+                "dependsOn": "characterLevelSubject",
+                "optional": true,
                 "count": {
                   "minimum": 1,
-                  "maximum": 3
-                },
-                "dependsOn": "characterLevelSubject"
+                  "maximum": 3,
+                  "whole": true
+                }
               },
               {
                 "kind": "number",
                 "id": "passiveSkillLevel",
                 "title": "demonicMahjong.input.passiveSkillLevel",
                 "param": "level",
+                "dependsOn": "characterLevelSubject",
+                "optional": true,
                 "count": {
                   "minimum": 1,
-                  "maximum": 3
-                },
-                "dependsOn": "characterLevelSubject"
+                  "maximum": 3,
+                  "whole": true
+                }
               }
             ],
             "actions": [
+              {
+                "id": "unlockCharacter",
+                "button": "demonicMahjong.button.unlockCharacter",
+                "help": "demonicMahjong.control.unlockCharacter.help",
+                "action": {
+                  "command": "unlock_character"
+                },
+                "inputIDs": [
+                  "characterLevelSubject"
+                ],
+                "subject": "characterLevelSubject",
+                "searchTerms": [
+                  "demonicMahjong.search.character"
+                ]
+              },
               {
                 "id": "setCharacterLevel",
                 "button": "demonicMahjong.button.setCharacterLevel",
@@ -1699,6 +1569,9 @@
               ],
               "rows": [
                 [
+                  "unlockCharacter"
+                ],
+                [
                   "characterLevel",
                   "setCharacterLevel",
                   "activeSkillLevel",
@@ -1707,10 +1580,7 @@
                   "setPassiveSkillLevel"
                 ]
               ]
-            },
-            "searchTerms": [
-              "demonicMahjong.search.character"
-            ]
+            }
           }
         },
         {
@@ -1719,6 +1589,10 @@
             "id": "talentEditor",
             "title": "demonicMahjong.editor.talentEditor",
             "icon": "twinStars",
+            "searchInput": "talentSubject",
+            "searchTerms": [
+              "demonicMahjong.search.talent"
+            ],
             "inputs": [
               {
                 "kind": "choice",
@@ -1732,11 +1606,13 @@
                 "id": "talentLevel",
                 "title": "demonicMahjong.input.talentLevel",
                 "param": "level",
+                "dependsOn": "talentSubject",
+                "optional": true,
                 "count": {
                   "minimum": 0,
-                  "maximum": 16
-                },
-                "dependsOn": "talentSubject"
+                  "maximum": 16,
+                  "whole": true
+                }
               }
             ],
             "actions": [
@@ -1780,230 +1656,87 @@
                   "unlockTalent"
                 ]
               ]
-            },
-            "searchTerms": [
-              "demonicMahjong.search.talent"
-            ]
+            }
           }
         },
         {
           "kind": "editor",
           "editor": {
-            "id": "spiritCollectionEditor",
-            "title": "demonicMahjong.control.unlockSpiritCollection",
-            "icon": "ghost",
-            "inputs": [
-              {
-                "kind": "choice",
-                "id": "unlockSpiritCollectionChoice",
-                "title": "demonicMahjong.input.unlockSpiritCollectionChoice",
-                "param": "id",
-                "retainChoice": true
-              }
-            ],
-            "actions": [
-              {
-                "id": "unlockSpiritCollection",
-                "button": "demonicMahjong.button.unlockSpiritCollection",
-                "help": "demonicMahjong.control.unlockSpiritCollection.help",
-                "action": {
-                  "command": "discover_spirit_collection"
-                },
-                "inputIDs": [
-                  "unlockSpiritCollectionChoice"
-                ],
-                "subject": "unlockSpiritCollectionChoice"
-              },
-              {
-                "id": "unlockSpiritAvailability",
-                "button": "demonicMahjong.button.unlockSpiritAvailability",
-                "help": "demonicMahjong.control.unlockSpiritAvailability.help",
-                "action": {
-                  "command": "unlock_spirit_availability"
-                },
-                "inputIDs": [
-                  "unlockSpiritCollectionChoice"
-                ],
-                "subject": "unlockSpiritCollectionChoice"
-              }
-            ],
-            "layout": {
-              "header": [
-                "unlockSpiritCollectionChoice"
-              ],
-              "rows": [
-                [
-                  "unlockSpiritCollection",
-                  "unlockSpiritAvailability"
-                ]
-              ]
-            },
+            "id": "collectionEditor",
+            "title": "demonicMahjong.editor.collectionEditor",
+            "icon": "book",
+            "searchInput": "collectionEntry",
             "searchTerms": [
+              "demonicMahjong.search.collection",
+              "demonicMahjong.search.pattern",
               "demonicMahjong.search.spirit",
-              "demonicMahjong.search.collection"
-            ]
-          }
-        },
-        {
-          "kind": "editor",
-          "editor": {
-            "id": "relicCollectionEditor",
-            "title": "demonicMahjong.control.unlockRelicCollection",
-            "icon": "gem",
+              "demonicMahjong.search.relic",
+              "demonicMahjong.search.offering"
+            ],
             "inputs": [
               {
                 "kind": "choice",
-                "id": "unlockRelicCollectionChoice",
-                "title": "demonicMahjong.input.unlockRelicCollectionChoice",
-                "param": "id",
+                "id": "collectionCategory",
+                "title": "demonicMahjong.input.collectionCategory",
+                "param": "category",
                 "retainChoice": true
+              },
+              {
+                "kind": "choice",
+                "id": "collectionEntry",
+                "title": "demonicMahjong.input.collectionEntry",
+                "param": "id",
+                "dependsOn": "collectionCategory",
+                "sorted": true
               }
             ],
             "actions": [
               {
-                "id": "unlockRelicCollection",
-                "button": "demonicMahjong.button.unlockRelicCollection",
-                "help": "demonicMahjong.control.unlockRelicCollection.help",
+                "id": "unlockCollectionEntry",
+                "button": "demonicMahjong.button.unlockCollectionEntry",
+                "help": "demonicMahjong.control.unlockCollectionEntry.help",
                 "action": {
-                  "command": "discover_relic_collection"
+                  "command": "discover_collection_entry"
                 },
                 "inputIDs": [
-                  "unlockRelicCollectionChoice"
+                  "collectionCategory",
+                  "collectionEntry"
                 ],
-                "subject": "unlockRelicCollectionChoice"
+                "subject": "collectionEntry",
+                "searchTerms": [
+                  "demonicMahjong.search.collection",
+                  "demonicMahjong.search.pattern"
+                ]
               },
               {
-                "id": "unlockRelicAvailability",
-                "button": "demonicMahjong.button.unlockRelicAvailability",
-                "help": "demonicMahjong.control.unlockRelicAvailability.help",
+                "id": "unlockCollectionAvailability",
+                "button": "demonicMahjong.button.unlockCollectionAvailability",
+                "help": "demonicMahjong.control.unlockCollectionAvailability.help",
                 "action": {
-                  "command": "unlock_relic_availability"
+                  "command": "unlock_collection_availability"
                 },
                 "inputIDs": [
-                  "unlockRelicCollectionChoice"
+                  "collectionCategory",
+                  "collectionEntry"
                 ],
-                "subject": "unlockRelicCollectionChoice"
+                "subject": "collectionEntry",
+                "searchTerms": [
+                  "demonicMahjong.search.collection"
+                ]
               }
             ],
             "layout": {
-              "header": [
-                "unlockRelicCollectionChoice"
-              ],
+              "header": [],
               "rows": [
                 [
-                  "unlockRelicCollection",
-                  "unlockRelicAvailability"
+                  "collectionCategory",
+                  "collectionEntry",
+                  "unlockCollectionEntry",
+                  "unlockCollectionAvailability"
                 ]
-              ]
-            },
-            "searchTerms": [
-              "demonicMahjong.search.relic",
-              "demonicMahjong.search.collection"
-            ]
-          }
-        },
-        {
-          "kind": "rows",
-          "rows": [
-            {
-              "kind": "action",
-              "id": "unlockOfferingCollection",
-              "title": "demonicMahjong.control.unlockOfferingCollection",
-              "help": "demonicMahjong.control.unlockOfferingCollection.help",
-              "icon": "gift",
-              "button": "demonicMahjong.button.unlockOfferingCollection",
-              "action": {
-                "command": "discover_offering_collection"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "unlockOfferingCollectionChoice",
-                  "title": "demonicMahjong.input.unlockOfferingCollectionChoice",
-                  "param": "id",
-                  "retainChoice": true
-                }
-              ],
-              "shortcut": false,
-              "searchTerms": [
-                "demonicMahjong.search.offering",
-                "demonicMahjong.search.collection"
-              ]
-            },
-            {
-              "kind": "action",
-              "id": "unlockTileCollection",
-              "title": "demonicMahjong.control.unlockTileCollection",
-              "help": "demonicMahjong.control.unlockTileCollection.help",
-              "icon": "layers",
-              "button": "demonicMahjong.button.unlockTileCollection",
-              "action": {
-                "command": "discover_tile_collection"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "unlockTileCollectionChoice",
-                  "title": "demonicMahjong.input.unlockTileCollectionChoice",
-                  "param": "id",
-                  "retainChoice": true
-                }
-              ],
-              "shortcut": false,
-              "searchTerms": [
-                "demonicMahjong.search.handTile",
-                "demonicMahjong.search.collection"
-              ]
-            },
-            {
-              "kind": "action",
-              "id": "unlockPattern",
-              "title": "demonicMahjong.control.unlockPattern",
-              "help": "demonicMahjong.control.unlockPattern.help",
-              "icon": "pattern",
-              "button": "demonicMahjong.button.unlockPattern",
-              "action": {
-                "command": "unlock_pattern"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "unlockPatternChoice",
-                  "title": "demonicMahjong.input.unlockPatternChoice",
-                  "param": "id",
-                  "retainChoice": true
-                }
-              ],
-              "shortcut": false,
-              "searchTerms": [
-                "demonicMahjong.search.pattern"
-              ]
-            },
-            {
-              "kind": "action",
-              "id": "unlockDifficulty",
-              "title": "demonicMahjong.control.unlockDifficulty",
-              "help": "demonicMahjong.control.unlockDifficulty.help",
-              "icon": "flag",
-              "button": "demonicMahjong.button.unlockDifficulty",
-              "action": {
-                "command": "unlock_difficulty"
-              },
-              "inputs": [
-                {
-                  "kind": "choice",
-                  "id": "unlockDifficultyChoice",
-                  "title": "demonicMahjong.input.unlockDifficultyChoice",
-                  "param": "id",
-                  "retainChoice": true
-                }
-              ],
-              "shortcut": false,
-              "searchTerms": [
-                "demonicMahjong.search.difficulty"
               ]
             }
-          ]
+          }
         },
         {
           "kind": "rows",
@@ -2051,7 +1784,7 @@
               "id": "unlockAllCollections",
               "title": "demonicMahjong.control.unlockAllCollections",
               "help": "demonicMahjong.control.unlockAllCollections.help",
-              "icon": "book",
+              "icon": "checklist",
               "button": "demonicMahjong.button.unlockAllCollections",
               "action": {
                 "command": "discover_all_collections"

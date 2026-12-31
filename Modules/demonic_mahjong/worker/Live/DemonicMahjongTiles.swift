@@ -217,15 +217,43 @@ enum DemonicMahjongTiles {
             "zh-CN": BackendFiles.localizedText(key, "zh-CN"),
         ]
     }
+    static func suitSection(_ face: Int32) -> WorkbenchState.Text {
+        switch face {
+        case 1...9: .init("demonicMahjong.tileSuit.characters")
+        case 10...18: .init("demonicMahjong.tileSuit.dots")
+        case 19...27: .init("demonicMahjong.tileSuit.bamboo")
+        default: .init("demonicMahjong.tileSuit.honors")
+        }
+    }
+    static func faceChoice(_ face: Int32, browse: Bool = false) -> WorkbenchState.Choice {
+        if browse, var choice = DemonicMahjongInventory.browseChoice(id: String(face), names: name(face)) {
+            choice.section = suitSection(face)
+            return choice
+        }
+        return .init(id: String(face), names: name(face), section: suitSection(face))
+    }
+    private static func handAttachmentDetail(_ row: Row) -> [String: [String]]? {
+        var en: [String] = [], zh: [String] = []
+        if let variant = row.variant, variant > 0, let names = attachmentName(variant),
+           let enName = names["en"], let zhName = names["zh-CN"] {
+            en.append(enName); zh.append(zhName)
+        }
+        if let spirit = row.spirit, spirit > 0, let names = attachmentName(spirit),
+           let enName = names["en"], let zhName = names["zh-CN"] {
+            en.append(enName); zh.append(zhName)
+        }
+        return en.isEmpty ? nil : ["en": en, "zh-CN": zh]
+    }
     static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool,
                         replacement: WorkbenchState.Control.SelectionReplacement? = nil) {
-        let unavailable = WorkbenchState.Text("demonicMahjong.issue.matchUnavailable")
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.matchOnly" : "demonicMahjong.issue.notConnected")
         for (hand, zone, inputID, actionID) in [(true,status?.hand,"handTileInstance","replaceHandTile"),
                                                 (false,status?.deck,"deckTileInstance","removeDeckTile")] {
             let zone = state.connected && zone?.consistent(hand: hand) == true ? zone : nil
             let choices = zone.map { zone in zone.rows.enumerated().compactMap { i,row -> WorkbenchState.Choice? in
                 guard let id = zone.selection(i) else { return nil }
-                return .init(id: id, names: name(row.face).mapValues { "\(i+1) · \($0)" })
+                return .init(id: id, names: name(row.face).mapValues { "\(i+1) · \($0)" },
+                             detailNames: hand ? handAttachmentDetail(row) : nil)
             }} ?? []
             let owner = zone?.owner
             let admitted = writable && zone?.writable == true && owner != nil
@@ -244,7 +272,7 @@ enum DemonicMahjongTiles {
             if let zone {
                 let list = hand ? "mahjong-hand-faces" : "mahjong-deck-faces"
                 var lists = state.lists ?? [:]
-                lists[list] = zone.faces.map { .init(id: String($0), names: name($0)) }
+                lists[list] = zone.faces.map { faceChoice($0) }
                 state.lists = lists
                 let variants = Dictionary(uniqueKeysWithValues: zone.rows.indices.compactMap { i -> (String, WorkbenchState.InputVariant)? in
                     guard let id = zone.selection(i) else { return nil }
@@ -284,8 +312,8 @@ enum DemonicMahjongTiles {
                 let removeAllowed = admitted && zone?.removeHandAvailable == true ? choices.map(\.id) : []
                 state.controls["removeHandTile"] = .init(issue: removeAllowed.isEmpty ? unavailable : nil,
                     binding: removeAllowed.isEmpty ? nil : ownerBinding, allowedSubjects: removeAllowed)
-                let addChoices = zone?.faces.map { WorkbenchState.Choice(id: String($0), names: name($0)) } ??
-                    (Int32(1)...34).compactMap { DemonicMahjongInventory.browseChoice(id:String($0),names:name($0)) }
+                let addChoices = zone?.faces.map { faceChoice($0) } ??
+                    (Int32(1)...34).map { faceChoice($0, browse: true) }
                 let addReady = admitted && zone?.addHandAvailable == true && !addChoices.isEmpty
                 var addBinding = ownerBinding
                 if let zone { addBinding?["tileVersion"] = .integer(Int64(zone.version)) }
@@ -293,8 +321,8 @@ enum DemonicMahjongTiles {
                     selected: zone == nil ? nil : addChoices.first.map { .string($0.id) })
                 state.controls["addHandTile"] = .init(issue: addReady ? nil : unavailable, binding: addReady ? addBinding : nil)
             } else {
-                let addChoices = zone?.faces.map { WorkbenchState.Choice(id: String($0), names: name($0)) } ??
-                    (Int32(1)...34).compactMap { DemonicMahjongInventory.browseChoice(id:String($0),names:name($0)) }
+                let addChoices = zone?.faces.map { faceChoice($0) } ??
+                    (Int32(1)...34).map { faceChoice($0, browse: true) }
                 let addReady = admitted && zone.map { $0.rows.count < 512 } == true && !addChoices.isEmpty
                 var addBinding = ownerBinding
                 if let zone { addBinding?["tileVersion"] = .integer(Int64(zone.version)) }

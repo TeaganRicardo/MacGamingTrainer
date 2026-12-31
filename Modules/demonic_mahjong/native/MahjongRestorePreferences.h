@@ -5,7 +5,7 @@
 typedef enum {
     RESTORE_SPEED,RESTORE_HEALTH,RESTORE_SOUL,RESTORE_GOLD,RESTORE_OFFERING,
     RESTORE_META,RESTORE_ALTAR,RESTORE_FINAL,RESTORE_OPPONENT,RESTORE_ORDINARY,
-    RESTORE_INDEPENDENT,RESTORE_GOLD_MULTIPLIER
+    RESTORE_INDEPENDENT,RESTORE_GOLD_MULTIPLIER,RESTORE_DRAWS,RESTORE_WINS
 } RestoreKey;
 typedef struct {
     RestoreKey key;
@@ -18,6 +18,7 @@ typedef struct {
         AltarRequest altar;
         ScoreEffectRequest score;
         GoldMultiplierRequest multiplier;
+        CountGuardRequest countGuard;
     } request;
 } RestoreEntry;
 static bool parseRestoreEntry(const RestoreLine *line,RestoreEntry *entry) {
@@ -31,6 +32,9 @@ static bool parseRestoreEntry(const RestoreLine *line,RestoreEntry *entry) {
     if(parseMetaGuard(&packet,&entry->request.meta)){entry->key=RESTORE_META;return true;}
     if(parseAltar(&packet,&entry->request.altar)&&!entry->request.altar.force){entry->key=RESTORE_ALTAR;return true;}
     if(parseGoldMultiplier(&packet,&entry->request.multiplier)){entry->key=RESTORE_GOLD_MULTIPLIER;return true;}
+    if(parseCountGuard(&packet,&entry->request.countGuard)){
+        entry->key=entry->request.countGuard.kind==COUNT_DRAW?RESTORE_DRAWS:RESTORE_WINS;return true;
+    }
     if(!parseScoreEffect(&packet,&entry->request.score)||entry->request.score.lock)return false;
     switch(entry->request.score.kind){
     case SCORE_FINAL:entry->key=RESTORE_FINAL;return true;
@@ -88,6 +92,12 @@ static RestoreResult executeRestoreEntry(const RestoreEntry *entry) {
         GoldMultiplierRequest req=entry->request.multiplier;
         result.command="gold_multiplier";result.owner=entry->request.multiplier.owner;result.requested=req.requested;
         outcome=executeGoldMultiplier(req,&actual,&result.hasActual);break;
+    }
+    case RESTORE_DRAWS:case RESTORE_WINS:{
+        CountGuardRequest req=entry->request.countGuard;
+        result.command="match_count_guard";result.owner=entry->request.countGuard.owner;
+        result.selector="counter";result.selection=req.id;result.requested=req.requested;
+        outcome=executeCountGuard(req,&actual,&result.hasActual);break;
     }
     default:{
         ScoreEffectRequest req=entry->request.score;int64_t wideActual=0;

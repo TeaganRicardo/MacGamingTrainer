@@ -194,10 +194,11 @@ enum DemonicMahjongScoreEffects {
         return UUID(uuidString: separated)
     }
     static func project(_ state: inout WorkbenchState, status: DemonicMahjongNativeStatus?, writable: Bool) {
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.matchOnly" : "demonicMahjong.issue.notConnected")
         for kind in Kind.allCases {
             guard state.connected, let status, kind.consistent(status), let points = kind.points(status) else {
-                state.controls[kind.control] = .init(issue: .init("demonicMahjong.issue.matchUnavailable"))
-                if kind.count {state.controls[kind.control+"Lock"] = .init(issue:.init("demonicMahjong.issue.matchUnavailable"))}
+                state.controls[kind.control] = .init(issue: unavailable)
+                if kind.count {state.controls[kind.control+"Lock"] = .init(issue: unavailable)}
                 continue
             }
             let actual = kind.active(status), enabled = points != kind.neutral
@@ -210,7 +211,7 @@ enum DemonicMahjongScoreEffects {
                 let lockBinding:BackendFields?=lockReady ? ["scoreEffectOwner":.string(lockOwner!)] : nil
                 let grant=(!enabled && lockReady) ? lockOwner.flatMap(ownerUUID).map{WorkbenchState.PreEntry(token:$0,phase:.eligibleOwner)} : nil
                 state.controls[kind.control+"Lock"] = .init(value:.bool(enabled),active:actual,
-                    issue:lockReady ? nil:.init("demonicMahjong.issue.matchUnavailable"),binding:lockBinding,
+                    issue:lockReady ? nil:unavailable,binding:lockBinding,
                     dormant:enabled && actual != true,preEntry:grant)
                 // The native score component has no fixed number until an
                 // actual override is requested. Reuse Core's exact bound-
@@ -221,17 +222,17 @@ enum DemonicMahjongScoreEffects {
                 } else {
                     let value: BackendValue? = enabled ? .integer(Int64(points)) : nil
                     state.controls[kind.control] = .init(value: value,
-                        issue: admitted ? nil : .init("demonicMahjong.issue.matchUnavailable"), binding: binding,
+                        issue: admitted ? nil : unavailable, binding: binding,
                         readback: .init(kind: .configured, value: actual == true ? value : nil))
                 }
             } else if kind != .opponent {
                 let factor = BackendValue(number: Double(points) / 100)
                 state.controls[kind.control] = .init(value: factor,
-                    issue: admitted ? nil : .init("demonicMahjong.issue.matchUnavailable"), binding: binding,
+                    issue: admitted ? nil : unavailable, binding: binding,
                     readback: .init(kind: .configured, value: actual == true || (actual == false && !enabled) ? factor : nil))
             } else {
                 state.controls[kind.control] = .init(value: .bool(enabled), active: actual,
-                    issue: admitted ? nil : .init("demonicMahjong.issue.matchUnavailable"), binding: binding,
+                    issue: admitted ? nil : unavailable, binding: binding,
                     dormant: enabled && actual != true)
             }
         }

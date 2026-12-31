@@ -67,6 +67,7 @@ struct DemonicMahjongNativeStatus: Decodable {
     let shopOwner: String?
     let shopRefreshCount: Int32?
     let shopRefreshAvailable: Bool?
+    let shopRefreshSufficient: Bool?
     let shopStockOwner, shopStockPendingOwner, shopStockPending, shopStockActual, shopStockResult: String?
     let shopStockChoices: [String]?
     let shopStockTerms: [String: String]?

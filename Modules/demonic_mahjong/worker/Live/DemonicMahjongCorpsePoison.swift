@@ -41,11 +41,12 @@ enum DemonicMahjongCorpsePoison {
         try JSONDecoder().decode(Request.self, from: context).mutation()
     }
     static func project(_ state: inout WorkbenchState, status: DemonicMahjongNativeStatus?, writable: Bool) {
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.corpsePoisonUnavailable" : "demonicMahjong.issue.notConnected")
         let current = state.connected ? status?.corpsePoison.flatMap { $0.consistent ? $0 : nil } : nil
         let binding: BackendFields? = writable ? current.flatMap { value in
             value.count > 0 ? ["corpsePoisonOwner":.string(value.owner)] : nil
         } : nil
-        state.controls["clearCorpsePoison"] = .init(issue: binding == nil ? .init("demonicMahjong.issue.corpsePoisonUnavailable") : nil,
+        state.controls["clearCorpsePoison"] = .init(issue: binding == nil ? unavailable : nil,
             binding: binding)
     }
 }

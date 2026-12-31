@@ -143,6 +143,7 @@ def check_workbench_numeric_declarations() -> None:
     assert set(count_specs) == expected_counts, (set(count_specs) ^ expected_counts)
     for control_id, spec in count_specs.items():
         assert spec["minimum"] <= spec["maximum"], (control_id, spec)
+    assert count_specs["coins"]["maximum"] == 16777216, count_specs["coins"]
 
 
 def check_worker_numeric_roundtrip(root: Path, binary: Path, pack_manifest: Path) -> None:
@@ -172,6 +173,10 @@ def check_worker_numeric_roundtrip(root: Path, binary: Path, pack_manifest: Path
         {"id": "live:base", "command": "set_score_effect", "params": {"effect": "base", "value": 50}},
         {"id": "live:draws", "command": "set_draws_remaining", "params": {"value": 10}},
         {"id": "live:wins", "command": "set_match_win_slots", "params": {"value": 2}},
+        {"id": "guard:draws:on", "command": "set_match_count_guard", "params": {"counter": "draws", "locked": True}},
+        {"id": "guard:draws:off", "command": "set_match_count_guard", "params": {"counter": "draws", "locked": False}},
+        {"id": "guard:wins:on", "command": "set_match_count_guard", "params": {"counter": "wins", "locked": True}},
+        {"id": "guard:wins:off", "command": "set_match_count_guard", "params": {"counter": "wins", "locked": False}},
     ])
 
     home = root / "numeric-home"
@@ -216,6 +221,20 @@ def check_worker_numeric_roundtrip(root: Path, binary: Path, pack_manifest: Path
     for live_id in ("live:coins", "live:health", "live:merit", "live:score", "live:base", "live:draws", "live:wins"):
         reply = replies[live_id]
         assert not reply["ok"] and reply["error"]["code"] == "invalid_request", (live_id, reply)
+
+    for counter, control_id, setting_key in (
+        ("draws", "infiniteDraws", "infiniteDraws"),
+        ("wins", "infiniteWinSlots", "infiniteWinSlots"),
+    ):
+        on_reply = replies[f"guard:{counter}:on"]
+        off_reply = replies[f"guard:{counter}:off"]
+        assert on_reply["ok"] and off_reply["ok"], (counter, on_reply, off_reply)
+        wb_on = on_reply["result"]["workbench"]
+        wb_off = off_reply["result"]["workbench"]
+        assert wb_on["settings"][setting_key] is True and wb_on["controls"][control_id]["value"] is True
+        assert wb_on["controls"][control_id]["dormant"] is True and wb_on["shortcutFeedback"] == "deferred"
+        assert wb_off["settings"][setting_key] is False and wb_off["controls"][control_id]["value"] is False
+        assert wb_off["shortcutFeedback"] == "disabled"
 
 
 def main() -> None:

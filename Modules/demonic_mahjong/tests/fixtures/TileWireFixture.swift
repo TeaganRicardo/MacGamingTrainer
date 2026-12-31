@@ -79,8 +79,10 @@ enum TileWireFixture {
         var attachmentPage = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongTiles.project(&attachmentPage, status: attachmentStatus.tiles, writable: true)
         try check(attachmentPage.controls["setHandTileSpirit"]?.allowedSubjects?.count == 2 &&
-                  attachmentPage.controls["handTileVariant"]?.variants?.count == 2,
-                  "independent native attachment editors")
+                  attachmentPage.controls["handTileVariant"]?.variants?.count == 2 &&
+                  attachmentPage.controls["handTileInstance"]?.choices?.first?.detailNames?["zh-CN"]?.isEmpty == false &&
+                  attachmentPage.lists?["mahjong-hand-faces"]?.first?.section?.key == "demonicMahjong.tileSuit.characters",
+                  "independent native attachment editors with hand attachment detail and suit sections")
         let sizedHand = h.merging(["addHandAvailable": true, "removeHandAvailable": false]) { _,new in new }
         let sized = try JSONDecoder().decode(DemonicMahjongNativeStatus.self, from: bytes(status(hand: sizedHand, deck: d)))
         let handAdd = try DemonicMahjongTiles.Request(command: "add_hand_tile",
@@ -176,7 +178,16 @@ enum TileWireFixture {
             "queue receipt is not effect")
         var eventPage = WorkbenchState(connected:true,controls:[:])
         DemonicMahjongEventChoice.project(&eventPage,status:eventNative.eventChoice,writable:true)
-        try check(eventPage.controls["nextEventChoice"]?.choices?.count == 2,"two same-name choices remain distinct")
+        try check(eventPage.controls["nextEventChoice"]?.choices?.count == 2 &&
+                  eventPage.controls["nextEventChoice"]?.choices?[0].detail?.first?.arguments == ["23"] &&
+                  eventPage.controls["nextEventChoice"]?.choices?[1].detail?.first?.arguments == ["24"],
+                  "two same-name choices remain distinct with disambiguating detail")
+        var offlineEventPage = WorkbenchState(connected:false,controls:[:])
+        DemonicMahjongEventChoice.project(&offlineEventPage,status:nil,writable:false)
+        try check(offlineEventPage.controls["nextEventChoice"]?.choices?.count == 32 &&
+                  offlineEventPage.controls["nextEventChoice"]?.choices?.allSatisfy({ $0.browsable == true && $0.enabled == false }) == true &&
+                  offlineEventPage.controls["nextEvent"]?.binding == nil,
+                  "detached random event catalog is browsable without granting mutation")
         let queuedEvent = try JSONDecoder().decode(DemonicMahjongNativeStatus.self,from:bytes(eventStatus(2,"MapEventNode/Name_23","armed",false)))
         DemonicMahjongEventChoice.project(&eventPage,status:queuedEvent.eventChoice,writable:true)
         try check(eventPage.controls["nextEvent"]?.latched == true &&
@@ -257,7 +268,26 @@ enum TileWireFixture {
         let restored = try DemonicMahjongSettings(fields:settings.fields)
         try check(restored == settings && restored.speedPoints == 175,"full reusable preference round trip")
         let legacy = try DemonicMahjongSettings(fields:["speedPoints":.integer(125)])
-        try check(legacy.speedPoints == 125 && legacy.value(.infiniteHealth) == 0,"earlier speed-only settings migrate defaults")
+        try check(legacy.speedPoints == 125 && legacy.value(.infiniteHealth) == 0 &&
+                  legacy.value(.infiniteDraws) == 0 && legacy.value(.infiniteWinSlots) == 0,
+                  "earlier speed-only settings migrate defaults")
+        let legacyTwelve: BackendFields = [
+            "speedPoints": .integer(150), "infiniteHealth": .bool(true), "infiniteSoul": .bool(false),
+            "infiniteGold": .bool(true), "keepOfferings": .bool(false), "freeMetaPurchases": .bool(false),
+            "infiniteAltarRerolls": .bool(false), "opponentNoScore": .bool(false),
+            "coinMultiplierPoints": .integer(100), "finalScorePoints": .integer(100),
+            "ordinaryScorePoints": .integer(100), "independentScorePoints": .integer(100)
+        ]
+        let migratedTwelve = try DemonicMahjongSettings(fields: legacyTwelve)
+        try check(migratedTwelve.speedPoints == 150 && migratedTwelve.value(.infiniteHealth) == 1 &&
+                  migratedTwelve.value(.infiniteDraws) == 0 && migratedTwelve.value(.infiniteWinSlots) == 0,
+                  "earlier 12-key settings migrate cleanly to include draw/win count guards")
+        let drawDelta = try DemonicMahjongSettings.delta(command: "set_match_count_guard",
+            fields: ["counter": .string("draws"), "locked": .bool(true)])
+        let winDelta = try DemonicMahjongSettings.delta(command: "set_match_count_guard",
+            fields: ["counter": .string("wins"), "locked": .bool(true)])
+        try check(drawDelta == .init(key: .infiniteDraws, points: 1) && winDelta == .init(key: .infiniteWinSlots, points: 1),
+                  "draw and win-slot locks accept offline reusable preference deltas")
         try check(settings.fields["nextDrawOwner"]==nil && settings.fields["baseScoreTarget"]==nil &&
                   settings.fields["oneHealthChallenge"]==nil,"no owner-bound values, challenge or one-shot persisted")
         let offline = try DemonicMahjongSettings.delta(command:"set_match_guard",fields:["vital":.string("health"),"enabled":.bool(true)])

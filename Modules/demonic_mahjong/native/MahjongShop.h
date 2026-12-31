@@ -80,7 +80,7 @@ typedef struct {
     MatchOwner owner;
     int32_t count,version,goodsSize;
     Object *button,*generation;
-    bool available;
+    bool available,sufficient;
 } MahjongShopObservation;
 static bool readShop(MahjongShopObservation *out) {
     *out=(MahjongShopObservation){0};
@@ -121,6 +121,7 @@ static bool readShop(MahjongShopObservation *out) {
         ((uint64_t)(uint32_t)seed<<32)|(uint32_t)map.slot};
     out->available=!passing&&!generation&&current<INT32_MAX&&shopReadBool(shopAPI.active,ctrl)&&
         shopReadBool(shopAPI.active,button)&&shopReadBool(shopAPI.interactable,button);
+    out->sufficient=out->available&&shopReadBool(shopAPI.sufficient,ctrl);
     return true;
 }
 static void formatShop(char text[256]) {
@@ -136,7 +137,8 @@ static void formatShop(char text[256]) {
     char token[36]="null",count[24]="null";
     if(available)snprintf(token,sizeof(token),"\"%s\"",shopBinding.token);
     if(present)snprintf(count,sizeof(count),"%d",shop.count);
-    snprintf(text,256,"\"shopOwner\":%s,\"shopRefreshCount\":%s,\"shopRefreshAvailable\":%s",token,count,available?"true":"false");
+    snprintf(text,256,"\"shopOwner\":%s,\"shopRefreshCount\":%s,\"shopRefreshAvailable\":%s,\"shopRefreshSufficient\":%s",
+        token,count,available?"true":"false",(available&&shop.sufficient)?"true":"false");
 }
 typedef struct {char owner[33];int32_t requested;} ShopRefreshRequest;
 static bool parseShopRefresh(const MGTMailboxRequest *request,ShopRefreshRequest *out) {
