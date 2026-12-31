@@ -12,7 +12,6 @@ package final class TrainerSaveEditorReplyCoordinator {
         case open
         case query
         case detail
-        case advancedDetail
         case review
     }
 
