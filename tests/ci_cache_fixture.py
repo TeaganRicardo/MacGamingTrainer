@@ -28,9 +28,19 @@ def _check_toolchain(cache_tool: Path) -> None:
     assert snapshot["request"] == [swiftc, *context, os.environ["PATH"]], snapshot
     identity = snapshot["identity"]
     assert identity["resolved_swiftc"] == str(Path(swiftc).resolve()), identity
-    assert identity["arch"] == platform.machine() and "Swift version" in identity["swiftc_version"], identity
+    # The python3 shim can point SDKROOT at the CommandLineTools SDK, which the job does not use.
+    requested = "" if context[0].startswith("/Library/Developer/CommandLineTools/") else context[0]
+    env = {name: value for name, value in os.environ.items() if name != "SDKROOT" or requested}
+
+    def ask(*command):
+        return subprocess.check_output(command, text=True, stderr=subprocess.STDOUT, env=env).strip()
+
+    assert identity["arch"] == platform.machine() and identity["swiftc_version"] == ask(swiftc, "--version"), identity
     if sys.platform == "darwin":
-        assert Path(identity["sdk_path"]).is_dir() and identity["sdk_version"], identity
+        sdk = requested or ask("xcrun", "--sdk", "macosx", "--show-sdk-path")
+        assert identity["sdk_path"] == sdk, identity
+        assert identity["sdk_version"] == ask("xcrun", "--sdk", sdk, "--show-sdk-version"), identity
+        assert identity["xcrun_swiftc"] == ask("xcrun", "--find", "swiftc"), identity
 
 
 def _check_shared_tests(root: Path, cache_tool: Path) -> None:
