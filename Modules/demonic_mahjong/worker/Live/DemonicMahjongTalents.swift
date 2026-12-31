@@ -59,9 +59,15 @@ enum DemonicMahjongTalents {
     }
 
     static func project(_ state:inout WorkbenchState,owner:String?,rows:[Row]?,writable:Bool){
-        let unavailable=WorkbenchState.Text("demonicMahjong.issue.profileUnavailable")
+        let unavailable=WorkbenchState.Text(state.connected ? "demonicMahjong.issue.profileUnavailable" : "demonicMahjong.issue.notConnected")
         guard state.connected,let owner,DemonicMahjongProgression.validToken(owner),let rows,consistent(rows),!rows.isEmpty else{
-            state.controls["talentSubject"] = .init(issue:unavailable,choices:[])
+            let browse: [WorkbenchState.Choice] = state.connected ? [] : ordinaryIDs.sorted().compactMap { id in
+                let names = Dictionary(uniqueKeysWithValues: ["zh-CN", "en"].map { language in
+                    (language, BackendFiles.localizedText("demonicMahjong.saveEditor.talent." + String(id), language))
+                })
+                return DemonicMahjongInventory.browseChoice(id: "talent:\(id)", names: names)
+            }
+            state.controls["talentSubject"] = .init(issue: browse.isEmpty ? unavailable : nil, choices: browse)
             for id in ["talentLevel","unlockTalent","setTalentLevel"]{state.controls[id] = .init(issue:unavailable)}
             return
         }
@@ -70,15 +76,33 @@ enum DemonicMahjongTalents {
             let names=Dictionary(uniqueKeysWithValues:["zh-CN","en"].map{ language in
                 (language,BackendFiles.localizedText("demonicMahjong.saveEditor.talent."+String(row.id),language))
             })
-            return .init(id:String(row.id),names:names)
+            let detail: [WorkbenchState.Text] = row.level == 0
+                ? [.init("demonicMahjong.choice.locked")]
+                : [.init("demonicMahjong.choice.talentLevel", arguments: [String(row.level), String(row.maximum)])]
+            return .init(id:String(row.id),names:names,detail:detail)
         }
-        state.controls["talentSubject"] = .init(choices:choices,selected:.string(choices[0].id),selectionOwner:binding)
-        state.controls["talentLevel"] = .init(variants:Dictionary(uniqueKeysWithValues:rows.map{
-            (String($0.id),.init(value:.integer(Int64($0.level)),minimum:.integer(0),ceiling:.integer(Int64($0.maximum)),inputEnabled:writable))
-        }))
-        for id in ["unlockTalent","setTalentLevel"]{
-            state.controls[id] = .init(issue:writable ? nil:unavailable,binding:writable ? binding:nil,
-                                       allowedSubjects:writable ? choices.map(\.id):[])
+        let initial = rows.first { $0.level < $0.maximum }?.id ?? rows[0].id
+        state.controls["talentSubject"] = .init(choices:choices,selected:.string(String(initial)),selectionOwner:binding)
+        var levelVariants: [String: WorkbenchState.InputVariant] = [:]
+        var unlockSubjects: [String] = [], unlockActions: [String: WorkbenchState.SubjectAction] = [:]
+        var levelSubjects: [String] = []
+        for row in rows {
+            let id = String(row.id)
+            if row.level == 0 {
+                levelVariants[id] = .init(omitted: true)
+                if writable { unlockSubjects.append(id) }
+            } else {
+                levelVariants[id] = .init(value:.integer(Int64(row.level)),minimum:.integer(0),
+                                          ceiling:.integer(Int64(row.maximum)),inputEnabled:writable)
+                unlockActions[id] = .init(hidden: true)
+                if writable { levelSubjects.append(id) }
+            }
         }
+        state.controls["talentLevel"] = .init(variants: levelVariants)
+        state.controls["unlockTalent"] = .init(issue: writable ? nil : unavailable, binding: writable ? binding : nil,
+                                               allowedSubjects: unlockSubjects,
+                                               subjectActions: unlockActions.isEmpty ? nil : unlockActions)
+        state.controls["setTalentLevel"] = .init(issue: writable ? nil : unavailable, binding: writable ? binding : nil,
+                                                 allowedSubjects: levelSubjects)
     }
 }

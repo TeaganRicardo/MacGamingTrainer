@@ -52,6 +52,7 @@ enum DemonicMahjongProgression {
     }
 
     static func project(_ state: inout WorkbenchState, owner: String?, balances: [String: Int32]?, writable: Bool) {
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.profileUnavailable" : "demonicMahjong.issue.notConnected")
         let binding: BackendFields? = owner.flatMap { token in
             validToken(token) ? ["profileOwner": .string(token)] : nil
         }
@@ -60,7 +61,7 @@ enum DemonicMahjongProgression {
             let admitted = writable && amount != nil && binding != nil
             state.controls[currency.rawValue] = .init(
                 value: amount,
-                issue: admitted ? nil : .init("demonicMahjong.issue.profileUnavailable"),
+                issue: admitted ? nil : unavailable,
                 binding: admitted ? binding : nil
             )
         }

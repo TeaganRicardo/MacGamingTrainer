@@ -13,14 +13,22 @@ enum DemonicMahjongEventChoice {
         }
     }
     private static let prefix = "MapEventNode/Name_"
-    static func names(_ term: String) -> [String: String]? {
+    private static let duplicateEventIDs: Set<Int> = [23, 24]
+    static func eventID(_ term: String) -> Int? {
         guard term.hasPrefix(prefix), let id = Int(term.dropFirst(prefix.count)),
               (1...32).contains(id), term == prefix + String(id) else { return nil }
+        return id
+    }
+    static func names(_ term: String) -> [String: String]? {
+        guard let id = eventID(term) else { return nil }
         let key = "demonicMahjong.event.\(id)"
         return [
             "en": BackendFiles.localizedText(key, "en"),
             "zh-CN": BackendFiles.localizedText(key, "zh-CN"),
         ]
+    }
+    private static func disambiguationDetail(_ id: Int) -> [WorkbenchState.Text] {
+        duplicateEventIDs.contains(id) ? [.init("demonicMahjong.choice.entryId", arguments: [String(id)])] : []
     }
     struct Status: Decodable {
         let owner: String?
@@ -108,18 +116,35 @@ enum DemonicMahjongEventChoice {
         }
     }
     static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool) {
-        let unavailable = WorkbenchState.Text("demonicMahjong.issue.eventUnavailable")
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.eventUnavailable" : "demonicMahjong.issue.notConnected")
         let event = state.connected && status?.consistent == true ? status : nil
         if let event, event.state == "armed", let owner = event.pendingOwner, let version = event.pendingVersion, let term = event.term {
             let chosen = Row(index:event.target,term:term)
-            state.controls["nextEventChoice"] = .init(value:.string("-1"),choices:[.init(id:"-1",names:chosen.labels)],inputEnabled:false)
+            let detail = eventID(term).map(disambiguationDetail) ?? []
+            state.controls["nextEventChoice"] = .init(value:.string("-1"),
+                choices:[.init(id:"-1",names:chosen.labels,detail:detail.isEmpty ? nil : detail)],inputEnabled:false)
             state.controls["nextEvent"] = .init(issue:writable ? nil:unavailable,
                 binding:writable ? ["eventOwner":.string(owner),"eventVersion":.integer(Int64(version))]:nil,
                 button:.init("host.cancel"),latched:true)
             return
         }
+        if !state.connected {
+            let browse: [WorkbenchState.Choice] = (1...32).compactMap { id in
+                let term = prefix + String(id)
+                guard let labels = names(term) else { return nil }
+                var detail = disambiguationDetail(id)
+                detail.append(.init("demonicMahjong.issue.catalogBrowse"))
+                return .init(id: "catalog:event:\(id)", names: labels, detail: detail, enabled: false, browsable: true)
+            }
+            state.controls["nextEventChoice"] = .init(issue: browse.isEmpty ? unavailable : nil, choices: browse)
+            state.controls["nextEvent"] = .init(issue: unavailable)
+            return
+        }
         let choices:[WorkbenchState.Choice] = event?.available == true ?
-            (event?.choices ?? []).map { .init(id:$0.key,names:$0.labels) } : []
+            (event?.choices ?? []).map { row in
+                let detail = eventID(row.term).map(disambiguationDetail) ?? []
+                return .init(id: row.key, names: row.labels, detail: detail.isEmpty ? nil : detail)
+            } : []
         let admitted = writable && !choices.isEmpty && event?.owner != nil
         let binding: BackendFields? = admitted ? [
             "eventOwner": .string(event!.owner!), "eventVersion": .integer(Int64(event!.version))

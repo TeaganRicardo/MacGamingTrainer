@@ -68,7 +68,8 @@ def check(worker: Path, manifest: Path):
         assert len(records) == 1, records
         saved = records[0]["settings"]
         assert saved == {"speedPoints": 175, "infiniteHealth": True, "infiniteSoul": False,
-            "infiniteGold": False, "keepOfferings": True, "freeMetaPurchases": False,
+            "infiniteGold": False, "infiniteDraws": False, "infiniteWinSlots": False,
+            "keepOfferings": True, "freeMetaPurchases": False,
             "infiniteAltarRerolls": False, "opponentNoScore": False, "coinMultiplierPoints": 200,
             "finalScorePoints": 100, "ordinaryScorePoints": 150, "independentScorePoints": 100}, saved
         assert records[0]["shortcuts"] == shortcuts, records
@@ -108,7 +109,16 @@ def check(worker: Path, manifest: Path):
         # Read-only known static catalog inputs may browse real names, but
         # their action cannot acquire physical ownership when detached.
         if reading.get("choices"):
-            assert control_id in {"gameSpeed", "addHandTileChoice", "addDeckTileChoice", "acquireRelicChoice", "acquireOfferingChoice"}, control_id
+            assert control_id in {
+                "gameSpeed", "addHandTileChoice", "addDeckTileChoice", "nextEventChoice",
+                "acquireItemCategory", "characterLevelSubject", "talentSubject", "collectionCategory",
+            }, control_id
+            if control_id not in {"gameSpeed", "acquireItemCategory", "collectionCategory"}:
+                assert all(c.get("browsable") is True and c.get("enabled") is False for c in reading["choices"]), control_id
+        if reading.get("variants"):
+            assert control_id in {"acquireItemChoice", "collectionEntry"}, control_id
+            for variant in reading["variants"].values():
+                assert all(c.get("browsable") is True and c.get("enabled") is False for c in variant.get("choices", [])), control_id
     if sys.platform == "linux":
         assert results["unidentified"]["error"]["code"] == "target_unidentified", results["unidentified"]
         assert results["absent"]["error"]["code"] == "not_ready", results["absent"]

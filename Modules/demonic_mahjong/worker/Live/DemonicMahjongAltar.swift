@@ -47,11 +47,12 @@ enum DemonicMahjongAltar {
         try JSONDecoder().decode(ForceRequest.self, from: context).mutation()
     }
     static func project(_ state: inout WorkbenchState, status: DemonicMahjongNativeStatus?, writable: Bool) {
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.altarUnavailable" : "demonicMahjong.issue.notConnected")
         let binding: BackendFields? = state.connected && writable ? status.flatMap { value in
             guard available(value), let owner = value.altarOwner else { return nil }
             return ["altarOwner": .string(owner)]
         } : nil
         state.controls["forceAltarReroll"] = .init(
-            issue: binding == nil ? .init("demonicMahjong.issue.altarUnavailable") : nil, binding: binding)
+            issue: binding == nil ? unavailable : nil, binding: binding)
     }
 }

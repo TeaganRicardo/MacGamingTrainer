@@ -315,6 +315,56 @@ enum MatchWireFixture {
         DemonicMahjongMatch.project(&page, status: nativeStatus.match, writable: true)
         try check(page.controls["playerScore"]?.value == nil && page.controls["drawsRemaining"]?.binding == nil,
             "disconnect retires score and draw owner")
+
+        // Unified Progression workbench (Characters + Collections & Patterns).
+        var progPage = WorkbenchState(connected: true, controls: [:])
+        let roleCatalog = DemonicMahjongRoleUnlock.Status(catalog: [1, 4], unlocked: [1])
+        let roleRow = DemonicMahjongRoles.Row(id: 1, level: 2, active: 1, passive: 2, pool: true, exclusive: false)
+        DemonicMahjongProgressionWorkbench.projectCharacters(&progPage, owner: owner, catalog: roleCatalog, rows: [roleRow], writable: true)
+        try check(progPage.controls["characterLevelSubject"]?.selected == .string("4") &&
+                  progPage.controls["unlockCharacter"]?.subjectActions?["1"]?.hidden == true &&
+                  progPage.controls["unlockCharacter"]?.allowedSubjects == ["4"] &&
+                  progPage.controls["characterLevel"]?.variants?["4"]?.omitted == true &&
+                  progPage.controls["characterLevel"]?.variants?["1"]?.value == .integer(2),
+                  "unified character card hides unlock for owned roles and omits level inputs for locked roles")
+        let unlockByChar = try DemonicMahjongRoleUnlock.Request(method: "unlock_character", params: [
+            "profileOwner": .string(owner), "roleCatalog": .string("1,4"), "character": .string("4")
+        ])
+        try check(unlockByChar.packet == "role_unlock:\(owner):4:1,4", "character parameter routes cleanly to role_unlock")
+
+        let spiritsCat = DemonicMahjongCollectionDiscovery.Catalog(catalog: [1, 2], discovered: [1], terms: [:],
+            eligibility: .init(catalog: [2], unlocked: []))
+        let relicsCat = DemonicMahjongCollectionDiscovery.Catalog(catalog: [4], discovered: [4], terms: [:],
+            eligibility: .init(catalog: [4], unlocked: [4]))
+        let offeringsCat = DemonicMahjongCollectionDiscovery.Catalog(catalog: [5], discovered: [], terms: [:])
+        let tilesCat = DemonicMahjongCollectionDiscovery.Catalog(catalog: [9999, 10032], discovered: [9999],
+            terms: ["9999": "BaoLing/Individual/9999/Name", "10032": "BaoLing/Individual/10032/Name"])
+        let collections = DemonicMahjongCollectionDiscovery.Status(spirit: spiritsCat, relic: relicsCat, offering: offeringsCat, tile: tilesCat)
+        let patterns = DemonicMahjongPatterns.Status(catalog: [113, 124], unlocked: [113])
+        DemonicMahjongProgressionWorkbench.projectCollections(&progPage, owner: owner, collections: collections, patterns: patterns,
+            writable: true, names: [:], relicTerms: [:], offeringCatalog: .init(capacity: [:], offeringLevels: [:]))
+        try check(progPage.controls["collectionEntry"]?.variants?["spirit"]?.selected == .string("spirit:2") &&
+                  progPage.controls["collectionEntry"]?.variants?["pattern"]?.selected == .string("pattern:124") &&
+                  progPage.controls["unlockCollectionAvailability"]?.subjectActions?["spirit:1"]?.hidden == true &&
+                  progPage.controls["unlockCollectionAvailability"]?.allowedSubjects == ["spirit:2", "relic:4"] &&
+                  progPage.controls["unlockCollectionAvailability"]?.subjectActions?["pattern:124"]?.hidden == true &&
+                  progPage.controls["collectionEntry"]?.variants?["tile"]?.choices?[0].detail?.first?.key == "demonicMahjong.choice.tileVariantTag" &&
+                  progPage.controls["collectionEntry"]?.variants?["tile"]?.choices?[1].detail?.first?.key == "demonicMahjong.choice.tileSpiritTag",
+                  "unified collection card selects incomplete entries, hides inapplicable availability action, and disambiguates Mantra")
+        let discoverBinding = progPage.controls["unlockCollectionEntry"]!.binding!
+        let routedPattern = try DemonicMahjongProgressionWorkbench.discoverEntryMutation(discoverBinding.merging([
+            "category": .string("pattern"), "id": .string("pattern:124")
+        ]) { _, new in new })
+        let routedSpiritDisc = try DemonicMahjongProgressionWorkbench.discoverEntryMutation(discoverBinding.merging([
+            "category": .string("spirit"), "id": .string("spirit:2")
+        ]) { _, new in new })
+        let availBinding = progPage.controls["unlockCollectionAvailability"]!.binding!
+        let routedAvail = try DemonicMahjongProgressionWorkbench.unlockAvailabilityMutation(availBinding.merging([
+            "category": .string("spirit"), "id": .string("spirit:2")
+        ]) { _, new in new })
+        try check(routedPattern.method == "unlock_pattern" && routedSpiritDisc.method == "discover_spirit_collection" &&
+                  routedAvail.method == "unlock_spirit_availability",
+                  "unified collection card routes strictly to exact native pattern, discovery and eligibility mutations")
         print("demonic_mahjong_match_wire_ok")
     }
 }

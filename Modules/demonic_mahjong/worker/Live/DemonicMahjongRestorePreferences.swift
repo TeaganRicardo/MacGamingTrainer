@@ -19,6 +19,7 @@ enum DemonicMahjongRestorePreferences {
             switch method {
             case "set_game_speed": recovered = DemonicMahjongSpeed.Request.recoveryExpectation(proofContext)
             case "set_match_guard": recovered = try DemonicMahjongGuards.recover(method:method,proofContext:proofContext)
+            case "set_match_count_guard": recovered = try DemonicMahjongCountGuards.recover(method:method,proofContext:proofContext)
             case "keep_offerings", "free_meta", "gold_guard", "altar_guard":
                 recovered = try DemonicMahjongScopedToggle.Request.recoveryExpectation(method:method,context:proofContext)
             case "set_score_effect": recovered = try DemonicMahjongScoreEffects.recover(method:method,proofContext:proofContext)
@@ -38,6 +39,9 @@ enum DemonicMahjongRestorePreferences {
                   let target = parts.last.flatMap({Int($0)}), target == delta.points else { return false }
             if let vital = delta.key.vital {
                 return method == "set_match_guard" && parts.count == 4 && parts[0] == "match_guard" && parts[2] == vital.rawValue
+            }
+            if let countGuard = delta.key.countGuard {
+                return method == "set_match_count_guard" && parts.count == 4 && parts[0] == "match_count_guard" && parts[2] == countGuard.rawValue
             }
             if let scoped = delta.key.scoped {
                 return method == scoped.rawValue && parts.count == 3 && parts[0] == scoped.rawValue

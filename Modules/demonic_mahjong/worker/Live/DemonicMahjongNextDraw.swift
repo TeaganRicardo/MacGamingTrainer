@@ -83,7 +83,7 @@ enum DemonicMahjongNextDraw {
         ]
     }
     static func project(_ state: inout WorkbenchState, status: Status?, writable: Bool) {
-        let unavailable = WorkbenchState.Text("demonicMahjong.issue.matchUnavailable")
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.matchOnly" : "demonicMahjong.issue.notConnected")
         let draw = state.connected && status?.consistent == true ? status : nil
         if let draw, draw.state == "armed", let owner = draw.pendingOwner, let version = draw.pendingVersion {
             state.controls["nextDrawChoice"] = .init(value:.string("0"),choices:[.init(id:"0",names:names(draw.target))],inputEnabled:false)
@@ -94,8 +94,10 @@ enum DemonicMahjongNextDraw {
         }
         var choices: [WorkbenchState.Choice] = []
         if draw?.available == true {
-            choices = (draw?.faces ?? []).map { .init(id: String($0), names: names($0)) }
-            if draw?.legalAvailable == true { choices.append(.init(id:"35",names:names(35))) }
+            choices = (draw?.faces ?? []).map { DemonicMahjongTiles.faceChoice($0) }
+            if draw?.legalAvailable == true {
+                choices.append(.init(id:"35",names:names(35),section:.init("demonicMahjong.tileSuit.special")))
+            }
         }
         let admitted = writable && !choices.isEmpty && draw?.owner != nil
         let binding: BackendFields? = admitted ? [

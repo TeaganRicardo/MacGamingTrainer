@@ -40,7 +40,7 @@ enum DemonicMahjongDifficulty {
     }
 
     static func project(_ state: inout WorkbenchState, owner: String?, status: Status?, writable: Bool) {
-        let unavailable = WorkbenchState.Text("demonicMahjong.issue.profileUnavailable")
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.profileUnavailable" : "demonicMahjong.issue.notConnected")
         guard state.connected, let owner, DemonicMahjongProgression.validToken(owner),
               let status, status.consistent else {
             state.controls["unlockDifficultyChoice"] = .init(issue: unavailable, choices: [])
@@ -52,7 +52,8 @@ enum DemonicMahjongDifficulty {
             let names = Dictionary(uniqueKeysWithValues: ["zh-CN", "en"].map { language in
                 (language, BackendFiles.localizedText("demonicMahjong.choice.difficultyIndex", language, [String(id)]))
             })
-            return .init(id: String(id), names: names)
+            let detail: [WorkbenchState.Text] = [.init(id <= status.enabled ? "demonicMahjong.choice.unlocked" : "demonicMahjong.choice.locked")]
+            return .init(id: String(id), names: names, detail: detail)
         }
         let next = min(status.enabled+1, status.count-1)
         state.controls["unlockDifficultyChoice"] = .init(choices: choices, selected: .string(String(next)), selectionOwner: binding)
