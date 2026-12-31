@@ -19,8 +19,6 @@ from unittest.mock import patch
 import macos_fixture_policy as policy
 import portable_worker_fixture as portable
 
-MGT_PLATFORM = "both"
-
 
 journey = "fixture.two-invocations"
 hosted = {"GITHUB_ACTIONS": "true", policy.PROFILE_VARIABLE: policy.HOSTED_PROFILE}

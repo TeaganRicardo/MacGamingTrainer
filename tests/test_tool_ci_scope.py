@@ -41,9 +41,8 @@ DISCOVERY = Path(ROUTER_SCRATCH.name) / "discovery.sh"
 DISCOVERY.write_text(r"""
 set -euo pipefail
 shift
-# One index read even in the 100-module replay. Include legacy declarations
-# here because the scenarios also exercise base revisions predating headers.
-git grep -lE '^(# mgt-test: |MGT_PLATFORM = ")(macos|both)' -- ':(glob)tests/test_*.py' ':(glob)Modules/*/tests/test_*.py' |
+# One index read even in the 100-module replay.
+git grep -lE '^# mgt-test: (macos|both)' -- ':(glob)tests/test_*.py' ':(glob)Modules/*/tests/test_*.py' |
 awk -F/ -v selected="$*" '
 BEGIN { n = split(selected, ids, " ") }
 $1 == "tests" { count["core"]++; next }
@@ -471,7 +470,6 @@ def check_linux_only_test_scoping(root: Path) -> None:
                mode: str = "--macos-plan", full: bool = False) -> None:
         check_plan(root, base, scopes, lanes, apps, reason, mode=mode, full=full)
 
-    LEGACY_MAC = 'MGT_PLATFORM = "macos"\n'
     manifest = "Modules/alpha/module.json"
     alpha_linux_2 = "Modules/alpha/tests/test_alpha_extra.py"
     alpha_mac = "Modules/alpha/tests/test_alpha_macos.py"
@@ -525,17 +523,11 @@ def check_linux_only_test_scoping(root: Path) -> None:
     expect(base, "beta", "beta", "beta",
            "isolated scopes (beta); excluded 1 Linux-only test(s); build inputs only in independent packs (beta)")
 
-    # Changing the declared platform in either direction retains macOS, also from
-    # the MGT_PLATFORM form that older revisions used and from unreadable source.
+    # Changing the declared platform in either direction retains macOS.
     for before_src, after_src in (
         ("assert True  # before\n", MAC),
         ("#!/usr/bin/env python3\n# mgt-test: both\n", "assert True\n"),
         ("# mgt-test: linux\n", "pass\n"),
-        ("assert True  # before\n", LEGACY_MAC),
-        (LEGACY_MAC, "assert True\n"),
-        ('(MGT_PLATFORM) = "macos"\n', "pass\n"),
-        ('((MGT_PLATFORM)) = ("macos")\n', "pass\n"),
-        ("x =\n", "pass\n"),
     ):
         git("checkout", "-q", "--detach", base)
         write(ALPHA, before_src)
@@ -615,7 +607,6 @@ def check_linux_only_test_scoping(root: Path) -> None:
     # A consumer in another module, reached through another Linux-only test or a
     # directory it lists, retains macOS on the consuming scope as well.
     for consumer, changed, scopes in (
-        (LEGACY_MAC + "import test_alpha_extra\n", ALPHA, "alpha beta"),
         (MAC + "import test_alpha_extra\n", ALPHA, "alpha beta"),
         (MAC + "from pathlib import Path\nROOT = Path(__file__).resolve().parents[3]\n"
          'CASES = (ROOT / "tests").glob("*.py")\n', core_linux, "core beta"),

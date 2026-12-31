@@ -22,8 +22,6 @@ from headless_backend_fixture import journeys as headless_journeys
 from reference_save_conformance import check_reopen
 from Tools.headless_worker import stage_worker_localizations
 
-MGT_PLATFORM = "both"
-
 
 def fixture_scratch(project):
     return project / ".build/fixture-workers" / MODULE_ID
