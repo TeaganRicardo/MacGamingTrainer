@@ -7,6 +7,7 @@ package struct TrainerDisclosure<Content: View>: View {
 
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
     @Environment(\.trainerDisclosureExpanded) private var parentExpanded
+    @Environment(\.trainerSectionScroll) private var sectionScroll
     let isExpanded: Bool
     let content: Content
     @State private var layoutExpanded: Bool
@@ -43,6 +44,11 @@ package struct TrainerDisclosure<Content: View>: View {
             .environment(\.trainerDisclosureExpanded, isExpanded && parentExpanded)
             .background(TrainerDisclosureLayoutProbe(anchor: transition).allowsHitTesting(false))
             .onChange(of: isExpanded) { _, expanded in
+                if expanded, !transition.inFlight, let height = expandedHeight, let probe = transition.probe,
+                   sectionScroll?.prepareOffscreenReveal(probe, height: height) == true {
+                    layoutExpanded = true
+                    return
+                }
                 animate(transition.begin(visible: pageVisibility?.isVisible ?? true)) {
                     layoutExpanded = expanded
                 }

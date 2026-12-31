@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Route a precise wheel delta through AppKit's local monitors to this
@@ -28,7 +29,13 @@ private final class SectionWheelEvent: NSEvent, @unchecked Sendable {
 }
 
 @MainActor
+private func viewportProbe(_ view: NSView) -> TrainerSectionViewportProbe.Probe? {
+    (view as? TrainerSectionViewportProbe.Probe) ?? view.subviews.lazy.compactMap(viewportProbe).first
+}
+
+@MainActor
 func verifySectionScrollInterruptions() {
+    verifyOffscreenSectionReveal()
     recordPhase("section-scroll.interruptions")
     let navigation = TrainerSectionNavigation()
     let host = NSHostingView(rootView: TrainerWorkbenchViewport(navigation: navigation) {
@@ -43,11 +50,8 @@ func verifySectionScrollInterruptions() {
     window.contentView = host
     window.orderBack(nil)
     defer { window.contentView = nil; window.close() }
-    func probe(_ view: NSView) -> TrainerSectionViewportProbe.Probe? {
-        (view as? TrainerSectionViewportProbe.Probe) ?? view.subviews.lazy.compactMap(probe).first
-    }
-    waitWindow(host, message: "mounted navigation viewport") { probe(host)?.enclosingScrollView != nil }
-    let viewport = probe(host)!, scroll = viewport.enclosingScrollView!, owner = viewport.owner!
+    waitWindow(host, message: "mounted navigation viewport") { viewportProbe(host)?.enclosingScrollView != nil }
+    let viewport = viewportProbe(host)!, scroll = viewport.enclosingScrollView!, owner = viewport.owner!
     let clip = scroll.contentView
 
     // The user can scroll in the same turn as the request, before the
@@ -79,4 +83,62 @@ func verifySectionScrollInterruptions() {
     waitWindow(host, message: "retry reached the last section") {
         abs(clip.bounds.maxY - scroll.documentView!.bounds.maxY) < 1
     }
+}
+
+@MainActor
+private func verifyOffscreenSectionReveal() {
+    recordPhase("section-scroll.reveal")
+    @MainActor final class Layout: ObservableObject {
+        @Published var expanded = false
+        var firstOffset: CGFloat?
+    }
+    struct Page: View {
+        let navigation: TrainerSectionNavigation
+        @ObservedObject var layout: Layout
+        var body: some View {
+            TrainerWorkbenchViewport(navigation: navigation) {
+                VStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 40)
+                        TrainerDisclosure(isExpanded: layout.expanded) { Color.clear.frame(height: 220) }
+                    }.trainerSectionTarget("above")
+                    Color.clear.frame(height: 1_300)
+                    // An unrelated change below the viewport must not count
+                    // toward the adjustment for the newly expanded section.
+                    Color.clear.frame(height: layout.expanded ? 100 : 10)
+                }
+            } feedback: { EmptyView() }
+        }
+    }
+    let navigation = TrainerSectionNavigation(), layout = Layout()
+    let host = NSHostingView(rootView: Page(navigation: navigation, layout: layout).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 260),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "mounted collapsed section") {
+        (viewportProbe(host)?.enclosingScrollView?.documentView?.bounds.height ?? 0) > 1_300
+    }
+    let scroll = viewportProbe(host)!.enclosingScrollView!, clip = scroll.contentView
+    clip.scroll(to: NSPoint(x: 0, y: 700))
+    scroll.reflectScrolledClipView(clip)
+    pump()
+    let initial = clip.bounds.minY, height = scroll.documentView!.bounds.height
+    let observer = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
+                                                          object: clip, queue: .main) { _ in
+        MainActor.assumeIsolated {
+            if layout.firstOffset == nil, clip.bounds.minY != initial { layout.firstOffset = clip.bounds.minY }
+        }
+    }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    layout.expanded = true
+    navigation.navigate(to: "above")
+    waitWindow(host, message: "revealed and reached the section") {
+        navigation.selection == "above" && clip.bounds.minY < 50
+            && abs(scroll.documentView!.bounds.height - height - 310) < 1
+    }
+    check(abs((layout.firstOffset ?? -1) - initial - 220) < 1,
+          "revealing an offscreen section jumped the rows in view before navigation began")
 }
