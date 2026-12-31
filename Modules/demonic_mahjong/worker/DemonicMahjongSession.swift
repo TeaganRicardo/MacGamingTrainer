@@ -117,6 +117,7 @@ struct DemonicMahjongMutation {
 /// A serial Worker owns one authenticated mailbox lease. Connect can install a
 /// helper; status never installs it, launches a game or submits a gameplay change.
 final class DemonicMahjongSession {
+    static let bootstrap = SocketDirectBootstrap(library: "libMGTDemonicMahjong.dylib")
     private let target: DemonicMahjongTarget
     private let journal: RuntimeRecoveryJournal
     private let runtime: RuntimeTargetSession<DemonicMahjongSettings, DemonicMahjongNativeStatus>
@@ -214,10 +215,8 @@ final class DemonicMahjongSession {
         }
         if let seen = residentSeen, lifetime.replaces(seen) { residentSeen = nil }
 
-        let helper = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-            .appendingPathComponent("native/libMGTDemonicMahjong.dylib")
         let endpoint = try MailboxEndpoint.forTarget(found, tag: "mahjong", game: target.uuid,
-                                                      helperFile: helper, cpu: CPU_TYPE_ARM64)
+                                                      helperFile: Self.bootstrap.helper, cpu: CPU_TYPE_ARM64)
         func requireTime(_ seconds: TimeInterval) throws {
             guard ContinuousClock.now.advanced(by: .seconds(seconds)) < deadline else { throw Self.unavailable }
         }
@@ -238,7 +237,7 @@ final class DemonicMahjongSession {
                     socketPath: endpoint.path, deadline: deadline - .seconds(8),
                     definiteRefusals: ["incompatible", "attach_denied", "runtime_not_ready", "not_connected", "debugger_lost"],
                     current: { self.target.current(found) ? lifetime : nil },
-                    dispatch: { try MahjongDirectBootstrap.handoff($0, target: found) })
+                    dispatch: { try Self.bootstrap.handoff($0, target: found) })
             } catch let failure as RecoveryFailure {
                 if failure == .unknown { throw Self.restart }
                 throw Self.unavailable
@@ -476,10 +475,8 @@ final class DemonicMahjongSession {
         #if canImport(Darwin)
         guard connected == nil, mailbox == nil, runtime.binding == nil,
               let found = try target.discover().1 else { return false }
-        let helper = WorkerConfiguration.manifestURL.deletingLastPathComponent()
-            .appendingPathComponent("native/libMGTDemonicMahjong.dylib")
         let endpoint = try MailboxEndpoint.forTarget(found, tag: "mahjong", game: target.uuid,
-                                                      helperFile: helper, cpu: CPU_TYPE_ARM64)
+                                                      helperFile: Self.bootstrap.helper, cpu: CPU_TYPE_ARM64)
         func expected(_ row: RecoveryDocument.Entry) -> DemonicMahjongMutation? {
             guard let context = row.ownedMailbox?.proofContext else { return nil }
             let action: DemonicMahjongMutation?

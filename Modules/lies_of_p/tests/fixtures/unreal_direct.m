@@ -224,8 +224,8 @@ static void lease_child(const char *self,const char *path,bool abandon) {
 }
 static bool lease_retired(void) { return !atomic_load(&leased) && !atomic_load(&active_epoch); }
 
-static MGTDirectBootstrapArgs request(const char *path) {
-    MGTDirectBootstrapArgs args = {.header = {
+static MGTSocketBootstrapArgs request(const char *path) {
+    MGTSocketBootstrapArgs args = {.header = {
         .version = MGT_ARM64_BOOTSTRAP_VERSION, .image_base = (uintptr_t)&image,
         .deadline_ns = mgt_mailbox_monotonic_ns() + UINT64_C(1000000000)
     }};
@@ -234,7 +234,7 @@ static MGTDirectBootstrapArgs request(const char *path) {
     return args;
 }
 
-static int invoke(MGTDirectBootstrapArgs *args) {
+static int invoke(MGTSocketBootstrapArgs *args) {
     pthread_t thread;
     atomic_store(&args->header.done, 0);
     assert(pthread_create(&thread, NULL, MGTCommandMailboxDirectEntry, args) == 0);
@@ -277,7 +277,7 @@ int main(int argc, char **argv) {
         pthread_t engine;
         assert(pthread_create(&engine,NULL,engine_thread,NULL) == 0);
         wait_for(engine_initialized);
-        MGTDirectBootstrapArgs args = request(path);
+        MGTSocketBootstrapArgs args = request(path);
         args.header.version++;
         assert(invoke(&args) == INSTALL_FAILURE); assert_no_resident(path);
         args = request(path); args.header.reserved = 1;

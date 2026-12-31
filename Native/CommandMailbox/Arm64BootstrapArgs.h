@@ -34,4 +34,16 @@ _Static_assert(offsetof(MGTArm64BootstrapHeader, deadline_ns) == 24, "deadline o
 _Static_assert(offsetof(MGTArm64BootstrapHeader, expected_mailbox_uuid) == 32, "mailbox uuid offset mismatch");
 _Static_assert(sizeof(MGTArm64BootstrapHeader) == 48, "MGTArm64BootstrapHeader size mismatch");
 
+/* The whole block of a game that needs only the socket path. */
+typedef struct {
+    MGTArm64BootstrapHeader header;
+    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
+    char output[MGT_ARM64_BOOTSTRAP_OUTPUT_CAPACITY];
+} MGTSocketBootstrapArgs;
+
+/* SocketDirectBootstrap.swift writes this layout. */
+_Static_assert(offsetof(MGTSocketBootstrapArgs, socket_path) == 48, "socket_path offset mismatch");
+_Static_assert(offsetof(MGTSocketBootstrapArgs, output) == 304, "output offset mismatch");
+_Static_assert(sizeof(MGTSocketBootstrapArgs) == 4400, "MGTSocketBootstrapArgs size mismatch");
+
 #endif

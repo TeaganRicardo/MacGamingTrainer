@@ -107,7 +107,5 @@ final class DaveTheDiverWorker: WorkerAdapter {
 
     func close() { live.close() }
 
-    static func helper(_ mode: String) -> Int32 {
-        mode == DaveDirectBootstrap.mode ? DaveDirectBootstrap.serve() : 64
-    }
+    static func helper(_ mode: String) -> Int32 { DaveLive.bootstrap.serve(mode) }
 }

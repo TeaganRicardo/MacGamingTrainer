@@ -5,6 +5,7 @@ import Foundation
 /// The trace lives only in the fixture's temporary HOME; it records actual calls
 /// (rather than trusting reply content to prove that a one-shot was not replayed).
 final class LiesOfPTransport: LiesOfPTransporting {
+    static let bootstrap = DisabledBootstrap.self
     private var session = LiesOfPObservation(state: .notRunning)
     private var desired = LiesOfPSettings()
     private var scene = 0
@@ -535,7 +536,6 @@ final class LiesOfPTransport: LiesOfPTransporting {
 }
 
 /// The synthetic business-logic worker never runs a native bootstrap helper.
-enum LiesOfPDirect {
-    static let mode = "--fixture-bootstrap-disabled"
-    static func serve() -> Int32 { 64 }
+enum DisabledBootstrap {
+    static func serve(_ mode: String) -> Int32 { 64 }
 }
