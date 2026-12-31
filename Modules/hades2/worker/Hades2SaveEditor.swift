@@ -15,7 +15,6 @@ extension WorkerSave where Codec == Hades2SaveCodec {
     }
 
     func moduleReply(_ command: String, params: SaveObject) throws -> SaveObject {
-        if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         var input = params
         if input["language"] == nil { input["language"] = "zh-CN" }
         switch command {

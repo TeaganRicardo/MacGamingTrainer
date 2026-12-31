@@ -55,9 +55,7 @@ final class BackendProcessTests: XCTestCase {
         XCTAssertNil(state["missing"])
         XCTAssertNil(receipt.object("scalar"))
         XCTAssertNil(receipt.object("absent"))
-        let projected = receipt.legacyObject
-        XCTAssertEqual(projected["id"] as? String, "réponse")
-        XCTAssertTrue(projected["scalar"] is NSNull)
+        XCTAssertEqual(receipt.id, "réponse")
         XCTAssertNil(try TrainerJSON.receipt(with: Data("[null, 0]".utf8)))
         // The indexed decoder shares the request parser's iterative traversal.
         // A receipt's opaque deep Save Editor data must still materialize scalars.

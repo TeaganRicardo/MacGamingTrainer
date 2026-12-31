@@ -11,7 +11,7 @@ import Foundation
         var replies = [[String: Any]]()
         var stopped = false
         try worker.start(scriptURL: root.appendingPathComponent("module.json"), gameID: "deadcells",
-            onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
+            onReceipt: { replies.append(try! TrainerJSON.object(with: $0.payload) as! [String: Any]) }, onProtocolError: { fatalError($0) },
             onStderr: { fputs($0, stderr) }, onTermination: { _ in stopped = true })
         let deadline = Date().addingTimeInterval(20)
         var document = [String: Any]()
