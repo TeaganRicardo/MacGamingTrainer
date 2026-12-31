@@ -274,7 +274,7 @@ def check_inventory(root):
         dict(id="freeze", command="set_feature", params=dict(feature="freezeFish", enabled=True)),
         dict(id="lock", command="set_lock", params=dict(field="gold", locked=True)),
         dict(id="observe", command="status"),
-        dict(id="clear", command="reset_desired"),
+        dict(id="clear", command="disable_all"),
     ])
     assert invalid["error"]["code"] == unknown["error"]["code"] == "invalid_request"
     assert offline["result"]["desired"] == ["ammo"]
