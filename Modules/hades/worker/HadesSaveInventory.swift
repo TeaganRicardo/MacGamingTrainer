@@ -2,7 +2,6 @@ import Foundation
 
 extension WorkerSave where Codec == HadesSaveResources {
     func hades(_ command: String, params: SaveObject) throws -> SaveObject {
-        if command.hasPrefix("core.save.") { return try dispatch(command, params: params) }
         let input: SaveObject
         do { input = try HadesSavePack.request(command, params) }
         catch let error as SaveFailure { throw WorkerFailure(error.code, error.presentation, diagnostic: error.description) }

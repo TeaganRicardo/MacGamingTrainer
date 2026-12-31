@@ -11,27 +11,12 @@ struct SaveManagementObservation {
     let recoveryPaths: [String]
     let leftovers: [SaveObject]
     let namingWarning: String
-
-    /// Legacy in-process entry points; not used to encode a worker receipt.
-    var legacyObject: SaveObject {
-        ["snapshots": snapshots, "retention": retention, "storageUsage": storageUsage,
-         "pendingRestore": pendingRestore as Any? ?? NSNull(),
-         "pendingRestoreSnapshotIds": pendingRestoreSnapshotIds, "recoveryPaths": recoveryPaths,
-         "leftovers": leftovers, "namingWarning": namingWarning]
-    }
 }
 
 struct SaveManagementResult {
     var observation: SaveManagementObservation?
     var operation: SaveObject?
     var folder: String?
-
-    var legacyObject: SaveObject {
-        var fields: SaveObject = observation?.legacyObject ?? ["stateRefreshFailed": true]
-        if let operation { fields["operation"] = operation }
-        if let folder { fields["folder"] = folder }
-        return fields
-    }
 }
 
 extension CoreSaveService {
@@ -201,8 +186,6 @@ extension CoreSaveService {
         return (pending, ids, marker)
     }
 
-    func listState() throws -> SaveObject { try observeManagement().legacyObject }
-
     private func observeManagement() throws -> SaveManagementObservation {
         let rows = try snapshotRows(), recovery = try recoveryFolders()
         let review = StagedReview()
@@ -361,9 +344,7 @@ extension CoreSaveService {
         return ["applied": true, "snapshotId": id, "restore": result]
     }
 
-    func manage(_ request: TrainerSaveRequest) throws -> SaveObject { try manageResult(request).legacyObject }
-
-    func manageResult(_ request: TrainerSaveRequest) throws -> SaveManagementResult {
+    func manage(_ request: TrainerSaveRequest) throws -> SaveManagementResult {
         var answer = SaveManagementResult()
         switch request {
         case .list:

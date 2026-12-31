@@ -421,7 +421,7 @@ final class Hades2Worker: WorkerAdapter {
 
     func dispatch(_ command: String, params: Object, requestID: String) throws -> WorkerReply {
         errorState = nil
-        if let saves, command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
+        if let saves, command.hasPrefix("save_editor_") {
             replyReplayed()
             defer { saves.codec.finishRequest() }
             return WorkerReply(try saves.worker.hades2(command, params: params))

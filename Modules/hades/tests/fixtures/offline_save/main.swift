@@ -24,18 +24,18 @@ let service = try CoreSaveService(gameID: "hades", spec: spec, dataDirectory: ho
                                   home: home, provider: HadesSaveProvider(), running: { running })
 let members = try service.resolve()
 let original = try service.backup()
-let initial = try service.listState()["snapshots"] as! [SaveObject]
+let initial = try service.manage(.list).observation!.snapshots
 for member in members where member.key.relativePath != "activeProfile" {
     try Data(("changed:" + member.key.relativePath).utf8).write(to: member.url)
 }
 running = true
 let live = try service.backup()
 let restore = try service.manage(.restore(id: original.id, preserveCurrent: true))
-let operation = restore["operation"] as! SaveObject
+let operation = restore.operation!
 let previous = try service.snapshot(operation["previousSnapshotId"] as! String)
 let backup: SaveObject = [
     "members": members.map(\.key.relativePath), "original": original.row,
     "initial": initial, "live": live.row, "restore": operation,
-    "pending": restore["pendingRestore"] as Any, "previous": previous.row,
+    "pending": restore.observation!.pendingRestore as Any? ?? NSNull(), "previous": previous.row,
 ]
 FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: ["markers": results, "backup": backup]))

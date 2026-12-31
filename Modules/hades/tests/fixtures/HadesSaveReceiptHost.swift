@@ -11,7 +11,7 @@ struct HadesSaveReceiptHost {
         var replies = [[String: Any]]()
         var ended = false
         try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades",
-                          onMessage: { replies.append($0) }, onProtocolError: { fatalError($0) },
+                          onReceipt: { replies.append(try! TrainerJSON.object(with: $0.payload) as! [String: Any]) }, onProtocolError: { fatalError($0) },
                           onStderr: { fputs($0, stderr) }, onTermination: { _ in ended = true })
         let deadline = Date().addingTimeInterval(25)
         func wait(for predicate: () -> Bool) {

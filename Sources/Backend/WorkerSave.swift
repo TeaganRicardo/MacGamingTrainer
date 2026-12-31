@@ -37,15 +37,10 @@ extension CoreSaveService {
     /// Normal Host requests keep their typed tokens through command validation.
     func managementReply(_ command: String, fields: BackendFields) throws -> SaveManagementWorkerReply {
         do {
-            return SaveManagementWorkerReply(result: try manageResult(TrainerSaveRequest(command: command, fields: fields)))
+            return SaveManagementWorkerReply(result: try manage(TrainerSaveRequest(command: command, fields: fields)))
         } catch let failure as SaveFailure {
             throw failure.workerFailure
         }
-    }
-
-    /// Legacy direct in-process callers do not pass through WorkerResponse.
-    func managementResult(_ command: String, fields: BackendFields) throws -> SaveObject {
-        try managementReply(command, fields: fields).result.legacyObject
     }
 
     convenience init(dataDirectory: URL, provider: any SaveProvider = DefaultSaveProvider(),
@@ -77,9 +72,6 @@ struct WorkerSave<Codec: SaveEditorCodec> {
                   inspect: ((Codec, Codec.Document, String, Int) throws -> SaveObject)? = nil,
                   detail: ((Codec.Document, String, () throws -> Codec.Document) throws -> SaveObject)? = nil) throws -> SaveObject {
         do {
-            if command.hasPrefix("core.save.") {
-                return try service.managementResult(command, fields: params.mapValues(BackendValue.init))
-            }
             return try editor.dispatch(command, params: params, inspect: inspect, detail: detail)
         } catch let error as SaveFailure {
             throw error.workerFailure

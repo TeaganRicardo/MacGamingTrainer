@@ -211,10 +211,6 @@ final class GenericSaveEditorWorker: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        try dispatch(request).wireResponse
-    }
-
-    private func dispatch(_ request: WorkerInvocation) throws -> WorkerReply {
         let command = request.command
         var params = request.moduleParameters()
         var recorded: [String: Any] = ["command": command, "params": request.params.mapValues(\.foundation)]
@@ -226,7 +222,10 @@ final class GenericSaveEditorWorker: WorkerAdapter {
             } else { recorded["appendDefaultKindsExact"] = false }
         }
         try log.write(contentsOf: JSONSerialization.data(withJSONObject: recorded) + Data([10]))
-        if command == "status" { return WorkerReply(["connected": false]) }
+        if command == "status" { return WorkerReply(["connected": false]).wireResponse }
+        if command.hasPrefix("core.save.") {
+            return try saves.service.managementReply(command, fields: request.params)
+        }
         if command == "save_editor_open", faults.flag("fail-open") {
             throw WorkerFailure.invalid("Synthetic save_editor_open failure.")
         }
@@ -309,7 +308,7 @@ final class GenericSaveEditorWorker: WorkerAdapter {
         output = withValidationArgument(output)
         if let review = output["review"] as? SaveObject { output["review"] = withValidationArgument(review) }
         if apply, faults.flag("target-running") { output["maintenanceWarning"] = "staging_cleanup_failed" }
-        return WorkerReply(output)
+        return WorkerReply(output).wireResponse
     }
 
     func close() {

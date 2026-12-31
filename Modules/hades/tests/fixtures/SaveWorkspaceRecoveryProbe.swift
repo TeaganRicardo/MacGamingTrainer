@@ -93,9 +93,9 @@ func saveWorkspaceRecovery() throws {
     let mode = try saveStat(target)!.st_mode
     precondition(latest == foreign && latestSettings == settings && mode & 0o777 == 0o600)
     try requireRetainedDraft(worker, owner: owner, draft: draft)
-    let state = try worker.service.listState()
-    let snapshots = state["snapshots"] as! [SaveObject]
-    precondition(snapshots.count == 1 && (state["recoveryPaths"] as! [String]).isEmpty)
+    let state = try worker.service.manage(.list).observation!
+    let snapshots = state.snapshots
+    precondition(snapshots.count == 1 && state.recoveryPaths.isEmpty)
     let id = snapshots[0]["id"] as! String
     let captured = try worker.service.read(concurrentTarget, snapshotID: id)
     let capturedSettings = try worker.service.read(SaveKey(rootID: "main", relativePath: "Profile14.sjson"), snapshotID: id)
@@ -127,9 +127,9 @@ func saveWorkspaceRecovery() throws {
     let afterIdentity = try saveStat(uncertain)!.st_ino
     precondition(afterRetry == installed && afterIdentity == identity)
     try requireRetainedDraft(failing, owner: pending, draft: edits)
-    let lostState = try failing.service.listState()
-    let lostSnapshots = lostState["snapshots"] as! [SaveObject]
-    precondition(lostSnapshots.count == 1 && lostState["recoveryPaths"] as? [String] == [evidence.path])
+    let lostState = try failing.service.manage(.list).observation!
+    let lostSnapshots = lostState.snapshots
+    precondition(lostSnapshots.count == 1 && lostState.recoveryPaths == [evidence.path])
     let rollbackBytes = try Data(contentsOf: evidence.appendingPathComponent("files/main/" + interruptedTarget.relativePath))
     precondition(rollbackBytes == previous)
     print("hades_swift_save_post_verification_writer_and_unresolved_rollback_ok")
@@ -148,9 +148,9 @@ func saveWorkspaceRecoveryAfterRestart() throws {
     let blocked = try refusedRecoveryEdit(worker, owner: owner, code: "rollback_failed")
     precondition(blocked.recoveryPath == recovery)
     try requireRetainedDraft(worker, owner: owner, draft: draft)
-    let state = try worker.service.listState()
-    let snapshots = state["snapshots"] as! [SaveObject]
-    precondition(state["recoveryPaths"] as? [String] == [recovery] && snapshots.count == 1)
+    let state = try worker.service.manage(.list).observation!
+    let snapshots = state.snapshots
+    precondition(state.recoveryPaths == [recovery] && snapshots.count == 1)
     let current = try Data(contentsOf: target)
     let currentIdentity = try saveStat(target)!.st_ino
     precondition(current == installed && currentIdentity == identity)
