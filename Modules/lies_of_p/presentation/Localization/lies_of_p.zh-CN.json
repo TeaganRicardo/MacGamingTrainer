@@ -95,7 +95,6 @@
     "liesOfP.error.changed": "当前角色已更换，请刷新后再修改。",
     "liesOfP.error.connectionFailed": "无法连接。请刷新游戏状态并运行自检。",
     "liesOfP.error.speed": "请输入 25% 至 300% 的整数百分比。",
-    "liesOfP.error.attribute": "无法读取旧版属性设置。",
     "liesOfP.error.ergo": "自我素数量必须为 0 至 999,999,999 的整数。",
     "liesOfP.error.profileName": "请输入有效的配置名称。",
     "liesOfP.error.profileMissing": "此配置已不存在。",
