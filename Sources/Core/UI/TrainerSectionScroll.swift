@@ -47,6 +47,7 @@ final class TrainerSectionScroll: ObservableObject {
     private var pending: Pending?
     private var active: Jump?
     private var alignedSection: (id: String, offset: CGFloat)?
+    private var revealAnchor: (id: String, viewport: NSRect, bottom: CGFloat)?
     private var layoutCheckScheduled = false
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
@@ -71,9 +72,44 @@ final class TrainerSectionScroll: ObservableObject {
             navigation.viewport = self
         }
         viewportProbe = probe
+        restoreRevealAnchor()
         applyViewportVisibility()
         updateInputMonitoring()
         if let alignedSection { targetDidLayout(alignedSection.id) }
+    }
+
+    /// When selecting an entirely offscreen section, make its contents
+    /// ready in one layout pass. Animating its height above the viewport
+    /// would otherwise relayout every row throughout the jump.
+    func prepareOffscreenReveal(_ probe: NSView, height: CGFloat) -> Bool {
+        guard active == nil, !viewportHidden, height > 0, probe.bounds.height == 0,
+              let navigation = viewportNavigation, navigation.isVisible, let request = navigation.request,
+              let target = targets[request.destination]?.view,
+              let scroll = viewportProbe?.enclosingScrollView, target.enclosingScrollView === scroll,
+              probe.enclosingScrollView === scroll, !scroll.inLiveResize,
+              let document = scroll.documentView, document.isFlipped else { return false }
+        if let editor = scroll.window?.firstResponder as? NSTextView, editor.isFieldEditor,
+           (editor.delegate as? NSTextField)?.enclosingScrollView === scroll { return false }
+        let section = target.convert(target.bounds, to: document)
+        let top = probe.convert(probe.bounds, to: document).minY
+        let viewport = scroll.contentView.bounds
+        guard top >= section.minY, top <= section.maxY, section.maxY + height < viewport.minY else { return false }
+        revealAnchor = (request.destination, viewport, section.maxY)
+        return true
+    }
+
+    /// Keep the same rows in view as the section above gains height. Match
+    /// its bottom edge so unrelated changes farther down do not move us.
+    private func restoreRevealAnchor() {
+        guard let anchor = revealAnchor, let target = targets[anchor.id]?.view,
+              let scroll = target.enclosingScrollView, let document = scroll.documentView else { return }
+        let delta = target.convert(target.bounds, to: document).maxY - anchor.bottom
+        guard delta > 0 else { return }
+        revealAnchor = nil
+        guard scroll.contentView.bounds == anchor.viewport else { return }
+        var origin = anchor.viewport.origin
+        origin.y += delta
+        setOffset(origin, in: scroll)
     }
 
     /// Opacity and hit testing do not stop AppKit from tracking tooltips.
@@ -116,6 +152,7 @@ final class TrainerSectionScroll: ObservableObject {
     func detachViewport(_ probe: NSView) {
         guard viewportProbe === probe else { return }
         viewportProbe = nil
+        revealAnchor = nil
         alignedSection = nil
         let cancelled = latestRequest
         if viewportNavigation?.viewport === self { viewportNavigation?.viewport = nil }
@@ -154,6 +191,8 @@ final class TrainerSectionScroll: ObservableObject {
         // A superseded viewport task can resume before SwiftUI cancels it.
         // It must not interrupt a jump that the user chose to keep.
         guard navigation.isVisible, navigation.request == request else { return }
+        restoreRevealAnchor()
+        revealAnchor = nil
         alignedSection = nil
         cancelActive()
         pending = Pending(request: request, navigation: navigation)
@@ -162,6 +201,7 @@ final class TrainerSectionScroll: ObservableObject {
     }
 
     func cancel() {
+        revealAnchor = nil
         let cancelled = latestRequest
         pending = nil
         if let cancelled { cancelled.navigation.cancelRequest(cancelled.request) }
