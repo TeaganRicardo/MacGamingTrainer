@@ -347,7 +347,7 @@ private enum SidebarPage: TrainerGameWorkbench {
 
 @MainActor
 private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in host: NSView,
-                                localization: TrainerLocalizationStore) {
+                                localization: TrainerLocalizationStore, showSidebar: (Bool) -> Void) {
     guard let window = host.window else { fail("unmounted sidebar") }
     let originalSize = host.bounds.size, height = TrainerTheme.standard.contentMinHeight
     defer { window.setContentSize(originalSize) }
@@ -468,6 +468,30 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
           "manual sidebar scrolling lost the last game or changed the selection")
     check(button.press(), "scrolled game was not selectable")
     waitWindow(host, message: "last sidebar selection") { application.selectedGameID == last && visible(last) }
+    func icon(_ id: String) -> NativeAccessibilityControl? {
+        namedNativeControl(host, role: "AXButton", name: "host.game.icon." + id)
+    }
+    func shownIcon(_ id: String) -> Bool {
+        guard let button = icon(id), button.enabled, !button.frame.isEmpty else { return false }
+        let viewport = window.convertToScreen(host.convert(host.bounds, to: nil))
+        return viewport.contains(button.frame) && button.selected
+    }
+    showSidebar(false)
+    window.setContentSize(.init(width: originalSize.width, height: 380))
+    waitWindow(host, message: "icon rail reveals the last game") { shownIcon(last) }
+    let mounted = application.mountedGameIDs
+    application.selectedGameID = first
+    waitWindow(host, message: "rail follows an external selection") { shownIcon(first) }
+    check(application.mountedGameIDs == mounted, "revealing icons loaded unvisited games")
+    guard let next = icon(ids[1]), next.press() else { fail("second icon was not selectable") }
+    waitWindow(host, message: "compact game selection") {
+        shownIcon(ids[1]) && application.selectedGameID == ids[1] && application.mountedGameIDs == mounted.union([ids[1]])
+    }
+    application.selectedGameID = last
+    waitWindow(host, message: "compact rail returns to last game") { shownIcon(last) }
+    window.setContentSize(originalSize)
+    showSidebar(true)
+    waitWindow(host, message: "card restored from last icon") { visible(last) }
     application.removeGame(id: last) { check($0 == nil, "sidebar removal refused") }
     waitWindow(host, message: "replacement sidebar selection") {
         application.selectedGameID == ids[8] && visible(ids[8])
@@ -1163,7 +1187,18 @@ func verifyRetainedHostPages() {
     beta.objectWillChange.send()
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
-    let host = NSHostingView(rootView: TrainerGamePages(application: application).trainerTheme(.standard).environmentObject(localization))
+    final class Sidebar: ObservableObject {
+        @Published var shown = true
+    }
+    struct Mounted: View {
+        let application: TrainerApplicationCoordinator
+        @ObservedObject var sidebar: Sidebar
+        var body: some View {
+            TrainerGamePages(application: application, sidebarVisible: $sidebar.shown).trainerTheme(.standard)
+        }
+    }
+    let sidebar = Sidebar()
+    let host = NSHostingView(rootView: Mounted(application: application, sidebar: sidebar).environmentObject(localization))
     window.contentView = host
     window.orderBack(nil)
     defer { window.contentView = nil; window.close() }
@@ -1203,6 +1238,99 @@ func verifyRetainedHostPages() {
     check(field(b, in: host) == nil && application.mountedGameIDs == [a], "mounted an unselected page at launch")
     check(window.makeFirstResponder(first), "could not edit the first page")
     guard let firstEditor = first.currentEditor() as? NSTextView else { fail("missing first native editor") }
+    firstEditor.insertText("draft A", replacementRange: NSRange(location: 0, length: firstEditor.string.utf16.count))
+    guard let viewport = first.enclosingScrollView else { fail("missing workbench") }
+    let initialWidth = viewport.bounds.width
+    let rail = TrainerSidebarDivider.standardRailWidth
+    let fullWidth = initialWidth + TrainerTheme.standard.sidebarWidth - rail
+    enableNativeAccessibility()
+    func hasSidebar() -> Bool {
+        namedNativeControl(host, role: "AXButton", name: "host.game." + a) != nil
+    }
+    firstEditor.setMarkedText("输入", selectedRange: NSRange(location: 1, length: 0),
+                              replacementRange: NSRange(location: NSNotFound, length: 0))
+    let composing = firstEditor.string
+    func divider(_ view: NSView) -> TrainerSidebarDivider.Handle? {
+        if let handle = view as? TrainerSidebarDivider.Handle { return handle }
+        return view.subviews.lazy.compactMap(divider).first
+    }
+    guard let handle = divider(host) else { fail("missing sidebar divider") }
+    func mouse(_ kind: NSEvent.EventType, _ x: CGFloat, clicks: Int = 1) {
+        let point = NSPoint(x: x, y: host.bounds.midY)
+        let event = NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 1, clickCount: clicks, pressure: 1)!
+        if kind == .leftMouseDown {
+            let hit = host.hitTest(host.superview?.convert(point, from: nil) ?? point)
+            check(hit === handle, "divider pointer did not reach its native handle")
+            _ = TrainerTextEditingDismissal.handle(event, in: window)
+            handle.mouseDown(with: event)
+        } else if kind == .leftMouseDragged { handle.mouseDragged(with: event) }
+        else { handle.mouseUp(with: event) }
+    }
+    let wide = TrainerTheme.standard.sidebarWidth
+    mouse(.leftMouseDown, wide)
+    mouse(.leftMouseDragged, wide - 12)
+    check(sidebar.shown, "small divider movement flipped the sidebar")
+    mouse(.leftMouseDragged, rail)
+    waitWindow(host, message: "dragging left revealed the icon rail before mouse-up") {
+        viewport.bounds.width == fullWidth && !hasSidebar()
+            && namedNativeControl(host, role: "AXButton", name: "host.game.icon." + b) != nil
+    }
+    check(application.selectedGameID == a && application.mountedGameIDs == [a] && field(b, in: host) == nil,
+          "collapsing the sidebar visited another game")
+    let minimum = TrainerTheme.standard.contentMinWidth + 2 * TrainerTheme.standard.pagePadding + rail + 1
+    waitWindow(host, message: "collapsed workbench minimum excludes sidebar") {
+        window.contentMinSize.height > 0 && window.contentMinSize.width == minimum
+    }
+    mouse(.leftMouseDragged, (rail + wide) / 2 + 2)
+    check(!sidebar.shown, "midpoint jitter reopened the sidebar")
+    for shown in [true, false, true] {
+        mouse(.leftMouseDragged, shown ? wide : rail)
+        waitWindow(host, message: "interrupted sidebar transition") {
+            sidebar.shown == shown && divider(host) === handle && viewport.bounds.width == (shown ? initialWidth : fullWidth)
+        }
+    }
+    mouse(.leftMouseUp, wide)
+    waitWindow(host, message: "restored the selected game card") { hasSidebar() }
+    check(first.currentEditor() === firstEditor && firstEditor.string == composing && firstEditor.hasMarkedText(),
+          "sidebar toggle committed or replaced the active composition")
+    let originalSize = host.bounds.size
+    mouse(.leftMouseDown, wide, clicks: 2)
+    mouse(.leftMouseUp, wide, clicks: 2)
+    waitWindow(host, message: "double-click closed the sidebar") {
+        !hasSidebar() && window.contentMinSize.width == minimum
+    }
+    let small = NSSize(width: minimum + 8, height: 430)
+    window.setContentSize(small)
+    waitWindow(host, message: "narrow workbench") { viewport.bounds.width == small.width - rail - 1 }
+    mouse(.leftMouseDown, rail)
+    mouse(.leftMouseDragged, wide)
+    mouse(.leftMouseUp, wide)
+    waitWindow(host, message: "sidebar revealed over the narrow workbench") { hasSidebar() }
+    pump(TrainerMotion.duration(.disclosure))
+    check(host.bounds.size == small && viewport.bounds.width == small.width - rail - 1,
+          "restoring the sidebar grew the window or compressed the workbench")
+    func shortcut(_ target: NSWindow, repeatKey: Bool = false) -> Bool {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .command],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber, context: nil,
+            characters: "s", charactersIgnoringModifiers: "s", isARepeat: repeatKey, keyCode: 1)!
+        return target.performKeyEquivalent(with: event)
+    }
+    let other = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+    other.isReleasedWhenClosed = false
+    check(!shortcut(other) && sidebar.shown, "another window received the main sidebar command")
+    other.close()
+    check(shortcut(window), "the sidebar shortcut did not reach the narrow window")
+    waitWindow(host, message: "narrow sidebar fully dismissed") { !hasSidebar() }
+    window.setContentSize(originalSize)
+    waitWindow(host, message: "wide workbench") { viewport.bounds.width == fullWidth }
+    check(shortcut(window, repeatKey: true) && !sidebar.shown, "a held shortcut kept toggling the sidebar")
+    check(shortcut(window), "the sidebar shortcut did not reach the wide window")
+    waitWindow(host, message: "sidebar returned beside the workbench") { viewport.bounds.width == initialWidth }
+    check(first.currentEditor() === firstEditor && firstEditor.hasMarkedText() && firstEditor.string == composing,
+          "narrow presentation lost an edit")
+    firstEditor.unmarkText()
     firstEditor.insertText("draft A", replacementRange: NSRange(location: 0, length: firstEditor.string.utf16.count))
     application.selectedGameID = b
     check(probe.changed, "the window missed a real selection")
@@ -1343,7 +1471,7 @@ func verifyRetainedHostPages() {
     check(sidebarButton()?.press() == true && application.selectedGameID == a,
           "the current sidebar button did not select its game")
     check(!alpha.session.isStarted && !beta.session.isStarted, "UI fixture started a worker")
-    verifyLargeSidebar(application, in: host, localization: localization)
+    verifyLargeSidebar(application, in: host, localization: localization) { sidebar.shown = $0 }
 
     print("retained_host_pages_ok")
 }

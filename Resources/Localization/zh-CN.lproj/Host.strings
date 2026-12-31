@@ -25,6 +25,8 @@
 "host.modules.title" = "游戏模块";
 "host.modules.unavailable" = "无法读取模块文件夹，列表可能已过时。请检查访问权限后刷新。";
 "host.modules.updating" = "版本 {0} 已就绪。";
+"host.sidebar.expand" = "展开侧边栏";
+"host.sidebar.collapse" = "收起侧边栏";
 "host.language" = "语言";
 "host.language.zhCN" = "简体中文";
 "host.language.en" = "English";
