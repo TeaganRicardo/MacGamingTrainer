@@ -87,7 +87,6 @@ def macho_slice_uuid(
     target_cputype: Optional[int] = None,
     architecture: Optional[str] = None,
     require_filetype: Optional[int] = None,
-    allow_fat: bool = True,
     dashed: bool = True,
 ) -> str:
     """Read LC_UUID from a thin or universal Mach-O without loading the image into memory."""
@@ -104,8 +103,6 @@ def macho_slice_uuid(
         be_magic, nfat_arch = struct.unpack(">II", header)
 
         if be_magic in (FAT_MAGIC, FAT_MAGIC_64):
-            if not allow_fat:
-                raise ValueError("Universal Mach-O images are not supported for this target")
             arch_size = 20 if be_magic == FAT_MAGIC else 32
             table_size = nfat_arch * arch_size
             if nfat_arch == 0 or nfat_arch > 16 or 8 + table_size > file_size:

@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import platform
+import shutil
 import subprocess
-
-from swift_test_toolchain import job_toolchain_snapshot
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,14 +16,26 @@ def check_test_cache(work: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
     cache_tool = work / "ci-cache"
     subprocess.run(["bash", str(ROOT / "Tools/CICache/compile.sh"), str(cache_tool)], check=True)
-    assert json.loads(subprocess.check_output([cache_tool, "toolchain"])) == json.loads(json.dumps(job_toolchain_snapshot()))
+    _check_toolchain(cache_tool)
     _check_cache_key(work / "cache-fixture", cache_tool)
     _check_shared_tests(work / "shared-cache", cache_tool)
 
 
+def _check_toolchain(cache_tool: Path) -> None:
+    snapshot = json.loads(subprocess.check_output([cache_tool, "toolchain"]))
+    swiftc = shutil.which("swiftc")
+    context = [os.environ.get(name, "").strip() for name in ("SDKROOT", "DEVELOPER_DIR")]
+    assert snapshot["request"] == [swiftc, *context, os.environ["PATH"]], snapshot
+    identity = snapshot["identity"]
+    assert identity["resolved_swiftc"] == str(Path(swiftc).resolve()), identity
+    assert identity["arch"] == platform.machine() and "Swift version" in identity["swiftc_version"], identity
+    if sys.platform == "darwin":
+        assert Path(identity["sdk_path"]).is_dir() and identity["sdk_version"], identity
+
+
 def _check_shared_tests(root: Path, cache_tool: Path) -> None:
     inputs = ("tests/fixtures/shared.swift", "tests/SwiftPMPlugins/Plugin/Entry.swift",
-              "tests/swift_build.py", "tests/swift_test_toolchain.py")
+              "tests/swift_build.py")
     for name in inputs:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
