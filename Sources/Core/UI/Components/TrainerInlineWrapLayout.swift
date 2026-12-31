@@ -7,7 +7,7 @@ struct TrainerInlineWrapLayout: Layout {
     /// The first view, a title, stays at the leading edge.
     let pinsFirst: Bool
 
-    private struct Item {
+    struct Item {
         let index: Int
         let minimum: CGFloat
         let maximum: CGFloat
@@ -22,8 +22,8 @@ struct TrainerInlineWrapLayout: Layout {
     private static let spacing = TrainerTheme.inlineGroupSpacing
     private static let lineSpacing = TrainerTheme.standard.compactControlSpacing
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let items = items(subviews)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [Item]) -> CGSize {
+        let items = cache
         guard !items.isEmpty else { return .zero }
         let oneLine = items.reduce(CGFloat.zero) { $0 + $1.minimum } + Self.spacing * CGFloat(items.count - 1)
         let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? oneLine
@@ -32,8 +32,8 @@ struct TrainerInlineWrapLayout: Layout {
         return CGSize(width: width, height: heights.reduce(0, +) + Self.lineSpacing * CGFloat(heights.count - 1))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let items = items(subviews)
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [Item]) {
+        let items = cache
         for index in subviews.indices where !items.contains(where: { $0.index == index }) {
             subviews[index].place(at: bounds.origin, proposal: .zero)
         }
@@ -48,8 +48,10 @@ struct TrainerInlineWrapLayout: Layout {
         }
     }
 
-    /// Without the views that take no space, which also get no gap.
-    private func items(_ subviews: Subviews) -> [Item] {
+    /// Minimum and maximum widths are independent of the available line width.
+    /// SwiftUI rebuilds these on subview changes. Reflow and proposal-specific
+    /// height measurements still run at the current width.
+    func makeCache(subviews: Subviews) -> [Item] {
         subviews.indices.compactMap { index in
             let minimum = subviews[index].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
             let maximum = subviews[index].sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width
