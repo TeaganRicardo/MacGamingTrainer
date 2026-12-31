@@ -97,7 +97,7 @@ extension CoreSaveService {
             let bytes = try file.readToEnd() ?? Data()
             try directory.verify()
             try review?.record(url, file, bytes)
-            let payload = try BackendFiles.json(bytes)
+            let payload = try BackendFiles.versionedJSON(bytes, through: 1)
             // Markers from before the field existed are version 1.
             return (payload, file, try BackendFiles.newerVersion(of: payload, than: 1, missing: 1))
         } catch let error as BackendStorageError {

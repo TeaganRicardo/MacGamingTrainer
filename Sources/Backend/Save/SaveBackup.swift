@@ -276,7 +276,7 @@ extension CoreSaveService {
             manifest = try saveStat(directory.appendingPathComponent("manifest.json"))?.saveKind == S_IFREG
                 ? SaveDirectory(root: directory).read("manifest.json") : nil
         } catch { throw SaveFailure.unreadable(SaveFailure.diagnostic(for: error)) }
-        if let manifest, let metadata = try? BackendFiles.json(manifest),
+        if let manifest, let metadata = try? BackendFiles.versionedJSON(manifest, through: 1),
            let version = SaveSnapshot.newerVersion(metadata) {
             throw SaveFailure.newer("host.save.error.newerSnapshot", version)
         }
