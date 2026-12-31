@@ -1279,7 +1279,9 @@ func verifyRetainedHostPages() {
     }
     check(application.selectedGameID == a && application.mountedGameIDs == [a] && field(b, in: host) == nil,
           "collapsing the sidebar visited another game")
-    let minimum = TrainerTheme.standard.contentMinWidth + 2 * TrainerTheme.standard.pagePadding + rail + 1
+    let contentWidth = TrainerTheme.standard.contentMinWidth + 2 * TrainerTheme.standard.pagePadding
+    let scroller = viewport.bounds.width - viewport.contentView.bounds.width
+    let minimum = contentWidth + scroller + rail + 1
     waitWindow(host, message: "collapsed workbench minimum excludes sidebar") {
         window.contentMinSize.height > 0 && window.contentMinSize.width == minimum
     }
@@ -1303,7 +1305,11 @@ func verifyRetainedHostPages() {
     }
     let small = NSSize(width: minimum + 8, height: 430)
     window.setContentSize(small)
-    waitWindow(host, message: "narrow workbench") { viewport.bounds.width == small.width - rail - 1 }
+    waitWindow(host, message: "narrow workbench") {
+        let frame = viewport.convert(viewport.bounds, to: host)
+        return frame.minX == rail + 1 && frame.maxX == small.width
+            && viewport.contentView.bounds.width == contentWidth + 8
+    }
     mouse(.leftMouseDown, rail)
     mouse(.leftMouseDragged, wide)
     mouse(.leftMouseUp, wide)

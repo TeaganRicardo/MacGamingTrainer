@@ -9,6 +9,7 @@ package struct TrainerGamePages: View {
     @Binding private var sidebarVisible: Bool
     @State private var compact: Axis.Set = []
     @State private var railWidth = TrainerSidebarDivider.standardRailWidth
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
     private let minimumHeight: CGFloat = 360
 
     package init(application: TrainerApplicationCoordinator, sidebarVisible: Binding<Bool> = .constant(true)) {
@@ -35,7 +36,14 @@ package struct TrainerGamePages: View {
         let narrow = compact.contains(.horizontal)
         let fullWidth = theme.sidebarWidth + 1
         let reserved = shown && !narrow ? fullWidth : (hasGames ? railWidth + 1 : 0)
-        let minimum = theme.contentMinWidth + 2 * theme.pagePadding
+        // The workbench minimum is a content size. A permanent vertical
+        // scroller also needs space on the outside of that content.
+        let contentWidth = theme.contentMinWidth + 2 * theme.pagePadding
+        let minimum = hasGames ? NSScrollView.frameSize(
+            forContentSize: NSSize(width: contentWidth, height: minimumHeight),
+            horizontalScrollerClass: nil, verticalScrollerClass: NSScroller.self,
+            borderType: .noBorder, controlSize: .regular, scrollerStyle: scrollerStyle
+        ).width : contentWidth
         ZStack(alignment: .leading) {
             ZStack(alignment: .topLeading) {
                 if application.contexts.isEmpty {
@@ -44,7 +52,7 @@ package struct TrainerGamePages: View {
                 }
                 ForEach(application.contexts.filter { application.mountedGameIDs.contains($0.id) }) { context in
                     TrainerRetainedGamePage(game: context, selected: context.id == application.selectedGameID)
-                        .frame(minWidth: theme.contentMinWidth + 2 * theme.pagePadding,
+                        .frame(minWidth: minimum,
                                maxWidth: .infinity, maxHeight: .infinity)
                         .disabled(context.id == application.stoppingGameID)
                         .id(ObjectIdentifier(context))
@@ -91,6 +99,9 @@ package struct TrainerGamePages: View {
             if proxy.size.height < theme.contentMinHeight { axes.insert(.vertical) }
             return axes
         } action: { compact = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            scrollerStyle = NSScroller.preferredScrollerStyle
+        }
         .trainerSurface(.canvas)
         .background(TrainerGameSelectionFocus(gameID: application.selectedGameID)
             .allowsHitTesting(false))
