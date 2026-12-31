@@ -4,6 +4,8 @@ import SwiftUI
 /// a role at that boundary; live observations and backend work never inherit a
 /// blanket animation. Native controls keep their own press/focus behavior.
 package enum TrainerMotion {
+    static let pageEntryOpacity: Float = 0.7
+
     package enum Role {
         case directManipulation
         case selection
