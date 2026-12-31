@@ -29,7 +29,7 @@ struct TrainerPackRow: View {
         case .select:
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: reason ?? help) {
                 TrainerPackPicker(title: title, choices: model.choices(row.id), sorted: row.sorted,
-                                  selected: model.state?.controls[row.id]?.value,
+                                  selected: model.reportedControl(row.id)?.value,
                                   identifier: "trainer.select.\(row.id)", generation: generation, reason: reason) {
                     model.select($0, in: row, generation: generation)
                 }
@@ -55,7 +55,7 @@ struct TrainerPackRow: View {
             } else {
                 TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: intent.latched, helpText: hint,
                                          layout: inputs.first?.kind == .choice ? .pickerAction : .natural) {
-                    if inputs.isEmpty, let subject = model.state?.controls[row.id]?.subject {
+                    if inputs.isEmpty, let subject = model.reportedControl(row.id)?.subject {
                         Text(localization.label(of: subject).plainText)
                             .foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                             .accessibilityIdentifier("trainer.subject.\(row.id)")
@@ -573,7 +573,7 @@ private struct TrainerPackPercentRow: View {
             title: localization.string(row.title), identifier: "trainer.percent.\(row.id)", icon: .declared(row.icon),
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
             hasOverride: !reading.isEmpty, enabled: reason == nil,
-            nativeLabel: value == nil && model.state?.controls[row.id]?.value != .null ? "—" : localization.localized("host.percent.native"),
+            nativeLabel: value == nil && model.reportedControl(row.id)?.value != .null ? "—" : localization.localized("host.percent.native"),
             resetLabel: localization.localized("host.percent.restoreNative"),
             probabilityHelp: reason ?? row.help.map { localization.string($0) } ?? "",
             onEditingChanged: { active in
@@ -661,7 +661,7 @@ private struct TrainerPackOptionToggleRow: View {
                 VStack(alignment: .leading, spacing: 4) { ForEach(toggles, content: checkbox) }
             }
             TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
-                              selected: model.state?.controls[picker.id]?.value,
+                              selected: model.reportedControl(picker.id)?.value,
                               identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
                 model.select(choice, in: picker, generation: pickerGeneration)
             }
