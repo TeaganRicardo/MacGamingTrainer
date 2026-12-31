@@ -1478,7 +1478,7 @@ private func changes(_ app: Journey, game: String) throws {
 
     // The new version starts, but Core cannot record that. A restart still opens
     // that version, because the game may hold its code by now.
-    app.logged = { if $0.contains("to 4.0.0") { try? app.lockRecord(true) } }
+    app.logged = { if updated($0, to: "4.0.0") { try? app.lockRecord(true) } }
     app.wait("the update after the game exits") { app.version() == "4.0.0" && app.status() == .installed && app.value("gold") != nil }
     app.logged = nil
     app.wait("the failed record") { app.log.contains { $0.contains("still recorded as on trial") } }
@@ -1536,7 +1536,7 @@ private func changes(_ app: Journey, game: String) throws {
 
     // After a restart during a trial, a version that does not start still keeps
     // the game: Core no longer knows whether its code was loaded before.
-    app.logged = { if $0.contains("to 3.2.0") { try? app.lockRecord(true) } }
+    app.logged = { if updated($0, to: "3.2.0") { try? app.lockRecord(true) } }
     app.install("broken_resident")
     app.wait("the return that cannot be recorded") { app.log.contains { $0.contains("cannot return to 1.0.0") } }
     app.logged = nil
@@ -1837,6 +1837,11 @@ private func changes(_ app: Journey, game: String) throws {
     guard try untouched(), app.context() == nil, app.status(Journey.other) != nil else { fail("A newer record was changed") }
 }
 
+/// The log line of an accepted update. A busy Worker first logs "not updated from ... to ...".
+private func updated(_ line: String, to version: String) -> Bool {
+    line.contains("Game pack \(Journey.game) updated from ") && line.contains(" to \(version)")
+}
+
 /// Versions that do not start, and copies and records that cannot be written.
 @MainActor
 private func recovery(_ app: Journey) throws {
@@ -1963,7 +1968,7 @@ private func recovery(_ app: Journey) throws {
     var blockedRollback = false
     let failureLogStart = app.log.count
     app.logged = { line in
-        guard !blockedRollback, line.contains("to 3.0.0") else { return }
+        guard !blockedRollback, updated(line, to: "3.0.0") else { return }
         blockedRollback = true
         try! app.lockRecord(true)
     }
