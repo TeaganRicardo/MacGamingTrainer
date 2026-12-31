@@ -50,6 +50,13 @@ package struct TrainerObservedDrafts<Field: Hashable>: Equatable {
         }
     }
 
+    /// When the binding already supplies the current reading as its default,
+    /// only edits need storage. A suspended or rejected draft can differ from
+    /// the reading even after focus has moved elsewhere.
+    fileprivate mutating func discardDefaults(_ observed: [Field: String], focused: Field?) {
+        values = values.filter { $0.key == focused || observed[$0.key] != $0.value }
+    }
+
     /// A background refresh left the native draft alone. If Escape or an
     /// unchanged blur put the old reading back, catch up now. Rejected text
     /// and suspended drafts belong to the user and must survive focus loss.
@@ -109,14 +116,22 @@ extension View {
         _ drafts: Binding<TrainerObservedDrafts<Field>>,
         observed: [Field: String],
         releasingLostFocus focus: Binding<Field?>,
+        usesReadingDefaults: Bool = false,
         canEditEmpty: @escaping (Field) -> Bool = { _ in false }
     ) -> some View {
         onChange(of: observed, initial: true) { previous, next in
             var current = focus.wrappedValue
+            var updated = drafts.wrappedValue
+            // Keep tracking the full reading even while idle. An edit and a
+            // refresh can start in the same turn, and Escape needs the prior
+            // reading. Avoid writing live text back through @State twice.
+            if usesReadingDefaults, current == nil, updated.values.isEmpty { return }
             let editable = current.map { next[$0]?.isEmpty == true && canEditEmpty($0) } ?? false
             // SwiftUI supplies equal old/new values for the initial callback.
-            drafts.wrappedValue.observe(next, previous: previous == next ? nil : previous,
-                                        releasingLostFocus: &current, canEditEmpty: editable)
+            updated.observe(next, previous: previous == next ? nil : previous,
+                            releasingLostFocus: &current, canEditEmpty: editable)
+            if usesReadingDefaults { updated.discardDefaults(next, focused: current) }
+            if !usesReadingDefaults || updated != drafts.wrappedValue { drafts.wrappedValue = updated }
             if focus.wrappedValue != current { focus.wrappedValue = current }
         }
         .onChange(of: focus.wrappedValue) { previous, _ in
