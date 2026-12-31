@@ -643,33 +643,57 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
     enum Change: CaseIterable {
         case counts, label, sibling, versionOnly, item, reading, cachedReading, parameter, address
         case version, versionOnlyAlias, emptyVersion, missingVersion
+        case reordered, owner, missingItem, fractional, collision
     }
     for change in Change.allCases {
         let model = TrainerPackModel(workbench: workbench, commands: commands, services: services)
         func report(_ update: Change?) {
+            // A new owner may reuse a version token with a different order
+            // and a byte-distinct address for the very same item.
+            let reordered = update == .reordered || update == .owner
+            if update == .owner { model.retireResourceCatalogAuthority() }
             let label = update == .label ? alias : original
             let names = ["en": label, "zh-CN": label]
             let item = update == .item ? alias : original
             let key = update == .parameter ? alias : original
             let entry: [String: Any] = ["id": item, "group": "group", "names": names,
-                                        "params": [key: update == .address ? alias : original]]
+                                        "params": [key: update == .address || reordered ? alias : original]]
             let reading = update == .reading || update == .cachedReading ? alias : item
-            let values: [String: Any] = ["value": update == .counts ? 12 : 11, "locked": false]
+            var values: [String: Any] = ["value": update == .counts ? 12 : 11, "locked": false]
+            if update == .fractional { values["value"] = 11.5 }
+            if update == .collision { values["binding"] = [key: "occupied"] }
             var readings = [reading: values]
+            if update == .missingItem { readings.removeValue(forKey: reading) }
             if update != .versionOnly { readings["other"] = ["value": 5, "locked": update == .sibling] }
             var resource: [String: Any] = ["items": readings, "catalogVersion": original]
-            if update == .version || update == .versionOnlyAlias { resource["catalogVersion"] = alias }
+            if update == .version || update == .versionOnlyAlias || update == .reordered { resource["catalogVersion"] = alias }
             if update == .emptyVersion { resource["catalogVersion"] = "" }
             if update == .missingVersion { resource["catalogVersion"] = nil }
             if update != .versionOnly && update != .versionOnlyAlias && update != .cachedReading {
                 let other: [String: Any] = ["id": "other", "group": "group", "names": names, "params": [original: "other"]]
-                resource["catalog"] = ["items": [entry, other], "groups": [["id": "group", "names": names] as [String: Any]]]
+                resource["catalog"] = ["items": reordered ? [other, entry] : [entry, other],
+                                       "groups": [["id": "group", "names": names] as [String: Any]]]
             }
             model.applyBackendPayload(["workbench": ["connected": false, "controls": [editor.id: ["resource": resource]]]])
         }
         report(nil)
         let before = edits().count
-        guard model.resourceIssue(editor, item: original) == nil else { fail("missing initial resource") }
+        let generation = model.resourceGeneration(editor, item: original)
+        guard model.resourceIssue(editor, item: original) == nil,
+              model.resourceIssue(editor, item: "other") == nil else { fail("missing initial resource") }
+        // A reader can ask about the old directory while a replacement
+        // report invalidates its generation, before the new catalog is set.
+        let observed = DispatchSemaphore(value: 0)
+        if change == .reordered {
+            withObservationTracking {
+                _ = model.resourceGeneration(editor, item: original)
+            } onChange: {
+                MainActor.assumeIsolated {
+                    _ = model.resourceIssue(editor, item: "other")
+                    observed.signal()
+                }
+            }
+        }
         session.send("read", operation: "fixture.read", interaction: .observation, reply: { _ in report(change) })
         if change == .parameter || change == .label || change == .sibling {
             model.toggleResourceLock(editor, item: original, locked: false,
@@ -678,14 +702,32 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
             model.setResource(editor, item: original, to: 23, generation: model.resourceGeneration(editor, item: original))
         }
         let retained = change == .counts || change == .label || change == .sibling || change == .versionOnly
+        let replaced = change == .version || change == .reordered || change == .owner
         guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before + (retained ? 1 : 0),
-              (model.resourceIssue(editor, item: original) == nil) == (retained || change == .version) else {
+              (model.resourceIssue(editor, item: original) == nil) == (retained || replaced) else {
             fail("resource edit or current readiness after \(change)")
         }
-        if change == .version {
-            model.setResource(editor, item: original, to: 24, generation: model.resourceGeneration(editor, item: original))
+        if change == .missingItem || change == .fractional || change == .collision {
+            let expected: TrainerTextToken = change == .missingItem ? .notReported
+                : change == .fractional ? .precision : .init(key: "host.workbench.unreadable")
+            guard model.resourceIssue(editor, item: original) == expected,
+                  model.resourceIssue(editor, item: "other") == nil,
+                  model.resourcePanelIssue(editor) == nil else { fail("a resource refusal leaked to its sibling after \(change)") }
+        }
+        if replaced {
+            if change == .reordered && observed.wait(timeout: .now()) != .success { fail("missed catalog invalidation") }
+            let current = model.resourceGeneration(editor, item: original)
+            model.setResource(editor, item: original, to: 22, generation: generation)
+            for rejected in [0, 24.5, 1000] {
+                model.setResource(editor, item: original, to: rejected, generation: current)
+            }
+            model.setResource(editor, item: original, to: 24, generation: current)
             guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before + 1,
-                  edits().last?["value"] as? Int == 24 else { fail("fresh catalog with unchanged counts stayed disabled") }
+                  edits().last?["value"] as? Int == 24,
+                  let address = edits().last?[original] as? String,
+                  address.utf8.elementsEqual((change == .version ? original : alias).utf8) else {
+                fail("resource edit used a stale generation, amount or address after \(change)")
+            }
         }
     }
 }

@@ -98,6 +98,12 @@ final class TrainerPackModel: TrainerHostModel {
     private var resourceOwner: UInt64 = 0
     private var resourceConnected: Bool?
     private var liveResourceCatalogs: [String: LiveResourceCatalog] = [:]
+    private struct ResourceItemOffsets {
+        let owner: UInt64?
+        let version: Data?
+        let byID: [String: Int]
+    }
+    @ObservationIgnored private var resourceItemOffsets: [String: ResourceItemOffsets] = [:]
     // Version identity is immutable within this current native/Worker owner,
     // including a retired read cache or a return to an earlier version token.
     private var resourceCatalogEvidence: [String: [Data: GamePackWorkbench.ResourceCatalog]] = [:]
@@ -1239,8 +1245,30 @@ final class TrainerPackModel: TrainerHostModel {
         } == true ? nil : readings.missingIssue?.token ?? .notReported
     }
 
+    // Search can ask about every item in one pass. A sealed directory is
+    // fixed, and a Worker directory is immutable within its owner and version.
+    // Check that identity at use time, even during a report's notifications.
+    private func resourceEntry(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> GamePackWorkbench.ResourceCatalog.Item? {
+        guard let items = resourceCatalog(editor)?.items else { return nil }
+        // Panel readiness and the default selection often need only the first item.
+        if let first = items.first, first.id == item { return first }
+        let live = editor.catalog == nil ? liveResourceCatalogs[editor.id] : nil
+        let index: ResourceItemOffsets
+        if let current = resourceItemOffsets[editor.id], current.owner == live?.owner, current.version == live?.version {
+            index = current
+        } else {
+            // Validation guarantees unique IDs. Keep offsets only, so the
+            // actual parameters always come from the current directory.
+            index = .init(owner: live?.owner, version: live?.version,
+                          byID: Dictionary(uniqueKeysWithValues: items.indices.lazy.map { (items[$0].id, $0) }))
+            resourceItemOffsets[editor.id] = index
+        }
+        guard let offset = index.byID[item], items.indices.contains(offset), items[offset].id == item else { return nil }
+        return items[offset]
+    }
+
     private func resourceParameters(_ editor: GamePackWorkbench.ResourceEditor, item: String, action: Action) -> [String: Any]? {
-        guard let entry = resourceCatalog(editor)?.items.first(where: { $0.id == item }),
+        guard let entry = resourceEntry(editor, item: item),
               let panel = reportedControl(editor.id), let observed = panel.resource?.items[item] else { return nil }
         let request = action.request(connected: connected)
         var params: [String: Any] = request.params.mapValues(\.foundation)
