@@ -61,8 +61,7 @@ enum BuildVerify {
     }
 
     /// File-backed output avoids deadlocking when tools emit more than a pipe buffer.
-    static func runTool(_ args: [String], input: Data? = nil, timeout: Double = 120,
-                        environment: [String: String]? = nil, cwd: URL? = nil) throws -> (Data, Data) {
+    static func runTool(_ args: [String], input: Data? = nil, timeout: Double = 120, cwd: URL? = nil) throws -> (Data, Data) {
         let scratch = try temp("mgt-verify-command-"); defer { try? fm.removeItem(at: scratch) }
         let out = scratch.appendingPathComponent("stdout"), err = scratch.appendingPathComponent("stderr")
         fm.createFile(atPath: out.path, contents: nil); fm.createFile(atPath: err.path, contents: nil)
@@ -70,8 +69,6 @@ enum BuildVerify {
         defer { try? stdout.close(); try? stderr.close() }
         let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/env"); process.arguments = args
         process.standardOutput = stdout; process.standardError = stderr
-        // Setting nil explicitly clears PATH and DEVELOPER_DIR on macOS.
-        if let environment { process.environment = environment }
         process.currentDirectoryURL = cwd
         if let input {
             let file = scratch.appendingPathComponent("stdin"); try input.write(to: file)

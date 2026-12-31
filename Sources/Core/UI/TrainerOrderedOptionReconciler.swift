@@ -11,7 +11,6 @@ package struct TrainerOrderedOptionResolution: Equatable {
 
     package let option: String?
     package let adjustment: Adjustment
-    package var requiresVisibleConfirmation: Bool { adjustment != .none }
 }
 
 package enum TrainerOrderedOptionReconciler {
@@ -20,8 +19,7 @@ package enum TrainerOrderedOptionReconciler {
     package static func resolve(
         previous: String?,
         supported: [String],
-        preferredOrder: [String],
-        declaredDefault: String? = nil
+        preferredOrder: [String]
     ) -> TrainerOrderedOptionResolution {
         var seen = Set<String>()
         let legal = supported.filter { seen.insert($0).inserted }
@@ -30,9 +28,6 @@ package enum TrainerOrderedOptionReconciler {
         }
         if let previous, legal.contains(previous) {
             return .init(option: previous, adjustment: .none)
-        }
-        if let declaredDefault, legal.contains(declaredDefault) {
-            return .init(option: declaredDefault, adjustment: .constrainedToSupported)
         }
         var order: [String: Int] = [:]
         for (index, item) in preferredOrder.enumerated() where order[item] == nil {

@@ -123,7 +123,6 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let maximumGeneration: UInt64?
     let maximumIssue: String?
     let accessory: TrainerMetricAccessory
-    let resetAction: TrainerMetricResetAction?
 
     package init(
         title: String,
@@ -141,8 +140,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         maximumFieldEnabled: Bool? = nil,
         maximumGeneration: UInt64? = nil,
         maximumIssue: String? = nil,
-        accessory: TrainerMetricAccessory,
-        resetAction: TrainerMetricResetAction? = nil
+        accessory: TrainerMetricAccessory
     ) {
         self.title = title
         self.icon = icon
@@ -160,7 +158,6 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         self.maximumIssue = maximumIssue
         self.maximumFieldEnabled = maximumFieldEnabled ?? editable
         self.accessory = accessory
-        self.resetAction = resetAction
     }
 
     package var body: some View {
@@ -211,7 +208,6 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                 }
             }
         }
-        .trainerMetricResetContextMenu(resetAction)
     }
 }
 
@@ -224,7 +220,6 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let focusValue: Field
     let accessory: TrainerMetricAccessory
     let detail: String?
-    let resetAction: TrainerMetricResetAction?
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
     let editable: Bool
 
@@ -237,7 +232,6 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         focusValue: Field,
         accessory: TrainerMetricAccessory,
         detail: String? = nil,
-        resetAction: TrainerMetricResetAction? = nil,
         onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text },
         editable: Bool
     ) {
@@ -249,7 +243,6 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         self.focusValue = focusValue
         self.accessory = accessory
         self.detail = detail
-        self.resetAction = resetAction
         self.onCommit = onCommit
         self.editable = editable
     }
@@ -278,7 +271,6 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
                 }
             }
         }
-        .trainerMetricResetContextMenu(resetAction)
     }
 }
 

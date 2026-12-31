@@ -89,12 +89,11 @@ package enum TrainerRequestInteraction: Equatable {
         return !busy || active == .repeatableAction || active?.blocksFollowingAction == false
     }
 
-    /// The module identifies which controls depend on an outstanding observation.
-    /// An unrelated control may enqueue behind that read; it does not bypass it.
+    /// An action may enqueue behind an outstanding observation; it does not bypass it.
     package static func permitsFollowingAction(
-        busy: Bool, blockingRequests: Int, active: Self?, waitingForObservation: Bool = false
+        busy: Bool, blockingRequests: Int, active: Self?
     ) -> Bool {
-        guard blockingRequests == 0, !waitingForObservation else { return false }
+        guard blockingRequests == 0 else { return false }
         if let active { return !active.blocksFollowingAction }
         return !busy
     }

@@ -577,11 +577,6 @@ final class PortableControlTests: XCTestCase {
         check(nil, ["Perfect", "Epic"], expected: "Epic", change: .constrainedToSupported)
         check("Heroic", [], expected: nil, change: .externallyControlled)
         check(nil, [], expected: nil, change: .none)
-        let defined = TrainerOrderedOptionReconciler.resolve(
-            previous: "Heroic", supported: ["Common", "Legendary"],
-            preferredOrder: order, declaredDefault: "Legendary"
-        )
-        XCTAssertTrue(defined.option == "Legendary" && defined.requiresVisibleConfirmation)
         let unknown = TrainerOrderedOptionReconciler.resolve(
             previous: "Heroic", supported: ["NativeOnly"], preferredOrder: order
         )
@@ -589,6 +584,6 @@ final class PortableControlTests: XCTestCase {
         let repeated = TrainerOrderedOptionReconciler.resolve(
             previous: "Rare", supported: ["Common", "Rare", "Rare"], preferredOrder: order
         )
-        XCTAssertTrue(repeated.option == "Rare" && !repeated.requiresVisibleConfirmation)
+        XCTAssertTrue(repeated.option == "Rare" && repeated.adjustment == .none)
     }
 }

@@ -528,31 +528,8 @@ package struct TrainerSaveEditorResultContainer<Content: View>: View {
     }
 }
 
-package struct TrainerSaveEditorReviewMode {
-    let title: String
-    let summary: String
-    let reviewing: Bool
-    let enabled: Bool
-    let accessibilityIdentifier: String
-    let onToggle: () -> Void
-
-    package init(title: String, summary: String, reviewing: Bool, enabled: Bool,
-                 accessibilityIdentifier: String, onToggle: @escaping () -> Void) {
-        self.title = title
-        self.summary = summary
-        self.reviewing = reviewing
-        self.enabled = enabled
-        self.accessibilityIdentifier = accessibilityIdentifier
-        self.onToggle = onToggle
-    }
-}
-
 package struct TrainerSaveEditorReviewHeader: View {
-    @Environment(\.trainerTheme) private var theme
-    let mode: TrainerSaveEditorReviewMode?
-    let targetPicker: TrainerSaveEditorDocumentPicker?
     let title: String
-    let subtitle: String?
     let discardTitle: String
     let discardEnabled: Bool
     let applyTitle: String
@@ -562,9 +539,6 @@ package struct TrainerSaveEditorReviewHeader: View {
 
     package init(
         title: String,
-        subtitle: String? = nil,
-        mode: TrainerSaveEditorReviewMode? = nil,
-        targetPicker: TrainerSaveEditorDocumentPicker? = nil,
         discardTitle: String,
         discardEnabled: Bool,
         applyTitle: String,
@@ -573,9 +547,6 @@ package struct TrainerSaveEditorReviewHeader: View {
         onApply: @escaping () -> Void
     ) {
         self.title = title
-        self.subtitle = subtitle
-        self.mode = mode
-        self.targetPicker = targetPicker
         self.discardTitle = discardTitle
         self.discardEnabled = discardEnabled
         self.applyTitle = applyTitle
@@ -585,31 +556,8 @@ package struct TrainerSaveEditorReviewHeader: View {
     }
 
     package var body: some View {
-        HStack(spacing: mode == nil ? nil : theme.sectionSpacing) {
-            if let mode {
-                Button(action: mode.onToggle) {
-                    HStack(spacing: theme.compactControlSpacing) {
-                        TrainerGlyph(mode.reviewing ? .book : .checklist)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(mode.title).font(.callout.weight(.semibold))
-                            Text(mode.summary).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(mode.accessibilityIdentifier)
-                .disabled(!mode.enabled)
-            } else if let subtitle, !subtitle.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.headline)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Text(title).font(.headline)
-            }
+        HStack {
+            Text(title).font(.headline)
             Spacer()
             TrainerSecondaryActionButton(
                 title: discardTitle,
@@ -617,10 +565,6 @@ package struct TrainerSaveEditorReviewHeader: View {
                 widthRole: .sheet,
                 action: onDiscard
             )
-            if let targetPicker {
-                Divider().frame(height: 20)
-                targetPicker
-            }
             TrainerPrimaryActionButton(
                 title: applyTitle,
                 enabled: applyEnabled,

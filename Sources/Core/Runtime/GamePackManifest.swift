@@ -452,9 +452,7 @@ public enum GamePackValidator {
     }
 
     public static func validateManifestData(
-        _ data: Data,
-        supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
-        supportedCoreCapabilities: Set<String> = defaultCoreCapabilities
+        _ data: Data
     ) throws -> GamePackManifest {
         do {
             try RuntimePackJSON.validate(data)
@@ -471,8 +469,7 @@ public enum GamePackValidator {
         } catch {
             throw GamePackValidationError.malformedJSON(String(describing: error))
         }
-        let resources = try validateDeclaration(manifest, supportedHostRange: supportedHostRange,
-                                                supportedCoreCapabilities: supportedCoreCapabilities)
+        let resources = try validateDeclaration(manifest)
         try validateFilesAndWorker(manifest.files, worker: manifest.worker, resources: resources, id: manifest.id)
         return manifest
     }
@@ -480,9 +477,7 @@ public enum GamePackValidator {
     // Source declarations can be checked before a Worker or native library
     // exists. The ordinary runtime entry point still requires its file proof.
     static func validateDeclaration(
-        _ manifest: GamePackManifest,
-        supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
-        supportedCoreCapabilities: Set<String> = defaultCoreCapabilities
+        _ manifest: GamePackManifest
     ) throws -> [String] {
         guard MGTModuleManifestContract.matches(manifest.id, MGTModuleManifestContract.idPattern) else {
             throw GamePackValidationError.invalidField("Pack id must be a lowercase safe identifier.")
@@ -500,8 +495,8 @@ public enum GamePackValidator {
         guard manifest.hostProtocolRange.isValid else {
             throw GamePackValidationError.invalidField("Pack hostProtocolRange is invalid.")
         }
-        guard supportedHostRange.negotiated(with: manifest.hostProtocolRange) != nil else {
-            throw GamePackValidationError.incompatibleHostProtocol(pack: manifest.hostProtocolRange, core: supportedHostRange)
+        guard defaultCoreHostRange.negotiated(with: manifest.hostProtocolRange) != nil else {
+            throw GamePackValidationError.incompatibleHostProtocol(pack: manifest.hostProtocolRange, core: defaultCoreHostRange)
         }
 
         var seenCaps = Set<String>()
@@ -509,7 +504,7 @@ public enum GamePackValidator {
             guard !capability.isEmpty, seenCaps.insert(capability).inserted else {
                 throw GamePackValidationError.invalidField("Pack requiredCoreCapabilities must contain unique non-empty names.")
             }
-            guard supportedCoreCapabilities.contains(capability) else {
+            guard defaultCoreCapabilities.contains(capability) else {
                 throw GamePackValidationError.missingCoreCapability(capability)
             }
         }
@@ -545,20 +540,15 @@ public enum GamePackValidator {
     }
 
     public static func validatePack(
-        at directory: URL,
-        supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
-        supportedCoreCapabilities: Set<String> = defaultCoreCapabilities
+        at directory: URL
     ) throws -> GamePackManifest {
-        try identifyPack(at: directory, supportedHostRange: supportedHostRange,
-                         supportedCoreCapabilities: supportedCoreCapabilities).manifest
+        try identifyPack(at: directory).manifest
     }
 
     /// The validated manifest and the hash of the very bytes it was read from. A
     /// second read could find another pack in the same folder.
     static func identifyPack(
         at directory: URL,
-        supportedHostRange: GamePackManifest.ProtocolRange = defaultCoreHostRange,
-        supportedCoreCapabilities: Set<String> = defaultCoreCapabilities,
         readManifest: (URL) throws -> Data = { try Data(contentsOf: $0) }
     ) throws -> (manifest: GamePackManifest, digest: String, workbench: GamePackWorkbench?) {
         let rootPath = directory.standardizedFileURL.path
@@ -589,11 +579,7 @@ public enum GamePackValidator {
         } catch {
             throw GamePackValidationError.unreadableManifest(error.localizedDescription)
         }
-        let manifest = try validateManifestData(
-            manifestData,
-            supportedHostRange: supportedHostRange,
-            supportedCoreCapabilities: supportedCoreCapabilities
-        )
+        let manifest = try validateManifestData(manifestData)
 
         let discovered = try walkRegularFiles(at: directory)
         let declaredByPath = Dictionary(uniqueKeysWithValues: manifest.files.map { ($0.path, $0) })

@@ -75,7 +75,6 @@ struct LocalizationBehaviorTest {
 
         let popup = TrainerPopupLabel(primary: "Exit 1", metadata: ["Combat", "Zeus", ""], warnings: ["Rerouted", ""])
         precondition(popup.plainText == "Exit 1 · Combat · Zeus · ⚠︎ Rerouted", "popup suffix formatting drifted")
-        precondition(popup.prependingMetadata(["#2"]).plainText == "Exit 1 · #2 · Combat · Zeus · ⚠︎ Rerouted", "popup metadata order drifted")
         precondition(TrainerPopupLabel(primary: "Item", metadata: ["Inactive"], multiplicity: 2).plainText == "Item ×2 · Inactive", "popup multiplicity drifted")
         precondition(TrainerPopupLabel(primary: "Item", metadata: [""], warnings: [""], multiplicity: 1).plainText == "Item", "empty popup metadata added separators")
         print("host_popup_suffix_formatting_ok")

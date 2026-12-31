@@ -100,20 +100,18 @@ package struct TrainerProfileManagerView: View {
     let entries: [TrainerProfileEntry]
     let busy: Bool
     let enabled: Bool
-    let loadEnabled: Bool
     /// Why a command cannot be sent, for a page whose commands do not all need the same.
     let issues: [BackendManagementCommand: String]
     var warning = ""
     var error = ""
     let actions: TrainerProfileManagerActions
 
-    package init(labels: TrainerProfileManagerLabels, entries: [TrainerProfileEntry], busy: Bool, enabled: Bool, loadEnabled: Bool = true,
+    package init(labels: TrainerProfileManagerLabels, entries: [TrainerProfileEntry], busy: Bool, enabled: Bool,
                  issues: [BackendManagementCommand: String] = [:], warning: String = "", error: String = "", actions: TrainerProfileManagerActions) {
         self.labels = labels
         self.entries = entries
         self.busy = busy
         self.enabled = enabled
-        self.loadEnabled = loadEnabled
         self.issues = issues
         self.warning = warning
         self.error = error
@@ -175,9 +173,9 @@ package struct TrainerProfileManagerView: View {
                     .trainerPicker(.form, state: canAct ? .interactive : .unavailable)
                     HStack(spacing: theme.compactControlSpacing) {
                         TrainerPrimaryActionButton(title: labels.load,
-                            enabled: canUseSelection && loadEnabled && can(.loadProfile) && selectedEntry?.isNewer == false,
+                            enabled: canUseSelection && can(.loadProfile) && selectedEntry?.isNewer == false,
                             widthRole: .sheet) {
-                            guard acceptsRow(), loadEnabled, can(.loadProfile), let displayed, !displayed.isNewer else { return }
+                            guard acceptsRow(), can(.loadProfile), let displayed, !displayed.isNewer else { return }
                             actions.load(displayed.name)
                         }
                         .help(loadHelp)
