@@ -25,6 +25,8 @@
 "host.modules.title" = "Game Modules";
 "host.modules.unavailable" = "The Modules folder couldn’t be read. The list may be out of date. Check access, then refresh.";
 "host.modules.updating" = "Version {0} is ready.";
+"host.sidebar.expand" = "Expand Sidebar";
+"host.sidebar.collapse" = "Collapse Sidebar";
 "host.language" = "Language";
 "host.language.zhCN" = "Simplified Chinese";
 "host.language.en" = "English";

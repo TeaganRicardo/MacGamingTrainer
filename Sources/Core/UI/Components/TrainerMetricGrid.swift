@@ -13,6 +13,7 @@ package struct TrainerMetricGrid: Layout {
     }
 
     package struct Cache {
+        fileprivate var minimumHeaderWidth: CGFloat?
         fileprivate var proposedWidth: CGFloat?
         fileprivate var measured: Metrics?
     }
@@ -31,9 +32,11 @@ package struct TrainerMetricGrid: Layout {
         let size: CGSize
     }
 
-    private func columnCount(width: CGFloat?, subviews: Subviews) -> Int {
+    private func columnCount(width: CGFloat?, subviews: Subviews, cache: inout Cache) -> Int {
         guard fittingHeaders, columns > 1, let width else { return columns }
-        let minimum = subviews.reduce(CGFloat.zero) { max($0, $1[TrainerMetricHeaderWidth.self]) }
+        // Header requirements change with the subviews, not the grid width.
+        let minimum = cache.minimumHeaderWidth ?? subviews.reduce(CGFloat.zero) { max($0, $1[TrainerMetricHeaderWidth.self]) }
+        cache.minimumHeaderWidth = minimum
         var count = columns
         while count > 1, CGFloat(count) * minimum + CGFloat(count - 1) * spacing > width { count -= 1 }
         return count
@@ -41,7 +44,7 @@ package struct TrainerMetricGrid: Layout {
 
     private func metrics(width proposedWidth: CGFloat?, subviews: Subviews, cache: inout Cache) -> Metrics {
         let constrainedWidth = proposedWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
-        let columns = columnCount(width: constrainedWidth, subviews: subviews)
+        let columns = columnCount(width: constrainedWidth, subviews: subviews, cache: &cache)
         // Height proposals never affect row heights. Placement can also
         // reuse an ideal measurement when given exactly its resolved width.
         if let measured = cache.measured, measured.columns == columns, measured.count == subviews.count,
@@ -59,7 +62,8 @@ package struct TrainerMetricGrid: Layout {
         let height = rowHeights.reduce(0, +) + CGFloat(max(0, rowHeights.count - 1)) * spacing
         let measured = Metrics(columns: columns, count: subviews.count, columnWidth: columnWidth, rowHeights: rowHeights,
                                size: CGSize(width: width, height: height))
-        cache = Cache(proposedWidth: constrainedWidth, measured: measured)
+        cache.proposedWidth = constrainedWidth
+        cache.measured = measured
         return measured
     }
 

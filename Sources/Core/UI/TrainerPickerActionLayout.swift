@@ -12,8 +12,14 @@ struct TrainerPickerActionLayout: Layout {
     let spacing: CGFloat = 16
     let minimumLabelGap: CGFloat = 8
 
-    private func naturalSizes(of subviews: Subviews) -> [CGSize] {
-        var sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    /// Only the unconstrained measurements survive width changes. SwiftUI
+    /// rebuilds the cache when the subviews change.
+    func makeCache(subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(.unspecified) }
+    }
+
+    private func laneSizes(_ naturalSizes: [CGSize]) -> [CGSize] {
+        var sizes = naturalSizes
         // A native shortcut label may report its unpadded text width (39pt)
         // even though the shared badge owns a 52pt minimum. Explicitly reserve
         // that lane when there is a following action. A genuinely empty slot
@@ -52,9 +58,9 @@ struct TrainerPickerActionLayout: Layout {
         return (pickerWidth, occupied)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
         guard subviews.count >= 2 else { return .zero }
-        let sizes = naturalSizes(of: subviews)
+        let sizes = laneSizes(cache)
         let minimum = allocation(for: 0, sizes: sizes).occupied
         let proposedWidth = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? minimum
         let finalWidth = max(minimum, proposedWidth)
@@ -67,9 +73,9 @@ struct TrainerPickerActionLayout: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
-                       subviews: Subviews, cache: inout ()) {
+                       subviews: Subviews, cache: inout [CGSize]) {
         guard subviews.count >= 2 else { return }
-        let sizes = naturalSizes(of: subviews)
+        let sizes = laneSizes(cache)
         let trailing = trailingIndices(in: sizes)
         let allocated = allocation(for: bounds.width, sizes: sizes)
         let leadingExtra = max(0, bounds.width - allocated.occupied)
