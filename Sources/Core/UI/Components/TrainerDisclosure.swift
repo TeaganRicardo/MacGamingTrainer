@@ -10,7 +10,8 @@ package struct TrainerDisclosure<Content: View>: View {
     let isExpanded: Bool
     let content: Content
     @State private var layoutExpanded: Bool
-    @State private var focusAnchor = TrainerDisclosureFocusAnchor()
+    @State private var expandedHeight: CGFloat?
+    @State private var transition = TrainerDisclosureTransition()
 
     package init(isExpanded: Bool, @ViewBuilder content: () -> Content) {
         self.isExpanded = isExpanded
@@ -21,31 +22,45 @@ package struct TrainerDisclosure<Content: View>: View {
     package var body: some View {
         content
             .fixedSize(horizontal: false, vertical: true)
-            .frame(height: layoutExpanded ? nil : 0, alignment: .top)
+            // Measure at full height, even while clipped. A page that mounts
+            // expanded can use its natural height before the first measurement.
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                guard height.isFinite, height != expandedHeight else { return }
+                if isExpanded && layoutExpanded && transition.inFlight {
+                    // Reflow during a reveal changes its destination, not the
+                    // position of every row below it in a single frame.
+                    animate(transition.retarget()) { expandedHeight = height }
+                } else {
+                    expandedHeight = height
+                }
+            }
+            .frame(height: layoutExpanded ? expandedHeight : 0, alignment: .top)
             .clipped()
+            .contentShape(Rectangle())
             .opacity(layoutExpanded ? 1 : 0)
             .allowsHitTesting(isExpanded && parentExpanded)
             .disabled(!isExpanded || !parentExpanded)
             .environment(\.trainerDisclosureExpanded, isExpanded && parentExpanded)
-            .background(TrainerDisclosureLayoutProbe(anchor: focusAnchor)
-                .allowsHitTesting(false))
+            .background(TrainerDisclosureLayoutProbe(anchor: transition).allowsHitTesting(false))
             .onChange(of: isExpanded) { _, expanded in
-                let generation = focusAnchor.begin(visible: pageVisibility?.isVisible ?? true)
-                withTransaction(TrainerMotion.transaction(.disclosure)) {
-                    withAnimation(TrainerMotion.animation(.disclosure),
-                                  completionCriteria: .logicallyComplete) {
-                        layoutExpanded = expanded
-                    } completion: {
-                        focusAnchor.finish(generation)
-                    }
+                animate(transition.begin(visible: pageVisibility?.isVisible ?? true)) {
+                    layoutExpanded = expanded
                 }
             }
             .background {
                 TrainerGamePageVisibilityObserver { visible in
-                    if !visible { focusAnchor.cancel() }
+                    if !visible { transition.cancel() }
                 }
             }
-            .onDisappear { focusAnchor.cancel() }
+            .onDisappear { transition.cancel() }
+    }
+
+    private func animate(_ generation: UInt, _ update: () -> Void) {
+        var transaction = TrainerMotion.transaction(.disclosure)
+        // A spring keeps moving past logical completion. Follow the editor
+        // through its last frame, including any reversal or retarget.
+        transaction.addAnimationCompletion(criteria: .removed) { transition.finish(generation) }
+        withTransaction(transaction, update)
     }
 }
 
@@ -102,10 +117,10 @@ struct TrainerDisclosureClickIntent: NSViewRepresentable {
 
     static func contains(_ event: NSEvent) -> Bool {
         probes.allObjects.contains { probe in
+            guard probe.isCollapse, probe.window === event.window,
+                  probe.pageVisibility?.isVisible != false, !probe.isHiddenOrHasHiddenAncestor else { return false }
             let point = probe.convert(event.locationInWindow, from: nil)
-            return probe.window === event.window && probe.isCollapse && probe.pageVisibility?.isVisible != false
-                && !probe.isHiddenOrHasHiddenAncestor
-                && probe.bounds.contains(point) && probe.visibleRect.contains(point)
+            return probe.bounds.contains(point) && probe.visibleRect.contains(point)
         }
     }
 
@@ -123,52 +138,77 @@ struct TrainerDisclosureClickIntent: NSViewRepresentable {
 /// A structural transition keeps an existing outside editor in view. This
 /// short-lived anchor never grabs focus, survives only its current animation,
 /// and yields immediately to pointer scrolling or another explicit click.
-private final class TrainerDisclosureFocusAnchor {
+private final class TrainerDisclosureTransition {
     weak var probe: TrainerDisclosureLayoutProbe.Probe?
     private weak var field: NSTextField?
     private var generation: UInt = 0
 
+    private(set) var inFlight = false
+
     func begin(visible: Bool) -> UInt {
-        generation &+= 1
-        field = nil
-        if visible, let probe, let editor = probe.window?.firstResponder as? NSTextView,
-           editor.isFieldEditor, let candidate = editor.delegate as? NSTextField,
-           candidate.enclosingScrollView === probe.enclosingScrollView {
+        releaseEditor()
+        if visible, let probe, let scroll = probe.enclosingScrollView,
+           let editor = probe.window?.firstResponder as? NSTextView, editor.isFieldEditor,
+           let candidate = editor.delegate as? NSTextField, candidate.enclosingScrollView === scroll {
             field = candidate
+            probe.monitorInput()
         }
+        return retarget()
+    }
+
+    func retarget() -> UInt {
+        generation &+= 1
+        inFlight = true
         return generation
     }
 
     func keepVisible() {
         guard let field, field.isEnabled, field.currentEditor() != nil,
               let scroll = field.enclosingScrollView, scroll === probe?.enclosingScrollView else { return }
-        let frame = field.convert(field.bounds, to: scroll.contentView)
-        if !scroll.contentView.bounds.contains(frame) { _ = field.scrollToVisible(field.bounds) }
+        // Leave the focus ring clear of the edge as the clip view rounds
+        // intermediate positions to backing pixels.
+        let margin = min(TrainerTheme.standard.compactControlSpacing,
+                         max(0, (scroll.contentView.bounds.height - field.bounds.height) / 2))
+        let rect = field.bounds.insetBy(dx: 0, dy: -margin)
+        if !scroll.contentView.bounds.contains(field.convert(rect, to: scroll.contentView)) {
+            _ = field.scrollToVisible(rect)
+        }
     }
 
     func finish(_ completed: UInt) {
         guard completed == generation else { return }
         keepVisible()
-        field = nil
+        cancel()
     }
 
-    func cancel() { generation &+= 1; field = nil }
+    func cancel() {
+        generation &+= 1
+        inFlight = false
+        releaseEditor()
+    }
+
+    func releaseEditor() {
+        field = nil
+        probe?.stop()
+    }
 }
 
 private struct TrainerDisclosureLayoutProbe: NSViewRepresentable {
-    let anchor: TrainerDisclosureFocusAnchor
+    let anchor: TrainerDisclosureTransition
     final class Probe: NSView {
-        weak var anchor: TrainerDisclosureFocusAnchor?
+        weak var anchor: TrainerDisclosureTransition?
         private var monitor: Any?
         override func layout() { super.layout(); anchor?.keepVisible() }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            stop()
-            guard window != nil else { return }
+            if window == nil { anchor?.cancel() }
+        }
+        func monitorInput() {
+            guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .leftMouseDown]) { [weak self] event in
                 guard let self, event.window === self.window, let scroll = self.enclosingScrollView,
                       scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil)) else { return event }
-                self.anchor?.cancel()
+                self.anchor?.releaseEditor()
                 return event
             }
         }
@@ -184,6 +224,6 @@ private struct TrainerDisclosureLayoutProbe: NSViewRepresentable {
         anchor.probe = view
         return view
     }
-    func updateNSView(_ view: Probe, context: Context) { view.needsLayout = true }
+    func updateNSView(_ view: Probe, context: Context) {}
     static func dismantleNSView(_ view: Probe, coordinator: ()) { view.stop() }
 }
