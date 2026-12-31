@@ -23,9 +23,7 @@ struct TrainerHostView<Model: TrainerHostModel>: View {
                 let management = TrainerManagementGroupSource(changes: context.objectWillChange) {
                     context.managementGroups(localization: localization, theme: theme)
                 }
-                if let search = context.resolvedWorkbenchSearch(management: management) {
-                    TrainerHostWorkbenchSearch(catalog: search)
-                }
+                TrainerHostSearchRegion(context: context, management: management)
                 context.presentation.content()
                     .environment(\.trainerManagementGroups, management)
             }
@@ -37,6 +35,19 @@ struct TrainerHostView<Model: TrainerHostModel>: View {
         .environment(\.trainerGamePageVisibility, context.pageVisibility)
         .onAppear {
             context.targetMonitor.refreshForDisplay()
+        }
+    }
+}
+
+/// Constructing the catalog's Binding reads the current query. Keep that
+/// observation here so typing doesn't recreate the entire workbench.
+private struct TrainerHostSearchRegion: View {
+    let context: TrainerGameContext
+    let management: TrainerManagementGroupSource
+
+    var body: some View {
+        if let search = context.resolvedWorkbenchSearch(management: management) {
+            TrainerHostWorkbenchSearch(catalog: search)
         }
     }
 }
