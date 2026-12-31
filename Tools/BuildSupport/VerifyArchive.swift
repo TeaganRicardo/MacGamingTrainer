@@ -69,7 +69,9 @@ enum BuildVerify {
         let stdout = try FileHandle(forWritingTo: out), stderr = try FileHandle(forWritingTo: err)
         defer { try? stdout.close(); try? stderr.close() }
         let process = Process(); process.executableURL = URL(fileURLWithPath: "/usr/bin/env"); process.arguments = args
-        process.standardOutput = stdout; process.standardError = stderr; process.environment = environment
+        process.standardOutput = stdout; process.standardError = stderr
+        // Setting nil explicitly clears PATH and DEVELOPER_DIR on macOS.
+        if let environment { process.environment = environment }
         process.currentDirectoryURL = cwd
         if let input {
             let file = scratch.appendingPathComponent("stdin"); try input.write(to: file)

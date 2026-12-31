@@ -24,7 +24,8 @@ SHIM = r'''
 import os, pathlib, plistlib, subprocess, sys
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
-mode = os.environ.get("MGT_FIXTURE_MODE", "")
+mode = os.environ["MGT_FIXTURE_MODE"]
+assert os.environ["DEVELOPER_DIR"].endswith("/Selected Developer")
 if name == "xcrun":
     if args[0] == "lipo":
         if "-archs" in args:
@@ -110,7 +111,8 @@ def run_contract(root: Path, tool: Path) -> None:
     shim.chmod(0o755)
     for name in ("xcrun", "codesign", "ditto"):
         (bin_path / name).symlink_to(shim)
-    env = dict(os.environ, MGT_BUILD_ROOT=str(ROOT), PATH=str(bin_path) + os.pathsep + os.environ["PATH"])
+    env = dict(os.environ, MGT_BUILD_ROOT=str(ROOT), PATH=str(bin_path) + os.pathsep + os.environ["PATH"],
+               DEVELOPER_DIR=str(root / "Selected Developer"))
     args = [str(tool), "verify-module-build", "core-only", "--manifest", str(plan), "--dist-dir", str(dist)]
 
     def verify(*extra, mode="", reject=None):
@@ -209,8 +211,15 @@ def verify_pack_lua(root: Path, tool: Path) -> None:
     pack = root / "reference.pack"
     worker = pack / "worker/reference_fixture-worker"
     worker.parent.mkdir(parents=True)
-    worker.write_text("#!/bin/sh\nexit 0\n")
-    worker.chmod(0o755)
+    if sys.platform == "darwin":
+        # The macOS verifier checks a signed Mach-O before reaching Lua validation.
+        subprocess.run(["xcrun", "clang", "-x", "c", "-", "-o", worker],
+                       input=b"int main(void) { return 0; }\n", check=True)
+        identifier = raw["app"]["bundleIdentifier"] + "." + worker.name
+        subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", identifier, worker], check=True)
+    else:
+        worker.write_text("#!/bin/sh\nexit 0\n")
+        worker.chmod(0o755)
     for item in raw["appResources"]:
         path = pack / item["destination"]
         path.parent.mkdir(parents=True, exist_ok=True)
