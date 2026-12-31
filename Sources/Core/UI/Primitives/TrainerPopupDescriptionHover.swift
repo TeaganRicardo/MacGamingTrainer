@@ -190,6 +190,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     }
     private var closedHovered = false
     private var trackedMenus: [NSMenu] = []
+    var isTrackingMenu: Bool { !trackedMenus.isEmpty }
     private var dwellTask: Task<Void, Never>?
     private var dwellGeneration: UInt64 = 0
     private var pending: Pending?

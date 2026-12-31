@@ -37,7 +37,8 @@ func checkPipeLifetime(python: String, worker: String) throws {
         var stopSent = false
         try process.start(
             scriptURL: URL(fileURLWithPath: worker), gameID: mode,
-            onMessage: { message in
+            onReceipt: { receipt in
+                let message = try! TrainerJSON.object(with: receipt.payload) as! [String: Any]
                 if terminated { pipeFailure("stdout delivered after termination: \(mode)") }
                 if message["mode"] as? String != mode { pipeFailure("stdout crossed process lifetime") }
                 messages.append(message)
@@ -75,7 +76,7 @@ func checkPipeLifetime(python: String, worker: String) throws {
     let missing = BackendProcess(executableURL: URL(fileURLWithPath: worker + ".missing"))
     do {
         try missing.start(scriptURL: URL(fileURLWithPath: worker), gameID: "missing",
-            onMessage: { _ in pipeFailure("failed spawn produced a message") },
+            onReceipt: { _ in pipeFailure("failed spawn produced a message") },
             onProtocolError: { pipeFailure($0) }, onStderr: { _ in },
             onTermination: { _ in pipeFailure("failed spawn reported termination") })
         pipeFailure("missing executable started")
@@ -96,7 +97,7 @@ func checkStdoutOrdering(python: String, worker: String) throws {
     for mode in ["valid-invalid", "invalid-valid", "valid-valid", "file-invalid"] {
         var events: [String] = []
         try process.start(scriptURL: URL(fileURLWithPath: worker), gameID: mode,
-            onMessage: { _ in events.append("valid") },
+            onReceipt: { _ in events.append("valid") },
             onProtocolError: { _ in events.append("error") },
             onStderr: { _ in }, onTermination: { _ in events.append("exit") },
             onProfile: { print($0) })

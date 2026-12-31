@@ -5,11 +5,70 @@ package enum TrainerWorkbenchSearch {
     package static func matches<Entry>(
         _ query: String, entries: [Entry], terms: (Entry) -> [String]
     ) -> [Entry] {
-        let words = query.split(whereSeparator: \.isWhitespace).map { normalized(String($0)) }
-        guard !words.isEmpty else { return [] }
-        return entries.filter { entry in
-            let searchable = normalized(terms(entry).joined(separator: " "))
-            return words.allSatisfy { searchable.contains($0) }
+        let query = Query(query)
+        guard query.canMatch else { return [] }
+        return entries.filter { query.matches(Text(terms($0))) }
+    }
+
+    struct Text {
+        fileprivate let value: String
+        private let bytes: Data?
+
+        init(_ terms: [String]) {
+            self.init(terms.joined(separator: " "))
+        }
+
+        fileprivate init(_ input: String) {
+            value = normalized(input)
+            // ASCII and unified ideographs are complete characters here. For
+            // other scripts and joined emoji keep Swift's grapheme matching.
+            bytes = value.unicodeScalars.allSatisfy { $0.isASCII || $0.properties.isUnifiedIdeograph }
+                ? Data(value.utf8) : nil
+        }
+
+        fileprivate func contains(_ word: Text, followedBy suffix: String = "") -> Bool {
+            if let bytes, let needle = word.bytes { return bytes.range(of: needle) != nil }
+            return (value + suffix).contains(word.value)
+        }
+    }
+
+    struct Query {
+        private var words: [Text]
+        private var aliasSuffix = ""
+        fileprivate var canMatch: Bool
+
+        init(_ input: String) {
+            words = input.split(whereSeparator: \.isWhitespace).map { Text(String($0)) }
+            canMatch = !words.isEmpty
+        }
+
+        // A blank catalog query enumerates every entry. Keep the same blank
+        // test as the search field, including zero-width spaces.
+        init(catalog input: String) {
+            self.init(input)
+            if input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                words = []
+                canMatch = true
+            }
+        }
+
+        var matchesAll: Bool { canMatch && words.isEmpty }
+
+        func matches(_ text: Text) -> Bool {
+            canMatch && words.allSatisfy { text.contains($0, followedBy: aliasSuffix) }
+        }
+
+        func excludingMatches(in aliases: [String]) -> Self {
+            guard !aliases.isEmpty else { return self }
+            // Preserve the original separator for grapheme comparisons.
+            // A mark on either side can form a character with the space.
+            let text = Text([""] + aliases)
+            var remaining = self
+            remaining.words.removeAll { text.contains($0) }
+            // Only a word containing the separator can span both parts.
+            let spansSeparator = remaining.words.contains { $0.value.unicodeScalars.contains(" ") }
+            remaining.aliasSuffix = spansSeparator ? text.value : " "
+            return remaining
         }
     }
 

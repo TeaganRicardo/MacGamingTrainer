@@ -168,21 +168,7 @@
     "requiresTargetOwnership": true
   },
   {
-    "name": "remove_spirit",
-    "timeoutSeconds": 12,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
     "name": "unlock_difficulty",
-    "timeoutSeconds": 8,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "unlock_pattern",
     "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,
@@ -252,49 +238,7 @@
     "requiresTargetOwnership": true
   },
   {
-    "name": "discover_spirit_collection",
-    "timeoutSeconds": 12,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "discover_relic_collection",
-    "timeoutSeconds": 12,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "discover_offering_collection",
-    "timeoutSeconds": 12,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "discover_tile_collection",
-    "timeoutSeconds": 12,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
     "name": "discover_all_collections",
-    "timeoutSeconds": 12,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "unlock_spirit_availability",
-    "timeoutSeconds": 12,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "unlock_relic_availability",
     "timeoutSeconds": 12,
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,
@@ -575,13 +519,6 @@
     "requiresTargetOwnership": true
   },
   {
-    "name": "map_relic",
-    "timeoutSeconds": 8,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
     "name": "altar_guard",
     "timeoutSeconds": 6,
     "requiresTrustedTarget": true,
@@ -598,27 +535,6 @@
   {
     "name": "clear_corpse_poison",
     "timeoutSeconds": 6,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "map_spirit_acquire",
-    "timeoutSeconds": 8,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "map_spirit_replace",
-    "timeoutSeconds": 12,
-    "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
-    "requiresTargetOwnership": true
-  },
-  {
-    "name": "map_offering",
-    "timeoutSeconds": 8,
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,
     "requiresTargetOwnership": true

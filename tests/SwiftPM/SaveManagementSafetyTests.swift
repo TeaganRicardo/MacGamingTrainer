@@ -39,7 +39,7 @@ final class SaveManagementSafetyTests: XCTestCase {
     }
 
     private func pending(_ service: CoreSaveService) throws -> SaveObject? {
-        try service.listState()["pendingRestore"] as? SaveObject
+        try service.manage(.list).observation?.pendingRestore
     }
 
     private func observeQueue(_ service: CoreSaveService) throws -> String {
@@ -47,7 +47,7 @@ final class SaveManagementSafetyTests: XCTestCase {
     }
 
     private func leftovers(_ service: CoreSaveService) throws -> [SaveObject] {
-        try XCTUnwrap(service.listState()["leftovers"] as? [SaveObject])
+        try XCTUnwrap(service.manage(.list).observation).leftovers
     }
 
     func testFutureSaveDocumentsCanContainNumbersOutsideThisWorkersRange() throws {
@@ -103,8 +103,8 @@ final class SaveManagementSafetyTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: manifest), future)
             XCTAssertEqual(try SaveSnapshot.members(in: backup.directory.appendingPathComponent("files")).count, 2)
             XCTAssertEqual(try f.service.live(f.key).data(), f.value(1))
-            XCTAssertEqual((try f.service.manage(.restore(id: old.id, preserveCurrent: true))["operation"]
-                            as? SaveObject)?["restored"] as? Bool, true)
+            XCTAssertEqual(try f.service.manage(.restore(id: old.id, preserveCurrent: true))
+                            .operation?["restored"] as? Bool, true)
         }
     }
 
@@ -114,7 +114,7 @@ final class SaveManagementSafetyTests: XCTestCase {
         let future = Data("{\"schemaVersion\":2,\"maxCount\":1,\"maxBytes\":1,\"opaque\":[1.0]}\r\n".utf8)
         try future.write(to: f.policy)
         for gold in 11...12 { _ = try f.replace(gold) }
-        let retention = try XCTUnwrap(f.service.listState()["retention"] as? SaveObject)
+        let retention = try XCTUnwrap(f.service.manage(.list).observation).retention
         XCTAssertEqual(retention["warning"] as? String, "policy_newer")
         XCTAssertEqual(retention["policyValid"] as? Bool, false)
         XCTAssertEqual(retention["overBudget"] as? Bool, false)
@@ -353,7 +353,7 @@ final class SaveManagementSafetyTests: XCTestCase {
         let current = try observeQueue(service)
         stale(beforeReplacement)
         let reply = try service.manage(.cancelStaged(observationID: current))
-        let operation = try XCTUnwrap(reply["operation"] as? SaveObject)
+        let operation = try XCTUnwrap(reply.operation)
         XCTAssertEqual(operation["cancelled"] as? Bool, true)
         XCTAssertEqual(operation["observationId"] as? String, current)
         XCTAssertNil(try saveStat(other))
@@ -384,7 +384,7 @@ final class SaveManagementSafetyTests: XCTestCase {
             _ = try restarted.manage(.cancelStaged(observationID: current))
         }
         let reply = try service.manage(.applyStaged(id: backup.id, observationID: current))
-        let operation = try XCTUnwrap(reply["operation"] as? SaveObject)
+        let operation = try XCTUnwrap(reply.operation)
         XCTAssertEqual(operation["applied"] as? Bool, true)
         XCTAssertEqual(operation["observationId"] as? String, current)
         XCTAssertEqual(try service.live(f.key).data(), f.value(1))
@@ -400,7 +400,7 @@ final class SaveManagementSafetyTests: XCTestCase {
         let initial = try observeQueue(service)
         XCTAssertEqual(try observeQueue(service), initial)
         let incidental = try service.manage(.openFolder(id: backup.id))
-        XCTAssertEqual((incidental["pendingRestore"] as? SaveObject)?["observationId"] as? String, initial)
+        XCTAssertEqual(incidental.observation?.pendingRestore?["observationId"] as? String, initial)
         let claim = service.saveRoot.appendingPathComponent(".staged-restore-applying-incomplete.json")
         try Data(contentsOf: service.staged).write(to: claim)
         XCTAssertEqual(chmod(claim.path, 0), 0)
@@ -425,8 +425,8 @@ final class SaveManagementSafetyTests: XCTestCase {
         _ = try f.service.restore(first.id, preserve: true)
         let service = try stopped(f)
         let cleared = try service.manage(.cancelStaged)
-        XCTAssertTrue(cleared["pendingRestore"] is NSNull)
-        XCTAssertEqual((cleared["operation"] as? SaveObject)?["cancelled"] as? Bool, true)
+        XCTAssertNil(try XCTUnwrap(cleared.observation).pendingRestore)
+        XCTAssertEqual(cleared.operation?["cancelled"] as? Bool, true)
         _ = try f.service.restore(second.id, preserve: true)
         expect("staged_changed", "host.save.error.stagedChanged") { _ = try service.manage(.cancelStaged) }
         XCTAssertEqual(try pending(service)?["snapshotId"] as? String, second.id)
@@ -728,7 +728,7 @@ final class SaveManagementSafetyTests: XCTestCase {
         // An immediate restore still follows the player's choice.
         let f = try Fixture(home, "immediate")
         let backup = try f.service.backup()
-        let result = try f.service.manage(.restore(id: backup.id, preserveCurrent: false))["operation"] as? SaveObject
+        let result = try f.service.manage(.restore(id: backup.id, preserveCurrent: false)).operation
         XCTAssertTrue(result?["previousSnapshotId"] is NSNull)
         XCTAssertEqual(try f.rows().count, 1)
     }
@@ -923,7 +923,7 @@ final class SaveManagementSafetyTests: XCTestCase {
         // The marker itself cannot be read: nothing about it is known, so nothing may replace it.
         XCTAssertEqual(chmod(service.staged.path, 0), 0)
         XCTAssertEqual(try pending(service)?["unreadable"] as? Bool, true)
-        XCTAssertEqual((try service.listState()["snapshots"] as? [SaveObject])?.count, 1)
+        XCTAssertEqual(try service.manage(.list).observation?.snapshots.count, 1)
         let requests: [TrainerSaveRequest] = [.cancelStaged, .delete(id: backup.id), .applyStaged(id: nil),
                                               .restore(id: backup.id, preserveCurrent: true)]
         for request in requests {
@@ -948,7 +948,7 @@ final class SaveManagementSafetyTests: XCTestCase {
         XCTAssertEqual(try pending(service)?["unavailable"] as? Bool, true)
         expect("snapshot_invalid", "host.save.error.invalidSnapshot") { _ = try service.applyStaged(expected: nil) }
         XCTAssertEqual(try Data(contentsOf: service.staged), queued)
-        XCTAssertEqual((try service.manage(.cancelStaged)["operation"] as? SaveObject)?["cancelled"] as? Bool, true)
+        XCTAssertEqual(try service.manage(.cancelStaged).operation?["cancelled"] as? Bool, true)
     }
 
     func testUnusableQueuedRestoreIsSetAsideAndReported() throws {
@@ -958,16 +958,16 @@ final class SaveManagementSafetyTests: XCTestCase {
             _ = try f.service.backup()
             try Data(text.utf8).write(to: f.service.staged)
             // The reply that sets it aside must already say so.
-            let state = try f.service.listState()
-            XCTAssertTrue(state["pendingRestore"] is NSNull)
-            let row = try XCTUnwrap((state["leftovers"] as? [SaveObject])?.first)
+            let state = try XCTUnwrap(f.service.manage(.list).observation)
+            XCTAssertNil(state.pendingRestore)
+            let row = try XCTUnwrap(state.leftovers.first)
             XCTAssertEqual(row["kind"] as? String, "setAsideRestore")
             XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: row["path"] as! String)), Data(text.utf8))
             // It stays reported for the next worker, until the player deletes it.
             let next = try stopped(f)
             XCTAssertEqual(try leftovers(next).count, 1)
             let removed = try next.manage(.deleteLeftover(name: row["name"] as! String))
-            XCTAssertEqual((removed["leftovers"] as? [SaveObject])?.count, 0)
+            XCTAssertEqual(removed.observation?.leftovers.count, 0)
             XCTAssertFalse(FileManager.default.fileExists(atPath: row["path"] as! String))
         }
     }
@@ -981,7 +981,7 @@ final class SaveManagementSafetyTests: XCTestCase {
         try (Data("{\"snapshotId\":\"".utf8) + Data(repeating: 0x61, count: 48 << 20)).write(to: f.service.staged)
         let service = try stopped(f), read = expectation(description: "read")
         DispatchQueue.global().async {
-            _ = try? service.listState()
+            _ = try? service.manage(.list)
             read.fulfill()
         }
         Thread.sleep(forTimeInterval: 0.01)
@@ -1056,11 +1056,11 @@ final class SaveManagementSafetyTests: XCTestCase {
         }
         XCTAssertEqual(resolved, 2)
 
-        let state = try service.listState()
-        let rows = try XCTUnwrap(state["leftovers"] as? [SaveObject])
+        let state = try XCTUnwrap(service.manage(.list).observation)
+        let rows = state.leftovers
         XCTAssertEqual(Set(rows.map { $0["name"] as! String }), names)
         XCTAssertTrue(rows.allSatisfy { $0["kind"] as? String == "interruptedCapture" && $0["storageBytes"] as? Int == 1000 })
-        let usage = try XCTUnwrap(state["storageUsage"] as? [String: Int])
+        let usage = state.storageUsage
         XCTAssertEqual(usage["interruptedCount"], 2)
         XCTAssertEqual(usage["interruptedBytes"], 2000)
 

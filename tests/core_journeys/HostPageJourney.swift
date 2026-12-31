@@ -660,10 +660,35 @@ private func verifyPopupRefresh() {
         button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
             && button.menu?.items.last?.submenu?.items.first?.state == .on
     }
+    guard let root = button.menu, let top = root.items.first, let submenu = root.items.last?.submenu,
+          let child = submenu.items.first, let coordinator = child.target as? TrainerNestedPopupButton.Coordinator
+    else { fail("missing native menu tree") }
+    let selected = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "First"), enabled: true, selected: true)
+    let cleared = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second"), enabled: true, selected: false)
+    host.rootView = control("moved", entries: [selected, .submenu(label: .init(primary: "More"), enabled: true, entries: [cleared])])
+    waitWindow(host, message: "selected a top-level item instead of the child") { button.indexOfSelectedItem == 0 }
+    check(button.menu === root && root.items.first === top && submenu.items.first === child
+          && top.state == .on && child.state == .off, "moving a checkmark rebuilt or desynchronized the menu")
+
+    // A native menu might still be tracking a click for the old reading.
+    // The visible items stay frozen and their actions must be retired.
+    root.delegate?.menuWillOpen?(root)
+    submenu.delegate?.menuWillOpen?(submenu)
+    host.rootView = control("tracked", entries: [first, .submenu(label: .init(primary: "More"), enabled: true, entries: [second])])
+    waitWindow(host, message: "new menu during submenu tracking") { button.menu !== root }
+    check(child.state == .off && button.menu?.items.last?.submenu?.items.first?.state == .on,
+          "a tracked submenu changed under the pointer")
+    coordinator.selectItem(child)
+    submenu.delegate?.menuDidClose?(submenu)
+    root.delegate?.menuDidClose?(root)
+
     host.rootView = control("flat", entries: [first, second])
     waitWindow(host, message: "top-level selection matches the declared item") {
         button.indexOfSelectedItem == 1 && button.menu?.items.map(\.state) == [.off, .on]
     }
+    host.rootView = control("shared", entries: [selected, second])
+    waitWindow(host, message: "the first of two matching rows is selected") { button.indexOfSelectedItem == 0 }
+    check(button.menu?.items.map(\.state) == [.on, .on], "selecting the first match erased another checkmark")
     check(selections.isEmpty, "refreshing popup state delivered a user selection")
 }
 
@@ -709,10 +734,12 @@ private func verifyPackPickerRefresh() {
     button.menu?.performActionForItem(at: 0)
     check(picked == ["second.b", "third.b"], "reused picker invoked a retired callback")
 
+    let sameOwner = button.menu
     host.rootView = picker(choices, "selected", owner: 2, selected: "b")
     waitWindow(host, message: "selection moved without an option change") {
         button.menu?.items.first?.state == .on && button.menu?.items.last?.state == .off
     }
+    check(button.menu === sameOwner && button.indexOfSelectedItem == 0, "selection rebuilt the Pack menu")
     host.rootView = picker(choices, "unsorted", selected: "b", sorted: false)
     waitWindow(host, message: "source order and new picker selection") {
         button.menu?.items.map(\.title) == ["Reward 10", "Reward 2"] && button.menu?.items.last?.state == .on
@@ -830,6 +857,40 @@ private func verifyPackPickerRefresh() {
         waitWindow(host, message: "plain picker with a canonically equivalent ID") { button.menu?.title == name }
         button.menu?.performActionForItem(at: 0)
         check(picked.last?.utf8.elementsEqual((name + "." + id).utf8) == true, "plain picker sent an old ID encoding")
+    }
+
+    // A search narrows the source in place. Keep numeric order but take
+    // the latest notes, availability and help from the filtered choices.
+    let catalog = (1...96).reversed().map { number in
+        Choice(id: "item.\(number)", names: ["zh-CN": "道具🎯\(number)"], detailNames: ["zh-CN": ["常见", "武器"]],
+               help: ["zh-CN": "说明\(number)"], count: 2)
+    }
+    host.rootView = picker(catalog, "all", selected: "item.10")
+    waitWindow(host, message: "localized catalog with numeric ordering") {
+        button.numberOfItems == 96 && button.indexOfSelectedItem == 9 && native.descriptionText == "说明10"
+    }
+    guard let all = button.menu, let retired = all.items.first else { fail("missing catalog menu") }
+    host.rootView = picker(catalog, "next", selected: "item.12")
+    waitWindow(host, message: "selection moved along with closed help") {
+        button.indexOfSelectedItem == 11 && native.descriptionText == "说明12"
+    }
+    check(button.menu === all && all.items[9].state == .off, "selection discarded the native catalog")
+    var filtered = catalog.filter { $0.id.hasSuffix("2") }
+    filtered[0].enabled = false
+    filtered[0].help = ["zh-CN": "暂不可用"]
+    host.rootView = picker(filtered, "matches", selected: "item.12")
+    waitWindow(host, message: "filtered catalog with refreshed reasons") {
+        button.numberOfItems == 10 && button.indexOfSelectedItem == 1 && button.menu?.items.last?.toolTip == "暂不可用"
+    }
+    let oldCount = picked.count
+    coordinator.selectItem(retired)
+    let title = button.menu?.items.last?.attributedTitle
+    check(picked.count == oldCount && title?.string == "道具🎯92 ×2 · 常见 · 武器"
+          && title?.attribute(.foregroundColor, at: "道具🎯92".utf16.count, effectiveRange: nil) as? NSColor == .tertiaryLabelColor,
+          "a filtered-out item fired or the disabled note lost its styling")
+    host.rootView = picker(catalog, "clear search", selected: "item.92")
+    waitWindow(host, message: "restored full menu with current selection") {
+        button.indexOfSelectedItem == 91 && button.menu?.items[91].isEnabled == true && native.descriptionText == "说明92"
     }
 }
 

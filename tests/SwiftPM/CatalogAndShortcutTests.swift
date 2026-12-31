@@ -34,28 +34,44 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertFalse(editor.layout.confirmSettingsChange)
     }
 
+    @MainActor
     func testWorkbenchSearchFindsLocalizedActionButtonsWithinTheirRows() throws {
         let data = Data("""
         {
           "workbenchVersion":1,"session":{"refresh":{"command":"refresh"}},
           "sections":[{"id":"tools","title":"tools","icon":"controls","groups":[{"kind":"rows","rows":[
-            {"kind":"action","id":"first","title":"garden","button":"grow","icon":"sprout",
-             "action":{"command":"first"},"searchTerms":["plants"]},
-            {"kind":"action","id":"second","title":"field","button":"grow","icon":"sprout",
+            {"kind":"action","id":"first","title":"garden","button":"fixture.grow","icon":"sprout",
+             "action":{"command":"first"},"searchTerms":["fixture.plants"]},
+            {"kind":"action","id":"second","title":"field","button":"fixture.grow","icon":"sprout",
              "action":{"command":"second"}}
           ]}]}]
         }
         """.utf8)
         let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: data)
-        let labels = ["grow": ["Mature Now", "立即催熟"], "plants": ["Plants", "植物"]]
+        let index = TrainerPackSearchIndex()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        let names = TrainerLocalizationStore(defaults: defaults)
+        XCTAssertTrue(names.registerModulePresentation(prefix: "fixture.") { key, _, language in
+            if key == "fixture.plants" { return language == .en ? "Plants" : "植物" }
+            return language == .en ? "Mature Now" : "立即催熟"
+        })
         func matches(_ query: String) -> [String] {
-            TrainerPackSearchEntry.matches(query, workbench: workbench) { labels[$0] ?? [$0] }.map(\.id)
+            TrainerPackSearchEntry.matches(query, workbench: workbench, index: index) { key in
+                TrainerPresentationLanguage.allCases.map { names.string(key, language: $0) }
+            }.map(\.id)
         }
         XCTAssertEqual(matches("Mature Now"), ["first", "second"])
         XCTAssertEqual(matches("立即催熟"), ["first", "second"])
         XCTAssertEqual(matches("植物 mature"), ["first"])
         XCTAssertEqual(matches("field 催熟"), ["second"])
         XCTAssertTrue(matches("garden field").isEmpty)
+        names.unregisterModulePresentation(prefix: "fixture.")
+        XCTAssertTrue(matches("mature").isEmpty)
+        XCTAssertTrue(names.registerModulePresentation(prefix: "fixture.") { _, _, language in
+            language == .en ? "Harvest" : "收获"
+        })
+        XCTAssertTrue(matches("mature").isEmpty)
+        XCTAssertEqual(matches("harvest 收获"), ["first", "second"])
     }
 
     func testResourceSearchResolvesSharedLabelsOncePerEditorAndQuery() throws {
@@ -74,10 +90,11 @@ final class CatalogAndShortcutTests: XCTestCase {
           {"id":"tuna","group":"fish","names":{"en":"Tuna","zh-CN":"金枪鱼"},"params":{}}
         ]}
         """.utf8))
+        let index = TrainerPackSearchIndex()
         var names = ["editor": "Items", "section": "库存"]
         var reads: [String: Int] = [:]
         func matches(_ query: String) -> [String] {
-            TrainerPackSearchEntry.resources(query, workbench: workbench, catalog: { _ in catalog }) { key in
+            TrainerPackSearchEntry.resources(query, workbench: workbench, index: index, catalog: { _ in catalog }) { key in
                 reads[key, default: 0] += 1
                 return [names[key]!]
             }.map(\.item.id)
@@ -89,6 +106,64 @@ final class CatalogAndShortcutTests: XCTestCase {
         names["editor"] = "Stock"
         XCTAssertEqual(matches("stock 鳕鱼"), ["cod"])
         XCTAssertTrue(matches("items").isEmpty)
+    }
+
+    func testResourceSearchSharesOnlyCurrentDirectoryTextWithItsLocalFilter() throws {
+        func directory(_ first: String, code: Int, reverse: Bool = false) throws -> GamePackWorkbench.ResourceCatalog {
+            let entries = [
+                #"{"id":"a","group":"g","names":{"en":"\#(first)","zh-CN":"以太"},"params":{"code":\#(code)}}"#,
+                #"{"id":"b","group":"g","names":{"en":"Salt","zh-CN":"盐"},"params":{"bound":true}}"#
+            ]
+            let items = (reverse ? Array(entries.reversed()) : entries).joined(separator: ",")
+            return try JSONDecoder().decode(GamePackWorkbench.ResourceCatalog.self, from: Data("""
+            {"groups":[{"id":"g","names":{"en":"Group","zh-CN":"分组"}}],"items":[\(items)]}
+            """.utf8))
+        }
+        let index = TrainerPackSearchIndex()
+        var catalog: GamePackWorkbench.ResourceCatalog? = try directory("Éther", code: 17)
+        func matches(_ query: String, globally: Bool = false) -> [String] {
+            index.items(matching: .init(catalog: query), editorID: "same", catalog: catalog) {
+                globally ? ["Storage", "背包"] : []
+            }.map(\.id)
+        }
+        XCTAssertEqual(matches(" \n\u{200B}"), ["a", "b"])
+        XCTAssertTrue(matches(" \u{301}").isEmpty)
+        XCTAssertEqual(matches("背包 STORAGE", globally: true), ["a", "b"])
+        XCTAssertEqual(matches("E\u{301}ther 背包 17 以太", globally: true), ["a"])
+        XCTAssertTrue(matches("ether 背包").isEmpty, "global aliases leaked into the editor")
+        XCTAssertEqual(matches("TRUE 盐"), ["b"])
+        XCTAssertTrue(matches("ether salt").isEmpty)
+
+        catalog = try directory("Éther", code: 38)
+        XCTAssertTrue(matches("17").isEmpty)
+        XCTAssertEqual(matches("38 ether"), ["a"])
+        catalog = try directory("Oil", code: 38, reverse: true)
+        XCTAssertTrue(matches("ether").isEmpty)
+        XCTAssertTrue(matches("17").isEmpty)
+        XCTAssertEqual(matches("38 oil"), ["a"])
+        XCTAssertEqual(matches("storage", globally: true), ["b", "a"])
+        catalog = nil
+        XCTAssertTrue(matches("oil").isEmpty)
+        catalog = try directory("Éther", code: 45)
+        XCTAssertEqual(matches("45 ETHER"), ["a"])
+        XCTAssertTrue(matches("oil").isEmpty)
+    }
+
+    func testWorkbenchSearchKeepsUnicodeCharacterBoundaries() {
+        let terms = ["👩‍👧", "👩", "가", "가", "鱼", "Fish"]
+        func matches(_ query: String) -> [Int] {
+            TrainerWorkbenchSearch.matches(query, entries: Array(terms.indices)) { [terms[$0]] }
+        }
+        XCTAssertEqual(matches("👩"), [1])
+        XCTAssertEqual(matches("가"), [2, 3])
+        XCTAssertEqual(matches("鱼"), [4])
+        XCTAssertEqual(matches("FÍSH"), [5])
+        XCTAssertTrue(matches("\u{301}").isEmpty)
+        let aliases = ["\u{301}", "Items"]
+        let query = TrainerWorkbenchSearch.Query(catalog: "\u{301}").excludingMatches(in: aliases)
+        XCTAssertFalse(query.matches(.init(["fish"])), "a leading combining mark belongs to the separator")
+        let prefix = TrainerWorkbenchSearch.Query(catalog: "\u{0600}").excludingMatches(in: ["Items"])
+        XCTAssertFalse(prefix.matches(.init(["fish\u{0600}"])), "a final prepend character belongs to the separator")
     }
 
     func testWorkbenchSearchPresentation() {

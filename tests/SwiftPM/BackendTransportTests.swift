@@ -426,7 +426,7 @@ final class BackendTransportTests: XCTestCase {
         try process.start(
             scriptURL: worker,
             gameID: "stderr-fixture",
-            onMessage: { _ in },
+            onReceipt: { _ in },
             onProtocolError: { _ in },
             onStderr: { message in
                 callbackCount += 1
