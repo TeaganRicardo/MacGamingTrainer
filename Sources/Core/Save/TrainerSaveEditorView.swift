@@ -40,10 +40,16 @@ package struct TrainerSaveEditorView: View {
     }
 
     package var body: some View {
+        let protectsDrafts = model.hasUnsavedDrafts
         VStack(spacing: 0) {
-            headerBar
-            Divider()
-            documentBar
+            // Only these controls cancel editing. Changing the entire window's
+            // environment would also update every native field on first input.
+            Group {
+                headerBar
+                Divider()
+                documentBar
+            }
+            .environment(\.trainerSaveEditorDraftProtection, protectsDrafts)
             documentContext
             TrainerSaveRecoveryBar(model: model, showingRecovery: $showingRecovery)
             TrainerSaveEditorFailureBanner(
@@ -86,7 +92,7 @@ package struct TrainerSaveEditorView: View {
                 value: model.receipt?.installedSHA256
             )
         }
-        .trainerSaveEditorWindow(protectsDrafts: model.hasUnsavedDrafts)
+        .trainerSaveEditorWindow(protectsDrafts: protectsDrafts)
         .animation(
             TrainerMotion.animation(.transientFeedback),
             value: model.failures.keys.sorted()
@@ -350,9 +356,27 @@ package struct TrainerSaveEditorView: View {
         }.padding(theme.controlPadding)
     }
 
-    private var owners: [Data] {
-        var found = Set<Data>()
-        return model.rows.map { Data($0.ownerId.utf8) }.filter { found.insert($0).inserted }
+    // Preserve first appearance and the Worker's exact IDs. Coalesced pages
+    // may contain many owners and more than the requested number of rows.
+    private var owners: [TrainerSaveEditorOwner] {
+        var groups: [TrainerSaveEditorOwner] = []
+        var indices: [Data: Int] = [:]
+        let pending = Dictionary(
+            model.review.actions.map { ($0.byteID, $0) }, uniquingKeysWith: { first, _ in first }
+        )
+        for row in model.rows {
+            let id = Data(row.ownerId.utf8)
+            let index = indices[id] ?? groups.count
+            if index == groups.count {
+                indices[id] = index
+                groups.append(TrainerSaveEditorOwner(id: id))
+            }
+            let previousGroup = groups[index].fields.last?.row.groupId
+            groups[index].fields.append(TrainerSaveEditorField(
+                model: model, row: row, pending: pending[row.byteID], previousGroup: previousGroup
+            ))
+        }
+        return groups
     }
 
     private enum ResultsAnchor { case top }
@@ -392,35 +416,8 @@ package struct TrainerSaveEditorView: View {
             resultsScroll {
                 LazyVStack(alignment: .leading, spacing: theme.pageSpacing) {
                     TrainerSection(title: domainTitle, icon: domainIcon) {
-                        ForEach(owners, id: \.self) { ownerID in
-                            let owned = model.rows.filter { Data($0.ownerId.utf8) == ownerID }
-                            VStack(alignment: .leading, spacing: 0) {
-                                if let owner = owned.first?.owner, !owner.isEmpty {
-                                    Text(owner)
-                                        .font(.headline)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, theme.rowHorizontalPadding)
-                                        .padding(.vertical, theme.sectionSpacing)
-                                        .trainerSurface(.subtle)
-                                }
-                                ForEach(Array(owned.enumerated()), id: \.element.byteID) { index, row in
-                                    if index == 0 || !owned[index - 1].groupId.utf8.elementsEqual(row.groupId.utf8) {
-                                        if !row.group.isEmpty {
-                                            Text(row.group)
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(.secondary)
-                                                .padding(.horizontal, theme.rowHorizontalPadding)
-                                                .padding(.top, theme.sectionSpacing)
-                                        }
-                                    }
-                                    if index > 0 {
-                                        Divider().padding(.horizontal, theme.rowHorizontalPadding)
-                                    }
-                                    TrainerSaveEditorFieldRow(model: model, row: row, workspace: model.workspaceID)
-                                }
-                            }
-                            .trainerSurface(.panel, cornerRadius: theme.panelCornerRadius)
-                            .trainerGroupedRows()
+                        ForEach(owners) { group in
+                            TrainerSaveEditorOwnerRows(model: model, group: group)
                         }
                     }
                 }
@@ -546,10 +543,85 @@ package struct TrainerSaveEditorView: View {
     }
 }
 
-private struct TrainerSaveEditorFieldRow: View {
-    @ObservedObject var model: TrainerSaveEditorModel
+private struct TrainerSaveEditorOwner: Identifiable, Equatable {
+    let id: Data
+    var fields: [TrainerSaveEditorField] = []
+}
+
+private struct TrainerSaveEditorOwnerRows: View {
+    let model: TrainerSaveEditorModel
+    let group: TrainerSaveEditorOwner
+    @Environment(\.trainerTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let owner = group.fields.first?.row.owner, !owner.isEmpty {
+                Text(owner)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, theme.rowHorizontalPadding)
+                    .padding(.vertical, theme.sectionSpacing)
+                    .trainerSurface(.subtle)
+            }
+            ForEach(group.fields) { field in
+                if field.showsHeading {
+                    Text(field.row.group)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, theme.rowHorizontalPadding)
+                        .padding(.top, theme.sectionSpacing)
+                }
+                if field.showsDivider {
+                    Divider().padding(.horizontal, theme.rowHorizontalPadding)
+                }
+                TrainerSaveEditorFieldRow(model: model, field: field)
+            }
+        }
+        .trainerSurface(.panel, cornerRadius: theme.panelCornerRadius)
+        .trainerGroupedRows()
+    }
+}
+
+// Only the parent observes the editor. Include the exact draft and document
+// identity even when a native field has the same formatted scalar on screen.
+// Bindings still consult the live model and validate their original workspace.
+private struct TrainerSaveEditorField: Identifiable, Equatable {
+    let id: Data
     let row: TrainerSaveEditorRow
     let workspace: String?
+    let pending: TrainerSaveEditorReview.Action?
+    let editable: Bool
+    let canBrowse: Bool
+    let showsDivider: Bool
+    let showsHeading: Bool
+    private let document: UUID
+    private let draft: Data?
+
+    @MainActor
+    init(
+        model: TrainerSaveEditorModel, row: TrainerSaveEditorRow,
+        pending: TrainerSaveEditorReview.Action?, previousGroup: String?
+    ) {
+        id = row.byteID
+        self.row = row
+        self.pending = pending
+        workspace = model.workspaceID
+        document = model.fileMenuIdentity.document
+        editable = model.canEdit(row)
+        canBrowse = (row.navigation != nil || (row.hasDetail == true && !row.editable)) && model.canBrowse
+        draft = model.textDraft(row).map { Data($0.utf8) }
+        showsDivider = previousGroup != nil
+        showsHeading = !row.group.isEmpty && previousGroup?.utf8.elementsEqual(row.groupId.utf8) != true
+    }
+}
+
+private struct TrainerSaveEditorFieldRow: View {
+    let model: TrainerSaveEditorModel
+    let field: TrainerSaveEditorField
+    private var row: TrainerSaveEditorRow { field.row }
+    private var workspace: String? { field.workspace }
+    private var pending: TrainerSaveEditorReview.Action? { field.pending }
+    private var editable: Bool { field.editable }
 
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
@@ -572,15 +644,19 @@ private struct TrainerSaveEditorFieldRow: View {
     }
 
     private func text(_ key: String) -> String { localization.localized(key) }
-    private var pending: TrainerSaveEditorReview.Action? { model.review.actions.first { $0.id.utf8.elementsEqual(row.id.utf8) } }
-    private var effectiveValue: TrainerSaveEditorJSONValue? {
+    private func value(for pending: TrainerSaveEditorReview.Action?) -> TrainerSaveEditorJSONValue? {
         if let pending {
             return pending.operation == "unset" ? nil : pending.value
         }
         return row.value
     }
+    private var effectiveValue: TrainerSaveEditorJSONValue? { value(for: pending) }
     private var displayValue: String { pending?.after ?? row.displayValue }
-    private var editable: Bool { model.canEdit(row) }
+
+    // AppKit can retain the original binding while a review changes.
+    private var currentValue: TrainerSaveEditorJSONValue? {
+        value(for: model.review.actions.first { $0.id.utf8.elementsEqual(row.id.utf8) })
+    }
 
     private func openDetail() {
         guard model.isCurrentRow(row, workspace: workspace) else { return }
@@ -599,12 +675,12 @@ private struct TrainerSaveEditorFieldRow: View {
             ) {
                 controls.disabled(!editable)
                 if row.navigation != nil {
-                    TrainerSecondaryActionButton(title: text("host.saveEditor.browse"), enabled: model.canBrowse, widthRole: .sheet) {
+                    TrainerSecondaryActionButton(title: text("host.saveEditor.browse"), enabled: field.canBrowse, widthRole: .sheet) {
                         model.browse(row, workspace: workspace)
                     }
                 }
                 if row.hasDetail == true && !row.editable {
-                    TrainerSecondaryActionButton(title: text("host.saveEditor.detail"), enabled: model.canBrowse,
+                    TrainerSecondaryActionButton(title: text("host.saveEditor.detail"), enabled: field.canBrowse,
                                                  widthRole: .sheet, action: openDetail)
                 }
                 if editable && row.operations.contains("unset") {
@@ -674,7 +750,10 @@ private struct TrainerSaveEditorFieldRow: View {
             Picker(
                 row.name,
                 selection: Binding(
-                    get: { row.choices.firstIndex(where: { $0.value == effectiveValue }) ?? -1 },
+                    get: {
+                        let selected = currentValue
+                        return row.choices.firstIndex(where: { $0.value == selected }) ?? -1
+                    },
                     set: { index in
                         guard row.choices.indices.contains(index) else { return }
                         model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
@@ -716,7 +795,7 @@ private struct TrainerSaveEditorFieldRow: View {
                         return completed.text
                     }
                     guard completed.changed || !completed.text.utf8.elementsEqual(scalar.utf8) else {
-                        return model.textDraft(row) ?? (row.editorText(effectiveValue) ?? "")
+                        return model.textDraft(row) ?? (row.editorText(currentValue) ?? "")
                     }
                     return model.commitText(current, text: completed.text, workspace: workspace) { token in
                         completed.rejected(message: localization.string(token), restoring: completed.text)
