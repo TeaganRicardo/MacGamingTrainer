@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 package struct TrainerGamePages: View {
-    @ObservedObject var application: TrainerApplicationCoordinator
+    let application: TrainerApplicationCoordinator
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 

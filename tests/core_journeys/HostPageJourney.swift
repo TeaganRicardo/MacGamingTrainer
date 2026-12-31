@@ -1146,6 +1146,21 @@ func verifyRetainedHostPages() {
     let beta = FixtureGameContext<ProbeModule<BetaPageProbe>>(
         session: TrainerBackendSession.unavailableFixture())
     let application = TrainerApplicationCoordinator(contexts: [alpha, beta], localization: localization)
+    // The window follows structural changes. The command menu and library
+    // also follow per-game publications, even from a hidden game.
+    @MainActor final class WindowProbe {
+        var changed = false
+        var published = false
+    }
+    let probe = WindowProbe()
+    withObservationTracking {
+        _ = (application.contexts, application.selectedGameID, application.mountedGameIDs,
+             application.stoppingGameID, application.terminationRequested)
+    } onChange: {
+        MainActor.assumeIsolated { probe.changed = true }
+    }
+    let subscription = application.objectWillChange.sink { probe.published = true }
+    beta.objectWillChange.send()
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     let host = NSHostingView(rootView: TrainerGamePages(application: application).trainerTheme(.standard).environmentObject(localization))
@@ -1182,11 +1197,15 @@ func verifyRetainedHostPages() {
     let a = AlphaPageProbe.id, b = BetaPageProbe.id
     waitWindow(host, message: "first page mounted") { field(a, in: host) != nil }
     let first = field(a, in: host)!
+    waitWindow(host, message: "hidden game still updates library and commands") { probe.published }
+    subscription.cancel()
+    check(!probe.changed, "a game reading invalidated the window structure")
     check(field(b, in: host) == nil && application.mountedGameIDs == [a], "mounted an unselected page at launch")
     check(window.makeFirstResponder(first), "could not edit the first page")
     guard let firstEditor = first.currentEditor() as? NSTextView else { fail("missing first native editor") }
     firstEditor.insertText("draft A", replacementRange: NSRange(location: 0, length: firstEditor.string.utf16.count))
     application.selectedGameID = b
+    check(probe.changed, "the window missed a real selection")
     waitWindow(host, message: "second page mounted and previous edit completed") { field(b, in: host) != nil && first.currentEditor() == nil }
     let second = field(b, in: host)!
     check(second.stringValue.isEmpty, "first page draft leaked into second page")

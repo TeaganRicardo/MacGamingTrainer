@@ -800,9 +800,17 @@ package enum TrainerGameHold: Equatable {
 }
 
 @MainActor
-package final class TrainerApplicationCoordinator: ObservableObject {
-    @Published package private(set) var contexts: [TrainerGameContext]
-    @Published package var selectedGameID: String? {
+@Observable
+package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
+    // Library reconciliation and the selected game's Commands still need
+    // publications from individual contexts. The window and its title read
+    // the structural properties below through Observation instead.
+    package let objectWillChange = ObservableObjectPublisher()
+    package private(set) var contexts: [TrainerGameContext] {
+        willSet { objectWillChange.send() }
+    }
+    package var selectedGameID: String? {
+        willSet { objectWillChange.send() }
         didSet {
             // Cancel pending navigation synchronously, before SwiftUI updates
             // visibility. A captured old-page callback cannot scroll it later.
@@ -816,22 +824,28 @@ package final class TrainerApplicationCoordinator: ObservableObject {
     /// first selection and then stays mounted, so launch builds one page and a
     /// page the player returns to keeps its drafts. Selection also starts the
     /// game's worker, so launch starts one for the selected game.
-    @Published package private(set) var mountedGameIDs: Set<String>
+    package private(set) var mountedGameIDs: Set<String> {
+        willSet { objectWillChange.send() }
+    }
     private let localization: TrainerLocalizationStore
-    private var subscriptions: [String: AnyCancellable] = [:]
-    @Published package private(set) var terminationRequested = false
-    private var approvingTermination = false
+    @ObservationIgnored private var subscriptions: [String: AnyCancellable] = [:]
+    package private(set) var terminationRequested = false {
+        willSet { objectWillChange.send() }
+    }
+    @ObservationIgnored private var approvingTermination = false
     /// The game that is shutting down to be replaced or removed.
-    @Published private(set) var stoppingGameID: String?
-    private var changingGames = false
-    private var quitAfterChange: (() -> Void)?
-    private var restartLocks: [String: TrainerRestartLock] = [:]
+    private(set) var stoppingGameID: String? {
+        willSet { objectWillChange.send() }
+    }
+    @ObservationIgnored private var changingGames = false
+    @ObservationIgnored private var quitAfterChange: (() -> Void)?
+    @ObservationIgnored private var restartLocks: [String: TrainerRestartLock] = [:]
     /// Every game on quit, or the one being replaced or removed.
-    private var stoppingContexts: [TrainerGameContext] = []
-    private var terminationCompletion: (() -> Void)?
-    private var nextTerminationIndex = 0
-    private var finalizingContext = false
-    private var finalizationStarted = false
+    @ObservationIgnored private var stoppingContexts: [TrainerGameContext] = []
+    @ObservationIgnored private var terminationCompletion: (() -> Void)?
+    @ObservationIgnored private var nextTerminationIndex = 0
+    @ObservationIgnored private var finalizingContext = false
+    @ObservationIgnored private var finalizationStarted = false
 
     package init(contexts: [TrainerGameContext], localization: TrainerLocalizationStore) {
         self.contexts = contexts

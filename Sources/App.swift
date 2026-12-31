@@ -89,7 +89,7 @@ private final class ApplicationOwner: ObservableObject {
 /// Follows the coordinator for the window title alone.
 private struct WindowTitleBridge: View {
     let delegate: AppDelegate
-    @ObservedObject var application: TrainerApplicationCoordinator
+    let application: TrainerApplicationCoordinator
     let appDisplayName: String
 
     var body: some View {
