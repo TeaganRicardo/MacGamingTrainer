@@ -765,6 +765,7 @@ struct Runner {
         guard raw.count >= 2 else { fail("expected subcommand") }
         switch raw[1] {
         case "text-field":
+            verifyWorkbenchSearchInput()
             verifyRetainedHostPages()
             verifySectionScrollInterruptions()
             verifyTextFieldLifecycle()
@@ -1422,10 +1423,11 @@ struct Runner {
             let navigate = { (result: TrainerWorkbenchSearchCatalog.Result) in
                 catalog.reveal(result) { destinations.append($0) }
             }
-            var presentation = TrainerWorkbenchSearchPresentation<String>()
+            let presentation = TrainerWorkbenchSearchPresentation<String>()
             func present(_ query: String) {
                 model.searchQuery = query
-                presentation.queryChanged(query, pageVisible: true, results: search(query).filter(\.canNavigate).map(\.id))
+                presentation.queryChanged(query, pageVisible: true)
+                presentation.resultsChanged(.init(query: query, ids: search(query).filter(\.canNavigate).map(\.id)))
             }
             present("matching")
             check(presentation.select("available", query: model.searchQuery, pageVisible: true,

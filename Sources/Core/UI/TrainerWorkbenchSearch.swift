@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Matches supplied aliases without reordering the module's destinations.
 package enum TrainerWorkbenchSearch {
@@ -78,31 +79,50 @@ package enum TrainerWorkbenchSearch {
     }
 }
 
-/// Transient presentation never owns the query or a game action. The module
-/// keeps its input when hidden and supplies a navigation-only destination handler.
-/// Selection tracks only IDs that the current results allow the user to open.
-struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
-    var resultsPresented = false
-    private(set) var selectedID: ID?
-
-    mutating func queryChanged(_ query: String, pageVisible: Bool, results: [ID]) {
-        guard canSearch(query, pageVisible: pageVisible) else { dismiss(); return }
-        resultsPresented = true
-        resultsChanged(results)
+/// Keep selection independent of the popover's catalog observation. Arrows can
+/// use the displayed order. A click or Return always resolves a fresh destination.
+@Observable
+final class TrainerWorkbenchSearchPresentation<ID: Hashable> {
+    struct Options: Equatable {
+        let query: String
+        let ids: [ID]
     }
 
-    mutating func resultsChanged(_ results: [ID]) {
-        guard resultsPresented else { selectedID = nil; return }
+    var resultsPresented = false {
+        didSet {
+            // AppKit can also close the popover through its presentation binding.
+            if !resultsPresented { displayed = nil; selectedID = nil }
+        }
+    }
+    private(set) var selectedID: ID?
+    @ObservationIgnored private var displayed: Options?
+
+    func queryChanged(_ query: String, pageVisible: Bool) {
+        guard canSearch(query, pageVisible: pageVisible) else { dismiss(); return }
+        if displayed?.query != query { displayed = nil }
+        resultsPresented = true
+    }
+
+    func resultsChanged(_ options: Options) {
+        guard resultsPresented else { return }
+        displayed = options
+        reconcileSelection(in: options.ids)
+    }
+
+    private func reconcileSelection(in results: [ID]) {
         if let selectedID, results.contains(selectedID) { return }
         selectedID = results.first
     }
 
     @discardableResult
-    mutating func moveSelection(by offset: Int, query: String, pageVisible: Bool, results: [ID]) -> Bool {
+    func moveSelection(by offset: Int, query: String, pageVisible: Bool, results fallback: @autoclosure () -> [ID]) -> Bool {
         guard canSearch(query, pageVisible: pageVisible) else { dismiss(); return false }
         let wasPresented = resultsPresented
+        // A key can arrive before a new query has rendered, or reopen a
+        // dismissed search. Only those paths need a fresh list for an arrow.
+        let results = displayed.flatMap { $0.query == query ? $0.ids : nil } ?? fallback()
         resultsPresented = true
-        resultsChanged(results)
+        reconcileSelection(in: results)
         guard !results.isEmpty else { return false }
         if !wasPresented {
             selectedID = offset < 0 ? results.last : results.first
@@ -112,17 +132,16 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
         return true
     }
 
-    mutating func pageVisibilityChanged(_ visible: Bool) {
+    func pageVisibilityChanged(_ visible: Bool) {
         if !visible { dismiss() }
     }
 
-    mutating func dismiss() {
+    func dismiss() {
         resultsPresented = false
-        selectedID = nil
     }
 
     @discardableResult
-    mutating func select<Entry>(
+    func select<Entry>(
         _ id: ID, query: String, pageVisible: Bool, search: (String) -> [Entry],
         identifier: (Entry) -> ID,
         isAvailable: (Entry) -> Bool = { _ in true },
@@ -141,7 +160,7 @@ struct TrainerWorkbenchSearchPresentation<ID: Hashable> {
     }
 
     @discardableResult
-    mutating func submit<Entry>(
+    func submit<Entry>(
         query: String, pageVisible: Bool, search: (String) -> [Entry],
         identifier: (Entry) -> ID,
         isAvailable: (Entry) -> Bool = { _ in true },

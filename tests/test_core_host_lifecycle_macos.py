@@ -97,6 +97,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-host-lifecycle-") as td:
             ROOT / "tests/fixtures/swift/TrainerBackendFixture.swift",
             ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
             ROOT / "tests/fixtures/swift/NativeAccessibility.swift",
+            ROOT / "tests/core_journeys/WorkbenchSearchJourney.swift",
             ROOT / "tests/core_journeys/HostPageJourney.swift",
             ROOT / "tests/core_journeys/ChangeableGameSetJourney.swift",
             ROOT / "tests/core_journeys/SectionScrollJourney.swift",
