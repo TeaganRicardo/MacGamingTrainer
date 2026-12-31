@@ -111,6 +111,18 @@ func shortcutSemantics() {
     XCTAssertTrue(migratedV3Custom.chord(.disableAll) == disableAllDefault)
     XCTAssertTrue(unique(migratedV3Custom))
 
+    // UserDefaults returns NSNumber for both Booleans and numbers. A damaged
+    // early entry must not take a later action's explicit digit.
+    for invalid in [NSNumber(value: false), NSNumber(value: 0.0)] {
+        let mixed = makeDefaults()
+        seedV3Defaults(mixed)
+        mixed.set(invalid, forKey: legacyShortcutKey(.infiniteHealth))
+        mixed.set(0, forKey: legacyShortcutKey(.infiniteMana))
+        let upgraded = DeclaredHades2Shortcuts(defaults: mixed)
+        XCTAssertNil(upgraded.payload()["infiniteHealth"])
+        XCTAssertEqual(upgraded.chord(.infiniteMana), HotkeyChord.controlOptionDigit(0))
+    }
+
     let brokenV4Store = makeDefaults()
     seedKnownBrokenV4Defaults(brokenV4Store)
     let repairedV4 = DeclaredHades2Shortcuts(defaults: brokenV4Store)
