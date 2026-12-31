@@ -50,6 +50,7 @@ final class TrainerSectionScroll: ObservableObject {
     private var layoutCheckScheduled = false
     private var inputMonitor: Any?
     private weak var viewportProbe: NSView?
+    private weak var viewportNavigation: TrainerSectionNavigation?
     private weak var monitoredScroll: NSScrollView?
     private var viewportHidden = false
     private var pendingHide: DispatchWorkItem?
@@ -63,7 +64,12 @@ final class TrainerSectionScroll: ObservableObject {
         targetDidLayout(id)
     }
 
-    func attachViewport(_ probe: NSView) {
+    func attachViewport(_ probe: NSView, navigation: TrainerSectionNavigation? = nil) {
+        if let navigation, navigation !== viewportNavigation {
+            if viewportNavigation?.viewport === self { viewportNavigation?.viewport = nil }
+            viewportNavigation = navigation
+            navigation.viewport = self
+        }
         viewportProbe = probe
         applyViewportVisibility()
         updateInputMonitoring()
@@ -99,11 +105,21 @@ final class TrainerSectionScroll: ObservableObject {
         scroll.isHidden = viewportHidden
     }
 
+    /// A newer choice can already be queued while an older one awaits
+    /// layout or is animating. A user's input supersedes both.
+    private var latestRequest: Pending? {
+        guard let navigation = viewportNavigation, navigation.viewport === self,
+              let request = navigation.request else { return pending }
+        return Pending(request: request, navigation: navigation)
+    }
+
     func detachViewport(_ probe: NSView) {
         guard viewportProbe === probe else { return }
         viewportProbe = nil
         alignedSection = nil
-        let cancelled = pending
+        let cancelled = latestRequest
+        if viewportNavigation?.viewport === self { viewportNavigation?.viewport = nil }
+        viewportNavigation = nil
         pending = nil
         cancelActive()
         updateInputMonitoring()
@@ -146,7 +162,7 @@ final class TrainerSectionScroll: ObservableObject {
     }
 
     func cancel() {
-        let cancelled = pending
+        let cancelled = latestRequest
         pending = nil
         if let cancelled { cancelled.navigation.cancelRequest(cancelled.request) }
         cancelActive()
@@ -263,9 +279,9 @@ final class TrainerSectionScroll: ObservableObject {
         jump.navigation?.didFinishScroll(jump.request)
     }
 
-    private func updateInputMonitoring() {
+    func updateInputMonitoring() {
         let scroll = viewportProbe?.enclosingScrollView ?? active?.scroll ?? monitoredScroll
-        guard pending != nil || active != nil, let scroll else {
+        guard latestRequest != nil || active != nil, let scroll else {
             if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
             inputMonitor = nil
             monitoredScroll = nil
@@ -285,7 +301,12 @@ final class TrainerSectionScroll: ObservableObject {
             } else {
                 ownsInput = scroll.bounds.contains(scroll.convert(event.locationInWindow, from: nil))
             }
-            if ownsInput { self?.cancel() }
+            if ownsInput {
+                // The wheel delta can land after the next layout callback.
+                // Do not let the previous heading take the viewport back.
+                self?.alignedSection = nil
+                self?.cancel()
+            }
             return event
         }
     }
@@ -294,6 +315,7 @@ final class TrainerSectionScroll: ObservableObject {
 /// Unlike a section target, this probe is present while a requested section is
 /// still being revealed. User input in that viewport can cancel the wait too.
 struct TrainerSectionViewportProbe: NSViewRepresentable {
+    let navigation: TrainerSectionNavigation
     @Environment(\.trainerSectionScroll) private var owner
 
     final class Probe: NSView {
@@ -306,7 +328,7 @@ struct TrainerSectionViewportProbe: NSViewRepresentable {
     func updateNSView(_ view: Probe, context: Context) {
         if view.owner !== owner { view.owner?.detachViewport(view) }
         view.owner = owner
-        owner?.attachViewport(view)
+        owner?.attachViewport(view, navigation: navigation)
     }
     static func dismantleNSView(_ view: Probe, coordinator: ()) { view.owner?.detachViewport(view) }
 }

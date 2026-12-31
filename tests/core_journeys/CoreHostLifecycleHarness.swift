@@ -766,6 +766,7 @@ struct Runner {
         switch raw[1] {
         case "text-field":
             verifyRetainedHostPages()
+            verifySectionScrollInterruptions()
             verifyTextFieldLifecycle()
             return
         case "game-set":

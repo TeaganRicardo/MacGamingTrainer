@@ -37,7 +37,7 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
                 .padding(.horizontal, theme.pagePadding)
                 .padding(.bottom, theme.pagePadding)
                 .padding(.top, unifiedTopBar ? 0 : theme.pagePadding)
-                .background(TrainerSectionViewportProbe().allowsHitTesting(false))
+                .background(TrainerSectionViewportProbe(navigation: navigation).allowsHitTesting(false))
         }
         .overlay(alignment: .bottom) { feedback.padding(16) }
         .task(id: navigation.request) {
