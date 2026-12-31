@@ -16,7 +16,7 @@ private struct TrainerSaveEditorDraftProtectionKey: EnvironmentKey {
     static let defaultValue = false
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
     var trainerSaveEditorDraftProtection: Bool {
         get { self[TrainerSaveEditorDraftProtectionKey.self] }
         set { self[TrainerSaveEditorDraftProtectionKey.self] = newValue }
@@ -384,7 +384,6 @@ private struct TrainerSaveEditorWindowModifier: ViewModifier {
             .frame(width: 980)
             .frame(minHeight: 700, idealHeight: 850, maxHeight: .infinity)
             .trainerSurface(.canvas)
-            .environment(\.trainerSaveEditorDraftProtection, protectsDrafts)
             .trainerDismissTextEditingOnClickAway(preservingWindowClose: protectsDrafts)
     }
 }
