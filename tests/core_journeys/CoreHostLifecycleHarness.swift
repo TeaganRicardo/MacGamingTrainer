@@ -768,6 +768,7 @@ struct Runner {
             verifyWorkbenchSearchInput()
             verifyRetainedHostPages()
             verifySectionScrollInterruptions()
+            verifyMeasuredLayoutReflow()
             verifyTextFieldLifecycle()
             return
         case "game-set":

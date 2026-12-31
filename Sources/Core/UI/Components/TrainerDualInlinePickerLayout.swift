@@ -27,9 +27,14 @@ package struct TrainerDualInlinePickerLayout: Layout {
         self.minimumActionWidth = minimumActionWidth
     }
 
-    private func measuredSizes(of subviews: Subviews) -> [CGSize] {
-        guard subviews.count >= 4 else { return subviews.map { $0.sizeThatFits(.unspecified) } }
-        var sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    /// Only the unconstrained measurements survive width changes. SwiftUI
+    /// rebuilds the cache when the subviews change.
+    package func makeCache(subviews: Subviews) -> [CGSize] {
+        subviews.map { $0.sizeThatFits(.unspecified) }
+    }
+
+    private func laneSizes(_ naturalSizes: [CGSize]) -> [CGSize] {
+        var sizes = naturalSizes
         sizes[1].width = minimumPickerWidth
         sizes[3].width = minimumPickerWidth
         let visibleTrailing = sizes.indices.filter { $0 >= 4 && sizes[$0].width > 0.5 }
@@ -105,9 +110,9 @@ package struct TrainerDualInlinePickerLayout: Layout {
         }.max() ?? 0
     }
 
-    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
         guard subviews.count >= 4 else { return .zero }
-        let sizes = measuredSizes(of: subviews)
+        let sizes = laneSizes(cache)
         let stacked = stackedWidths(sizes)
         let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? allocation(for: 0, sizes: sizes).occupied
         let width = max(proposed, stacked.pair, stacked.actions - trailingSpacing)
@@ -116,9 +121,9 @@ package struct TrainerDualInlinePickerLayout: Layout {
     }
 
     package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
-                       subviews: Subviews, cache: inout ()) {
+                       subviews: Subviews, cache: inout [CGSize]) {
         guard subviews.count >= 4 else { return }
-        let sizes = measuredSizes(of: subviews)
+        let sizes = laneSizes(cache)
         let trailing = trailingIndices(in: sizes)
         for index in sizes.indices where index >= 4 && !trailing.contains(index) {
             subviews[index].place(at: bounds.origin, proposal: .zero)
