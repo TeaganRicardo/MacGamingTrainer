@@ -1,53 +1,41 @@
 # Save support in a Worker
 
-[Core Save](../../Sources/Backend/Save) backs up, writes, verifies, rolls back and restores files for every game. A game's Worker supplies what only the game knows: which files belong together, how to read them and which edits are legal.
+[Core Save](../../Sources/Backend/Save) owns recoverable file transactions. The Worker selects the game's files, decodes them and decides which edits are legal.
 
 ## Add saves to a Worker
 
-Declare the save folders and files under `saveManagement` in `module.json`. Create one [`WorkerSave`](../../Sources/Backend/WorkerSave.swift) when the Worker starts, with the game's data directory, a codec and, if needed, a provider. Send it every `core.save.*` and `save_editor_*` command from the Worker's command loop, and call `editor.close()` on shutdown. If the game only needs backups and restores, use `CoreSaveService` without a codec, as [DAVE THE DIVER](../../Modules/dave_the_diver/worker/DaveTheDiverWorker.swift) does. Start from the [Reference pack's Worker](../../ContractFixtures/reference_pack/worker/ReferencePackWorker.swift).
+Declare files in `module.json:saveManagement`. Start one [WorkerSave](../../Sources/Backend/WorkerSave.swift) with the data directory, codec and optional provider. Route `core.save.*` and `save_editor_*` to it; close the editor on shutdown. Backup/restore alone needs only `CoreSaveService`. See the [Reference pack](../../ContractFixtures/reference_pack/worker/ReferencePackWorker.swift).
 
-**`SaveProvider`** is optional. The default takes the files declared in the manifest. Implement it to choose which of them form a save, to report that the game is using them (`restoreBusy`) or to name backups (`describeSnapshot`). It returns file keys, never paths.
+`SaveProvider` supplies file keys, never paths. Override grouping, `restoreBusy` and `describeSnapshot` when the manifest default does not suffice.
 
-**`SaveEditorCodec`** decodes and encodes one file, lists its rows and applies edits:
+`SaveEditorCodec` decodes and encodes one file, lists rows and applies edits:
 
-- Make `Document` a struct, so that a draft cannot change the version it started from.
-- Encoding an unchanged document must return the same bytes. Keep fields you don't understand exactly as they were, since a later game version may add some.
-- Leave a value editable if it survives a round trip, and add a warning if its meaning is unclear.
-- Check the whole draft in `validate`, because single edits can be fine and still conflict.
-- Set `requiresVersionedOpen` if the codec does not accept unversioned direct editor requests.
-- Set `permitsRunningEdits` to false for a stopped-only editor. Apply combines this with the caller’s `allowRunning` flag. Neither the caller nor a hot backup/restore policy can grant a running edit.
-- Set `pinsTargetContents` if edits address records by their position in the file. Core then refuses to apply them to a file that changed after it was opened. Without it, Core backs up the changed file and replaces it.
-
-In tests, compare decompressed content: LZ4 and zlib can encode the same data in several ways. Take the expected result from an independent fixture, not from the codec under test.
+- Use a value-type `Document`. Preserve unchanged bytes and unknown fields. A round-trippable field stays editable; warn if its meaning is unclear. Validate the whole draft.
+- `requiresVersionedOpen` can refuse unversioned requests. Running edits need **both** `permitsRunningEdits` and the caller's `allowRunning`; hot backup/restore grants neither.
+- `pinsTargetContents` is required for positional edits: refuse changed files. Otherwise Apply writes the chosen draft directly, without another question, backing up the chosen target's current contents first. Apply confirms disk, not a game reload.
+- Test compressed saves by decompressed content, using independent expected fixtures.
 
 ## Save Editor contract
 
-Core draws one Save Editor for all games. Its commands, `save_editor_open` and the like, and their replies are a versioned contract between Core and the Worker (`TrainerSaveEditorContract`). `WorkerSave` implements it, so this matters if you answer a command yourself or change the contract. Raise the version only if one side would misread the other.
+`TrainerSaveEditorContract` versions the [shared commands](game-pack-workbench.md#management) and replies. `WorkerSave` implements them. Bump for incompatible meaning or shape.
 
-- Core sends the version as `contract` with `open`. The Worker refuses one it doesn't know before it reads a file.
-- `inventory` lists what can be opened, written and recovered. `open` and `target` return the workspace: its baseline, its `domains` and the current review. `query` returns pages of rows, `detail` one complete row.
-- `stage`, `unstage`, `cancel` and `review` return the review: each edit with its name, the text before and after, its value and any linked changes. `apply` returns the verified receipt. Its `runtimeReloaded: false` means that a running game has not loaded the file.
-- Omit an optional source to request its default; do not send null. Retargeting names only the new target, not a new source or snapshot.
-- Every workspace reply names its baseline. A change must name the current one, so an edit based on an old view is refused. `query`, `detail` and `review` need none.
-- An open receipt must identify the requested source and snapshot. A retargeted workspace is writable only after its exact target is confirmed. A definite refusal retains the previous target; an unconfirmed or malformed retarget reply clears it until a fresh selection succeeds.
-- Core names the confirmed target as `expectedTarget` on Apply. A Worker checks that identity against the workspace’s selected target before any backup or installation. The field may be omitted by older Core versions and direct editor clients.
-- The Worker decides which edits are legal and writes all display text, including the reason for a refusal. Core shows it unchanged.
-- Use the type `typedText` for values that JSON would damage, such as signed zero, non-finite or very large numbers and binary strings. Core lets the player edit the text and returns it unread. `query` leaves this text out, because it can be large.
-
-The [workbench document](game-pack-workbench.md) lists the commands that a pack must declare.
+- `open` supplies `contract`; refuse unsupported versions before reading. `inventory` lists capabilities. `open`/`target` return workspace baseline, domains and review. `query` pages rows; `detail` returns one complete row. `stage`/`unstage`/`cancel`/`review` return edits, before/after text, values and linked changes; `apply` returns the verified receipt (`runtimeReloaded: false` means no game reload).
+- Omit an optional source for its default; do not send null. Retarget names only the target. Every workspace reply includes its baseline; mutations carry the current one, `query`/`detail`/`review` need none.
+- Confirm exact source/snapshot on open and selected target on retarget. A definite retarget refusal keeps the prior target; unconfirmed/malformed replies clear it until a fresh selection succeeds. Apply sends `expectedTarget`. The Worker verifies it before backup/install; older Core and direct clients can omit it.
+- The Worker supplies edit legality and display/refusal text; Core displays it unchanged. Use `typedText` for exact values JSON would damage (signed zero, non-finite/large numbers, binary strings). Core returns edited text unread; omit it from `query` pages.
 
 ## After an interrupted write
 
-An unfinished write or restore leaves evidence in the data directory's `saves` folder. A new Worker never repeats it.
+Recovery evidence lives in `saves`. Never replay unfinished work on restart.
 
-- `transactions/.rollback-*` holds the original files of a write that was interrupted or could not be undone. Its `unresolved-targets.json` names them, and Core reports the folder in `recoveryPaths`. Core refuses to write those files again until they match the originals.
-- `staged-restore.json` is a restore that waits for the game to exit. Core looks for it before it starts a Worker, so moving or renaming it needs a new Host protocol version. A marker that a newer App wrote or that can't be read stays where it is. One that is damaged or has lost its backup is renamed to `staged-restore.json.corrupt-*` and shown in Save Management.
-- `.staged-restore-applying-*` means that a restore started and its outcome is unknown. It blocks both immediate and queued restores until the player clears it in Save Management. While a Worker is still applying a restore, another Worker cannot clear its claim or start a competing restore.
+| Marker | Behavior |
+| --- | --- |
+| `transactions/.rollback-*` | Originals and `unresolved-targets.json`, reported as `recoveryPaths`. Refuse writes to those files until they match originals. Roll back only changed files. |
+| `staged-restore.json` | Pending until game exit. Core checks before Worker startup: changing the path requires a Host protocol change. Leave unreadable and newer-version markers untouched; rename damaged/missing-backup markers `staged-restore.json.corrupt-*` and show them in Save Management. |
+| `.staged-restore-applying-*` | Unknown restore outcome; blocks immediate and queued restores until the player clears it. No other Worker can clear or compete with a live claim. |
 
-A Worker can return an opaque `pendingRestore.observationId` with its list of backups. For a manual Retry or Cancel, pass that value back as `params.observationId` and verify the same value in `operation.observationId`. It covers all queued and interrupted restore files, including a second request for the same backup. If the Worker refuses the request, list the backups again and let the player review the current restore. Never resend the request without the ID. Automatic application on startup or game exit has no user review and takes no parameters.
+Manual Retry/Cancel pass `pendingRestore.observationId` as `params.observationId`; verify it in `operation.observationId`. It binds all queued/interrupted files, including restaging the same backup. After refusal, list again for player review; never resend without the ID. Automatic application on startup/game exit takes no parameters.
 
-Older Hosts can still send a bare Cancel or a Retry with only `snapshotId`. A Worker that has already shown a pending restore checks that observation before acting. A direct legacy call on a fresh Worker has no observation to check.
+Older Hosts may send bare Cancel or snapshot-only Retry. The Worker checks an observation it already reported; a fresh legacy call has none to check. For older Workers without IDs, Core re-lists and compares visible restore details and backup IDs just before a manual decision. That cannot detect subsequent replacement or identical same-second restaging. Once a Worker supplies an ID, missing/malformed IDs disable actions until a valid observation.
 
-When an older Worker provides no observation ID, the Host lists again just before a manual Retry or Cancel and checks the visible restore details and backup IDs. An older Worker cannot detect a replacement after this last list or distinguish an identical re-stage in the same second. Once a Worker has supplied an observation ID, missing or malformed IDs disable these actions until a fresh valid observation arrives.
-
-Two tests cover this with throwaway files: `tests/test_core_backend_swiftpm.py` stops processes in the middle of a write, and `tests/test_reference_swift_worker.py` restores a backup in a new Worker.
+Recovery fixtures: `tests/test_core_backend_swiftpm.py` (interrupted transaction), `tests/test_reference_swift_worker.py` (restore via a replacement Worker).
