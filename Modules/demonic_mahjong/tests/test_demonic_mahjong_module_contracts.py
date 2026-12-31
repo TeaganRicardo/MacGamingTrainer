@@ -62,16 +62,23 @@ def check_standard_layout_and_workbench() -> None:
             if metric.get("style") == "percent":
                 assert metric.get("resetTitle") == "demonicMahjong.stat.resetMultiplier", metric["id"]
 
-    shortcut_rows = [
-        row["id"]
-        for sec in workbench["sections"]
-        for grp in sec["groups"]
-        if grp["kind"] == "rows"
-        for row in grp["rows"]
-        if row.get("shortcut") is True
-    ]
+    page_shortcut_slots: list[str] = []
+    for sec in workbench["sections"]:
+        for grp in sec["groups"]:
+            if grp["kind"] != "rows":
+                continue
+            for row in grp["rows"]:
+                if row["kind"] == "speed":
+                    page_shortcut_slots.extend(["decreaseGameSpeed", "increaseGameSpeed"])
+                elif row.get("shortcut") is True:
+                    page_shortcut_slots.append(row["id"])
+                paired = row.get("pairedAction")
+                if isinstance(paired, dict) and paired.get("shortcut") is True:
+                    page_shortcut_slots.append(paired["id"])
+    if workbench["session"].get("disableAll") is not None:
+        page_shortcut_slots.append("disableAll")
     slots = workbench["shortcuts"]["slots"]
-    assert set(slots) == set(shortcut_rows) | {"decreaseGameSpeed", "increaseGameSpeed", "disableAll"}
+    assert slots == page_shortcut_slots, (slots, page_shortcut_slots)
 
     bulk_unlocks = {
         "unlockAllCharacters", "maxCharacterLevels", "unlockAllCollections",
