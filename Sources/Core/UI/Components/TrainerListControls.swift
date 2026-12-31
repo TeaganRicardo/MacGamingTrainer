@@ -31,21 +31,17 @@ package struct TrainerResetButton: View {
 }
 
 package struct TrainerSectionButton: View {
-    @Environment(\.trainerTheme) private var theme
-
     let title: String
     let detail: String?
     let icon: TrainerSemanticIcon
-    let selected: Bool
     let compact: Bool
     let action: () -> Void
 
-    package init(title: String, detail: String? = nil, icon: TrainerSemanticIcon, selected: Bool = false,
+    package init(title: String, detail: String? = nil, icon: TrainerSemanticIcon,
          compact: Bool = false, action: @escaping () -> Void) {
         self.title = title
         self.detail = detail
         self.icon = icon
-        self.selected = selected
         self.compact = compact
         self.action = action
     }
@@ -65,15 +61,6 @@ package struct TrainerSectionButton: View {
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .padding(.vertical, compact ? 0 : 6)
             .contentShape(Rectangle())
-            .overlay(alignment: .leading) {
-                if selected {
-                    Capsule()
-                        .fill(theme.accent)
-                        .frame(width: 2, height: 20)
-                        .offset(x: -12)
-                        .allowsHitTesting(false)
-                }
-            }
         }
         .buttonStyle(.plain)
         // Selected sections use only the narrow leading marker. Suppress

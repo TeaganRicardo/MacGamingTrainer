@@ -19,7 +19,7 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
 
     @StateObject private var sectionScroll = TrainerSectionScroll()
-    @ObservedObject var navigation: TrainerSectionNavigation
+    let navigation: TrainerSectionNavigation
     let content: Content
     let feedback: Feedback
 
