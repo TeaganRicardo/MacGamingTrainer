@@ -550,10 +550,8 @@ extension MountedPackParity {
         }
         let theme = TrainerTheme.standard
         func headerHeight(_ width: CGFloat, localization: TrainerLocalizationStore) -> CGFloat {
-            let token = TrainerTextToken(key: "host.connectGame")
             let card = TrainerSidebarCard(descriptor: identity.descriptor, presentation: appearance,
-                connected: false, busy: false, targetRunning: false, operationToken: token,
-                statusToken: token, detailToken: token, selected: false) { EmptyView() }
+                statusIndicator: TrainerGameStatusIndicator(context: context), selected: false) { EmptyView() }
                 .frame(width: width).trainerTheme(theme).environmentObject(localization)
             return NSHostingView(rootView: card).fittingSize.height
         }

@@ -41,21 +41,14 @@ private struct TrainerSidebarDisclosureClip: AnimatableModifier {
     }
 }
 
-struct TrainerSidebarCard<Actions: View>: View {
+struct TrainerSidebarCard<Indicator: View, Actions: View>: View {
     @State private var measuredActionHeight: CGFloat = 0
     @Environment(\.trainerTheme) private var theme
 
     @Environment(\.displayScale) private var displayScale
-    @EnvironmentObject private var localization: TrainerLocalizationStore
     let descriptor: GameModuleDescriptor
     let presentation: TrainerGamePresentation
-    let connected: Bool
-    let busy: Bool
-    let preserveStatusColor: Bool
-    let targetRunning: Bool
-    let operationToken: TrainerTextToken
-    let statusToken: TrainerTextToken
-    let detailToken: TrainerTextToken
+    let statusIndicator: Indicator
     let selected: Bool
     let onSelect: () -> Void
     let actions: Actions
@@ -63,58 +56,17 @@ struct TrainerSidebarCard<Actions: View>: View {
     init(
         descriptor: GameModuleDescriptor,
         presentation: TrainerGamePresentation,
-        connected: Bool,
-        busy: Bool,
-        preserveStatusColor: Bool = false,
-        targetRunning: Bool,
-        operationToken: TrainerTextToken,
-        statusToken: TrainerTextToken,
-        detailToken: TrainerTextToken,
+        statusIndicator: Indicator,
         selected: Bool = true,
         onSelect: @escaping () -> Void = {},
         @ViewBuilder actions: () -> Actions
     ) {
         self.descriptor = descriptor
         self.presentation = presentation
-        self.connected = connected
-        self.busy = busy
-        self.preserveStatusColor = preserveStatusColor
-        self.targetRunning = targetRunning
-        self.operationToken = operationToken
-        self.statusToken = statusToken
-        self.detailToken = detailToken
+        self.statusIndicator = statusIndicator
         self.selected = selected
         self.onSelect = onSelect
         self.actions = actions()
-    }
-
-    private var statusHelp: String {
-        let lines = busy
-            ? [localization.string(operationToken), localization.string(statusToken), localization.string(detailToken)]
-            : [localization.string(statusToken), localization.string(detailToken)]
-        return lines.joined(separator: "\n")
-    }
-
-    // A short setting write reserves input, not the connection. The
-    // operation still belongs in the help.
-    private var showsBusyColor: Bool { busy && !preserveStatusColor }
-
-    private var statusColor: Color {
-        if showsBusyColor { return theme.info }
-        if connected { return theme.success }
-        if targetRunning { return theme.warning }
-        return theme.inactive
-    }
-
-    private var statusIndicator: some View {
-        Circle()
-            .fill(statusColor)
-            .frame(width: 8, height: 8)
-            .frame(width: theme.sidebarTrailingColumnWidth, height: 12)
-            .animation(TrainerMotion.animation(.transientFeedback), value: showsBusyColor)
-            .animation(TrainerMotion.animation(.transientFeedback), value: connected)
-            .animation(TrainerMotion.animation(.transientFeedback), value: targetRunning)
-            .help(statusHelp)
     }
 
     var body: some View {

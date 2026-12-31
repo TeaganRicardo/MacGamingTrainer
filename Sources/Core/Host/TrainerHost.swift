@@ -233,10 +233,7 @@ struct TrainerHostSidebarCard: View {
         let pause = model.hostActionPause
         TrainerSidebarCard(
             descriptor: context.identity.descriptor, presentation: context.identity.presentation(),
-            connected: model.connected, busy: context.backendStatus.busy, preserveStatusColor: pause?.preservesStatusColor == true,
-            targetRunning: context.services.targetObservation.isRunning,
-            operationToken: context.backendStatus.operation, statusToken: model.connectionStatus.title,
-            detailToken: model.connectionDetailText, selected: selected, onSelect: onSelect
+            statusIndicator: TrainerGameStatusIndicator(context: context), selected: selected, onSelect: onSelect
         ) {
             context.connectionStatusCard(onLaunch: launchAction)
                 .environment(\.trainerActionPause, pause)
