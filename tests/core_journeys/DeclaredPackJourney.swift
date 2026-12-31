@@ -949,6 +949,19 @@ struct DeclaredPackJourney {
             editor.insertText(value, replacementRange: editor.selectedRange())
             return editor
         }
+        // Idle readings are binding defaults. Keep the actual native field
+        // and its previous reading when focus and a refresh race in one turn.
+        for value in [67, 68] {
+            reportHealth(value)
+            guard field("Health.current", in: host) === amount, amount.stringValue == String(value) else {
+                fail("A live reading replaced its editor or remained one report behind")
+            }
+        }
+        let immediate = editHealth("81")
+        reportHealth(69)
+        guard amount.currentEditor() === immediate, immediate.string == "81" else { fail("The first refresh stole focus") }
+        immediate.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        wait("Escape catches the first refreshed reading") { amount.currentEditor() == nil && amount.stringValue == "69" }
         let healthEditor = editHealth("77")
         reportHealth(71)
         reportHealth(72)
