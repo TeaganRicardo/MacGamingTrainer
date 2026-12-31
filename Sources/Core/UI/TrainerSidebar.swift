@@ -1,8 +1,6 @@
 import SwiftUI
 
-// A measured numeric target lets SwiftUI interpolate the actual accordion
-// geometry. Switching Frame(height:) between nil and zero snaps immediately
-// even when .animation is present (confirmed in a native AppKit harness).
+// Measure the full action stack even when the card is closed.
 private struct TrainerSidebarActionHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
 
@@ -26,18 +24,22 @@ private struct TrainerSidebarSelection: PreferenceKey, Equatable {
     }
 }
 
-private struct TrainerSidebarDisclosureClip: AnimatableModifier {
-    var visibleHeight: CGFloat
+private extension EnvironmentValues {
+    @Entry var sidebarDisclosure: TrainerSidebarDisclosure?
+}
 
-    var animatableData: CGFloat {
-        get { visibleHeight }
-        set { visibleHeight = newValue }
-    }
+private struct TrainerSidebarDisclosureClip: ViewModifier {
+    let id: String
+    let selected: Bool
+    let height: CGFloat
+    @Environment(\.sidebarDisclosure) private var disclosure
 
     func body(content: Content) -> some View {
+        let fraction = disclosure?.fraction(of: id) ?? (selected ? 1 : 0)
         content
-            .frame(height: max(0, visibleHeight), alignment: .top)
+            .frame(height: height * fraction, alignment: .top)
             .clipped()
+            .opacity(fraction)
     }
 }
 
@@ -95,8 +97,10 @@ struct TrainerSidebarCard<Indicator: View, Actions: View>: View {
             .buttonStyle(.plain)
             .focusable(true, interactions: .activate)
             .focusEffectDisabled()
+            .trainerGameOrderActions()
             .accessibilityIdentifier("host.game.\(descriptor.id)")
             .padding(.horizontal, theme.sidebarCardPadding)
+            .trainerGameDragHeader(selected)
             // Keep the action tree alive. Measure its intrinsic size outside
             // the clipping modifier so closed cards still know their target
             // height. Only the numeric reveal and opacity animate; the header
@@ -115,11 +119,8 @@ struct TrainerSidebarCard<Indicator: View, Actions: View>: View {
                                                value: geometry.size.height)
                     }
                 }
-                .modifier(TrainerSidebarDisclosureClip(
-                    visibleHeight: selected ? measuredActionHeight : 0
-                ))
-                .opacity(selected ? 1 : 0)
-                .animation(TrainerMotion.animation(.disclosure), value: selected)
+                .modifier(TrainerSidebarDisclosureClip(id: descriptor.id, selected: selected,
+                                                       height: measuredActionHeight))
                 .onPreferenceChange(TrainerSidebarActionHeightKey.self) { height in
                     guard height.isFinite, height > 0,
                           abs(height - measuredActionHeight) > 0.5 else { return }
@@ -185,10 +186,14 @@ private struct TrainerSidebarViewport: Layout {
 struct TrainerSidebar<Card: View>: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
+    @State private var disclosure: TrainerSidebarDisclosure
+    let selection: String?
     let heightLimit: CGFloat
     let card: Card
 
-    init(heightLimit: CGFloat, @ViewBuilder card: () -> Card) {
+    init(selection: String?, heightLimit: CGFloat, @ViewBuilder card: () -> Card) {
+        _disclosure = State(initialValue: TrainerSidebarDisclosure(selection))
+        self.selection = selection
         self.heightLimit = heightLimit
         self.card = card()
     }
@@ -217,5 +222,8 @@ struct TrainerSidebar<Card: View>: View {
         }
         .frame(width: theme.sidebarWidth)
         .trainerSurface(.sidebar)
+        .environment(\.sidebarDisclosure, disclosure)
+        .onChange(of: selection) { _, id in disclosure.select(id) }
+        .onDisappear { disclosure.finish() }
     }
 }

@@ -5,6 +5,9 @@ import SwiftUI
 /// Change one measurement input at a time, without replacing any of the layouts or their children.
 @MainActor
 func verifyMeasuredLayoutReflow() {
+    verifyInitialPopupStyles()
+    verifyEmptyPopupSizes()
+
     final class Values: ObservableObject {
         @Published var width: CGFloat = 620
         @Published var badge: CGFloat = 0
@@ -115,4 +118,83 @@ func verifyMeasuredLayoutReflow() {
     waitWindow(host, message: "returning to the original content restores every frame") { names.map(frame) == initial }
     check(names.allSatisfy { find($0, in: host) === controls[$0] } && field.currentEditor() === editor
           && editor.string == "007", "reflow replaced controls or the active draft")
+}
+
+@MainActor
+private func verifyEmptyPopupSizes() {
+    func panel(_ title: String?) -> some View {
+        VStack {
+            ForEach(0..<3, id: \.self) { index in
+                let value = index == 2 ? "没有匹配项目" : (index == 1 ? title : nil)
+                let label = TrainerPopupLabel(primary: value ?? "—")
+                let active = index == 1 && title != nil
+                TrainerNestedPopupButton(title: label, entries: active
+                    ? [.item(id: "first", label: label, enabled: true, selected: true)] : [],
+                    menuTitle: "popup.\(index)", onSelect: { _ in })
+                    .disabled(!active)
+                    .fixedSize()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 620, height: 180),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: panel(nil))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func find(_ index: Int, in view: NSView) -> NSPopUpButton? {
+        if let popup = view as? NSPopUpButton, popup.identifier?.rawValue == "popup.\(index)" { return popup }
+        return view.subviews.lazy.compactMap { find(index, in: $0) }.first
+    }
+    waitWindow(host, message: "mounted empty controls") { (0..<3).allSatisfy { find($0, in: host) != nil } }
+    let controls = (0..<3).map { find($0, in: host)! }
+    func nativeSizes() -> Bool {
+        controls.allSatisfy { abs($0.frame.width - $0.intrinsicContentSize.width) <= 1
+            && abs($0.frame.height - $0.intrinsicContentSize.height) <= 1 }
+    }
+    let dash = controls[0].frame.size
+    check(nativeSizes() && controls[1].frame.size == dash && controls[2].frame.width > dash.width,
+          "a different disabled title used the empty placeholder size")
+    host.rootView = panel("An actual selected option")
+    waitWindow(host, message: "selection takes its native width after attachment") {
+        nativeSizes() && controls[1].isEnabled && controls[1].indexOfSelectedItem == 0
+            && controls[1].frame.width > dash.width && controls[0].frame.size == dash
+    }
+    host.rootView = panel(nil)
+    waitWindow(host, message: "return to native disabled, empty width") {
+        nativeSizes() && !controls[1].isEnabled && controls[1].numberOfItems == 0 && controls[1].frame.size == dash
+    }
+}
+
+/// Even an opted-in empty popup must take its own size if its style changed
+/// between creation and the first unattached measurement.
+@MainActor
+private func verifyInitialPopupStyles() {
+    func verify(_ name: String, _ change: (TrainerPopupDescriptionButton, NSMenuItem) -> Void) {
+        let button = TrainerPopupDescriptionButton(frame: .zero, pullsDown: false)
+        button.canShareInitialPlaceholder = true
+        button.font = .systemFont(ofSize: NSFont.systemFontSize)
+        button.isEnabled = false
+        guard let cell = button.cell as? NSPopUpButtonCell else { fail("missing popup cell") }
+        cell.usesItemFromMenu = false
+        let item = NSMenuItem(title: "—", action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.attributedTitle = NSAttributedString(string: "—", attributes: [
+            .font: button.font!, .foregroundColor: NSColor.disabledControlTextColor
+        ])
+        cell.menuItem = item
+        change(button, item)
+        let measured = button.layoutSize
+        check(measured == button.intrinsicContentSize, "\(name) borrowed the wrong native popup size")
+    }
+    verify("standard") { _, _ in }
+    verify("title font") { _, item in
+        item.attributedTitle = NSAttributedString(string: "—", attributes: [.font: NSFont.systemFont(ofSize: 30)])
+    }
+    verify("item image") { _, item in item.image = NSImage(size: NSSize(width: 40, height: 20)) }
+    verify("bezel") { button, _ in button.bezelStyle = .smallSquare }
+    verify("border") { button, _ in button.isBordered = false }
+    verify("arrow") { button, _ in (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow }
 }

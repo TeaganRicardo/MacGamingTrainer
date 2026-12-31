@@ -14,13 +14,51 @@ package final class TrainerPopupDescriptionButton: NSPopUpButton {
     weak var descriptionHover: TrainerPopupDescriptionHover?
     private var descriptionTracking: NSTrackingArea?
     private var measuredSize: NSSize?
+    var canShareInitialPlaceholder = false
+
+    private static let standardFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    private static let standardDash = NSAttributedString(string: "—", attributes: [
+        .font: standardFont, .foregroundColor: NSColor.disabledControlTextColor
+    ])
+
+    private struct Placeholder {
+        let appearance: NSAppearance.Name
+        let direction: NSUserInterfaceLayoutDirection
+        let size: NSSize
+    }
+    private static var placeholder: Placeholder?
 
     // Row layout proposes multiple widths for the same closed title.
     // AppKit invalidates its natural size when the cell or font changes.
     var layoutSize: NSSize {
         if let measuredSize { return measuredSize }
-        let size = intrinsicContentSize
+        let size = canShareInitialPlaceholder ? initialSize() : intrinsicContentSize
+        canShareInitialPlaceholder = false
         measuredSize = size
+        return size
+    }
+
+    // A page first creates many identical disabled, empty popups. Ask AppKit
+    // once for their shared dash before attachment. Every later invalidation
+    // and every attached control still measures its own native cell.
+    private func initialSize() -> NSSize {
+        guard window == nil, !isEnabled, numberOfItems == 0, controlSize == .regular, font == Self.standardFont,
+              isBordered, bezelStyle == .rounded, !pullsDown, image == nil,
+              let cell = cell as? NSPopUpButtonCell, !cell.usesItemFromMenu, cell.arrowPosition == .arrowAtBottom,
+              let item = cell.menuItem, !item.isEnabled, item.image == nil,
+              item.attributedTitle?.isEqual(to: Self.standardDash) == true else {
+            return intrinsicContentSize
+        }
+        if let cached = Self.placeholder, cached.appearance == effectiveAppearance.name,
+           cached.direction == userInterfaceLayoutDirection {
+            return cached.size
+        }
+        let size = intrinsicContentSize
+        if Self.placeholder == nil {
+            DispatchQueue.main.async { Self.placeholder = nil }
+        }
+        Self.placeholder = Placeholder(appearance: effectiveAppearance.name,
+                                       direction: userInterfaceLayoutDirection, size: size)
         return size
     }
 
@@ -49,6 +87,10 @@ package final class TrainerPopupDescriptionButton: NSPopUpButton {
 
     package override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window != nil {
+            canShareInitialPlaceholder = false
+            measuredSize = nil
+        }
         descriptionHover?.ownerWindowChanged()
     }
 

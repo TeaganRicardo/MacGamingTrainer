@@ -107,6 +107,9 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
 
     package func makeNSView(context: Context) -> NSPopUpButton {
         let button = TrainerPopupDescriptionButton(frame: .zero, pullsDown: false)
+        // Only controls created here with an unavailable empty menu may share
+        // the first measurement. The native cell verifies the final styling.
+        button.canShareInitialPlaceholder = !enabled && entries.isEmpty
         button.descriptionHover = context.coordinator.descriptionHover
         context.coordinator.descriptionHover.button = button
         button.controlSize = .regular
