@@ -96,26 +96,6 @@ static inline bool lop_stats_sample(const LOPStatsAPI *api, LOPStatsOwner owner,
     return true;
 }
 
-// Idle lifecycle detection requires the very same live, nonzero HP witness
-// as a complete sample. Other gauges are optional and cannot change readiness.
-static inline bool lop_stats_read_health(const LOPStatsAPI *api, void *player, LOPStats *stats) {
-    if (!stats) return false;
-    *stats = (LOPStats){0};
-    LOPStatsOwner owner;
-    if (!lop_stats_owner(api, player, &owner) || !api->get_stat_info ||
-        !lop_stats_sample_one(api, owner, 0, &stats->values[0])) return false;
-    stats->valid = 1;
-    return true;
-}
-
-static inline bool lop_stats_read(const LOPStatsAPI *api, void *player, LOPStats *stats) {
-    if (!stats) return false;
-    *stats = (LOPStats){0};
-    LOPStatsOwner owner;
-    return lop_stats_owner(api, player, &owner) && api->get_stat_info &&
-           lop_stats_sample(api, owner, stats);
-}
-
 static inline bool lop_stats_same_owner(const LOPStatsAPI *api, void *player, LOPStatsOwner owner) {
     LOPStatsOwner fresh;
     return lop_stats_owner(api, player, &fresh) && fresh.component == owner.component && fresh.list == owner.list;

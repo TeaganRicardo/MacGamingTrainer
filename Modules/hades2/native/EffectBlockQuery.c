@@ -13,7 +13,6 @@
 #endif
 
 #define EXPORT __attribute__((visibility("default")))
-#define LIBRARY_ABI 3
 #define QUERY_ABI 1
 #define MAX_BLOCKS 256
 #define MAX_BUCKETS 4096
@@ -499,8 +498,6 @@ static int configure(uintptr_t targetHeaderBase, const char **stage) {
     return rejectedAt(stage, "unsupported_platform", INSTALL_TARGET_HEADER);
 #endif
 }
-
-EXPORT uint32_t MGTNativeEffectQueryABI(void) { return LIBRARY_ABI; }
 
 /* Pure static failure text copied within the existing leased expression. */
 EXPORT const char *MGTNativeEffectQueryStatusMessage(int status) {

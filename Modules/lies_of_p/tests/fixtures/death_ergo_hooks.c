@@ -150,8 +150,6 @@ static void run(LOPDeathErgoTicket t,bool want,unsigned queries,unsigned tails){
 int main(void) {
     LOPDeathErgoTicket t;
     setup();t=capture(true);assert(t.owner.token==17&&t.manager==7&&t.data==6);normal_reset();run(t,true,1,2);
-    // Old marker/pending amounts survive; wallet is not a newly duplicated drop.
-    assert(lop_death_ergo_observation_matches((LOPDeathErgoObservation){500,wallet,pending,new_drop,old_marker,40,marker,true,true}));
     assert(!session.token&&!lop_event_binding.token);
     // Reusing the copied ticket after a fake same-object flag ABA is refused,
     // even though the original always executes again.

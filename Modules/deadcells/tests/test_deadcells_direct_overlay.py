@@ -178,7 +178,6 @@ def _make_synthetic_bytecode() -> Bytecode:
         fn_regs = [tIndex(r) for r in (regs if regs is not None else [ret_type])]
         dbg = DebugInfo(encode_debug_pairs([(0, i + 1) for i in range(len(fn_ops))]), len(fn_ops))
         fn = Function(tIndex(ft), VarInt(findex), fn_regs, fn_ops, dbg, [])
-        code._fn_index_by_findex[findex] = len(code.functions)
         code._fn_by_findex[findex] = fn
         code.functions.append(fn)
         return fn
@@ -273,7 +272,6 @@ def _make_hotpatch_bytecode() -> tuple[bytes, bytes]:
         dbg = DebugInfo(encode_debug_pairs([(0, i + 1) for i in range(len(ops))]), len(ops))
         fn = Function(tIndex(type_index), VarInt(findex), [tIndex(r) for r in regs], ops, dbg, [])
         code._fn_by_findex[findex] = fn
-        code._fn_index_by_findex[findex] = len(code.functions)
         code.functions.append(fn)
 
     add_fn(0, t_boot_fun, [1], [Opcode("Int", {"dst": Reg(0), "ptr": VarInt(0)}),

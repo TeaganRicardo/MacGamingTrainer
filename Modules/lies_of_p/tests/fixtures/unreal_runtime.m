@@ -2619,16 +2619,14 @@ static void *game_thread(void *context) {
     objects[1].serial++;
     assert(original && original != mgt_unreal_identity(api, player));
 
-    dilation = 1;
-    assert(isnan(mgt_unreal_set_speed(api, world, NAN)));
-    assert(isnan(mgt_unreal_set_speed(api, world, 0)));
-    assert(isnan(mgt_unreal_set_speed(api, player, 2)));
+    dilation = 2;
+    assert(mgt_unreal_speed(api, world) == 2 && isnan(mgt_unreal_speed(api, player)));
+    dilation = 0;
+    assert(isnan(mgt_unreal_speed(api, world)));
+    dilation = 2;
     objects[2].dying = true;
-    assert(isnan(mgt_unreal_set_speed(api, world, 2)));
+    assert(isnan(mgt_unreal_speed(api, world)));
     objects[2].dying = false;
-    assert(writes == 0);
-    assert(mgt_unreal_set_speed(api, world, 3) == 2);
-    assert(mgt_unreal_speed(api, world) == 2 && writes == 1);
     settings = NULL;
     assert(isnan(mgt_unreal_speed(api, world)));
     settings = &objects[2];

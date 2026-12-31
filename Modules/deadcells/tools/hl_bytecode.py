@@ -616,7 +616,6 @@ class Bytecode:
         self.constants: list[tuple[int, list[int]]] = []
         self.section_offsets: dict[str, int] = {}
         self._fn_by_findex: dict[int, Function] = {}
-        self._fn_index_by_findex: dict[int, int] = {}
         self._func_names: dict[int, str] | None = None
         self._int_index: dict[int, int] = {}
         self._string_index: dict[str, int] = {}
@@ -713,7 +712,6 @@ class Bytecode:
             fn = Function(fn_type, findex, regs, ops, DebugInfo(debug_raw, nops), assigns)
             code.functions.append(fn)
             code._fn_by_findex[findex.value] = fn
-            code._fn_index_by_findex[findex.value] = i
         offsets[f"function {nfunctions}"] = r.pos
 
         offsets["constants"] = r.pos
@@ -729,9 +727,6 @@ class Bytecode:
 
     def fn(self, findex: int) -> Function:
         return self._fn_by_findex[findex]
-
-    def fn_index(self, findex: int) -> int:
-        return self._fn_index_by_findex[findex]
 
     def add_i32(self, value: int) -> VarInt:
         existing = self._int_index.get(value)

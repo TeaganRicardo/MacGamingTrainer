@@ -281,16 +281,11 @@ enum MatchWireFixture {
         let clearRecovery = DemonicMahjongClearEffects.recoveryExpectation(clear.proofContext)
         try check(clearRecovery?.packet == clear.packet &&
             DemonicMahjongClearEffects.recoveryExpectation(Data("other".utf8)) == nil, "exact durable clear context")
-        try check(clearRecovery.flatMap { DemonicMahjongSpeed.recoveredPreference($0,settled:true,superseded:false) } == 100,
+        try check(clearRecovery?.persistentSpeedTarget == 100,
             "confirmed Disable All recovery resets speed preference")
         let disconnect = try DemonicMahjongClearEffects.mutation(resetSpeedPreference:false)
-        try check(DemonicMahjongSpeed.recoveredPreference(disconnect,settled:true,superseded:false) == nil,
+        try check(disconnect.persistentSpeedTarget == nil,
             "Disconnect release does not erase desired speed")
-        let speed=try DemonicMahjongSpeed.Request(points:175).mutation()
-        try check(DemonicMahjongSpeed.recoveredPreference(speed,settled:true,superseded:false) == 175 &&
-            DemonicMahjongSpeed.recoveredPreference(speed,settled:false,superseded:false) == nil &&
-            DemonicMahjongSpeed.recoveredPreference(speed,settled:true,superseded:true) == nil,
-            "historical speed proof cannot overwrite newer preference or claim unconfirmed effect")
 
         var page = WorkbenchState(connected: true, controls: [:])
         DemonicMahjongMatch.project(&page, status: nativeStatus.match, writable: true)

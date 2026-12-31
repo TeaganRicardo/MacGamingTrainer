@@ -1,6 +1,5 @@
 """Pinned native quality edit for an already-resolved live equipment item."""
 
-NORMAL_QUALITY = 0
 MAX_ORDINARY_QUALITY = 3
 GET_UPGRADE_LEVEL = 488
 LEGENDARY_AFFIX = 1560

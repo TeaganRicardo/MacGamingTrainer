@@ -34,7 +34,7 @@
 #include "MailboxExports.h"
 #include "SupportedBuildIdentity.h"
 
-#if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && defined(__x86_64__) && !defined(MGT_MAILBOX_PORTABLE_TEST))
+#if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && defined(__x86_64__))
 #if !defined(MGT_MAILBOX_RUNTIME_TEST)
 #include <dlfcn.h>
 #include <mach-o/dyld.h>

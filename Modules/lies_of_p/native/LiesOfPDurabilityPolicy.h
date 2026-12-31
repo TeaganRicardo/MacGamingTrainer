@@ -103,23 +103,4 @@ static inline int32_t lop_durability_abnormal_cost(const LOPDurabilityPolicyAPI 
 typedef void (*LOPDurabilityNormalOriginal)(void *, int32_t, bool, bool *, void *);
 typedef void (*LOPDurabilityAbnormalOriginal)(void *, int32_t);
 
-static inline void lop_durability_dispatch_normal(LOPDurabilityNormalOriginal original,
-                                                   const LOPDurabilityPolicyAPI *api,
-                                                   bool enabled, LOPDurabilityOwner owner,
-                                                   LOPDurabilityAdmission admission,
-                                                   void *item, int32_t cost, bool can_break,
-                                                   bool *consumed, void *weapon) {
-    original(item, lop_durability_normal_cost(api, enabled, owner, admission,
-                                             item, cost, consumed, weapon),
-             can_break, consumed, weapon);
-}
-
-static inline void lop_durability_dispatch_abnormal(LOPDurabilityAbnormalOriginal original,
-                                                     const LOPDurabilityPolicyAPI *api,
-                                                     bool enabled, LOPDurabilityOwner owner,
-                                                     LOPDurabilityAdmission admission,
-                                                     void *item, int32_t cost) {
-    original(item, lop_durability_abnormal_cost(api, enabled, owner, admission, item, cost));
-}
-
 #endif

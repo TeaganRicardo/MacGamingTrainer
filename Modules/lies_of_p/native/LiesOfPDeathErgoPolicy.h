@@ -76,38 +76,4 @@ static inline bool lop_death_ergo_protection(LOPDeathErgoOwner owner,
     return lop_death_ergo_current(owner,event) ? true : native_result;
 }
 
-// Future observed-receipt criterion, not a synthetic death and not proof of
-// real qualification. The protected branch still executes native
-// ForceAcquisitionDropErgo and SetPlayerErgoDropData, validated location, HUD,
-// original death count/world/respawn events. At 0x1015807b4 w23=true selects
-// zero CURRENT wallet contribution; pending native drops (w20) still pass to
-// SetPlayerErgoDropData. Existing marker is natively transformed (minimum 1
-// when prior amount >0) and combined with that pending amount. Do NOT force
-// old marker to zero, replay pickup, manually restore currency or guess its
-// native decay. No absolute no-drop promise if pending/old marker exists.
-// Inputs must be independent observations of the SAME completed death/save,
-// including the actual old-marker remainder BEFORE addition (not inferred
-// from marker_after). No state is written by this criterion.
-typedef struct {
-    int32_t wallet_before;
-    int32_t wallet_after;
-    int32_t pending_native_amount;
-    int32_t native_new_drop_input;
-    int32_t marker_before;
-    int32_t native_marker_remainder;
-    int32_t marker_after;
-    bool confirmed_same_death_and_save;
-    bool original_normal_death_completed;
-} LOPDeathErgoObservation;
-
-static inline bool lop_death_ergo_observation_matches(LOPDeathErgoObservation o) {
-    if (!o.confirmed_same_death_and_save || !o.original_normal_death_completed ||
-        o.wallet_before <= 0 || o.wallet_before > LOP_DEATH_ERGO_WALLET_MAX ||
-        o.wallet_after != o.wallet_before || o.pending_native_amount < 0 ||
-        o.native_new_drop_input != o.pending_native_amount || o.marker_before < 0 ||
-        (o.marker_before == 0 ? o.native_marker_remainder != 0 : o.native_marker_remainder <= 0)) return false;
-    int64_t marker = (int64_t)o.native_marker_remainder + o.pending_native_amount;
-    return marker >= 0 && marker <= INT32_MAX && o.marker_after == marker;
-}
-
 #endif

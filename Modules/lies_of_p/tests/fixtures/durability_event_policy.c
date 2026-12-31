@@ -81,14 +81,14 @@ static LOPDurabilityOwner reset(void) {
 
 static void normal(LOPDurabilityOwner owner, bool enabled, LOPDurabilityAdmission event,
                    Item *item, int32_t cost, bool can_break, bool *out, Weapon *weapon) {
-    lop_durability_dispatch_normal(normal_original, &api, enabled, owner, event,
-                                  item, cost, can_break, out, weapon);
+    normal_original(item, lop_durability_normal_cost(&api, enabled, owner, event, item, cost, out, weapon),
+                    can_break, out, weapon);
     assert(witness.normal_calls == 1 && witness.abnormal_calls == 0);
     assert(witness.seen_item == item && witness.seen_break == can_break &&
            witness.seen_output == out && witness.seen_weapon == weapon);
 }
 static void ab(LOPDurabilityOwner owner, bool enabled, LOPDurabilityAdmission event, Item *item, int32_t cost) {
-    lop_durability_dispatch_abnormal(abnormal_original, &api, enabled, owner, event, item, cost);
+    abnormal_original(item, lop_durability_abnormal_cost(&api, enabled, owner, event, item, cost));
     assert(witness.abnormal_calls == 1 && witness.normal_calls == 0 && witness.seen_item == item);
 }
 
