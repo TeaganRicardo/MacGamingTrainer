@@ -19,10 +19,11 @@ package struct TrainerGamePages: View {
 
     private var sidebar: some View {
         TrainerSidebar(heightLimit: compact.contains(.vertical) ? minimumHeight : theme.contentMinHeight) {
-            ForEach(application.contexts) { context in
+            ForEach(application.sidebarGames) { context in
                 TrainerHostSidebarCard(context: context, selected: context.id == application.selectedGameID) { [weak context] in
                     if let context { application.selectFromSidebar(context) }
                 }
+                .trainerOrderableGame(context, in: application)
                 .disabled(context.id == application.stoppingGameID)
                 // Another version of a game keeps its ID but is a new page.
                 .id(ObjectIdentifier(context))
