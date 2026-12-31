@@ -71,7 +71,7 @@ final class DeadCellsWorker: WorkerAdapter {
     }
 
     private func dispatch(_ command: String, params: [String: Any]) throws -> WorkerReply {
-        if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
+        if command.hasPrefix("save_editor_") {
             do {
                 return WorkerReply(try saves.dispatch(command, params: params))
             } catch let failure as WorkerFailure where command == SelectedWorkerCommand.saveEditorTarget.rawValue

@@ -43,10 +43,6 @@ final class RetentionWorker: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        try dispatch(request).wireResponse
-    }
-
-    private func dispatch(_ request: WorkerInvocation) throws -> WorkerReply {
         let command = request.command, params = request.moduleParameters(), requestID = request.id
         let wire = ["id": requestID, "command": command, "params": request.params.mapValues(\.foundation)] as [String: Any]
         try trace.write(contentsOf: JSONSerialization.data(withJSONObject: wire) + Data([10]))
@@ -70,7 +66,7 @@ final class RetentionWorker: WorkerAdapter {
             nextListing = params
         case "core.save.list" where nextListing != nil:
             defer { nextListing = nil }
-            return WorkerReply(nextListing!)
+            return WorkerReply(nextListing!).wireResponse
         case "fixture.seed_later_version":
             // What a later version may leave in the same data folder.
             let backup = try service.backup()
@@ -84,15 +80,15 @@ final class RetentionWorker: WorkerAdapter {
         case "fixture.observe_policy":
             _ = try service.configureRetention(["maxCount": 9, "maxBytes": 8 * 1024 * 1024])
         default:
-            let result = try saves.dispatch(command, params: params)
+            let result = try service.managementReply(command, fields: request.params)
             // Allow the actual sheet to show its pending or optimistic state.
             if command == "core.save.rename" { Thread.sleep(forTimeInterval: 0.35) }
             if command == "core.save.set_retention" || command == "core.save.protect" {
                 Thread.sleep(forTimeInterval: 0.25)
             }
-            return WorkerReply(result)
+            return result
         }
-        return WorkerReply([:])
+        return WorkerReply([:]).wireResponse
     }
 
     func close() {

@@ -143,7 +143,7 @@ final class ReferenceWorker: WorkerAdapter {
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
-        if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
+        if command.hasPrefix("save_editor_") {
             return WorkerReply(try saves.dispatch(command, params: params))
         }
         switch SelectedWorkerCommand(rawValue: command) {

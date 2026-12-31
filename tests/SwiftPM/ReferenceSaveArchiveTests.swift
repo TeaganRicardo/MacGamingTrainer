@@ -308,7 +308,7 @@ final class ReferenceSaveArchiveTests: XCTestCase {
             try require(f.rows().count == 3, "configuring pruned before a verified edit")
             let reloaded = try CoreSaveService(gameID: f.service.gameID, spec: f.service.spec,
                                                dataDirectory: f.service.dataDirectory, home: f.home, running: { false })
-            try require((reloaded.listState()["retention"] as? SaveObject)?["maxCount"] as? Int == 1, "policy reload")
+            try require(reloaded.manage(.list).observation?.retention["maxCount"] as? Int == 1, "policy reload")
             _ = try f.replace(14)
             try require(f.rows().count == 1, "next verified edit did not apply policy")
             let previous = try Data(contentsOf: f.policy)
@@ -323,10 +323,10 @@ final class ReferenceSaveArchiveTests: XCTestCase {
             try require(f.rows().count == 2, "malformed policy authorized pruning")
             try require((written["retention"] as? SaveObject)?["warning"] as? String == "policy_invalid",
                         "invalid policy warning")
-            try require((f.service.listState()["retention"] as? SaveObject)?["policyValid"] as? Bool == false,
+            try require(f.service.manage(.list).observation?.retention["policyValid"] as? Bool == false,
                         "malformed policy reported valid")
             try f.configure(3, 4096)
-            let repaired = try f.service.listState()["retention"] as! SaveObject
+            let repaired = try XCTUnwrap(f.service.manage(.list).observation).retention
             try require(repaired["policyValid"] as? Bool == true && repaired["maxCount"] as? Int == 3
                         && repaired["maxBytes"] as? Int == 4096, "explicit repair")
             if geteuid() != 0 {
@@ -341,7 +341,7 @@ final class ReferenceSaveArchiveTests: XCTestCase {
                 try require(Data(contentsOf: f.policy) == original, "denied read changed the policy")
                 try f.assertNoStagedPolicy()
                 try f.configure(2, 8192)
-                try require((f.service.listState()["retention"] as? SaveObject)?["maxCount"] as? Int == 2,
+                try require(f.service.manage(.list).observation?.retention["maxCount"] as? Int == 2,
                             "policy was not writable after access recovered")
             }
         }
@@ -432,10 +432,10 @@ final class ReferenceSaveArchiveTests: XCTestCase {
 
             _ = try open(initial, gold: initialGold)
             let result = try store.manage(.restore(id: checkpoint.id, preserveCurrent: true))
-            let receipt = result["operation"] as! SaveObject
+            let receipt = try XCTUnwrap(result.operation)
             let previous = receipt["previousSnapshotId"] as! String
             XCTAssertTrue(receipt["restored"] as? Bool == true && receipt["snapshotId"] as? String == checkpoint.id)
-            XCTAssertTrue((result["snapshots"] as? [SaveObject])?.count == 2)
+            XCTAssertTrue(result.observation?.snapshots.count == 2)
             try Self.require(slot.data() == restored, "Historical restore changed bytes")
             try Self.require(store.read(key, snapshotID: previous) == initial, "Historical restore lost the replaced file")
 

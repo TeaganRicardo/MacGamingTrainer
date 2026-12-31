@@ -119,7 +119,7 @@ func saveWorkspace() throws {
     let session = try worker.hades("save_editor_open", params: ["source": source, "target": target])
     let reviewed = try stage(session, 18)
     precondition(reviewed["count"] as? Int == 1)
-    let backup = try worker.hades("core.save.backup", params: [:])["operation"] as! SaveObject
+    let backup = try worker.service.manage(.backup(name: nil)).operation!
     let backupID = backup["id"] as! String
     let backupSession = try worker.hades("save_editor_open", params: ["snapshotId": backupID, "source": source])
     precondition(session["workspaceId"] as? String != backupSession["workspaceId"] as? String)
@@ -503,10 +503,10 @@ func saveWorkspaceCaptureRace() throws {
     let review = try worker.hades("save_editor_review", params: owner)
     let expectedReview = try JSONSerialization.data(withJSONObject: draft, options: .sortedKeys)
     let actualReview = try JSONSerialization.data(withJSONObject: review, options: .sortedKeys)
-    let state = try worker.service.listState()
-    let checkpoints = state["snapshots"] as! [SaveObject]
+    let state = try worker.service.manage(.list).observation!
+    let checkpoints = state.snapshots
     precondition(preserved == foreign && untouchedSettings == settings && actualReview == expectedReview)
-    precondition((state["recoveryPaths"] as! [String]).isEmpty && checkpoints.count == 1)
+    precondition(state.recoveryPaths.isEmpty && checkpoints.count == 1)
     let firstID = checkpoints[0]["id"] as! String
     let captured = try worker.service.read(target, snapshotID: firstID)
     let capturedSettings = try worker.service.read(companionKey, snapshotID: firstID)

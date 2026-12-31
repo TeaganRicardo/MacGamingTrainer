@@ -75,8 +75,7 @@ private func checkProvider() throws {
                                               dataDirectory: backupHome, home: backupHome,
                                               provider: DeadCellsSaveProvider(), running: { false })
         let created = try backupStore.backup(name: nil)
-        let state = try backupStore.listState()
-        let snapshots = state["snapshots"] as! [SaveObject]
+        let snapshots = try backupStore.manage(.list).observation!.snapshots
         precondition(snapshots.count == 1 && snapshots[0]["id"] as? String == created.id)
         precondition(snapshots[0]["valid"] as? Bool == true && snapshots[0]["fileCount"] as? Int == 3)
 

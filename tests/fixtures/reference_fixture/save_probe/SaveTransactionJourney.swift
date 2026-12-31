@@ -66,11 +66,11 @@ import Foundation
             let staged = try service.restore(pinned, preserve: true)
             try require(staged["staged"] as? Bool == true, "restore must remain staged")
             let previous = try replace(12)["previousSnapshotId"] as! String
-            let state = try service.listState()
-            let policy = state["retention"] as! SaveObject
+            let state = try service.manage(.list).observation!
+            let policy = state.retention
             try require(policy["overBudget"] as? Bool == true && policy["minimumCount"] as? Int == 1,
                         "keep the verified floor while a restore is staged")
-            try require(state["pendingRestoreSnapshotIds"] as? [String] == [pinned], "lost staged restore pin")
+            try require(state.pendingRestoreSnapshotIds == [pinned], "lost staged restore pin")
             try require(Set(service.inventory().map(\.lastPathComponent)) == [pinned, previous],
                         "pinned or newest checkpoint evicted")
 
@@ -93,16 +93,16 @@ import Foundation
             return
         }
         if action == "list" || action == "resolve-recovery" || action == "cancel-staged" {
-            let state: SaveObject
-            switch action {
-            case "resolve-recovery":
+            if action == "resolve-recovery" {
                 try require(service.unresolved(for: [key]).isEmpty, "restored bytes still block this target")
-                state = try service.listState()
-            case "cancel-staged":
-                state = try service.manage(.cancelStaged)
-            default:
-                state = try service.listState()
             }
+            let result = try service.manage(action == "cancel-staged" ? .cancelStaged : .list)
+            let observed = result.observation!
+            let state: SaveObject = [
+                "snapshots": observed.snapshots, "retention": observed.retention, "storageUsage": observed.storageUsage,
+                "pendingRestore": observed.pendingRestore as Any? ?? NSNull(), "recoveryPaths": observed.recoveryPaths,
+                "operation": result.operation as Any? ?? NSNull(),
+            ]
             FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: state))
             return
         }

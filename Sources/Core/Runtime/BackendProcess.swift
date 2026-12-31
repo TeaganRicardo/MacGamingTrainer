@@ -70,22 +70,6 @@ final class BackendProcess {
         let result: [String: Any]?
         let state: [String: Any]?
         let deferredBody: TrainerJSON.Receipt?
-        // Only the raw-message fixture adapter receives the full projection.
-        let legacyFields: [String: Any]
-    }
-
-    func start(
-        scriptURL: URL,
-        gameID: String,
-        onMessage: @escaping @MainActor @Sendable ([String: Any]) -> Void,
-        onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
-        onStderr: @escaping @MainActor @Sendable (String) -> Void,
-        onTermination: @escaping @MainActor @Sendable (Int32) -> Void,
-        onProfile: (@MainActor @Sendable (String) -> Void)? = nil
-    ) throws {
-        try start(scriptURL: scriptURL, gameID: gameID, onReceipt: { onMessage($0.legacyFields) },
-                  onProtocolError: onProtocolError, onStderr: onStderr, onTermination: onTermination,
-                  onProfile: onProfile, includeLegacyFields: true)
     }
 
     func start(
@@ -97,8 +81,7 @@ final class BackendProcess {
         onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
         onStderr: @escaping @MainActor @Sendable (String) -> Void,
         onTermination: @escaping @MainActor @Sendable (Int32) -> Void,
-        onProfile: (@MainActor @Sendable (String) -> Void)? = nil,
-        includeLegacyFields: Bool = false
+        onProfile: (@MainActor @Sendable (String) -> Void)? = nil
     ) throws {
         guard worker == nil else { return }
         let task = Process()
@@ -120,8 +103,7 @@ final class BackendProcess {
 
         let pipes = BackendPipes(output: stdout.fileHandleForReading, errorOutput: stderr.fileHandleForReading,
             session: session, maxStdoutBufferBytes: maxStdoutBufferBytes, maxStderrBufferBytes: maxStderrBufferBytes,
-            includeLegacyFields: includeLegacyFields, onReceipt: onReceipt, onProtocolError: onProtocolError,
-            onStderr: onStderr, onProfile: onProfile)
+            onReceipt: onReceipt, onProtocolError: onProtocolError, onStderr: onStderr, onProfile: onProfile)
         let writer = writeQueue
         task.terminationHandler = { [weak self] child in
             let status = child.terminationStatus
@@ -326,7 +308,6 @@ private final class BackendPipes: Sendable {
     let session: BackendFileSession
     private let maxStdoutBufferBytes: Int
     private let maxStderrBufferBytes: Int
-    private let includeLegacyFields: Bool
     // BackendClient admits one request at a time. This preference only
     // controls projection, never receipt validation or settlement.
     private let typedReceiptID = Mutex<Data?>(nil)
@@ -344,7 +325,7 @@ private final class BackendPipes: Sendable {
     #endif
 
     init(output: FileHandle, errorOutput: FileHandle, session: BackendFileSession,
-         maxStdoutBufferBytes: Int, maxStderrBufferBytes: Int, includeLegacyFields: Bool,
+         maxStdoutBufferBytes: Int, maxStderrBufferBytes: Int,
          onReceipt: @escaping @MainActor @Sendable (BackendProcess.Received) -> Void,
          onProtocolError: @escaping @MainActor @Sendable (String) -> Void,
          onStderr: @escaping @MainActor @Sendable (String) -> Void,
@@ -354,7 +335,6 @@ private final class BackendPipes: Sendable {
         self.session = session
         self.maxStdoutBufferBytes = maxStdoutBufferBytes
         self.maxStderrBufferBytes = maxStderrBufferBytes
-        self.includeLegacyFields = includeLegacyFields
         self.onReceipt = onReceipt
         self.onProtocolError = onProtocolError
         self.onStderr = onStderr
@@ -621,18 +601,16 @@ private final class BackendPipes: Sendable {
                           framedID.utf8.elementsEqual(decodedID.utf8) else { return nil }
                     return receipt
                 }
-                // Keep legacy game projection off the main actor. Core
+                // Keep game projection off the main actor. Core
                 // typed consumers can use the original body without building
                 // a dictionary; an explicit compatibility read still works.
-                let deferProjection = !includeLegacyFields && admitted?.id.map { id in
+                let deferProjection = admitted?.id.map { id in
                     typedReceiptID.withLock { $0 == Data(id.utf8) }
                 } == true
-                let project = !includeLegacyFields && !deferProjection
                 let receipt = BackendProcess.Received(envelope: admitted, lifecycle: lifecycle, isLifecycle: isLifecycle, payload: payload,
-                    result: project ? body.object("result") : nil,
-                    state: project ? body.object("state") : nil,
-                    deferredBody: deferProjection ? body : nil,
-                    legacyFields: includeLegacyFields ? body.legacyObject : [:])
+                    result: deferProjection ? nil : body.object("result"),
+                    state: deferProjection ? nil : body.object("state"),
+                    deferredBody: deferProjection ? body : nil)
                 let decodedAt = BackendOperationProfile.enabled ? BackendOperationProfile.now() : 0
                 let fileBytes = BackendOperationProfile.enabled ? control?.payloadBytes : nil
                 deliver(receipt, started: started, decodedAt: decodedAt, bytes: (line.count + 1, fileBytes ?? line.count))
