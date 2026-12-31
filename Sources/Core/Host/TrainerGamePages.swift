@@ -6,29 +6,45 @@ package struct TrainerGamePages: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
 
-    package init(application: TrainerApplicationCoordinator) {
+    @Binding private var sidebarVisible: Bool
+    @State private var compact: Axis.Set = []
+    @State private var railWidth = TrainerSidebarDivider.standardRailWidth
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
+    private let minimumHeight: CGFloat = 360
+
+    package init(application: TrainerApplicationCoordinator, sidebarVisible: Binding<Bool> = .constant(true)) {
         self.application = application
+        _sidebarVisible = sidebarVisible
+    }
+
+    private var sidebar: some View {
+        TrainerSidebar(heightLimit: compact.contains(.vertical) ? minimumHeight : theme.contentMinHeight) {
+            ForEach(application.contexts) { context in
+                TrainerHostSidebarCard(context: context, selected: context.id == application.selectedGameID) { [weak context] in
+                    if let context { application.selectFromSidebar(context) }
+                }
+                .disabled(context.id == application.stoppingGameID)
+                // Another version of a game keeps its ID but is a new page.
+                .id(ObjectIdentifier(context))
+            }
+        }
     }
 
     package var body: some View {
-        HStack(spacing: 0) {
-            TrainerSidebar {
-                ForEach(application.contexts) { context in
-                    TrainerHostSidebarCard(context: context, selected: context.id == application.selectedGameID) { [weak context] in
-                        // A retained button may outlive the page or a version with the same ID.
-                        guard let context, !application.terminationRequested, application.selectedGameID != context.id,
-                              application.context(id: context.id) === context else { return }
-                        application.selectedGameID = context.id
-                    }
-                    .disabled(context.id == application.stoppingGameID)
-                    // Another version of a game keeps its ID but is a new page.
-                    .id(ObjectIdentifier(context))
-                }
-            }
-            Rectangle()
-                .fill(theme.separator)
-                .frame(width: 1)
-                .ignoresSafeArea(edges: .top)
+        let hasGames = !application.contexts.isEmpty
+        let shown = sidebarVisible && hasGames
+        let narrow = compact.contains(.horizontal)
+        let fullWidth = theme.sidebarWidth + 1
+        let reserved = shown && !narrow ? fullWidth : (hasGames ? railWidth + 1 : 0)
+        // The workbench minimum is a content size. A permanent vertical
+        // scroller also needs space on the outside of that content.
+        let contentWidth = theme.contentMinWidth + 2 * theme.pagePadding
+        let minimum = hasGames ? NSScrollView.frameSize(
+            forContentSize: NSSize(width: contentWidth, height: minimumHeight),
+            horizontalScrollerClass: nil, verticalScrollerClass: NSScroller.self,
+            borderType: .noBorder, controlSize: .regular, scrollerStyle: scrollerStyle
+        ).width : contentWidth
+        ZStack(alignment: .leading) {
             ZStack(alignment: .topLeading) {
                 if application.contexts.isEmpty {
                     ContentUnavailableView(localization.localized("host.noModules"), systemImage: "gamecontroller")
@@ -36,7 +52,7 @@ package struct TrainerGamePages: View {
                 }
                 ForEach(application.contexts.filter { application.mountedGameIDs.contains($0.id) }) { context in
                     TrainerRetainedGamePage(game: context, selected: context.id == application.selectedGameID)
-                        .frame(minWidth: theme.contentMinWidth + 2 * theme.pagePadding,
+                        .frame(minWidth: minimum,
                                maxWidth: .infinity, maxHeight: .infinity)
                         .disabled(context.id == application.stoppingGameID)
                         .id(ObjectIdentifier(context))
@@ -45,6 +61,46 @@ package struct TrainerGamePages: View {
             // A removed page has lost its text. SwiftUI can keep such a page
             // mounted for good when its removal animates.
             .transaction(value: application.contexts.map(ObjectIdentifier.init)) { $0.animation = nil }
+            // Change the workbench width once. Do not send every sidebar
+            // animation frame through all the AppKit fields and row layouts.
+            .frame(minWidth: minimum)
+            .padding(.leading, reserved)
+            if shown && narrow {
+                Color.black.opacity(0.24)
+                    .contentShape(Rectangle())
+                    .onTapGesture { sidebarVisible = false }
+                    .trainerTextEditingCancelRegion()
+                    .padding(.leading, fullWidth)
+            }
+            if hasGames {
+                HStack(spacing: 0) {
+                    ZStack(alignment: .topLeading) {
+                        if shown {
+                            sidebar.transition(.opacity.combined(with: .offset(x: -12)))
+                        } else {
+                            TrainerGameRail(application: application, width: railWidth)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(TrainerMotion.animation(.disclosure), value: shown)
+                    .frame(width: shown ? theme.sidebarWidth : railWidth, alignment: .leading)
+                    .clipped()
+                    .trainerSurface(.sidebar)
+                    TrainerSidebarDivider(expanded: $sidebarVisible, railWidth: $railWidth)
+                }
+            }
+        }
+        .frame(minHeight: shown ? nil : minimumHeight)
+        // If the user shrank the window while the sidebar was hidden,
+        // reveal it over the page and scroll its cards without resizing.
+        .onGeometryChange(for: Axis.Set.self) { proxy in
+            var axes: Axis.Set = []
+            if proxy.size.width < minimum + fullWidth { axes.insert(.horizontal) }
+            if proxy.size.height < theme.contentMinHeight { axes.insert(.vertical) }
+            return axes
+        } action: { compact = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            scrollerStyle = NSScroller.preferredScrollerStyle
         }
         .trainerSurface(.canvas)
         .background(TrainerGameSelectionFocus(gameID: application.selectedGameID)
