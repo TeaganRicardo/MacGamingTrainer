@@ -52,7 +52,7 @@ struct TrainerTimeWarpRow: View {
         let current = text()
         let unavailable = model.unavailableReason(row)
         let reason = unavailable.map { localization.string($0) }
-        let preserveDraft = model.state?.controls[row.id]?.issue == nil && unavailable == .notReported
+        let preserveDraft = model.reportedControl(row.id)?.issue == nil && unavailable == .notReported
         let hint = row.help.map { localization.string($0) }
         let help = reason ?? [hint, model.speedReadback(row).label(localization)].compactMap { $0 }.joined(separator: " · ")
         let id = "trainer.speed.\(row.id)"

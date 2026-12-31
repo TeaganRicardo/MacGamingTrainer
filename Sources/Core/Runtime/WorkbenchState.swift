@@ -516,9 +516,16 @@ struct WorkbenchState: Codable, Equatable {
     /// A retained choice is a local presentation preference, not an installed
     /// effect. A missing/disabled/frozen option cannot later revive itself.
     func canRetainSelection(_ choice: String, inputID: String) -> Bool {
-        guard connected, let input = controls[inputID], input.issue == nil,
+        Self.canRetainSelection(choice, connected: connected, input: controls[inputID], choices: choices(inputID))
+    }
+
+    /// The rendered picker and the full receipt apply the same eligibility
+    /// rule. A picker observes only its own control and shared option list.
+    static func canRetainSelection(_ choice: String, connected: Bool, input: Control?,
+                                   choices: @autoclosure () -> [Choice]) -> Bool {
+        guard connected, let input, input.issue == nil,
               input.inputEnabled != false, input.latched != true, input.selectionOwner?.isEmpty == false else { return false }
-        return choices(inputID).contains {
+        return choices().contains {
             $0.id.utf8.elementsEqual(choice.utf8) && $0.enabled != false && $0.inputEnabled != false && $0.latched != true && $0.group == nil
         }
     }
