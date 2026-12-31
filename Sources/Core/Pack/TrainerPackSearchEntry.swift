@@ -28,25 +28,22 @@ struct TrainerPackSearchEntry {
         var id: String { "resource.\(editor.id.utf8.count):\(editor.id)\(item.id)" }
     }
 
-    static func resources(_ query: String, workbench: GamePackWorkbench,
+    static func resources(_ input: String, workbench: GamePackWorkbench, index: TrainerPackSearchIndex = .init(),
                           catalog: (GamePackWorkbench.ResourceEditor) -> GamePackWorkbench.ResourceCatalog?,
                           resolving: (String) -> [String]) -> [ResourceMatch] {
-        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let query = TrainerWorkbenchSearch.Query(catalog: input)
         return workbench.sections.flatMap { section in
             section.groups.flatMap { group -> [ResourceMatch] in
-                guard case .resourceEditor(let editor) = group, let inventory = catalog(editor) else { return [] }
-                var items = inventory.items
-                if searching {
-                    // Every item in this editor shares these bilingual aliases.
-                    let aliases = resolving(editor.title) + resolving(section.title)
-                    items = TrainerWorkbenchSearch.matches(query, entries: items) { $0.searchTerms + aliases }
+                guard case .resourceEditor(let editor) = group else { return [] }
+                let items = index.items(matching: query, editorID: editor.id, catalog: catalog(editor)) {
+                    resolving(editor.title) + resolving(section.title)
                 }
                 return items.map { .init(section: section, editor: editor, item: $0) }
             }
         }
     }
 
-    static func matches(_ query: String, workbench: GamePackWorkbench,
+    static func matches(_ input: String, workbench: GamePackWorkbench, index: TrainerPackSearchIndex = .init(),
                         resolving: (String) -> [String]) -> [Self] {
         func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?,
                    _ terms: [String], _ icon: String, _ source: Source) -> Self {
@@ -97,8 +94,46 @@ struct TrainerPackSearchEntry {
                 }
             }
         }
-        guard !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return entries }
-        return TrainerWorkbenchSearch.matches(query,entries:entries) { $0.keys.flatMap(resolving) }
+        let query = TrainerWorkbenchSearch.Query(catalog: input)
+        if query.matchesAll { return entries }
+        return entries.filter { query.matches(index.text(for: $0.id, terms: $0.keys.flatMap(resolving))) }
+    }
+}
+
+/// Each model owns its folded text. Resolve module copy on every search so
+/// replacing a resolver can update a label without changing a declaration ID.
+final class TrainerPackSearchIndex {
+    typealias Catalog = GamePackWorkbench.ResourceCatalog
+    typealias Text = TrainerWorkbenchSearch.Text
+
+    private var controls: [String: (terms: [String], text: Text)] = [:]
+    private var directories: [String: (items: [Catalog.Item], texts: [Text])] = [:]
+
+    fileprivate func text(for id: String, terms: [String]) -> Text {
+        if let current = controls[id], current.terms == terms { return current.text }
+        let text = Text(terms)
+        controls[id] = (terms, text)
+        return text
+    }
+
+    func items(matching query: TrainerWorkbenchSearch.Query, editorID: String, catalog: Catalog?,
+               aliases: () -> [String] = { [] }) -> [Catalog.Item] {
+        guard let catalog else { directories[editorID] = nil; return [] }
+        let items = catalog.items
+        // Unchanged arrays share storage. A replacement can reuse all IDs but
+        // change the names, parameters, or order, including after reattachment.
+        if let current = directories[editorID], current.items != items { directories[editorID] = nil }
+        if query.matchesAll { return items }
+        let remaining = query.excludingMatches(in: aliases())
+        if remaining.matchesAll { return items }
+        let texts: [Text]
+        if let current = directories[editorID] {
+            texts = current.texts
+        } else {
+            texts = items.map { Text($0.searchTerms) }
+            directories[editorID] = (items, texts)
+        }
+        return items.indices.compactMap { remaining.matches(texts[$0]) ? items[$0] : nil }
     }
 }
 

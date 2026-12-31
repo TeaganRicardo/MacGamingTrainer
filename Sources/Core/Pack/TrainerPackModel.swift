@@ -233,6 +233,7 @@ final class TrainerPackModel: TrainerHostModel {
     let searches = TrainerPackFields<Search>()
     var expandedSections: Set<String> = []
     var searchQuery = ""
+    @ObservationIgnored let searchIndex = TrainerPackSearchIndex()
 
     func controlGeneration(_ id: String) -> UInt64 {
         generation &+ (bindingRevisions[id] ?? 0)
