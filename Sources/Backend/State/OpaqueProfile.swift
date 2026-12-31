@@ -70,6 +70,25 @@ enum OpaqueProfile {
         return version
     }
 
+    /// The envelope has passed strict syntax and unique-key checks. Decode
+    /// all settings normally, omitting only the body of a newer layout.
+    static func withoutFutureShortcutBody(_ data: Data) throws -> [String: Any] {
+        guard let section = try ranges("shortcuts", in: data).first else { throw BackendStorageError.malformed }
+        let layout = Data(data[section])
+        guard layout.first == UInt8(ascii: "{"),
+              let marker = try ranges(ProfileShortcuts.marker, in: layout).first,
+              layout[marker].allSatisfy({ (48...57).contains($0) }) else { throw BackendStorageError.malformed }
+        let version = Int(String(decoding: layout[marker], as: UTF8.self))
+        if let version, version <= BackendProfileShortcutLayout.current { throw BackendStorageError.malformed }
+
+        var readable = data
+        readable.replaceSubrange(section, with: "{}".utf8)
+        var fields = try BackendFiles.json(readable)
+        // An oversized marker must still stop Core from applying an empty layout.
+        fields["shortcuts"] = [ProfileShortcuts.marker: version.map { $0 as Any } ?? NSNull()]
+        return fields
+    }
+
     static func preservingShortcuts(from previous: Data, in encoded: Data) throws -> Data {
         guard let original = try ranges("shortcuts", in: previous).last,
               let destination = try ranges("shortcuts", in: encoded).last else { throw BackendStorageError.malformed }

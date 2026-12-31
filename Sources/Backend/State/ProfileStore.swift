@@ -8,7 +8,7 @@ enum ProfileFailure: Error {
 }
 
 enum ProfileShortcuts {
-    static let marker = "_layoutVersion"
+    static let marker = BackendProfileShortcutLayout.marker
 
     static func version(_ fields: [String: Any]) -> Int? {
         guard let value = BackendFiles.integer(fields[marker]), value > 0 else { return nil }
@@ -143,7 +143,8 @@ struct ProfileStore {
     }
 
     func document(_ data: Data) throws -> Fields {
-        try BackendFiles.versionedJSON(data, through: versions.upperBound, payloadVersion: payloadVersion)
+        try BackendFiles.versionedJSON(data, through: versions.upperBound, payloadVersion: payloadVersion,
+                                       recoverSection: OpaqueProfile.withoutFutureShortcutBody)
     }
 
     private func read(_ url: URL, listing: Bool) throws -> Fields {

@@ -114,8 +114,8 @@ package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.Raw
 /// Shared module shortcut store with locked-chord protection, physical-key
 /// conflict resolution, retired-action cleanup, and Profile import/export.
 package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where Action.RawValue == String {
-    package static var profileLayoutVersionKey: String { "_layoutVersion" }
-    package static var currentProfileLayoutVersion: Int { 1 }
+    package static var profileLayoutVersionKey: String { BackendProfileShortcutLayout.marker }
+    package static var currentProfileLayoutVersion: Int { BackendProfileShortcutLayout.current }
 
     package private(set) var chords: [Action: HotkeyChord]
     package private(set) var overrides: [Action: HotkeyChord] = [:]
