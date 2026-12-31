@@ -939,10 +939,10 @@ func verifyRetainedHostPages() {
     // A description floats outside the scroll view. Use its actual panel
     // presentation path without moving the system pointer. Changing pages
     // must close it synchronously, even before the queued native viewport hide.
-    guard let hover = secondPopup.descriptionHover, let frame = hover.visibleFrame,
+    guard let hover = secondPopup.descriptionHover,
           let menu = secondPopup.menu, let child = menu.items.first?.submenu else { fail("Missing nested menu") }
     func showDescription() -> NSPanel {
-        guard let panel = hover.show(.init(key: ObjectIdentifier(secondPopup),
+        guard let frame = hover.visibleFrame, let panel = hover.show(.init(key: ObjectIdentifier(secondPopup),
             text: b + ".description", frame: frame, anchor: frame, opened: false)), panel.isVisible
         else { fail("Could not present the popup's actual description panel") }
         return panel
@@ -955,6 +955,11 @@ func verifyRetainedHostPages() {
     child.delegate?.menuWillOpen?(child)
     child.delegate?.menuDidClose?(child)
     menu.delegate?.menuDidClose?(menu)
+    let live = showDescription()
+    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: firstScroll)
+    check(live.isVisible, "scrolling another page dismissed the selected popup description")
+    NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: secondScroll)
+    check(!live.isVisible, "starting a live scroll left the popup description visible")
     let description = showDescription()
     application.selectedGameID = a
     check(!description.isVisible, "unselected page left its floating description panel visible")
@@ -979,10 +984,14 @@ func verifyRetainedHostPages() {
         secondScroll.reflectScrolledClipView(clip)
     }
     let fullHeight = secondPopup.descriptionHover?.visibleFrame?.height ?? 0
+    let floating = showDescription()
     scrollSecond(past: 0.5)
+    check(!floating.isVisible, "scrolling left a floating description at its old position")
     let clippedHeight = secondPopup.descriptionHover?.visibleFrame?.height ?? 0
     check(clippedHeight > 0 && clippedHeight < fullHeight, "popup help ignored its clipped part: \(clippedHeight) of \(fullHeight)")
+    let clipped = showDescription()
     scrollSecond(past: 2)
+    check(!clipped.isVisible, "scrolling the popup offscreen left its description visible")
     check(secondPopup.descriptionHover?.visibleFrame == nil, "a popup scrolled out of view kept its description")
     let scrolled = secondScroll.contentView.bounds.origin
     application.selectedGameID = a
