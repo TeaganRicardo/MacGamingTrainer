@@ -29,7 +29,9 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         let expectedSlots: [String?] = [
             "infiniteHealth", "infiniteSoul", "infiniteGold", "infiniteDraws", "infiniteWinSlots",
             "keepOfferings", "opponentNoScore", "decreaseGameSpeed", "increaseGameSpeed",
-            "clearCorpsePoison", "refreshShop", "infiniteAltarRerolls", "forceAltarReroll",
+            "autoWin", "clearCorpsePoison", "oneHealthChallenge",
+            "nextEvent", "refreshShop", "chooseShopStock", "infiniteAltarRerolls", "forceAltarReroll",
+            "nextPlayerDraw", "addHandTile", "addDeckTile",
             "freeMetaPurchases", "disableAll"
         ]
         var pageSlots: [String] = []
@@ -41,7 +43,8 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         if workbench.session.disableAll != nil { pageSlots.append("disableAll") }
         let expectedKeys = [
             "⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⌃⌥5", "⌃⌥6", "⌃⌥7", "⌃⌥−", "⌃⌥+",
-            "⌃⌥8", "⌃⌥9", "⌃⌥0", "⌃⌥Q", "⌃⌥W", "⌃⌥⌫"
+            "⌃⌥8", "⌃⌥9", "⌃⌥0", "⌃⌥Q", "⌃⌥W", "⌃⌥E", "⌃⌥R", "⌃⌥T",
+            "⌃⌥Y", "⌃⌥U", "⌃⌥I", "⌃⌥O", "⌃⌥⌫"
         ]
         journey.require(workbench.shortcuts?.slots == expectedSlots &&
                         expectedSlots.compactMap { $0 } == pageSlots &&

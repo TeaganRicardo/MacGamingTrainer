@@ -302,15 +302,20 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongTiles.Request(command: command.rawValue, fields: request.params)
             let observation = try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout))
-            return reply(observation, tileReplacement: edit.replacement(observation.1?.tiles))
+            let feedback: WorkbenchState.ShortcutFeedback? = (command == .addHandTile || command == .addDeckTile) ? .completed : nil
+            return reply(observation, tileReplacement: edit.replacement(observation.1?.tiles), shortcutFeedback: feedback)
         case .clearCorpsePoison:
             let edit = try DemonicMahjongCorpsePoison.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .setOneHealth:
             let edit = try DemonicMahjongChallenge.Request(request.params)
-            return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+            let observation = try session.mutate(edit.mutation(), requestID: request.id,
+                until: request.replyDeadline(timeout: command.timeout))
+            let feedback: WorkbenchState.ShortcutFeedback = edit.enabled
+                ? (observation.1?.oneHealth == true ? .enabled : .deferred)
+                : (observation.1?.oneHealth == false ? .disabled : .deferred)
+            return reply(observation, shortcutFeedback: feedback)
         case .setScoreEffect:
             guard case .string(let kind) = request.params["effect"], kind == "base" || kind == "fan" else {
                 throw WorkerFailure.invalid("Owner-bound score target required")
@@ -326,18 +331,21 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongEventChoice.Request(command: command.rawValue, fields: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)),
-                notice: .init(text: .init(edit.target == -1 ? "demonicMahjong.nextEvent.cleared" : "demonicMahjong.nextEvent.queued"), tone: .information))
+                notice: .init(text: .init(edit.target == -1 ? "demonicMahjong.nextEvent.cleared" : "demonicMahjong.nextEvent.queued"), tone: .information),
+                shortcutFeedback: edit.target == -1 ? .disabled : .deferred)
         case .nextPlayerDraw:
             let edit = try DemonicMahjongNextDraw.Request(command: command.rawValue, fields: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)),
                 notice: .init(text: .init(edit.target == 0 ? "demonicMahjong.nextDraw.cleared" : "demonicMahjong.nextDraw.queued"),
-                              tone: .information))
+                              tone: .information),
+                shortcutFeedback: edit.target == 0 ? .disabled : .deferred)
         case .chooseShopStock:
             let edit = try DemonicMahjongShop.StockRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)),
-                notice: .init(text: .init(edit.cancel ? "demonicMahjong.shop.stockCancelled" : "demonicMahjong.shop.stockQueued"), tone: .information))
+                notice: .init(text: .init(edit.cancel ? "demonicMahjong.shop.stockCancelled" : "demonicMahjong.shop.stockQueued"), tone: .information),
+                shortcutFeedback: edit.cancel ? .disabled : .deferred)
         case .altarReroll:
             let edit = try DemonicMahjongAltar.ForceRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -395,7 +403,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         case .winMatch:
             let edit = try DemonicMahjongMatch.ForceWinRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .removeSpirit:
             if request.params["mapSpiritOwner"] != nil {
                 let edit = try DemonicMahjongMapSpirits.ReplaceRequest(request.params)

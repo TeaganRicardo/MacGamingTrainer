@@ -46,10 +46,17 @@
       "opponentNoScore",
       "decreaseGameSpeed",
       "increaseGameSpeed",
+      "autoWin",
       "clearCorpsePoison",
+      "oneHealthChallenge",
+      "nextEvent",
       "refreshShop",
+      "chooseShopStock",
       "infiniteAltarRerolls",
       "forceAltarReroll",
+      "nextPlayerDraw",
+      "addHandTile",
+      "addDeckTile",
       "freeMetaPurchases",
       "disableAll"
     ]
@@ -768,7 +775,7 @@
               "action": {
                 "command": "win_match"
               },
-              "shortcut": false,
+              "shortcut": true,
               "searchTerms": [
                 "demonicMahjong.search.autoWin"
               ]
@@ -798,7 +805,7 @@
                 "command": "set_one_health",
                 "valueParam": "enabled"
               },
-              "shortcut": false,
+              "shortcut": true,
               "searchTerms": [
                 "demonicMahjong.search.oneHealthChallenge"
               ]
@@ -827,7 +834,7 @@
               "action": {
                 "command": "next_event"
               },
-              "shortcut": false,
+              "shortcut": true,
               "searchTerms": [
                 "demonicMahjong.search.nextEvent"
               ]
@@ -867,7 +874,7 @@
               "action": {
                 "command": "choose_shop_stock"
               },
-              "shortcut": false,
+              "shortcut": true,
               "searchTerms": [
                 "demonicMahjong.search.chooseShopStock"
               ]
@@ -1138,7 +1145,7 @@
               "action": {
                 "command": "next_player_draw"
               },
-              "shortcut": false,
+              "shortcut": true,
               "searchTerms": [
                 "demonicMahjong.search.nextPlayerDraw"
               ]
@@ -1162,7 +1169,7 @@
               "action": {
                 "command": "add_hand_tile"
               },
-              "shortcut": false,
+              "shortcut": true,
               "searchTerms": [
                 "demonicMahjong.search.handTile"
               ]
@@ -1186,7 +1193,7 @@
               "action": {
                 "command": "add_deck_tile"
               },
-              "shortcut": false,
+              "shortcut": true,
               "searchTerms": [
                 "demonicMahjong.search.deckTile"
               ]
