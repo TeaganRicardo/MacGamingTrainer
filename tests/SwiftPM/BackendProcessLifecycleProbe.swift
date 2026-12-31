@@ -38,7 +38,7 @@ func checkPipeLifetime(python: String, worker: String) throws {
         try process.start(
             scriptURL: URL(fileURLWithPath: worker), gameID: mode,
             onReceipt: { receipt in
-                let message = try! TrainerJSON.request(with: receipt.payload) as! [String: Any]
+                let message = try! TrainerJSON.object(with: receipt.payload) as! [String: Any]
                 if terminated { pipeFailure("stdout delivered after termination: \(mode)") }
                 if message["mode"] as? String != mode { pipeFailure("stdout crossed process lifetime") }
                 messages.append(message)

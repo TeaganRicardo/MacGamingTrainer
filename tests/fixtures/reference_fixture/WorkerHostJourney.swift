@@ -25,7 +25,7 @@ final class Context {
     func start() throws {
         status = nil
         try worker.start(scriptURL: entry, gameID: "reference_fixture",
-            onReceipt: { self.messages.append(try! TrainerJSON.request(with: $0.payload) as! [String: Any]) }, onProtocolError: { fatalError($0) },
+            onReceipt: { self.messages.append(try! TrainerJSON.object(with: $0.payload) as! [String: Any]) }, onProtocolError: { fatalError($0) },
             onStderr: { _ in }, onTermination: { self.status = $0 })
     }
 

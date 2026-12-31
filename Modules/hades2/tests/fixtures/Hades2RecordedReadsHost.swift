@@ -7,7 +7,7 @@ let process = BackendProcess(executableURL: URL(fileURLWithPath: args[1]), argum
 var replies = [[String: Any]]()
 var exited = false
 try process.start(scriptURL: URL(fileURLWithPath: args[2]), gameID: "hades2",
-    onReceipt: { replies.append(try! TrainerJSON.request(with: $0.payload) as! [String: Any]) }, onProtocolError: { fatalError($0) },
+    onReceipt: { replies.append(try! TrainerJSON.object(with: $0.payload) as! [String: Any]) }, onProtocolError: { fatalError($0) },
     onStderr: { fputs($0, stderr) }, onTermination: { _ in exited = true })
 let deadline = Date().addingTimeInterval(20)
 for (index, var request) in requests.enumerated() {
