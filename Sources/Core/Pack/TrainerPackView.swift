@@ -116,7 +116,8 @@ private struct TrainerPackMetric: View {
         if let maximum = metric.maximumEdit { observed[maximum.id] = maximumText(maximum.id) }
         let generations = observed.keys.reduce(into: [String: UInt64]()) { $0[$1] = model.controlGeneration($1) }
         return card(metric)
-            .trainerObservedDrafts($drafts, observed: observed, releasingLostFocus: $focused, canEditEmpty: { id in
+            .trainerObservedDrafts($drafts, observed: observed, releasingLostFocus: $focused,
+                                   usesReadingDefaults: true, canEditEmpty: { id in
                 if id == metric.id { return model.metricEditIssue(metric) == nil }
                 guard let maximum = metric.maximumEdit, id == maximum.id else { return false }
                 return model.maximumIssue(maximum) == nil
