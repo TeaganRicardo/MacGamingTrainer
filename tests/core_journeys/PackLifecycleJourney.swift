@@ -1837,13 +1837,13 @@ private func changes(_ app: Journey, game: String) throws {
     guard try untouched(), app.context() == nil, app.status(Journey.other) != nil else { fail("A newer record was changed") }
 }
 
-/// Versions that do not start, and copies and records that cannot be written.
-@MainActor
 /// The log line of an accepted update. A busy Worker first logs "not updated from ... to ...".
 private func updated(_ line: String, to version: String) -> Bool {
     line.contains("Game pack \(Journey.game) updated from ") && line.contains(" to \(version)")
 }
 
+/// Versions that do not start, and copies and records that cannot be written.
+@MainActor
 private func recovery(_ app: Journey) throws {
     let files = FileManager.default
 
