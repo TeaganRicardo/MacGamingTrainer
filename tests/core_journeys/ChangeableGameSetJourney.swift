@@ -1,5 +1,8 @@
 import AppKit
+import Combine
+import Observation
 import SwiftUI
+import Synchronization
 
 private extension TrainerModuleVersion {
     init<Module: FixtureWorkbench>(_ version: String, makeContext: @escaping @MainActor () -> FixtureGameContext<Module>) {
@@ -15,6 +18,8 @@ private protocol GameSpec {
 }
 private enum Alpha: GameSpec { static let id = "alpha_set", prefix = "alphaSet." }
 private enum Beta: GameSpec { static let id = "beta_set", prefix = "betaSet." }
+private enum Gamma: GameSpec { static let id = "gamma_set", prefix = "gammaSet." }
+private enum Delta: GameSpec { static let id = "delta_set", prefix = "deltaSet." }
 /// A version may overlap the prefix of the one it replaces, but not another game's.
 private enum MovedAlpha: GameSpec { static let id = "alpha_set", prefix = "alphaSet.moved." }
 private enum BetaPrefixAlpha: GameSpec { static let id = "alpha_set", prefix = "betaSet.child." }
@@ -81,8 +86,9 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     let folder = worker.deletingLastPathComponent()
-    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
-    let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
+    let defaults = InMemoryDefaults()
+    let localization = TrainerLocalizationStore(defaults: defaults)
+    let application = TrainerApplicationCoordinator(contexts: [], localization: localization, sidebarDefaults: defaults)
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -261,17 +267,59 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
                             | HotkeyChord.shiftModifier | HotkeyChord.commandModifier, keyLabel: "F19")
     let oldHotkeys = context(Alpha.self).model.hotkeys
     check(oldHotkeys.register([HotkeyBinding(actionID: "old", chord: chord)]) == nil, "the fixture shortcut is taken")
+    recordPhase("game-set.sidebar-order")
+    autoreleasepool {
+        let alpha = context(Alpha.self), beta = context(Beta.self)
+        let editor = field(Alpha.id)?.currentEditor()
+        let changed = Mutex(false)
+        _ = withObservationTracking { application.sidebarGames } onChange: { changed.withLock { $0 = true } }
+        var broadcasts = 0
+        let observation = application.objectWillChange.sink { broadcasts += 1 }
+        check(!application.moveGame(alpha, relativeTo: alpha, after: true)
+              && !application.moveGame(alpha, relativeTo: beta, after: false)
+              && !application.moveGame(beta, relativeTo: alpha, after: true)
+              && !application.hasCustomSidebarOrder && !changed.withLock { $0 }, "a no-op drag customized the sidebar")
+        check(application.moveGame(beta, relativeTo: alpha, after: false)
+              && changed.withLock { $0 } && broadcasts == 0, "a reorder missed the sidebar or invalidated the workspace")
+        observation.cancel()
+        pump(0.05)
+        host.layoutSubtreeIfNeeded()
+        check(application.sidebarGames.map(\.id) == [Beta.id, Alpha.id] && application.hasCustomSidebarOrder
+              && application.contexts.map(ObjectIdentifier.init) == installed && application.selectedGameID == Alpha.id
+              && application.mountedGameIDs == [Alpha.id] && !beta.session.isStarted && field(Beta.id) == nil
+              && alpha.toolWindows.hasOpenWindows && windowsClosed == 0 && editor != nil
+              && field(Alpha.id)?.currentEditor() === editor && field(Alpha.id)?.stringValue == "old draft",
+              "reordering disturbed the edited page, tool window or unselected game")
+        let competitor = GlobalHotkeys(gameID: Alpha.id) { _ in }
+        check(competitor.register([HotkeyBinding(actionID: "competing", chord: chord)]) != nil,
+              "moving an unselected game released the selected game's shortcut")
+    }
+
+    var previous: TrainerGameContext? = context(Alpha.self)
     var approved: TrainerGameChangeRefusal??
     let replaced = departing(Alpha.self)
     stopping = replaced.session
     application.replaceGame(with: game(Alpha.self, "2"), record: record(true)) { approved = .some($0) }
     check(records == 1, "a change was recorded while the player was still asked")
+    check(!application.moveGame(previous!, relativeTo: context(Beta.self), after: false),
+          "the order changed during a replacement decision")
     decide?(true)
     decide = nil
     check(records == 2, "an approved change was not recorded once")
     check(application.context(id: Alpha.id) == nil && application.stoppingGameID == Alpha.id && built == 0,
           "a stopping game still took work, or its next version was built beside it")
+    application.resetSidebarOrder()
+    check(application.hasCustomSidebarOrder && !application.moveGame(previous!, relativeTo: context(Beta.self), after: false),
+          "a stopping game took a move or reset")
     waitUntil(message: "the game is replaced") { approved != nil }
+    check(application.sidebarGames.first === context(Beta.self) && application.sidebarGames.last === context(Alpha.self)
+          && !application.moveGame(previous!, relativeTo: context(Beta.self), after: false)
+          && !application.moveGame(context(Beta.self), relativeTo: previous!, after: true),
+          "a replacement lost its position or inherited a stale drag")
+    previous = nil
+    application.resetSidebarOrder()
+    check(!application.hasCustomSidebarOrder && application.sidebarGames.map(\.id) == [Alpha.id, Beta.id]
+          && !context(Beta.self).session.isStarted, "reset did not restore the default order in place")
     check(approved! == nil && windowsClosed == 1 && application.stoppingGameID == nil,
           "an approved replacement failed or left its tool window open")
     check(application.contexts.map(\.id) == [Alpha.id, Beta.id] && application.contexts.map(\.moduleVersion) == ["2", "1"]
@@ -404,17 +452,51 @@ func verifyChangeableGameSet(python: URL, worker: URL) throws {
           "removing the only game left a selection")
     waitPage("the last page left") { field(Beta.id) == nil && field(Alpha.id) == nil }
 
+    recordPhase("game-set.sidebar-neighbors")
+    check(application.addGame(game(Alpha.self, "1")) == nil && application.addGame(game(Beta.self, "1")) == nil
+          && application.addGame(game(Gamma.self, "1")) == nil
+          && application.moveGame(context(Beta.self), relativeTo: context(Gamma.self), after: true),
+          "could not move a game after its neighbor")
+    change(Alpha.self)
+    check(application.selectedGameID == Gamma.id && !context(Beta.self).session.isStarted,
+          "removing a selection ignored its next visible neighbor")
+    check(application.addGame(game(Delta.self, "1")) == nil && application.addGame(game(Alpha.self, "2")) == nil
+          && application.contexts.map(\.id) == [Beta.id, Gamma.id, Delta.id, Alpha.id]
+          && application.sidebarGames.map(\.id) == [Alpha.id, Gamma.id, Beta.id, Delta.id]
+          && application.selectedGameID == Gamma.id && !context(Alpha.self).session.isStarted,
+          "a reinstall lost its place, a new game was not appended or the selection changed")
+    check(TrainerSidebarOrder(contexts: application.contexts.reversed(), defaults: defaults).games.map(\.id)
+          == application.sidebarGames.map(\.id), "the updated order depended on discovery order after restart")
+    application.selectedGameID = Delta.id
+    change(Delta.self)
+    check(application.selectedGameID == Beta.id && !context(Alpha.self).session.isStarted,
+          "the last visible game did not fall back to its visual predecessor")
+    application.resetSidebarOrder()
+    check(!TrainerSidebarOrder(contexts: [], defaults: defaults).isCustom, "a reset left a saved custom order")
+    change(Gamma.self)
+    change(Alpha.self)
+    change(Beta.self)
+
     recordPhase("game-set.quit")
-    check(application.addGame(game(Alpha.self, "1")) == nil && application.addGame(game(Beta.self, "1")) == nil,
-          "an empty App took no new game")
+    check(application.addGame(game(Alpha.self, "1")) == nil && application.addGame(game(Beta.self, "1")) == nil
+          && application.addGame(game(Gamma.self, "1")) == nil
+          && application.moveGame(context(Gamma.self), relativeTo: context(Alpha.self), after: false),
+          "an empty App took no new games or order")
     idle(Alpha.self)
     var removal: TrainerGameChangeRefusal??, quit: Bool?
+    let departingAlpha = context(Alpha.self)
     application.removeGame(id: Alpha.id) { removal = .some($0) }
     application.prepareForTermination { quit = $0 }
     check(quit == nil && !application.terminationRequested, "quit did not wait for the game that is stopping")
+    check(!application.moveGame(departingAlpha, relativeTo: context(Beta.self), after: true),
+          "a drag finished while quit waited for removal")
     waitUntil(message: "quit follows the removal") { quit != nil }
-    check(removal == .some(nil) && quit == true && application.contexts.map(\.id) == [Beta.id]
+    check(removal == .some(nil) && quit == true && application.contexts.map(\.id) == [Beta.id, Gamma.id]
           && application.addGame(game(Alpha.self, "1")) == .quitting, "quit and a removal did not finish in order")
+    application.resetSidebarOrder()
+    check(application.sidebarGames.map(\.id) == [Gamma.id, Beta.id]
+          && !application.moveGame(context(Beta.self), relativeTo: context(Gamma.self), after: false),
+          "a move or reset went through after quit")
     recordPhase("game-set.complete")
     print("changeable_game_set_ok")
 }

@@ -299,7 +299,18 @@ package final class TrainerPackLibrary: ObservableObject {
                 DispatchQueue.main.async { [weak self] in self?.reconcile() }
             }
         }
-        if !launched, !unlisted { launched = true; openAtLaunch() }
+        if !launched, !unlisted {
+            launched = true
+            application.openGamesAtLaunch {
+                openAtLaunch()
+                reconcileChanges()
+            }
+        } else {
+            reconcileChanges()
+        }
+    }
+
+    private func reconcileChanges() {
         settleTrials()
         // `items` may be out of date while the folder cannot be listed.
         guard !changing, !unlisted, !application.terminationRequested else { publish(); return }

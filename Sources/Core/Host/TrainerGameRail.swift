@@ -18,8 +18,9 @@ struct TrainerGameRail: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(spacing: 10) {
-                    ForEach(application.contexts) { game in
+                    ForEach(application.sidebarGames) { game in
                         icon(game, selected: game.id == selected)
+                            .trainerOrderableGame(game, in: application)
                             .disabled(game.id == application.stoppingGameID)
                             .id(ObjectIdentifier(game))
                     }
@@ -83,6 +84,7 @@ struct TrainerGameRail: View {
         .buttonStyle(.plain)
         .focusable(true, interactions: .activate)
         .focusEffectDisabled()
+        .trainerGameOrderActions()
         .accessibilityLabel(game.descriptor.displayName)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("host.game.icon." + game.id)
