@@ -68,9 +68,14 @@ def browse_page(params):
         row = {"id": name, "name": name, "englishName": name, "baselineGeneration": baseline,
                "domain": domain, "owner": "", "ownerId": "entry:" + name, "group": "", "groupId": "",
                "editable": False, "valueType": "string", "displayValue": "Sample", "operations": [], "choices": []}
-        if params["query"] == "scalar" and index == 0:
-            row.update(name="数量" if params["language"] == "zh-CN" else "Amount", editable=True,
-                       valueType="integer", value=42, displayValue="42", operations=["set"])
+        if params["query"] == "scalar" and index < 3:
+            # Interleave two owners. Their identifiers (and the two entries
+            # from the first owner) compare equal as Swift Strings only.
+            owner = "cafe\u0301" if index == 1 else "café"
+            entry = ["résumé", "middle", "re\u0301sume\u0301"][index]
+            labels = ["数量", "余量", "总计"] if params["language"] == "zh-CN" else ["Amount", "Remaining", "Total"]
+            row.update(id=entry, name=labels[index], ownerId=owner, editable=True, valueType="integer",
+                       value=42 + index, displayValue=str(42 + index), operations=["set"])
         if domain == "advanced":
             row["navigation"] = f"folder-{index}"
             if index == 0 and not params["query"]:
@@ -329,6 +334,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
         journey="native.core_save_editor_browsing", provisional=True, check=True, cwd=browse,
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
     )
+    browsed = [json.loads(line)["command"] for line in (browse / "commands.jsonl").read_text().splitlines()]
+    assert not {"save_editor_stage", "save_editor_unstage", "save_editor_apply"}.intersection(browsed), browsed
     launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(peer)],
         journey="native.core_save_editor_offline", provisional=True, check=True, cwd=base,

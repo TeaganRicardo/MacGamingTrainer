@@ -369,12 +369,47 @@ import SwiftUI
         // Changing only the label must still validate its draft on focus loss.
         editor.insertText("scalar", replacementRange: NSRange(location: 0, length: 5))
         expectTop("数量")
-        let field = views(NSTextField.self, in: host).first { $0.isEditable && $0.stringValue == "42" }!
+        let fields = views(NSTextField.self, in: host).filter { $0.isEditable }
+        let field = fields.first { $0.stringValue == "42" }!
+        let other = fields.first { $0.stringValue == "43" }!
+        let sibling = fields.first { $0.stringValue == "44" }!
+        // The first owner's second entry must follow its first, even though
+        // the other owner's canonically equivalent ID was interleaved.
+        func centerY(_ view: NSView) -> CGFloat { view.convert(view.bounds, to: host).midY }
+        precondition(abs(centerY(field) - centerY(sibling)) < abs(centerY(field) - centerY(other)))
         precondition(window.makeFirstResponder(field))
         let input = field.currentEditor() as! NSTextView
         input.insertText("invalid", replacementRange: NSRange(location: 0, length: 2))
         let amount = model.rows[0]
         wait("Numeric draft") { model.textDraft(amount) == "invalid" }
+        // Mouse-down on a guarded action must leave the draft alone until
+        // activation. Exercise the click observer without pressing a button.
+        for (role, key) in [("AXButton", "host.done"), ("AXButton", "host.saveEditor.read"),
+                            ("AXPopUpButton", "host.saveEditor.readSourcePicker")] {
+            let label = localization.localized(key)
+            guard let control = namedNativeControl(host, role: role, name: label), !control.frame.isEmpty else {
+                fatalError("Missing guarded control \(label)")
+            }
+            let frame = window.convertFromScreen(control.frame)
+            let event = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: NSPoint(x: frame.midX, y: frame.midY),
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )!
+            precondition(event.window === window && window.firstResponder === input)
+            _ = TrainerTextEditingDismissal.handle(event, in: window)
+            precondition(field.currentEditor() === input && input.string == "invalid", "Lost draft at \(label)")
+        }
+        // An independent draft changes while this native editor owns focus.
+        // No review or protection change should be needed to refresh it.
+        for draft: String? in ["104", "107", nil] {
+            model.updateTextDraft(draft, row: model.rows[2], workspace: model.workspaceID)
+            wait("Sibling draft") {
+                sibling.window === window && sibling.stringValue == (draft ?? "44") &&
+                    other.stringValue == "43" && model.textDraft(amount) == "invalid" &&
+                    field.currentEditor() === input && input.string == "invalid"
+            }
+        }
         localization.language = .en
         wait("Translated numeric field") { model.rows.first?.name == "Amount" && model.canBrowse && model.hasCurrentReview }
         precondition(field.currentEditor() === input && window.makeFirstResponder(nil))
@@ -833,6 +868,7 @@ import SwiftUI
         let restoreSheet = managerWindow.attachedSheet!.contentView!
         let staleRestore = editorControl(restoreSheet, "host.restore")!
         precondition(staleRestore.enabled)
+        let preApplyField = field(root)!
         precondition(button()?.press() == true)
         wait("Verified Apply did not reload the draft as the new baseline") {
             !model.busy && !model.queryLoading && model.receipt?.verified == true
@@ -840,6 +876,10 @@ import SwiftUI
                 && model.rows.first?.value == .int(58) && field(root)?.stringValue == "58"
                 && !model.canApply && button()?.enabled != true && shows("host.saveEditor.applied")
         }
+        // The retired field already displayed the staged value. It must not
+        // overlap the new baseline or be mistaken for its verified control.
+        precondition(preApplyField.window == nil && field(root) !== preApplyField,
+                     "Verified Apply kept the previous baseline mounted")
         precondition(model.receipt?.target.id == "main/Slot1.json" && model.failures.isEmpty)
         wait("Manager did not observe the checkpoint and automatic retention after Apply") {
             !manager.busy && managerWindow.isVisible && manager.snapshots.map(\.id) == ["auto-edit", "manual"]
