@@ -808,7 +808,13 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
     package let objectWillChange = ObservableObjectPublisher()
     package private(set) var contexts: [TrainerGameContext] {
         willSet { objectWillChange.send() }
+        didSet { sidebarOrder.update(contexts) }
     }
+    private let sidebarOrder: TrainerSidebarOrder
+    @ObservationIgnored private var restoringSidebarOrder = false
+    var sidebarGames: [TrainerGameContext] { sidebarOrder.games }
+    var hasCustomSidebarOrder: Bool { sidebarOrder.isCustom }
+
     package var selectedGameID: String? {
         willSet { objectWillChange.send() }
         didSet {
@@ -847,14 +853,17 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
     @ObservationIgnored private var finalizingContext = false
     @ObservationIgnored private var finalizationStarted = false
 
-    package init(contexts: [TrainerGameContext], localization: TrainerLocalizationStore) {
+    package init(contexts: [TrainerGameContext], localization: TrainerLocalizationStore,
+                 sidebarDefaults: UserDefaults = .standard) {
+        let order = TrainerSidebarOrder(contexts: contexts, defaults: sidebarDefaults)
+        self.sidebarOrder = order
         self.contexts = contexts
         self.localization = localization
         contexts.forEach { $0.registerPresentation(localization) }
-        selectedGameID = contexts.first?.id
-        mountedGameIDs = Set(contexts.prefix(1).map(\.id))
+        selectedGameID = order.games.first?.id
+        mountedGameIDs = Set(order.games.prefix(1).map(\.id))
         contexts.forEach { $0.pageVisibilityChanged($0.id == selectedGameID) }
-        contexts.first?.startBackendIfNeeded()
+        order.games.first?.startBackendIfNeeded()
         GlobalHotkeys.selectGame(selectedGameID)
         contexts.forEach(observe)
     }
@@ -871,10 +880,34 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         contexts.first { $0.id == id && $0.id != stoppingGameID }
     }
 
+    @discardableResult
+    func moveGame(_ game: TrainerGameContext, relativeTo target: TrainerGameContext, after: Bool) -> Bool {
+        guard !restoringSidebarOrder, changeRefusal == nil else { return false }
+        return sidebarOrder.move(game, relativeTo: target, after: after)
+    }
+
+    func resetSidebarOrder() {
+        guard !restoringSidebarOrder, changeRefusal == nil else { return }
+        sidebarOrder.reset(to: contexts)
+    }
+
+    /// Packs open in their normal order. With a saved order, wait for the
+    /// initial set before selecting, so a transient first game never mounts
+    /// or starts a Worker merely by opening first.
+    func openGamesAtLaunch(_ open: () -> Void) {
+        guard hasCustomSidebarOrder, contexts.isEmpty, selectedGameID == nil else { open(); return }
+        restoringSidebarOrder = true
+        open()
+        restoringSidebarOrder = false
+        if selectedGameID == nil, !terminationRequested, let first = sidebarGames.first {
+            selectedGameID = first.id
+        }
+    }
+
     package func addGame(_ game: TrainerModuleVersion) -> TrainerGameChangeRefusal? {
         if let refusal = refusal(adding: game.id, prefix: game.presentationKeyPrefix) { return refusal }
         contexts.append(open(game))
-        selectedGameID = selectedGameID ?? game.id
+        if !restoringSidebarOrder { selectedGameID = selectedGameID ?? game.id }
         return nil
     }
 
@@ -938,6 +971,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         // Before the new worker's greeting, so before any request can reach the game.
         if let lock = restartLocks.removeValue(forKey: game.id) { context.inherit(lock) }
         context.registerPresentation(localization)
+        if restoringSidebarOrder { context.pageVisibilityChanged(false) }
         observe(context)
         return context
     }
@@ -989,16 +1023,18 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         subscriptions[old.id] = nil
         old.release(localization)
         let index = contexts.firstIndex { $0 === old }!
+        let sidebarIndex = sidebarGames.firstIndex { $0 === old }!
         var games = contexts
         games.remove(at: index)
         if let game { games.insert(open(game), at: index) }
         contexts = games
         mountedGameIDs.remove(old.id)
         stoppingGameID = nil
+        guard !restoringSidebarOrder else { return }
         // The next game in the sidebar takes a removed selection. Assigning an
         // unchanged one shows or hides the new version's page.
         selectedGameID = games.contains { $0.id == selectedGameID }
-            ? selectedGameID : games.indices.contains(index) ? games[index].id : games.last?.id
+            ? selectedGameID : sidebarGames.indices.contains(sidebarIndex) ? sidebarGames[sidebarIndex].id : sidebarGames.last?.id
     }
 
 
