@@ -61,39 +61,26 @@ def resolved_resource_source(value: str, build: Optional[dict]) -> str:
 class SaveRootSpec:
     id: str
     path: str
-    include: Tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class SaveManagementSpec:
     roots: Tuple[SaveRootSpec, ...]
-    hot_backup: bool
-    restore_policy: str
-    staged_restore: bool
 
 
 @dataclass(frozen=True)
 class HostCapabilitiesSpec:
-    recovers_lost_outcomes: bool
-    quit_reset_settings_paths: Tuple[str, ...]
-    presentation_key_prefix: str
-    sidebar_icon_resource: Optional[str] = None
-    workbench: Optional[str] = None
-    resident_resources: Tuple[str, ...] = ()
+    resident_resources: Tuple[str, ...]
 
 
 @dataclass(frozen=True)
 class GameModuleManifest:
     id: str
-    display_name: str
     pack_version: str
     module_protocol_version: int
-    process_name: str
-    bundle_identifier: str
     source_path: Path
     metadata: dict
     save_management: Optional[SaveManagementSpec] = None
-    executable_path_suffix: str = ""
     steam_app_id: Optional[str] = None
     app_resources: Tuple[AppResource, ...] = ()
     host_capabilities: Optional[HostCapabilitiesSpec] = None
@@ -111,42 +98,21 @@ class GameModuleManifest:
             raise ManifestError(result.stderr.strip())
         record = json.loads(result.stdout)
         metadata = record["metadata"]
-        target = metadata["targetApplication"]
-        save = metadata.get("saveManagement")
         caps = record.get("hostCapabilities")
         return cls(
             id=metadata["id"],
-            display_name=metadata["displayName"],
             pack_version=metadata["packVersion"],
             module_protocol_version=metadata["protocolVersion"],
-            process_name=target["processName"],
-            bundle_identifier=target["bundleIdentifier"],
             source_path=source,
             metadata={key: value for key, value in metadata.items() if key != "packVersion"},
             save_management=SaveManagementSpec(
-                tuple(
-                    SaveRootSpec(root["id"], root["path"].strip(), tuple(item.strip() for item in root["include"]))
-                    for root in record["saveRoots"]
-                ),
-                save["hotBackup"],
-                save["restorePolicy"],
-                save["stagedRestore"],
+                tuple(SaveRootSpec(root["id"], root["path"].strip()) for root in record["saveRoots"])
             )
-            if save
+            if metadata.get("saveManagement")
             else None,
-            executable_path_suffix=target.get("executablePathSuffix", ""),
             steam_app_id=record.get("steamAppId"),
             app_resources=tuple(AppResource(**item) for item in record["resources"]),
-            host_capabilities=HostCapabilitiesSpec(
-                caps["recoversLostOutcomes"],
-                tuple(caps["quitResetSettingsPaths"]),
-                caps["presentationKeyPrefix"],
-                caps.get("sidebarIconResource"),
-                caps.get("workbench"),
-                tuple(caps.get("residentResources", [])),
-            )
-            if caps
-            else None,
+            host_capabilities=HostCapabilitiesSpec(tuple(caps.get("residentResources", []))) if caps else None,
         )
 
     def module_resource_path(self, destination: str) -> Path:
