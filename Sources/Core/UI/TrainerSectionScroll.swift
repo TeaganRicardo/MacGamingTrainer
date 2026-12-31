@@ -135,6 +135,9 @@ final class TrainerSectionScroll: ObservableObject {
     }
 
     func scroll(_ request: TrainerSectionNavigation.Request, navigation: TrainerSectionNavigation) {
+        // A superseded viewport task can resume before SwiftUI cancels it.
+        // It must not interrupt a jump that the user chose to keep.
+        guard navigation.isVisible, navigation.request == request else { return }
         alignedSection = nil
         cancelActive()
         pending = Pending(request: request, navigation: navigation)

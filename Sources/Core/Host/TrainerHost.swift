@@ -41,16 +41,24 @@ struct TrainerHostView<Model: TrainerHostModel>: View {
     }
 }
 
+private struct TrainerSelectedSectionAnchor: PreferenceKey {
+    static let defaultValue: Anchor<CGPoint>? = nil
+    static func reduce(value: inout Anchor<CGPoint>?, nextValue: () -> Anchor<CGPoint>?) {
+        value = value ?? nextValue()
+    }
+}
+
 /// Observe selection directly. Passing a new navigate closure through the
 /// environment invalidates every section button on each status publication.
 struct TrainerHostSidebarSections: View {
+    @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let context: TrainerGameContext
-    @ObservedObject var navigation: TrainerSectionNavigation
+    let navigation: TrainerSectionNavigation
 
     var body: some View {
         let sections = context.presentation.sections()
-        let selectedSection = navigation.selection
+        let selectedSection = navigation.selection ?? sections.first?.id
         TrainerHostSidebarSectionStack(feedback: context.feedback, diagnostics: context.services.diagnostics) {
             if !sections.isEmpty {
                 Divider().padding(.vertical, 2)
@@ -59,8 +67,6 @@ struct TrainerHostSidebarSections: View {
                     let button = TrainerSectionButton(
                         title: localization.string(section.titleKey),
                         icon: section.icon,
-                        selected: selectedSection == section.id
-                            || (selectedSection == nil && section.id == sections.first?.id),
                         compact: true
                     ) {
                         if let catalog = context.presentation.search() {
@@ -71,12 +77,30 @@ struct TrainerHostSidebarSections: View {
                         }
                     }
                     .accessibilityIdentifier("trainer.section.\(section.id)")
+                    .anchorPreference(key: TrainerSelectedSectionAnchor.self, value: .leading) {
+                        selectedSection == section.id ? $0 : nil
+                    }
                     if let shortcut = section.keyboardShortcut {
                         button.keyboardShortcut(shortcut)
                     } else {
                         button
                     }
                 }
+            }
+        }
+        // Keep one moving marker outside the buttons. Its row can wrap or
+        // follow a divider, so resolve its position in the actual stack.
+        .overlayPreferenceValue(TrainerSelectedSectionAnchor.self) { anchor in
+            if let anchor {
+                GeometryReader { geometry in
+                    let leading = geometry[anchor]
+                    Capsule()
+                        .fill(theme.accent)
+                        .frame(width: 2, height: 20)
+                        .position(x: leading.x - 11, y: leading.y)
+                        .animation(TrainerMotion.animation(.selection), value: selectedSection)
+                }
+                .allowsHitTesting(false)
             }
         }
     }
