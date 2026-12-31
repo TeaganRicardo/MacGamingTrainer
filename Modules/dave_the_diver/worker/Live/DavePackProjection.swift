@@ -175,7 +175,7 @@ struct DavePackProjection {
         // Only existing verified discovery and current native observations
         // can provide authority. Pass refusal/cleanup/uncertainty as absence
         // of evidence; the shared authority owns token retirement.
-        let releasing: Set<SelectedWorkerCommand> = [.disconnect, .disableAll, .resetDesired, .quit,
+        let releasing: Set<SelectedWorkerCommand> = [.disconnect, .disableAll, .quit,
             .localDisconnect, .localDisableAll, .localQuit, .prepare, .restore]
         let acquisition = command.map { !releasing.contains($0) } == true
             && payload["statusIssue"] == nil && payload["localCleanup"] == nil
