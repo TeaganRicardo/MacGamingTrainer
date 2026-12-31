@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import signal
 import socket
 import subprocess
@@ -20,7 +21,6 @@ import tempfile
 import time
 import textwrap
 
-from swift_test_toolchain import resolve_swiftc
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools"))
@@ -31,6 +31,14 @@ BUILD = ["--build-system", "native", "--package-path", str(ROOT), "--scratch-pat
 
 def fixture_minimum_macos() -> str:
     return json.loads((ROOT / "app.json").read_bytes())["minimumMacOS"]
+
+
+def resolve_swiftc(swiftc: str | None = None) -> str:
+    """Return a working swiftc executable path or abort cleanly."""
+    candidate = swiftc or shutil.which("swiftc")
+    if not candidate:
+        raise SystemExit("swiftc required")
+    return candidate
 
 
 def compiler(swiftc: str | None = None, minimum: str | None = None) -> list[str]:
@@ -178,29 +186,26 @@ def core_inputs(swiftc: str | None = None) -> tuple[list[str], list[str]]:
     return ["-package-name", package, "-I", target["importPath"]], objects
 
 
-def instrument_core(directory: Path, compiler_args: list[str], defines: Sequence[str],
-                    *, fixture_session: bool) -> tuple[list[str], list[str]]:
-    """Keep private test constructors and development switches out of the product graph."""
+def instrument_core(directory: Path, compiler_args: list[str]) -> tuple[list[str], list[str]]:
+    """Keep private test constructors out of the product graph."""
     if sys.platform != "darwin":
         raise RuntimeError("TrainerCore requires macOS")
     from build_inputs import runtime_source_files
     sources = [path for path in runtime_source_files(ROOT, ROOT / "Sources/Core") if path.suffix == ".swift"]
-    # No reuse outside an explicit, fresh Pack job. The development variant
-    # has different code and must always compile in its private directory.
-    shared = os.environ.get("MGT_PACK_FIXTURE_CORE") if fixture_session and not defines else None
+    # No reuse outside an explicit, fresh Pack job.
+    shared = os.environ.get("MGT_PACK_FIXTURE_CORE")
     output = Path(shared) if shared else directory
     archive = output / "libTrainerCore.a"
     module = output / "TrainerCore.swiftmodule"
     flags = ["-package-name", "MacGamingTrainer", "-I", str(output)]
     session = ROOT / "Sources/Core/Runtime/TrainerBackendSession.swift"
     extension = ROOT / "tests/fixtures/swift/pack_parity/FixturePackSession.swift"
-    inputs = [*sources, extension] if fixture_session else sources
-    if fixture_session:
-        sources[sources.index(session)] = output / session.name
+    inputs = [*sources, extension]
+    sources[sources.index(session)] = output / session.name
     command = [*compiler_args, *flags, "-module-name", "TrainerCore", "-parse-as-library",
                "-enable-testing", "-strict-concurrency=targeted", "-warnings-as-errors",
                "-emit-library", "-static", "-emit-module", "-emit-module-path", str(module),
-               *defines, *map(str, sources), "-o", str(archive)]
+               *map(str, sources), "-o", str(archive)]
     plan = dict(target=os.environ.get("MGT_SWIFT_TEST_JOB_TOOLCHAIN"), sources=inputs, products=[archive, module])
     ready = output / "session.generation"
     with (output / "session.lock").open("a") as lock:
@@ -212,8 +217,7 @@ def instrument_core(directory: Path, compiler_args: list[str], defines: Sequence
                 return flags, [str(archive)]
             ready.unlink()
         started = time.time_ns()
-        if fixture_session:
-            (output / session.name).write_bytes(session.read_bytes() + b"\n" + extension.read_bytes())
+        (output / session.name).write_bytes(session.read_bytes() + b"\n" + extension.read_bytes())
         compile_swift(command)
         if shared and (stamp := _generation(command, plan, started_ns=started, hash_products=True)):
             ready.write_bytes(stamp.encode())
@@ -235,8 +239,8 @@ def importing(directory: Path, sources: Sequence[Path], module: str) -> list[Pat
 
 def build_probe(
     profile: str, *, harness_sources: Sequence[Path], output: Path, core: bool = False,
-    fixture_session: bool = False, core_defines: Sequence[str] = (),
-    minimum: str | None = None, diagnostic_fixture: Path | None = None, flags: Sequence[str | Path] = ("-parse-as-library",),
+    fixture_session: bool = False, minimum: str | None = None,
+    diagnostic_fixture: Path | None = None, flags: Sequence[str | Path] = ("-parse-as-library",),
     swiftc: str | None = None, cwd: Path = ROOT, timeout: float | None = None,
 ) -> Path:
     started = time.monotonic()
@@ -244,9 +248,9 @@ def build_probe(
     objects: list[str] = []
     with tempfile.TemporaryDirectory(prefix="mgt-probe-") as temporary:
         folder = Path(temporary)
-        if core or fixture_session or core_defines:
-            if fixture_session or core_defines:
-                imports, objects = instrument_core(folder, command, core_defines, fixture_session=fixture_session)
+        if core or fixture_session:
+            if fixture_session:
+                imports, objects = instrument_core(folder, command)
             else:
                 imports, objects = core_inputs(swiftc)
             command += imports

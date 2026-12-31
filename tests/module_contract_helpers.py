@@ -136,7 +136,6 @@ def check_swift_no_cjk(
     swift_dir: Path,
     *,
     root: Path = ROOT,
-    excluded_subdirs: tuple[Path, ...] = (),
     worker: bool = False,
     native_identities: dict[str, set[str]] | None = None,
 ) -> None:
@@ -144,8 +143,6 @@ def check_swift_no_cjk(
 
     allowed = native_identities or {}
     for path in sorted(swift_dir.rglob("*.swift")):
-        if any(path.is_relative_to(excluded) for excluded in excluded_subdirs):
-            continue
         # Unlike localization-key checking, Worker text checking also inspects
         # literals in identifier contexts; only module-declared exact native identities are exempt.
         source = path.read_text(encoding="utf-8")
@@ -165,7 +162,6 @@ def check_module_localization(
     game_id: str,
     *,
     expected_namespace: str | None = None,
-    allow_term_placeholders: bool = False,
     worker_native_identities: dict[str, set[str]] | None = None,
     root: Path = ROOT,
 ) -> tuple[str, dict[str, dict[str, dict[str, str]]]]:
@@ -181,12 +177,11 @@ def check_module_localization(
     }
     tables = {"host": host_tables, namespace: module_tables}
     verify_language_pair_parity(tables)
-    if not allow_term_placeholders:
-        for language, entries in module_tables.items():
-            for key, value in entries.items():
-                assert not re.findall(r"\{term:([^}]+)\}", value), (
-                    f"{language} {key}: unresolved {{term:...}} placeholder in {game_id!r}"
-                )
+    for language, entries in module_tables.items():
+        for key, value in entries.items():
+            assert not re.findall(r"\{term:([^}]+)\}", value), (
+                f"{language} {key}: unresolved {{term:...}} placeholder in {game_id!r}"
+            )
     module = root / manifest.module_directory
     paths = set((module / "worker").rglob("*.swift"))
     # Runtime Lua can live outside the old layout. Scan only its declared
@@ -267,10 +262,8 @@ def check_supported_build_contract(game_id: str, *, c_sources: tuple[str, ...] =
     return supported
 
 
-def assert_no_global_defaults_mutation(directory: Path, *, exempt: tuple[str, ...] = ()) -> None:
+def assert_no_global_defaults_mutation(directory: Path) -> None:
     for path in sorted(directory.glob("*.py")):
-        if path.name in exempt:
-            continue
         text = path.read_text(encoding="utf-8")
         assert '"/usr/bin/defaults"' not in text, (
             f"{path.name}: a fixture must not mutate a global preference domain"

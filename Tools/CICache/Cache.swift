@@ -131,7 +131,7 @@ enum Cache {
             default: throw CacheError("Missing or unsupported shared test input: \(path)")
             }
         }
-        for name in ["fixtures", "SwiftPMPlugins", "swift_build.py", "swift_test_toolchain.py"] {
+        for name in ["fixtures", "SwiftPMPlugins", "swift_build.py"] {
             try visit("tests/" + name, ancestors: [])
         }
         return try fingerprint(pieces, namedFile: files.contains)

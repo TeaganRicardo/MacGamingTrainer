@@ -18,7 +18,6 @@ sys.path.insert(0, str(ROOT / "Tools"))
 
 import build_swift_worker
 import swift_build
-import swift_test_toolchain
 from build_support_fixture import compile_build_tool
 from fixture_worker_build import WORKER_SCRATCH_ENV, build_fixture_worker
 
@@ -595,37 +594,6 @@ class SwiftWorkerRouteTests(unittest.TestCase):
             cached.assert_not_called()
             direct.assert_called_once()
             self.assertFalse(output.exists())
-
-
-class SwiftTestJobToolchainTest(unittest.TestCase):
-    def test_reuse_is_limited_to_the_same_hosted_compiler_context(self):
-        compiler = "/toolchains/swiftc"
-        base = {"SDKROOT": "/sdk", "DEVELOPER_DIR": "/xcode", "PATH": "/toolchains"}
-        identity = {"resolved_swiftc": str(Path(compiler).resolve()), "arch": platform.machine()}
-        with (
-            mock.patch.dict(os.environ, base, clear=True),
-            mock.patch.object(swift_test_toolchain, "resolve_swiftc", return_value=compiler),
-            mock.patch.object(swift_test_toolchain, "_probe_toolchain_cached", return_value=identity) as probe,
-        ):
-            snapshot = swift_test_toolchain.job_toolchain_snapshot()
-        probe.assert_called_once_with(compiler, "/sdk", "/xcode", "/toolchains")
-        env = dict(base, **{swift_test_toolchain.JOB_TOOLCHAIN_ENV_VAR: json.dumps(snapshot)})
-
-        with mock.patch.object(swift_test_toolchain, "_probe_toolchain_cached", return_value={}) as probe:
-            self.assertEqual(swift_test_toolchain.probe_toolchain(compiler, environ=env), identity)
-            probe.assert_not_called()
-            for different in (
-                dict(env, PATH="/other-toolchain"),
-                dict(env, SDKROOT="/other-sdk"),
-                dict(env, DEVELOPER_DIR="/other-xcode"),
-            ):
-                self.assertEqual(swift_test_toolchain.probe_toolchain(compiler, environ=different), {})
-            self.assertEqual(swift_test_toolchain.probe_toolchain("/alternate/swiftc", environ=env), {})
-            for key, value in (("resolved_swiftc", "/replaced/swiftc"), ("arch", "alternate")):
-                changed_snapshot = dict(snapshot, identity={**identity, key: value})
-                different = dict(base, **{swift_test_toolchain.JOB_TOOLCHAIN_ENV_VAR: json.dumps(changed_snapshot)})
-                self.assertEqual(swift_test_toolchain.probe_toolchain(compiler, environ=different), {})
-            self.assertEqual(probe.call_count, 6)
 
 
 if __name__ == "__main__":
