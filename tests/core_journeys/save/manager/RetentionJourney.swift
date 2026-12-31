@@ -58,7 +58,7 @@ private func hostRect(_ control: NativeAccessibilityControl, in host: NSView, wi
 private final class HostSaveStubModel: ObservableObject, TrainerHostModel {
     let connected = false
     let connectionStatus: TrainerConnectionStatus = .disconnected
-    let connectionDetailText = TrainerTextToken(key: "host.gameLibrary")
+    let connectionDetailText = TrainerTextToken(key: "host.modules.title")
     let hostActionsEnabled = false
     func connectFromHost(reason: TrainerHostConnectReason) {}
     func disconnectFromHost() {}
