@@ -13,7 +13,6 @@ from native_build_tool import ROOT, native_run
 class BuildRequirements:
     debugger_entitlement: bool
     entitlements: str
-    process_time_warp: bool
     lua_scripts: tuple
     swift_worker: bool
     architectures: tuple
@@ -44,7 +43,7 @@ def load_manifest(game_id: str) -> BuildManifest:
     req = normalized["buildRequirements"]
     return BuildManifest(
         GameModuleManifest.load(path), raw, normalized,
-        BuildRequirements(req["debuggerEntitlement"], req["entitlements"], req["processTimeWarp"],
+        BuildRequirements(req["debuggerEntitlement"], req["entitlements"],
                           tuple(req.get("luaScripts", [])), req["swiftWorker"],
                           tuple(req["architectures"]), req["minimumMacOS"]),
         tuple(AppResource(**entry) for entry in normalized["appResources"]),
