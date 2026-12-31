@@ -24,16 +24,18 @@ extension TrainerHotkeyLayout {
     /// unreadable, so it never passes as an older layout to migrate.
     package static func storedLayoutVersion(in defaults: UserDefaults, forKey key: String) -> Int? {
         guard let value = defaults.object(forKey: key) else { return 0 }
-        return parseLayoutVersion(value)
+        return nonnegativeInteger(value)
     }
 
-    fileprivate static func parseLayoutVersion(_ value: Any) -> Int? {
+    /// Reject Boolean and floating-point preferences even when Foundation
+    /// can bridge them to a valid layout version or shortcut digit.
+    package static func nonnegativeInteger(_ value: Any) -> Int? {
         if value is NSDecimalNumber { return nil }
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         let type = String(cString: number.objCType)
         guard type != "f", type != "d",
-              let version = Int(exactly: number), version >= 0 else { return nil }
-        return version
+              let integer = Int(exactly: number), integer >= 0 else { return nil }
+        return integer
     }
 }
 
@@ -268,7 +270,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         guard canEdit else { return .storageUnavailable }
         let isCurrentPayload: Bool
         if let rawVersion = values[Self.profileLayoutVersionKey] {
-            guard let version = TrainerHotkeyLayout.parseLayoutVersion(rawVersion), version > 0 else {
+            guard let version = TrainerHotkeyLayout.nonnegativeInteger(rawVersion), version > 0 else {
                 return .invalidLayoutVersion
             }
             guard version == Self.currentProfileLayoutVersion else { return .unsupportedLayoutVersion(version) }
