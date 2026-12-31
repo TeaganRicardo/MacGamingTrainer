@@ -58,7 +58,7 @@ struct LocalizationBehaviorTest {
         let missingValue = TrainerLocalizationStore(defaults: defaults)
         checkPackConnectionText(missingValue)
         precondition(missingValue.language == .zhCN, "missing preference must default to zh-CN")
-        precondition(missingValue.localized("host.gameLibrary") == "游戏库", "zh-CN must load from the bundled strings table")
+        precondition(missingValue.localized("host.modules.title") == "游戏模块", "zh-CN must load from the bundled strings table")
         precondition(missingValue.localized("host.language") == "语言", "zh-CN language menu must load from the bundled table")
         precondition(missingValue.localized("host.save.fileCount", arguments: ["3"]) == "3 个文件", "zh-CN argument substitution must use the shared table")
         precondition(missingValue.presentation("host.connected") == "已连接", "Host key presentation must resolve")
@@ -101,7 +101,7 @@ struct LocalizationBehaviorTest {
             }
             precondition(!accepted, "invalid or overlapping prefix must be rejected: \(badPrefix)")
         }
-        precondition(missingValue.string(TrainerTextToken(key: "host.gameLibrary")) == "游戏库",
+        precondition(missingValue.string(TrainerTextToken(key: "host.modules.title")) == "游戏模块",
                      "rejected overlapping prefix must not hijack Host keys")
         precondition(missingValue.string(TrainerTextToken(key: "fixture.sub.item")) == "fixture.sub.item",
                      "rejected sub-prefix must not override the owning module")
@@ -140,7 +140,7 @@ struct LocalizationBehaviorTest {
                      "an unnamed action must leave the message as it is")
         // Search reads both shipped languages without changing the selected
         // presentation language or persisting a transient lookup preference.
-        precondition(missingValue.localized("host.gameLibrary", language: .en) == "Game Library")
+        precondition(missingValue.localized("host.modules.title", language: .en) == "Game Modules")
         precondition(missingValue.string("host.save.fileCount", arguments: ["3"], language: .en) == "3 files")
         precondition(missingValue.string("fixture.count", arguments: ["4"], language: .en) == "4 Items")
         precondition(missingValue.string("fixture.ready", language: .zhCN) == "夹具就绪")
@@ -179,7 +179,7 @@ struct LocalizationBehaviorTest {
         let subscription = missingValue.$language.sink { emitted.append($0) }
         missingValue.language = .en
         precondition(defaults.string(forKey: TrainerLocalizationStore.userDefaultsKey) == "en", "selection must persist")
-        precondition(missingValue.localized("host.gameLibrary") == "Game Library", "live selection must update lookup")
+        precondition(missingValue.localized("host.modules.title") == "Game Modules", "live selection must update lookup")
         precondition(missingValue.localized("host.language") == "Language", "live language menu must update")
         precondition(missingValue.localized("host.save.fileCount", arguments: ["3"]) == "3 files", "English argument substitution must update live")
         precondition(missingValue.presentation("host.connected") == "Connected", "Host key presentation must update live")
@@ -205,7 +205,7 @@ struct LocalizationBehaviorTest {
             "empty module prefix must return false"
         )
         precondition(
-            emptyPrefix.string(TrainerTextToken(key: "host.gameLibrary")) == "Game Library",
+            emptyPrefix.string(TrainerTextToken(key: "host.modules.title")) == "Game Modules",
             "an empty module prefix must not hijack Host-owned keys"
         )
         precondition(

@@ -686,6 +686,21 @@ struct DeclaredPackJourney {
         }
 
         let model = context.model
+        // Selection starts two real requests for this offline pack. Neither
+        // is a connection change, even while the Worker reserves input.
+        let indicator = TrainerGameStatusIndicator(context: context)
+        guard context.backendStatus.busy, context.backendStatus.interaction == .observation,
+              indicator.state == .inactive, !model.hostActionsEnabled, !context.canTerminate else {
+            fail("The first report changed the connection color or admitted an action")
+        }
+        var checkedQueue = false
+        let startup = context.services.backendStatusTransitions.sink { _, status in
+            guard status.busy, status.operation.key == "host.save.operation.applyPending" else { return }
+            guard indicator.state == .inactive, !context.canTerminate else {
+                fail("Checking an empty startup queue changed the connection color or allowed quit")
+            }
+            checkedQueue = true
+        }
         // The signed legacy declaration was independently admitted, but
         // its retired tool has no management action or search result.
         let management = context.managementGroups(localization: localization).flatMap(\.actions)
@@ -729,8 +744,15 @@ struct DeclaredPackJourney {
         }
 
         wait("the Worker's first report and native declared page") {
-            shows(gold: "100", gifts: "0") && !context.session.currentStatus.busy
+            checkedQueue && shows(gold: "100", gifts: "0") && !context.session.currentStatus.busy
         }
+        startup.cancel()
+        // A user refresh uses the same command and interaction as startup.
+        model.refreshFromHost()
+        guard context.backendStatus.interaction == .observation, indicator.state == .busy else {
+            fail("A manual refresh lost its busy color")
+        }
+        wait("manual refresh") { context.session.hasNothingPending && indicator.state == .inactive }
         try verifyMultiplierLabelHelp(model, localization)
         guard context.session.isStarted, context.session.hasTargetOwnership,
               context.connectionStatusCard(onLaunch: nil).connectionMode == .offlineOnly else {
