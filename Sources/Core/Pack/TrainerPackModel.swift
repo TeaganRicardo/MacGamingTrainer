@@ -225,9 +225,7 @@ final class TrainerPackModel: TrainerHostModel {
         self.commands = commands
         self.services = services
         self.shortcutDraft = shortcutDraft
-        var shortcuts = TrainerPackShortcuts(workbench)
-        _ = shortcuts.applyProfile(shortcutDraft.payload)
-        self.shortcuts = shortcuts
+        shortcuts = TrainerPackShortcuts(workbench, draft: shortcutDraft)
         status = services.backendStatus
         // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
         lifecycle = workbench.session.connect.map { _ in

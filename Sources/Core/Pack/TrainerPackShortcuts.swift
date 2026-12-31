@@ -78,6 +78,14 @@ struct TrainerPackShortcuts {
         self.entries = entries
     }
 
+    /// Continue this session's layout. The draft then names this version's IDs, so that
+    /// a later version needs only its own aliases.
+    init(_ workbench: GamePackWorkbench, draft: TrainerShortcutDraft) {
+        self.init(workbench)
+        _ = applyProfile(draft.payload)
+        draft.payload = store.payload()
+    }
+
     mutating func applyProfile(_ values: [String: Any]) -> TrainerShortcutProfileApplyResult {
         store.applyProfile(values, legacyDefaultTables: profileDefaults,
                            completeLegacyLayouts: completeProfiles, legacyActionAliases: aliases)

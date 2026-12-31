@@ -198,16 +198,20 @@ final class CatalogAndShortcutTests: XCTestCase {
     }
 
     /// Actions in page order. "speed" stands for the game speed row.
-    private func shortcuts(_ page: [String], _ declared: String = "") throws -> TrainerPackShortcuts {
+    private func workbench(_ page: [String], _ declared: String = "") throws -> GamePackWorkbench {
         let rows = page.map { id in
             id == "speed"
                 ? #"{"kind":"speed","id":"speed","title":"speed","icon":"timer","action":{"command":"speed","valueParam":"value"}}"#
                 : #"{"kind":"action","id":"\#(id)","title":"\#(id)","button":"go","icon":"sprout","shortcut":true,"action":{"command":"go"}}"#
         }.joined(separator: ",")
-        return TrainerPackShortcuts(try JSONDecoder().decode(GamePackWorkbench.self, from: Data("""
+        return try JSONDecoder().decode(GamePackWorkbench.self, from: Data("""
         {"workbenchVersion":1,"session":{"refresh":{"command":"refresh"},"disableAll":{"command":"off"}},\(declared)
          "sections":[{"id":"tools","title":"tools","icon":"controls","groups":[{"kind":"rows","rows":[\(rows)]}]}]}
-        """.utf8)))
+        """.utf8))
+    }
+
+    private func shortcuts(_ page: [String], _ declared: String = "") throws -> TrainerPackShortcuts {
+        TrainerPackShortcuts(try workbench(page, declared))
     }
 
     private func keys(_ pack: TrainerPackShortcuts) -> [String] {
@@ -290,7 +294,13 @@ final class CatalogAndShortcutTests: XCTestCase {
         // It stays put when ⌃⌥2 becomes free, and returns to its default once that is free.
         pack = try displaced()
         XCTAssertEqual(assign("second", own, &pack), .applied)
-        expect(pack, ["⌃⌥3", "⌃⌥−", "⌃⌥+", "G", "⌃⌥1"], custom: ["second", "third"])
+        expect(pack, ["⌃⌥3", "⌃⌥−", "⌃⌥+", "G", "⌃⌥1"], custom: ["first", "second", "third"])
+        // Loading that layout elsewhere gives every control the same keys.
+        for start in try [shortcuts(page), displaced()] {
+            var loaded = start
+            XCTAssertEqual(loaded.applyProfile(pack.store.payload()), .applied)
+            XCTAssertEqual(loaded.store.chords, pack.store.chords)
+        }
         XCTAssertEqual(assign("third", another, &pack), .applied)
         expect(pack, ["⌃⌥1", "⌃⌥−", "⌃⌥+", "G", "H"], custom: ["second", "third"])
     }
@@ -306,6 +316,16 @@ final class CatalogAndShortcutTests: XCTestCase {
             XCTAssertEqual(pack.store.chord(.init(rawValue: "second")).displayText, "⌃⌥1")
             XCTAssertEqual(Set(pack.store.payload().keys), ["first", "_layoutVersion"])
         }
+
+        // Two accepted updates rename the control. The second knows only the name before it.
+        let first = TrainerShortcutDraft(payload: ["_layoutVersion": 1, "oldFirst": own.payload])
+        let rejected = TrainerShortcutDraft(payload: first.payload), accepted = TrainerShortcutDraft(payload: first.payload)
+        _ = TrainerPackShortcuts(try workbench(["second"]), draft: rejected)
+        XCTAssertEqual(Set(first.payload.keys), ["oldFirst", "_layoutVersion"], "a rejected version changed the session's keys")
+        _ = TrainerPackShortcuts(try workbench(["second", "first"], declared), draft: accepted)
+        let last = TrainerPackShortcuts(try workbench(["second", "newFirst"], #""shortcuts":{"aliases":{"first":"newFirst"}},"#), draft: accepted)
+        XCTAssertEqual(last.store.chord(.init(rawValue: "newFirst")), own)
+        XCTAssertEqual(Set(accepted.payload.keys), ["newFirst", "_layoutVersion"])
     }
 
     func testAnAliasNeverTakesTheChordOfALaterAction() {

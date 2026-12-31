@@ -102,14 +102,23 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         overrides[action] = isDefault ? nil : chord
     }
 
-    /// Snapshot of explicit user overrides and layout schema version for Profile storage.
+    /// The player's own keys and the layout version, as a Profile stores them. A displaced
+    /// action is included only if loading them would otherwise give it other keys than now.
     package func payload() -> [String: Any] {
+        var kept = overrides
+        while true {
+            let layout = resolved(kept)
+            guard let moved = orderedActions.first(where: {
+                kept[$0] == nil && layout[$0].map(TrainerHotkeyLayout.identity) != chords[$0].map(TrainerHotkeyLayout.identity)
+            }) else { break }
+            kept[moved] = chord(moved)
+        }
         var result: [String: Any] = [
             Self.profileLayoutVersionKey: Self.currentProfileLayoutVersion,
         ]
         for action in orderedActions where lockedActions[action] == nil {
-            if let explicit = overrides[action] {
-                result[action.rawValue] = explicit.payload
+            if let chord = kept[action] {
+                result[action.rawValue] = chord.payload
             }
         }
         return result
@@ -210,7 +219,11 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         overrides = overrides.filter { action, chord in
             lockedActions[action] == nil && lockedAction(matching: chord) == nil
         }
-        chords = TrainerHotkeyLayout.resolvedLayout(
+        chords = resolved(overrides, keeping: current)
+    }
+
+    private func resolved(_ overrides: [Action: HotkeyChord], keeping current: [Action: HotkeyChord] = [:]) -> [Action: HotkeyChord] {
+        TrainerHotkeyLayout.resolvedLayout(
             orderedActions: orderedActions,
             defaults: defaultLayout,
             overrides: overrides,
