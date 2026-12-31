@@ -79,6 +79,15 @@ def check_standard_layout_and_workbench() -> None:
         page_shortcut_slots.append("disableAll")
     slots = workbench["shortcuts"]["slots"]
     assert slots == page_shortcut_slots, (slots, page_shortcut_slots)
+    for sec in workbench["sections"]:
+        for grp in sec["groups"]:
+            if grp["kind"] != "rows":
+                continue
+            for row in grp["rows"]:
+                if row["kind"] == "toggle":
+                    assert row.get("shortcut") is True, row["id"]
+                elif row["kind"] == "action" and sec["id"] != "progression":
+                    assert row.get("shortcut") is True, row["id"]
 
     bulk_unlocks = {
         "unlockAllCharacters", "maxCharacterLevels", "unlockAllCollections",
