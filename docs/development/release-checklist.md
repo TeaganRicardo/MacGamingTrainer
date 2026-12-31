@@ -41,7 +41,7 @@ Verify builds Core from a clean tree without Modules or ContractFixtures. For so
 Use the exact extracted ZIPs. Record actual macOS version and results. A newer development Mac is not evidence for minimum-version or clean-download acceptance.
 
 - **Fresh start:** install selected packs and open pages in both languages at minimum width. Check clipping/raw keys, search, shortcuts, management and diagnostics; switch pages with a draft and quit.
-- **Upgrade:** use copied previous-release data. Settings, presets, shortcuts, backups and installed packs must survive.
+- **Upgrade:** use copied previous-release data. Settings, presets with their shortcuts, backups and installed packs must survive. Shortcuts start at the page's defaults.
 - **Live game:** connect, confirm numeric readback, lock on/off, action, preset change with unfinished edit, foreground shortcut, Disable All, restart/reconnect and quit while connected. Cancel a Chinese IME edit without sending a write. Follow [game-attachment authorization](../../AGENTS.md#what-agents-can-do).
 - **Saves:** edit a backed-up save through each applicable editor and load it in the actual game.
 

@@ -686,6 +686,7 @@ done
             editor["editor"]["actions"][1].update(subject="editMode", inputIDs=["editMode"])
             editor["editor"]["layout"]["settingsSubject"] = "editSubject"
             plan["sections"][1]["groups"].append(editor)
+            plan["shortcuts"] = {"retired": ["oldGift"]}
             workbench.write_text(json.dumps(plan))
             for game_id, module_dir in (("reference_fixture", MODULE_DIRS["reference_fixture"]),
                                         ("reference_pack", native_source)):
@@ -718,6 +719,7 @@ done
                     for cap, required in [
                         ("editor_subject_settings_v1", follows_subject),
                         ("owner_retained_choice_v1", owner_retained_choice(plan)),
+                        ("page_order_shortcuts_v1", "slots" not in plan.get("shortcuts", {"slots": []})),
                     ]:
                         self.assertEqual(cap in pack["requiredCoreCapabilities"], required, game_id)
                         if required:
@@ -1291,7 +1293,6 @@ done
                     "command": "fixture_passive_status", "params": {"diagnostics": True}}
 
             def optional_roles(plan: dict, _: dict) -> None:
-                plan["shortcuts"]["slots"].remove("disableAll")
                 for name in ("disableAll", "localDisableAll", "quit", "localQuit"):
                     plan["session"].pop(name)
 
@@ -1392,9 +1393,8 @@ done
             self.assertEqual(declared["capabilities"]["workbench"], "workbench.json")
             self.assertIn("workbench_v1", declared["requiredCoreCapabilities"])
             workbench = pack / "workbench.json"
-            # Exercise implicit shortcut ordering and optional reset labels as well as the starter defaults.
+            # Exercise optional reset labels as well as the starter defaults.
             implicit = json.loads(workbench.read_bytes())
-            implicit.pop("shortcuts")
             implicit["sections"][0]["groups"][0]["metrics"][4].pop("resetTitle")
             original = json.dumps(implicit)
             chinese = pack / "reference_pack.zh-CN.json"
@@ -1576,6 +1576,15 @@ done
             reseal(workbench, json.dumps(plan))
             self.run_tool("verify-pack", pack)
 
+            def capability(cap: str, required: bool) -> None:
+                current = json.loads(manifest.read_bytes())
+                capabilities = [name for name in current["requiredCoreCapabilities"] if name != cap]
+                if required:
+                    capabilities.append(cap)
+                current["requiredCoreCapabilities"] = capabilities
+                manifest.write_text(json.dumps(current), encoding="utf-8")
+
+            # Released packs declare an order with gaps and its old storage.
             layout = {"slots": ["addGold", None, "enabled", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
                       "storageVersion": 6, "aliases": {"oldGold": "addGold"}, "retired": ["oldGift"],
                       "legacyProfileDefaults": [{"oldGold": {"keyCode": 18, "modifiers": 6144, "keyLabel": "1"},
@@ -1603,6 +1612,26 @@ done
                 sample["shortcuts"] = {**original_layout, **change}
                 reseal(workbench, json.dumps(sample))
                 verify_refused(reason)
+
+            # Current packs declare only what Profiles need. Earlier versions of Core cannot read that.
+            order = {key: original_layout[key] for key in ("slots", "storageVersion")}
+            metadata = {key: value for key, value in original_layout.items() if key not in order}
+            sample["shortcuts"] = {**metadata, "speedPrecision": "float32"}
+            reseal(workbench, json.dumps(sample))
+            verify_refused("omits a capability")
+            capability("page_order_shortcuts_v1", True)
+            self.run_tool("verify-pack", pack)
+            for change, reason in [
+                ({"slots": order["slots"]}, "shortcut slots and storageVersion belong together."),
+                ({"storageVersion": order["storageVersion"]}, "shortcut slots and storageVersion belong together."),
+                ({"actionPrefix": "shortcut."}, "shortcut slots and storageVersion belong together."),
+                ({"aliases": {"enabled": "addGold"}}, "invalid shortcut aliases or retired IDs."),
+                ({"retired": ["oldGold"]}, "invalid shortcut aliases or retired IDs."),
+            ]:
+                sample["shortcuts"] = {**metadata, **change}
+                reseal(workbench, json.dumps(sample))
+                verify_refused(reason)
+            capability("page_order_shortcuts_v1", False)
 
             reseal(workbench, original)
 
@@ -1647,15 +1676,6 @@ done
 
             # Only the existing single/dual choice and the actual mixed row
             # are admitted. A third input still belongs to an acquisition.
-            def owner_choice_capability(required: bool):
-                current = json.loads(manifest.read_bytes())
-                cap = "owner_retained_choice_v1"
-                capabilities = [name for name in current["requiredCoreCapabilities"] if name != cap]
-                if required:
-                    capabilities.append(cap)
-                current["requiredCoreCapabilities"] = capabilities
-                manifest.write_text(json.dumps(current), encoding="utf-8")
-
             mixed = json.loads(original)
             entry = own(mixed, "setQuality")
             entry["inputs"].append({**own(mixed, "setLevel")["inputs"][0], "id": "mixedLevel", "param": "level"})
@@ -1663,12 +1683,12 @@ done
             entry["inputs"][0]["retainChoice"] = True
             reseal(workbench, json.dumps(mixed))
             verify_refused("omits a capability")
-            owner_choice_capability(True)
+            capability("owner_retained_choice_v1", True)
             self.run_tool("verify-pack", pack)
             entry["inputs"].append({**entry["inputs"][0], "id": "thirdChoice", "param": "third", "retainChoice": False})
             reseal(workbench, json.dumps(mixed))
             verify_refused("setQuality may have one input, two choices, or a choice followed by a number")
-            owner_choice_capability(False)
+            capability("owner_retained_choice_v1", False)
 
             from fixtures.pack_choice_editor import declaration
             def editor_plan():
@@ -1682,9 +1702,9 @@ done
             owner_editor["sections"][1]["groups"][-1]["editor"]["inputs"][0]["retainChoice"] = True
             reseal(workbench, json.dumps(owner_editor))
             verify_refused("omits a capability")
-            owner_choice_capability(True)
+            capability("owner_retained_choice_v1", True)
             self.run_tool("verify-pack", pack)
-            owner_choice_capability(False)
+            capability("owner_retained_choice_v1", False)
             for change, reason in [
                 (lambda e: e["inputs"][0].update(retainChoice=True, preference="badSharedOwner"), "retained top-level choice needs its own observed owner"),
                 (lambda e: e["inputs"][0].update(dependsOn="editSubject"), "needs an earlier choice"),

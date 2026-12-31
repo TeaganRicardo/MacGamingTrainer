@@ -26,31 +26,6 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         }
         journey.require(workbench.sections.map(\.id) == ["values","common","match","inventory","tiles","progression","management"],
                         "declared section ordering changed")
-        let expectedSlots: [String?] = [
-            "infiniteHealth", "infiniteSoul", "infiniteGold", "infiniteDraws", "infiniteWinSlots",
-            "keepOfferings", "opponentNoScore", "decreaseGameSpeed", "increaseGameSpeed",
-            "autoWin", "clearCorpsePoison", "oneHealthChallenge",
-            "nextEvent", "refreshShop", "chooseShopStock", "infiniteAltarRerolls", "forceAltarReroll",
-            "nextPlayerDraw", "addHandTile", "addDeckTile",
-            "freeMetaPurchases", "disableAll"
-        ]
-        var pageSlots: [String] = []
-        for row in workbench.rows {
-            if row.kind == .speed { pageSlots.append(contentsOf: ["decreaseGameSpeed", "increaseGameSpeed"]) }
-            else if row.shortcut { pageSlots.append(row.id) }
-            if let paired = row.pairedAction, paired.shortcut { pageSlots.append(paired.id) }
-        }
-        if workbench.session.disableAll != nil { pageSlots.append("disableAll") }
-        let expectedKeys = [
-            "⌃⌥1", "⌃⌥2", "⌃⌥3", "⌃⌥4", "⌃⌥5", "⌃⌥6", "⌃⌥7", "⌃⌥−", "⌃⌥+",
-            "⌃⌥8", "⌃⌥9", "⌃⌥0", "⌃⌥Q", "⌃⌥W", "⌃⌥E", "⌃⌥R", "⌃⌥T",
-            "⌃⌥Y", "⌃⌥U", "⌃⌥I", "⌃⌥O", "⌃⌥⌫"
-        ]
-        journey.require(workbench.shortcuts?.slots == expectedSlots &&
-                        expectedSlots.compactMap { $0 } == pageSlots &&
-                        model.shortcuts.entries.map { $0.action.rawValue } == pageSlots &&
-                        model.shortcuts.entries.map { model.shortcuts.store.chord($0.action).displayText } == expectedKeys,
-                        "declared shortcut slot order or default chords changed")
         for id in ["coinMultiplier", "scoreMultiplier", "independentMultiplier", "finalScoreMultiplier"] {
             let card = metric(id)
             journey.require(card.style == .percent && card.resetTitle == "demonicMahjong.stat.resetMultiplier" &&

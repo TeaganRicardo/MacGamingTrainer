@@ -8,13 +8,6 @@ import TrainerCore
 /// Save rules. This mounted journey never starts or attaches the real game.
 @MainActor
 enum LiesOfPPackParity: MountedPackParityOwner {
-    static func prepareDefaults(_ defaults: UserDefaults) {
-        let custom = HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")
-        defaults.set(1, forKey: "lies_of_p.shortcut.layoutVersion")
-        defaults.set(custom.payload, forKey: "lies_of_p.shortcut.keepHealth")
-        defaults.set(custom.payload, forKey: "lies_of_p.shortcut.refill")
-    }
-
     static func run(_ journey: MountedPackParity) throws {
         let context = journey.context("lies_of_p"), model = context.model
         let workbench = model.workbench
@@ -85,23 +78,10 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                         "retired prototype controls reappeared")
         journey.require(model.unavailableReason(row("criticalRate")) == nil &&
                         value("criticalRate")?.number == nil, "detached critical chance default was presented as a number")
-        let slots: [String?] = ["preventDamage", "keepHealth", "keepStamina", "keepFable", "keepLegion",
-                                "keepPulseCells", "keepDurability", "keepConsumables", "oneHitOrdinary", "ordinaryStagger",
-                                "decreaseGameSpeed", "increaseGameSpeed", "removeWeightPenalty", "lightDash",
-                                "visualConcealment", "preventEnvironmentalBuildup", "flight", "dropRate100",
-                                "retainDeathErgo", "holdConsumableBuffs", "keepSpecialGrindstone",
-                                "keepReinforcementMaterials", "querySelectedItem", "disableAll"]
-        journey.require(workbench.shortcuts?.slots == slots &&
-                        model.shortcuts.entries.map { $0.action.rawValue } == slots.compactMap { $0 },
-                        "declared shortcut identity or slot order changed")
 
         let healthKey = TrainerPackShortcut(rawValue: "keepHealth")
         let custom = HotkeyChord(keyCode: 7, modifiers: HotkeyChord.commandModifier, keyLabel: "X")
-        journey.require(journey.defaults.integer(forKey: "lies_of_p.shortcut.layoutVersion") == 2 &&
-                        journey.defaults.object(forKey: "lies_of_p.shortcut.refill") == nil &&
-                        model.shortcuts.store.chord(healthKey) == custom &&
-                        model.shortcuts.store.chord(.init(rawValue: "disableAll")) == TrainerHotkeyLayout.disableAllChord,
-                        "v1 custom binding was lost or retained a retired conflict")
+        journey.require(model.setShortcut("keepHealth", chord: custom) == .applied, "a free shortcut was not applied")
         try LiesOfPPackLayout.verify(journey, model: model)
 
         func settled(_ name: String, _ check: () -> Bool) {
@@ -135,7 +115,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         settled("zero critical chance distinct from native") { value("criticalRate")?.number == 0 }
         var saved = false
         model.saveProfile("V2 offline") { saved = $0 }
-        settled("profile includes preferences and migrated shortcut") { saved }
+        settled("profile includes preferences and the custom shortcut") { saved }
         let replacement = HotkeyChord(keyCode: 8, modifiers: HotkeyChord.commandModifier, keyLabel: "C")
         _ = model.setShortcut("keepHealth", chord: replacement)
         journey.require(model.shortcuts.store.chord(healthKey) == replacement, "shortcut change was not applied")
@@ -144,7 +124,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
             value("keepHealth") == .bool(false) && value("criticalRate") == .null
         }
         model.loadProfile("V2 offline")
-        settled("import restores settings and the old custom shortcut") {
+        settled("import restores settings and the saved custom shortcut") {
             value("keepHealth") == .bool(true) && value("criticalRate")?.number == 0 &&
                 model.shortcuts.store.chord(healthKey) == custom
         }
@@ -179,7 +159,6 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         }
         journey.require(value("flight") == .bool(false) && value("dropRate100") == .bool(false) &&
                         model.shortcuts.store.chord(.init(rawValue: "disableAll")) == TrainerHotkeyLayout.disableAllChord &&
-                        journey.defaults.object(forKey: "lies_of_p.shortcut.refill") == nil &&
                         !model.connected && model.reading("health") == nil,
                         "v1 import revived retired shortcuts, added choices or a live reading")
         model.disableAll()

@@ -12,15 +12,6 @@ struct WorkerFailure: Error {
 /// A disconnected fixture never invents a live Hero or writes the game.
 @MainActor
 enum HadesPackParity: MountedPackParityOwner {
-    private static let legacy = HotkeyChord(keyCode: 17, modifiers: 1 << 8 | 1 << 9, keyLabel: "T")
-
-    static func prepareDefaults(_ defaults: UserDefaults) {
-        defaults.set(5, forKey: "hades.shortcut.layoutVersion")
-        defaults.set(legacy.payload, forKey: "hades.shortcut.fullHealth")
-        defaults.set(legacy.payload, forKey: "hades.shortcut.moneyNoDecrease")
-        defaults.set(legacy.payload, forKey: "hades.shortcut.heal")
-    }
-
     static func run(_ journey: MountedPackParity) throws {
         let context = journey.context("hades")
         let model = context.model
@@ -61,27 +52,10 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.require(!model.connected && model.reading("health") == nil && model.reading("maxHealth") == nil,
                         "an offline page rendered placeholder Hero data as a reading")
 
-        // Original v6 physical slots, including the two retired actions.
-        let slots: [String?] = ["invincibility", "infiniteHealth", "infiniteMoney", "infiniteRerolls", "fullGodGauge", "infiniteAmmo",
-            "forceEnableRerolls", "autoFishing", "freezeTightDeadline", nil, nil, "decreaseGameSpeed", "increaseGameSpeed",
-            "boonRarityEnabled", "openSellTraits", "moneyMultiplierEnabled", "resourceMultiplierEnabled", "generateFishing",
-            "applyWorldExit", "applyWorldOccurrence", "generateChamberObject", "generateChaosGate", "spawnOlympian", "spawnPickup",
-            "spawnSpecial", "disableAll"]
-        journey.require(workbench.shortcuts?.slots == slots && workbench.shortcuts?.storageVersion == 6 &&
-                        model.shortcuts.entries.map { $0.action.rawValue } == slots.compactMap { $0 },
-                        "the declared Hades v6 shortcuts lost their original order or holes")
-        let migratedHealth = journey.defaults.object(forKey: "hades.shortcut.infiniteHealth").flatMap { HotkeyChord(payload: $0) }
-        let blockedMoney = journey.defaults.object(forKey: "hades.shortcut.moneyNoDecrease").flatMap { HotkeyChord(payload: $0) }
-        journey.require(journey.defaults.integer(forKey: "hades.shortcut.layoutVersion") == 6 &&
-                        journey.defaults.object(forKey: "hades.shortcut.fullHealth") == nil && migratedHealth == legacy &&
-                        blockedMoney == legacy && journey.defaults.object(forKey: "hades.shortcut.infiniteMoney") == nil &&
-                        journey.defaults.object(forKey: "hades.shortcut.heal") == nil,
-                        "legacy Hades scope failed to migrate the winner or retain the blocked alias")
-        let health = model.shortcuts.store.chord(.init(rawValue: "infiniteHealth"))
-        let money = model.shortcuts.store.chord(.init(rawValue: "infiniteMoney"))
-        journey.require(TrainerHotkeyLayout.sameKeys(health, legacy) &&
-                        TrainerHotkeyLayout.sameKeys(money, HotkeyChord.controlOptionDigit(3)!),
-                        "a legacy conflict consumed a retired slot or replaced the first action")
+        // Set a shortcut that a Profile has to carry.
+        let healthKey = TrainerPackShortcut(rawValue: "infiniteHealth")
+        let health = HotkeyChord(keyCode: 17, modifiers: HotkeyChord.commandModifier | HotkeyChord.shiftModifier, keyLabel: "T")
+        journey.require(model.setShortcut(healthKey.rawValue, chord: health) == .applied, "a free shortcut was not applied")
 
         // The actual detached Worker persists preference choices. It must not
         // report a live effect, and the compact force controls are only
@@ -117,15 +91,15 @@ enum HadesPackParity: MountedPackParityOwner {
         }
         model.management.profilesPresented = false
         journey.wait("the real profile sheet closes") { journey.window.attachedSheet == nil }
+        model.resetShortcuts()
+        journey.require(model.shortcuts.store.chord(healthKey) != health, "Reset kept a custom shortcut")
         model.performShortcut(rarity.id, play: { _ in })
         journey.wait("a different detached setting") { value(rarity.id) == .bool(false) && settled() }
         model.loadProfile(profileName)
-        journey.wait("profile restores the original independent settings") {
-            value(rarity.id) == .bool(true) && value("forceLegendary") == .bool(true)
+        journey.wait("profile restores the original independent settings and the saved shortcut") {
+            model.shortcuts.store.chord(healthKey) == health && value(rarity.id) == .bool(true) && value("forceLegendary") == .bool(true)
                 && value("forceDuo") == .bool(false) && value("boonRarityTarget") == .string("Epic") && settled()
         }
-        journey.require(TrainerHotkeyLayout.sameKeys(model.shortcuts.store.chord(.init(rawValue: "infiniteHealth")), health),
-                        "a native profile lost the saved shortcut")
         model.deleteProfile(profileName)
         journey.wait("the actual profile deletion settles") {
             !model.management.profiles.contains { $0.name == profileName } && settled()

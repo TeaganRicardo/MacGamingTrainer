@@ -74,7 +74,7 @@ struct WorkbenchPreviewHost {
         let context = TrainerPackContext(identity: pack.identity, session: session,
             targetMonitor: monitor, localization: localization, startsBackendOnDemand: true,
             makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands,
-                                          services: $0, defaults: InMemoryDefaults()) })
+                                          services: $0) })
         context.startBackendIfNeeded()
         let model = context.model
         let target = HostedSpeedPreviewTarget(

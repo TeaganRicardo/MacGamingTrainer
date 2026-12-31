@@ -486,7 +486,7 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
                        "clear":{"id":"clear","action":{"command":"set_value","params":{"field":"gameSpeed","value":1}}}}}
          ]}]}]}
         """#.utf8))
-    let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services, defaults: InMemoryDefaults())
+    let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services)
     let host = NSHostingView(rootView: TrainerPackView(model: model).trainerTheme(.standard).environmentObject(localization))
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 900, height: 200),
                           styleMask: [.titled], backing: .buffered, defer: false)
@@ -625,7 +625,7 @@ private func verifyDiagnosticReceipts(_ model: TrainerPackModel, admitted: Backe
          "management":{"diagnostics":{"help":"referencePack.diagnostics.help","passive":{"command":"status"}}},
          "sections":[]}
         """#.utf8))
-    let passive = TrainerPackModel(workbench: plan, commands: model.commands, services: model.services, defaults: InMemoryDefaults())
+    let passive = TrainerPackModel(workbench: plan, commands: model.commands, services: model.services)
     passive.applyManagementReply(nested)
     let status = try receipt(["checks": [failed]], command: "status")
     passive.applyManagementReply(status)
@@ -668,12 +668,11 @@ struct DeclaredPackJourney {
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.accessory)
         enableNativeAccessibility()
-        let defaults = InMemoryDefaults()
-        let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
         localization.language = .en
         var log: [String] = []
         let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
-        let library = TrainerPackLibrary(application: application, defaults: defaults) { log.append($0) }
+        let library = TrainerPackLibrary(application: application) { log.append($0) }
         library.start()
         guard application.contexts.map(\.id) == ["reference_pack"],
               application.contexts[0].moduleVersion.hasPrefix("1.0.0-"),

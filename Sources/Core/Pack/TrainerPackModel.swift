@@ -212,6 +212,7 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     var shortcuts: TrainerPackShortcuts
+    let shortcutDraft: TrainerShortcutDraft
     var shortcutSettingsPresented = false
     private(set) var shortcutRegistrationFailure: TrainerHotkeyRegistrationFailure?
     @ObservationIgnored private(set) lazy var hotkeys = services.makeHotkeys(registrationChanged: { [weak self] in
@@ -219,12 +220,12 @@ final class TrainerPackModel: TrainerHostModel {
     }) { [weak self] in self?.performShortcut($0) }
 
     init(workbench: GamePackWorkbench, commands: TrainerCommandAdmissionTable, services: TrainerModuleServices,
-         defaults: UserDefaults, shortcutStorageAllowed: Bool = true, allowShortcutPersistence: Bool = true) {
+         shortcutDraft: TrainerShortcutDraft = TrainerShortcutDraft()) {
         self.workbench = workbench
         self.commands = commands
         self.services = services
-        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults,
-                                         storageAllowed: shortcutStorageAllowed, allowPersistence: allowShortcutPersistence)
+        self.shortcutDraft = shortcutDraft
+        shortcuts = TrainerPackShortcuts(workbench, draft: shortcutDraft)
         status = services.backendStatus
         // A Worker with a declared workbench gets every process ID, and tells replaced games apart itself.
         lifecycle = workbench.session.connect.map { _ in

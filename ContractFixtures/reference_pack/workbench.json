@@ -1,9 +1,5 @@
 {
   "workbenchVersion": 1,
-  "shortcuts": {
-    "storageVersion": 1,
-    "slots": ["enabled", "addGold", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"]
-  },
   "session": {
     "refreshAfterSaveRestore": true,
     "refresh": {"command": "status"},

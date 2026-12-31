@@ -27,8 +27,7 @@ enum LiesOfPPackLiveJourney {
         let context = TrainerPackContext(
             identity: signed.identity, session: session,
             logSink: TrainerLogSink(url: data.appendingPathComponent("fixture-host.log")), targetMonitor: monitor,
-            makeModel: { TrainerPackModel(workbench: signed.model.workbench, commands: signed.model.commands,
-                                          services: $0, defaults: InMemoryDefaults()) })
+            makeModel: { TrainerPackModel(workbench: signed.model.workbench, commands: signed.model.commands, services: $0) })
         journey.require(session.isStarted && session.hasTargetOwnership, "the LoP fixture Worker did not start")
         let model = context.model
         let host = NSHostingView(rootView: TrainerPackView(model: model).frame(width: 1050)
@@ -65,16 +64,6 @@ enum LiesOfPPackLiveJourney {
         let ergo = metric("ergo")
 
         settled("detached and neutral") { control("gameSpeed")?.value?.number == 1 && !model.connected }
-        let digits = ["preventDamage", "keepHealth", "keepStamina", "keepFable", "keepLegion", "keepPulseCells",
-                      "keepDurability", "keepConsumables", "oneHitOrdinary", "ordinaryStagger"]
-        for (index, id) in digits.enumerated() {
-            journey.require(model.shortcuts.store.chord(.init(rawValue: id)) == HotkeyChord.controlOptionDigit((index + 1) % 10),
-                            "fresh default digit mismatch for " + id)
-        }
-        journey.require(model.shortcuts.store.chord(.init(rawValue: "decreaseGameSpeed")) == TrainerHotkeyLayout.decreaseSpeedChord &&
-                        model.shortcuts.store.chord(.init(rawValue: "increaseGameSpeed")) == TrainerHotkeyLayout.increaseSpeedChord &&
-                        model.shortcuts.store.chord(.init(rawValue: "disableAll")) == TrainerHotkeyLayout.disableAllChord,
-                        "dedicated speed and Disable All keys collided with the default order")
         // A local entry cannot change a balance before a character is known.
         journey.require(model.reading("ergo") == nil && control("ergo") != nil,
                         "a detached balance was presented as an observed value")

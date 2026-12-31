@@ -22,6 +22,8 @@ enum ReleasedDataUpgrade {
         let plist = try Data(contentsOf: home.appendingPathComponent("Library/Preferences/com.gao.macgamingtrainer.plist"))
         let values = try PropertyListSerialization.propertyList(from: plist, format: nil) as! [String: Any]
         for (key, value) in values { defaults.set(value, forKey: key) }
+        // Where the App looks up its preferences. This domain lives only in this process, below any value written to the real one.
+        UserDefaults.standard.register(defaults: values)
         let before = try Dictionary(uniqueKeysWithValues: games.compactMap { game -> (URL, Data)? in
             guard let file = released[game]!.settingsFile else { return nil }
             let url = BackendDataLayout.directory(gameID: game, home: home).appendingPathComponent(file)
@@ -42,7 +44,8 @@ enum ReleasedDataUpgrade {
             journey.require(!model.connected && value("gameSpeed")?.number == expected.initialSpeed &&
                             value(expected.shortcut) == .bool(expected.initialToggle),
                             "released settings were lost or a previous trainer's expired intent became active: " + game)
-            journey.require(model.shortcuts.store.chord(action) == localChord, "released local shortcut was lost: " + game)
+            // The journey has already checked every default key.
+            journey.require(model.shortcuts.store.chord(action) != localChord, "an old local shortcut was applied: " + game)
             if let file = expected.settingsFile {
                 let url = BackendDataLayout.directory(gameID: game, home: home).appendingPathComponent(file)
                 let current = try Data(contentsOf: url)
@@ -75,5 +78,10 @@ enum ReleasedDataUpgrade {
             print("stage5_released_data_upgrade_ok \(game)")
         }
         journey.finish(expected: Set(games))
+        for (key, value) in values {
+            let old = value as? NSObject
+            journey.require((defaults.object(forKey: key) as? NSObject) == old && (UserDefaults.standard.object(forKey: key) as? NSObject) == old,
+                            "the App changed an old preference: " + key)
+        }
     }
 }

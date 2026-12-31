@@ -316,8 +316,9 @@ class PackRootResolutionTests(unittest.TestCase):
             shutil.copytree(packs / "broken", packs / "dev-broken")
             variant("dev-broken", source("dev-broken", "1.0.0", {'"Add Gold"': '"Add More Gold"'}))
             run("verify-pack", packs / "dev-broken")
-            # Real Worker lifecycle with a new shortcut layout, using the
-            # existing broken and working binaries. No new Worker builds.
+            # Real Worker lifecycle with the shortcut order of a released pack, which
+            # differs from the page and has a gap. Core ignores it. The existing broken
+            # and working binaries serve. No new Worker builds.
             for name, base, version in (("broken_shortcuts", "broken", "3.0.0"), ("good_shortcuts", "v2", "5.0.0")):
                 shutil.copytree(packs / base, packs / name)
                 module = source(name, version, {'"Add Gold"': '"Add More Gold"'})
@@ -325,7 +326,7 @@ class PackRootResolutionTests(unittest.TestCase):
                 declaration = json.loads(declaration_path.read_bytes())
                 declaration["shortcuts"] = {
                     "storageVersion": 2, "actionPrefix": "shortcut.",
-                    "slots": ["enabled", "addGold", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+                    "slots": ["addGold", None, "enabled", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
                     "retired": ["retiredBinding"],
                 }
                 declaration_path.write_text(json.dumps(declaration), encoding="utf-8")

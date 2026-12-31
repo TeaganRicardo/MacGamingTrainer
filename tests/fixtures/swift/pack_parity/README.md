@@ -91,7 +91,9 @@ only its own process and children.
 
 Each game owns `Modules/<id>/tests/pack_parity/<Owner>PackParity.swift` with an `@MainActor enum <Owner>PackParity: MountedPackParityOwner`. The script finds the games by their manifests and writes the list of owners itself, so shared code names no game. Other Swift files in the same folder are compiled with it.
 
-Before each current pack’s owner runs, the shared driver checks its sidebar icon and title, management search in both languages, a fresh diagnostic report and a speed edit through the offline Worker. It restores the original speed and diagnostic report. The released-archive and data-upgrade journeys keep their own contracts.
+Whenever a pack opens, current or released, the shared driver checks that its shortcuts follow the declared page and start on Core's own keys in that order. A current pack may not declare an order, so no game's folder repeats one.
+
+Before each current pack’s owner runs, the shared driver also checks its sidebar icon and title, management search in both languages, a fresh diagnostic report and a speed edit through the offline Worker. It restores the original speed and diagnostic report. The released-archive and data-upgrade journeys keep their own contracts.
 
 ## What belongs where
 
@@ -139,13 +141,15 @@ marker `_layoutVersion: 1` and a non-default Command-F3 chord. The local
 `com.gao.macgamingtrainer` preference domain is a separate synthetic plist in
 the fixture HOME using the released UI's actual scoped layout versions/key
 names and a different non-default chord, Command-X. The mounted harness reads
-that copied plist into its normal in-memory UserDefaults adapter rather than
-contacting macOS's real preferences service.
+that copied plist into its in-memory UserDefaults adapter and into the standard
+defaults' registration domain, which lives only in the harness process, rather
+than contacting macOS's real preferences service.
 
 The test verifies durable Hades/Hades II settings, Dead Cells' intentionally
 session-local detached state, Dave's existing new-trainer reset (the old
-settings file remains untouched by startup), each pack's local shortcut,
-three actual preset loads including their saved shortcut, and a validated,
+settings file remains untouched by startup), page defaults instead of each
+old local shortcut, whose preference stays as it was, three actual preset loads
+including their saved shortcut, and a validated,
 byte-exact restore of each old backup while preserving the displaced current
 save. Old profile and backup bytes must remain unchanged even after the new
 Workers have retired. A selected-Pack job checks only its applicable released

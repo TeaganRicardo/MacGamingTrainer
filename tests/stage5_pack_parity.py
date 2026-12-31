@@ -126,8 +126,9 @@ def released_upgrade_inputs(games) -> dict[str, dict]:
 def prepare_released_upgrade(home: Path, captures: dict[str, dict]) -> dict[Path, bytes]:
     """Copy old Worker-produced settings, presets and checksummed backups as-is."""
     files = {}
-    # The released frontends stored local shortcut overrides in UserDefaults;
-    # copy a representative old plist domain, not the user's real preferences.
+    # The released frontends stored local shortcut overrides in UserDefaults.
+    # A representative old plist domain, not the user's real preferences,
+    # shows that Core neither applies nor changes them.
     chord = {"keyCode": 7, "modifiers": 256, "keyLabel": "X"}
     old_defaults = {"presentationLanguage": "zh-CN", "unrelated.fixture.key": "retained"}
     for game, capture in captures.items():
@@ -151,7 +152,8 @@ def prepare_released_upgrade(home: Path, captures: dict[str, dict]) -> dict[Path
 
     domain = home / "Library/Preferences/com.gao.macgamingtrainer.plist"
     domain.parent.mkdir(parents=True, exist_ok=True)
-    domain.write_bytes(plistlib.dumps(old_defaults))
+    files[domain] = plistlib.dumps(old_defaults)
+    domain.write_bytes(files[domain])
     (home / "released-upgrade-expectations.json").write_text(json.dumps({
         game: capture["expected"] for game, capture in captures.items()
     }))
@@ -179,8 +181,9 @@ def verify_released_upgrade(home: Path, captures: dict[str, dict], originals: di
         assert retained.read_bytes() == b"current synthetic save before upgrade restore", game
     for path, data in originals.items():
         # The deliberate load may replace settings. The old preset and backup
-        # must remain byte-identical, including the original manifest.
-        if "profiles" in path.parts or "snapshots" in path.parts:
+        # must remain byte-identical, including the original manifest. So
+        # must the old preferences.
+        if {"profiles", "snapshots", "Preferences"} & set(path.parts):
             assert path.read_bytes() == data, path
 
 
@@ -224,7 +227,7 @@ def compile_mounted_harness(base: Path, inputs: dict[str, tuple[Path, Path]]) ->
         core=True,
         harness_sources=[fixtures / "pack_parity/MountedPackParity.swift", fixtures / "pack_parity/ReleasedDataUpgrade.swift",
                          registry, fixtures / "NativeAccessibility.swift",
-                         fixtures / "InMemoryDefaults.swift", ROOT / "Sources/ProductMigrations.swift",
+                         fixtures / "InMemoryDefaults.swift",
                          *(path for _, source in inputs.values() for path in sorted(source.parent.glob("*.swift")))],
         output=executable, swiftc=shutil.which("swiftc"), cwd=ROOT,
     )

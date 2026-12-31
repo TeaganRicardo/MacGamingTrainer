@@ -781,7 +781,6 @@ struct TrainerPackShortcutSettings: View {
                                              isEditable: !model.shortcuts.isFixed($0))
             },
             registrationFailure: model.shortcutRegistrationFailure,
-            editingUnavailableReason: model.shortcuts.store.canEdit ? nil : localization.localized("host.hotkeys.layoutUnavailable"),
             resetTitle: localization.localized("host.hotkeys.resetDefaults"), onReset: model.resetShortcuts,
             onAssign: { model.setShortcut($0, chord: $1) }
         )

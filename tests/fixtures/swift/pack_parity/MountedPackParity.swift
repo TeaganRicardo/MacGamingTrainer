@@ -8,7 +8,6 @@ import TrainerCore
 @MainActor
 final class MountedPackParity {
     let home: URL
-    let defaults: InMemoryDefaults
     let localization: TrainerLocalizationStore
     let application: TrainerApplicationCoordinator
     let library: TrainerPackLibrary
@@ -22,16 +21,13 @@ final class MountedPackParity {
 
     init(home: URL, defaults: InMemoryDefaults) {
         self.home = home
-        self.defaults = defaults
         let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
         self.localization = localization
         let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
         self.application = application
         let book = LogBook()
         logs = book
-        let protectedShortcuts = TrainerProductMigrations.prepareShortcutStorage(defaults: defaults)
-        library = TrainerPackLibrary(application: application, defaults: defaults,
-                                     protectedShortcutNamespaces: protectedShortcuts) { book.lines.append($0) }
+        library = TrainerPackLibrary(application: application) { book.lines.append($0) }
         let hosted = NSHostingView(rootView: TrainerGamePages(application: application)
             .trainerTheme(.standard).environmentObject(localization))
         // Enforce the shell's real minimum width without recomputing intrinsic
@@ -213,6 +209,39 @@ final class MountedPackParity {
         let contexts = expected.map(context)
         require(Set(contexts.map { ObjectIdentifier($0) }).count == expected.count, "contexts shared across games")
         require(Set(contexts.map { ObjectIdentifier($0.session) }).count == expected.count, "backend sessions shared across games")
+        for context in contexts { checkDefaultShortcuts(context.model, id: context.id) }
+    }
+
+    /// Core alone orders the default shortcuts, by the declared page. A released pack may still declare
+    /// an order of its own, which Core admits and ignores.
+    private func checkDefaultShortcuts(_ model: TrainerPackModel, id: String) {
+        let workbench = model.workbench, declared = workbench.shortcuts
+        // Only a run of released packs has no owners.
+        if !MountedPackParityRegistry.cases.isEmpty {
+            require(declared?.slots == nil && declared?.storageVersion == nil && declared?.actionPrefix == nil,
+                    "\(id) declares a shortcut order or its old storage")
+        }
+        var order: [String] = []
+        for row in workbench.rows {
+            if row.kind == .speed { order += ["decreaseGameSpeed", "increaseGameSpeed"] } else if row.shortcut { order.append(row.id) }
+            if let paired = row.pairedAction, paired.shortcut { order.append(paired.id) }
+        }
+        if workbench.session.disableAll != nil { order.append("disableAll") }
+        let actual = model.shortcuts.entries.map { $0.action.rawValue }
+        require(actual == order, "\(id) shortcuts \(actual) do not follow the page \(order)")
+        let dedicated = ["decreaseGameSpeed": TrainerHotkeyLayout.decreaseSpeedChord,
+                         "increaseGameSpeed": TrainerHotkeyLayout.increaseSpeedChord,
+                         "disableAll": TrainerHotkeyLayout.disableAllChord]
+        var next = 0
+        for action in order {
+            var expected = dedicated[action]
+            if expected == nil {
+                expected = HotkeyChord.defaultShortcut(index: next)
+                next += 1
+            }
+            let chord = model.shortcuts.store.chord(.init(rawValue: action))
+            require(chord == expected, "\(id) \(action) starts with \(chord.displayText), not \(expected?.displayText ?? "a key")")
+        }
     }
 
     /// The combined installation exercises what separate owner journeys
@@ -850,22 +879,15 @@ extension MountedPackParity {
 /// Owner assertions stay in their source modules. The fixture driver provides
 /// a registry of the actual checked-out pack owners to this executable only.
 @MainActor protocol MountedPackParityOwner {
-    static func prepareDefaults(_ defaults: UserDefaults)
     static func run(_ journey: MountedPackParity) throws
-}
-
-extension MountedPackParityOwner {
-    static func prepareDefaults(_ defaults: UserDefaults) {}
 }
 
 struct MountedPackParityCase {
     let id: String
-    let prepare: @MainActor (UserDefaults) -> Void
     let run: @MainActor (MountedPackParity) throws -> Void
 
     @MainActor init<Owner: MountedPackParityOwner>(_ id: String, owner: Owner.Type) {
         self.id = id
-        prepare = Owner.prepareDefaults
         run = Owner.run
     }
 }
@@ -923,9 +945,7 @@ struct FourPackParityJourney {
         let cases = scope == "all" ? allCases : allCases.filter { $0.id == scope }
         guard !cases.isEmpty else { throw CocoaError(.fileReadUnknown) }
         let expected = Set(cases.map(\.id))
-        let defaults = InMemoryDefaults()
-        if scope != "all" { for entry in cases { entry.prepare(defaults) } }
-        let journey = MountedPackParity(home: home, defaults: defaults)
+        let journey = MountedPackParity(home: home, defaults: InMemoryDefaults())
         journey.start(expected: expected)
         if scope == "all" {
             journey.checkCoInstalled(ids: cases.map(\.id))

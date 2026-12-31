@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-core-source-layout-") as temporary:
     compiled = {name: [Path(line) for line in (lists / (name + ".txt")).read_text().splitlines()]
                 for name in layout}
     assert all(path.is_relative_to(ROOT / "Sources/Core") for path in compiled[SWIFT_CORE_MODULE])
-    assert set(compiled[SWIFT_APP_MODULE]) == {ROOT / "Sources/App.swift", ROOT / "Sources/ProductMigrations.swift"}
+    assert compiled[SWIFT_APP_MODULE] == [ROOT / "Sources/App.swift"]
     product = json.loads((ROOT / "app.json").read_text())
     for game_id in discover_module_manifests(ROOT):
         (root / "app.json").write_text(json.dumps({**product, "modules": [game_id]}))

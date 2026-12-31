@@ -9,11 +9,15 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     public static let coreCapability = "workbench_v1"
     public static let subjectSettingsCapability = "editor_subject_settings_v1"
     public static let ownerRetainedChoiceCapability = "owner_retained_choice_v1"
+    /// Earlier versions of Core cannot read `shortcuts` without `slots`.
+    public static let pageOrderShortcutsCapability = "page_order_shortcuts_v1"
 
     public var requiredCoreCapabilities: [String] {
-        [Self.coreCapability]
-            + (editors.contains { $0.layout.settingsSubject != nil } ? [Self.subjectSettingsCapability] : [])
-            + (rows.contains { $0.inputs.contains(where: \.retainsOwnerChoice) } ? [Self.ownerRetainedChoiceCapability] : [])
+        var names = [Self.coreCapability]
+        if editors.contains(where: { $0.layout.settingsSubject != nil }) { names.append(Self.subjectSettingsCapability) }
+        if rows.contains(where: { $0.inputs.contains(where: \.retainsOwnerChoice) }) { names.append(Self.ownerRetainedChoiceCapability) }
+        if let shortcuts, shortcuts.slots == nil { names.append(Self.pageOrderShortcutsCapability) }
+        return names
     }
 
     /// A fixed command parameter.
@@ -1044,11 +1048,13 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
         }
     }
 
-    /// The released physical shortcut order, independent of section layout.
+    /// What saved Profiles need to know about earlier shortcut names and defaults.
     public struct Shortcuts: Decodable, Hashable, Sendable {
-        public let slots: [String?]
-        public let storageVersion: Int
-        public let actionPrefix: String
+        /// Released packs declare these three. Core checks them and otherwise ignores
+        /// them: the page alone orders the defaults, and nothing is stored outside Profiles.
+        public let slots: [String?]?
+        public let storageVersion: Int?
+        public let actionPrefix: String?
         public let aliases: [String: String]
         public let retired: [String]
         /// Frozen defaults in old unversioned Profile snapshots (not new layout allocation).
@@ -1073,9 +1079,9 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
 
         public init(from decoder: Decoder) throws {
             let fields = try decodeStrictContainer(CodingKeys.self, from: decoder)
-            slots = try fields.decode([String?].self, forKey: .slots)
-            storageVersion = try fields.decode(Int.self, forKey: .storageVersion)
-            actionPrefix = try fields.decodeStrictOptional(String.self, forKey: .actionPrefix) ?? "shortcut."
+            slots = try fields.decodeStrictOptional([String?].self, forKey: .slots)
+            storageVersion = try fields.decodeStrictOptional(Int.self, forKey: .storageVersion)
+            actionPrefix = try fields.decodeStrictOptional(String.self, forKey: .actionPrefix)
             aliases = try fields.decodeStrictOptional([String: String].self, forKey: .aliases) ?? [:]
             retired = try fields.decodeStrictOptional([String].self, forKey: .retired) ?? []
             legacyProfileDefaults = try fields.decodeStrictOptional([[String: Chord]].self, forKey: .legacyProfileDefaults) ?? []
@@ -1127,7 +1133,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     public var toggles: [Row] { rows.filter { $0.kind == .toggle } }
     public var speed: Row? { rows.first { $0.kind == .speed } }
 
-    /// Core's own shortcuts, stored next to those of the rows, and the version of that storage.
+    /// Core's own shortcuts, saved next to those of the rows, and a name that earlier versions of Core reserved.
     public enum ReservedShortcut: String, CaseIterable, Sendable {
         case decreaseGameSpeed, increaseGameSpeed, disableAll, layoutVersion
     }
@@ -1288,7 +1294,7 @@ extension GamePackWorkbench {
                     throw GamePackValidationError.invalidField("shortcut \(key) must be an integer token.")
                 }
             }
-            try integerField(layout, "storageVersion")
+            if layout["storageVersion"] != nil { try integerField(layout, "storageVersion") }
             if let profiles = layout["legacyProfileDefaults"], case .array(let tables) = index.nodes[profiles] {
                 for case .object(let table) in tables.map({ index.nodes[$0] }) {
                     for case .object(let chord) in table.values.map({ index.nodes[$0] }) {
@@ -1756,15 +1762,19 @@ extension GamePackWorkbench {
             canonical.formUnion(rows.compactMap(\.pairedAction).filter(\.shortcut).map(\.id))
             if speeds == 1 { canonical.formUnion(["decreaseGameSpeed", "increaseGameSpeed"]) }
             if session.disableAll != nil { canonical.insert("disableAll") }
-            let actual = layout.slots.compactMap { $0 }
             let dedicated = Set(ReservedShortcut.allCases.map(\.rawValue))
-            try require(Set(actual) == canonical && actual.count == canonical.count,
-                        "shortcut slots must name every canonical action exactly once.")
-            try require(layout.slots.count - actual.filter(dedicated.contains).count <= 144,
-                        "shortcut slots exceed physical capacity.")
-            try require(layout.storageVersion > 0, "invalid shortcut storage version.")
+            try require((layout.slots == nil) == (layout.storageVersion == nil) && (layout.slots != nil || layout.actionPrefix == nil),
+                        "shortcut slots and storageVersion belong together.")
+            if let slots = layout.slots {
+                let actual = slots.compactMap { $0 }
+                try require(Set(actual) == canonical && actual.count == canonical.count,
+                            "shortcut slots must name every canonical action exactly once.")
+                try require(slots.count - actual.filter(dedicated.contains).count <= 144,
+                            "shortcut slots exceed physical capacity.")
+            }
+            try require(layout.storageVersion.map { $0 > 0 } ?? true, "invalid shortcut storage version.")
             try require(layout.speedPrecision == nil || speeds == 1, "shortcut speed precision needs a speed row.")
-            try require(layout.actionPrefix == "shortcut." || layout.actionPrefix == "shortcut.action.", "invalid shortcut storage prefix.")
+            try require([nil, "shortcut.", "shortcut.action."].contains(layout.actionPrefix), "invalid shortcut storage prefix.")
             let legacy = Array(layout.aliases.keys) + layout.retired
             try require(Set(legacy).count == legacy.count && Set(legacy).isDisjoint(with: canonical)
                         && legacy.allSatisfy { $0 != "layoutVersion" && MGTModuleManifestContract.matches($0, identifier) }

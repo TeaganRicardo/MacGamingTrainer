@@ -19,7 +19,7 @@ let commonTargets: [Target] = [
     .systemLibrary(name: "MGTMailboxClient", path: "Native/CommandMailbox/SwiftClient"),
     .target(name: "TrainerCore", path: "Sources/Core", swiftSettings: strict),
     .executableTarget(name: "TrainerApp", dependencies: ["TrainerCore"],
-                      path: "Sources", exclude: ["Core", "Backend"], sources: ["App.swift", "ProductMigrations.swift"],
+                      path: "Sources", exclude: ["Core", "Backend"], sources: ["App.swift"],
                       swiftSettings: strict, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("SwiftUI"), .linkedFramework("Carbon")]),
     .plugin(name: "GenerateBindings", capability: .buildTool(), dependencies: [.product(name: "BindingGenerator", package: "tools")]),
     // The two links keep this private storage module separate from the
