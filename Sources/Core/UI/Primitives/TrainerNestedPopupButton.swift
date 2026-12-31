@@ -139,10 +139,16 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         let enabledChanged = coordinator.lastMenuEnabled != enabled
         let sameOwner = coordinator.lastSelectionIdentity == selectionIdentity
         if !sameOwner || enabledChanged || coordinator.lastEntries != entries {
+            // A shared value can mark multiple rows. Selecting a new first
+            // match in place would make AppKit uncheck the previous one.
+            let checked = entries.indices.filter {
+                if case .item(_, _, _, true, _) = entries[$0] { return true }
+                return false
+            }
             // Keep the native menu and its layout when only checkmarks move.
             // During tracking, leave AppKit's snapshot intact and retire its
             // senders just as we do for an owner or content change.
-            if !sameOwner || enabledChanged || coordinator.descriptionHover.isTrackingMenu
+            if !sameOwner || enabledChanged || checked.count > 1 || coordinator.descriptionHover.isTrackingMenu
                 || !updateSelection(in: button.menu, from: coordinator.lastEntries) {
                 coordinator.currentItems.removeAll()
                 let menu = NSMenu(title: menuTitle)
@@ -154,10 +160,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             coordinator.descriptionHover.reset()
             // AppKit implicitly checks the first item when no top-level item
             // is selected, including when only a submenu has a selection.
-            let selection = entries.firstIndex {
-                if case .item(_, _, _, true, _) = $0 { return true }
-                return false
-            } ?? -1
+            let selection = checked.first ?? -1
             if button.indexOfSelectedItem != selection { button.selectItem(at: selection) }
             coordinator.lastEntries = entries
             coordinator.lastMenuEnabled = enabled

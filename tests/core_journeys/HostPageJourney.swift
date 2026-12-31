@@ -626,6 +626,9 @@ private func verifyPopupRefresh() {
     waitWindow(host, message: "top-level selection matches the declared item") {
         button.indexOfSelectedItem == 1 && button.menu?.items.map(\.state) == [.off, .on]
     }
+    host.rootView = control("shared", entries: [selected, second])
+    waitWindow(host, message: "the first of two matching rows is selected") { button.indexOfSelectedItem == 0 }
+    check(button.menu?.items.map(\.state) == [.on, .on], "selecting the first match erased another checkmark")
     check(selections.isEmpty, "refreshing popup state delivered a user selection")
 }
 
