@@ -127,6 +127,12 @@ package struct BackendProtocolRequirement: Hashable, Sendable {
     }
 }
 
+/// Host and Worker must recognize the same independently versioned shortcut layout.
+enum BackendProfileShortcutLayout {
+    static let marker = "_layoutVersion"
+    static let current = 1
+}
+
 /// Profile names use a stable Unicode whitespace boundary before hashing.
 /// Foundation also trims U+200B and can redirect a save to a different file.
 enum BackendProfileName {
