@@ -17,10 +17,6 @@ package struct TrainerPopupLabel: Equatable {
         self.multiplicity = multiplicity.flatMap { $0 > 1 ? $0 : nil }
     }
 
-    package func prependingMetadata(_ values: [String]) -> Self {
-        Self(primary: primary, metadata: values + metadata, warnings: warnings, multiplicity: multiplicity)
-    }
-
     package var plainText: String {
         var text = primary
         if let multiplicity { text += " ×\(multiplicity)" }

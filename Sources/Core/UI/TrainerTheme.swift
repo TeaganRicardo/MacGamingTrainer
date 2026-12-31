@@ -257,8 +257,8 @@ extension View {
         modifier(TrainerPickerWidthModifier(role: role))
     }
 
-    package func trainerPanel(padding: CGFloat? = nil, cornerRadius: CGFloat? = nil) -> some View {
-        modifier(TrainerPanelModifier(padding: padding, cornerRadius: cornerRadius))
+    package func trainerPanel(padding: CGFloat? = nil) -> some View {
+        modifier(TrainerPanelModifier(padding: padding))
     }
 
     package func trainerSurface(_ role: TrainerSurfaceRole, cornerRadius: CGFloat? = nil) -> some View {
@@ -324,7 +324,6 @@ private struct TrainerSurfaceModifier: ViewModifier {
 private struct TrainerPanelModifier: ViewModifier {
     @Environment(\.trainerTheme) private var theme
     let padding: CGFloat?
-    let cornerRadius: CGFloat?
 
     @ViewBuilder
     private func padded(_ content: Content) -> some View {
@@ -339,6 +338,6 @@ private struct TrainerPanelModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         padded(content)
-            .trainerSurface(.panel, cornerRadius: cornerRadius ?? theme.panelCornerRadius)
+            .trainerSurface(.panel, cornerRadius: theme.panelCornerRadius)
     }
 }

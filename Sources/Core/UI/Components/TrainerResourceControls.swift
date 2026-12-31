@@ -50,8 +50,6 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     let preserveDisabledDraft: Bool
     /// Nil when the game offers no lock for these items: no lock affordance.
     let lock: TrainerResourceLock?
-    let searchPlaceholder: String
-    let emptyLabel: String
     let itemLabel: (Item) -> String
     let identifierPrefix: String?
     let itemDescription: ((Item) -> String?)?
@@ -69,8 +67,6 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         enabled: Bool,
         preserveDisabledDraft: Bool = false,
         lock: TrainerResourceLock?,
-        searchPlaceholder: String = "host.resource.searchPlaceholder",
-        emptyLabel: String = "host.resource.noMatches",
         identifierPrefix: String? = nil,
         itemLabel: @escaping (Item) -> String,
         popupItemLabel: ((Item) -> TrainerPopupLabel)? = nil,
@@ -87,8 +83,6 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         self.enabled = enabled
         self.preserveDisabledDraft = preserveDisabledDraft
         self.lock = lock
-        self.searchPlaceholder = searchPlaceholder
-        self.emptyLabel = emptyLabel
         self.identifierPrefix = identifierPrefix
         self.itemLabel = itemLabel
         self.popupItemLabel = popupItemLabel
@@ -100,14 +94,15 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     @ViewBuilder
     private var optionPicker: some View {
         let hasOptions = sections.contains { !$0.items.isEmpty }
+        let emptyLabel = localization.localized("host.resource.noMatches")
         if popupItemLabel != nil || itemDescription != nil {
             let label = popupItemLabel ?? { TrainerPopupLabel(primary: itemLabel($0)) }
             let selected = sections.lazy.flatMap(\.items).first { $0.id == selection }
             TrainerNestedPopupButton(
                 title: selected.map(label)
-                    ?? TrainerPopupLabel(primary: localization.presentation(emptyLabel)),
+                    ?? TrainerPopupLabel(primary: emptyLabel),
                 entries: (popupItemLabel == nil && selection.isEmpty
-                    ? [.item(id: "", label: TrainerPopupLabel(primary: localization.presentation(emptyLabel)),
+                    ? [.item(id: "", label: TrainerPopupLabel(primary: emptyLabel),
                              enabled: true, selected: true)] : []) + sections.flatMap { section in
                     [.sectionHeader(section.title)] + section.items.map { item in
                         .item(id: item.id, label: label(item), enabled: true, selected: item.id == selection,
@@ -120,7 +115,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         } else {
             Picker(title, selection: $selection) {
                 if selection.isEmpty || !hasOptions {
-                    Text(localization.presentation(emptyLabel)).tag("")
+                    Text(emptyLabel).tag("")
                 }
                 ForEach(sections) { section in
                     Section(header: Text(section.title)) {
@@ -149,7 +144,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                 Spacer()
                 TrainerSearchField(
                     text: $search,
-                    placeholder: localization.presentation(searchPlaceholder),
+                    placeholder: localization.localized("host.resource.searchPlaceholder"),
                     clearLabel: localization.localized("host.search.clear"),
                     identifier: identifierPrefix.map { $0 + ".search" }
                 )

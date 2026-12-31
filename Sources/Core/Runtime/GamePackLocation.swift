@@ -26,15 +26,9 @@ package struct GamePackLocation: Hashable, Sendable {
     /// Validates an on-disk standalone game pack before trusting its manifest,
     /// Worker binary path, or declared resources.
     package static func loadStandalonePack(
-        at directory: URL,
-        supportedHostRange: GamePackManifest.ProtocolRange = GamePackValidator.defaultCoreHostRange,
-        supportedCoreCapabilities: Set<String> = GamePackValidator.defaultCoreCapabilities
+        at directory: URL
     ) throws -> GamePackLocation {
-        let checked = try GamePackValidator.identifyPack(
-            at: directory,
-            supportedHostRange: supportedHostRange,
-            supportedCoreCapabilities: supportedCoreCapabilities
-        )
+        let checked = try GamePackValidator.identifyPack(at: directory)
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
         return GamePackLocation(rootURL: root, manifest: checked.manifest, workbench: checked.workbench)
     }

@@ -246,9 +246,6 @@ enum BuildStaging {
             let selection = try manifest(args[0]), root = path(args[1]).resolvingSymlinksInPath(), resources = path(args[2]).resolvingSymlinksInPath()
             if command == "stage-runtime" { try stageRuntime(selection, root: root, resources: resources) }
             else { try packageAppResources(selection, root: root, resources: resources) }
-        case "verify-host-localization":
-            try count(2)
-            try verifyHostLocalization(source: path(args[0]), resources: path(args[1]))
         case "write-game-modules":
             try count(2)
             guard (try manifest(args[0])["moduleIDs"] as? [String])?.isEmpty == true else {

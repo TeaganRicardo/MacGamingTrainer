@@ -14,32 +14,17 @@ enum TrainerShortcutCaptureIssue: Equatable {
     case rejected(messageKey: String)
 }
 
-/// One key monitor per open capture. Injection keeps native key/monitor behavior
-/// testable without installing a global event tap or changing user preferences.
+/// One key monitor per open capture.
 @MainActor
 final class TrainerShortcutCaptureController: ObservableObject {
-    typealias MonitorInstaller = (@escaping (NSEvent) -> NSEvent?) -> Any?
-
     @Published private(set) var capturingActionID: String?
     @Published private(set) var issue: TrainerShortcutCaptureIssue?
 
-    private let installMonitor: MonitorInstaller
-    private let removeMonitor: (Any) -> Void
     private var monitor: Any?
     private var registrationToken: UUID?
     private var onAssign: ((String, HotkeyChord) -> TrainerShortcutAssignmentResult)?
     private var generation = 0
     private var pending = false
-
-    init(
-        installMonitor: @escaping MonitorInstaller = {
-            NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: $0)
-        },
-        removeMonitor: @escaping (Any) -> Void = { NSEvent.removeMonitor($0) }
-    ) {
-        self.installMonitor = installMonitor
-        self.removeMonitor = removeMonitor
-    }
 
     func begin(
         actionID: String,
@@ -50,7 +35,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
         capturingActionID = actionID
         self.onAssign = onAssign
         registrationToken = GlobalHotkeys.beginShortcutCapture()
-        monitor = installMonitor { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             // nil means the handler consumed the key. Optional-coalescing here
             // would accidentally forward captured input to native controls.
@@ -116,7 +101,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
         onAssign = nil
         if let monitor {
             self.monitor = nil
-            removeMonitor(monitor)
+            NSEvent.removeMonitor(monitor)
         }
         if let token = registrationToken {
             registrationToken = nil
@@ -125,7 +110,7 @@ final class TrainerShortcutCaptureController: ObservableObject {
     }
 
     isolated deinit {
-        if let monitor { removeMonitor(monitor) }
+        if let monitor { NSEvent.removeMonitor(monitor) }
         if let registrationToken { GlobalHotkeys.endShortcutCapture(registrationToken) }
     }
 }
