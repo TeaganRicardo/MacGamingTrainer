@@ -30,7 +30,9 @@ def _check_toolchain(cache_tool: Path) -> None:
     assert identity["resolved_swiftc"] == str(Path(swiftc).resolve()), identity
     # The python3 shim can point SDKROOT at the CommandLineTools SDK, which the job does not use.
     requested = "" if context[0].startswith("/Library/Developer/CommandLineTools/") else context[0]
-    env = {name: value for name, value in os.environ.items() if name != "SDKROOT" or requested}
+    # Ask with the same reduced environment, so another toolchain setting cannot change the answer.
+    selected = {"PATH": os.environ["PATH"], "SDKROOT": requested, "DEVELOPER_DIR": context[1]}
+    env = {name: value for name, value in selected.items() if value}
 
     def ask(*command):
         return subprocess.check_output(command, text=True, stderr=subprocess.STDOUT, env=env).strip()
