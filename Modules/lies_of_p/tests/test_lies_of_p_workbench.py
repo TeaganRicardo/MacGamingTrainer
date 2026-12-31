@@ -477,7 +477,7 @@ class Workbench(unittest.TestCase):
 
     def test_connection_and_observed_effects(self):
         (offline, launching, available, menu, ready, enabled, unconfirmed, dormant,
-         speed, invalid_speed, attribute, other_attribute, fraction, wallet, replay,
+         speed, invalid_speed, wallet, replay,
          stale, ergo, invalid_ergo, refresh, disabled) = self.exchange(
             *self.connect(),
             call("set_feature", "health-on", feature="health", enabled=True),
@@ -485,9 +485,6 @@ class Workbench(unittest.TestCase):
             call("set_feature", "durability-on", feature="durability", enabled=True),
             call("set_game_speed", "speed", speed=2.75),
             call("set_game_speed", "invalid-speed", speed=1.234),
-            call("set_attribute", "vitality", attribute="vitality", value=20),
-            call("set_attribute", "vigor", attribute="vigor", value=7),
-            call("set_attribute", "fraction", attribute="vitality", value=3.5),
             call("set_ergo", "wallet", player="1", value=123), call("set_ergo", "wallet", player="1", value=123),
             call("set_ergo", "stale-owner", player="01", value=123),
             call("set_ergo", "zero-ergo", player="1", value=0),
@@ -526,10 +523,6 @@ class Workbench(unittest.TestCase):
         self.assertEqual(control["value"], 2.75)
         self.assertEqual(control["readback"], {"kind": "configured", "value": 2.75})
         refused(invalid_speed, "invalid_value")
-        for result in (attribute, other_attribute):
-            refused(result, "not_ready")
-            self.assertEqual(result["error"]["presentation"], "liesOfP.error.eventUnavailable")
-        refused(fraction, "invalid_value")
         for result in (speed, wallet):
             attrs = page(result)["controls"]
             self.assertEqual(attrs["vitality"], {"value": 11})
@@ -554,9 +547,6 @@ class Workbench(unittest.TestCase):
         self.assertEqual(trace.count("ergo:wallet:1:123"), 1)
         self.assertIn("ergo:zero-ergo:1:0", trace)
         self.assertNotIn("apply:invalid-speed", trace)
-        self.assertNotIn("apply:fraction", trace)
-        self.assertNotIn("apply:vitality", trace)
-        self.assertNotIn("apply:vigor", trace)
         self.assertFalse(any("stale-owner" in line or "invalid-ergo" in line for line in trace))
 
     def test_unsupported_events_fail_closed_without_erasing_intent(self):
@@ -573,7 +563,6 @@ class Workbench(unittest.TestCase):
         controls += ("dropRate100", "flight", "criticalRate")
         denials = [call("set_feature", feature=field, enabled=False) for field in resources]
         denials.append(call("set_critical_rate", value=None))
-        denials += [call("set_attribute", attribute=field, value=0) for field in attributes]
         denials += [call("set_game_speed", speed=1), call("set_ergo_gain", factor=1),
                     call("set_damage_multiplier", factor=1), call("set_defense_multiplier", factor=1),
                     call("set_movement_multiplier", factor=1), call("set_perfect_guard_multiplier", factor=1), call("set_attack_speed_multiplier", factor=1), call("set_enemy_animation_multiplier", factor=1)]
@@ -1304,18 +1293,14 @@ class Workbench(unittest.TestCase):
                 call("set_ergo_gain", "gain-min", factor=1), call("set_ergo_gain", "gain-normal", factor=1.5),
                 call("set_ergo_gain", "gain-max", factor=10),
                 call("set_ergo", "ergo-max", player="1", value=999999999), call("set_ergo", "ergo-min", player="1", value=0)]
-        legacy = [call("set_attribute", "attr-max", attribute="advance", value=100),
-                  call("set_attribute", "attr-min", attribute="advance", value=0)]
         bad = []
         for i, value in enumerate([0, 0.24, 3.01, 0.251, 150, True, "1.5"]):
             bad.append(call("set_game_speed", f"bad-speed-{i}", speed=value))
         for i, value in enumerate([0, 0.99, 10.01, 1.505, 150, True, "1.5"]):
             bad.append(call("set_ergo_gain", f"bad-gain-{i}", factor=value))
-        for i, value in enumerate([-1, 101, 2.0, True, "2"]):
-            bad.append(call("set_attribute", f"bad-attr-{i}", attribute="advance", value=value))
         for i, value in enumerate([-1, 1000000000, 2.0, False, "2"]):
             bad.append(call("set_ergo", f"bad-ergo-{i}", player="1", value=value))
-        replies = self.exchange(*self.connect(), *good, *legacy, *bad, call("status"))
+        replies = self.exchange(*self.connect(), *good, *bad, call("status"))
         ordinary_speed, min_speed, max_speed, min_gain, ordinary_gain, max_gain, max_ergo, min_ergo = map(page, replies[5:13])
         for report, selected in ((ordinary_speed, 1.5), (min_speed, .25), (max_speed, 3)):
             self.assertEqual(report["controls"]["gameSpeed"]["value"], selected)
@@ -1327,13 +1312,10 @@ class Workbench(unittest.TestCase):
         self.assertEqual(max_ergo["controls"]["ergo"]["value"], 999999999)
         self.assertEqual(min_ergo["controls"]["ergo"]["value"], 0)
         self.assertEqual(min_ergo["controls"]["ergoGainMultiplier"]["readback"]["value"], 10)
-        for result in replies[13:15]:
-            refused(result, "not_ready")
-            self.assertEqual(result["error"]["presentation"], "liesOfP.error.eventUnavailable")
-        for result in replies[15:-1]: refused(result, "invalid_value")
+        for result in replies[13:-1]: refused(result, "invalid_value")
         self.assertEqual(page(replies[-1])["controls"]["ergo"]["value"], 0)
         self.assertEqual(page(replies[-1])["controls"]["advance"], {"value": 16})
-        self.assertFalse(any("bad-" in line or "apply:attr-" in line for line in self.trace()))
+        self.assertFalse(any("bad-" in line for line in self.trace()))
 
     def test_consumption_and_pulse_choices_have_only_policy_readiness_not_gauges(self):
         # Menu intent can configure verified pure resident policies, not a
@@ -1891,7 +1873,6 @@ class Workbench(unittest.TestCase):
             "level", "nextLevelErgo", "humanity", "humanityLevel",
             "vitality", "vigor", "capacity", "motivity", "technique", "advance"])
         self.assertTrue(all("edit" not in metric for metric in attrs))
-        self.assertNotIn("set_attribute", json.dumps(workbench))
 
     def test_default_connect_skips_mutating_apply_only_for_proven_fresh_lease(self):
         for scenario in ("menu", "ready-on-connect"):

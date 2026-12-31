@@ -65,7 +65,6 @@ final class DaveTheDiverWorker: WorkerAdapter {
             // callable without a save scan while disconnected. The Workbench
             // refreshes with status and never schedules scene polls.
             case .observeScene: return live.observeScene()
-            case .resetDesired: return try live.resetDesired()
             case .observeItems: return try live.observeItems()
             case .disconnect, .disableAll, .quit, .setFeature, .setValue, .setLock, .setGameSpeed, .setMultiplier,
                  .setItemCount, .waterCrops, .ripenCrops, .breedFish:
