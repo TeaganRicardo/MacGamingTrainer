@@ -21,28 +21,23 @@ package struct TrainerPopupLabel: Equatable {
         Self(primary: primary, metadata: values + metadata, warnings: warnings, multiplicity: multiplicity)
     }
 
-    private var mutedSuffixes: [String] {
-        (multiplicity.map { [" ×\($0)"] } ?? [])
-            + metadata.map { " · " + $0 }
-            + warnings.map { " · ⚠︎ " + $0 }
-    }
-
     package var plainText: String {
-        primary + mutedSuffixes.joined()
+        var text = primary
+        if let multiplicity { text += " ×\(multiplicity)" }
+        for value in metadata { text += " · " + value }
+        for value in warnings { text += " · ⚠︎ " + value }
+        return text
     }
 
-    func attributed(font: NSFont, primaryColor: NSColor?, mutedColor: NSColor) -> NSAttributedString {
-        let result = NSMutableAttributedString()
-        var primaryAttributes: [NSAttributedString.Key: Any] = [.font: font]
-        if let primaryColor {
-            primaryAttributes[.foregroundColor] = primaryColor
-        }
-        result.append(NSAttributedString(string: primary, attributes: primaryAttributes))
-        for suffix in mutedSuffixes {
-            result.append(NSAttributedString(string: suffix, attributes: [
-                .font: font,
-                .foregroundColor: mutedColor,
-            ]))
+    /// The menu and its attributed title use the same string. Every suffix
+    /// has the same styling, regardless of the number of notes or warnings.
+    fileprivate func attributed(_ text: String, font: NSFont, primaryColor: NSColor?, mutedColor: NSColor) -> NSAttributedString {
+        var attributes: [NSAttributedString.Key: Any] = [.font: font]
+        if let primaryColor { attributes[.foregroundColor] = primaryColor }
+        let result = NSMutableAttributedString(string: text, attributes: attributes)
+        let start = primary.utf16.count
+        if start < result.length {
+            result.addAttribute(.foregroundColor, value: mutedColor, range: NSRange(location: start, length: result.length - start))
         }
         return result
     }
@@ -133,54 +128,61 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
     }
 
     package func updateNSView(_ button: NSPopUpButton, context: Context) {
-        context.coordinator.parent = self
-        context.coordinator.descriptionHover.pageVisibility = context.environment.trainerGamePageVisibility
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        coordinator.descriptionHover.pageVisibility = context.environment.trainerGamePageVisibility
         if button.isEnabled != enabled { button.isEnabled = enabled }
         let identifier = accessibilityIdentifier ?? menuTitle
         if button.identifier?.rawValue != identifier { button.identifier = NSUserInterfaceItemIdentifier(identifier) }
         if button.accessibilityIdentifier() != identifier { button.setAccessibilityIdentifier(identifier) }
 
-        let enabledChanged = context.coordinator.lastMenuEnabled != enabled
-        if context.coordinator.lastEntries != entries || enabledChanged
-            || context.coordinator.lastSelectionIdentity != selectionIdentity {
-            context.coordinator.currentItems.removeAll()
-            context.coordinator.descriptionHover.reset()
-            let menu = NSMenu(title: menuTitle)
-            // Even a menu with no item descriptions owns the transition
-            // away from the closed button's floating help panel.
-            menu.delegate = context.coordinator.descriptionHover
-            menu.autoenablesItems = false
-            populateMenu(menu, with: entries, coordinator: context.coordinator, controlEnabled: enabled)
+        let enabledChanged = coordinator.lastMenuEnabled != enabled
+        let sameOwner = coordinator.lastSelectionIdentity == selectionIdentity
+        if !sameOwner || enabledChanged || coordinator.lastEntries != entries {
+            // Keep the native menu and its layout when only checkmarks move.
+            // During tracking, leave AppKit's snapshot intact and retire its
+            // senders just as we do for an owner or content change.
+            if !sameOwner || enabledChanged || coordinator.descriptionHover.isTrackingMenu
+                || !updateSelection(in: button.menu, from: coordinator.lastEntries) {
+                coordinator.currentItems.removeAll()
+                let menu = NSMenu(title: menuTitle)
+                menu.delegate = coordinator.descriptionHover
+                menu.autoenablesItems = false
+                populateMenu(menu, with: entries, coordinator: coordinator, controlEnabled: enabled)
+                button.menu = menu
+            }
+            coordinator.descriptionHover.reset()
             // AppKit implicitly checks the first item when no top-level item
             // is selected, including when only a submenu has a selection.
-            let selection = menu.items.firstIndex { $0.state == .on } ?? -1
-            button.menu = menu
+            let selection = entries.firstIndex {
+                if case .item(_, _, _, true, _) = $0 { return true }
+                return false
+            } ?? -1
             if button.indexOfSelectedItem != selection { button.selectItem(at: selection) }
-            context.coordinator.lastEntries = entries
-            context.coordinator.lastMenuEnabled = enabled
-            context.coordinator.lastSelectionIdentity = selectionIdentity
-            context.coordinator.selectedToolTip = selectedToolTip(in: entries)
+            coordinator.lastEntries = entries
+            coordinator.lastMenuEnabled = enabled
+            coordinator.lastSelectionIdentity = selectionIdentity
+            coordinator.selectedToolTip = selectedToolTip(in: entries)
         }
 
         if button.menu?.title != menuTitle { button.menu?.title = menuTitle }
 
         let explicitToolTip = toolTip.flatMap { $0.isEmpty ? nil : $0 }
-        let closedToolTip = explicitToolTip ?? context.coordinator.selectedToolTip
-        context.coordinator.descriptionHover.closedText = closedToolTip
+        coordinator.descriptionHover.closedText = explicitToolTip ?? coordinator.selectedToolTip
 
         guard let cell = button.cell as? NSPopUpButtonCell else { return }
         if cell.isEnabled != enabled { cell.isEnabled = enabled }
         if cell.accessibilityIdentifier() != identifier { cell.setAccessibilityIdentifier(identifier) }
         let titleFont = button.font ?? .systemFont(ofSize: NSFont.systemFontSize)
-        let coordinator = context.coordinator
         // AppKit may replace the cell's title item as the menu changes.
         // Otherwise preserve it when only the callback or help changed.
         if !enabledChanged, coordinator.lastTitle == title, coordinator.lastTitleFont == titleFont,
            let item = coordinator.titleItem, item === cell.menuItem, item.isEnabled == enabled { return }
-        let titleItem = NSMenuItem(title: title.plainText, action: nil, keyEquivalent: "")
+        let text = title.plainText
+        let titleItem = NSMenuItem(title: text, action: nil, keyEquivalent: "")
         titleItem.isEnabled = enabled
         titleItem.attributedTitle = title.attributed(
-            font: titleFont,
+            text, font: titleFont,
             primaryColor: enabled ? .labelColor : .disabledControlTextColor,
             mutedColor: enabled ? .secondaryLabelColor : .tertiaryLabelColor
         )
@@ -199,6 +201,31 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         let size = (nsView as? TrainerPopupDescriptionButton)?.layoutSize ?? nsView.intrinsicContentSize
         let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? size.width
         return CGSize(width: width, height: size.height)
+    }
+
+    private func updateSelection(in menu: NSMenu?, from previous: [TrainerPopupMenuEntry]?) -> Bool {
+        // Validate the whole tree before touching a native item. Even the
+        // final row can invalidate an otherwise matching selection change.
+        var changes: [(NSMenuItem, NSControl.StateValue)] = []
+        func compare(_ menu: NSMenu, _ old: [TrainerPopupMenuEntry], _ new: [TrainerPopupMenuEntry]) -> Bool {
+            guard old.count == new.count, menu.numberOfItems == new.count else { return false }
+            for i in new.indices where old[i] != new[i] {
+                guard let item = menu.item(at: i) else { return false }
+                switch (old[i], new[i]) {
+                case let (.item(id, label, enabled, _, help), .item(nextID, nextLabel, nextEnabled, selected, nextHelp))
+                    where id.utf8.elementsEqual(nextID.utf8) && label == nextLabel && enabled == nextEnabled && help == nextHelp:
+                    changes.append((item, selected ? .on : .off))
+                case let (.submenu(label, enabled, children), .submenu(nextLabel, nextEnabled, nextChildren))
+                    where label == nextLabel && enabled == nextEnabled:
+                    guard let child = item.submenu, compare(child, children, nextChildren) else { return false }
+                default: return false
+                }
+            }
+            return true
+        }
+        guard let menu, let previous, compare(menu, previous, entries) else { return false }
+        for (item, state) in changes where item.state != state { item.state = state }
+        return true
     }
 
     private func selectedToolTip(in entries: [TrainerPopupMenuEntry]) -> String? {
@@ -228,8 +255,9 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
                 menu.addItem(.sectionHeader(title: header))
             case let .item(id, label, itemEnabled, selected, toolTip):
                 let effectiveEnabled = controlEnabled && itemEnabled
+                let text = label.plainText
                 let item = TrainerPopupDescriptionItem(
-                    title: label.plainText,
+                    title: text,
                     action: #selector(Coordinator.selectItem(_:)),
                     keyEquivalent: ""
                 )
@@ -241,21 +269,22 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
                 item.descriptionText = toolTip
                 item.toolTip = effectiveEnabled ? nil : toolTip
                 item.attributedTitle = label.attributed(
-                    font: menuFont,
+                    text, font: menuFont,
                     primaryColor: nil,
                     mutedColor: effectiveEnabled ? .secondaryLabelColor : .tertiaryLabelColor
                 )
                 menu.addItem(item)
             case let .submenu(label, subEnabled, subEntries):
                 let effectiveEnabled = controlEnabled && subEnabled
-                let item = NSMenuItem(title: label.plainText, action: nil, keyEquivalent: "")
+                let text = label.plainText
+                let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
                 item.isEnabled = effectiveEnabled
                 item.attributedTitle = label.attributed(
-                    font: menuFont,
+                    text, font: menuFont,
                     primaryColor: nil,
                     mutedColor: effectiveEnabled ? .secondaryLabelColor : .tertiaryLabelColor
                 )
-                let child = NSMenu(title: label.plainText)
+                let child = NSMenu(title: text)
                 child.delegate = coordinator.descriptionHover
                 child.autoenablesItems = false
                 populateMenu(child, with: subEntries, coordinator: coordinator, controlEnabled: effectiveEnabled)
