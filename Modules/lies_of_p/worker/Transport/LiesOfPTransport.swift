@@ -4,6 +4,7 @@ import Darwin
 #endif
 
 final class LiesOfPTransport: LiesOfPTransporting {
+    static let bootstrap = SocketDirectBootstrap(library: "libMGTLiesOfP.dylib")
     private let installation: LiesOfPInstallation
     private let journal: RuntimeRecoveryJournal
     private let lifecycle = WorkerMailboxLifecycle()
@@ -308,7 +309,7 @@ final class LiesOfPTransport: LiesOfPTransporting {
                     journal: journal, target: target, socketPath: endpoint.path,
                     deadline: deadline - .seconds(8),
                     current: { (try? self.current(target)) == true ? lifetime : nil },
-                    dispatch: { try LiesOfPDirect.handoff($0, target: target) }
+                    dispatch: { try Self.bootstrap.handoff($0, target: target) }
                 )
                 switch result {
                 case .notSent: throw Self.unavailable

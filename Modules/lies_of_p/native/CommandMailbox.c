@@ -1089,20 +1089,10 @@ static void gameFrame(void) {
     // Even an explicit balance lock has its own owner-bound turn. No idle scan.
 }
 
-// Same simple arm64 layout as DaveDirect: the shared Core loader hands a
-// validated executable base, helper UUID, fixed private endpoint and deadline.
+// The shared loader hands over a validated executable base, helper UUID, fixed
+// private endpoint and deadline.
 // Nothing in a dylib constructor starts a listener, engine task or environment
 // mutation: this library is also opened by the Worker's producer side.
-typedef struct {
-    MGTArm64BootstrapHeader header;
-    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
-    char output[MGT_ARM64_BOOTSTRAP_OUTPUT_CAPACITY];
-} MGTDirectBootstrapArgs;
-
-_Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 48, "socket path offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 304, "output offset mismatch");
-_Static_assert(sizeof(MGTDirectBootstrapArgs) == 4400, "direct bootstrap argument size mismatch");
-
 static pthread_mutex_t lop_bootstrap_lock = PTHREAD_MUTEX_INITIALIZER;
 static void unlockLopBootstrap(int *locked) {
     if (*locked) pthread_mutex_unlock(&lop_bootstrap_lock);
@@ -1123,7 +1113,7 @@ static inline bool lopDirectBind(MGTUnrealImage image, LOPFunctions *bound) {
 }
 #endif
 
-static int lopDirectBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t capacity) {
+static int lopDirectBootstrap(MGTSocketBootstrapArgs *args, char *output, size_t capacity) {
     int locked __attribute__((cleanup(unlockLopBootstrap))) =
         pthread_mutex_trylock(&lop_bootstrap_lock) == 0;
     if (!locked) return failure(output, capacity, INSTALL_NOT_READY, "Another mailbox start is underway");
@@ -1195,7 +1185,7 @@ static int lopDirectBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t
 }
 
 EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
-    MGTDirectBootstrapArgs *args = raw_arg;
+    MGTSocketBootstrapArgs *args = raw_arg;
     (void)pthread_detach(pthread_self());
     if (!args) return NULL;
     args->output[0] = 0;
