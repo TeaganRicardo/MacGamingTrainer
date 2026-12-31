@@ -8,6 +8,11 @@ struct TrainerGameRail: View {
     let application: TrainerApplicationCoordinator
     let width: CGFloat
 
+    private struct Heights: Equatable {
+        let content: CGFloat
+        let viewport: CGFloat
+    }
+
     var body: some View {
         let selected = application.selectedGameID
         ScrollViewReader { proxy in
@@ -23,11 +28,18 @@ struct TrainerGameRail: View {
                 .padding(.bottom, theme.sidebarPadding)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, _ in
-                if let game = application.context(id: selected) { proxy.scrollTo(ObjectIdentifier(game)) }
+            // During collapse the rail and the window can finish layout in
+            // either order. Reveal again when both heights are known. A
+            // centered request leaves the last game's bottom inset intact.
+            .onScrollGeometryChange(for: Heights.self) { geometry in
+                Heights(content: geometry.contentSize.height, viewport: geometry.containerSize.height)
+            } action: { _, size in
+                if size.viewport > 0, size.content > size.viewport, let game = application.context(id: selected) {
+                    proxy.scrollTo(ObjectIdentifier(game), anchor: .center)
+                }
             }
-            .onChange(of: application.context(id: selected).map(ObjectIdentifier.init)) { _, id in
-                if let id { proxy.scrollTo(id) }
+            .onChange(of: application.context(id: selected).map(ObjectIdentifier.init), initial: true) { old, id in
+                if let id { proxy.scrollTo(id, anchor: old == id ? .center : nil) }
             }
         }
         .frame(width: width)

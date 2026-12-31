@@ -478,7 +478,11 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
     }
     showSidebar(false)
     window.setContentSize(.init(width: originalSize.width, height: 380))
-    waitWindow(host, message: "icon rail reveals the last game") { shownIcon(last) }
+    waitWindow(host, message: "icon rail reveals the last game") {
+        guard shownIcon(last), let item = icon(last) else { return false }
+        let viewport = window.convertToScreen(host.convert(host.bounds, to: nil))
+        return item.frame.minY >= viewport.minY + TrainerTheme.standard.sidebarPadding - 1
+    }
     let mounted = application.mountedGameIDs
     application.selectedGameID = first
     waitWindow(host, message: "rail follows an external selection") { shownIcon(first) }
