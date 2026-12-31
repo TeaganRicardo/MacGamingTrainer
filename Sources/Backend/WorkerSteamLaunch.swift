@@ -5,12 +5,14 @@ import Foundation
 struct WorkerSteamLaunch {
     private let url: URL?
     private let running: () throws -> Bool
+    private let openURL: (URL) throws -> Void
 
-    init(manifest: [String: Any], probe: BackendTargetProbe) {
+    init(manifest: [String: Any], probe: BackendTargetProbe, openURL: @escaping (URL) throws -> Void = WorkerSteamLaunch.run) {
         let appID = manifest["steamAppId"] as? String ?? ""
         let digits = !appID.isEmpty && appID.utf8.allSatisfy { (48...57).contains($0) }
         url = digits ? URL(string: "steam://run/" + appID) : nil
         running = probe.isRunning
+        self.openURL = openURL
     }
 
     func open() throws {
@@ -22,7 +24,7 @@ struct WorkerSteamLaunch {
             throw WorkerFailure("game_running", "host.backend.error.gameRunning",
                                 arguments: [WorkerConfiguration.displayName])
         }
-        try Self.run(url)
+        try openURL(url)
     }
 
     private static func run(_ url: URL) throws {
