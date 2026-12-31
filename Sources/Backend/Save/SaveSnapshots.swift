@@ -189,7 +189,7 @@ extension CoreSaveService {
         try inventory().map { url in
             var metadata = SaveObject()
             do {
-                metadata = try BackendFiles.json(SaveDirectory(root: url).read("manifest.json"))
+                metadata = try BackendFiles.versionedJSON(SaveDirectory(root: url).read("manifest.json"), through: 1)
                 return try SaveSnapshot(directory: url, gameID: gameID, metadata: metadata).row
             } catch {
                 return SaveSnapshot.summary(url, metadata: metadata, error: error)
@@ -229,7 +229,7 @@ extension CoreSaveService {
             let manifest = try folder.openFile("manifest.json")
             let data = try manifest.readToEnd() ?? Data()
             try folder.verify()
-            let item = try SaveSnapshot(directory: root, gameID: gameID, metadata: BackendFiles.json(data))
+            let item = try SaveSnapshot(directory: root, gameID: gameID, metadata: BackendFiles.versionedJSON(data, through: 1))
             return OpenSnapshot(item: item, folder: folder, manifest: manifest, original: data)
         } catch let failure as SaveFailure where failure.code == "newer_format" {
             throw failure

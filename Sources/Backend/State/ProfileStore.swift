@@ -142,10 +142,14 @@ struct ProfileStore {
                 "shortcuts": ProfileShortcuts.normalize(shortcuts, retired: retiredActions)]
     }
 
+    func document(_ data: Data) throws -> Fields {
+        try BackendFiles.versionedJSON(data, through: versions.upperBound, payloadVersion: payloadVersion)
+    }
+
     private func read(_ url: URL, listing: Bool) throws -> Fields {
         guard let data = try BackendFiles.read(url) else { throw ProfileFailure.notFound }
         do {
-            let raw = try BackendFiles.json(data)
+            let raw = try document(data)
             let id = url.deletingPathExtension().lastPathComponent
             if let future = try managementVersion(raw, in: data) {
                 guard listing, try !OpaqueProfile.isLink(url) else { throw unsupported(future) }
@@ -198,7 +202,7 @@ struct ProfileStore {
     }
 
     private func editable(_ data: Data) throws -> Fields {
-        let raw = try BackendFiles.json(data)
+        let raw = try document(data)
         if let future = try managementVersion(raw, in: data, editing: true) { throw unsupported(future) }
         if requireSupportedVersionForEdit, try BackendFiles.schemaVersion(raw) < versions.lowerBound {
             throw BackendStorageError.malformed

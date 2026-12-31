@@ -126,7 +126,7 @@ extension ProfileStore {
         let source = root.appendingPathComponent(identifier + ".json")
         func original() throws -> Data {
             guard try !OpaqueProfile.isLink(source), let data = try BackendFiles.read(source),
-                  try managementVersion(BackendFiles.json(data), in: data) != nil else { throw ProfileFailure.notFound }
+                  try managementVersion(document(data), in: data) != nil else { throw ProfileFailure.notFound }
             return data
         }
         if action == "export" { return ["profileBytes": try original().base64EncodedString()] }
