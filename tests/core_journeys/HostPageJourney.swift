@@ -346,8 +346,44 @@ private enum SidebarPage: TrainerGameWorkbench {
 }
 
 @MainActor
+private func verifySidebarMotion() {
+    let duration = TrainerMotion.duration(.disclosure)
+    weak var released: TrainerSidebarDisclosure?
+    do {
+        let motion = TrainerSidebarDisclosure("a")
+        released = motion
+        let ids = ["a", "b", "c"]
+        func fractions() -> [CGFloat] { ids.map { motion.fraction(of: $0) } }
+        check(fractions() == [1, 0, 0], "the initial card animated on mount")
+        motion.select("b")
+        motion.advance(elapsed: duration / 3)
+        let interrupted = fractions()
+        check(interrupted[0] > 0 && interrupted[1] > 0 && interrupted[2] == 0,
+              "the two moving cards did not share a disclosure")
+        motion.select("c")
+        check(fractions() == interrupted, "retargeting jumped to an endpoint")
+        motion.advance(elapsed: duration / 2)
+        let halfway = fractions()
+        check(halfway.allSatisfy { $0 > 0 } && abs(halfway.reduce(0, +) - 1) < 0.0001,
+              "overlapping selections lost the current disclosure heights")
+        motion.advance(elapsed: duration / 4)
+        check(fractions() == halfway, "an old frame reversed the current transition")
+        motion.select("a")
+        check(fractions() == halfway, "reversing a selection jumped")
+        motion.advance(elapsed: duration)
+        check(fractions() == [1, 0, 0], "the accordion kept work past its duration")
+        motion.select("c")
+        motion.finish()
+        motion.advance(elapsed: duration / 2)
+        check(fractions() == [0, 0, 1], "an interrupted transition resumed after dismissal")
+    }
+    check(released == nil, "the display clock retained a dismissed sidebar")
+}
+
+@MainActor
 private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in host: NSView,
                                 localization: TrainerLocalizationStore, showSidebar: (Bool) -> Void) {
+    verifySidebarMotion()
     guard let window = host.window else { fail("unmounted sidebar") }
     let originalSize = host.bounds.size, height = TrainerTheme.standard.contentMinHeight
     defer { window.setContentSize(originalSize) }

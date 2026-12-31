@@ -40,6 +40,13 @@ package enum TrainerMotion {
         }
     }
 
+    /// A bounded ease for display-linked height changes. Start and stop at
+    /// zero velocity, spending more of the interval easing into the target.
+    static func disclosureProgress(elapsed: TimeInterval) -> CGFloat {
+        let t = min(1, max(0, elapsed / duration(.disclosure)))
+        return t * t * (6 + t * (3 * t - 8))
+    }
+
     static func transaction(_ role: Role) -> Transaction {
         var transaction = Transaction(animation: animation(role))
         transaction.disablesAnimations = transaction.animation == nil

@@ -18,7 +18,8 @@ package struct TrainerGamePages: View {
     }
 
     private var sidebar: some View {
-        TrainerSidebar(heightLimit: compact.contains(.vertical) ? minimumHeight : theme.contentMinHeight) {
+        TrainerSidebar(selection: application.selectedGameID,
+                       heightLimit: compact.contains(.vertical) ? minimumHeight : theme.contentMinHeight) {
             ForEach(application.sidebarGames) { context in
                 TrainerHostSidebarCard(context: context, selected: context.id == application.selectedGameID) { [weak context] in
                     if let context { application.selectFromSidebar(context) }
