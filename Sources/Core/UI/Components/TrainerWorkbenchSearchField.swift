@@ -46,7 +46,8 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         self.unavailableReason = unavailableReason
         self.onNavigate = onNavigate
     }
-    @State private var presentation = TrainerWorkbenchSearchPresentation<Entry.ID>()
+    private typealias Presentation = TrainerWorkbenchSearchPresentation<Entry.ID>
+    @State private var presentation = Presentation()
     @State private var fieldWidth: CGFloat = 420
     @FocusState private var searchFocused: Bool
 
@@ -60,14 +61,43 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
         entries.compactMap { canNavigate($0) ? $0.id : nil }
     }
 
-    private struct SelectedRow: Equatable {
+    // Only the highlight and scroll target track the cursor. Reading it on
+    // the stack would rebuild the rows and their labels on every key repeat.
+    private struct Highlight: View {
+        @Environment(\.trainerTheme) private var theme
         let id: Entry.ID
-        let index: Int
+        let presentation: Presentation
+
+        var body: some View {
+            let selected = presentation.selectedID == id
+            RoundedRectangle(cornerRadius: theme.compactCornerRadius)
+                .fill(theme.accent.opacity(selected ? theme.selectionHighlightOpacity : 0))
+                .animation(TrainerMotion.animation(.selection), value: selected)
+        }
     }
 
-    private func selectedRow(in entries: [Entry]) -> SelectedRow? {
-        guard let id = presentation.selectedID, let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
-        return SelectedRow(id: id, index: index)
+    private struct Reveal: View {
+        let entries: [Entry]
+        let presentation: Presentation
+        let scroll: ScrollViewProxy
+
+        private struct Row: Equatable {
+            let id: Entry.ID
+            let index: Int
+        }
+
+        // Broadening a query can move a surviving selection past hundreds
+        // of rows. Count every displayed row, including disabled ones.
+        private var row: Row? {
+            guard let id = presentation.selectedID, let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
+            return Row(id: id, index: index)
+        }
+
+        var body: some View {
+            Color.clear.onChange(of: row, initial: true) { _, row in
+                if let row { scroll.scrollTo(row.id) }
+            }
+        }
     }
 
     // The presentation coordinator's availability predicate means eligible
@@ -114,6 +144,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
     }
 
     package var body: some View {
+        @Bindable var presentation = presentation
         TrainerSearchField(
             text: $text, placeholder: placeholder, clearLabel: clearLabel,
             focus: $searchFocused, onSubmit: submitSearch, onMoveSelection: moveSelection
@@ -142,13 +173,9 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                                 .opacity(available ? 1 : theme.disabledOpacity)
                                 .padding(.horizontal, 8)
                                 .background {
-                                    RoundedRectangle(cornerRadius: theme.compactCornerRadius)
-                                        .fill(theme.accent.opacity(presentation.selectedID == entry.id ? theme.selectionHighlightOpacity : 0))
-                                        .animation(TrainerMotion.animation(.selection),
-                                                   value: presentation.selectedID)
+                                    Highlight(id: entry.id, presentation: presentation)
                                 }
                                 .accessibilityIdentifier("trainer.workbench.result.\(entry.id)")
-                                .id(entry.id)
                             }
                         }
                     }
@@ -156,22 +183,15 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
                     .allowsHitTesting(!entries.isEmpty)
                     TrainerEmptyState(text: emptyLabel)
                         .opacity(entries.isEmpty ? 1 : 0)
+                        .animation(TrainerMotion.animation(.transientFeedback), value: entries.isEmpty)
                         .allowsHitTesting(false)
                 }
                 // Keep the same native popover and scroll viewport while the
                 // query changes. Only selection/empty feedback animates.
                 .frame(height: 312)
-                .animation(TrainerMotion.animation(.transientFeedback),
-                           value: entries.isEmpty)
-                // A broader query can move the same selection past hundreds
-                // of rows. Count every displayed row, including disabled ones.
-                .onChange(of: selectedRow(in: entries), initial: true) { _, row in
-                    if let row { scroll.scrollTo(row.id) }
-                }
-                // Track availability on the entries being displayed. A retained
-                // page with a dismissed popover has no selection to maintain.
-                .onChange(of: navigableIDs(in: entries), initial: true) { _, ids in
-                    presentation.resultsChanged(ids)
+                .background { Reveal(entries: entries, presentation: presentation, scroll: scroll) }
+                .onChange(of: Presentation.Options(query: text, ids: navigableIDs(in: entries)), initial: true) { _, options in
+                    presentation.resultsChanged(options)
                 }
             }
             .padding(8)
@@ -185,7 +205,7 @@ package struct TrainerWorkbenchSearchField<Entry: Identifiable>: View {
             .onExitCommand(perform: dismissResults)
         }
         .onChange(of: text) { _, query in
-            presentation.queryChanged(query, pageVisible: pageVisible, results: navigableIDs(in: results))
+            presentation.queryChanged(query, pageVisible: pageVisible)
         }
         .background {
             TrainerGamePageVisibilityObserver { visible in

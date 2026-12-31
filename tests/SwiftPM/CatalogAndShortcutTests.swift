@@ -176,10 +176,11 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertTrue(genericMatches(" \n\t ").isEmpty)
         XCTAssertTrue(genericMatches("AETHER MATERIALS") == [1])
 
-        var presentation = TrainerWorkbenchSearchPresentation<Int>()
+        let presentation = TrainerWorkbenchSearchPresentation<Int>()
         var destinations: [Int] = []
         func show(_ query: String, visible: Bool = true) {
-            presentation.queryChanged(query, pageVisible: visible, results: genericMatches(query))
+            presentation.queryChanged(query, pageVisible: visible)
+            presentation.resultsChanged(.init(query: query, ids: genericMatches(query)))
         }
         func submit(_ query: String, visible: Bool = true) {
             presentation.submit(query: query, pageVisible: visible, search: genericMatches,
@@ -232,11 +233,11 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertTrue(destinations == [2, 0], "Return ignored the keyboard-selected destination")
         presentation.moveSelection(by: -1, query: "ether", pageVisible: true, results: genericMatches("ether"))
         XCTAssertTrue(presentation.resultsPresented && presentation.selectedID == 1, "Up did not reopen the retained query at its last result")
-        presentation.resultsChanged([2, 1])
+        presentation.resultsChanged(.init(query: "ether", ids: [2, 1]))
         XCTAssertTrue(presentation.selectedID == 1, "dynamic aliases reset a surviving result")
-        presentation.resultsChanged([2])
+        presentation.resultsChanged(.init(query: "ether", ids: [2]))
         XCTAssertTrue(presentation.selectedID == 2, "removed selection did not fall back to the first current result")
-        presentation.resultsChanged([])
+        presentation.resultsChanged(.init(query: "ether", ids: []))
         XCTAssertTrue(presentation.selectedID == nil && presentation.resultsPresented, "an empty refresh closed the discovery panel")
         show("ether")
         select(0, query: "aether")
@@ -251,7 +252,8 @@ final class CatalogAndShortcutTests: XCTestCase {
 
         let mixedResults = [2, 0, 3, 1]
         var available: Set<Int> = [0, 1]
-        presentation.queryChanged("query", pageVisible: true, results: mixedResults.filter { available.contains($0) })
+        presentation.queryChanged("query", pageVisible: true)
+        presentation.resultsChanged(.init(query: "query", ids: mixedResults.filter { available.contains($0) }))
         XCTAssertTrue(presentation.selectedID == 0, "a disabled result cannot own the default selection")
         presentation.moveSelection(by: 1, query: "query", pageVisible: true, results: mixedResults.filter { available.contains($0) })
         XCTAssertTrue(presentation.selectedID == 1, "arrows must skip disabled rows")
@@ -266,6 +268,40 @@ final class CatalogAndShortcutTests: XCTestCase {
                                           identifier: { $0 }, isAvailable: { available.contains($0) }) { destinations.append($0) })
         XCTAssertTrue(presentation.resultsPresented && presentation.selectedID == nil && destinations == [2, 0, 1, 0],
                      "an unavailable-only result list must show reasons without navigation or a selection")
+    }
+
+    func testArrowsUseOnlyTheDisplayedQueryAndOrder() {
+        let presentation = TrainerWorkbenchSearchPresentation<Int>()
+        var requests = 0
+        func current() -> [Int] {
+            requests += 1
+            return [5, 6]
+        }
+        presentation.queryChanged("one", pageVisible: true)
+        presentation.resultsChanged(.init(query: "one", ids: [1, 2, 3]))
+        presentation.moveSelection(by: 1, query: "one", pageVisible: true, results: current())
+        XCTAssertEqual(presentation.selectedID, 2)
+        presentation.resultsChanged(.init(query: "one", ids: [2, 4, 1]))
+        presentation.moveSelection(by: 1, query: "one", pageVisible: true, results: current())
+        XCTAssertEqual(presentation.selectedID, 4)
+        XCTAssertEqual(requests, 0)
+
+        // The next key can precede both onChange callbacks.
+        presentation.moveSelection(by: 1, query: "two", pageVisible: true, results: current())
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(presentation.selectedID, 6)
+        presentation.resultsChanged(.init(query: "two", ids: []))
+        XCTAssertFalse(presentation.moveSelection(by: 1, query: "two", pageVisible: true, results: current()))
+        XCTAssertEqual(requests, 1)
+        presentation.resultsPresented = false
+        presentation.resultsChanged(.init(query: "two", ids: [1, 2]))
+        XCTAssertNil(presentation.selectedID)
+        presentation.moveSelection(by: -1, query: "two", pageVisible: true, results: current())
+        XCTAssertEqual(requests, 2)
+        XCTAssertEqual(presentation.selectedID, 6)
+        presentation.pageVisibilityChanged(false)
+        XCTAssertFalse(presentation.moveSelection(by: 1, query: "two", pageVisible: false, results: current()))
+        XCTAssertEqual(requests, 2)
     }
 
     private enum TestAction: String, CaseIterable, Hashable {
