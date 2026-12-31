@@ -259,6 +259,45 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     reply[length] = 0;
     return length;
 }
+static bool clearEffects(void) {
+    bool challengeRestored = clearChallenge();
+    clearGuards();
+    clearScoreEffects();
+    clearOfferingGuard();
+    clearMetaGuard();
+    clearCountGuards();
+    clearGoldGuard();
+    clearGoldMultiplier();
+    clearNextDraw();
+    clearEventChoice();
+    clearShopStockIntent();
+    clearAltarGuard();
+    return clearSpeed() && challengeRestored;
+}
+// A lost or newly installed lease also forgets every owner it observed.
+static void clearLeaseState(void) {
+    (void)clearEffects();
+    clearTileBinding();
+    clearProfileBinding();
+    clearDrawBinding();
+    clearScoreBinding();
+    clearWinBinding();
+    clearVitalsBinding();
+    clearInventoryBinding();
+    clearMapRelicBinding();
+    clearMapOfferingBinding();
+    clearMapSpiritBinding();
+    clearAltarLease();
+    clearCorpseBinding();
+    clearChallengeBinding();
+    clearMapGuardBindings();
+    clearOfferingGuardBinding();
+    clearEconomyBinding();
+    clearGoldGuardBinding();
+    clearGoldMultiplierBinding();
+    clearShopBinding();
+    clearShopStockLease();
+}
 static void finishMutation(MailboxLease *lease, const MGTMailboxRequest *request,
                            uint64_t started, const char *command, const char *owner,
                            const char *selector, const char *selection, int64_t requested,
@@ -567,19 +606,7 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     }
     if (request->length == sizeof("clear_effects")-1 &&
         !memcmp(request->source, "clear_effects", request->length)) {
-        bool challengeRestored = clearChallenge();
-        clearGuards();
-        clearScoreEffects();
-        clearOfferingGuard();
-        clearMetaGuard();
-        clearCountGuards();
-        clearGoldGuard();
-        clearGoldMultiplier();
-        clearNextDraw();
-        clearEventChoice();
-        clearShopStockIntent();
-        clearAltarGuard();
-        bool restored = clearSpeed() && challengeRestored;
+        bool restored = clearEffects();
         finishMutation(lease, request, started, "clear_effects", "process", NULL, NULL, 1,
                        restored ? "1" : "null", true, restored);
         return;
@@ -819,38 +846,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     if (installed == 0) {
         // UI owner intents belong to this authenticated lease, not a
         // disconnected producer's retained draft.
-        (void)clearChallenge();
-        clearTileBinding();
-        clearProfileBinding();
-        clearDrawBinding();
-        clearScoreBinding();
-        clearWinBinding();
-        clearVitalsBinding();
-        clearInventoryBinding();
-        clearMapRelicBinding();
-        clearMapOfferingBinding();
-        clearMapSpiritBinding();
-        clearAltarLease();
-        clearCorpseBinding();
-        clearChallengeBinding();
-        clearGuards();
-        clearScoreEffects();
-        clearOfferingGuard();
-        clearMetaGuard();
-        clearCountGuards();
-        clearGoldGuard();
-        clearGoldMultiplier();
-        clearNextDraw();
-        clearEventChoice();
-        clearShopStockIntent();
-        clearMapGuardBindings();
-        clearOfferingGuardBinding();
-        clearEconomyBinding();
-        clearGoldGuardBinding();
-        clearGoldMultiplierBinding();
-        clearShopBinding();
-        clearShopStockLease();
-        (void)clearSpeed();
+        clearLeaseState();
         if (!mgtLeaseActivate(&mahjong_watch, watch, owner_identity))
             (void)mgt_mailbox_close(slot, hi, lo);
     } else mgtLeaseDiscard(watch, true);
@@ -941,38 +937,7 @@ static void mahjongUpdate(void) {
     uint64_t epoch = atomic_load_explicit(&mahjong_watch.activeEpoch, memory_order_acquire);
     if (slot && lost) {
         (void)mgt_mailbox_close(slot, active_lease.hi, active_lease.lo);
-        (void)clearChallenge();
-        clearTileBinding();
-        clearProfileBinding();
-        clearDrawBinding();
-        clearScoreBinding();
-        clearWinBinding();
-        clearVitalsBinding();
-        clearInventoryBinding();
-        clearMapRelicBinding();
-        clearMapOfferingBinding();
-        clearMapSpiritBinding();
-        clearAltarLease();
-        clearCorpseBinding();
-        clearChallengeBinding();
-        clearGuards();
-        clearScoreEffects();
-        clearOfferingGuard();
-        clearMetaGuard();
-        clearCountGuards();
-        clearGoldGuard();
-        clearGoldMultiplier();
-        clearNextDraw();
-        clearEventChoice();
-        clearShopStockIntent();
-        clearMapGuardBindings();
-        clearOfferingGuardBinding();
-        clearEconomyBinding();
-        clearGoldGuardBinding();
-        clearGoldMultiplierBinding();
-        clearShopBinding();
-        clearShopStockLease();
-        (void)clearSpeed();
+        clearLeaseState();
         if (epoch) mgtLeaseRetire(&mahjong_watch);
     }
     mgtCommandMailboxPump();
