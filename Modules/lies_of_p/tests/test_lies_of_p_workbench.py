@@ -122,6 +122,12 @@ class Workbench(unittest.TestCase):
     def connect():
         return [call("status"), call("launch"), call("status"), call("connect", "connect"), call("status")]
 
+    def test_fixture_worker_has_no_native_helper(self):
+        worker = self.pack / "worker/lies_of_p-worker"
+        result = subprocess.run([worker, self.pack / "pack.json", "--bootstrap-mailbox"],
+                                stdin=subprocess.DEVNULL, timeout=30)
+        self.assertEqual(result.returncode, 64)
+
     def test_declared_locks_prearm_and_move_only_locked_factors_to_new_owner(self):
         groups = [g for s in read(MODULE / "workbench.json")["sections"] for g in s["groups"]]
         cards = {m["id"]: m for g in groups for m in g.get("metrics", [])}

@@ -5,8 +5,7 @@ import Foundation
 /// The trace lives only in the fixture's temporary HOME; it records actual calls
 /// (rather than trusting reply content to prove that a one-shot was not replayed).
 final class LiesOfPTransport: LiesOfPTransporting {
-    /// This synthetic transport never connects.
-    static let bootstrap = SocketDirectBootstrap(library: "")
+    static let bootstrap = DisabledBootstrap.self
     private var session = LiesOfPObservation(state: .notRunning)
     private var desired = LiesOfPSettings()
     private var scene = 0
@@ -534,4 +533,9 @@ final class LiesOfPTransport: LiesOfPTransporting {
     func close() {
         if session.state == .connected { session = .init(state: .available, pid: session.pid) }
     }
+}
+
+/// The synthetic business-logic worker never runs a native bootstrap helper.
+enum DisabledBootstrap {
+    static func serve(_ mode: String) -> Int32 { 64 }
 }
