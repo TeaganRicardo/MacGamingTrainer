@@ -69,7 +69,7 @@ private struct TrainerPackSection: View {
                         VStack(spacing: 1) {
                             ForEach(rows) { TrainerPackRow(model: model, row: $0) }
                         }
-                        .trainerShortcutBadgeLane(rows.map { model.shortcutText($0.id) })
+                        .trainerShortcutBadgeLane(rows.map { model.shortcutText($0.pairedAction?.id ?? $0.id) })
                         .trainerGroupedRows()
                     }
                 case .acquisition(let row): TrainerPackAcquisition(model: model, row: row)

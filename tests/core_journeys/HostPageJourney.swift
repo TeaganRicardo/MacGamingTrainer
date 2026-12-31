@@ -6,6 +6,66 @@ private enum AlphaPageProbe: PageProbeID { static let id = "alpha_ui_fixture" }
 private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 
 @MainActor
+private func verifyShortcutColumns() {
+    enableNativeAccessibility()
+    // Percentage rows display the paired action's shortcut. A plain action
+    // in the same group participates in the same column, even after a swap.
+    func rate(_ id: String, bound: Bool) -> String {
+        #"""
+        {"kind":"percent","id":"\#(id)","title":"host.section.values","icon":"gift",
+         "action":{"command":"set_rate","valueParam":"value"},
+         "percent":{"minimum":0,"maximum":100,"factor":false,"reset":null,"meaning":"absoluteProbability"},
+         "pairedAction":{"id":"apply_\#(id)","button":"host.refresh","action":{"command":"apply"},"shortcut":\#(bound)}}
+        """#
+    }
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"common","title":"host.section.common","icon":"chart","groups":[
+       {"kind":"rows","rows":[\#(rate("first", bound: true)),\#(rate("second", bound: false)),
+         {"kind":"action","id":"plain","title":"host.section.management","icon":"gift",
+          "shortcut":true,"button":"host.refresh","action":{"command":"apply"}}]},
+       {"kind":"rows","rows":[\#(rate("empty", bound: false))]}
+     ]}]}
+    """#
+    let services = TrainerModuleServices(descriptor: LifecycleStubModule.descriptor, session: .unavailableFixture(),
+        logSink: TrainerLogSink(gameID: "fixture", homeDirectory: FileManager.default.temporaryDirectory),
+        targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
+    let model = TrainerPackModel(workbench: try! JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+                                commands: try! TrainerCommandAdmissionTable(packCommands: []), services: services)
+    let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: TrainerTheme.standard.contentMinWidth, height: 360),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(rootView: TrainerPackView(model: model).trainerTheme(.standard).environmentObject(localization))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func field(_ name: String, in view: NSView) -> NSTextField? {
+        if let input = view as? NSTextField, input.identifier?.rawValue == "trainer.percent.\(name).field" { return input }
+        return view.subviews.lazy.compactMap { field(name, in: $0) }.first
+    }
+    waitWindow(host, message: "mounted shortcut groups") { field("empty", in: host) != nil }
+    let first = field("first", in: host)!, second = field("second", in: host)!, empty = field("empty", in: host)!
+    func x(_ input: NSTextField) -> CGFloat { input.convert(input.bounds, to: host).minX }
+    let initial = x(first), noKeys = x(empty)
+    check(x(second) == initial && noKeys > initial, "a missing shortcut did not follow its group")
+    let wide = HotkeyChord(keyCode: 49, modifiers: HotkeyChord.supportedModifierMask, keyLabel: "Space")
+    for action in ["apply_first", "plain"] {
+        if action == "plain" { localization.language = .zhCN }
+        check(model.setShortcut(action, chord: wide) == .applied, "could not assign wide shortcut")
+        waitWindow(host, message: "wide shortcut on \(action) aligns its group") {
+            let controls = nativeAccessibilityControls(host)
+            guard let label = controls.first(where: { $0.text == wide.displayText }) else { return false }
+            let row = window.convertToScreen(first.convert(first.bounds, to: nil))
+            let inFirstRow = (row.minY...row.maxY).contains(label.frame.midY)
+            return inFirstRow == (action == "apply_first") && x(first) < initial && x(second) == x(first) && x(empty) == noKeys
+        }
+    }
+    model.resetShortcuts()
+    waitWindow(host, message: "shortcut column shrinks on reset") { x(first) == initial && x(second) == initial }
+}
+
+@MainActor
 private func verifyLocalizedNumberRejection() {
     final class Values: ObservableObject {
         @Published var draft = "100"
@@ -1015,6 +1075,7 @@ func verifyRetainedHostPages() {
     check(TrainerStatMetricUnit.seconds.suffix(using: localization) == "s", "English duration unit changed")
     check(TrainerStatMetricUnit.count.suffix(using: localization).isEmpty, "Count must remain unitless")
     check(TrainerStatMetricUnit.capacity(42).suffix(using: localization) == "/ 42", "Capacity formatting changed")
+    verifyShortcutColumns()
     verifyLocalizedNumberRejection()
     verifyMetricReflow()
     verifyLocalizedMetricLayout()
