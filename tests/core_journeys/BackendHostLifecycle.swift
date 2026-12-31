@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 private let fixtureSetEnabled = TrainerCommandRule(name: "set_enabled", timeoutSeconds: 6,
     requiresTrustedTarget: true, requiresTargetOwnership: true, supportsOfflineIntent: true)
@@ -29,6 +30,14 @@ private func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Boo
 // timeout fired first. requestTimeout matches the client's documented default.
 private let requestTimeout: TimeInterval = 6.0
 private let waitBudget: TimeInterval = 4.0
+
+/// Check the invalidations a mounted control would receive, without
+/// depending on the speed of a particular machine.
+private func trackInvalidation(_ read: () -> Void) -> () -> Bool {
+    let changed = DispatchSemaphore(value: 0)
+    withObservationTracking(read, onChange: { changed.signal() })
+    return { changed.wait(timeout: .now()) == .success }
+}
 
 /// Keep the transport and registration alive while the fixture replaces
 /// a control's readiness or binding.
@@ -110,6 +119,69 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         model.applyBackendPayload(["workbench": ["connected": connected, "controls": controls]])
         guard model.state != nil else { fail("invalid queue fixture report") }
     }
+    func choices(_ value: String) {
+        model.applyBackendPayload(["workbench": ["connected": false,
+            "controls": ["subject": ["list": "shared"]], "lists": ["shared": [["id": value]]]]])
+    }
+    let composed = "é", decomposed = "e\u{301}"
+    choices(composed)
+    let selectionChanged = trackInvalidation { _ = model.choices("subject") }
+    choices(decomposed)
+    guard selectionChanged(), model.choices("subject").first?.id.utf8.elementsEqual(decomposed.utf8) == true else {
+        fail("a shared menu replacement with a new wire ID did not reach its reader")
+    }
+    let appeared = trackInvalidation { _ = model.number("current") }
+    report()
+    guard appeared() else { fail("first reading was not published") }
+    let rowChanged = trackInvalidation { _ = (model.togglePresentation(row), model.controlGeneration(row.id)) }
+    let amountChanged = trackInvalidation { _ = model.number("current") }
+    let maximumChanged = trackInvalidation { _ = model.number("maximum") }
+    report(update: ("current", ["value": 13]))
+    guard amountChanged(), !maximumChanged(), !rowChanged(), model.number("current") == 13 else {
+        fail("one changed reading did not invalidate just its own readers")
+    }
+    let amountLost = trackInvalidation { _ = model.number("current") }
+    let ownerRetired = trackInvalidation { _ = model.controlGeneration("current") }
+    report(withoutReading: "current")
+    guard amountLost(), ownerRetired(), !maximumChanged(), !rowChanged(), model.number("current") == nil else {
+        fail("retiring a reading invalidated an unrelated control or kept the stale amount")
+    }
+    session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+    guard waitUntil(waitBudget, { session.hasNothingPending }), !rowChanged() else {
+        fail("an ordinary observation invalidated a separate admitted control")
+    }
+    session.send("read", operation: "fixture.read", interaction: .barrier, announceSuccess: false)
+    guard rowChanged(), model.unavailableReason(row)?.key == "host.workbench.busy" else { fail("barrier was not published") }
+    let unblocked = trackInvalidation { _ = model.unavailableReason(row) }
+    guard waitUntil(waitBudget, { session.hasNothingPending }), unblocked(), model.unavailableReason(row) == nil else {
+        fail("the control remained blocked after its barrier")
+    }
+
+    // The live request ID must advance even if pre-entry authority did not.
+    guard case .metrics(let cards, _, _) = model.workbench.sections[0].groups[2] else { fail("missing cards") }
+    let partial: [String: Any] = ["workbench": ["connected": false, "controls": ["current": [:]]]]
+    func observePartial() -> BackendReply {
+        var reply = BackendReply(requestID: UUID().uuidString, command: "status",
+            hostProtocolVersion: descriptor.expectedHostProtocolVersion, moduleProtocolVersion: descriptor.expectedModuleProtocolVersion,
+            gameID: descriptor.id, operation: .init(key: "fixture.read"), announceSuccess: false, success: true,
+            projectedResult: partial, projectedState: nil, deferredBody: nil, failure: nil,
+            targetScope: .observation, hello: nil, save: nil, managementPayload: nil)
+        reply.targetAccepted = true
+        reply.admittedObservation = session.currentTargetObservationID
+        guard model.applyDecodedBackendReply(reply), model.acceptsWorkbenchReceipt(reply) else { fail("receipt not accepted") }
+        return reply
+    }
+    let initialReceipt = observePartial()
+    let eligibility = trackInvalidation { _ = model.metricEditIssue(cards[0]) }
+    let newerReceipt = observePartial()
+    guard !eligibility(), !model.acceptsWorkbenchReceipt(initialReceipt) else {
+        fail("a fresh equivalent receipt replaced the editor or revived an older request")
+    }
+    model.applyBackendPayload(partial)
+    guard eligibility(), !model.acceptsWorkbenchReceipt(newerReceipt) else {
+        fail("the editor retained permission from a retired receipt")
+    }
+
     report(blocked: true)
     let queued = key.captureOwner()
     guard model.unavailableReason(row)?.key == "stub.disabled", queued() else { fail("disabled key lost refusal feedback") }
@@ -249,7 +321,6 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     ]
     guard selections == [1, 0, 0, 0, 0, 0, 1] else { fail("queued selection remained stale: \(selections)") }
     // Canonically equivalent replacements can be the only change in a report.
-    let composed = "é", decomposed = "e\u{301}"
     let encoded = [a, ["id": decomposed]]
     let oldSelection = queuedSelection(encoded, pick: composed)
     let freshSelection = queuedSelection(encoded, pick: decomposed)
@@ -855,7 +926,10 @@ private func checkEditorReviews(_ session: TrainerBackendSession, commands: Trai
     guard press(reviewedSeven).isEmpty, press(button(second)) == [9] else { fail("confirmation sent a different level") }
     guard press(button(first)).isEmpty, press(button(first)) == [2] else { fail("unchanged review was lost") }
     let ordinary = button(first), field = first.inputs[1]
+    let edited = trackInvalidation { _ = model.value(of: field, in: first) }
+    let other = trackInvalidation { _ = model.value(of: second.inputs[1], in: second) }
     model.type("6", for: field, in: first, generation: model.inputGeneration(field, in: first))
+    guard edited(), !other() else { fail("a numeric draft did not invalidate just its own field") }
     guard press(ordinary) == [6] else { fail("ordinary action did not follow the player's edit") }
 
     // A rendered callback expires with its inputs. An already submitted
