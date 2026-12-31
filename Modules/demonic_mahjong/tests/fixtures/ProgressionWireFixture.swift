@@ -192,7 +192,10 @@ enum ProgressionWireFixture {
         try check(!excessive.admits(owner:owner,rows:[otherTalent,currentTalent]),"actual native max not generic UI range")
         var talentPage=WorkbenchState(connected:true,controls:[:])
         DemonicMahjongTalents.project(&talentPage,owner:owner,rows:[otherTalent,currentTalent],writable:true)
-        try check(talentPage.controls["talentSubject"]?.choices?.count==2&&talentPage.controls["talentLevel"]?.variants?["200"]?.ceiling == .integer(4),"actual per-talent cap in existing generic editor")
+        try check(talentPage.controls["talentSubject"]?.choices?.count==2&&talentPage.controls["talentLevel"]?.variants?["200"]?.ceiling == .integer(4) &&
+                  talentPage.controls["talentLevel"]?.variants?["10"]?.omitted == true &&
+                  talentPage.controls["unlockTalent"]?.subjectActions?["200"]?.hidden == true,
+                  "actual per-talent cap hides irrelevant level/unlock controls")
         try check(talentPage.controls["unlockTalent"]?.binding==talentBinding,"exact current talent roster")
         talentPage.connected=false
         DemonicMahjongTalents.project(&talentPage,owner:owner,rows:[otherTalent,maxTalent],writable:true)

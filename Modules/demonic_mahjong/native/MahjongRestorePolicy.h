@@ -3,7 +3,7 @@
 #include "MailboxProtocol.h"
 #include <string.h>
 #define RESTORE_PREFIX "restore_preferences:\n"
-#define RESTORE_LIMIT 12
+#define RESTORE_LIMIT 14
 #define RESTORE_LINE_CAPACITY 80
 typedef struct { char source[RESTORE_LINE_CAPACITY]; size_t length; } RestoreLine;
 static bool splitRestoreLines(const MGTMailboxRequest *request, RestoreLine lines[RESTORE_LIMIT], size_t *count) {

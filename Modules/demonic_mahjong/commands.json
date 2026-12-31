@@ -543,7 +543,7 @@
     "name": "set_match_count_guard",
     "timeoutSeconds": 6,
     "requiresTrustedTarget": true,
-    "supportsOfflineIntent": false,
+    "supportsOfflineIntent": true,
     "requiresTargetOwnership": true
   },
   {
@@ -619,6 +619,41 @@
   {
     "name": "map_offering",
     "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "acquire_map_item",
+    "timeoutSeconds": 8,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "replace_map_item",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "remove_inventory_item",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "discover_collection_entry",
+    "timeoutSeconds": 12,
+    "requiresTrustedTarget": true,
+    "supportsOfflineIntent": false,
+    "requiresTargetOwnership": true
+  },
+  {
+    "name": "unlock_collection_availability",
+    "timeoutSeconds": 12,
     "requiresTrustedTarget": true,
     "supportsOfflineIntent": false,
     "requiresTargetOwnership": true

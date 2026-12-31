@@ -4,7 +4,7 @@ enum DemonicMahjongCountGuards {
     private static let releaseOwner=String(repeating:"0",count:32)
     enum Kind:String,Codable,CaseIterable {
         case draws,wins
-        var control:String {self == .draws ? "drawsRemainingLock":"winSlotsLock"}
+        var control:String {self == .draws ? "infiniteDraws":"infiniteWinSlots"}
         func available(_ s:DemonicMahjongNativeStatus)->Bool? {self == .draws ? s.drawGuardAvailable:s.winGuardAvailable}
         func enabled(_ s:DemonicMahjongNativeStatus)->Bool? {self == .draws ? s.drawGuardEnabled:s.winGuardEnabled}
         func active(_ s:DemonicMahjongNativeStatus)->Bool? {self == .draws ? s.drawGuard:s.winGuard}
@@ -69,15 +69,16 @@ enum DemonicMahjongCountGuards {
         return try JSONDecoder().decode(Request.self,from:proofContext).mutation()
     }
     static func project(_ state:inout WorkbenchState,status:DemonicMahjongNativeStatus?,writable:Bool) {
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.matchOnly" : "demonicMahjong.issue.notConnected")
         for kind in Kind.allCases {
             guard state.connected,let status,kind.consistent(status),let enabled=kind.enabled(status) else{
-                state.controls[kind.control] = .init(issue:.init("demonicMahjong.issue.matchUnavailable"));continue
+                state.controls[kind.control] = .init(issue:unavailable);continue
             }
             let owner=kind.available(status)==true ? kind.owner(status):enabled ? releaseOwner:nil
             let admitted=writable && owner != nil
             let active=kind.active(status)
             state.controls[kind.control] = .init(value:.bool(enabled),active:active,
-                issue:admitted ? nil:.init("demonicMahjong.issue.matchUnavailable"),
+                issue:admitted ? nil:unavailable,
                 binding:admitted ? ["countGuardOwner":.string(owner!)]:nil,dormant:enabled && active != true)
         }
     }

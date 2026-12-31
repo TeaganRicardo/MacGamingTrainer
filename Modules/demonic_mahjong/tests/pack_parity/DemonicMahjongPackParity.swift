@@ -27,9 +27,10 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         journey.require(workbench.sections.map(\.id) == ["values","common","match","inventory","tiles","progression","management"],
                         "declared section ordering changed")
         let expectedSlots: [String?] = [
-            "infiniteHealth", "infiniteSoul", "infiniteGold", "keepOfferings", "opponentNoScore", "freeMetaPurchases",
-            "decreaseGameSpeed", "increaseGameSpeed", "clearCorpsePoison", "refreshShop",
-            "infiniteAltarRerolls", "forceAltarReroll", "disableAll"
+            "infiniteHealth", "infiniteSoul", "infiniteGold", "infiniteDraws", "infiniteWinSlots",
+            "keepOfferings", "opponentNoScore", "decreaseGameSpeed", "increaseGameSpeed",
+            "refreshShop", "infiniteAltarRerolls", "forceAltarReroll", "clearCorpsePoison",
+            "freeMetaPurchases", "disableAll"
         ]
         journey.require(workbench.shortcuts?.slots == expectedSlots &&
                         model.shortcuts.entries.map { $0.action.rawValue } == expectedSlots.compactMap { $0 },
@@ -46,13 +47,24 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         let live = ["health","maxHealth","soul","maxSoul","coins","merit","essence","playerScore",
                     "opponentScore","drawsRemaining","winSlots","spiritSlots","offeringSlots"]
         journey.require(live.allSatisfy { model.reading($0) == nil }, "detached module fabricated gameplay readings")
-        let effects = ["infiniteHealth","infiniteSoul","infiniteGold","keepOfferings","freeMetaPurchases",
-                       "infiniteAltarRerolls","oneHealthChallenge","opponentNoScore"]
+        let effects = ["infiniteHealth","infiniteSoul","infiniteGold","infiniteDraws","infiniteWinSlots",
+                       "keepOfferings","freeMetaPurchases","infiniteAltarRerolls","oneHealthChallenge","opponentNoScore"]
         journey.require(effects.allSatisfy { model.state?.controls[$0]?.active != true && model.state?.controls[$0]?.binding == nil },
                         "detached guard obtained a physical owner")
-        let editors = workbench.editors.flatMap(\.inputs).filter { $0.kind == .choice }.map(\.id)
-        journey.require(editors.allSatisfy { model.state?.choices($0).isEmpty != false },
-                        "detached editor retained review examples rather than actual catalog choices")
+        let liveOnlyEditors = ["ownedItem", "handTileInstance", "deckTileInstance"]
+        journey.require(liveOnlyEditors.allSatisfy { model.state?.choices($0).isEmpty != false },
+                        "detached live-instance editor retained review examples")
+        for browsable in ["characterLevelSubject", "talentSubject"] {
+            let choices = model.state?.choices(browsable) ?? []
+            journey.require(!choices.isEmpty && choices.allSatisfy { $0.browsable == true && $0.enabled == false } &&
+                            model.state?.controls[browsable]?.selected == nil,
+                            "detached catalog choice must stay browse-only: " + browsable)
+        }
+        for (input, category) in [("acquireItemChoice", "spirit"), ("collectionEntry", "spirit")] {
+            let choices = model.state?.controls[input]?.variants?[category]?.choices ?? []
+            journey.require(!choices.isEmpty && choices.allSatisfy { $0.browsable == true && $0.enabled == false },
+                            "detached categorized catalog choice must stay browse-only: " + input)
+        }
         let configurable = Set(effects.filter { $0 != "oneHealthChallenge" } + ["gameSpeed"])
         for row in workbench.rows where !configurable.contains(row.id) {
             journey.require(model.state?.controls[row.id]?.binding == nil && model.unavailableReason(row) != nil,
@@ -105,18 +117,15 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
 
         // Same generic Core compound cards, not a second module-drawn UI.
         journey.checkEditorLayouts(model, state: "detached", lines: [
-            // No current physical subject: the conditional growth/charge and
-            // hand attachment rows are intentionally absent when detached.
-            "spiritEditor": [["title","spiritInstance"], ["spiritReplacement","replaceSpirit","removeSpirit"]],
-            "relicEditor": [["title","relicInstance"], ["relicReplacement","replaceRelic","removeRelic"]],
-            "offeringEditor": [["title","offeringInstance"], ["offeringReplacement","replaceOffering","removeOffering"]],
-            "handTileEditor": [["title","handTileInstance"], ["handTileKind","replaceHandTile","removeHandTile"]],
-            "deckTileEditor": [["title","deckTileInstance"], ["deckTileKind","replaceDeckTile","removeDeckTile"]],
-            "characterEditor": [["title","characterLevelSubject"],
-                                ["characterLevel","setCharacterLevel","activeSkillLevel","setActiveSkillLevel","passiveSkillLevel","setPassiveSkillLevel"]],
-            "talentEditor": [["title","talentSubject"], ["talentLevel","setTalentLevel","unlockTalent"]],
-            "spiritCollectionEditor": [["title","unlockSpiritCollectionChoice"], ["unlockSpiritCollection","unlockSpiritAvailability"]],
-            "relicCollectionEditor": [["title","unlockRelicCollectionChoice"], ["unlockRelicCollection","unlockRelicAvailability"]]
+            // Consolidated two-card inventory, searchable deck, unified characters,
+            // searchable talents and unified collections & patterns.
+            "inventoryAcquireEditor": [["title", "search"], ["acquireItemCategory", "acquireItemChoice", "acquireInventoryItem"]],
+            "inventoryManageEditor": [["title", "ownedItem", "search"], ["replacementItem", "replaceInventoryItem", "removeInventoryItem"]],
+            "handTileEditor": [["title", "handTileInstance"], ["handTileKind", "replaceHandTile", "removeHandTile"]],
+            "deckTileEditor": [["title", "deckTileInstance", "search"], ["deckTileKind", "replaceDeckTile", "removeDeckTile"]],
+            "characterEditor": [["title", "characterLevelSubject", "search"], ["unlockCharacter"]],
+            "talentEditor": [["title", "talentSubject", "search"], ["talentLevel", "setTalentLevel", "unlockTalent"]],
+            "collectionEditor": [["title", "search"], ["collectionCategory", "collectionEntry", "unlockCollectionEntry", "unlockCollectionAvailability"]]
         ])
         try captureIfRequested(journey, model: model)
         try save(journey, context: context, model: model)

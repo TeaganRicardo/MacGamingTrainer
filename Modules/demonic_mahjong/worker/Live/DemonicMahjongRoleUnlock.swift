@@ -14,11 +14,15 @@ enum DemonicMahjongRoleUnlock {
 
         init(method: String, params: BackendFields) throws {
             let single = method == "unlock_character"
+            let singleIDKeys: Set<String> = ["profileOwner", "roleCatalog", "id"]
+            let singleCharacterKeys: Set<String> = ["profileOwner", "roleCatalog", "character"]
             guard single || method == "unlock_all_characters",
-                  Set(params.keys) == Set(single ? ["profileOwner","roleCatalog","id"] : ["profileOwner","roleCatalog"]),
+                  (single ? (Set(params.keys) == singleIDKeys || Set(params.keys) == singleCharacterKeys)
+                          : Set(params.keys) == ["profileOwner", "roleCatalog"]),
                   let catalog = params["roleCatalog"] else { throw WorkerFailure.invalid("Invalid current playable character catalog") }
             var mapped = params
             mapped.removeValue(forKey: "roleCatalog")
+            if let character = mapped.removeValue(forKey: "character") { mapped["id"] = character }
             mapped["patternCatalog"] = catalog
             selection = try .init(method: single ? "unlock_pattern" : "unlock_all_patterns", params: mapped)
             guard selection.catalog.count <= 128 else { throw WorkerFailure.invalid("Invalid current playable character catalog") }

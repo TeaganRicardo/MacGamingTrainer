@@ -62,15 +62,16 @@ enum DemonicMahjongChallenge {
         return try JSONDecoder().decode(Request.self,from:proofContext).mutation()
     }
     static func project(_ state: inout WorkbenchState,status: DemonicMahjongNativeStatus?,writable:Bool) {
+        let unavailable = WorkbenchState.Text(state.connected ? "demonicMahjong.issue.matchUnavailable" : "demonicMahjong.issue.notConnected")
         guard state.connected,let status,consistent(status),let enabled=status.oneHealthEnabled else {
-            state.controls["oneHealthChallenge"] = .init(issue:.init("demonicMahjong.issue.matchUnavailable"))
+            state.controls["oneHealthChallenge"] = .init(issue:unavailable)
             return
         }
         let owner = status.oneHealthAvailable == true ? status.oneHealthOwner : enabled ? releaseOwner : nil
         let admitted=writable && owner != nil
         let actual=status.oneHealth
         state.controls["oneHealthChallenge"] = .init(value:.bool(enabled),active:actual,
-            issue:admitted ? nil : .init("demonicMahjong.issue.matchUnavailable"),
+            issue:admitted ? nil : unavailable,
             binding:admitted ? ["challengeOwner":.string(owner!)] : nil,
             dormant:enabled && actual != true)
         if enabled {

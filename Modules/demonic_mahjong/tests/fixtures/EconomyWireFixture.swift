@@ -243,6 +243,59 @@ enum EconomyWireFixture {
             "requested":0,"actual":0,"status":fullNative.merging(["mapSpirits":removedSpirits]){_,new in new}]
         try check(removeSpirit.decode(try bytes(removedReceipt)) != nil && removeSpirit.decode(try bytes(replacedReceipt)) == nil,
             "pure map removal requires exact remaining list, not another item acquisition")
+        // Unified two-card Inventory workbench (Acquire + Manage Held Items).
+        var unified = WorkbenchState(connected: true, controls: [:])
+        let spiritNames: DemonicMahjongInventory.NameTerms = [
+            "LingYong/Individual/A/Name": ["en": "A", "zh-CN": "甲"],
+            "LingYong/Individual/B/Name": ["en": "B", "zh-CN": "乙"],
+            "LingYong/Individual/C/Name": ["en": "C", "zh-CN": "丙"],
+            "relic100": ["en": "Relic A", "zh-CN": "遗物甲"],
+            "relic101": ["en": "Relic B", "zh-CN": "遗物乙"],
+            "relic102": ["en": "Relic C", "zh-CN": "遗物丙"],
+            "o0": ["en": "Tribute I", "zh-CN": "祭品一"],
+            "o1": ["en": "Tribute II", "zh-CN": "祭品二"],
+            "o2": ["en": "Tribute III", "zh-CN": "祭品三"],
+            "o3": ["en": "Tribute B", "zh-CN": "祭品乙"],
+            "o4": ["en": "Tribute C", "zh-CN": "祭品丙"],
+        ]
+        DemonicMahjongInventoryWorkbench.project(&unified, inventory: nil, spiritProgress: nil,
+            mapSpirits: fullStatus.mapSpirits, mapRelics: relicStatus.mapRelics, mapOfferings: offeringStatus.mapOfferings,
+            writable: true, names: spiritNames,
+            relicTerms: ["100": "relic100", "101": "relic101", "102": "relic102"],
+            offeringCatalog: offeringCatalog)
+        try check(unified.controls["acquireItemCategory"]?.choices?.count == 3 &&
+                  unified.controls["acquireInventoryItem"]?.subjectActions?["spirit:102:2"]?.issue?.key == "demonicMahjong.issue.slotsFull" &&
+                  unified.controls["acquireInventoryItem"]?.allowedSubjects?.contains("relic:102") == true &&
+                  unified.controls["ownedItem"]?.choices?.count == 8 &&
+                  unified.controls["spiritGrowthInput"]?.variants?["spirit:8:0:100"]?.omitted == true &&
+                  unified.controls["spiritChargeInput"]?.variants?["relic:2:0:100"]?.omitted == true,
+                  "unified inventory editor routes per-category availability and omits inapplicable progress inputs")
+        let acquireRelicBinding = unified.controls["acquireInventoryItem"]!.binding!
+        let routedAcquire = try DemonicMahjongInventoryWorkbench.acquireMutation(acquireRelicBinding.merging([
+            "category": .string("relic"), "id": .string("relic:102")
+        ]) { _, new in new })
+        try check(routedAcquire.method == "map_relic" && routedAcquire.admits(relicStatus),
+                  "unified acquire routes strictly to exact map_relic mutation")
+        let replaceBinding = unified.controls["replaceInventoryItem"]!.binding!
+        let routedReplace = try DemonicMahjongInventoryWorkbench.replaceMutation(replaceBinding.merging([
+            "instance": .string("spirit:8:0:100"), "replacement": .string("spirit:102:2")
+        ]) { _, new in new })
+        try check(routedReplace.method == "map_spirit_replace" && routedReplace.admits(fullStatus),
+                  "unified replace routes strictly to exact map_spirit_replace mutation")
+        let removeBinding = unified.controls["removeInventoryItem"]!.binding!
+        let routedRemove = try DemonicMahjongInventoryWorkbench.removeMutation(removeBinding.merging([
+            "instance": .string("offering:2:1:100:1")
+        ]) { _, new in new })
+        try check(routedRemove.method == "map_offering" && routedRemove.admits(offeringStatus),
+                  "unified remove routes strictly to exact map_offering removal")
+        var offlineUnified = WorkbenchState(connected: false, controls: [:])
+        DemonicMahjongInventoryWorkbench.project(&offlineUnified, inventory: nil, spiritProgress: nil,
+            mapSpirits: nil, mapRelics: nil, mapOfferings: nil, writable: false, names: spiritNames,
+            relicTerms: ["100": "relic100"], offeringCatalog: offeringCatalog)
+        try check(offlineUnified.controls["acquireItemChoice"]?.variants?["spirit"]?.choices?.allSatisfy({ $0.browsable == true && $0.enabled == false }) == true &&
+                  offlineUnified.controls["ownedItem"]?.choices?.isEmpty == true &&
+                  offlineUnified.controls["acquireInventoryItem"]?.binding == nil,
+                  "detached unified inventory exposes browsable catalog only without authority")
         print("demonic_mahjong_map_spirit_wire_ok")
         print("demonic_mahjong_map_relic_wire_ok")
     }

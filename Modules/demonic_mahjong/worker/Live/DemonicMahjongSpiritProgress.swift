@@ -43,11 +43,13 @@ enum DemonicMahjongSpiritProgress {
 
         init(kind: Kind, params: BackendFields) throws {
             guard Set(params.keys) == ["instance", "spiritOwner", "value"],
+                  case .string(let rawInstance) = params["instance"],
                   let amount = params["value"]?.number, amount.isFinite, amount >= 0 else {
                 throw WorkerFailure.invalid("Invalid current figurine progress target")
             }
+            let stripped = rawInstance.hasPrefix("matchSpirit:") ? String(rawInstance.dropFirst("matchSpirit:".count)) : rawInstance
             let physical = try DemonicMahjongInventory.RemoveSpiritRequest([
-                "instance": params["instance"]!, "spiritOwner": params["spiritOwner"]!])
+                "instance": .string(stripped), "spiritOwner": params["spiritOwner"]!])
             switch kind {
             case .growth:
                 let native = Float(amount)
