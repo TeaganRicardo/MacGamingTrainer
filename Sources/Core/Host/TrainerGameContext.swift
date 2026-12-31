@@ -129,6 +129,8 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     private var terminationRequested = false
     private let backendScriptURL: URL?
     private var backendStartAttempted = false
+    private var initialWorkerID: UUID?
+    private var checkingInitialSaveQueue = false
     private var packVersionLease: TrainerPackStore.VersionLease?
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
@@ -214,7 +216,8 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         }.store(in: &subscriptions)
         // Save Manager data belongs to its tool window. Only its busy state
         // affects Host termination and needs to update the Host.
-        saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
+        saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] busy in
+            if !busy { self?.checkingInitialSaveQueue = false }
             self?.objectWillChange.send()
         }.store(in: &subscriptions)
         // A change of the game can wait for the player to clear the last unconfirmed write.
@@ -244,6 +247,16 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     }
 
     var backendStatus: TrainerBackendStatus { services.backendStatus }
+
+    /// Only the first Worker reads the initial status on behalf of page
+    /// selection. A manual refresh or recovery can use the same operation.
+    var isInitialStatusCheck: Bool {
+        let status = backendStatus
+        guard status.busy, initialWorkerID == session.lifecycleID else { return false }
+        if status.interaction == .observation, status.backendProtocolVersion == nil { return true }
+        return checkingInitialSaveQueue && status.operation.key == "host.save.operation.applyPending"
+    }
+
     var canTerminate: Bool {
         return !backendStatus.busy && !saveManager.busy && toolWindows.canCloseAll
     }
@@ -256,6 +269,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     /// so starting one leaves the target lifetime and its trust gate alone.
     func startBackendIfNeeded() {
         guard !terminationRequested, startBackend() else { return }
+        initialWorkerID = session.lifecycleID
         hostModel.backendDidStart()
     }
 
@@ -571,6 +585,10 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             if backendAvailable {
                 connectionPolicy.backendBecameAvailable()
                 if services.descriptor.supportsSaveManagement, !services.targetObservation.isRunning {
+                    // A real staged restore still gets busy feedback. The
+                    // Worker checks the queue unconditionally either way.
+                    checkingInitialSaveQueue = initialWorkerID == session.lifecycleID
+                        && !TrainerSaveManagerModel.restoreIsStaged(gameID: id)
                     saveManager.applyStagedIfPossible()
                 }
             } else {
