@@ -199,9 +199,16 @@ private enum ProbeModule<Page: PageProbeID>: FixtureWorkbench {
 }
 
 private enum SidebarPage: TrainerGameWorkbench {
-    static func makeContent(model: LifecycleStubModel) -> some View { Color.clear }
+    static let rows = 0..<7
+    static func makeContent(model: LifecycleStubModel) -> some View {
+        VStack {
+            ForEach(rows, id: \.self) { index in
+                Color.clear.frame(height: 180).trainerSectionTarget("fixture.\(index)")
+            }
+        }
+    }
     static func workbenchSections(model: LifecycleStubModel) -> [TrainerWorkbenchSectionItem] {
-        (0..<7).map { .init(id: "fixture.\($0)", titleKey: "host.section.values", icon: .declared("controls")) }
+        rows.map { .init(id: "fixture.\($0)", titleKey: "host.section.values", icon: .declared("controls")) }
     }
 }
 
@@ -288,6 +295,32 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
             }
         }
     }
+    // A row can be fully visible but its marker clipped by the accordion.
+    // Sample the actual leading inset, independent of the display scale.
+    func section(_ index: Int) -> NativeAccessibilityControl {
+        guard let row = nativeAccessibilityControls(host).first(where: {
+            $0.identifier == "trainer.section.fixture.\(index)" && $0.enabled
+        }) else { fail("missing sidebar section \(index)") }
+        return row
+    }
+    func marked(_ row: NativeAccessibilityControl) -> Bool {
+        let frame = host.convert(window.convertFromScreen(row.frame), from: nil)
+        let inset = TrainerTheme.standard.sidebarCardPadding
+        let rect = NSRect(x: frame.minX - inset, y: frame.midY - 1, width: inset, height: 2).integral
+        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: rect),
+              let accent = NSColor(TrainerTheme.standard.accent).usingColorSpace(.sRGB) else { return false }
+        host.cacheDisplay(in: rect, to: bitmap)
+        return (0..<bitmap.pixelsWide).contains { x in
+            guard let pixel = bitmap.colorAt(x: x, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB) else { return false }
+            return abs(pixel.redComponent - accent.redComponent) < 0.1
+                && abs(pixel.greenComponent - accent.greenComponent) < 0.1
+                && abs(pixel.blueComponent - accent.blueComponent) < 0.1
+        }
+    }
+    waitWindow(host, message: "initial section marker in the card inset") { marked(section(0)) && !marked(section(6)) }
+    check(section(6).press(), "last section refused selection")
+    waitWindow(host, message: "section marker moved to the selected row") { marked(section(6)) && !marked(section(0)) }
+
     // Browsing the other cards must not cause a selection or snap back.
     let scroll = sidebar(first)
     guard let document = scroll.documentView else { fail("sidebar lost its document") }
@@ -403,6 +436,41 @@ private func verifyNativeVisibilityOwnership() {
     DispatchQueue.main.async { afterReselection = scroll.isHidden }
     waitUntil(message: "reselection native visibility applied") { afterReselection != nil }
     check(afterReselection == false, "an old hide removed a reselected native viewport")
+
+    // Issue and supersede jumps in one turn, independent of the frame rate.
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 200, height: 200),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = scroll
+    defer { window.contentView = nil; window.close() }
+    document.frame.size.height = 1000
+    probe.frame = NSRect(x: 0, y: 900, width: 100, height: 100)
+    owner.register(probe, id: "far")
+    let navigation = TrainerSectionNavigation()
+    func jump() {
+        navigation.navigate(to: "far")
+        guard let request = navigation.request else { fail("interrupted or completed jump could not restart") }
+        owner.scroll(request, navigation: navigation)
+        check(navigation.selection == "far" && navigation.request == nil, "native jump did not start")
+    }
+    scroll.contentView.scroll(to: .zero)
+    jump()
+    navigation.navigate(to: "far")
+    check(navigation.request == nil, "repeat click restarted the same jump")
+    navigation.navigate(to: "other")
+    guard let stale = navigation.request else { fail("could not retarget jump") }
+    navigation.navigate(to: "far")
+    check(navigation.request == nil, "returning to the active destination queued a second jump")
+    owner.scroll(stale, navigation: navigation)
+    navigation.setVisible(false)
+    check(scroll.contentView.bounds.maxY == document.bounds.maxY, "stale viewport task interrupted the current jump")
+    navigation.setVisible(true)
+    scroll.contentView.scroll(to: .zero)
+    jump()
+    owner.cancel()
+    jump()
+    navigation.setVisible(false)
+    check(scroll.contentView.bounds.maxY == document.bounds.maxY, "reselection after interruption did not finish")
 }
 
 @MainActor

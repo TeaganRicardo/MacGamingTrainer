@@ -144,6 +144,7 @@ struct TrainerSidebarCard<Actions: View>: View {
             .focusable(true, interactions: .activate)
             .focusEffectDisabled()
             .accessibilityIdentifier("host.game.\(descriptor.id)")
+            .padding(.horizontal, theme.sidebarCardPadding)
             // Keep the action tree alive. Measure its intrinsic size outside
             // the clipping modifier so closed cards still know their target
             // height. Only the numeric reveal and opacity animate; the header
@@ -152,6 +153,9 @@ struct TrainerSidebarCard<Actions: View>: View {
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 14)
+                // Include the section marker in the disclosure clip. It
+                // sits in the inset, outside the button's leading edge.
+                .padding(.horizontal, theme.sidebarCardPadding)
                 .fixedSize(horizontal: false, vertical: true)
                 .background {
                     GeometryReader { geometry in
@@ -176,7 +180,7 @@ struct TrainerSidebarCard<Actions: View>: View {
                 .allowsHitTesting(selected)
                 .disabled(!selected)
         }
-        .padding(theme.sidebarCardPadding)
+        .padding(.vertical, theme.sidebarCardPadding)
         .trainerSurface(selected ? .raised : .panel, cornerRadius: theme.cardCornerRadius)
         .id(descriptor.id)
         .background {
