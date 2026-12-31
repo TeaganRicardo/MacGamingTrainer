@@ -315,7 +315,7 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(rounded["value"] as? Double, -18_446_744_073_709_551_616)
     }
 
-    func testTypedSaveObservationMatchesLegacyPresentation() throws {
+    func testSaveObservationReadsTypedRows() throws {
         let payload = Data(#"""
         {"result":{
           "snapshots":[
@@ -345,14 +345,24 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(typedRows[0].displayName(for: "fr"), "Français")
         XCTAssertEqual(typedRows[0].displayDetails(for: "de"), [])
         XCTAssertEqual(typedRows[0].displayName(for: "it"), "English")
+        // Number-style flags and whole-number counts from older Workers keep their meaning.
+        XCTAssertFalse(typedRows[0].protected)
+        XCTAssertEqual(typedRows[0].fileCount, 1)
+        XCTAssertTrue(typedRows[0].automaticName && typedRows[0].valid)
+        XCTAssertEqual(typedRows[0].nameDetails, ["Original"])
         XCTAssertEqual(typedRows[1].fileCount, 0)
         XCTAssertNil(typedRows[2].storageBytes)
+        XCTAssertEqual(typedRows[2].nameDetails, [])
 
         let retention = try XCTUnwrap(reply.retention)
         XCTAssertEqual(TrainerSaveRetention(wire: retention)?.maxBytes, 9_007_199_254_740_993)
+        XCTAssertEqual(TrainerSaveRetention(wire: retention)?.warning, "policy_invalid")
+        XCTAssertEqual(TrainerSaveRetention(wire: retention)?.policyValid, false)
         XCTAssertNil(TrainerSaveRetention(wire: ["maxCount": .integer(0), "maxBytes": .integer(4096)]))
 
         let usage = try XCTUnwrap(reply.storageUsage)
+        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).snapshotCount, 3)
+        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).automaticBytes, 0)
         XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).unknownSizes, 4)
         XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).interruptedBytes, 4096)
 
@@ -362,6 +372,8 @@ final class ReferenceTests: XCTestCase {
 
         guard case .object(let pending) = reply.pendingRestore else { return XCTFail("Missing staged observation") }
         XCTAssertEqual(TrainerPendingRestore(wire: pending)?.preserveCurrent, false)
+        XCTAssertEqual(TrainerPendingRestore(wire: pending)?.canRetryWhileRunning, true)
+        XCTAssertEqual(TrainerPendingRestore(wire: pending)?.stagedAt, "now")
         XCTAssertEqual(TrainerPendingRestore(wire: pending)?.blocksRestore, false)
         var unavailable = pending
         unavailable["unavailable"] = .bool(true)
