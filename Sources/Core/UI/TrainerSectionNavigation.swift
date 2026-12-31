@@ -13,7 +13,11 @@ final class TrainerSectionNavigation {
     // The sidebar reads selection, the viewport reads request. Posting or
     // retiring a request need not rebuild the section buttons.
     private(set) var selection: String?
-    private(set) var request: Request?
+    private(set) var request: Request? {
+        // A wheel event can arrive before SwiftUI resumes the viewport task.
+        didSet { viewport?.updateInputMonitoring() }
+    }
+    @ObservationIgnored weak var viewport: TrainerSectionScroll?
     @ObservationIgnored private(set) var isVisible = true
     @ObservationIgnored private var generation: UInt = 0
     @ObservationIgnored private var activeScroll: (request: Request, finish: () -> Void)?
