@@ -22,7 +22,7 @@ from swift_build import ROOT, compile_swift, compiler, instrument_core
 
 def build(directory: Path) -> Path:
     command = [*compiler(), "-O"]
-    flags, objects = instrument_core(directory, command, [], fixture_session=False)
+    flags, objects = instrument_core(directory, command)
     fixtures = ROOT / "tests/fixtures/swift"
     binary = directory / "measure"
     compile_swift([

@@ -6,7 +6,7 @@ Run [the local probe](../../tests/measure_workbench.py) from the checkout on a M
 python3 tests/measure_workbench.py --language both --samples 3 "$first_pack" "$second_pack" > workbench.json
 ```
 
-The probe builds optimized Core once. Each sample runs in a new process with a temporary home, an offscreen window that cannot take focus, an offline target and no Worker entry point. It reads the supplied manifests and resources, checks file hashes and verifies Worker and dynamic library signatures in place. It never launches a game or opens a save. One pack suffices for resizing and navigation.
+The probe builds optimized Core once. Each sample runs in a new process with a temporary home, an invisible window that cannot intercept clicks or take focus, an offline target and no Worker entry point. It reads the supplied manifests and resources, checks file hashes and verifies Worker and dynamic library signatures in place. It never launches a game or opens a save. One pack suffices for resizing and navigation.
 
 ## Read the JSON
 
