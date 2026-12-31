@@ -25,8 +25,8 @@ private let waitBudget: TimeInterval = 4.0
 enum RenameCompletionJourney {
     @MainActor
     static func run(_ args: [String]) throws {
-        guard let first = TrainerSaveSnapshot(row: ["id": "caf\u{e9}", "name": "same"]),
-              let other = TrainerSaveSnapshot(row: ["id": "cafe\u{301}", "name": "same"]),
+        guard let first = TrainerSaveSnapshot(wire: ["id": .string("caf\u{e9}"), "name": .string("same")]),
+              let other = TrainerSaveSnapshot(wire: ["id": .string("cafe\u{301}"), "name": .string("same")]),
               first != other else { fail("distinct Worker keys shared a backup row") }
 
         let process = BackendProcess(
