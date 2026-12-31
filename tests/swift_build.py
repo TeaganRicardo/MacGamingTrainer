@@ -41,13 +41,13 @@ def resolve_swiftc(swiftc: str | None = None) -> str:
     return candidate
 
 
-def compiler(swiftc: str | None = None) -> list[str]:
+def compiler(swiftc: str | None = None, minimum: str | None = None) -> list[str]:
     command = [resolve_swiftc(swiftc), "-whole-module-optimization", "-num-threads", "4"]
     if sys.platform == "darwin":
         sdk = os.environ.get("SDKROOT", "")
         if not sdk or sdk.startswith("/Library/Developer/CommandLineTools/"):
             sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
-        command += ["-target", f"{platform.machine()}-apple-macosx{fixture_minimum_macos()}", "-sdk", sdk]
+        command += ["-target", f"{platform.machine()}-apple-macosx{minimum or fixture_minimum_macos()}", "-sdk", sdk]
     return command
 
 
@@ -239,11 +239,12 @@ def importing(directory: Path, sources: Sequence[Path], module: str) -> list[Pat
 
 def build_probe(
     profile: str, *, harness_sources: Sequence[Path], output: Path, core: bool = False,
-    fixture_session: bool = False, diagnostic_fixture: Path | None = None, flags: Sequence[str | Path] = ("-parse-as-library",),
+    fixture_session: bool = False, minimum: str | None = None,
+    diagnostic_fixture: Path | None = None, flags: Sequence[str | Path] = ("-parse-as-library",),
     swiftc: str | None = None, cwd: Path = ROOT, timeout: float | None = None,
 ) -> Path:
     started = time.monotonic()
-    command = compiler(swiftc)
+    command = compiler(swiftc, minimum)
     objects: list[str] = []
     with tempfile.TemporaryDirectory(prefix="mgt-probe-") as temporary:
         folder = Path(temporary)
