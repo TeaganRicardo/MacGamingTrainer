@@ -185,12 +185,16 @@ private struct TrainerSidebarViewport: Layout {
 struct TrainerSidebar<Card: View>: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
+    let heightLimit: CGFloat
     let card: Card
 
-    init(@ViewBuilder card: () -> Card) { self.card = card() }
+    init(heightLimit: CGFloat, @ViewBuilder card: () -> Card) {
+        self.heightLimit = heightLimit
+        self.card = card()
+    }
 
     var body: some View {
-        TrainerSidebarViewport(heightLimit: theme.contentMinHeight) {
+        TrainerSidebarViewport(heightLimit: heightLimit) {
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: theme.sectionSpacing) {

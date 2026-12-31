@@ -123,18 +123,11 @@ private struct WindowTitleBridge: View {
 
     var body: some Scene {
         Window(appDisplayName, id: "main") {
-            TrainerGamePages(application: application)
+            TrainerMainWindow(application: application)
                 .modifier(TrainerPacksPresentation(library: owner.packs))
                 .trainerTheme(.standard)
                 .environmentObject(localization)
                 .environment(\.trainerUnifiedTopBar, true)
-                .toolbar {
-                    ToolbarItem(placement: .automatic) {
-                        Color.clear.frame(width: 1, height: 1)
-                            .allowsHitTesting(false)
-                    }
-                    .sharedBackgroundVisibility(.hidden)
-                }
                 .toolbarBackground(.hidden, for: .windowToolbar)
                 .background(WindowTitleBridge(delegate: delegate, application: application, appDisplayName: appDisplayName)
                     .frame(width: 0, height: 0))
@@ -146,6 +139,7 @@ private struct WindowTitleBridge: View {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) { }
+            TrainerSidebarCommands(localization: localization)
             TrainerPacksCommands(library: owner.packs, localization: localization)
             TrainerLanguageCommands(localization: localization)
             TrainerSelectedGameCommands(application: application, localization: localization)
