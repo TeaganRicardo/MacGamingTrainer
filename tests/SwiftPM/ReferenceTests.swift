@@ -315,7 +315,7 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(rounded["value"] as? Double, -18_446_744_073_709_551_616)
     }
 
-    func testTypedSaveObservationMatchesLegacyPresentation() throws {
+    func testSaveObservationReadsTypedRows() throws {
         let payload = Data(#"""
         {"result":{
           "snapshots":[
@@ -339,23 +339,38 @@ final class ReferenceTests: XCTestCase {
         let reply = try JSONDecoder().decode(BackendSaveReply.Read.self, from: payload).result
         let rows = try XCTUnwrap(reply.snapshots)
         let typedRows = rows.compactMap { TrainerSaveSnapshot(wire: $0) }
-        XCTAssertEqual(typedRows, rows.compactMap { TrainerSaveSnapshot(row: $0.mapValues(\.foundation)) })
         XCTAssertEqual(typedRows.map(\.id), ["wide", "legacy", "unsigned", "later"])
         XCTAssertEqual(typedRows.map(\.newerSchemaVersion), [nil, nil, nil, "2"])
         XCTAssertEqual(typedRows[0].storageBytes, 9_007_199_254_740_993)
         XCTAssertEqual(typedRows[0].displayName(for: "fr"), "Français")
         XCTAssertEqual(typedRows[0].displayDetails(for: "de"), [])
         XCTAssertEqual(typedRows[0].displayName(for: "it"), "English")
+        // Number-style flags and whole-number counts from older Workers keep their meaning.
+        XCTAssertFalse(typedRows[0].protected)
+        XCTAssertEqual(typedRows[0].fileCount, 1)
+        XCTAssertTrue(typedRows[0].automaticName && typedRows[0].valid)
+        // JSON decoding may turn 1.0 into an integer, so read the other number kinds directly.
+        for count: BackendValue in [.real(1), .decimal(1)] {
+            let row = TrainerSaveSnapshot(wire: ["id": .string("older"), "name": .string("Older"), "fileCount": count, "protected": .real(0), "valid": .real(1)])
+            XCTAssertEqual(row?.fileCount, 1)
+            XCTAssertEqual(row?.protected, false)
+            XCTAssertEqual(row?.valid, true)
+        }
+        XCTAssertEqual(TrainerSaveSnapshot(wire: ["id": .string("part"), "name": .string("Part"), "fileCount": .real(1.5)])?.fileCount, 0)
+        XCTAssertEqual(typedRows[0].nameDetails, ["Original"])
         XCTAssertEqual(typedRows[1].fileCount, 0)
         XCTAssertNil(typedRows[2].storageBytes)
+        XCTAssertEqual(typedRows[2].nameDetails, [])
 
         let retention = try XCTUnwrap(reply.retention)
-        XCTAssertEqual(TrainerSaveRetention(wire: retention), TrainerSaveRetention(row: retention.mapValues(\.foundation)))
         XCTAssertEqual(TrainerSaveRetention(wire: retention)?.maxBytes, 9_007_199_254_740_993)
+        XCTAssertEqual(TrainerSaveRetention(wire: retention)?.warning, "policy_invalid")
+        XCTAssertEqual(TrainerSaveRetention(wire: retention)?.policyValid, false)
         XCTAssertNil(TrainerSaveRetention(wire: ["maxCount": .integer(0), "maxBytes": .integer(4096)]))
 
         let usage = try XCTUnwrap(reply.storageUsage)
-        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage), TrainerSaveStorageUsage(row: usage.mapValues(\.foundation)))
+        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).snapshotCount, 3)
+        XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).automaticBytes, 0)
         XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).unknownSizes, 4)
         XCTAssertEqual(TrainerSaveStorageUsage(wire: usage).interruptedBytes, 4096)
 
@@ -364,8 +379,9 @@ final class ReferenceTests: XCTestCase {
         XCTAssertEqual(leftovers.map(\.storageBytes), [4096, nil])
 
         guard case .object(let pending) = reply.pendingRestore else { return XCTFail("Missing staged observation") }
-        XCTAssertEqual(TrainerPendingRestore(wire: pending), TrainerPendingRestore(row: pending.mapValues(\.foundation)))
         XCTAssertEqual(TrainerPendingRestore(wire: pending)?.preserveCurrent, false)
+        XCTAssertEqual(TrainerPendingRestore(wire: pending)?.canRetryWhileRunning, true)
+        XCTAssertEqual(TrainerPendingRestore(wire: pending)?.stagedAt, "now")
         XCTAssertEqual(TrainerPendingRestore(wire: pending)?.blocksRestore, false)
         var unavailable = pending
         unavailable["unavailable"] = .bool(true)

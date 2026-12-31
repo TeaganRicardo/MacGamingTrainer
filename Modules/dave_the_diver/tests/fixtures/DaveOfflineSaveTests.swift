@@ -22,6 +22,9 @@ final class DaveOfflineSaveTests: XCTestCase {
             dataDirectory: home.appendingPathComponent("trainer"), home: home,
             provider: DaveTheDiverSaves(), running: { running })
 
+        func shown(_ snapshot: SaveSnapshot) throws -> TrainerSaveSnapshot {
+            try XCTUnwrap(TrainerSaveSnapshot(wire: snapshot.row.mapValues(TrainerCore.BackendValue.init)))
+        }
         func seed(_ relative: String, _ byte: UInt8) throws -> URL {
             let url = home.appendingPathComponent("Library/Application Support/" + relative)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -36,12 +39,12 @@ final class DaveOfflineSaveTests: XCTestCase {
         let legacy = try CoreSaveService(gameID: "dave_the_diver", spec: spec,
             dataDirectory: home.appendingPathComponent("trainer"), home: home, running: { false })
         let old = try legacy.backup()
-        let original = TrainerSaveSnapshot(row: try service.snapshot(old.id).row)!
+        let original = try shown(service.snapshot(old.id))
         let minuteTimestamp = #/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\z/#
         XCTAssertTrue(original.valid && !original.automaticName && original.displayDetails(for: "en").isEmpty)
         XCTAssertNotNil(original.name.wholeMatch(of: minuteTimestamp))
         XCTAssertTrue(original.displayName(for: "zh-CN") == original.name)
-        let first = TrainerSaveSnapshot(row: try service.backup().row)!
+        let first = try shown(service.backup())
         XCTAssertNotNil(first.displayName(for: "en").wholeMatch(of: #/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · Steam cache\z/#))
         XCTAssertNotNil(first.displayName(for: "zh-CN").wholeMatch(of: #/\A[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} · Steam 缓存\z/#))
         XCTAssertTrue(first.displayDetails(for: "en") == ["Steam cache · 1 file · 1 account folder"])
@@ -50,7 +53,7 @@ final class DaveOfflineSaveTests: XCTestCase {
         _ = try seed(local + "90002/" + file, 4)
         let ignored = try seed(local + "90002/GameSave_00_GD.sav.bak", 5)
         let backup = try service.backup()
-        let view = TrainerSaveSnapshot(row: try service.snapshot(backup.id).row)!
+        let view = try shown(service.snapshot(backup.id))
         XCTAssertTrue(view.fileCount == 4 && view.automaticName)
         XCTAssertTrue(view.displayName(for: "en").hasSuffix(" · Local saves + Steam cache"))
         XCTAssertTrue(view.displayDetails(for: "zh-CN") == ["本地存档 · 3 个文件 · 2 个账号目录", "Steam 缓存 · 1 个文件 · 1 个账号目录"])
@@ -58,7 +61,7 @@ final class DaveOfflineSaveTests: XCTestCase {
             let text = ([view.displayName(for: language)] + view.displayDetails(for: language)).joined()
             XCTAssertTrue(!text.contains("90001") && !text.contains("90002") && !text.contains(file))
         }
-        let custom = TrainerSaveSnapshot(row: try service.backup(name: "Before dive").row)!
+        let custom = try shown(service.backup(name: "Before dive"))
         XCTAssertTrue(custom.displayName(for: "zh-CN") == "Before dive")
         XCTAssertTrue(custom.displayDetails(for: "en").first == "Local saves · 3 files · 2 account folders")
         try FileManager.default.removeItem(at: steam)
@@ -70,12 +73,12 @@ final class DaveOfflineSaveTests: XCTestCase {
         running = false
         let result = try service.restore(backup.id, preserve: true)
         let previous = try service.snapshot(result["previousSnapshotId"] as! String)
-        let checkpoint = TrainerSaveSnapshot(row: previous.row)!
+        let checkpoint = try shown(previous)
         XCTAssertTrue(checkpoint.displayName(for: "en").hasSuffix(" · Local saves"))
         XCTAssertTrue(checkpoint.displayDetails(for: "zh-CN").count == 1)
         let bytes = try [steam, main, ignored].map { try Data(contentsOf: $0) }
         XCTAssertTrue(bytes == [Data([1]), Data([2]), Data([7])])
-        let reread = TrainerSaveSnapshot(row: try service.snapshot(backup.id).row)!
+        let reread = try shown(service.snapshot(backup.id))
         XCTAssertTrue(reread.displayDetails(for: "zh-CN") == view.displayDetails(for: "zh-CN"))
         print("dave_offline_snapshot_xctest_ok")
     }
