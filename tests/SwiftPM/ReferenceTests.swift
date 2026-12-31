@@ -349,6 +349,14 @@ final class ReferenceTests: XCTestCase {
         XCTAssertFalse(typedRows[0].protected)
         XCTAssertEqual(typedRows[0].fileCount, 1)
         XCTAssertTrue(typedRows[0].automaticName && typedRows[0].valid)
+        // JSON decoding may turn 1.0 into an integer, so read the other number kinds directly.
+        for count: BackendValue in [.real(1), .decimal(1)] {
+            let row = TrainerSaveSnapshot(wire: ["id": .string("older"), "name": .string("Older"), "fileCount": count, "protected": .real(0), "valid": .real(1)])
+            XCTAssertEqual(row?.fileCount, 1)
+            XCTAssertEqual(row?.protected, false)
+            XCTAssertEqual(row?.valid, true)
+        }
+        XCTAssertEqual(TrainerSaveSnapshot(wire: ["id": .string("part"), "name": .string("Part"), "fileCount": .real(1.5)])?.fileCount, 0)
         XCTAssertEqual(typedRows[0].nameDetails, ["Original"])
         XCTAssertEqual(typedRows[1].fileCount, 0)
         XCTAssertNil(typedRows[2].storageBytes)
