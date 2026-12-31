@@ -27,6 +27,9 @@
 "host.modules.updating" = "版本 {0} 已就绪。";
 "host.sidebar.expand" = "展开侧边栏";
 "host.sidebar.collapse" = "收起侧边栏";
+"host.sidebar.moveUp" = "上移";
+"host.sidebar.moveDown" = "下移";
+"host.sidebar.resetOrder" = "恢复默认顺序";
 "host.language" = "语言";
 "host.language.zhCN" = "简体中文";
 "host.language.en" = "English";

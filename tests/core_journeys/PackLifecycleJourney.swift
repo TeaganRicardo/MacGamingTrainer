@@ -96,11 +96,11 @@ private final class Journey {
         fail("timed out: \(message)\n\(library.rows)\n\(String(describing: context()?.backendStatus))\nCopies: \(copies)\nRecord: \(activeRecord)\n" + log.joined(separator: "\n"))
     }
 
-    func open() {
+    func open(selectReference: Bool = true) {
         // A restarted App starts without registered texts.
         localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
         localization.language = .en
-        application = TrainerApplicationCoordinator(contexts: [], localization: localization)
+        application = TrainerApplicationCoordinator(contexts: [], localization: localization, sidebarDefaults: defaults)
         library = TrainerPackLibrary(application: application, store: TrainerPackStore(directory: directory, readManifest: readManifest),
                                      trialSeconds: Self.trialSeconds) { [weak self] in
             self?.log.append($0)
@@ -108,7 +108,7 @@ private final class Journey {
         }
         library.start()
         // Only the selected game starts its Worker without being asked.
-        if application.context(id: Self.game) != nil { application.selectedGameID = Self.game }
+        if selectReference, application.context(id: Self.game) != nil { application.selectedGameID = Self.game }
     }
 
     func quit() {
@@ -926,6 +926,23 @@ private func coldStart(_ packs: URL) throws {
     try FileManager.default.removeItem(at: incoming)
     app.wait("the startup copy leaving") { app.row(incoming.lastPathComponent) == nil }
     try equivalentRename(app)
+    // With both trials accepted, only the first visible game should start.
+    guard app.application.moveGame(app.context()!, relativeTo: app.context(Journey.other)!, after: false) else {
+        fail("Could not customize the sidebar before restarting")
+    }
+    app.quit()
+    app.open(selectReference: false)
+    app.wait("the preferred game opened") { app.context()?.model.state != nil }
+    guard app.application.contexts.map(\.id) == [Journey.other, Journey.game],
+          app.application.sidebarGames.map(\.id) == [Journey.game, Journey.other],
+          app.application.selectedGameID == Journey.game, app.application.mountedGameIDs == [Journey.game],
+          app.context(Journey.other)?.session.isStarted == false else {
+        fail("Restoring sidebar order mounted or started the wrong game")
+    }
+    app.application.resetSidebarOrder()
+    guard app.application.selectedGameID == Journey.game, app.context(Journey.other)?.session.isStarted == false else {
+        fail("Restoring the default order changed the active game")
+    }
     // Resume a first pack still on trial while opening the other recorded copy.
     let start = app.log.count
     guard let other = store.lastActive(id: Journey.other) else { fail("Missing installed pack") }

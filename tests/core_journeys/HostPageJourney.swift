@@ -483,6 +483,35 @@ private func verifyLargeSidebar(_ application: TrainerApplicationCoordinator, in
         let viewport = window.convertToScreen(host.convert(host.bounds, to: nil))
         return item.frame.minY >= viewport.minY + TrainerTheme.standard.sidebarPadding - 1
     }
+    // A drag held at either edge continues through a stack longer than
+    // the viewport. Cancelling must stop the timer without visiting a page.
+    guard let lastButton = icon(last) else { fail("missing last icon") }
+    let source = window.convertPoint(fromScreen: NSPoint(x: lastButton.frame.midX, y: lastButton.frame.midY))
+    guard let handle = host.hitTest(host.superview?.convert(source, from: nil) ?? source) as? TrainerGameDrag.Handle,
+          let rail = handle.enclosingScrollView else { fail("no drag target inside the long rail") }
+    let clipBounds = rail.contentView
+    let end = clipBounds.bounds.origin
+    let initialMounts = application.mountedGameIDs
+    func drag(_ type: NSEvent.EventType, to point: NSPoint) {
+        let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 12, clickCount: 1, pressure: 1)!
+        window.sendEvent(event)
+    }
+    drag(.leftMouseDown, to: source)
+    drag(.leftMouseDragged, to: NSPoint(x: source.x, y: window.contentLayoutRect.maxY - 3))
+    waitWindow(host, message: "upward drag scrolls to the first icon") {
+        guard let top = icon(application.sidebarGames[0].id) else { return false }
+        return window.convertToScreen(window.contentLayoutRect).contains(top.frame)
+    }
+    drag(.leftMouseDragged, to: NSPoint(x: source.x, y: window.contentLayoutRect.minY + 3))
+    waitWindow(host, message: "downward drag scrolls back to the last icon") {
+        shownIcon(last) && abs(clipBounds.bounds.origin.y - end.y) <= TrainerTheme.standard.sidebarPadding
+    }
+    handle.cancelOperation(nil)
+    drag(.leftMouseUp, to: source)
+    check(application.selectedGameID == last && application.mountedGameIDs == initialMounts
+          && !application.hasCustomSidebarOrder, "cancelled edge drag changed the library")
     let mounted = application.mountedGameIDs
     application.selectedGameID = first
     waitWindow(host, message: "rail follows an external selection") { shownIcon(first) }
@@ -1173,7 +1202,7 @@ func verifyRetainedHostPages() {
         session: TrainerBackendSession.unavailableFixture())
     let beta = FixtureGameContext<ProbeModule<BetaPageProbe>>(
         session: TrainerBackendSession.unavailableFixture())
-    let application = TrainerApplicationCoordinator(contexts: [alpha, beta], localization: localization)
+    let application = TrainerApplicationCoordinator(contexts: [alpha, beta], localization: localization, sidebarDefaults: InMemoryDefaults())
     // The window follows structural changes. The command menu and library
     // also follow per-game publications, even from a hidden game.
     @MainActor final class WindowProbe {
@@ -1254,6 +1283,72 @@ func verifyRetainedHostPages() {
     firstEditor.setMarkedText("输入", selectedRange: NSRange(location: 1, length: 0),
                               replacementRange: NSRange(location: NSNotFound, length: 0))
     let composing = firstEditor.string
+    func orderGames(compact: Bool) {
+        let prefix = compact ? "host.game.icon." : "host.game."
+        func center(_ game: String) -> NSPoint {
+            guard let node = namedNativeControl(host, role: "AXButton", name: prefix + game) else {
+                fail("missing draggable game " + game)
+            }
+            return window.convertPoint(fromScreen: NSPoint(x: node.frame.midX, y: node.frame.midY))
+        }
+        func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 3, clickCount: 1, pressure: 1)!
+        }
+        let start = center(b), end = center(a)
+        guard let handle = host.hitTest(host.superview?.convert(start, from: nil) ?? start) as? TrainerGameDrag.Handle else {
+            fail("mouse did not reach the game drag source at \(start)")
+        }
+        func begin() {
+            let down = event(.leftMouseDown, start)
+            _ = TrainerTextEditingDismissal.handle(down, in: window)
+            handle.mouseDown(with: down)
+            handle.mouseDragged(with: event(.leftMouseDragged, end))
+            pump()
+            check(application.sidebarGames.map(\.id) == [a, b], "a preview changed the saved order")
+        }
+        func cancelWithEscape() {
+            let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
+            NSApp.sendEvent(escape)
+        }
+        handle.mouseDown(with: event(.leftMouseDown, start))
+        cancelWithEscape()
+        handle.mouseUp(with: event(.leftMouseUp, start))
+        check(application.selectedGameID == a, "Escape turned a press into a selection")
+        begin()
+        cancelWithEscape()
+        handle.mouseUp(with: event(.leftMouseUp, end))
+        check(!application.hasCustomSidebarOrder, "cancelled move was persisted")
+        begin()
+        handle.mouseUp(with: event(.leftMouseUp, .init(x: host.bounds.maxX - 5, y: end.y)))
+        check(!application.hasCustomSidebarOrder, "outside drop was persisted")
+        begin()
+        handle.mouseUp(with: event(.leftMouseUp, end))
+        waitWindow(host, message: "inactive game moved first") {
+            application.sidebarGames.map(\.id) == [b, a] && center(b).y > center(a).y
+        }
+        check(application.hasCustomSidebarOrder && application.contexts.map(\.id) == [a, b],
+              "game order changed the workspace")
+        check(application.selectedGameID == a && application.mountedGameIDs == [a] && field(b, in: host) == nil,
+              "reordering visited the inactive game")
+        check(first.currentEditor() === firstEditor && firstEditor.hasMarkedText() && firstEditor.string == composing,
+              "reordering ended the active composition")
+        pump(TrainerMotion.duration(.selection))
+        guard let menu = handle.menu(for: event(.rightMouseDown, center(b))) else { fail("missing order menu") }
+        menu.update()
+        let titles = ["host.sidebar.moveUp", "host.sidebar.moveDown", "host.sidebar.resetOrder"]
+        let commands = menu.items.filter { !$0.isSeparatorItem }
+        check(commands.map(\.title) == titles.map { localization.localized($0) }
+              && commands.map(\.isEnabled) == [false, true, true], "wrong order menu for the first game")
+        menu.performActionForItem(at: menu.numberOfItems - 1)
+        waitWindow(host, message: "default game order restored") {
+            !application.hasCustomSidebarOrder && center(a).y > center(b).y
+        }
+    }
+    orderGames(compact: false)
     func divider(_ view: NSView) -> TrainerSidebarDivider.Handle? {
         if let handle = view as? TrainerSidebarDivider.Handle { return handle }
         return view.subviews.lazy.compactMap(divider).first
@@ -1307,6 +1402,8 @@ func verifyRetainedHostPages() {
     waitWindow(host, message: "double-click closed the sidebar") {
         !hasSidebar() && window.contentMinSize.width == minimum
     }
+    pump(TrainerMotion.duration(.disclosure))
+    orderGames(compact: true)
     let small = NSSize(width: minimum + 8, height: 430)
     window.setContentSize(small)
     waitWindow(host, message: "narrow workbench") {

@@ -95,8 +95,10 @@ struct TrainerSidebarCard<Indicator: View, Actions: View>: View {
             .buttonStyle(.plain)
             .focusable(true, interactions: .activate)
             .focusEffectDisabled()
+            .trainerGameOrderActions()
             .accessibilityIdentifier("host.game.\(descriptor.id)")
             .padding(.horizontal, theme.sidebarCardPadding)
+            .trainerGameDragHeader(selected)
             // Keep the action tree alive. Measure its intrinsic size outside
             // the clipping modifier so closed cards still know their target
             // height. Only the numeric reveal and opacity animate; the header
