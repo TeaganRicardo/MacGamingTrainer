@@ -5,7 +5,7 @@
 #ifndef MGT_MAILBOX_RENDEZVOUS_H
 #define MGT_MAILBOX_RENDEZVOUS_H
 
-#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+#if defined(MGT_MAILBOX_RENDEZVOUS_ENABLED) && defined(__APPLE__) && !defined(MGT_MAILBOX_RUNTIME_TEST)
 
 #include <dlfcn.h>
 #include <limits.h>

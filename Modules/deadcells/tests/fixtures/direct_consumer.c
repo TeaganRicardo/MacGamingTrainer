@@ -874,7 +874,6 @@ EXPORTED void fixtureSetRun(int run) { sim_run_id = run; }
 EXPORTED void fixtureSetGameTime(double value) { sim_game_time = value; }
 EXPORTED double fixtureGameTime(void) { return sim_game_time; }
 EXPORTED void fixtureSetStopGameTime(int stopped) { sim_stop_game_time = stopped; }
-EXPORTED int fixtureStopGameTime(void) { return sim_stop_game_time; }
 EXPORTED int fixtureInvincible(void) { return sim_invincible; }
 EXPORTED int fixtureInfiniteGold(void) { return sim_infinite_gold; }
 EXPORTED void fixtureSetMapRevealed(int revealed) { sim_map_revealed = revealed; }

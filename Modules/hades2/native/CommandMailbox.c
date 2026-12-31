@@ -15,7 +15,7 @@
 #endif
 
 #if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST))
-#if !defined(MGT_MAILBOX_RUNTIME_TEST) && defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__)) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+#if !defined(MGT_MAILBOX_RUNTIME_TEST)
 #include <dlfcn.h>
 #include <mach-o/loader.h>
 #include <time.h>

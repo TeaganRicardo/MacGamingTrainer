@@ -57,13 +57,6 @@ enum DemonicMahjongSpeed {
         }
     }
 
-    // Recovery proves a historical action, not today's engine coefficient.
-    // Never supersede a newer explicit user preference with an older proof.
-    static func recoveredPreference(_ mutation: DemonicMahjongMutation, settled: Bool,
-                                    superseded: Bool) -> Int? {
-        settled && !superseded ? mutation.persistentSpeedTarget : nil
-    }
-
     static func project(_ state: inout WorkbenchState, status: DemonicMahjongNativeStatus?, writable: Bool,
                         desiredPoints: Int) {
         if !state.connected {

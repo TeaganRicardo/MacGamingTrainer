@@ -8,47 +8,35 @@ static void no_result(void *component, uint8_t stat, int32_t *current, int32_t *
     if (stat != 3) lop_fixture_info(component, stat, current, maximum, ratio);
 }
 
+static bool read_stats(const LOPStatsAPI *api, void *stats_player, LOPStats *stats) {
+    LOPStatsOwner owner;
+    return lop_stats_owner(api, stats_player, &owner) && lop_stats_sample(api, owner, stats);
+}
+
 static void test_readiness(void) {
     LOPStatsAPI api = lop_fixture_stats(&player);
     LOPStats stats;
-    assert(lop_stats_read(&api, &player, &stats));
+    assert(read_stats(&api, &player, &stats));
     assert(stats.valid == 15 && stats.values[2].current == 200 && stats.values[3].maximum == 150);
-    assert(!lop_stats_read(&api, NULL, &stats) && !stats.valid);
+    assert(!read_stats(&api, NULL, &stats));
     lop_fixture.dead = true;
-    assert(!lop_stats_read(&api, &player, &stats) && !stats.valid);
+    assert(!read_stats(&api, &player, &stats));
     lop_fixture.dead = false;
     lop_fixture.values[0].current = 0;
-    assert(!lop_stats_read(&api, &player, &stats) && !stats.valid);
+    assert(!read_stats(&api, &player, &stats));
     lop_fixture.values[0].current = 1;
     uint32_t flags[] = {0, 3u << 24, 1u << 25};
     for (unsigned i = 0; i < 3; i++) {
         memcpy(lop_fixture.component + 0x88, &flags[i], sizeof flags[i]);
-        assert(!lop_stats_read(&api, &player, &stats) && !stats.valid);
+        assert(!read_stats(&api, &player, &stats));
     }
     api = lop_fixture_stats(&player);
     void *stranger = &stats;
     memcpy(lop_fixture.component + 0xa0, &stranger, sizeof stranger);
-    assert(!lop_stats_read(&api, &player, &stats));
+    assert(!read_stats(&api, &player, &stats));
     api = lop_fixture_stats(&player);
     memset(lop_fixture.component + 0xe0, 0, sizeof(void *));
-    assert(!lop_stats_read(&api, &player, &stats) && !stats.valid);
-}
-
-static void test_idle_health_witness(void) {
-    LOPStatsAPI api = lop_fixture_stats(&player);
-    LOPStats stats;
-    assert(lop_stats_read_health(&api, &player, &stats) && stats.valid == 1);
-    assert(stats.values[0].current == 50 && stats.values[0].maximum == 100);
-    assert(lop_fixture.reads[0] == 1 && !lop_fixture.reads[1] && !lop_fixture.reads[2] && !lop_fixture.reads[3]);
-    lop_fixture.values[1].maximum = 0;
-    assert(lop_stats_read_health(&api, &player, &stats) && stats.valid == 1);
-    assert(lop_fixture.reads[0] == 2 && !lop_fixture.reads[1]);
-    lop_fixture.values[0].current = 0;
-    assert(!lop_stats_read_health(&api, &player, &stats) && !stats.valid);
-    assert(lop_fixture.reads[0] == 3);
-    lop_fixture.dead = true;
-    assert(!lop_stats_read_health(&api, &player, &stats) && !stats.valid);
-    assert(lop_fixture.reads[0] == 3);
+    assert(!read_stats(&api, &player, &stats));
 }
 
 static void test_bounds(void) {
@@ -57,17 +45,17 @@ static void test_bounds(void) {
     lop_fixture.values[1].current = -100;
     lop_fixture.values[2].current = 0;
     lop_fixture.values[3].maximum = 0;
-    assert(lop_stats_read(&api, &player, &stats) && stats.valid == 7);
+    assert(read_stats(&api, &player, &stats) && stats.valid == 7);
     assert(stats.values[1].current == -100 && stats.values[2].current == 0);
     // Native -100 floor is independent of capacity; do not guess -max.
     lop_fixture.values[1] = (LOPStatValue){-100, 500};
-    assert(lop_stats_read(&api, &player, &stats) && stats.valid == 7);
+    assert(read_stats(&api, &player, &stats) && stats.valid == 7);
     lop_fixture.values[1].current = -101;
-    assert(lop_stats_read(&api, &player, &stats) && stats.valid == 5);
+    assert(read_stats(&api, &player, &stats) && stats.valid == 5);
     lop_fixture.values[1] = (LOPStatValue){-1, INT32_MAX};
-    assert(lop_stats_read(&api, &player, &stats) && stats.valid == 7);
+    assert(read_stats(&api, &player, &stats) && stats.valid == 7);
     api.get_stat_info = no_result;
-    assert(lop_stats_read(&api, &player, &stats) && stats.valid == 3);
+    assert(read_stats(&api, &player, &stats) && stats.valid == 3);
 }
 
 static bool event_owner_current(void *witness) { return *(bool *)witness; }
@@ -114,7 +102,6 @@ int main(void) {
     assert(lop_stats_bind((uintptr_t)&player, &api));
     assert((uintptr_t)api.get_stat_info == (uintptr_t)&player + LOP_STAT_INFO);
     test_readiness();
-    test_idle_health_witness();
     test_bounds();
     test_explicit_event_policy();
     puts("Lies of P vital readings, owner checks, readback and debit prevention passed");

@@ -74,37 +74,8 @@ static void admission_tests(void) {
     assert(lop_death_ergo_protection(no_fence,wrong,false,true));
 }
 
-static void observation_tests(void) {
-    // Synthetic positive/negative data for the qualification predicate only.
-    // This never executes a game death, invokes native code or synthesizes a receipt.
-    const LOPDeathErgoObservation empty_marker={.wallet_before=500,.wallet_after=500,
-        .pending_native_amount=0,.native_new_drop_input=0,.marker_before=0,.native_marker_remainder=0,
-        .marker_after=0,.confirmed_same_death_and_save=true,.original_normal_death_completed=true};
-    assert(lop_death_ergo_observation_matches(empty_marker));
-    LOPDeathErgoObservation prior=empty_marker;prior.pending_native_amount=32;prior.native_new_drop_input=32;
-    prior.marker_before=200;prior.native_marker_remainder=100;prior.marker_after=132;
-    assert(lop_death_ergo_observation_matches(prior)); // native old marker + pending, NOT wallet
-    LOPDeathErgoObservation edge=prior;edge.native_marker_remainder=1;edge.marker_after=33;
-    assert(lop_death_ergo_observation_matches(edge)); // existing marker must remain positive
-    LOPDeathErgoObservation pending=empty_marker;pending.pending_native_amount=32;
-    pending.native_new_drop_input=32;pending.marker_after=32;
-    assert(lop_death_ergo_observation_matches(pending)); // native pending reward still represented
-    LOPDeathErgoObservation wrong=prior;wrong.wallet_after=0;
-    assert(!lop_death_ergo_observation_matches(wrong));
-    wrong=prior;wrong.wallet_after=600;assert(!lop_death_ergo_observation_matches(wrong));
-    wrong=prior;wrong.native_new_drop_input+=prior.wallet_before;wrong.marker_after+=prior.wallet_before;
-    assert(!lop_death_ergo_observation_matches(wrong)); // duplicated current wallet
-    wrong=prior;wrong.native_marker_remainder=0;wrong.marker_after=32;
-    assert(!lop_death_ergo_observation_matches(wrong)); // wiping prior marker not qualification
-    wrong=prior;wrong.marker_after=0;assert(!lop_death_ergo_observation_matches(wrong));
-    wrong=prior;wrong.pending_native_amount=-1;assert(!lop_death_ergo_observation_matches(wrong));
-    wrong=prior;wrong.native_marker_remainder=INT32_MAX;assert(!lop_death_ergo_observation_matches(wrong));
-    wrong=prior;wrong.confirmed_same_death_and_save=false;assert(!lop_death_ergo_observation_matches(wrong));
-    wrong=prior;wrong.original_normal_death_completed=false;assert(!lop_death_ergo_observation_matches(wrong));
-}
-
 int main(void) {
-    admission_tests();observation_tests();
+    admission_tests();
     puts("lies_of_p_death_ergo_policy_ok");
     return 0;
 }

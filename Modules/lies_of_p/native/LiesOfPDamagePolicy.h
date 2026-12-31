@@ -184,15 +184,4 @@ static inline int32_t lop_damage_transform(const LOPDamagePolicyAPI *api,
 // combine this aggregate transform with individual component multipliers.
 typedef void (*LOPDamageOriginal)(void *, void *, void *, int32_t *);
 
-static inline void lop_damage_dispatch_total(LOPDamageOriginal original,
-                                               const LOPDamagePolicyAPI *api,
-                                               LOPDamageOwner owner, LOPDamageAdmission admission,
-                                               void *receiver, void *attacker, void *victim,
-                                               int32_t *total, double attack_factor,
-                                               double defense_factor, bool one_hit) {
-    original(receiver, attacker, victim, total);
-    if (total) *total = lop_damage_transform(api, owner, admission, receiver, attacker, victim,
-                                            *total, attack_factor, defense_factor, one_hit);
-}
-
 #endif

@@ -127,10 +127,7 @@ private final class LiveLuaPipe {
         let inPipe = Pipe()
         let outPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: luaBinary)
-        process.arguments = [fixtureScript, runtimeScript, "1", "0", "4", "4", "serve-mailbox"]
-        var env = ProcessInfo.processInfo.environment
-        env["MGT_PROFILE_OPERATIONS"] = "0"
-        process.environment = env
+        process.arguments = [fixtureScript, runtimeScript, "0", "4", "4", "serve-mailbox"]
         process.standardInput = inPipe
         process.standardOutput = outPipe
         process.standardError = FileHandle.nullDevice

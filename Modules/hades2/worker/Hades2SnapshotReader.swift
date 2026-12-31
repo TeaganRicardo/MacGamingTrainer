@@ -31,7 +31,6 @@ final class Hades2SnapshotReader {
     var supportsTimeWarp: Bool { source.supportsTimeWarp }
     var allowsTimeWarp: Bool { observation.generation != nil }
     var catalogRevision: Int? { observation.catalogRevision }
-    var peekFailedAction: Object? { failedAction }
     var residentMutationUnavailable: Bool { (lastObservation?["runtimeOutcomeUnknown"] as? NSNumber) === kCFBooleanTrue }
     var latest: Hades2Presence.Snapshot {
         .init(owner: source.lifetime, state: lastObservation, connectionLost: connectionError != nil, tainted: source.tainted)

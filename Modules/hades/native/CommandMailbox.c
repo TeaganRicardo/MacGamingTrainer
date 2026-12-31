@@ -10,9 +10,9 @@
 #include "MailboxExports.h"
 #include "SupportedBuildIdentity.h"
 
-#if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && defined(__x86_64__) && !defined(MGT_MAILBOX_PORTABLE_TEST))
+#if defined(MGT_MAILBOX_RUNTIME_TEST) || (defined(__APPLE__) && defined(__x86_64__))
 #include <math.h>
-#if !defined(MGT_MAILBOX_RUNTIME_TEST) && defined(__APPLE__) && defined(__x86_64__) && !defined(MGT_MAILBOX_PORTABLE_TEST)
+#if !defined(MGT_MAILBOX_RUNTIME_TEST)
 #include <dlfcn.h>
 #include <dispatch/dispatch.h>
 #include <stdlib.h>
@@ -36,7 +36,6 @@
     X(int, pcallk, (lua_State *, int, int, int, int, LuaCFunction), 0x37e8, "554889e54157415641554154534883ec")
 
 #define HADES_APP_UPDATE_RVA ((uintptr_t)UINT64_C(0x0c4b80))
-#define HADES_APP_VTABLE_RVA ((uintptr_t)UINT64_C(0x52e2c8))
 #define HADES_APP_UPDATE_VSLOT_RVA ((uintptr_t)UINT64_C(0x52e2f8))
 #define LUA_INTERFACE_RVA ((uintptr_t)UINT64_C(0x5430a8))
 /* Engine clock symbols from runtime/symbols.json for this supported image. */

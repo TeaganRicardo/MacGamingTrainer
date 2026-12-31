@@ -20,7 +20,7 @@ def run_lua(script, *, catalog_count="2"):
     prelude = f"""
 do
   local orig_arg = arg
-  arg = {{ {json.dumps(str(RUNTIME_LUA))}, "1", "1", {json.dumps(catalog_count)}, "2", "load" }}
+  arg = {{ {json.dumps(str(RUNTIME_LUA))}, "1", {json.dumps(catalog_count)}, "2", "load" }}
   dofile({json.dumps(str(OFFLINE_RESIDENT))})
   arg = orig_arg
 end

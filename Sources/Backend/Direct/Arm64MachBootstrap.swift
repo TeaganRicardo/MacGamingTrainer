@@ -81,9 +81,6 @@ enum Arm64MachBootstrap {
 
     private struct LoadedImage { let address: UInt64, path: String }
 
-    /// Maximum opaque argument payload size accepted by the loader block.
-    static let maximumArgumentsSize = Block.argumentsCapacity
-
     /// macOS takes most of a second to load a library it has not seen before, and
     /// longer on a busy Mac. With less time than this, the worker could give up
     /// before the library answers and report a clean refusal as unknown.

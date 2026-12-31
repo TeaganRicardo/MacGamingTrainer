@@ -159,9 +159,5 @@ class GameModuleManifest:
             raise ManifestError(f"{self.id}: resource escapes its directory: {destination!r}.")
         return target
 
-    @property
-    def steam_launch_url(self) -> Optional[str]:
-        return f"steam://run/{self.steam_app_id}" if self.steam_app_id else None
-
     def public_metadata(self) -> dict:
         return self.metadata

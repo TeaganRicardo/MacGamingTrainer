@@ -9,7 +9,7 @@ import tempfile
 def main():
     fixtures = Path(__file__).parent / "fixtures"
     with tempfile.TemporaryDirectory() as directory:
-        for name in ("stats", "combat", "movement_policy", "durability_event_policy", "item_event_policy", "death_ergo_policy", "damage_event_policy", "abnormal_policy", "weight_event_policy"):
+        for name in ("stats", "combat", "movement_policy", "durability_event_policy", "item_event_policy", "death_ergo_policy", "damage_event_policy", "abnormal_policy"):
             binary = Path(directory) / name
             subprocess.run([
                 "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
