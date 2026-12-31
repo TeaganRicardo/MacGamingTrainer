@@ -53,6 +53,32 @@ func checkProfileStoreContract(_ root: URL) throws {
     }
     expectRefusal("invalid opaque ID") { _ = try direct.manageNewer(action: "export", identifier: "../bad") }
 
+    // The outer profile and its settings are current. A newer shortcut layout
+    // is an independent opaque section, including numbers this Worker cannot read.
+    for version in ["42", String(repeating: "9", count: 350)] {
+        let name = "Newer shortcuts", url = direct.path(name)
+        let layout = #"{"other":{"n":1e400, "label":"a } , b"}, "_layoutVersion":\#(version)}"#
+        var original = try encoded(envelope(name))
+        original.removeLast()
+        original += Data(",\"shortcuts\":\(layout)}\n".utf8)
+        try original.write(to: url)
+        let row = try direct.list().first { $0["name"] as? String == name }
+        verify(row != nil, "unreadable future shortcut layout hid the settings")
+        let loaded = try direct.load(name)
+        let shortcuts = loaded["shortcuts"] as? Fields
+        verify(BackendFiles.integer((loaded["features"] as? Fields)?["count"]) == 7, "readable profile settings")
+        if let value = Int(version) {
+            verify(BackendFiles.integer(shortcuts?["_layoutVersion"]) == value, "future shortcut marker")
+        } else {
+            verify(shortcuts?["_layoutVersion"] is NSNull, "oversized marker must protect the Host layout")
+        }
+        try retained(url, original)
+        _ = try direct.save(name, payload: ["count": 8], shortcuts: ["_layoutVersion": 1], repairingCorruptJSON: true)
+        verify(try Data(contentsOf: url).range(of: Data(layout.utf8)) != nil, "future shortcuts changed on save")
+        verify(try BackendFiles.integer((direct.load(name)["features"] as? Fields)?["count"]) == 8, "profile update lost")
+        try fm.removeItem(at: url)
+    }
+
     // Only a missing final terminator of a uniquely owned, current-compatible
     // envelope with no opaque future shortcut fields is repairable.
     func truncated(_ fields: Fields, length: Int? = nil) throws -> Data {
@@ -65,6 +91,10 @@ func checkProfileStoreContract(_ root: URL) throws {
     try original.write(to: repair)
     let deep = try encoded(envelope("Deep")).dropLast() + Data((",\"extra\":" + String(repeating: "[", count: 1024) + "0" + String(repeating: "]", count: 1024) + "}").utf8)
     let protected: [String: Data] = try [
+        "DuplicateMarker": truncated(envelope("DuplicateMarker")) + Data(#","shortcuts":{"_layoutVersion":1,"_layoutVersion":42,"n":1e400}}"#.utf8),
+        "BadSetting": Data(#"{"schemaVersion":1,"name":"BadSetting","gameID":"sample","updatedAt":"now","features":{"count":1e400},"shortcuts":{"_layoutVersion":42}}"#.utf8),
+        "BadLayout": truncated(envelope("BadLayout")) + Data(#","shortcuts":{"_layoutVersion":42.0,"n":1e400}}"#.utf8),
+        "CurrentLayout": truncated(envelope("CurrentLayout")) + Data(#","shortcuts":{"_layoutVersion":1,"n":1e400}}"#.utf8),
         "Deep": Data(deep),
         "TooWide": truncated(envelope("TooWide"), length: 64 * 1024 + 1),
         "EarlyEOF": Data("{\"name\":\"EarlyEOF\",\"features\":{".utf8),

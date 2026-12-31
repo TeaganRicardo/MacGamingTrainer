@@ -89,9 +89,11 @@ package enum BackendFiles {
 
     /// Future documents are opaque. An unrelated number outside this Worker's
     /// range must not authorize quarantine, repair, or deletion. On a failed
-    /// decode, expose only the header of a provably newer format.
+    /// decode, expose only the header of a provably newer format. An owner
+    /// may also isolate an independently versioned section of valid JSON.
     package static func versionedJSON(_ data: Data, through current: Int,
-                                      payloadVersion: (key: String, current: Int)? = nil) throws -> [String: Any] {
+                                      payloadVersion: (key: String, current: Int)? = nil,
+                                      recoverSection: ((Data) throws -> [String: Any])? = nil) throws -> [String: Any] {
         do { return try json(data) }
         catch BackendStorageError.malformed {
             var tokens: [String] = []
@@ -114,6 +116,7 @@ package enum BackendFiles {
             }
             guard newer("schemaVersion", than: current) ||
                     payloadVersion.map({ newer($0.key, than: $0.current) }) == true else {
+                if let recoverSection { return try recoverSection(data) }
                 throw BackendStorageError.malformed
             }
             header["name"] = fields["name"] as? String
