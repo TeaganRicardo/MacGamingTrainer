@@ -50,6 +50,30 @@ final class SaveManagementSafetyTests: XCTestCase {
         try XCTUnwrap(service.listState()["leftovers"] as? [SaveObject])
     }
 
+    func testFutureSaveDocumentsCanContainNumbersOutsideThisWorkersRange() throws {
+        for (index, version) in ["2", String(repeating: "9", count: 350)].enumerated() {
+            let f = try Fixture(home, "opaque-\(index)")
+            let backup = try f.service.backup()
+            let manifest = backup.directory.appendingPathComponent("manifest.json")
+            let bytes = Data("{\"schemaVersion\":\(version),\"opaque\":{\"weight\":1e400}}\r\n".utf8)
+            try bytes.write(to: manifest)
+            XCTAssertEqual(try f.rows()[backup.id]?["newerSchemaVersion"] as? String, version)
+            for request: TrainerSaveRequest in [.rename(id: backup.id, name: "Edit"), .delete(id: backup.id)] {
+                expect("newer_format", "host.save.error.newerSnapshot") { _ = try f.service.manage(request) }
+            }
+            XCTAssertEqual(try Data(contentsOf: manifest), bytes)
+
+            try bytes.write(to: f.policy)
+            expect("newer_format", "host.save.error.newerPolicy") { try f.configure() }
+            XCTAssertEqual(try Data(contentsOf: f.policy), bytes)
+
+            try bytes.write(to: f.service.staged)
+            XCTAssertEqual(try pending(f.service)?["newerSchemaVersion"] as? String, version)
+            expect("newer_format", "host.save.error.stagedNewer") { _ = try f.service.manage(.cancelStaged) }
+            XCTAssertEqual(try Data(contentsOf: f.service.staged), bytes)
+        }
+    }
+
     func testNewerBackupIsRefusedUnchanged() throws {
         for version in ["2", "18446744073709551617"] {
             let f = try Fixture(home, "newer-backup-" + version)

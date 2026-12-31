@@ -35,7 +35,8 @@ private struct BackupPolicy {
 }
 
 private func isNewerPolicy(_ document: SaveObject) -> Bool {
-    (document["schemaVersion"] as? NSNumber).map { $0.doubleValue > 1 } ?? false
+    if let value = document["schemaVersion"] as? NSNumber { return value.doubleValue > 1 }
+    return (try? BackendFiles.newerVersion(of: document, than: 1)) != nil
 }
 
 private func eligible(_ row: SaveObject) -> Bool {
@@ -50,7 +51,7 @@ extension CoreSaveService {
         do {
             guard let info = try saveStat(policyURL) else { return BackupPolicy() }
             guard info.saveKind == S_IFREG else { return BackupPolicy(warning: "policy_invalid") }
-            let value = try BackendFiles.json(SaveDirectory(root: saveRoot).read(policyURL.lastPathComponent))
+            let value = try BackendFiles.versionedJSON(SaveDirectory(root: saveRoot).read(policyURL.lastPathComponent), through: 1)
             if isNewerPolicy(value) { return BackupPolicy(warning: "policy_newer") }
             guard try BackendFiles.schemaVersion(value) == 1 else { return BackupPolicy(warning: "policy_invalid") }
             return try BackupPolicy(value)
@@ -76,7 +77,7 @@ extension CoreSaveService {
             guard info.saveKind == S_IFREG else { throw SaveFailure.invalid("Unsafe backup policy.") }
             let raw = try directory.read(policyURL.lastPathComponent)
             // Explicit configuration may repair malformed settings but never downwrites a future version.
-            if let prior = try? BackendFiles.json(raw), isNewerPolicy(prior) {
+            if let prior = try? BackendFiles.versionedJSON(raw, through: 1), isNewerPolicy(prior) {
                 throw SaveFailure.newer("host.save.error.newerPolicy", "\(prior["schemaVersion"]!)")
             }
         }

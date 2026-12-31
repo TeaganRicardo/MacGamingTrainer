@@ -18,7 +18,7 @@ struct VersionedDocumentStore {
         let document: [String: Any]
         let version: Int
         do {
-            document = try BackendFiles.json(data)
+            document = try BackendFiles.versionedJSON(data, through: versions.upperBound)
             version = try BackendFiles.schemaVersion(document)
         } catch BackendStorageError.malformed {
             guard quarantineCorrupt else { throw BackendStorageError.malformed }
@@ -39,7 +39,7 @@ struct VersionedDocumentStore {
         try BackendFiles.withLock(at: path.appendingPathExtension("lock")) {
             let previous = try BackendFiles.read(path)
             if let previous {
-                let version = try BackendFiles.schemaVersion(BackendFiles.json(previous))
+                let version = try BackendFiles.schemaVersion(BackendFiles.versionedJSON(previous, through: versions.upperBound))
                 if version > versions.upperBound || (requireSupportedVersion && version < versions.lowerBound) {
                     throw BackendStorageError.unsupportedVersion(version)
                 }

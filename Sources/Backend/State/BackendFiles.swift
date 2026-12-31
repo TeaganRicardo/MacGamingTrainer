@@ -82,6 +82,46 @@ package enum BackendFiles {
         return document
     }
 
+    // A version token can be wider than both UInt64 and finite Double.
+    private struct WideVersion: CustomStringConvertible {
+        let description: String
+    }
+
+    /// Future documents are opaque. An unrelated number outside this Worker's
+    /// range must not authorize quarantine, repair, or deletion. On a failed
+    /// decode, expose only the header of a provably newer format.
+    package static func versionedJSON(_ data: Data, through current: Int,
+                                      payloadVersion: (key: String, current: Int)? = nil) throws -> [String: Any] {
+        do { return try json(data) }
+        catch BackendStorageError.malformed {
+            var tokens: [String] = []
+            guard let fields = try? TrainerJSON.object(with: data, rejectTrailingCommas: true, uniqueKeys: true, number: {
+                tokens.append($0)
+                return NSNumber(value: tokens.count - 1)
+            }) as? [String: Any] else { throw BackendStorageError.malformed }
+
+            var header: [String: Any] = [:]
+            func newer(_ key: String, than limit: Int) -> Bool {
+                guard let slot = integer(fields[key]) else { return false }
+                let token = tokens[slot]
+                guard token.utf8.allSatisfy({ (48...57).contains($0) }) else { return false }
+                if let version = Int(token) {
+                    header[key] = version
+                    return version > limit
+                }
+                header[key] = WideVersion(description: token)
+                return true
+            }
+            guard newer("schemaVersion", than: current) ||
+                    payloadVersion.map({ newer($0.key, than: $0.current) }) == true else {
+                throw BackendStorageError.malformed
+            }
+            header["name"] = fields["name"] as? String
+            header["updatedAt"] = fields["updatedAt"] as? String
+            return header
+        }
+    }
+
     /// The canonical pack filename is authoritative even if its schema is
     /// missing. Source module declarations retain their existing JSON dialect.
     package static func moduleManifestData(at url: URL) throws -> Data {
@@ -144,6 +184,7 @@ package enum BackendFiles {
     }
 
     package static func version(_ raw: Any) throws -> Int {
+        if raw is WideVersion { throw BackendStorageError.oversizedVersion }
         if let value = integer(raw), value >= 0 { return value }
         // A stored JSON integer may be wider than Int and UInt64. Never mistake
         // their floating bridge for a missing key or quarantine future data.

@@ -29,7 +29,7 @@ func checkProfileStoreContract(_ root: URL) throws {
     func retained(_ path: URL, _ bytes: Data) throws { verify(try Data(contentsOf: path) == bytes, path.lastPathComponent) }
 
     // The ordinary envelope, opaque newer versions and exact raw-copy semantics.
-    let futureNumbers = ["9", "9223372036854775808", "18446744073709551617"]
+    let futureNumbers = ["9", "9223372036854775808", "18446744073709551617", String(repeating: "9", count: 350)]
     for (index, version) in futureNumbers.enumerated() {
         let name = "Future \(index)"
         let path = direct.path(name), id = path.deletingPathExtension().lastPathComponent
@@ -122,6 +122,34 @@ func checkProfileStoreContract(_ root: URL) throws {
             catch { verify(error as? Future == .field("newerPayloadVersion", "17"), "typed nested refusal") }
             try retained(path, bytes)
         }
+    }
+    // Reading an opaque document cannot depend on representing a number
+    // in a field this Worker does not understand.
+    let settings = VersionedDocumentStore(path: root.appendingPathComponent("settings.json"),
+                                          versions: 1...3, quarantineCorrupt: true)
+    let foreign = Data("{\"schemaVersion\":4,\"opaque\":1e400}".utf8)
+    try foreign.write(to: settings.path)
+    expectRefusal("future load") { _ = try settings.load() }
+    expectRefusal("future save") { try settings.save([:]) }
+    try retained(settings.path, foreign)
+    // Only a newer header permits an opaque read. Never expose placeholders
+    // for the current payload or interpret malformed versions as numbers.
+    for version in ["3", "true", "\"4\"", "4.0"] {
+        let data = Data("{\"schemaVersion\":\(version),\"opaque\":1e400}".utf8)
+        expectRefusal("malformed settings") { _ = try BackendFiles.versionedJSON(data, through: 3) }
+    }
+
+    for (key, version) in [("newerSchemaVersion", "8"), ("newerPayloadVersion", "17")] {
+        let name = "Opaque \(version)", url = nested.path(name), id = url.deletingPathExtension().lastPathComponent
+        let fields = key == "newerSchemaVersion" ? "\"schemaVersion\":8" : "\"schemaVersion\":7,\"desiredSchemaVersion\":17"
+        let bytes = Data("{\"name\":\"\(name)\",\(fields),\"opaque\":[1e400]}\n".utf8)
+        try bytes.write(to: url)
+        let row = try nested.list().first { $0["name"] as? String == name }
+        verify(row?[key] as? String == version, "opaque future version")
+        let result = try nested.manageNewer(action: "export", identifier: id)
+        verify(result["profileBytes"] as? String == bytes.base64EncodedString(), "opaque contents changed")
+        expectRefusal(name) { _ = try nested.delete(name) }
+        try retained(url, bytes)
     }
     verify(try fm.contentsOfDirectory(atPath: nested.root.path).allSatisfy { !$0.contains(".corrupt-") }, "future payload never quarantined")
 }
