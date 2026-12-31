@@ -28,7 +28,6 @@ def check_supported_build() -> None:
 
     c_source = (MODULE / "native/CommandMailbox.c").read_text(encoding="utf-8")
     assert '#include "SupportedBuildIdentity.h"' in c_source
-    assert "MGT_SUPPORTED_GAME_UUID_BYTES" in c_source or "mgt_rdv_game_uuid" in c_source
 
 
 def check_command_flags() -> None:

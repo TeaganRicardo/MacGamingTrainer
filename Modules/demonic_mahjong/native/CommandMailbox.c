@@ -11,7 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
 #include "SupportedBuildIdentity.h"
 #include "MailboxExports.h"
@@ -865,17 +864,8 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
     return failure(output, capacity, MGT_RDV_UNSUPPORTED, "Unsupported Demonic Mahjong control");
 }
 #include "MailboxRendezvous.h"
+#include "MailboxMainQueueStart.h"
 
-static int verifyGame(char *diagnostic, size_t size) {
-    uint32_t count = _dyld_image_count();
-    for (uint32_t index = 0; index < count; ++index) {
-        const struct mach_header *header = _dyld_get_image_header(index);
-        if (header && header->filetype == MH_EXECUTE)
-            return mgtMailboxVerifyImage((uintptr_t)header, CPU_TYPE_ARM64, 0, mgt_rdv_game_uuid,
-                                         MGT_SUPPORTED_GAME_DESCRIPTION, diagnostic, size);
-    }
-    return failure(diagnostic, size, INSTALL_FAILURE, "Cannot identify the Demonic Mahjong executable");
-}
 static bool resolveGameAssembly(void) {
     static const uint8_t expected[16] = {
         0xc7,0x63,0x58,0xf1,0x2d,0x73,0x3d,0x47,0xb3,0x7a,0x35,0x99,0xe8,0x93,0x30,0x62
@@ -902,10 +892,10 @@ static bool resolveGameAssembly(void) {
     if (library) dlclose(library);
     return resolved;
 }
-static int mahjongUnityStart(const char *path, char *diagnostic, size_t size) {
+static int mgtMainQueueStart(const char *path, char *diagnostic, size_t size) {
     if (!pthread_main_np() || mgtMailboxIsReady())
         return failure(diagnostic, size, INSTALL_FAILURE, "Invalid or duplicate Unity startup");
-    if (verifyGame(diagnostic, size)) return INSTALL_FAILURE;
+    if (mgtVerifyMainExecutable(diagnostic, size)) return INSTALL_FAILURE;
     if (!resolveGameAssembly() || !bindManaged())
         return failure(diagnostic, size, INSTALL_NOT_READY, "Demonic Mahjong IL2CPP runtime not ready");
     (void)bindMatch(gameImage, coreImage);
@@ -988,140 +978,4 @@ static void mahjongUpdate(void) {
     mgtCommandMailboxPump();
     if (!active_lease.slot && atomic_load_explicit(&mahjong_watch.activeEpoch, memory_order_acquire))
         mgtLeaseRetire(&mahjong_watch);
-}
-
-typedef struct {
-    MGTArm64BootstrapHeader header;
-    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
-    char output[MGT_ARM64_BOOTSTRAP_OUTPUT_CAPACITY];
-} MGTDirectBootstrapArgs;
-
-/* MahjongDirectBootstrap.swift writes this layout for Core's Arm64MachBootstrap. */
-_Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 48, "socket_path offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 304, "output offset mismatch");
-_Static_assert(sizeof(MGTDirectBootstrapArgs) == 4400, "MGTDirectBootstrapArgs size mismatch");
-
-typedef struct {
-    pthread_mutex_t lock;
-    pthread_cond_t cond;
-    int state; /* 0 = pending, 1 = running, 2 = done, 3 = cancelled */
-    bool abandoned;
-    int status;
-    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
-    char diag[512];
-} MahjongDirectStartRequest;
-
-static void destroyDirectStart(MahjongDirectStartRequest *req) {
-    pthread_cond_destroy(&req->cond);
-    pthread_mutex_destroy(&req->lock);
-    free(req);
-}
-
-static void runDirectStart(void *context) {
-    MahjongDirectStartRequest *req = (MahjongDirectStartRequest *)context;
-    pthread_mutex_lock(&req->lock);
-    if (req->state == 3) {
-        pthread_mutex_unlock(&req->lock);
-        destroyDirectStart(req);
-        return;
-    }
-    req->state = 1;
-    pthread_mutex_unlock(&req->lock);
-
-    int status;
-    if (mgtMailboxIsReady()) {
-        if (mgt_rdv_socket_path[0] != 0 && strcmp(mgt_rdv_socket_path, req->socket_path) == 0) {
-            status = 0;
-        } else {
-            status = failure(req->diag, sizeof(req->diag), INSTALL_FAILURE,
-                             "Mahjong runtime is already active on another socket");
-        }
-    } else {
-        status = mahjongUnityStart(req->socket_path, req->diag, sizeof(req->diag));
-    }
-
-    pthread_mutex_lock(&req->lock);
-    req->status = status;
-    req->state = 2;
-    bool free_here = req->abandoned;
-    pthread_cond_signal(&req->cond);
-    pthread_mutex_unlock(&req->lock);
-    if (free_here) destroyDirectStart(req);
-}
-
-static pthread_mutex_t mahjong_bootstrap_lock = PTHREAD_MUTEX_INITIALIZER;
-static void unlockMahjongBootstrap(int *locked) {
-    if (*locked) pthread_mutex_unlock(&mahjong_bootstrap_lock);
-}
-
-static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t capacity) {
-    int locked __attribute__((cleanup(unlockMahjongBootstrap))) =
-        pthread_mutex_trylock(&mahjong_bootstrap_lock) == 0;
-    if (!locked) return failure(output, capacity, INSTALL_NOT_READY, "Another mailbox operation is running");
-    if (atomic_load_explicit(&process_tainted, memory_order_acquire))
-        return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The game's previous command outcome is unknown");
-    if (args->socket_path[0] != '/' || memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL)
-        return failure(output, capacity, INSTALL_FAILURE, "Direct bootstrap arguments are invalid");
-    if (!mgtRdvEnsureUuids()
-        || memcmp(mgt_rdv_self_uuid, args->header.expected_mailbox_uuid, sizeof(mgt_rdv_self_uuid)) != 0)
-        return failure(output, capacity, INSTALL_FAILURE, "Loaded mailbox library UUID does not match the package");
-    int verified = mgtMailboxVerifyImage((uintptr_t)args->header.image_base, CPU_TYPE_ARM64, 0, mgt_rdv_game_uuid,
-                                         MGT_SUPPORTED_GAME_DESCRIPTION, output, capacity);
-    if (verified != 0) return verified;
-
-    MahjongDirectStartRequest *req = calloc(1, sizeof(*req));
-    if (!req) return failure(output, capacity, INSTALL_FAILURE, "Out of memory starting Mahjong runtime");
-    if (pthread_mutex_init(&req->lock, NULL) != 0) {
-        free(req);
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot initialize direct start mutex");
-    }
-    if (pthread_cond_init(&req->cond, NULL) != 0) {
-        pthread_mutex_destroy(&req->lock);
-        free(req);
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot initialize direct start condition");
-    }
-    memcpy(req->socket_path, args->socket_path, sizeof(req->socket_path));
-    req->status = INSTALL_NOT_READY;
-
-    dispatch_async_f(dispatch_get_main_queue(), req, runDirectStart);
-
-    pthread_mutex_lock(&req->lock);
-    while (req->state != 2) {
-        uint64_t now = mgt_mailbox_monotonic_ns();
-        if (now >= args->header.deadline_ns) break;
-        uint64_t wait_ns = args->header.deadline_ns - now;
-        if (wait_ns > 25000000ULL) wait_ns = 25000000ULL;
-        struct timeval tv;
-        gettimeofday(&tv, NULL);
-        struct timespec ts;
-        uint64_t nsec = (uint64_t)tv.tv_usec * 1000ULL + wait_ns;
-        ts.tv_sec = tv.tv_sec + (time_t)(nsec / 1000000000ULL);
-        ts.tv_nsec = (long)(nsec % 1000000000ULL);
-        (void)pthread_cond_timedwait(&req->cond, &req->lock, &ts);
-    }
-    if (req->state == 2) {
-        int status = req->status;
-        if (status != 0 && req->diag[0] != 0) failure(output, capacity, status, req->diag);
-        pthread_mutex_unlock(&req->lock);
-        destroyDirectStart(req);
-        return status;
-    }
-    if (req->state == 0) {
-        req->state = 3;
-        pthread_mutex_unlock(&req->lock);
-        return failure(output, capacity, INSTALL_NOT_READY, "Timed out waiting for Unity main queue");
-    }
-    req->abandoned = true;
-    pthread_mutex_unlock(&req->lock);
-    return failure(output, capacity, INSTALL_FAILURE, "Timed out while initializing Mahjong Unity runtime");
-}
-
-EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
-    MGTDirectBootstrapArgs *args = (MGTDirectBootstrapArgs *)raw_arg;
-    (void)pthread_detach(pthread_self());
-    if (args == NULL) return NULL;
-    args->header.status = args->header.version == MGT_ARM64_BOOTSTRAP_VERSION
-        ? directBootstrap(args, args->output, sizeof(args->output)) : INSTALL_FAILURE;
-    atomic_store_explicit(&args->header.done, 1u, memory_order_release);
-    return NULL;
 }

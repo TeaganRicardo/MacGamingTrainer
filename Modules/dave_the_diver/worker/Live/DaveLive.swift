@@ -3,6 +3,7 @@ import Foundation
 
 /// Keep durable settings separate from a session's observations and one-shot edits.
 final class DaveLive {
+    static let bootstrap = SocketDirectBootstrap(library: "libMGTCommandMailbox.dylib")
     static let unavailable = WorkerFailure("runtime_unavailable", "daveTheDiver.status.unavailable")
     static let unknown = WorkerFailure("outcome_unknown", "host.backend.error.targetOutcomeUnknown")
     static let observationUnavailable = WorkerFailure("observation_unavailable", "host.backend.error.observationUnavailable")
@@ -312,7 +313,7 @@ final class DaveLive {
                         allowConfirmed: true,
                         current: { self.direct.currentTarget(target) },
                         dispatch: { request in
-                            let reply = try DaveDirectBootstrap.handoff(request, target: target)
+                            let reply = try Self.bootstrap.handoff(request, target: target)
                             diagnostic = (reply["error"] as? [String: Any])?["diagnostic"] as? String
                             return reply
                         }

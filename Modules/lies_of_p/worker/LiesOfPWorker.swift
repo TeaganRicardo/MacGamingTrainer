@@ -19,7 +19,7 @@ final class LiesOfPWorker: WorkerAdapter {
         profiles = LiesOfPProfiles(dataDirectory: dataDirectory)
     }
 
-    static func helper(_ mode: String) -> Int32 { mode == LiesOfPDirect.mode ? LiesOfPDirect.serve() : 64 }
+    static func helper(_ mode: String) -> Int32 { LiesOfPTransport.bootstrap.serve(mode) }
 
     func configureSessionIdentity(_ identity: BackendProtocolExpectation) { diagnostics.configure(identity: identity) }
     func stateForError() -> WorkerErrorObservation? { errorState }

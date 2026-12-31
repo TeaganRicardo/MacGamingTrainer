@@ -30,9 +30,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
             provider: DemonicMahjongSaveProvider())
     }
 
-    static func helper(_ mode: String) -> Int32 {
-        mode == MahjongDirectBootstrap.mode ? MahjongDirectBootstrap.serve() : 64
-    }
+    static func helper(_ mode: String) -> Int32 { DemonicMahjongSession.bootstrap.serve(mode) }
 
     func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
         diagnostics.configure(identity: identity)
