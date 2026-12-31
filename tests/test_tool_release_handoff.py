@@ -310,7 +310,7 @@ elif cmd == "verifier":
     elif op == "verify-pack":
         import pathlib
         assert "--archive" not in target and "--module-dir" in target and "--probe-local-worker" in target
-        assert os.environ["MGT_LUA52"] == str(pathlib.Path(os.environ["RUNNER_TEMP"]) / "ci-prerequisites/lua-5.2.4/src/lua")
+        assert os.environ["MGT_LUA52"] == os.environ["FIXTURE_EXPECTED_LUA"]
         log("native", pathlib.Path(target[0]).stem)
     else: raise AssertionError(args)
 elif cmd == "ditto":
@@ -335,12 +335,21 @@ else: raise AssertionError(cmd)
                "GITHUB_SHA": revision, "GITHUB_REPOSITORY": "example/repo", "CANDIDATE_RUN": "12345",
                "ARTIFACTS": str(artifacts), "JOURNAL": str(journal), "MGT_PACKAGING_SDK": "27.2"}
 
-        def run(mode="", *, target="all", pack="", expected=digests, succeeds=False, attempted=()):
+        # Simulate a fresh runner even when a local verification lane exports its own Lua cache.
+        env.pop("MGT_PREREQUISITES_CACHE_DIR", None)
+        env["MGT_LUA52"] = str(root / "stale-lua")
+
+        def run(mode="", *, target="all", pack="", expected=digests, succeeds=False, attempted=(), custom_cache=False):
             journal.write_text("")
             with tempfile.TemporaryDirectory(dir=root) as runner:
+                cache = Path(runner) / ("custom cache" if custom_cache else "ci-prerequisites")
+                dispatch = {**env, "MODE": mode, "RELEASE_TARGET": target, "PACK_ID": pack,
+                            "TESTED_SHA256": json.dumps(expected), "RUNNER_TEMP": runner,
+                            "FIXTURE_EXPECTED_LUA": str(cache / "lua-5.2.4/src/lua")}
+                if custom_cache:
+                    dispatch["MGT_PREREQUISITES_CACHE_DIR"] = str(cache)
                 result = subprocess.run(["bash", str(TOOL.parent / "publish_tested_release.sh")], cwd=repo,
-                    env={**env, "MODE": mode, "RELEASE_TARGET": target, "PACK_ID": pack,
-                         "TESTED_SHA256": json.dumps(expected), "RUNNER_TEMP": runner}, capture_output=True, text=True)
+                                        env=dispatch, capture_output=True, text=True)
                 assert (result.returncode == 0) == succeeds, result
                 rows = [json.loads(row) for row in journal.read_text().splitlines()]
                 if not succeeds:
@@ -397,7 +406,7 @@ else: raise AssertionError(cmd)
         assert [row[1] for row in rows if row[0] == "publish"] == ["alpha", "beta", "core"], rows
         assert [row[1] for row in rows if row[0] == "native"] == ["alpha", "beta", "core"], rows
         assert max(i for i, row in enumerate(rows) if row[0] == "native") < min(i for i, row in enumerate(rows) if row[0] == "publish"), rows
-        rows = run(target="pack", pack="alpha", expected={"alpha": digests["alpha"]}, succeeds=True)
+        rows = run(target="pack", pack="alpha", expected={"alpha": digests["alpha"]}, succeeds=True, custom_cache=True)
         assert [row[1] for row in rows if row[0] == "download"] == ["packs"]
         assert [row[1] for row in rows if row[0] == "publish"] == ["alpha"]
         rows = run("batched", succeeds=True)
