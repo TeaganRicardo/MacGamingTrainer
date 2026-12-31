@@ -70,8 +70,6 @@ package enum TrainerJSON {
             return fields[member] != nil
         }
 
-        var legacyObject: [String: Any] { root.mapValues(materialize) }
-
         private func materialize(_ first: Int) -> Any {
             struct Frame {
                 let keys: [String]?

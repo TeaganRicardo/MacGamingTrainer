@@ -50,6 +50,9 @@ private struct TrainerPackSection: View {
     }
 
     var body: some View {
+        // These stacks align their immediate children by their bounds. Pin
+        // the same guides here so a changed reading does not make SwiftUI
+        // look through every control on the page for an explicit alignment.
         TrainerSection(title: localization.string(section.title), icon: .declared(section.icon)) {
             if section.isExpandable { TrainerDisclosureButton(isExpanded: expanded) }
         } content: {
@@ -68,6 +71,7 @@ private struct TrainerPackSection: View {
                     } else {
                         VStack(spacing: 1) {
                             ForEach(rows) { TrainerPackRow(model: model, row: $0) }
+                                .alignmentGuide(HorizontalAlignment.center) { $0.width / 2 }
                         }
                         .trainerShortcutBadgeLane(rows.map { model.shortcutText($0.pairedAction?.id ?? $0.id) })
                         .trainerGroupedRows()
@@ -79,8 +83,10 @@ private struct TrainerPackSection: View {
                     TrainerManagementGroups(groups: managementGroups).trainerPanel()
                 }
             }
+            .alignmentGuide(.leading) { _ in 0 }
         }
         .trainerSectionTarget(section.id)
+        .alignmentGuide(.leading) { _ in 0 }
     }
 }
 
@@ -88,18 +94,31 @@ private struct TrainerPackMetrics: View {
     let model: TrainerPackModel
     let metrics: [GamePackWorkbench.Metric]
     let columns: Int
+    var body: some View {
+        TrainerMetricGrid(columns: columns, fittingHeaders: true) {
+            ForEach(metrics) { TrainerPackMetric(model: model, metric: $0) }
+        }
+    }
+}
+
+/// Keep a vital and its optional maximum together. Other cards neither
+/// observe their readings nor share the native editor's draft or focus.
+private struct TrainerPackMetric: View {
+    let model: TrainerPackModel
+    let metric: GamePackWorkbench.Metric
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var focused: String?
     @State private var drafts = TrainerObservedDrafts<String>()
 
     var body: some View {
-        let observed = Dictionary(uniqueKeysWithValues: metrics.map { ($0.id, text($0)) } + metrics.compactMap(\.maximumEdit).map { ($0.id, maximumText($0.id)) })
+        var observed = [metric.id: text(metric)]
+        if let maximum = metric.maximumEdit { observed[maximum.id] = maximumText(maximum.id) }
         let generations = observed.keys.reduce(into: [String: UInt64]()) { $0[$1] = model.controlGeneration($1) }
-        TrainerMetricGrid(columns: columns, fittingHeaders: true) { ForEach(metrics, content: card) }
+        return card(metric)
             .trainerObservedDrafts($drafts, observed: observed, releasingLostFocus: $focused, canEditEmpty: { id in
-                if let metric = metrics.first(where: { $0.id == id }) { return model.metricEditIssue(metric) == nil }
-                guard let maximum = metrics.lazy.compactMap(\.maximumEdit).first(where: { $0.id == id }) else { return false }
+                if id == metric.id { return model.metricEditIssue(metric) == nil }
+                guard let maximum = metric.maximumEdit, id == maximum.id else { return false }
                 return model.maximumIssue(maximum) == nil
             })
             .onChange(of: generations) { previous, next in
@@ -116,7 +135,7 @@ private struct TrainerPackMetrics: View {
         let generation = model.controlGeneration(metric.id)
         let detail: String? = {
             guard let relative = metric.relative, case .percent(let percent)? = metric.edit?.bounds else { return nil }
-            let value = model.state?.controls[metric.id]?.readback?.value
+            let value = model.reportedControl(metric.id)?.readback?.value
             let measured = value.flatMap(percent.field.reading).map { $0.text + "%" } ?? "—"
             return localization.string(relative.measurement, arguments: [measured])
         }()
@@ -128,7 +147,7 @@ private struct TrainerPackMetrics: View {
 
     @ViewBuilder
     private func card(_ metric: GamePackWorkbench.Metric, generation: UInt64, editable: Bool, detail: String?) -> some View {
-        let control = model.state?.controls[metric.id], observed = model.reading(metric) != nil
+        let control = model.reportedControl(metric.id), observed = model.reading(metric) != nil
         let title = localization.string(metric.title), icon = TrainerSemanticIcon.declared(metric.icon)
         let tint = metric.tint.flatMap(TrainerMetricTint.init(rawValue:)).map(theme.metricTint) ?? theme.accent
         let draft = $drafts.binding(metric.id, default: text(metric))
@@ -150,7 +169,7 @@ private struct TrainerPackMetrics: View {
                 focus: $focused, currentField: metric.id, onCurrentCommit: commit,
                 onMaximumCommit: { input in
                     guard let maxEdit, model.controlGeneration(maxID) == maxGeneration else { return maximumText(maxID) }
-                    let report = model.state?.controls[maxID]
+                    let report = model.reportedControl(maxID)
                     return input.finished(showing: maximumText(maxID), localization: localization, parse: {
                         try maxEdit.count.parse($0, capacity: report?.capacity, floor: report?.minimum, ceiling: report?.ceiling)
                     }) { model.set(maxEdit, to: $0, title: metric.title, generation: maxGeneration) }
@@ -230,29 +249,29 @@ private struct TrainerPackMetrics: View {
         if let featureLock = feature(metric) {
             return .feature(featureLock)
         }
-        let detail = metric.style == .count ? model.state?.controls[metric.id]?.detail.map { localization.string($0.token) } : nil
+        let detail = metric.style == .count ? model.reportedControl(metric.id)?.detail.map { localization.string($0.token) } : nil
         return .readOnly(detail: detail)
     }
 
     private func feature(_ metric: GamePackWorkbench.Metric) -> TrainerMetricFeatureLock? {
-        guard model.state?.controls[metric.id]?.lockVisible != false else { return nil }
+        guard model.reportedControl(metric.id)?.lockVisible != false else { return nil }
         let metricGeneration = model.controlGeneration(metric.id)
         if let lock = metric.lock {
             let generation = model.controlGeneration(lock.id)
             return TrainerMetricFeatureLock(title: localization.string(metric.title), state: model.lockPresentation(lock),
                                            help: "", accessibilityIdentifier: "trainer.lock." + lock.id) {
-                guard model.controlGeneration(metric.id) == metricGeneration, model.state?.controls[metric.id]?.lockVisible != false else { return }
+                guard model.controlGeneration(metric.id) == metricGeneration, model.reportedControl(metric.id)?.lockVisible != false else { return }
                 model.toggle(lock, title: metric.title, generation: generation)
             }
         }
-        guard let row = metric.feature.flatMap({ id in model.workbench.toggles.first { $0.id == id } }) else { return nil }
+        guard let row = metric.feature.flatMap({ id in model.declaredRows.first { $0.kind == .toggle && $0.id == id } }) else { return nil }
         let generation = model.controlGeneration(row.id)
         return TrainerMetricFeatureLock(
             title: localization.string(row.title), state: model.togglePresentation(row),
             help: row.help.map { localization.string($0) } ?? "",
             accessibilityIdentifier: "trainer.lock.\(row.id)"
         ) {
-            guard model.controlGeneration(metric.id) == metricGeneration, model.state?.controls[metric.id]?.lockVisible != false else { return }
+            guard model.controlGeneration(metric.id) == metricGeneration, model.reportedControl(metric.id)?.lockVisible != false else { return }
             model.toggle(row, generation: generation)
         }
     }

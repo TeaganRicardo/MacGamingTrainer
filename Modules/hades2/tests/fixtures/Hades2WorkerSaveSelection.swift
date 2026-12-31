@@ -273,8 +273,8 @@ func restoreFullBackup(_ id: String, expected: [String: Data]) throws {
     try Data("changed after backup".utf8).write(to: saves.appendingPathComponent("activeProfile"))
     try expected["Profile1_Temp.sav"]!.write(to: saves.appendingPathComponent("Profile3.sav"))
 
-    let reply = try worker.hades2("core.save.restore", params: ["snapshotId": id, "preserveCurrent": false])
-    let operation = reply["operation"] as! SaveObject
+    let operation = try service.managementReply("core.save.restore",
+        fields: ["snapshotId": .string(id), "preserveCurrent": .bool(false)]).result.operation!
     precondition(operation["restored"] as? Bool == true && operation["fileCount"] as? Int == expected.count)
     try require(try contents() == expected, "explicit whole-set restore did not reproduce the complete snapshot")
 }

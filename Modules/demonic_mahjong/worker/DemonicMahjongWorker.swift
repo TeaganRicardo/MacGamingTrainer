@@ -250,7 +250,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongProgression.CurrencyRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: SelectedWorkerCommand.setProfileCurrency.timeout)))
-        case .unlockPattern, .unlockAllPatterns:
+        case .unlockAllPatterns:
             let edit = try DemonicMahjongPatterns.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
@@ -258,12 +258,11 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongRoleUnlock.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
-        case .discoverSpiritCollection, .discoverRelicCollection, .discoverOfferingCollection,
-             .discoverTileCollection, .discoverAllCollections:
+        case .discoverAllCollections:
             let edit = try DemonicMahjongCollectionDiscovery.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
-        case .unlockSpiritAvailability, .unlockRelicAvailability, .unlockAllAvailability:
+        case .unlockAllAvailability:
             let edit = try DemonicMahjongEligibility.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
@@ -373,23 +372,6 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let mutation = try DemonicMahjongInventoryWorkbench.removeMutation(request.params)
             return reply(try session.mutate(mutation, requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)))
-        case .mapSpiritReplace:
-            let edit = try DemonicMahjongMapSpirits.ReplaceRequest(request.params)
-            guard edit.newId != 0 else { throw WorkerFailure.invalid("Missing Figurine replacement") }
-            return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
-        case .mapSpiritAcquire:
-            let edit = try DemonicMahjongMapSpirits.Request(request.params)
-            return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
-        case .mapOffering:
-            let edit = try DemonicMahjongMapOfferings.Request(request.params)
-            return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
-        case .mapRelic:
-            let edit = try DemonicMahjongMapRelics.Request(request.params)
-            return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
         case .refreshShop:
             let edit = try DemonicMahjongShop.RefreshRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -402,16 +384,6 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let edit = try DemonicMahjongMatch.ForceWinRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
-        case .removeSpirit:
-            if request.params["mapSpiritOwner"] != nil {
-                let edit = try DemonicMahjongMapSpirits.ReplaceRequest(request.params)
-                guard edit.newId == 0 else { throw WorkerFailure.invalid("Unexpected Figurine replacement") }
-                return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                    until: request.replyDeadline(timeout: command.timeout)))
-            }
-            let edit = try DemonicMahjongInventory.RemoveSpiritRequest(request.params)
-            return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: SelectedWorkerCommand.removeSpirit.timeout)))
         default: throw WorkerFailure.invalid("Unknown command")
         }
     }

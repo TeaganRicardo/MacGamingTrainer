@@ -160,7 +160,7 @@ final class HadesWorker: WorkerAdapter {
     }
 
     func dispatch(_ command: String, params: [String: Any], requestID: String) throws -> WorkerReply {
-        if command.hasPrefix("core.save.") || command.hasPrefix("save_editor_") {
+        if command.hasPrefix("save_editor_") {
             return WorkerReply(try saves.hades(command, params: params))
         }
         guard let action = SelectedWorkerCommand(rawValue: command) else {

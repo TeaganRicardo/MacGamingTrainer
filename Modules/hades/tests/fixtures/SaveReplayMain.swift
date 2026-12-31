@@ -88,13 +88,12 @@ final class SelectedWorkerAdapter: WorkerAdapter {
     }
 
     func response(_ request: WorkerInvocation) throws -> any WorkerResponse {
-        try dispatch(request.command, params: request.moduleParameters(), requestID: request.id).wireResponse
-    }
-
-    func dispatch(_ command: String, params: SaveObject, requestID: String) throws -> WorkerReply {
-        precondition(command.hasPrefix("save_editor_") || command.hasPrefix("core.save."))
-        try interrupted?.prepare(requestID)
-        return WorkerReply(try saves.hades(command, params: params))
+        try interrupted?.prepare(request.id)
+        if request.command.hasPrefix("core.save.") {
+            return try saves.service.managementReply(request.command, fields: request.params)
+        }
+        precondition(request.command.hasPrefix("save_editor_"))
+        return WorkerReply(try saves.hades(request.command, params: request.moduleParameters())).wireResponse
     }
 
     func close() { saves.editor.close() }

@@ -47,9 +47,6 @@ final class DaveTheDiverWorker: WorkerAdapter {
     func dispatch(_ command: String, params: [String: Any], requestID: String,
                   connectBy deadline: ContinuousClock.Instant) throws -> WorkerReply {
         do {
-            if command.hasPrefix("core.save.") {
-                return WorkerReply(try saves.managementResult(command, fields: params.mapValues(BackendValue.init)))
-            }
             guard let action = SelectedWorkerCommand(rawValue: command),
                   params.isEmpty || [.setFeature, .setValue, .setLock, .setGameSpeed, .setMultiplier, .setItemCount,
                                       .waterCrops, .ripenCrops, .breedFish].contains(action) else {
@@ -65,7 +62,6 @@ final class DaveTheDiverWorker: WorkerAdapter {
             // callable without a save scan while disconnected. The Workbench
             // refreshes with status and never schedules scene polls.
             case .observeScene: return live.observeScene()
-            case .resetDesired: return try live.resetDesired()
             case .observeItems: return try live.observeItems()
             case .disconnect, .disableAll, .quit, .setFeature, .setValue, .setLock, .setGameSpeed, .setMultiplier,
                  .setItemCount, .waterCrops, .ripenCrops, .breedFish:

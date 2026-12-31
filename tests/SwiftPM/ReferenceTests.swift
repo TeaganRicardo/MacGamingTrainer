@@ -472,7 +472,7 @@ final class ReferenceTests: XCTestCase {
         replies.expectedFulfillmentCount = requests.count
         var messages: [[String: Any]] = []
         try host.start(scriptURL: manifest, gameID: "reference_fixture",
-                       onMessage: { messages.append($0); replies.fulfill() },
+                       onReceipt: { messages.append(try! TrainerCore.TrainerJSON.object(with: $0.payload) as! [String: Any]); replies.fulfill() },
                        onProtocolError: { XCTFail($0) }, onStderr: { XCTFail($0) },
                        onTermination: { XCTAssertEqual($0, 0); ended.fulfill() })
         for (id, command, params) in requests {

@@ -52,7 +52,7 @@ final class LiesOfPWorker: WorkerAdapter {
         switch command {
         case .listProfiles, .saveProfile, .loadProfile, .deleteProfile, .manageNewerProfile:
             return try profile(command, request: request)
-        case .lockMultiplier, .lockErgo, .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setAttribute, .setCriticalRate, .setErgo, .querySelectedItem, .setSelectedItemCount, .queryHumanity, .stageHumanityIncrease, .increaseHumanity, .queryWheel, .stageWheelGrant, .grantWheel, .restoreSettings: break
+        case .lockMultiplier, .lockErgo, .setFeature, .setGameSpeed, .setErgoGain, .setDamageMultiplier, .setDefenseMultiplier, .setMovementMultiplier, .setPerfectGuardMultiplier, .setAttackSpeedMultiplier, .setEnemyAnimationMultiplier, .setWeightPenalty, .setCriticalRate, .setErgo, .querySelectedItem, .setSelectedItemCount, .queryHumanity, .stageHumanityIncrease, .increaseHumanity, .queryWheel, .stageWheelGrant, .grantWheel, .restoreSettings: break
         default:
             guard params.isEmpty else { throw WorkerFailure.invalid("unexpected parameters") }
         }
@@ -189,14 +189,6 @@ final class LiesOfPWorker: WorkerAdapter {
             settings.weightPenalty=enabled
             if observation.weightPending { settings.weightPenalty=false;throw weightCleanupFailure() }
             feedback=enabled ? (observation.weightActive == true ? .enabled : .deferred) : .disabled
-        case .setAttribute:
-            guard params.count == 2, case .string(let id)? = params["attribute"],
-                  LiesOfPSettings.attributeIDs.contains(id),
-                  params["value"]?.liesOfPCount(in: LiesOfPSettings.attributeRange) != nil else {
-                throw WorkerFailure("invalid_value", "liesOfP.error.attribute")
-            }
-            // A historical client receives a typed refusal for retired live buffs.
-            throw WorkerFailure("not_ready", "liesOfP.error.eventUnavailable")
         case .lockMultiplier:
             guard params.count == 2, case .string(let id)? = params["metric"],
                   case .bool(let locked)? = params["locked"],

@@ -95,7 +95,6 @@
     "liesOfP.error.changed": "The character has changed. Refresh before making another edit.",
     "liesOfP.error.connectionFailed": "Couldn’t connect. Refresh the game status and check Diagnostics.",
     "liesOfP.error.speed": "Enter a whole percentage from 25% to 300%.",
-    "liesOfP.error.attribute": "Unable to read the saved stat settings.",
     "liesOfP.error.ergo": "Enter a whole Ergo amount from 0 to 999,999,999.",
     "liesOfP.error.profileName": "Enter a valid profile name.",
     "liesOfP.error.profileMissing": "This profile no longer exists.",

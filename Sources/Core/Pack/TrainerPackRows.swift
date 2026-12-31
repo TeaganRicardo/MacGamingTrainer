@@ -29,7 +29,7 @@ struct TrainerPackRow: View {
         case .select:
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: reason ?? help) {
                 TrainerPackPicker(title: title, choices: model.choices(row.id), sorted: row.sorted,
-                                  selected: model.state?.controls[row.id]?.value,
+                                  selected: model.reportedControl(row.id)?.value,
                                   identifier: "trainer.select.\(row.id)", generation: generation, reason: reason) {
                     model.select($0, in: row, generation: generation)
                 }
@@ -55,7 +55,7 @@ struct TrainerPackRow: View {
             } else {
                 TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: intent.latched, helpText: hint,
                                          layout: inputs.first?.kind == .choice ? .pickerAction : .natural) {
-                    if inputs.isEmpty, let subject = model.state?.controls[row.id]?.subject {
+                    if inputs.isEmpty, let subject = model.reportedControl(row.id)?.subject {
                         Text(localization.label(of: subject).plainText)
                             .foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                             .accessibilityIdentifier("trainer.subject.\(row.id)")
@@ -141,13 +141,16 @@ struct TrainerPackPicker: View {
         private struct Key: Equatable {
             let language: TrainerPresentationLanguage
             let sorted: Bool
-            let selected: String?
-            // Canonically equivalent strings can have different byte counts.
-            // Grouped menu IDs include those counts even without a selection.
-            let groupByteCounts: [Int?]?
+            // Choice equality compares both group and ID byte-for-byte,
+            // including the group lengths used to form menu-local IDs.
             let choices: [WorkbenchState.Choice]
         }
-        private var last: (key: Key, entries: [TrainerPopupMenuEntry])?
+        struct Projection {
+            let grouped: Bool
+            let identities: [WorkbenchState.Choice.Identity]
+            var entries: [TrainerPopupMenuEntry]
+        }
+        private var last: (key: Key, selected: String?, menu: Projection)?
         private struct SortKey: Equatable {
             let name: String
             let id: String
@@ -156,47 +159,86 @@ struct TrainerPackPicker: View {
             let language: TrainerPresentationLanguage
             let keys: [SortKey]
             let indices: [Int]
+
+            /// Search removes choices without changing the source order.
+            /// Reuse the same sort for refinements and clearing the query.
+            func indices(for next: [SortKey]) -> [Int]? {
+                if next.count == keys.count { return next == keys ? indices : nil }
+                guard !next.isEmpty, next.count < keys.count else { return nil }
+                var positions = Array<Int?>(repeating: nil, count: keys.count)
+                var cursor = 0
+                for i in keys.indices where keys[i] == next[cursor] {
+                    positions[i] = cursor
+                    cursor += 1
+                    if cursor == next.count { return indices.compactMap { positions[$0] } }
+                }
+                return nil
+            }
         }
         private var orders: [SortOrder] = []
 
         @MainActor
-        func entries(_ picker: TrainerPackPicker, selected: String?, grouped: Bool) -> [TrainerPopupMenuEntry] {
-            let key = Key(language: picker.localization.language, sorted: picker.sorted, selected: selected,
-                          groupByteCounts: grouped ? picker.choices.map { $0.group?.utf8.count } : nil,
-                          choices: picker.choices)
-            if let last, key == last.key { return last.entries }
+        func projection(_ picker: TrainerPackPicker, current choice: WorkbenchState.Choice?) -> Projection {
+            let key = Key(language: picker.localization.language, sorted: picker.sorted, choices: picker.choices)
+            if var last, key == last.key {
+                let selected = choice.map { picker.menuID($0, grouped: last.menu.grouped) }
+                if last.selected != selected {
+                    last.selected = selected
+                    last.menu.entries = Self.select(selected, in: last.menu.entries)
+                    self.last = last
+                }
+                return last.menu
+            }
+            let grouped = Set(picker.choices.map(\.id)).count != picker.choices.count
+            let selected = choice.map { picker.menuID($0, grouped: grouped) }
             // Each heading sorts independently. Check the previous order at
             // the same position and drop any sections that disappeared.
             let previous = orders
             var current: [SortOrder] = []
             let result = picker.entries(selected, grouped: grouped) { choices in
                 let index = current.count
-                let order = Self.order(choices, using: picker.localization,
-                                       reusing: index < previous.count ? previous[index] : nil)
+                let (order, indices) = Self.order(choices, using: picker.localization,
+                                                  reusing: index < previous.count ? previous[index] : nil)
                 current.append(order)
-                return order.indices.map { choices[$0] }
+                return indices.map { choices[$0] }
             }
             orders = current
             let literal = picker.choices.allSatisfy {
                 $0.title == nil && $0.section == nil && $0.detail?.isEmpty != false && $0.warnings?.isEmpty != false
             }
-            last = literal ? (key, result) : nil
-            return result
+            let menu = Projection(grouped: grouped, identities: picker.choices.map(\.identity), entries: result)
+            last = literal ? (key, selected, menu) : nil
+            return menu
         }
 
-        /// Changing a detail, warning or selection still uses fresh options.
+        /// A new selection can reuse literal labels, grouping and sort order.
+        private static func select(_ selected: String?, in entries: [TrainerPopupMenuEntry]) -> [TrainerPopupMenuEntry] {
+            entries.map { entry in
+                switch entry {
+                case let .item(id, label, enabled, checked, help) where checked != (id == selected):
+                    .item(id: id, label: label, enabled: enabled, selected: id == selected, toolTip: help)
+                case let .submenu(label, enabled, children):
+                    .submenu(label: label, enabled: enabled, entries: select(selected, in: children))
+                default: entry
+                }
+            }
+        }
+
+        /// Changing a detail or warning still uses fresh options.
         /// Only their order depends on the localized name and ID sequence.
         @MainActor
         private static func order(_ choices: [WorkbenchState.Choice], using strings: TrainerLocalizationStore,
-                                  reusing order: SortOrder?) -> SortOrder {
+                                  reusing order: SortOrder?) -> (SortOrder, [Int]) {
             let keys = choices.map { SortKey(name: strings.name(of: $0), id: $0.id) }
-            if let order, order.language == strings.language, order.keys == keys { return order }
+            if let order, order.language == strings.language, let indices = order.indices(for: keys) {
+                return (order, indices)
+            }
             let locale = Locale(identifier: strings.language.rawValue)
             let indices = keys.indices.sorted { lhs, rhs in
                 let result = keys[lhs].name.compare(keys[rhs].name, options: [.caseInsensitive, .numeric], locale: locale)
                 return result == .orderedSame ? keys[lhs].id < keys[rhs].id : result == .orderedAscending
             }
-            return SortOrder(language: strings.language, keys: keys, indices: indices)
+            return (SortOrder(language: strings.language, keys: keys, indices: indices), indices)
         }
     }
 
@@ -214,13 +256,14 @@ struct TrainerPackPicker: View {
 
     var body: some View {
         let current = selectedChoice
-        let groupedKeys = Set(choices.map(\.id)).count != choices.count
+        let menu = menuCache.projection(self, current: current)
+        let groupedKeys = menu.grouped
         let hasDescription = current?.help?[localization.language.rawValue]?.isEmpty == false
         TrainerNestedPopupButton(
             title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
-            entries: menuCache.entries(self, selected: current.map { menuID($0, grouped: groupedKeys) }, grouped: groupedKeys),
+            entries: menu.entries,
             menuTitle: title, accessibilityIdentifier: identifier, toolTip: hasDescription ? nil : reason,
-            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: choices.map(\.identity)),
+            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: menu.identities),
             onSelect: { id in
                 // AppKit can retain a canonically equivalent string. Dispatch
                 // the Worker's current bytes and keep grouped keys menu-local.
@@ -573,7 +616,7 @@ private struct TrainerPackPercentRow: View {
             title: localization.string(row.title), identifier: "trainer.percent.\(row.id)", icon: .declared(row.icon),
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
             hasOverride: !reading.isEmpty, enabled: reason == nil,
-            nativeLabel: value == nil && model.state?.controls[row.id]?.value != .null ? "—" : localization.localized("host.percent.native"),
+            nativeLabel: value == nil && model.reportedControl(row.id)?.value != .null ? "—" : localization.localized("host.percent.native"),
             resetLabel: localization.localized("host.percent.restoreNative"),
             probabilityHelp: reason ?? row.help.map { localization.string($0) } ?? "",
             onEditingChanged: { active in
@@ -661,7 +704,7 @@ private struct TrainerPackOptionToggleRow: View {
                 VStack(alignment: .leading, spacing: 4) { ForEach(toggles, content: checkbox) }
             }
             TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
-                              selected: model.state?.controls[picker.id]?.value,
+                              selected: model.reportedControl(picker.id)?.value,
                               identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
                 model.select(choice, in: picker, generation: pickerGeneration)
             }

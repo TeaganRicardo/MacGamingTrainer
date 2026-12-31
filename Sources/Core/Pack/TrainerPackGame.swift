@@ -26,11 +26,25 @@ enum TrainerPackGame {
                                             "diagnostics": ["host.diagnostics.export"] + (model.workbench.management?.diagnostics.map { [$0.help] } ?? [])])
             }
         ) { query, localization in
+            // Many controls in a section share keys. Keep these lookups local
+            // to this search so replacement module text is visible immediately.
+            var aliases: [Data: [String]] = [:]
             let terms: (String) -> [String] = { key in
-                TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                let id = Data(key.utf8)
+                if let resolved = aliases[id] { return resolved }
+                let resolved = TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
+                aliases[id] = resolved
+                return resolved
+            }
+            var details: [String: String] = [:]
+            let detail: (GamePackWorkbench.Section) -> String = { section in
+                if let value = details[section.id] { return value }
+                let value = localization.string(section.title)
+                details[section.id] = value
+                return value
             }
             let declared: [TrainerWorkbenchSearchCatalog.Result] = TrainerPackSearchEntry.matches(
-                query, workbench: model.workbench, resolving: terms
+                query, workbench: model.workbench, index: model.searchIndex, resolving: terms
             ).map { entry in
                 let reason: TrainerTextToken?
                 switch entry.source {
@@ -43,16 +57,16 @@ enum TrainerPackGame {
                 case .navigation: reason = nil
                 }
                 return .init(id: "control." + entry.id, title: localization.string(entry.title),
-                             detail: localization.string(entry.section.title), icon: .declared(entry.icon), sectionID: entry.section.id,
+                             detail: detail(entry.section), icon: .declared(entry.icon), sectionID: entry.section.id,
                              isAvailable: reason == nil, canNavigate: true,
                              unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
             }
             let individual = TrainerPackSearchEntry.resources(
-                query, workbench: model.workbench, catalog: model.resourceCatalog, resolving: terms
+                query, workbench: model.workbench, index: model.searchIndex, catalog: model.resourceCatalog, resolving: terms
             ).map { match -> TrainerWorkbenchSearchCatalog.Result in
                 let reason = model.resourceIssue(match.editor, item: match.item.id)
                 return .init(id: match.id, title: match.item.names[localization.language.rawValue]!,
-                             detail: localization.string(match.section.title), icon: .declared(match.item.icon ?? match.editor.icon),
+                             detail: detail(match.section), icon: .declared(match.item.icon ?? match.editor.icon),
                              sectionID: match.section.id, isAvailable: reason == nil, canNavigate: true,
                              unavailableReason: reason.map { localization.string($0) },
                              onNavigate: { model.revealResource(match.editor, item: match.item.id) })
