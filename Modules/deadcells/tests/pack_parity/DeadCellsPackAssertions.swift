@@ -7,14 +7,6 @@ import TrainerCore
 /// the four-pack residency journey. Neither starts nor attaches to a game.
 @MainActor
 enum DeadCellsPackAssertions {
-    private static let speedKey = "deadcells.shortcut.decreaseGameSpeed"
-    private static let layoutKey = "deadcells.shortcut.layoutVersion"
-    private static let legacySpeed = HotkeyChord(keyCode: 99, modifiers: HotkeyChord.commandModifier, keyLabel: "F3")
-
-    static func prepareDefaults(_ defaults: UserDefaults) {
-        defaults.set(legacySpeed.payload, forKey: speedKey)
-    }
-
     private static func fail(_ text: String) -> Never {
         fputs("FAIL [deadcells]: \(text)\n", stderr)
         exit(1)
@@ -30,7 +22,7 @@ enum DeadCellsPackAssertions {
     }
 
     static func run(home: URL, context: TrainerPackContext,
-                    localization: TrainerLocalizationStore, defaults: UserDefaults,
+                    localization: TrainerLocalizationStore,
                     control: (String) -> NativeAccessibilityControl?, text: (String) -> Bool) throws {
         let model = context.model
         let save = home.appendingPathComponent("Library/Application Support/Steam/steamapps/common/Dead Cells/save/user_0.dat")
@@ -46,29 +38,14 @@ enum DeadCellsPackAssertions {
               model.workbench.sections.map(\.id) == ["values", "common", "runActions", "mutations", "equipment", "progression", "management"] else {
             fail("Missing or fabricated baseline readings: \(String(describing: model.state))")
         }
-        let expectedOrder = [
+        let released: Set = [
             "invincibility", "infiniteHealth", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible",
-            "infiniteGold", "infiniteCells", "noMalaise", "freezeTimer", "decreaseGameSpeed", "increaseGameSpeed",
-            "infiniteFlasks", "unlimitedJumps", "revealHidden", "oneHitKills", "noKnockback", "freeMovement",
-            "ignoreDoorConditions", "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap",
-            "activateTeleporters", "refreshShop", "teleportToExit", "restockShop", "disableAll",
+            "infiniteGold", "infiniteCells", "noMalaise", "freezeTimer", "infiniteFlasks", "unlimitedJumps",
+            "revealHidden", "oneHitKills", "noKnockback", "freeMovement", "ignoreDoorConditions", "refillFlasks",
+            "liftCurse", "clearMalaise", "addScroll", "revealMap", "activateTeleporters", "refreshShop",
+            "teleportToExit", "restockShop",
         ]
-        guard model.shortcuts.entries.map(\.action.rawValue) == expectedOrder else { fail("Shortcut order or identities changed") }
-        let dedicated = ["decreaseGameSpeed": TrainerHotkeyLayout.decreaseSpeedChord,
-                         "increaseGameSpeed": TrainerHotkeyLayout.increaseSpeedChord,
-                         "disableAll": TrainerHotkeyLayout.disableAllChord]
-        let oldDefaults = TrainerHotkeyLayout.defaultLayout(
-            orderedActions: expectedOrder.filter { dedicated[$0] == nil }, dedicated: dedicated)
-        guard expectedOrder.filter({ $0 != "decreaseGameSpeed" }).allSatisfy({ model.shortcutText($0) == oldDefaults[$0]?.displayText }),
-              model.shortcutText("decreaseGameSpeed") == legacySpeed.displayText,
-              defaults.integer(forKey: layoutKey) == 1 else { fail("The legacy shortcut layout or saved override changed") }
-        defaults.set(2, forKey: layoutKey)
-        guard model.setShortcut("decreaseGameSpeed", chord: legacySpeed) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
-              defaults.integer(forKey: layoutKey) == 2,
-              HotkeyChord(payload: defaults.object(forKey: speedKey) as Any) == legacySpeed else {
-            fail("A future shortcut layout was changed")
-        }
-        defaults.set(1, forKey: layoutKey)
+        guard released.isSubset(of: model.shortcuts.entries.map(\.action.rawValue)) else { fail("A released control lost its shortcut") }
         wait("the original Health card") { text("Health") }
         press("trainer.lock.infiniteHealth")
         wait("the acknowledged offline lock") { value("infiniteHealth") == .bool(true) }

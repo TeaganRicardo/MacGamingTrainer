@@ -47,7 +47,16 @@ class CurrentPackDeclarations(unittest.TestCase):
             result = check()
             self.assertEqual(result.returncode, 0, result.stderr)
             workbench = module / "workbench.json"
-            plan = json.loads(workbench.read_bytes())
+            original = workbench.read_bytes()
+            plan = json.loads(original)
+            # Built packs may keep the released shortcut order. A source may not declare it again.
+            plan["shortcuts"] = {"slots": ["enabled", "addGold", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],
+                                 "storageVersion": 1}
+            workbench.write_text(json.dumps(plan))
+            result = check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("reference_pack: remove shortcuts.slots, storageVersion and actionPrefix.", result.stderr)
+            plan = json.loads(original)
             plan["sections"][0]["groups"][0]["metrics"][0]["title"] = "referencePack.missing"
             workbench.write_text(json.dumps(plan))
             result = check()

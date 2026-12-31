@@ -90,20 +90,16 @@ package final class TrainerPackLibrary: ObservableObject {
     private var scanAgain = false
     private var pendingReconcile = false
     private var logged: Set<String> = []
-    /// Keeps the shortcuts of every pack.
-    private let defaults: UserDefaults
-    private let protectedShortcutNamespaces: Set<String>
+    /// Each game's shortcut changes until the App closes.
+    private var shortcutDrafts: [String: TrainerShortcutDraft] = [:]
     /// How long a new version has to greet the Host before the previous one returns.
     private let trialSeconds: TimeInterval
 
     package init(application: TrainerApplicationCoordinator, store: TrainerPackStore = TrainerPackStore(),
-                 defaults: UserDefaults = .standard, trialSeconds: TimeInterval = 15,
-                 protectedShortcutNamespaces: Set<String> = [],
+                 trialSeconds: TimeInterval = 15,
                  log: @escaping (String) -> Void = { NSLog("%@", $0) }) {
         self.application = application
         self.store = store
-        self.defaults = defaults
-        self.protectedShortcutNamespaces = protectedShortcutNamespaces
         self.trialSeconds = trialSeconds
         self.log = log
     }
@@ -280,7 +276,7 @@ package final class TrainerPackLibrary: ObservableObject {
             let version = last.version
             if items.contains(where: { belongs($0, to: id, named: version.item) })
                 || version.holdsGameCode && TrainerTargetProcessMonitor(version.manifest).isRunning {
-                do { guard try open(version, pack(version), allowShortcutPersistence: !last.onTrial) else { continue } }
+                do { guard try open(version, pack(version), onTrial: last.onTrial) else { continue } }
                 catch { fail(version.fingerprint, version.item, error); continue }
                 records[id] = last.record
                 if last.onTrial { tryOut(id, returningTo: last.previous) }
@@ -385,7 +381,7 @@ package final class TrainerPackLibrary: ObservableObject {
         do {
             let next = try store.prepare(candidate), pack = try pack(next)
             records[id] = try store.recordTrial(next, previous: nil)
-            if open(next, pack, allowShortcutPersistence: false) { tryOut(id, returningTo: nil) }
+            if open(next, pack, onTrial: true) { tryOut(id, returningTo: nil) }
         } catch { fail(candidate.fingerprint, candidate.item, error) }
     }
 
@@ -398,11 +394,17 @@ package final class TrainerPackLibrary: ObservableObject {
         return pack
     }
 
-    private func open(_ version: TrainerPackStore.Version, _ pack: TrainerGamePack, allowShortcutPersistence: Bool) -> Bool {
+    /// A version on trial edits a copy, which replaces the game's draft only when the version is accepted.
+    private func shortcutDraft(_ id: String, onTrial: Bool) -> TrainerShortcutDraft {
+        if onTrial { return TrainerShortcutDraft(payload: shortcutDrafts[id]?.payload ?? [:]) }
+        let draft = shortcutDrafts[id] ?? TrainerShortcutDraft()
+        shortcutDrafts[id] = draft
+        return draft
+    }
+
+    private func open(_ version: TrainerPackStore.Version, _ pack: TrainerGamePack, onTrial: Bool) -> Bool {
         let id = version.manifest.id
-        if let refusal = application.addGame(TrainerModuleVersion(pack, defaults: defaults,
-            shortcutStorageAllowed: !protectedShortcutNamespaces.contains(id),
-            allowShortcutPersistence: allowShortcutPersistence)) {
+        if let refusal = application.addGame(TrainerModuleVersion(pack, shortcutDraft: self.shortcutDraft(id, onTrial: onTrial))) {
             log("Game pack \(version.item) not opened: \(id) \(version.manifest.packVersion), \(refusal).")
             return false
         }
@@ -421,7 +423,7 @@ package final class TrainerPackLibrary: ObservableObject {
         let replaced = records[id]!
         do {
             let next = try store.prepare(candidate), pack = try pack(next)
-            change(id, to: pack, "updated from \(current.name) to \(next.name)", allowShortcutPersistence: false, record: { [self] in
+            change(id, to: pack, "updated from \(current.name) to \(next.name)", onTrial: true, record: { [self] in
                 do { records[id] = try store.recordTrial(next, previous: previous, replacing: replaced); return true }
                 catch { fail(candidate.fingerprint, candidate.item, error); return false }
             }) { [self] in
@@ -432,12 +434,11 @@ package final class TrainerPackLibrary: ObservableObject {
     }
 
     /// The new version may reach the game as soon as it opens, so `record` comes first.
-    private func change(_ id: String, to pack: TrainerGamePack, _ done: String, allowShortcutPersistence: Bool,
+    private func change(_ id: String, to pack: TrainerGamePack, _ done: String, onTrial: Bool,
                         record: @escaping () -> Bool, completion: @escaping () -> Void) {
         changing = true
-        application.replaceGame(with: TrainerModuleVersion(pack, defaults: defaults,
-            shortcutStorageAllowed: !protectedShortcutNamespaces.contains(id),
-            allowShortcutPersistence: allowShortcutPersistence), record: record) { [self] refusal in
+        application.replaceGame(with: TrainerModuleVersion(pack, shortcutDraft: self.shortcutDraft(id, onTrial: onTrial)),
+                                record: record) { [self] refusal in
             changing = false
             if let refusal {
                 if refusal != .notRecorded { log("Game pack \(id) not \(done): \(refusal).") }
@@ -502,9 +503,7 @@ package final class TrainerPackLibrary: ObservableObject {
             logOnce("Game pack \(id) \(version.name) still recorded as on trial: \(error.localizedDescription)")
             return
         }
-        if !protectedShortcutNamespaces.contains(id) {
-            (application.context(id: id) as? TrainerPackContext)?.model.activateShortcutPersistence(defaults: defaults)
-        }
+        if let context = application.context(id: id) as? TrainerPackContext { shortcutDrafts[id] = context.model.shortcutDraft }
         endTrial(for: id)
         collectCopies(id)
     }
@@ -522,7 +521,7 @@ package final class TrainerPackLibrary: ObservableObject {
             return
         }
         let replaced = records[id]!
-        change(id, to: pack, "returned to \(previous.name)", allowShortcutPersistence: true, record: { [self] in
+        change(id, to: pack, "returned to \(previous.name)", onTrial: false, record: { [self] in
             do { records[id] = try store.recordActive(previous, replacing: replaced); return true } catch { wait(error.localizedDescription); return false }
         }) { [self] in
             active[id] = previous

@@ -57,34 +57,6 @@
     ]
   },
   "shortcuts": {
-    "storageVersion": 1,
-    "actionPrefix": "shortcut.",
-    "slots": [
-      "oxygen",
-      "damage",
-      "ammo",
-      "infiniteDrones",
-      "infiniteTraps",
-      "weightless",
-      "stealth",
-      "perfectCatch",
-      null,
-      "autoHarpoon",
-      "freezeFish",
-      "infiniteItems",
-      "infiniteWasabi",
-      "infiniteStamina",
-      "patientCustomers",
-      "perfectServiceResult",
-      "fishFarmIgnoreDensity",
-      "moneyMultiplier",
-      "itemMultiplier",
-      "noMaterialConsume",
-      "keepMenuPortions",
-      "decreaseGameSpeed",
-      "increaseGameSpeed",
-      "disableAll"
-    ],
     "aliases": {
       "infiniteBattery": "infiniteItems"
     },

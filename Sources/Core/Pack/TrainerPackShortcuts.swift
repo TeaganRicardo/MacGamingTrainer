@@ -1,6 +1,6 @@
 import Foundation
 
-/// A shortcut is stored under the ID of its row or the name Core reserves for it.
+/// A Profile stores a shortcut under the ID of its row or the name Core reserves for it.
 struct TrainerPackShortcut: RawRepresentable, Hashable {
     let rawValue: String
     init(rawValue: String) { self.rawValue = rawValue }
@@ -29,7 +29,7 @@ struct TrainerPackShortcuts {
     private let profileDefaults: [[String: HotkeyChord]]
     private let completeProfiles: [[String]]
 
-    init(_ workbench: GamePackWorkbench, gameID: String, defaults: UserDefaults, storageAllowed: Bool = true, allowPersistence: Bool = true) {
+    init(_ workbench: GamePackWorkbench) {
         var entries: [Entry] = []
         var dedicated: [TrainerPackShortcut: HotkeyChord] = [:], locked: [TrainerPackShortcut: HotkeyChord] = [:]
         for row in workbench.rows {
@@ -53,45 +53,28 @@ struct TrainerPackShortcuts {
             dedicated[action] = TrainerHotkeyLayout.disableAllChord
             locked[action] = TrainerHotkeyLayout.disableAllChord
         }
-        if let layout = workbench.shortcuts {
-            let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.action.rawValue, $0) })
-            entries = layout.slots.compactMap { $0.flatMap { byID[$0] } }
-            let actions = entries.map(\.action)
-            let slots = layout.slots.map { $0.map(TrainerPackShortcut.init(rawValue:)) }
-            let aliasMap = layout.aliases.mapValues(TrainerPackShortcut.init(rawValue:))
-            aliases = aliasMap
-            let legacyTables = layout.legacyProfileDefaults.map { table in table.mapValues {
-                HotkeyChord(keyCode: $0.keyCode, modifiers: $0.modifiers, keyLabel: $0.keyLabel)
-            } }
-            profileDefaults = legacyTables.map { table in
-                var canonical = table
-                for old in aliasMap.keys.sorted() {
-                    let action = aliasMap[old]!
-                    if canonical[action.rawValue] == nil { canonical[action.rawValue] = table[old] }
-                }
-                return canonical
+        let actions = entries.map(\.action), declared = workbench.shortcuts
+        let aliasMap = (declared?.aliases ?? [:]).mapValues(TrainerPackShortcut.init(rawValue:))
+        let legacyTables = (declared?.legacyProfileDefaults ?? []).map { table in table.mapValues {
+            HotkeyChord(keyCode: $0.keyCode, modifiers: $0.modifiers, keyLabel: $0.keyLabel)
+        } }
+        aliases = aliasMap
+        profileDefaults = legacyTables.map { table in
+            var canonical = table
+            for old in aliasMap.keys.sorted() {
+                let action = aliasMap[old]!
+                if canonical[action.rawValue] == nil { canonical[action.rawValue] = table[old] }
             }
-            let known = Set(actions.map(\.rawValue))
-            completeProfiles = legacyTables.flatMap { table in
-                let raw = table.keys.filter { known.contains($0) || aliasMap[$0] != nil }.sorted()
-                return [raw, raw.map { aliasMap[$0]?.rawValue ?? $0 }]
-            }
-            var vacancies = [HotkeyChord]()
-            let defaultsByAction = TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated) { vacancies.append($0) }
-            store = TrainerShortcutStore(orderedActions: actions,
-                defaultLayout: defaultsByAction, lockedActions: locked, vacancies: vacancies,
-                moduleID: gameID, defaults: defaults, storageVersion: layout.storageVersion, actionPrefix: layout.actionPrefix,
-                aliases: aliasMap, retired: layout.retired, storageAllowed: storageAllowed, allowPersistence: allowPersistence)
-        } else {
-            let actions = entries.map(\.action)
-            aliases = [:]
-            profileDefaults = []
-            completeProfiles = []
-            store = TrainerShortcutStore(
-                orderedActions: actions, defaultLayout: TrainerHotkeyLayout.defaultLayout(orderedActions: actions, dedicated: dedicated),
-                lockedActions: locked, storage: TrainerShortcutStorage(moduleID: gameID, defaults: defaults, storageAllowed: storageAllowed, allowPersistence: allowPersistence)
-            )
+            return canonical
         }
+        let known = Set(actions.map(\.rawValue))
+        completeProfiles = legacyTables.flatMap { table in
+            let raw = table.keys.filter { known.contains($0) || aliasMap[$0] != nil }.sorted()
+            return [raw, raw.map { aliasMap[$0]?.rawValue ?? $0 }]
+        }
+        store = TrainerShortcutStore(
+            orderedActions: actions, defaultLayout: TrainerHotkeyLayout.defaultLayout(orderedActions: actions, dedicated: dedicated),
+            lockedActions: locked)
         self.entries = entries
     }
 

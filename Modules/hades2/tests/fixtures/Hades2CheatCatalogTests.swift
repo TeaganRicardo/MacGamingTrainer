@@ -76,8 +76,7 @@ final class FixtureContracts: XCTestCase {
                 }
             }
         }
-        var shortcuts = TrainerPackShortcuts(workbench,gameID:"hades2",defaults:InMemoryDefaults())
-        XCTAssertEqual(shortcuts.entries.map(\.action.rawValue),layout.slots.compactMap{$0})
+        var shortcuts = TrainerPackShortcuts(workbench)
         let expectedShortcutIDs = Set(expected.definitions.compactMap(\.shortcutId)).union(["decreaseGameSpeed","increaseGameSpeed"])
         XCTAssertEqual(Set(shortcuts.entries.map(\.action.rawValue)),expectedShortcutIDs)
         let canonical: [String:Any] = ["keyCode":14,"modifiers":6144,"keyLabel":"E"]

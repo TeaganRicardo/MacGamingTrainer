@@ -118,7 +118,7 @@ import AppKit
         let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(contentsOf: module.appendingPathComponent("workbench.json")))
         let commands = try JSONDecoder().decode([TrainerCommandRule].self, from: Data(contentsOf: module.appendingPathComponent("commands.json")))
         let gameModel = TrainerPackModel(workbench: workbench, commands: try TrainerCommandAdmissionTable(packCommands: commands),
-                                         services: services, defaults: InMemoryDefaults())
+                                         services: services)
         let windows = TrainerToolWindowStore()
         defer { windows.closeAll() }
         let actions = windows.actions(localization: localization, theme: .standard)

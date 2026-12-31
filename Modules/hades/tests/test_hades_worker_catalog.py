@@ -208,11 +208,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     print("hades_worker_catalog_ok")
 
 
-# These assertions exercise the Host's actual installed shortcuts and search.
+# These assertions exercise the Host's actual declared shortcuts and search.
 fixtures = Path(__file__).with_name("fixtures")
 os.environ["MGT_HADES_PACK_FIXTURE_ROOT"] = str(ROOT / "Modules/hades")
 run_offline_xctest(
     "hades_declared_host_controls", core=True, test_class="HadesHostTests",
-    test_sources=[ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                  fixtures / "DeclaredHadesWorkbench.swift", fixtures / "HadesHostTests.swift"],
+    test_sources=[fixtures / "DeclaredHadesWorkbench.swift", fixtures / "HadesHostTests.swift"],
 )

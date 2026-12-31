@@ -13,7 +13,7 @@ Every page follows this order:
 3. Game sections, with short titles (about 1–3 English words or 2–6 Chinese characters).
 4. **Game Management** (`host.section.management`), last and `separated`.
 
-A duplicated control must share its name and state (`feature` links a card to a toggle). Defaults follow page order or `shortcuts.slots`; prioritize mid-fight switches in the first ten positions (`⌃⌥1`–`⌃⌥0`). Speed has its own pair. Keys are physical; Disable All has one fixed global binding (`⌃⌥⌫`). Preserve released bindings through [shortcut declarations](game-pack-workbench.md#shortcuts); leave unreadable/newer storage untouched and report `storageUnavailable`.
+A duplicated control must share its name and state (`feature` links a card to a toggle). Default keys follow page order, so put mid-fight switches in the first ten positions (`⌃⌥1`–`⌃⌥0`). Speed has its own pair. Keys are physical; Disable All has one fixed global binding (`⌃⌥⌫`). Assigning keys in use swaps the two controls. Changes last until the App closes; only an explicitly saved Profile keeps them. See the [shortcut contract](game-pack-workbench.md#shortcuts).
 
 ### What to show
 

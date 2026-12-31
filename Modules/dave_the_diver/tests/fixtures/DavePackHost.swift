@@ -91,7 +91,6 @@ private func requestCount(_ log: URL, _ command: String, sink: TrainerLogSink) t
     func control(_ id: String) -> WorkbenchState.Control? { actual.state?.controls[id] }
     func row(_ id: String) -> Row { actual.workbench.rows.first { $0.id == id }! }
     func metric(_ field: Field) -> Metric { metrics.first { $0.id == field.rawValue }! }
-    func chord(_ id: String) -> HotkeyChord { actual.shortcuts.store.chord(.init(rawValue: id)) }
     func desired(_ id: String) -> Bool { control(id)?.value == .bool(true) }
     func editorText(_ field: Field) -> String { row(field.rawValue).speedField.editable(actual.number(field.rawValue)!) }
     func featurePresentation(_ row: Row) -> TrainerFeaturePresentation { actual.togglePresentation(row) }
@@ -153,7 +152,7 @@ private struct DavePackHost {
             let logSink = TrainerLogSink(url: log)
             let context = TrainerPackContext(identity: pack.identity, session: session,
                 logSink: logSink, targetMonitor: monitor, localization: localization,
-                makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: InMemoryDefaults()) })
+                makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0) })
             defer { session.stop() }
             let model = DavePackProbe(context: context)
             if args.last == "numeric" {
@@ -221,8 +220,6 @@ private struct DavePackHost {
             waitForPack("faster") { model.editorText(.gameSpeed) == "110" && model.ready }
             model.performShortcut("decreaseGameSpeed")
             waitForPack("normal") { model.values[.gameSpeed] == 1 && model.ready }
-            precondition(model.chord("disableAll") == TrainerHotkeyLayout.disableAllChord)
-            precondition(model.chord("increaseGameSpeed").keyCode == 24 && model.chord("decreaseGameSpeed").keyCode == 27)
             model.performShortcut("infiniteDrones")
             waitForPack("drones") { model.active == ["infiniteDrones"] && model.ready }
             model.performShortcut("infiniteTraps")
@@ -610,7 +607,7 @@ private struct DavePackHost {
         let monitor = TrainerTargetProcessMonitor(snapshot: { .init(isRunning: false, launchGeneration: 0) })
         let context = TrainerPackContext(identity: pack.identity, session: session,
             logSink: TrainerLogSink(url: log), targetMonitor: monitor, localization: localization,
-            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: InMemoryDefaults()) })
+            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0) })
         defer { session.stop() }
         let model = context.model, manager = context.saveManager
         waitForPack("actual offline pack inventory") { model.state != nil && model.transportActionsEnabled }

@@ -34,33 +34,6 @@
     },
     "refreshAfterSaveRestore": true
   },
-  "shortcuts": {
-    "storageVersion": 1,
-    "slots": [
-      "infiniteHealth",
-      "infiniteSoul",
-      "infiniteGold",
-      "infiniteDraws",
-      "infiniteWinSlots",
-      "keepOfferings",
-      "opponentNoScore",
-      "decreaseGameSpeed",
-      "increaseGameSpeed",
-      "autoWin",
-      "clearCorpsePoison",
-      "oneHealthChallenge",
-      "nextEvent",
-      "refreshShop",
-      "chooseShopStock",
-      "infiniteAltarRerolls",
-      "forceAltarReroll",
-      "nextPlayerDraw",
-      "addHandTile",
-      "addDeckTile",
-      "freeMetaPurchases",
-      "disableAll"
-    ]
-  },
   "sections": [
     {
       "id": "values",

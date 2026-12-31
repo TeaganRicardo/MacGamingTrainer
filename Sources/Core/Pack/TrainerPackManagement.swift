@@ -70,7 +70,7 @@ extension TrainerPackModel {
         retireEdits()
         let outcome = shortcuts.applyProfile(values)
         management.profileWarning = outcome.warningToken
-        if outcome == .applied { installShortcuts() }
+        if outcome == .applied { shortcutsChanged() }
     }
 
     /// Why one of Core's own sheets cannot send this command now.

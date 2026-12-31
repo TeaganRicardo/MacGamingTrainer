@@ -120,8 +120,8 @@ package struct HotkeyChord: Equatable {
 }
 
 
-/// Shared physical-key reservation and visible-order allocation. Modules own
-/// action identities, persistence and migrations; Core owns this pure policy.
+/// Shared physical-key reservation and page-order allocation. Modules own
+/// action identities; Core owns this pure policy.
 package enum TrainerHotkeyLayout {
     package static let decreaseSpeedChord = HotkeyChord(
         keyCode: 27, modifiers: HotkeyChord.controlModifier | HotkeyChord.optionModifier, keyLabel: "−")
@@ -170,29 +170,12 @@ package enum TrainerHotkeyLayout {
         return result
     }
 
-    /// A null slot consumes its physical chord but is not registered as an action.
-    package static func explicitLayout<Action: Hashable>(
-        slots: [Action?], dedicated: [Action: HotkeyChord],
-        onVacancy: (HotkeyChord) -> Void = { _ in }
-    ) -> [Action: HotkeyChord] {
-        var result = dedicated
-        var used = Set(dedicated.values.map(identity))
-        var slot = 0
-        for action in slots {
-            if let action, dedicated[action] != nil { continue }
-            while let chord = HotkeyChord.defaultShortcut(index: slot) {
-                slot += 1
-                guard used.insert(identity(chord)).inserted else { continue }
-                if let action { result[action] = chord } else { onVacancy(chord) }
-                break
-            }
-        }
-        return result
-    }
-
+    /// An action whose default is taken gets the keys `keeping` names while
+    /// they are free, or else the next free ones.
     package static func resolvedLayout<Action: Hashable>(
         orderedActions: [Action], defaults: [Action: HotkeyChord],
-        overrides: [Action: HotkeyChord], locked: [Action: HotkeyChord], vacancies: [HotkeyChord] = []
+        overrides: [Action: HotkeyChord], locked: [Action: HotkeyChord],
+        keeping current: [Action: HotkeyChord] = [:]
     ) -> [Action: HotkeyChord] {
         var result = locked
         var used = Set(locked.values.map(identity))
@@ -204,7 +187,7 @@ package enum TrainerHotkeyLayout {
 
         // Keep every unaffected default before moving a displaced action.
         // An early collision must not move the rest of the player's keys.
-        var displaced = ArraySlice<Action>()
+        var displaced = [Action]()
         for action in orderedActions where result[action] == nil {
             if let value = defaults[action], used.insert(identity(value)).inserted {
                 result[action] = value
@@ -212,21 +195,18 @@ package enum TrainerHotkeyLayout {
                 displaced.append(action)
             }
         }
-        guard !displaced.isEmpty else { return result }
-        let gaps = Set(vacancies.map(identity))
-        var index = 0
-        while let candidate = HotkeyChord.defaultShortcut(index: index) {
-            index += 1
-            let key = identity(candidate)
-            guard !gaps.contains(key), !used.contains(key) else { continue }
-            result[displaced.removeFirst()] = candidate
-            if displaced.isEmpty { return result }
+        for action in displaced {
+            if let value = current[action], used.insert(identity(value)).inserted { result[action] = value }
         }
-        // Even an entirely declared bank can lose a key to a custom
-        // speed binding. Use a vacancy only if there is no other free key.
-        for gap in vacancies where used.insert(identity(gap)).inserted {
-            result[displaced.removeFirst()] = gap
-            if displaced.isEmpty { break }
+        var index = 0
+        for action in displaced where result[action] == nil {
+            while let candidate = HotkeyChord.defaultShortcut(index: index) {
+                index += 1
+                if used.insert(identity(candidate)).inserted {
+                    result[action] = candidate
+                    break
+                }
+            }
         }
         return result
     }

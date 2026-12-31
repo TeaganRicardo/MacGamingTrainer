@@ -5,15 +5,6 @@ import TrainerCore
 /// Actual standalone Hades II Worker, detached. `Hades2PackLiveJourney` mounts it on a scripted game.
 @MainActor
 enum Hades2PackParity: MountedPackParityOwner {
-    static func prepareDefaults(_ defaults: UserDefaults) {
-        defaults.set(6,forKey:"shortcut.layoutVersion")
-        defaults.set(HotkeyChord(keyCode:7,modifiers:HotkeyChord.commandModifier,keyLabel:"X").payload,
-                     forKey:"shortcut.action.invincibility")
-        defaults.set(HotkeyChord(keyCode:8,modifiers:HotkeyChord.commandModifier,keyLabel:"C").payload,
-                     forKey:"shortcut.action.disableAll")
-        defaults.set("untouched",forKey:"unrelated.fixture.key")
-    }
-
     static func run(_ journey: MountedPackParity) throws {
         let context = journey.context("hades2"), model = context.model
         let workbench = model.workbench
@@ -31,22 +22,6 @@ enum Hades2PackParity: MountedPackParityOwner {
                         "detached Hades II invented a numeric reading")
         journey.require(value("gameSpeed")?.number == 1 && value("invincibility") == .bool(false),
                         "actual durable preference was not reported")
-        journey.require(journey.defaults.integer(forKey:"hades2.shortcut.layoutVersion") == 9 &&
-                        journey.defaults.object(forKey:"shortcut.layoutVersion") == nil &&
-                        journey.defaults.object(forKey:"shortcut.action.invincibility") == nil &&
-                        journey.defaults.string(forKey:"unrelated.fixture.key") == "untouched" &&
-                        model.shortcuts.store.chord(.init(rawValue:"invincibility")) ==
-                            HotkeyChord(keyCode:7,modifiers:HotkeyChord.commandModifier,keyLabel:"X") &&
-                        model.shortcuts.store.chord(.init(rawValue:"disableAll")) == TrainerHotkeyLayout.disableAllChord,
-                        "trusted startup did not preserve historical local shortcut identity")
-        let slots: [String?] = ["invincibility","infiniteHealth","infiniteMana","infiniteMoney","infiniteRerolls","forceEnableRerolls",
-            "instantCastCooldown","hexAlwaysReady","infiniteAmmo","autoMiniGames","decreaseGameSpeed","increaseGameSpeed","boonRarityEnabled",
-            "openSellTraits",nil,nil,"moneyMultiplierEnabled","resourceMultiplierEnabled","generateFlora","generateMining","generateDigging",
-            "generateShades","generateFishing","matureGarden","applyWorldExit","applyNextOccurrence","generateChamberFacility",
-            "generateChaosGate","spawnOlympian","spawnPickup","spawnSpecial","disableAll"]
-        journey.require(workbench.shortcuts?.slots == slots && workbench.shortcuts?.storageVersion == 9 &&
-                        model.shortcuts.entries.map { $0.action.rawValue } == slots.compactMap { $0 },
-                        "released Hades II shortcut slots changed")
         journey.wait("live-only lock is unavailable") { journey.control("trainer.lock.healthLock")?.enabled == false }
         journey.press("trainer.toggle.invincibility")
         settled("actual durable invincibility preference") { value("invincibility") == .bool(true) }

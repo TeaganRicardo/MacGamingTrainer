@@ -6,29 +6,18 @@ package enum TrainerShortcutProfileApplyResult: Equatable {
     case applied
     case unsupportedLayoutVersion(Int)
     case invalidLayoutVersion
-    /// The stored layout is unreadable or newer, so it stays untouched.
-    case storageUnavailable
 }
 
 /// Outcome of assigning one shortcut.
 package enum TrainerShortcutSetResult<Action: Equatable>: Equatable {
     case applied
+    /// The keys or the action are fixed, so nothing changed.
     case conflict(Action)
-    /// The stored layout is unreadable or newer, so nothing changed.
-    case storageUnavailable
 }
 
 extension TrainerHotkeyLayout {
-    /// A stored shortcut layout version: 0 when absent, nil unless it is a
-    /// non-negative integer. A Boolean, fraction, decimal or string is
-    /// unreadable, so it never passes as an older layout to migrate.
-    package static func storedLayoutVersion(in defaults: UserDefaults, forKey key: String) -> Int? {
-        guard let value = defaults.object(forKey: key) else { return 0 }
-        return nonnegativeInteger(value)
-    }
-
-    /// Reject Boolean and floating-point preferences even when Foundation
-    /// can bridge them to a valid layout version or shortcut digit.
+    /// Reject Boolean and floating-point values even when Foundation
+    /// can bridge them to a valid layout version.
     package static func nonnegativeInteger(_ value: Any) -> Int? {
         if value is NSDecimalNumber { return nil }
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
@@ -39,80 +28,15 @@ extension TrainerHotkeyLayout {
     }
 }
 
-/// Module-scoped UserDefaults storage so each game's `<moduleID>.` key
-/// namespace holds by construction at the Core/module boundary.
-package struct TrainerShortcutStorage<Action: RawRepresentable> where Action.RawValue == String {
-    let read: (Action) -> Any?
-    let write: (Action, [String: Any]) -> Void
-    let remove: (Action) -> Void
-    let canWrite: () -> Bool
-    let finalizePersistence: () -> Void
-    let discardLegacy: () -> Void
-
-    /// The first local layout keeps unversioned overrides at their existing keys.
-    /// Profile snapshots have an independent version and migration path.
-    package init(moduleID: String, defaults: UserDefaults, actionPrefix: String = "shortcut.",
-                 storageAllowed: Bool = true, allowPersistence: Bool = true) {
-        let key = "\(moduleID).shortcut.layoutVersion"
-        let currentVersion = 1
-        let canAccess = {
-            storageAllowed && TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == currentVersion
-        }
-        self.init(
-            moduleID: moduleID,
-            defaults: defaults,
-            actionPrefix: actionPrefix,
-            canRead: {
-                canAccess() || storageAllowed && !allowPersistence &&
-                    TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == 0
-            },
-            canWrite: { allowPersistence && canAccess() }
-        )
-        // Only an accepted pack may commit the in-place migration before the store cleans up obsolete bindings.
-        if storageAllowed && allowPersistence && TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: key) == 0 {
-            defaults.set(currentVersion, forKey: key)
-        }
-    }
-
-    /// Modules with historical layouts supply their own migration policy.
-    package init(
-        moduleID: String,
-        defaults: UserDefaults,
-        actionPrefix: String = "shortcut.",
-        canRead: @escaping () -> Bool,
-        canWrite: @escaping () -> Bool,
-        finalizePersistence: @escaping () -> Void = {},
-        discardLegacy: @escaping () -> Void = {}
-    ) {
-        precondition(!moduleID.isEmpty && !moduleID.contains("."), "moduleID must be a single module identifier")
-        precondition(!actionPrefix.isEmpty, "actionPrefix must be non-empty")
-        let prefix = "\(moduleID).\(actionPrefix)"
-        self.canWrite = canWrite
-        self.read = { action in
-            guard canRead() else { return nil }
-            return defaults.object(forKey: prefix + action.rawValue)
-        }
-        self.write = { action, value in
-            guard canWrite() else { return }
-            defaults.set(value, forKey: prefix + action.rawValue)
-        }
-        self.remove = { action in
-            guard canWrite() else { return }
-            defaults.removeObject(forKey: prefix + action.rawValue)
-        }
-        self.finalizePersistence = {
-            guard canWrite() else { return }
-            finalizePersistence()
-        }
-        self.discardLegacy = {
-            guard canWrite() else { return }
-            discardLegacy()
-        }
-    }
+/// One game's shortcut changes in this App process, in the form a Profile
+/// stores them. A new model of the game starts from them; they never reach a disk.
+package final class TrainerShortcutDraft {
+    package var payload: [String: Any]
+    package init(payload: [String: Any] = [:]) { self.payload = payload }
 }
 
-/// Shared module shortcut store with locked-chord protection, physical-key
-/// conflict resolution, retired-action cleanup, and Profile import/export.
+/// One game's shortcuts in memory: the page's defaults, the player's own keys,
+/// and Profile import/export. Keys compare physically, never by their labels.
 package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where Action.RawValue == String {
     package static var profileLayoutVersionKey: String { BackendProfileShortcutLayout.marker }
     package static var currentProfileLayoutVersion: Int { BackendProfileShortcutLayout.current }
@@ -123,128 +47,59 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
     private let orderedActions: [Action]
     private let defaultLayout: [Action: HotkeyChord]
     private let lockedActions: [Action: HotkeyChord]
-    private let vacancies: [HotkeyChord]
-    private let storage: TrainerShortcutStorage<Action>
 
     package init(
         orderedActions: [Action],
         defaultLayout: [Action: HotkeyChord],
-        lockedActions: [Action: HotkeyChord] = [:],
-        vacancies: [HotkeyChord] = [],
-        storage: TrainerShortcutStorage<Action>,
-        cleanupLegacy: () -> Void = {},
-        migrateOverrides: (() -> [Action: HotkeyChord]?)? = nil
+        lockedActions: [Action: HotkeyChord] = [:]
     ) {
         self.orderedActions = orderedActions
         self.defaultLayout = defaultLayout
         self.lockedActions = lockedActions
-        self.vacancies = vacancies
-        self.storage = storage
-        self.chords = defaultLayout
-
-        if let migrated = migrateOverrides?() {
-            overrides = migrated
-            rebuild()
-            persist()
-        } else {
-            loadPersistedOverrides()
-            rebuild()
-        }
-        cleanupLegacy()
-    }
-
-    /// A pack declares its released namespace/version. Historical aliases
-    /// cannot reach outside that namespace or override a canonical binding.
-    /// An alias whose chord another action already uses is not imported and
-    /// stays stored until its chord is free or the player replaces the layout.
-    package init(orderedActions: [Action], defaultLayout: [Action: HotkeyChord], lockedActions: [Action: HotkeyChord],
-                 vacancies: [HotkeyChord] = [], moduleID: String, defaults: UserDefaults, storageVersion: Int, actionPrefix: String,
-                 aliases: [String: Action], retired: [String], storageAllowed: Bool = true, allowPersistence: Bool = true) {
-        let versionKey = "\(moduleID).shortcut.layoutVersion"
-        let prefix = "\(moduleID).\(actionPrefix)"
-        let version = { TrainerHotkeyLayout.storedLayoutVersion(in: defaults, forKey: versionKey) }
-        let suffixes = orderedActions.map(\.rawValue) + Array(aliases.keys) + retired
-        let canAccess = { storageAllowed && !suffixes.contains("layoutVersion") && version().map { $0 <= storageVersion } == true }
-        let canWrite = { allowPersistence && canAccess() }
-        let finalize: () -> Void = {
-            guard canWrite() else { return }
-            defaults.set(storageVersion, forKey: versionKey)
-            for id in retired { defaults.removeObject(forKey: prefix + id) }
-            for (id, action) in aliases where defaults.object(forKey: prefix + action.rawValue) != nil {
-                defaults.removeObject(forKey: prefix + id)
-            }
-        }
-        let migrate: () -> [Action: HotkeyChord]? = {
-            // Released layouts can already have the declared version while
-            // retaining older action names. Read aliases before retiring them.
-            guard canAccess(), version() != storageVersion ||
-                    aliases.keys.contains(where: { defaults.object(forKey: prefix + $0) != nil }) else { return nil }
-            var result: [Action: HotkeyChord] = [:], occupied = Set(lockedActions.values.map(TrainerHotkeyLayout.identity))
-            func take(_ id: String, for action: Action) {
-                guard result[action] == nil, let raw = defaults.object(forKey: prefix + id), let chord = HotkeyChord(payload: raw),
-                      occupied.insert(TrainerHotkeyLayout.identity(chord)).inserted else { return }
-                result[action] = chord
-            }
-            let editable = orderedActions.filter { lockedActions[$0] == nil }
-            // Every canonical binding comes first, so an alias cannot take the chord of a later action.
-            for action in editable { take(action.rawValue, for: action) }
-            for action in editable {
-                for id in aliases.keys.filter({ aliases[$0] == action }).sorted() { take(id, for: action) }
-            }
-            return result
-        }
-        self.init(orderedActions: orderedActions, defaultLayout: defaultLayout, lockedActions: lockedActions, vacancies: vacancies,
-            storage: TrainerShortcutStorage(moduleID: moduleID, defaults: defaults,
-                actionPrefix: actionPrefix, canRead: canAccess, canWrite: canWrite, finalizePersistence: finalize,
-                discardLegacy: { for id in aliases.keys { defaults.removeObject(forKey: prefix + id) } }),
-            cleanupLegacy: finalize, migrateOverrides: migrate)
+        chords = defaultLayout
+        rebuild()
     }
 
     package func chord(_ action: Action) -> HotkeyChord {
         chords[action] ?? defaultLayout[action]!
     }
 
-    /// Whether an edit can be saved. An unreadable or newer stored layout is
-    /// kept as it is, so no edit may claim to apply.
-    package var canEdit: Bool { storage.canWrite() }
-
-    @discardableResult
-    package mutating func reset() -> Bool {
-        guard canEdit else { return false }
+    package mutating func reset() {
         overrides.removeAll()
         rebuild()
-        persist()
-        storage.discardLegacy()
-        return true
     }
 
-    package mutating func set(
-        _ action: Action,
-        chord proposed: HotkeyChord,
-        conflictCandidates: [Action]? = nil
-    ) -> TrainerShortcutSetResult<Action> {
-        guard canEdit else { return .storageUnavailable }
-        if let fixed = lockedActions[action] {
-            return TrainerHotkeyLayout.sameKeys(proposed, fixed) ? .applied : .conflict(action)
+    /// Assign keys. If another action uses them, the two actions exchange their
+    /// current keys. No other action loses its keys.
+    package mutating func set(_ action: Action, chord proposed: HotkeyChord) -> TrainerShortcutSetResult<Action> {
+        let previous = chord(action)
+        if lockedActions[action] != nil {
+            return TrainerHotkeyLayout.sameKeys(proposed, previous) ? .applied : .conflict(action)
         }
-        if let locked = lockedAction(matching: proposed) {
-            return .conflict(locked)
-        }
-        let candidates = conflictCandidates ?? orderedActions
-        if let other = candidates.first(where: {
-            $0 != action && TrainerHotkeyLayout.sameKeys(chord($0), proposed)
-        }) {
-            return .conflict(other)
-        }
+        if let locked = lockedAction(matching: proposed) { return .conflict(locked) }
+        // Nothing to change. Keys that a displaced action got by itself do not become its own.
+        if TrainerHotkeyLayout.sameKeys(proposed, previous) { return .applied }
 
-        if proposed == defaultLayout[action] {
-            overrides[action] = nil
-        } else {
-            overrides[action] = proposed
+        let other = orderedActions.first { $0 != action && TrainerHotkeyLayout.sameKeys(chord($0), proposed) }
+        var staged = self
+        staged.assign(proposed, to: action)
+        if let other { staged.assign(previous, to: other) }
+        staged.rebuild(keeping: chords)
+        if let other {
+            let exchanged = orderedActions.allSatisfy { candidate in
+                let expected = candidate == action ? proposed : candidate == other ? previous : chord(candidate)
+                return TrainerHotkeyLayout.sameKeys(staged.chord(candidate), expected)
+            }
+            guard exchanged else { return .conflict(other) }
         }
-        rebuild()
-        persist()
+        self = staged
         return .applied
+    }
+
+    /// An action's own default needs no override.
+    private mutating func assign(_ chord: HotkeyChord, to action: Action) {
+        let isDefault = defaultLayout[action].map { TrainerHotkeyLayout.sameKeys($0, chord) } == true
+        overrides[action] = isDefault ? nil : chord
     }
 
     /// Snapshot of explicit user overrides and layout schema version for Profile storage.
@@ -267,7 +122,6 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         completeLegacyLayouts: [[String]] = [],
         legacyActionAliases: [String: Action] = [:]
     ) -> TrainerShortcutProfileApplyResult {
-        guard canEdit else { return .storageUnavailable }
         let isCurrentPayload: Bool
         if let rawVersion = values[Self.profileLayoutVersionKey] {
             guard let version = TrainerHotkeyLayout.nonnegativeInteger(rawVersion), version > 0 else {
@@ -342,10 +196,6 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         }
 
         rebuild()
-        persist()
-        // An alias blocked by the old layout may now have a free chord. It
-        // belongs to that layout and must not reappear on the next launch.
-        if replacesLayout { storage.discardLegacy() }
         return .applied
     }
 
@@ -356,25 +206,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         }
     }
 
-    private mutating func loadPersistedOverrides() {
-        overrides.removeAll()
-        var seen = Set<TrainerHotkeyLayout.PhysicalKey>()
-        for action in orderedActions where lockedActions[action] == nil {
-            guard let saved = storage.read(action),
-                  let parsed = HotkeyChord(payload: saved) else { continue }
-            guard lockedAction(matching: parsed) == nil,
-                  seen.insert(TrainerHotkeyLayout.identity(parsed)).inserted else {
-                storage.remove(action)
-                continue
-            }
-            overrides[action] = parsed
-        }
-        for lockedAction in lockedActions.keys {
-            storage.remove(lockedAction)
-        }
-    }
-
-    private mutating func rebuild() {
+    private mutating func rebuild(keeping current: [Action: HotkeyChord] = [:]) {
         overrides = overrides.filter { action, chord in
             lockedActions[action] == nil && lockedAction(matching: chord) == nil
         }
@@ -383,18 +215,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
             defaults: defaultLayout,
             overrides: overrides,
             locked: lockedActions,
-            vacancies: vacancies
+            keeping: current
         )
-    }
-
-    private func persist() {
-        for action in orderedActions {
-            if lockedActions[action] == nil, let explicit = overrides[action] {
-                storage.write(action, explicit.payload)
-            } else {
-                storage.remove(action)
-            }
-        }
-        storage.finalizePersistence()
     }
 }

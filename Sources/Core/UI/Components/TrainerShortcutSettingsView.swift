@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Game modules supply their own ordered actions, translated labels, icon
-/// semantics, live chord values and storage callbacks. This view knows none of
-/// their action identities, validation rules or persistence formats.
+/// semantics, live chord values and assignment callbacks. This view knows none of
+/// their action identities or validation rules.
 package struct TrainerShortcutSettingsEntry: Identifiable {
     package let id: String
     let title: String
@@ -23,7 +23,6 @@ package struct TrainerShortcutSettingsView: View {
     @Binding private var isPresented: Bool
     let entries: [TrainerShortcutSettingsEntry]
     let registrationFailure: TrainerHotkeyRegistrationFailure?
-    let editingUnavailableReason: String?
     let resetTitle: String?
     let onReset: (() -> Void)?
     let onAssign: (String, HotkeyChord) -> TrainerShortcutAssignmentResult
@@ -39,7 +38,6 @@ package struct TrainerShortcutSettingsView: View {
         isPresented: Binding<Bool>,
         entries: [TrainerShortcutSettingsEntry],
         registrationFailure: TrainerHotkeyRegistrationFailure? = nil,
-        editingUnavailableReason: String? = nil,
         resetTitle: String? = nil,
         onReset: (() -> Void)? = nil,
         onAssign: @escaping (String, HotkeyChord) -> TrainerShortcutAssignmentResult
@@ -47,7 +45,6 @@ package struct TrainerShortcutSettingsView: View {
         _isPresented = isPresented
         self.entries = entries
         self.registrationFailure = registrationFailure
-        self.editingUnavailableReason = editingUnavailableReason
         self.resetTitle = resetTitle
         self.onReset = onReset
         self.onAssign = onAssign
@@ -55,29 +52,21 @@ package struct TrainerShortcutSettingsView: View {
 
     package var body: some View {
         let presentationID = lifetime.id
-        let canEdit = editingUnavailableReason == nil
-        let instructions = localization.localized("host.hotkeys.help")
-        let shortcutHelp = editingUnavailableReason ?? instructions
+        let shortcutHelp = localization.localized("host.hotkeys.help")
         TrainerSheetScaffold(
             title: localization.localized("host.shortcutSettings"),
             icon: TrainerSemanticIcon.Tool.shortcuts, width: 560, minimumWidth: 360
         ) {
             if let resetTitle, let onReset {
                 Button(resetTitle) {
-                    guard canEdit, lifetime.accepts(presentationID), isPresented,
+                    guard lifetime.accepts(presentationID), isPresented,
                           pageVisibility?.isVisible ?? true else { return }
                     capture.cancel()
                     onReset()
                 }
-                .disabled(!canEdit)
                 .help(shortcutHelp)
             }
         } content: {
-            if let editingUnavailableReason {
-                Text(editingUnavailableReason)
-                    .foregroundStyle(theme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: theme.sheetSpacing) {
                     ForEach(entries) { entry in
@@ -87,7 +76,7 @@ package struct TrainerShortcutSettingsView: View {
                             Spacer()
                             if entry.isEditable {
                                 Button {
-                                    guard canEdit, lifetime.accepts(presentationID), isPresented,
+                                    guard lifetime.accepts(presentationID), isPresented,
                                           pageVisibility?.isVisible ?? true else { return }
                                     capture.begin(actionID: entry.id, onAssign: onAssign)
                                 } label: {
@@ -100,7 +89,6 @@ package struct TrainerShortcutSettingsView: View {
                                                value: capture.capturingActionID == entry.id)
                                 }
                                 .buttonStyle(.bordered)
-                                .disabled(!canEdit)
                                 .help(shortcutHelp)
                                 .accessibilityIdentifier("trainer.shortcut.capture." + entry.id)
                             } else {
@@ -143,9 +131,6 @@ package struct TrainerShortcutSettingsView: View {
         .onChange(of: isPresented) { _, visible in
             if visible { lifetime.appear() }
             else { lifetime.invalidate(); capture.cancel() }
-        }
-        .onChange(of: canEdit) { _, canEdit in
-            if !canEdit { capture.cancel() }
         }
         .background {
             TrainerGamePageVisibilityObserver { visible in

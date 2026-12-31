@@ -666,10 +666,7 @@ def test_native_direct_inputs_and_worker_routes():
         assert set(inputs(source_lists / "TrainerCore.txt")) == {
             (ROOT / os.fsdecode(path)).resolve(strict=True) for path in expected_core if path.endswith(b".swift")
         }
-        assert inputs(source_lists / "TrainerApp.txt") == [
-            (ROOT / "Sources/App.swift").resolve(strict=True),
-            (ROOT / "Sources/ProductMigrations.swift").resolve(strict=True),
-        ]
+        assert inputs(source_lists / "TrainerApp.txt") == [(ROOT / "Sources/App.swift").resolve(strict=True)]
         # A stale plan must fail before writing lists, even if it calls a
         # bundled module TrainerCore or hides it behind an App dependency.
         layout = selected["frontend"]["swift"]["modules"]

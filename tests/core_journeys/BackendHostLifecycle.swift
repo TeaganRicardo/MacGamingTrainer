@@ -80,7 +80,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
                            requiresTargetOwnership: false, supportsOfflineIntent: false, pureObservation: name != "fixture_edit")
     })
     let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
-        commands: commands, services: services, defaults: InMemoryDefaults())
+        commands: commands, services: services)
     let key = model.shortcutBinding(model.shortcuts.entries[0])
     let row = model.workbench.rows[0]
     func report(blocked: Bool = false, owner: String? = nil, selected: String? = "A",
@@ -458,7 +458,7 @@ private func checkQueuedSubjects(_ session: TrainerBackendSession, commands: Tra
     // Exercise both spellings as live IDs, with and without a separate
     // count change that would already cause the Host to accept a new state.
     for (current, other, count) in [(first, second, 1), (second, first, 2)] {
-        let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+        let model = TrainerPackModel(workbench: workbench, commands: commands, services: services)
         func report(_ change: Update, count: Int) {
             let name = change == .label ? other : current
             let item: [String: Any] = ["id": current, "names": ["en": name, "zh-CN": name]]
@@ -518,7 +518,7 @@ private func checkSubjectApprovals(_ session: TrainerBackendSession, commands: T
     """#
     let workbench = try GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"], prefix: "stub.",
         texts: ["stub.values", "stub.item", "stub.remove", "stub.review"])
-    let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+    let model = TrainerPackModel(workbench: workbench, commands: commands, services: services)
     let row = workbench.rows[0], first = "café", second = "cafe\u{301}"
     func report(_ id: String, name: String) {
         let subject: [String: Any] = ["id": id, "names": ["en": name, "zh-CN": name]]
@@ -574,7 +574,7 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
         case version, versionOnlyAlias, emptyVersion, missingVersion
     }
     for change in Change.allCases {
-        let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+        let model = TrainerPackModel(workbench: workbench, commands: commands, services: services)
         func report(_ update: Change?) {
             let label = update == .label ? alias : original
             let names = ["en": label, "zh-CN": label]
@@ -636,7 +636,7 @@ private func checkQueuedVariants(_ session: TrainerBackendSession, commands: Tra
      }}]}]}
     """#
     let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
-        commands: commands, services: services, defaults: InMemoryDefaults())
+        commands: commands, services: services)
     let row = model.workbench.rows[0], grade = row.inputs[1]
     func report(_ options: [[String: Any]], frozen: String? = nil, level: [String: Any] = ["value": 2]) {
         var variant: [String: Any] = ["choices": options]
@@ -752,7 +752,7 @@ private func checkLaunchFeedback(_ session: TrainerBackendSession, descriptor: G
           "disconnect":{"command":"fixture_edit"}},"sections":[]}
         """#
         return TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
-            commands: commands, services: services, defaults: InMemoryDefaults())
+            commands: commands, services: services)
     }
     let feedback = services.feedback
     let warning = "host.launchUnconfirmed"
@@ -819,7 +819,7 @@ private func checkEditorReviews(_ session: TrainerBackendSession, commands: Trai
     """#
     let workbench = try GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"], prefix: "stub.",
         texts: ["stub.values", "stub.pair", "stub.first", "stub.second", "stub.level", "stub.grade", "stub.take", "stub.review"])
-    let model = TrainerPackModel(workbench: workbench, commands: commands, services: services, defaults: InMemoryDefaults())
+    let model = TrainerPackModel(workbench: workbench, commands: commands, services: services)
     let first = workbench.rows[0], second = workbench.rows[1]
     func report(_ level: Int, owner: String = "A", staleVariant: String? = nil,
                 stalePermission: String? = nil, staleAction: String? = nil,

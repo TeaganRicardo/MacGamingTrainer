@@ -67,7 +67,11 @@ enum BuildPackManifest {
         let declaration = try project(manifestURL: manifestURL, workerRelativePath: "worker/\(id)-worker",
                                       architectures: [], collectFiles: nil, resource: readResource)
         _ = try GamePackValidator.validateDeclaration(declaration)
-        _ = try GamePackWorkbench.load(for: declaration, resource: readResource)
+        // Released archives keep these fields, so only the current sources refuse them.
+        guard let shortcuts = try GamePackWorkbench.load(for: declaration, resource: readResource)?.shortcuts else { return }
+        guard shortcuts.slots == nil, shortcuts.storageVersion == nil, shortcuts.actionPrefix == nil else {
+            throw BuildToolError("\(id): remove shortcuts.slots, storageVersion and actionPrefix. Core orders shortcuts by the page.")
+        }
     }
 
     private static func project(
