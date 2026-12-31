@@ -38,7 +38,7 @@ extension Router {
             "Tools/CIRouting/main.swift", "Tools/CIRouting/PreviewInputs.swift",
             ".github/actions/macos-python/action.yml", "Tools/ci_prerequisites/python.sh", "Tools/python_runtime.json",
             "app.json", "Package.swift", "tests/fixtures/swift/InMemoryDefaults.swift",
-            "tests/swift_build.py", "tests/swift_test_toolchain.py",
+            "tests/swift_build.py",
             // The native pack emitter compiles these BuildSupport symlink targets.
             "Tools/BindingGenerator/Validation.swift", "Tools/BindingGenerator/BindingSources.swift",
             "Tools/BindingGenerator/ExactNumericDecimal.swift",

@@ -169,17 +169,14 @@ def test_pack_fixture_link_inputs():
 
         def compile_fixture(args):
             folder = Path(args[-1]).parent
-            source = (folder / session.name) if "-DDEVELOPMENT" not in args else session
+            source = folder / session.name
             assert str(source) in args
-            if source != session:
-                assert source.read_bytes() == session.read_bytes() + b"\n" + extension.read_bytes()
+            assert source.read_bytes() == session.read_bytes() + b"\n" + extension.read_bytes()
             Path(args[args.index("-emit-module-path") + 1]).write_bytes(b"module")
             Path(args[-1]).write_bytes(b"archive")
 
-        def link(*opts, expected=job, development=False):
-            flags, objects = swift_build.instrument_core(private, [str(swiftc), *opts],
-                                                        ["-DDEVELOPMENT"] if development else [],
-                                                        fixture_session=not development)
+        def link(*opts, expected=job):
+            flags, objects = swift_build.instrument_core(private, [str(swiftc), *opts])
             assert flags[-1] == str(expected)
             assert objects == [str(expected / archive.name)]
 
@@ -244,12 +241,11 @@ def test_pack_fixture_link_inputs():
             (session.parent / "Archive.swift").mkdir()
             before = build.call_count
             link()
-            link(development=True, expected=private)
             with patch.dict(os.environ, {"MGT_PACK_FIXTURE_CORE": ""}):
                 link(expected=private)
                 link(expected=private)
             link()
-            assert build.call_count == before + 4
+            assert build.call_count == before + 3
 
 
 

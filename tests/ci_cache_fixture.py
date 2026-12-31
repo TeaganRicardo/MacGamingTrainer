@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import platform
+import shutil
 import subprocess
-
-from swift_test_toolchain import job_toolchain_snapshot
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,14 +16,38 @@ def check_test_cache(work: Path) -> None:
     work.mkdir(parents=True, exist_ok=True)
     cache_tool = work / "ci-cache"
     subprocess.run(["bash", str(ROOT / "Tools/CICache/compile.sh"), str(cache_tool)], check=True)
-    assert json.loads(subprocess.check_output([cache_tool, "toolchain"])) == json.loads(json.dumps(job_toolchain_snapshot()))
+    _check_toolchain(cache_tool)
     _check_cache_key(work / "cache-fixture", cache_tool)
     _check_shared_tests(work / "shared-cache", cache_tool)
 
 
+def _check_toolchain(cache_tool: Path) -> None:
+    snapshot = json.loads(subprocess.check_output([cache_tool, "toolchain"]))
+    swiftc = shutil.which("swiftc")
+    context = [os.environ.get(name, "").strip() for name in ("SDKROOT", "DEVELOPER_DIR")]
+    assert snapshot["request"] == [swiftc, *context, os.environ["PATH"]], snapshot
+    identity = snapshot["identity"]
+    assert identity["resolved_swiftc"] == str(Path(swiftc).resolve()), identity
+    # The python3 shim can point SDKROOT at the CommandLineTools SDK, which the job does not use.
+    requested = "" if context[0].startswith("/Library/Developer/CommandLineTools/") else context[0]
+    # Ask with the same reduced environment, so another toolchain setting cannot change the answer.
+    selected = {"PATH": os.environ["PATH"], "SDKROOT": requested, "DEVELOPER_DIR": context[1]}
+    env = {name: value for name, value in selected.items() if value}
+
+    def ask(*command):
+        return subprocess.check_output(command, text=True, stderr=subprocess.STDOUT, env=env).strip()
+
+    assert identity["arch"] == platform.machine() and identity["swiftc_version"] == ask(swiftc, "--version"), identity
+    if sys.platform == "darwin":
+        sdk = requested or ask("xcrun", "--sdk", "macosx", "--show-sdk-path")
+        assert identity["sdk_path"] == sdk, identity
+        assert identity["sdk_version"] == ask("xcrun", "--sdk", sdk, "--show-sdk-version"), identity
+        assert identity["xcrun_swiftc"] == ask("xcrun", "--find", "swiftc"), identity
+
+
 def _check_shared_tests(root: Path, cache_tool: Path) -> None:
     inputs = ("tests/fixtures/shared.swift", "tests/SwiftPMPlugins/Plugin/Entry.swift",
-              "tests/swift_build.py", "tests/swift_test_toolchain.py")
+              "tests/swift_build.py")
     for name in inputs:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
