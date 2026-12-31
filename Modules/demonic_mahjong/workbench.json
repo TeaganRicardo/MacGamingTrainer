@@ -46,10 +46,10 @@
       "opponentNoScore",
       "decreaseGameSpeed",
       "increaseGameSpeed",
+      "clearCorpsePoison",
       "refreshShop",
       "infiniteAltarRerolls",
       "forceAltarReroll",
-      "clearCorpsePoison",
       "freeMetaPurchases",
       "disableAll"
     ]
