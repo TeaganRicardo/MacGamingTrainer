@@ -187,6 +187,14 @@ private struct TrainerRetainedGamePage: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Page { Page(content) }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Page, context: Context) -> CGSize? {
+        // The outer frame owns the workbench minimum. A concrete viewport
+        // fills that frame without fitting every retained AppKit subtree.
+        guard let width = proposal.width, let height = proposal.height,
+              width.isFinite, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
     func updateNSView(_ view: Page, context: Context) {
         let current = view.host.rootView
         if current.game !== game || current.localization !== localization || current.unifiedTopBar != unifiedTopBar
