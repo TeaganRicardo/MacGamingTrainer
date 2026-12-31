@@ -158,6 +158,11 @@ private enum WorkbenchTiming {
         let rect = NSRect(x: -12_000, y: -12_000, width: 1160, height: 860)
         let window = TimingWindow(contentRect: rect, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // AppKit can constrain a titled window back to a connected display
+        // when ordering or resizing it. Keep the native layout active there
+        // without covering the desktop or intercepting clicks.
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
         defer { window.contentView = nil; window.close() }
         let host = NSHostingView(rootView: TrainerGamePages(application: application)
             .trainerTheme(.standard).environmentObject(names))
@@ -166,8 +171,9 @@ private enum WorkbenchTiming {
         let mounted = NSMapTable<NSString, NSClipView>.strongToWeakObjects()
         func activeClip(_ context: TrainerPackContext) throws -> NSClipView {
             guard application.selectedGameID == context.id, context.navigation.isVisible,
-                  !window.isKeyWindow, !window.isMainWindow else {
-                throw MeasurementError("Unexpected page or window focus for \(context.id)")
+                  !window.isKeyWindow, !window.isMainWindow,
+                  window.alphaValue == 0, window.ignoresMouseEvents else {
+                throw MeasurementError("Unexpected page or window state for \(context.id)")
             }
             return try viewport(in: host)
         }
