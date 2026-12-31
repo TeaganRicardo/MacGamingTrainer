@@ -62,10 +62,10 @@ private enum LegacyHades2Shortcuts {
         )
     }
 
-    /// Frozen ordering used only to recognize defaults written by released
-    /// shortcut layouts. Active allocation follows the ordered workbench catalog.
+    /// Preserve the v4 disk names as well as their order. If an interrupted
+    /// upgrade left both names, the v4 binding still owns the shortcut.
     private static let legacyV4ActionOrder: [String] = [
-        "invincibility", "infiniteHealth", "infiniteMana", "instantCastCooldown", "hexAlwaysReady",
+        "godMode", "infiniteHealth", "infiniteMana", "instantCastCooldown", "hexAlwaysReady",
         "infiniteAmmo", "damageEnabled", "autoMiniGames", "gardenQoL", "boonRarityEnabled",
         "forceEnableRerolls", "forceLegendary", "forceDuo", "moneyMultiplierEnabled",
         "resourceMultiplierEnabled", "spawnOlympian", "spawnPickup", "spawnSpecial",
@@ -216,7 +216,8 @@ private enum LegacyHades2Shortcuts {
         var result: [Action: HotkeyChord] = [:]
         var used = Set<TrainerHotkeyLayout.PhysicalKey>()
         for action in Action.legacyDigitActions {
-            guard let digit = legacyObject(for: action, in: defaults) as? Int,
+            guard let raw = legacyObject(for: action, in: defaults),
+                  let digit = TrainerHotkeyLayout.nonnegativeInteger(raw),
                   digit != legacyV3DefaultDigits[action.rawValue],
                   let chord = HotkeyChord.controlOptionDigit(digit) else { continue }
             guard used.insert(TrainerHotkeyLayout.identity(chord)).inserted else { continue }
@@ -231,10 +232,12 @@ private enum LegacyHades2Shortcuts {
         let brokenDefaults = knownBrokenV4MigratedLayout()
         var used = Set<TrainerHotkeyLayout.PhysicalKey>()
 
+        func chord(_ id: String) -> HotkeyChord? {
+            defaults.object(forKey: "shortcut.action.\(id)").flatMap(HotkeyChord.init(payload:))
+        }
         for identity in legacyV4ActionOrder {
             guard let action = Action(rawValue: identity) ?? legacyActionAliases[identity],
-                  let value = defaults.object(forKey: "shortcut.action.\(identity)") ?? legacyObject(for: action, in: defaults),
-                  let parsed = HotkeyChord(payload: value) else { continue }
+                  let parsed = chord(identity) ?? chord(action.rawValue) else { continue }
             if parsed == currentDefaults[identity] || parsed == brokenDefaults[identity] {
                 continue
             }
@@ -253,7 +256,8 @@ private enum LegacyHades2Shortcuts {
     private static func knownBrokenV4MigratedLayout() -> [String: HotkeyChord] {
         var layout = legacyV4DefaultLayout()
         for identity in legacyV4ActionOrder {
-            guard let digit = legacyV3DefaultDigits[identity],
+            let actionID = legacyActionAliases[identity]?.rawValue ?? identity
+            guard let digit = legacyV3DefaultDigits[actionID],
                   let proposed = HotkeyChord.controlOptionDigit(digit) else { continue }
             if let other = legacyV4ActionOrder.first(where: {
                 $0 != identity && layout[$0].map(TrainerHotkeyLayout.identity) == TrainerHotkeyLayout.identity(proposed)
