@@ -170,12 +170,11 @@ package enum TrainerHotkeyLayout {
         return result
     }
 
-    /// An action whose default is taken gets the keys `keeping` names while
-    /// they are free, or else the next free ones.
+    /// The layout depends on nothing but the overrides. An action whose default
+    /// is taken gets the first free key.
     package static func resolvedLayout<Action: Hashable>(
         orderedActions: [Action], defaults: [Action: HotkeyChord],
-        overrides: [Action: HotkeyChord], locked: [Action: HotkeyChord],
-        keeping current: [Action: HotkeyChord] = [:]
+        overrides: [Action: HotkeyChord], locked: [Action: HotkeyChord]
     ) -> [Action: HotkeyChord] {
         var result = locked
         var used = Set(locked.values.map(identity))
@@ -195,11 +194,8 @@ package enum TrainerHotkeyLayout {
                 displaced.append(action)
             }
         }
-        for action in displaced {
-            if let value = current[action], used.insert(identity(value)).inserted { result[action] = value }
-        }
         var index = 0
-        for action in displaced where result[action] == nil {
+        for action in displaced {
             while let candidate = HotkeyChord.defaultShortcut(index: index) {
                 index += 1
                 if used.insert(identity(candidate)).inserted {

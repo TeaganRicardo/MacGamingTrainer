@@ -291,18 +291,17 @@ final class CatalogAndShortcutTests: XCTestCase {
         expect(pack, ["⌃⌥3", "⌃⌥−", "⌃⌥+", "⌃⌥2", "⌃⌥1"], custom: ["third"])
         XCTAssertEqual(assign("second", key(3), &pack), .applied)
         expect(pack, ["⌃⌥2", "⌃⌥−", "⌃⌥+", "⌃⌥3", "⌃⌥1"], custom: ["first", "second", "third"])
-        // It stays put when ⌃⌥2 becomes free, and returns to its default once that is free.
+        // It takes the first free key, and its default once that is free. A reloaded layout behaves the same.
         pack = try displaced()
         XCTAssertEqual(assign("second", own, &pack), .applied)
-        expect(pack, ["⌃⌥3", "⌃⌥−", "⌃⌥+", "G", "⌃⌥1"], custom: ["first", "second", "third"])
-        // Loading that layout elsewhere gives every control the same keys.
-        for start in try [shortcuts(page), displaced()] {
+        let draft = TrainerShortcutDraft(payload: pack.store.payload())
+        for start in try [pack, shortcuts(page), displaced(), TrainerPackShortcuts(workbench(page), draft: draft)] {
             var loaded = start
             XCTAssertEqual(loaded.applyProfile(pack.store.payload()), .applied)
-            XCTAssertEqual(loaded.store.chords, pack.store.chords)
+            expect(loaded, ["⌃⌥2", "⌃⌥−", "⌃⌥+", "G", "⌃⌥1"], custom: ["second", "third"])
+            XCTAssertEqual(assign("third", another, &loaded), .applied)
+            expect(loaded, ["⌃⌥1", "⌃⌥−", "⌃⌥+", "G", "H"], custom: ["second", "third"])
         }
-        XCTAssertEqual(assign("third", another, &pack), .applied)
-        expect(pack, ["⌃⌥1", "⌃⌥−", "⌃⌥+", "G", "H"], custom: ["second", "third"])
     }
 
     func testAnotherVersionKeepsTheSessionKeysByName() throws {

@@ -70,7 +70,8 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
     }
 
     /// Assign keys. If another action uses them, the two actions exchange their
-    /// current keys. No other action loses its keys.
+    /// current keys and no other action moves. With a free key, only an action
+    /// displaced from its default can move, to a key that this frees.
     package mutating func set(_ action: Action, chord proposed: HotkeyChord) -> TrainerShortcutSetResult<Action> {
         let previous = chord(action)
         if lockedActions[action] != nil {
@@ -84,7 +85,7 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         var staged = self
         staged.assign(proposed, to: action)
         if let other { staged.assign(previous, to: other) }
-        staged.rebuild(keeping: chords)
+        staged.rebuild()
         if let other {
             let exchanged = orderedActions.allSatisfy { candidate in
                 let expected = candidate == action ? proposed : candidate == other ? previous : chord(candidate)
@@ -102,23 +103,15 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         overrides[action] = isDefault ? nil : chord
     }
 
-    /// The player's own keys and the layout version, as a Profile stores them. A displaced
-    /// action is included only if loading them would otherwise give it other keys than now.
+    /// The player's own keys and the layout version, as a Profile stores them. Every other
+    /// key follows from them, so loading them anywhere gives the same layout.
     package func payload() -> [String: Any] {
-        var kept = overrides
-        while true {
-            let layout = resolved(kept)
-            guard let moved = orderedActions.first(where: {
-                kept[$0] == nil && layout[$0].map(TrainerHotkeyLayout.identity) != chords[$0].map(TrainerHotkeyLayout.identity)
-            }) else { break }
-            kept[moved] = chord(moved)
-        }
         var result: [String: Any] = [
             Self.profileLayoutVersionKey: Self.currentProfileLayoutVersion,
         ]
         for action in orderedActions where lockedActions[action] == nil {
-            if let chord = kept[action] {
-                result[action.rawValue] = chord.payload
+            if let explicit = overrides[action] {
+                result[action.rawValue] = explicit.payload
             }
         }
         return result
@@ -215,20 +208,15 @@ package struct TrainerShortcutStore<Action: Hashable & RawRepresentable> where A
         }
     }
 
-    private mutating func rebuild(keeping current: [Action: HotkeyChord] = [:]) {
+    private mutating func rebuild() {
         overrides = overrides.filter { action, chord in
             lockedActions[action] == nil && lockedAction(matching: chord) == nil
         }
-        chords = resolved(overrides, keeping: current)
-    }
-
-    private func resolved(_ overrides: [Action: HotkeyChord], keeping current: [Action: HotkeyChord] = [:]) -> [Action: HotkeyChord] {
-        TrainerHotkeyLayout.resolvedLayout(
+        chords = TrainerHotkeyLayout.resolvedLayout(
             orderedActions: orderedActions,
             defaults: defaultLayout,
             overrides: overrides,
-            locked: lockedActions,
-            keeping: current
+            locked: lockedActions
         )
     }
 }
