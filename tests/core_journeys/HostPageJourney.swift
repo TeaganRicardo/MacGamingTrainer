@@ -1052,6 +1052,11 @@ func verifyRetainedHostPages() {
         if view.identifier?.rawValue == id + ".swiftui-label" { return view }
         return view.subviews.lazy.compactMap { label(id, in: $0) }.first
     }
+    func receivesClicks(_ control: NSView) -> Bool {
+        let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: host.superview)
+        guard let hit = host.hitTest(point) else { return false }
+        return hit === control || hit.isDescendant(of: control)
+    }
     let a = AlphaPageProbe.id, b = BetaPageProbe.id
     waitWindow(host, message: "first page mounted") { field(a, in: host) != nil }
     let first = field(a, in: host)!
@@ -1075,6 +1080,9 @@ func verifyRetainedHostPages() {
             && !secondLabel.isHiddenOrHasHiddenAncestor && reachableHelp(in: host) == [b + ".help"]
     }
     check(!first.canBecomeKeyView, "keyboard focus could enter an unselected page")
+    waitWindow(host, message: "selected controls receive native clicks") {
+        receivesClicks(second) && receivesClicks(secondPopup)
+    }
     check(!second.isHiddenOrHasHiddenAncestor && secondPopup.descriptionHover?.visibleFrame != nil,
           "the selected page lost its hover descriptions")
     // A description floats outside the scroll view. Use its actual panel
@@ -1140,6 +1148,11 @@ func verifyRetainedHostPages() {
     check(field(a, in: host) === first && field(b, in: host) === second && second.stringValue == "draft B"
           && application.mountedGameIDs == [a,b], "switching pages lost the native fields or mixed independent drafts")
     waitWindow(host, message: "returning page regained its own help only") { reachableHelp(in: host) == [a + ".help"] }
+    // The returning page sits below a later sibling in the native view tree.
+    // It must fill the resized viewport and receive input through that sibling.
+    waitWindow(host, message: "returning controls receive native clicks after resize") {
+        firstScroll.bounds.size == secondScroll.bounds.size && receivesClicks(first) && receivesClicks(firstPopup)
+    }
     // Repeated A -> B -> A -> B switches preserve the native view identity
     // and the labels' visibility, without depending on the fade timing.
     for id in [b, a, b, a, b] {
