@@ -174,6 +174,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
             }
         }
     }
+    private var viewportChange: AnyCancellable?
     private var visibilityChange: AnyCancellable?
     private var windowVisibilityChanges = Set<AnyCancellable>()
 
@@ -320,7 +321,19 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         return pageVisibility?.isVisible != false && !button.isHiddenOrHasHiddenAncestor
     }
 
+    // Scrolling can move the button without a mouseExited event. The panel
+    // floats independently, so invalidate even a partially scrolled anchor.
+    private func observeClosedViewport() {
+        guard viewportChange == nil, let scroll = button?.enclosingScrollView else { return }
+        let center = NotificationCenter.default
+        scroll.contentView.postsBoundsChangedNotifications = true
+        viewportChange = center.publisher(for: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            .merge(with: center.publisher(for: NSView.boundsDidChangeNotification, object: scroll.contentView))
+            .sink { [weak self] _ in self?.closedPointerExited() }
+    }
+
     private func scheduleDwell(for target: Pending) {
+        if case .closed = target { observeClosedViewport() }
         dwellTask?.cancel()
         dwellGeneration &+= 1
         let generation = dwellGeneration
@@ -424,6 +437,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         background.addSubview(text.view)
         panel.contentView = background
         panel.setFrame(bounds, display: true)
+        if !target.opened { observeClosedViewport() }
         panel.orderFrontRegardless()
         self.panel = panel
         presented = target.key
@@ -432,6 +446,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     }
 
     private func hidePanel() {
+        viewportChange = nil
         panel?.orderOut(nil)
         presented = nil
         presentedMenu = nil
