@@ -186,6 +186,79 @@ private func verifyMetricReflow() {
     check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
 }
 
+@MainActor
+private func verifyDisclosureContinuity() {
+    final class Values: ObservableObject {
+        @Published var expanded = true
+        @Published var height: CGFloat = 120
+        @Published var draft = "100"
+        var commits: [String] = []
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        var body: some View {
+            ScrollView {
+                VStack(spacing: 0) {
+                    TrainerDisclosureButton(isExpanded: $values.expanded)
+                    TrainerDisclosure(isExpanded: values.expanded) {
+                        TrainerTextField(title: "inside", text: $values.draft, onCommit: {
+                            values.commits.append($0.text)
+                            return $0.text
+                        })
+                        .frame(height: values.height, alignment: .top)
+                    }
+                    TrainerTextField(title: "outside", text: .constant(""))
+                    Color.clear.frame(height: 640)
+                }
+            }
+        }
+    }
+    let values = Values(), names = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let host = NSHostingView(rootView: Panel(values: values).environmentObject(names))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 760, height: 440),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func field(_ title: String, in view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.placeholderString == title { return field }
+        return view.subviews.lazy.compactMap { field(title, in: $0) }.first
+    }
+    waitWindow(host, message: "mounted expanded disclosure") {
+        field("inside", in: host) != nil && field("outside", in: host)?.enclosingScrollView != nil
+    }
+    let inside = field("inside", in: host)!, outside = field("outside", in: host)!
+    let scroll = outside.enclosingScrollView!, clip = scroll.contentView
+    func height() -> CGFloat {
+        outside.convert(outside.bounds, to: clip).minY - inside.convert(inside.bounds, to: clip).minY
+    }
+    func toggle(_ action: String) {
+        let title = names.localized("host.disclosure." + action)
+        check(namedNativeControl(host, role: "AXButton", name: title)?.press() == true, "missing \(title)")
+    }
+    check(height() == values.height && window.makeFirstResponder(inside), "initial disclosure lost its natural height or focus")
+    guard let editor = inside.currentEditor() as? NSTextView else { fail("missing disclosure editor") }
+    editor.selectAll(nil)
+    editor.setMarkedText("007", selectedRange: NSRange(location: 3, length: 0), replacementRange: editor.selectedRange())
+    toggle("collapse")
+    waitWindow(host, message: "collapsed disclosure suspended the draft") {
+        !inside.isEnabled && inside.currentEditor() == nil && values.draft == "007" && height() == 0
+    }
+    names.language = .zhCN
+    values.height = 650
+    waitWindow(host, message: "localized reveal button") {
+        namedNativeControl(host, role: "AXButton", name: names.localized("host.disclosure.expand")) != nil
+    }
+    guard window.makeFirstResponder(outside), let other = outside.currentEditor() else { fail("missing outside editor") }
+    toggle("expand")
+    waitWindow(host, message: "outside editor stayed visible through the entire reveal") {
+        height() == values.height && clip.bounds.contains(outside.convert(outside.bounds, to: clip))
+    }
+    check(outside.currentEditor() === other && field("inside", in: host) === inside && inside.isEnabled
+          && inside.stringValue == "007" && values.commits.isEmpty, "disclosure lost focus, recycled or submitted the draft")
+}
+
 private enum ProbeModule<Page: PageProbeID>: FixtureWorkbench {
     static var descriptor: GameModuleDescriptor {
         GameModuleDescriptor(id: Page.id, displayName: Page.id, targetProcessName: Page.id,
@@ -1013,6 +1086,7 @@ func verifyRetainedHostPages() {
           "switching pages lost the scroll position")
     // AppKit can deliver an old sidebar action after the Pack or its version leaves.
     enableNativeAccessibility()
+    verifyDisclosureContinuity()
     func sidebarButton() -> NativeAccessibilityControl? {
         namedNativeControl(host, role: "AXButton", name: "host.game." + a)
     }
