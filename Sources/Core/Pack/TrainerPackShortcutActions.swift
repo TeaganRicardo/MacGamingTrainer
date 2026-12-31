@@ -4,10 +4,9 @@ extension TrainerPackModel {
     /// Nil for a row without a shortcut.
     func shortcutText(_ id: String) -> String? { shortcuts.store.chords[.init(rawValue: id)]?.displayText }
 
-    /// Re-read the durable preferences only after this pack's successful
-    /// greeting has been recorded. A rejected trial never owns their layout.
-    func activateShortcutPersistence(defaults: UserDefaults) {
-        shortcuts = TrainerPackShortcuts(workbench, gameID: services.descriptor.id, defaults: defaults)
+    /// The next version of this game in the same App process starts from this layout.
+    func shortcutsChanged() {
+        shortcutDraft.payload = shortcuts.store.payload()
         installShortcuts()
     }
 
@@ -53,16 +52,19 @@ extension TrainerPackModel {
         guard let entry = shortcuts.entries.first(where: { $0.action.rawValue == id }) else {
             return .rejected(messageKey: "host.hotkeys.unrecognized")
         }
+        let current = shortcuts.store.chords
         switch shortcuts.store.set(entry.action, chord: chord) {
         case .applied:
-            installShortcuts()
+            if shortcuts.store.chords != current { shortcutsChanged() }
             return .applied
         case .conflict(let other): return .conflict(actionID: other.rawValue)
-        case .storageUnavailable: return .rejected(messageKey: "host.hotkeys.layoutUnavailable")
         }
     }
 
-    func resetShortcuts() { if shortcuts.store.reset() { installShortcuts() } }
+    func resetShortcuts() {
+        shortcuts.store.reset()
+        shortcutsChanged()
+    }
 
     /// Refused for the reason its control shows. `receipt` ends one step of a held shortcut.
     func performShortcut(_ id: String, play: @escaping (TrainerHotkeyFeedback) -> Void = TrainerHotkeyFeedbackPlayer.play,

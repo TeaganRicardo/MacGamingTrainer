@@ -67,29 +67,6 @@ final class PortableControlTests: XCTestCase {
         XCTAssertThrowsError(try original.speedField.parse("99.3", locale: locale))
     }
 
-    func testExplicitShortcutSlotsRetainPhysicalVacancies() {
-        let dedicated = ["slow": TrainerHotkeyLayout.decreaseSpeedChord, "reset": TrainerHotkeyLayout.disableAllChord]
-        let slots: [String?] = ["first", "slow", nil, "second", nil, "reset", "third"]
-        let layout = TrainerHotkeyLayout.explicitLayout(slots: slots, dedicated: dedicated)
-        XCTAssertEqual(layout["first"], HotkeyChord.defaultShortcut(index: 0))
-        XCTAssertEqual(layout["second"], HotkeyChord.defaultShortcut(index: 2))
-        XCTAssertEqual(layout["third"], HotkeyChord.defaultShortcut(index: 4))
-        XCTAssertEqual(layout["reset"], TrainerHotkeyLayout.disableAllChord)
-        XCTAssertEqual(layout.count, 5)
-    }
-
-    func testFullShortcutBankUsesAVacancyOnlyWhenNoOtherKeyIsFree() throws {
-        let slow = TrainerHotkeyLayout.decreaseSpeedChord
-        let reset = TrainerHotkeyLayout.disableAllChord
-        let first = try XCTUnwrap(HotkeyChord.defaultShortcut(index: 0))
-        let original = ["first": first, "slower": slow, "reset": reset]
-        let occupied = (1..<HotkeyChord.defaultShortcutCapacity).compactMap(HotkeyChord.defaultShortcut)
-        let moved = TrainerHotkeyLayout.resolvedLayout(
-            orderedActions: ["first", "slower", "reset"], defaults: original,
-            overrides: ["slower": first], locked: ["reset": reset], vacancies: occupied)
-        XCTAssertEqual(moved, ["slower": first, "reset": reset, "first": occupied[0]])
-    }
-
     func testSpeedShortcutFeedbackAndContinuationAreSeparate() {
         typealias Feedback = WorkbenchState.ShortcutFeedback
         let requested = 1.12, native = Double(Float(1.12))

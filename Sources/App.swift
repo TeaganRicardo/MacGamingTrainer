@@ -115,9 +115,8 @@ private struct WindowTitleBridge: View {
         let localization = TrainerLocalizationStore(
             defaultLanguage: .preferred(from: Locale.preferredLanguages))
         _localization = StateObject(wrappedValue: localization)
-        let protectedShortcuts = TrainerProductMigrations.prepareShortcutStorage(defaults: .standard)
         let application = TrainerApplicationCoordinator(contexts: [], localization: localization)
-        let packs = TrainerPackLibrary(application: application, protectedShortcutNamespaces: protectedShortcuts)
+        let packs = TrainerPackLibrary(application: application)
         packs.start()
         _owner = StateObject(wrappedValue: ApplicationOwner(application, packs: packs))
     }

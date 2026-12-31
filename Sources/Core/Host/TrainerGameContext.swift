@@ -744,13 +744,13 @@ package struct TrainerModuleVersion {
 }
 
 extension TrainerModuleVersion {
-    /// A pack is read and checked before this; only opening it is left.
-    init(_ pack: TrainerGamePack, defaults: UserDefaults, shortcutStorageAllowed: Bool = true, allowShortcutPersistence: Bool = true) {
+    /// A pack is read and checked before this; only opening it is left. The
+    /// draft is taken then, so that no edit made during the wait is lost.
+    init(_ pack: TrainerGamePack, shortcutDraft: @autoclosure @escaping () -> TrainerShortcutDraft) {
         id = pack.identity.descriptor.id
         version = pack.version
         presentationKeyPrefix = pack.identity.presentationKeyPrefix
-        makeContext = { TrainerPackContext(pack: pack, defaults: defaults, shortcutStorageAllowed: shortcutStorageAllowed,
-            allowShortcutPersistence: allowShortcutPersistence) }
+        makeContext = { TrainerPackContext(pack: pack, shortcutDraft: shortcutDraft()) }
     }
 }
 

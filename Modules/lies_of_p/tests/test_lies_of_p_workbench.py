@@ -1811,6 +1811,7 @@ class Workbench(unittest.TestCase):
             ["dropRate100", "retainDeathErgo", "holdConsumableBuffs", "keepSpecialGrindstone", "keepReinforcementMaterials"],
             ["querySelectedItem", "setSelectedItemCount"], ["queryHumanity", "increaseHumanity"],
         ])
+        self.assertTrue(rows["querySelectedItem"]["shortcut"])
         self.assertNotIn("wheel", json.dumps(sections).lower())
         self.assertNotIn("refill", json.dumps(sections))
         self.assertEqual(rows["setSelectedItemCount"]["inputs"][0]["param"], "value")
@@ -1821,13 +1822,7 @@ class Workbench(unittest.TestCase):
         self.assertEqual(rows["criticalRate"]["percent"], {
             "meaning": "absoluteProbability", "minimum": 0, "maximum": 100, "factor": False, "step": 1, "reset": None})
         self.assertEqual(rows["criticalRate"]["action"], {"command": "set_critical_rate", "valueParam": "value"})
-        shortcuts = workbench["shortcuts"]
-        self.assertEqual(shortcuts["storageVersion"], 2)
-        self.assertEqual(shortcuts["retired"], ["refill"])
-        self.assertEqual(shortcuts["slots"], expected_common + ["decreaseGameSpeed", "increaseGameSpeed"] +
-                         [row["id"] for row in rows.values() if row.get("shortcut") and row["id"] not in expected_common] +
-                         ["disableAll"])
-        self.assertEqual(len(shortcuts["slots"]), len(set(shortcuts["slots"])))
+        self.assertEqual(workbench["shortcuts"], {"retired": ["refill"], "speedPrecision": "float32"})
         for control, feature in (("keepConsumables", "consumables"), ("keepPulseCells", "pulseCells")):
             self.assertEqual(rows[control]["action"], {"command": "set_feature", "params": {"feature": feature}, "valueParam": "enabled"})
             self.assertTrue(rows[control]["shortcut"])
@@ -1837,7 +1832,6 @@ class Workbench(unittest.TestCase):
             self.assertEqual(rows[feature]["kind"], "toggle")
             self.assertEqual(rows[feature]["action"], {"command": "set_feature", "params": {"feature": feature}, "valueParam": "enabled"})
             self.assertTrue(rows[feature]["shortcut"])
-            self.assertIn(feature, shortcuts["slots"])
         gain = metrics["ergoGainMultiplier"]
         self.assertEqual(gain["style"], "percent")
         self.assertEqual(gain["edit"]["action"], {"command": "set_ergo_gain", "valueParam": "factor"})
@@ -1860,7 +1854,6 @@ class Workbench(unittest.TestCase):
         for metric in metrics.values():
             if metric.get("style")=="percent":
                 self.assertEqual(metric["resetTitle"],"liesOfP.stat.resetMultiplier")
-                self.assertNotIn(metric["id"],workbench["shortcuts"]["slots"])
                 self.assertNotIn(metric["id"],rows)
         weight = rows["removeWeightPenalty"]
         self.assertEqual(weight["kind"], "toggle")

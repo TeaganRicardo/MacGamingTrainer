@@ -498,7 +498,7 @@ private func drainMainQueue() {
 @MainActor
 private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     // Partial-load warnings remain discoverable even when there is no row to hover.
-    let warning = localization.localized("host.hotkeys.layoutUnavailable")
+    let warning = localization.localized("host.hotkeys.profileLayoutInvalid")
     var calls: [String] = []
     var exportReply: ((String?, Bool) -> Void)?
     func sheet(_ entries: [TrainerProfileEntry] = []) -> some View {
@@ -700,12 +700,12 @@ private func verifyTextFieldLifecycle() {
 }
 
 @MainActor
-private func verifyShortcutCapturePersistence() {
+private func verifyShortcutCaptureInProfiles() {
     enum Action: String { case edit }
-    let defaults = InMemoryDefaults()
-    func open() -> TrainerShortcutStore<Action> {
-        TrainerShortcutStore(orderedActions: [.edit], defaultLayout: [.edit: HotkeyChord.controlOptionDigit(1)!],
-                             storage: .init(moduleID: "capture", defaults: defaults))
+    func loaded(_ profile: [String: Any]) -> TrainerShortcutStore<Action> {
+        var store = TrainerShortcutStore<Action>(orderedActions: [.edit], defaultLayout: [.edit: HotkeyChord.controlOptionDigit(1)!])
+        check(store.applyProfile(profile) == .applied, "a Profile did not load its shortcuts")
+        return store
     }
     func capture(_ code: UInt16, _ text: String) -> HotkeyChord? {
         HotkeyChord.capture(NSEvent.keyEvent(
@@ -720,17 +720,44 @@ private func verifyShortcutCapturePersistence() {
     ]
     for (code, text, label) in cases {
         guard let chord = capture(code, text) else { fail("key \(code) did not capture") }
-        var store = open()
+        var store = loaded([:])
         check(chord.displayText == "⌃⌥" + label && store.set(.edit, chord: chord) == .applied
-              && open().chord(.edit) == chord, "key \(code) lost its label or binding on reload")
+              && loaded(store.payload()).chord(.edit) == chord, "key \(code) lost its label or binding in a Profile")
     }
     for text in ["", "\u{3}", "\u{7F}", "\u{80}", "\u{F7FF}"] {
         check(capture(200, text) == nil, "unknown nonprinting key accepted")
     }
-    defaults.set(["keyCode": 76, "modifiers": 0, "keyLabel": "\u{3}"], forKey: "capture.shortcut.edit")
-    check(open().chord(.edit).displayText == "⌤", "lost a legacy keypad Enter override")
+    check(loaded(["edit": ["keyCode": 76, "modifiers": 0, "keyLabel": "\u{3}"] as [String: Any]]).chord(.edit).displayText == "⌤",
+          "lost a legacy keypad Enter override")
     check(HotkeyChord(payload: ["keyCode": 18, "modifiers": 0, "keyLabel": "\u{3}"]) == nil,
           "accepted a control label on a different physical key")
+}
+
+/// The shortcut sheet over a real store.
+private struct ShortcutSettingsFixture: View {
+    enum Action: String, CaseIterable { case first, second, disableAll }
+    @State private var store = TrainerShortcutStore<Action>(
+        orderedActions: Action.allCases,
+        defaultLayout: TrainerHotkeyLayout.defaultLayout(
+            orderedActions: Action.allCases, dedicated: [.disableAll: TrainerHotkeyLayout.disableAllChord]),
+        lockedActions: [.disableAll: TrainerHotkeyLayout.disableAllChord]
+    )
+
+    var body: some View {
+        TrainerShortcutSettingsView(
+            isPresented: .constant(true),
+            entries: Action.allCases.map { action in
+                TrainerShortcutSettingsEntry(id: action.rawValue, title: action.rawValue, icon: .shield,
+                                             chordText: store.chord(action).displayText, isEditable: action != .disableAll)
+            },
+            onAssign: { id, chord in
+                switch store.set(Action(rawValue: id)!, chord: chord) {
+                case .applied: return .applied
+                case .conflict(let other): return .conflict(actionID: other.rawValue)
+                }
+            }
+        )
+    }
 }
 
 @main
@@ -1826,7 +1853,7 @@ struct Runner {
 
         // 8. Rendered TrainerShortcutSettingsView localization & capture (en & zh-CN).
         recordPhase("8.shortcut-settings-views")
-        verifyShortcutCapturePersistence()
+        verifyShortcutCaptureInProfiles()
         do {
             for language in [TrainerPresentationLanguage.en, .zhCN] {
                 localization.language = language
@@ -1917,21 +1944,21 @@ struct Runner {
                     hasAXText(expectedUnrecognized, in: shortcutHost)
                 }
 
-                // Send valid chord -> onAssign returns .conflict(actionID: "second") -> shows host.hotkeys.conflict.
+                // Send the reserved chord -> onAssign returns .conflict(actionID: "second") -> shows host.hotkeys.conflict.
                 let chordKey = NSEvent.keyEvent(
                     with: .keyDown, location: .zero, modifierFlags: [.control, .option],
                     timestamp: 0, windowNumber: 0, context: nil,
-                    characters: "1", charactersIgnoringModifiers: "1",
-                    isARepeat: false, keyCode: 18
+                    characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}",
+                    isARepeat: false, keyCode: 51
                 )!
                 app.sendEvent(chordKey)
                 let expectedConflict = localization.localized(
-                    "host.hotkeys.conflict", arguments: ["⌃⌥1", secondTitle]
+                    "host.hotkeys.conflict", arguments: ["⌃⌥⌫", secondTitle]
                 )
                 waitWindow(shortcutHost, message: "capture conflict issue in \(language)") {
                     hasAXText(expectedConflict, in: shortcutHost)
                 }
-                check(assignedCalls.count == 1 && assignedCalls[0].0 == "first" && assignedCalls[0].1 == "⌃⌥1",
+                check(assignedCalls.count == 1 && assignedCalls[0].0 == "first" && assignedCalls[0].1 == "⌃⌥⌫",
                       "shortcut assign callback received wrong values: \(assignedCalls)")
 
                 shortcutWindow.contentView = nil
@@ -1965,6 +1992,39 @@ struct Runner {
                 listenerWindow.contentView = nil
                 listenerWindow.close()
                 pump(0.05)
+
+                // Capturing a key in use shows the exchanged keys of both controls.
+                if language == .en {
+                    let swapWindow = NSWindow(
+                        contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
+                        styleMask: [.titled], backing: .buffered, defer: false
+                    )
+                    swapWindow.isReleasedWhenClosed = false
+                    let swapHost = NSHostingView(
+                        rootView: ShortcutSettingsFixture().environmentObject(localization).trainerTheme(.standard)
+                    )
+                    swapWindow.contentView = swapHost
+                    swapWindow.orderBack(nil)
+                    func shows(_ chord: String, _ id: String) -> Bool {
+                        nativeAccessibilityControls(swapHost).contains {
+                            $0.identifier == "trainer.shortcut.capture." + id && hasAXText(chord, in: $0.object)
+                        }
+                    }
+                    waitWindow(swapHost, message: "default shortcuts") { shows("⌃⌥1", "first") && shows("⌃⌥2", "second") }
+                    check(nativeAccessibilityControls(swapHost).first {
+                        $0.role == "AXButton" && $0.identifier == "trainer.shortcut.capture.first"
+                    }!.press(), "the first shortcut refused AX press")
+                    waitWindow(swapHost, message: "capture of the first shortcut") { shows(expectedPressNew, "first") }
+                    app.sendEvent(NSEvent.keyEvent(
+                        with: .keyDown, location: .zero, modifierFlags: [.control, .option],
+                        timestamp: 0, windowNumber: 0, context: nil,
+                        characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19
+                    )!)
+                    waitWindow(swapHost, message: "both exchanged shortcuts") { shows("⌃⌥2", "first") && shows("⌃⌥1", "second") }
+                    swapWindow.contentView = nil
+                    swapWindow.close()
+                    pump(0.05)
+                }
 
                 // Verify ScrollView + maxHeight: 560 caps tall entry lists.
                 if language == .en {
@@ -2005,53 +2065,6 @@ struct Runner {
                     tallWindow.close()
                     pump(0.05)
                 }
-
-                // Verify read-only unavailable layout disables capture & reset while preserving Done.
-                var readOnlyPresented = true
-                var readOnlyResetCalls = 0
-                var readOnlyAssignCalls = 0
-                let unavailableReason = localization.localized("host.hotkeys.layoutUnavailable")
-                let readOnlyWindow = NSWindow(
-                    contentRect: NSRect(x: 0, y: 0, width: 620, height: 420),
-                    styleMask: [.titled], backing: .buffered, defer: false
-                )
-                readOnlyWindow.isReleasedWhenClosed = false
-                let readOnlyHost = NSHostingView(
-                    rootView: TrainerShortcutSettingsView(
-                        isPresented: Binding(get: { readOnlyPresented }, set: { readOnlyPresented = $0 }),
-                        entries: entries,
-                        editingUnavailableReason: unavailableReason,
-                        resetTitle: expectedReset,
-                        onReset: { readOnlyResetCalls += 1 },
-                        onAssign: { _, _ in
-                            readOnlyAssignCalls += 1
-                            return .applied
-                        }
-                    )
-                    .environmentObject(localization)
-                    .trainerTheme(.standard)
-                )
-                readOnlyWindow.contentView = readOnlyHost
-                readOnlyWindow.orderBack(nil)
-                waitWindow(readOnlyHost, message: "read-only shortcut settings UI in \(language)") {
-                    hasAXText(unavailableReason, in: readOnlyHost)
-                        && !hasAXText(expectedHelp, in: readOnlyHost)
-                        && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedReset)?.enabled == false
-                        && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedReset)?.help == unavailableReason
-                        && nativeAccessibilityControls(readOnlyHost).contains {
-                            $0.role == "AXButton" && $0.identifier == "trainer.shortcut.capture.first" && !$0.enabled
-                                && $0.help == unavailableReason
-                        }
-                        && namedNativeControl(readOnlyHost, role: "AXButton", name: expectedDone)?.enabled == true
-                }
-                check(namedNativeControl(readOnlyHost, role: "AXButton", name: expectedDone)!.press(),
-                      "Done button in read-only shortcut settings refused AX press")
-                waitUntil(message: "Done dismisses read-only shortcut settings in \(language)") {
-                    !readOnlyPresented && readOnlyResetCalls == 0 && readOnlyAssignCalls == 0
-                }
-                readOnlyWindow.contentView = nil
-                readOnlyWindow.close()
-                pump(0.05)
 
                 verifyProfileManager(localization)
                 pump(0.05)

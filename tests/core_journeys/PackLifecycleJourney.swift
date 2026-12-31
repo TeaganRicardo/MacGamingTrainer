@@ -69,7 +69,6 @@ private final class Journey {
     let packs: URL
     let directory: URL?
     let defaults = InMemoryDefaults()
-    var protectedShortcutNamespaces: Set<String> = []
     var log: [String] = []
     var logged: ((String) -> Void)?
     var readManifest: @Sendable (URL) throws -> Data
@@ -103,8 +102,7 @@ private final class Journey {
         localization.language = .en
         application = TrainerApplicationCoordinator(contexts: [], localization: localization)
         library = TrainerPackLibrary(application: application, store: TrainerPackStore(directory: directory, readManifest: readManifest),
-                                     defaults: defaults, trialSeconds: Self.trialSeconds,
-                                     protectedShortcutNamespaces: protectedShortcutNamespaces) { [weak self] in
+                                     trialSeconds: Self.trialSeconds) { [weak self] in
             self?.log.append($0)
             self?.logged?($0)
         }
@@ -738,7 +736,7 @@ private func holdCopy(_ directory: URL) throws {
     let context = try { () -> TrainerPackContext in
         let version = TrainerPackStore(directory: directory).lastActive(id: Journey.game)!.version
         let pack = try TrainerGamePack(verifying: version.directory, name: version.name, versionLease: version.lease)
-        return TrainerPackContext(pack: pack, defaults: InMemoryDefaults())
+        return TrainerPackContext(pack: pack)
     }()
     try FileHandle.standardOutput.write(contentsOf: Data("copy-held\n".utf8))
     guard readLine() == "verify" else { fail("Missing verification request") }
@@ -1417,9 +1415,16 @@ private func changes(_ app: Journey, game: String) throws {
     let (reopened, reopenedWindow) = openSave(in: second)
     guard reopened.rows[0].value == .int(350), reopened.review.count == 0 else { fail("Version 2 opened another save: \(reopened.rows)") }
     reopenedWindow.close()
+    // The preset saves both sides of a shortcut swap. A later reset does not change it.
+    func shortcutKeys() -> [String?] { ["enabled", "addGold"].map { app.context()?.model.shortcutText($0) } }
+    guard shortcutKeys() == ["⌃⌥1", "⌃⌥2"],
+          second.model.setShortcut("enabled", chord: HotkeyChord.controlOptionDigit(2)!) == .applied,
+          shortcutKeys() == ["⌃⌥2", "⌃⌥1"] else { fail("Two controls did not swap keys: \(shortcutKeys())") }
     var preset: Bool?
     second.model.saveProfile("Kept") { preset = $0 }
     app.wait("the saved preset") { preset == true && !second.backendStatus.busy }
+    second.model.resetShortcuts()
+    guard shortcutKeys() == ["⌃⌥1", "⌃⌥2"] else { fail("Shortcuts were not reset: \(shortcutKeys())") }
 
     // Neither a damaged item in the folder nor a dropped one replaces the version in use.
     app.install("damaged")
@@ -1499,6 +1504,15 @@ private func changes(_ app: Journey, game: String) throws {
     exit(process)
     app.wait("the update after the locked game exits") { app.version() == "2.0.0" && app.status() == .installed }
     guard app.value("gold") != .integer(13) else { fail("The unknown request was sent again") }
+
+    // The App has restarted since the preset was saved. Only loading it brings its shortcuts back.
+    app.wait("the idle Worker before the preset") { !app.context()!.backendStatus.busy }
+    guard shortcutKeys() == ["⌃⌥1", "⌃⌥2"],
+          app.context()!.model.setShortcut("addGold", chord: HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")) == .applied else {
+        fail("A preset's shortcuts returned by themselves: \(shortcutKeys())")
+    }
+    app.context()!.model.loadProfile("Kept")
+    app.wait("the preset's shortcuts") { shortcutKeys() == ["⌃⌥2", "⌃⌥1"] && !app.context()!.backendStatus.busy }
 
     // Removing a pack keeps the player's data and the other game.
     try app.writeSettings("{}")
@@ -1847,58 +1861,49 @@ private func recovery(_ app: Journey) throws {
     if let copy = try? TrainerPackStore(directory: swapped).prepare(candidate) { fail("\(copy.name) was copied from another pack") }
     try files.removeItem(at: swapped)
 
-    // The existing released layout has real custom bindings. A trial may
-    // display those in memory but cannot rewrite their storage or retire keys.
-    let prefix = Journey.game + ".shortcut.", versionKey = prefix + "layoutVersion"
-    let original = HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")
-    let otherBinding = HotkeyChord(keyCode: 4, modifiers: 0, keyLabel: "H")
+    // Shortcut changes last until the App closes and move to an accepted version by ID. What
+    // earlier versions of Core stored stays as it is for a return to them, and has no effect.
+    let own = HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")
+    let another = HotkeyChord(keyCode: 4, modifiers: 0, keyLabel: "H")
     let attempted = HotkeyChord(keyCode: 6, modifiers: 0, keyLabel: "Z")
-    app.defaults.set(1, forKey: versionKey)
-    app.defaults.set(original.payload, forKey: prefix + "enabled")
-    app.defaults.set(otherBinding.payload, forKey: prefix + "addGold")
-    app.defaults.set(attempted.payload, forKey: prefix + "retiredBinding")
-    let keys = [versionKey, prefix + "enabled", prefix + "addGold", prefix + "retiredBinding"]
-    func prefs() -> NSDictionary {
-        NSDictionary(dictionary: Dictionary(uniqueKeysWithValues: keys.compactMap { key in
-            app.defaults.object(forKey: key).map { (key, $0) }
-        }))
-    }
-    let releasedPreferences = prefs()
-    func unchanged(_ milestone: String) {
-        guard prefs() == releasedPreferences else { fail("A refused shortcut trial rewrote v1 preferences: " + milestone) }
-    }
-    func verifyWorkingShortcuts() {
-        guard let model = app.context()?.model,
-              model.shortcuts.store.canEdit,
-              model.shortcuts.store.chord(.init(rawValue: "enabled")) == original,
-              model.shortcuts.store.chord(.init(rawValue: "addGold")) == otherBinding else {
-            fail("The working pack lost its v1 custom bindings")
+    let prefix = Journey.game + ".shortcut."
+    let stored: [String: Any] = [
+        prefix + "layoutVersion": 1, prefix + "enabled": HotkeyChord(keyCode: 7, modifiers: 0, keyLabel: "X").payload,
+        prefix + "addGold": attempted.payload, prefix + "retiredBinding": own.payload,
+    ]
+    for (key, value) in stored { UserDefaults.standard.set(value, forKey: key) }
+    defer { for key in stored.keys { UserDefaults.standard.removeObject(forKey: key) } }
+    func expectKeys(_ expected: [String?], _ milestone: String) {
+        let keys = ["enabled", "addGold"].map { app.context()?.model.shortcutText($0) }
+        guard keys == expected else { fail("Wrong shortcuts, \(milestone): \(keys)") }
+        let current = stored.keys.reduce(into: [String: Any]()) { $0[$1] = UserDefaults.standard.object(forKey: $1) }
+        guard NSDictionary(dictionary: current) == NSDictionary(dictionary: stored) else {
+            fail("Earlier shortcut preferences changed, \(milestone): \(current)")
         }
     }
+    func assign(_ id: String, _ chord: HotkeyChord) {
+        guard app.context()?.model.setShortcut(id, chord: chord) == .applied else { fail("\(id) did not take \(chord.displayText)") }
+    }
+    let pageOrder = ["⌃⌥1", "⌃⌥2"]
 
     // A first version that never starts is not installed, also after a restart, and gives way to one that does.
     app.install("broken_shortcuts")
-    app.wait("readonly trial with layout two") { app.status() == .starting && app.recorded("3.0.0", onTrial: true) }
-    guard let trial = app.context()?.model, !trial.shortcuts.store.canEdit,
-          trial.shortcuts.store.chord(.init(rawValue: "enabled")) == original,
-          trial.setShortcut("enabled", chord: attempted) == .rejected(messageKey: "host.hotkeys.layoutUnavailable") else {
-        fail("The unproved pack was allowed to edit shortcut storage")
-    }
-    unchanged("initial construction")
+    app.wait("a trial of a pack with its own shortcut order") { app.status() == .starting && app.recorded("3.0.0", onTrial: true) }
+    expectKeys(pageOrder, "first trial")
+    assign("enabled", attempted)
     app.wait("the broken first version") { app.status() == app.notStarted("3.0.0") }
-    unchanged("failed first trial")
     guard app.recorded("3.0.0", onTrial: true) else { fail("A version that never started was recorded as working") }
     // An item that changes only while Core copies it is tried again once it is back.
     let passing = PassingChange(Journey.other, app.pack("taking"))
     app.readManifest = { try passing.read($0) }
     _ = app.restart()
     app.wait("the broken first version again") { app.status() == app.notStarted("3.0.0") }
-    unchanged("reopened failed trial")
     guard app.recorded("3.0.0", onTrial: true) else { fail("A version that never started was recorded as working") }
     app.install("v1", "other")
     app.wait("version 1") { app.version() == "1.0.0" && app.recorded("1.0.0") }
-    unchanged("accepted v1")
-    verifyWorkingShortcuts()
+    expectKeys(pageOrder, "accepted version 1")
+    assign("enabled", own)
+    assign("addGold", another)
     app.wait("the failed copy") { passing.happened && app.log.contains { $0.contains("other_pack.mgtpack refused") } }
     app.settle(0.7)
     guard app.context(Journey.other) == nil, app.row(Journey.other) == nil else { fail("A pack opened without its item") }
@@ -1914,15 +1919,19 @@ private func recovery(_ app: Journey) throws {
     guard app.context() === first, app.recorded("1.0.0") else { fail("An unrecorded version opened") }
     guard app.restart() == "1.0.0." else { fail("The recorded version did not open") }
     app.wait("the refused record again") { app.status() == app.refused("notSaved") }
+    expectKeys(pageOrder, "restarted App")
+    assign("enabled", own)
+    assign("addGold", another)
     try app.lockRecord(false)
     app.wait("version 2") { app.version() == "2.0.0" && app.status() == .installed && app.recorded("2.0.0") && app.copies.count == 1 }
-    unchanged("accepted v2 with layout one")
-    verifyWorkingShortcuts()
+    expectKeys(["G", "H"], "accepted version 2")
 
     // The previous version keeps its text prefix during a trial, and a refused return is tried again.
     let other = app.context(Journey.other)!
     app.install("moved")
     app.wait("the trial") { app.status() == .starting && app.version() == "3.1.0" }
+    expectKeys(["G", "H"], "trial")
+    assign("enabled", attempted)
     app.install("taking")
     app.wait("the pack that wants the prefix") { app.status(Journey.other) == .updating(version: "2.0.0", hold: nil) }
     guard app.localization.registerModulePresentation(prefix: "referencePack.", resolver: { key, _, _ in key }) else { fail("The prefix was taken") }
@@ -1933,6 +1942,7 @@ private func recovery(_ app: Journey) throws {
     app.localization.unregisterModulePresentation(prefix: "referencePack.")
     app.application.objectWillChange.send()
     app.wait("the return to version 2") { app.version() == "2.0.0" && app.status() == app.notStarted("3.1.0") && app.value("gifts") == .integer(0) }
+    expectKeys(["G", "H"], "rejected trial with an edit")
     app.wait("the refused prefix") { app.status(Journey.other) == .refused(TrainerTextToken(key: "host.modules.refused.conflict")) }
     guard app.context(Journey.other) === other, app.localization.string("referencePack.addGold") == "Add More Gold" else {
         fail("Another game took the prefix")
@@ -1973,12 +1983,12 @@ private func recovery(_ app: Journey) throws {
     try app.lockRecord(false)
     // The broken item is still in the folder after a restart. The version that worked opens first.
     app.wait("the rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
-    unchanged("rollback to layout one")
-    verifyWorkingShortcuts()
+    expectKeys(["G", "H"], "rollback")
     guard app.restart() == "2.0.0." else { fail("A version that never started replaced the working one") }
     app.wait("the second rollback") { app.version() == "2.0.0" && app.status() == app.notStarted("3.0.0") }
-    unchanged("second rollback")
-    verifyWorkingShortcuts()
+    expectKeys(pageOrder, "rollback after a restart")
+    assign("enabled", own)
+    assign("addGold", another)
 
     // Even a real successful greeting is not authority until Core records
     // the acceptance. Hold the actual record immutable through the greeting.
@@ -1989,45 +1999,23 @@ private func recovery(_ app: Journey) throws {
         try! app.lockRecord(true)
     }
     app.install("good_shortcuts")
-    app.wait("greeted layout two but not recorded") {
+    app.wait("a greeted version that is not recorded") {
         keptTrial && app.recorded("5.0.0", onTrial: true) &&
         app.context()?.backendStatus.backendProtocolVersion != nil
     }
-    unchanged("greeted, record still on trial")
-    guard app.context()?.model.shortcuts.store.canEdit == false else { fail("Greeting bypassed durable acceptance") }
+    expectKeys(["G", "H"], "greeted trial")
+    assign("enabled", another)
     app.logged = nil
     try app.lockRecord(false)
-    app.wait("accepted shortcut layout two") { app.status() == .installed && app.recorded("5.0.0") }
-    guard app.defaults.integer(forKey: versionKey) == 2,
-          app.defaults.object(forKey: prefix + "retiredBinding") == nil else {
-        fail("Accepted pack did not persist its layout migration")
-    }
-    verifyWorkingShortcuts()
-
-    // A trusted product migration can withhold an entire namespace (including
-    // reads) independently of the trial gate. Even a successful new greeting
-    // and the durable acceptance must not open that protected storage.
-    app.protectedShortcutNamespaces = [Journey.game]
-    app.defaults.set(1, forKey: versionKey)
-    app.defaults.set(attempted.payload, forKey: prefix + "retiredBinding")
-    let protectedPreferences = prefs()
-    func verifyProtected(_ milestone: String) {
-        guard let model = app.context()?.model, !model.shortcuts.store.canEdit,
-              model.shortcuts.store.chord(.init(rawValue: "enabled")) != original,
-              model.shortcuts.store.chord(.init(rawValue: "addGold")) != otherBinding,
-              model.setShortcut("enabled", chord: attempted) == .rejected(messageKey: "host.hotkeys.layoutUnavailable"),
-              prefs() == protectedPreferences else {
-            fail("A protected shortcut namespace was opened: " + milestone)
-        }
-    }
-    _ = app.restart()
-    app.wait("the protected accepted version") { app.status() == .installed && app.recorded("5.0.0") }
-    verifyProtected("reopened active record")
-    // The newer-format settings were deliberately retained by the preceding
-    // rollback proof; v2 can greet without discarding those settings.
+    // An accepted version keeps the edits of its trial, for the versions after it too.
+    app.wait("the accepted trial") { app.status() == .installed && app.recorded("5.0.0") }
+    expectKeys(["H", "G"], "accepted trial with a swap")
     app.install("v2")
-    app.wait("the protected trial has been accepted") { app.status() == .installed && app.recorded("2.0.0") }
-    verifyProtected("durable acceptance")
+    app.wait("the version after it") { app.status() == .installed && app.recorded("2.0.0") }
+    expectKeys(["H", "G"], "another accepted version")
+    _ = app.restart()
+    app.wait("the last version again") { app.status() == .installed && app.recorded("2.0.0") }
+    expectKeys(pageOrder, "last restart")
 }
 
 /// Keep the fixture inactive so it does not take the keyboard.

@@ -9,14 +9,6 @@
     "localQuit": {"command": "quit_local"}
   },
   "shortcuts": {
-    "storageVersion": 2,
-    "slots": [
-      "preventDamage", "keepHealth", "keepStamina", "keepFable", "keepLegion",
-      "keepPulseCells", "keepDurability", "keepConsumables", "oneHitOrdinary", "ordinaryStagger",
-      "decreaseGameSpeed", "increaseGameSpeed", "removeWeightPenalty", "lightDash", "visualConcealment",
-      "preventEnvironmentalBuildup", "flight", "dropRate100", "retainDeathErgo", "holdConsumableBuffs",
-      "keepSpecialGrindstone", "keepReinforcementMaterials", "querySelectedItem", "disableAll"
-    ],
     "retired": ["refill"], "speedPrecision": "float32"
   },
   "management": {

@@ -30,8 +30,7 @@ enum DeadCellsPackLiveJourney {
             identity: signed.identity, session: session,
             logSink: TrainerLogSink(url: fixture.appendingPathComponent("host.log")),
             targetMonitor: monitor,
-            makeModel: { TrainerPackModel(workbench: signed.model.workbench, commands: signed.model.commands,
-                                          services: $0, defaults: InMemoryDefaults()) }
+            makeModel: { TrainerPackModel(workbench: signed.model.workbench, commands: signed.model.commands, services: $0) }
         )
         precondition(session.isStarted && session.hasTargetOwnership, "Dead Cells fixture pack session did not start")
         let model = context.model

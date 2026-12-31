@@ -26,18 +26,17 @@ enum DavePackParity: MountedPackParityOwner {
                         "fabricated gameplay or missing desired settings")
         journey.require(model.workbench.sections.map(\.id) == ["values", "common", "fishing", "restaurant", "farm", "items", "management"],
                         "Dave section order")
-        let slots = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless", "stealth", "perfectCatch",
-                     "infiniteBattery", "autoHarpoon", "freezeFish", "infiniteItems", "infiniteWasabi", "infiniteStamina",
-                     "patientCustomers", "perfectServiceResult", "fishFarmIgnoreDensity", "moneyMultiplier", "itemMultiplier",
-                     "noMaterialConsume", "keepMenuPortions", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"]
-        let actions = slots.filter { $0 != "infiniteBattery" }
-        journey.require(model.shortcuts.entries.map(\.action.rawValue) == actions, "former battery slot became an action")
-        let layout = TrainerHotkeyLayout.defaultLayout(orderedActions: slots, dedicated: [
-            "decreaseGameSpeed": TrainerHotkeyLayout.decreaseSpeedChord, "increaseGameSpeed": TrainerHotkeyLayout.increaseSpeedChord,
-            "disableAll": TrainerHotkeyLayout.disableAllChord
-        ])
-        journey.require(actions.allSatisfy { model.shortcutText($0) == layout[$0]?.displayText }, "legacy shortcut chords shifted")
-        verifyShortcutMigration(model.workbench, journey: journey)
+        let released: Set = ["oxygen", "damage", "ammo", "infiniteDrones", "infiniteTraps", "weightless", "stealth", "perfectCatch",
+                             "autoHarpoon", "freezeFish", "infiniteItems", "infiniteWasabi", "infiniteStamina", "patientCustomers",
+                             "perfectServiceResult", "fishFarmIgnoreDensity", "moneyMultiplier", "itemMultiplier",
+                             "noMaterialConsume", "keepMenuPortions"]
+        journey.require(released.isSubset(of: model.shortcuts.entries.map(\.action.rawValue)), "a released control lost its shortcut")
+        // Older versions named the shortcut of the tool uses after the battery.
+        var shortcuts = TrainerPackShortcuts(model.workbench)
+        let custom = HotkeyChord(keyCode: 5, modifiers: HotkeyChord.commandModifier, keyLabel: "G")
+        journey.require(shortcuts.applyProfile(["infiniteBattery": custom.payload]) == .applied &&
+                        shortcuts.store.chord(.init(rawValue: "infiniteItems")) == custom &&
+                        shortcuts.store.payload()["infiniteBattery"] == nil, "the former battery shortcut was lost")
 
         journey.wait("visible oxygen card and unavailable gold lock") {
             journey.shows("Oxygen") && journey.control("trainer.lock.goldLock")?.enabled == false
@@ -126,38 +125,6 @@ enum DavePackParity: MountedPackParityOwner {
         // reset; the module's Worker owns this combined quit operation.
         journey.press("trainer.lock.oxygen")
         settled("desired setting before global quit") { value("oxygen") == .bool(true) }
-    }
-
-    /// The legacy storage names survive as data understood by the same actual
-    /// Core shortcut store, including a retired slot and future-version refusal.
-    private static func verifyShortcutMigration(_ workbench: GamePackWorkbench, journey: MountedPackParity) {
-        let defaults = InMemoryDefaults(), prefix = "dave_the_diver.shortcut."
-        let old = prefix + "infiniteBattery"
-        let tools = TrainerPackShortcut(rawValue: "infiniteItems")
-        let harpoon = TrainerPackShortcut(rawValue: "autoHarpoon")
-        let custom = HotkeyChord(keyCode: 5, modifiers: 0, keyLabel: "G")
-        let preferred = HotkeyChord(keyCode: 4, modifiers: 0, keyLabel: "H")
-        func shortcuts() -> TrainerPackShortcuts {
-            TrainerPackShortcuts(workbench, gameID: "dave_the_diver", defaults: defaults)
-        }
-        let original = shortcuts()
-        journey.require(original.store.chord(harpoon).keyLabel == "0" && original.store.chord(tools).keyLabel == "W",
-                        "the retired battery slot shifted the default shortcuts")
-        defaults.set(custom.payload, forKey: old)
-        var migrated = shortcuts()
-        journey.require(migrated.store.chord(tools) == custom && defaults.object(forKey: old) == nil &&
-                        shortcuts().store.chord(tools) == custom, "the legacy battery shortcut was lost")
-        journey.require(migrated.store.set(tools, chord: preferred) == .applied, "canonical shortcut assignment failed")
-        defaults.set(custom.payload, forKey: old)
-        migrated = shortcuts()
-        journey.require(migrated.store.chord(tools) == preferred && migrated.store.reset(),
-                        "the legacy alias displaced the canonical shortcut")
-        journey.require(shortcuts().store.chord(tools) == original.store.chord(tools), "reset did not restore the physical layout")
-        defaults.set(2, forKey: prefix + "layoutVersion")
-        defaults.set(custom.payload, forKey: old)
-        journey.require(!shortcuts().store.canEdit && defaults.object(forKey: old) != nil &&
-                        defaults.object(forKey: prefix + "infiniteItems") == nil,
-                        "an unknown storage version was rewritten")
     }
 
     private static func verifySearch(_ search: TrainerWorkbenchSearchCatalog, journey: MountedPackParity) {

@@ -44,7 +44,7 @@ struct StubModule: FixtureWorkbench {
         """#
         return TrainerPackModel(workbench: try! JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
                                 commands: try! TrainerCommandAdmissionTable(packCommands: []),
-                                services: services, defaults: InMemoryDefaults())
+                                services: services)
     }
 
     static let descriptor = GameModuleDescriptor(

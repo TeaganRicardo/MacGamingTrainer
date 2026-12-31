@@ -7,7 +7,6 @@ extension TrainerShortcutProfileApplyResult {
         case .unsupportedLayoutVersion(let version):
             return .init(key: "host.hotkeys.profileLayoutUnsupported", arguments: [String(version)])
         case .invalidLayoutVersion: return .init(key: "host.hotkeys.profileLayoutInvalid")
-        case .storageUnavailable: return .init(key: "host.hotkeys.layoutUnavailable")
         }
     }
 }

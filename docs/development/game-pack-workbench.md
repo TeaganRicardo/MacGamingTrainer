@@ -130,18 +130,20 @@ Use shared `ProfileStore`, `WorkerDiagnosticsReport`, `WorkerSave`. `load_profil
 
 ### Shortcuts
 
-`shortcut:true` on toggles, actions and paired actions. Defaults follow page order; keys stored by game/control ID, speed keeps its own pair, `session.disableAll` is fixed. Keep released order with top-level `shortcuts`:
+`shortcut:true` on toggles, actions and paired actions is all a pack declares. Core assigns default keys in page order, from the complete declared page: `⌃⌥1`–`⌃⌥0`, then letters, then further modifiers. Speed keeps its own pair and `session.disableAll` its fixed key. Adding, removing or moving a control moves the defaults after it, so a pack never lists keys or an order.
+
+The player assigns other keys in Shortcut Settings. Keys already in use swap with the other control; the Disable All key is refused. Changes and loaded Profiles last until the App closes, per game and control ID, also across reconnects and an accepted pack update. Only a saved Profile keeps them longer.
+
+Declare top-level `shortcuts` only for what saved Profiles still contain, or for speed precision. It requires `page_order_shortcuts_v1`.
 
 | Field | Meaning |
 | --- | --- |
-| `slots` | All released IDs in order, including offered `decreaseGameSpeed`, `increaseGameSpeed`, `disableAll`; null reserves a slot |
-| `storageVersion` | Layout version from 1 |
-| `actionPrefix` | Released `shortcut.` (default) or `shortcut.action.` |
-| `aliases`, `retired` | Move old IDs unless key occupied; remove retired IDs |
+| `aliases` | `{<old ID>: <current ID>}`; a key saved under the current ID wins |
+| `retired` | Old IDs that a Profile may still name; never reuse them |
 | `legacyProfileDefaults` | Historic default keys `[{<ID>:{keyCode,modifiers,keyLabel}}]`, not imported as user picks |
 | `speedPrecision` | `float32` for single precision; else exact comparison |
 
-If imported key displaces another default, preserve unaffected defaults; displaced control gets first free unreserved key. Explicit user picks may use reserved keys, automatic defaults only after exhausting the bank.
+Released packs may also contain `slots`, `storageVersion` and `actionPrefix`. Core checks and then ignores them; the builder refuses them in current sources. If a loaded key displaces another default, unaffected defaults stay and the displaced control gets the first free key.
 
 ## Report state
 

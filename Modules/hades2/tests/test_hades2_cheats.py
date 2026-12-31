@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades2-cheat-swift-") as td:
     main_swift.write_text(harness, encoding="utf-8")
     run_offline_xctest("hades2_cheats",
         core=True,
-        test_sources=[main_swift, ROOT / "tests/fixtures/swift/InMemoryDefaults.swift"],
+        test_sources=[main_swift],
         methods=["testPublishedCatalog"],
         inputs={"CATALOG": hades2_catalog_json, "WORKBENCH": MODULE / "workbench.json"},
         cwd=ROOT,

@@ -297,10 +297,7 @@ class BackendHostLifecycle(unittest.TestCase):
         cls.binary = folder / "Lifecycle"
         build_probe("backend_host_lifecycle",
             core=True,
-            harness_sources=[
-                ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",
-                ROOT / "tests/core_journeys/BackendHostLifecycle.swift",
-            ],
+            harness_sources=[ROOT / "tests/core_journeys/BackendHostLifecycle.swift"],
             output=cls.binary, swiftc=swiftc, cwd=ROOT,
         )
 

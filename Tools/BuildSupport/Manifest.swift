@@ -8,7 +8,7 @@ typealias MGTBuildManifest = MGTModuleManifestContract
 /// Keep recipe facts here, not a separate CI-specific list of game IDs.
 extension MGTProductInputPaths {
     static let coreSources = "Sources/Core"
-    static let appSources = ["Sources/App.swift", "Sources/ProductMigrations.swift"]
+    static let appSources = ["Sources/App.swift"]
     static let mailboxHeaders = "Native/CommandMailbox"
     static let macWorkerHeaders = mailboxHeaders + "/SwiftClient"
     static let linuxWorkerHeaders = "Native/LinuxWorker"

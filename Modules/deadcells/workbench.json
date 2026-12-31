@@ -1,13 +1,5 @@
 {
   "workbenchVersion": 1,
-  "shortcuts": {
-    "storageVersion": 1,
-    "slots": [
-      "invincibility", "infiniteHealth", "noSkillCooldowns", "infiniteAmmo", "rapidFire", "invisible", "infiniteGold", "infiniteCells", "noMalaise", "freezeTimer",
-      "decreaseGameSpeed", "increaseGameSpeed", "infiniteFlasks", "unlimitedJumps", "revealHidden", "oneHitKills", "noKnockback", "freeMovement", "ignoreDoorConditions",
-      "refillFlasks", "liftCurse", "clearMalaise", "addScroll", "revealMap", "activateTeleporters", "refreshShop", "teleportToExit", "restockShop", "disableAll"
-    ]
-  },
   "session": {
     "refresh": {"command": "pack_status"},
     "connect": {"command": "pack_connect"},

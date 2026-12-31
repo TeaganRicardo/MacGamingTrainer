@@ -109,7 +109,7 @@ For each row record **control · source · decision and reason · player outcome
 
 **Agree on the outcome.** Preview the [declared page](game-pack-workbench.md#show-a-page-before-it-works); existing controls still work. Keep a screenshot explaining first-row choices and the table showing additions, open questions, permanent effects and bulk confirmations. Resolve only unsettled player outcomes in one review; an explicit request or agreed outcome needs no second approval. Implementation choices are yours.
 
-**First working slice.** For a new pack, run `bash Tools/validate_game_module.sh <id>` and [mount the signed pack](#verification) before filling the page. Check the sidebar, both languages, management search and an actual diagnostics report (`management.diagnostics` plus `diagnostics`). Offline speed reports `setting` without a live value. Preserve default and saved shortcuts; use `shortcuts.slots` if page order differs. Check restored values refresh, with `session.refreshAfterSaveRestore` where needed.
+**First working slice.** For a new pack, run `bash Tools/validate_game_module.sh <id>` and [mount the signed pack](#verification) before filling the page. Check the sidebar, both languages, management search and an actual diagnostics report (`management.diagnostics` plus `diagnostics`). Offline speed reports `setting` without a live value. Default shortcuts follow page order; keep IDs that saved Profiles name through `shortcuts.aliases`. Check restored values refresh, with `session.refreshAfterSaveRestore` where needed.
 
 **Gameplay evidence.** Use independent game data or captures, not values copied from the implementation. For each distinct effect, show that it works and that a plausible wrong implementation fails. Reuse shared witnesses:
 

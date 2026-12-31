@@ -152,13 +152,12 @@ final class TrainerPackContext: TrainerGameContext {
     }
 
     /// Nothing of the pack's game is compiled into the App.
-    convenience init(pack: TrainerGamePack, defaults: UserDefaults, shortcutStorageAllowed: Bool = true,
-                     allowShortcutPersistence: Bool = true) {
+    convenience init(pack: TrainerGamePack, shortcutDraft: TrainerShortcutDraft = TrainerShortcutDraft()) {
         self.init(identity: pack.identity,
             session: TrainerBackendSession(packLocation: pack.location, descriptor: pack.identity.descriptor,
                                            admission: pack.commands, recoversLostOutcomes: pack.identity.recoversLostOutcomes),
             startsBackendOnDemand: true, packVersionLease: pack.versionLease, version: pack.version,
-            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0, defaults: defaults,
-                shortcutStorageAllowed: shortcutStorageAllowed, allowShortcutPersistence: allowShortcutPersistence) })
+            makeModel: { TrainerPackModel(workbench: pack.workbench, commands: pack.commands, services: $0,
+                                          shortcutDraft: shortcutDraft) })
     }
 }
