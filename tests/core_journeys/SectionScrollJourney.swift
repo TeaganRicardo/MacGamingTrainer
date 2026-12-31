@@ -99,7 +99,7 @@ private func verifyOffscreenSectionReveal() {
             TrainerWorkbenchViewport(navigation: navigation) {
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: 40)
+                        TrainerDisclosureButton(isExpanded: $layout.expanded).frame(height: 40)
                         TrainerDisclosure(isExpanded: layout.expanded) { Color.clear.frame(height: 220) }
                     }.trainerSectionTarget("above")
                     Color.clear.frame(height: 1_300)
@@ -110,18 +110,32 @@ private func verifyOffscreenSectionReveal() {
             } feedback: { EmptyView() }
         }
     }
-    let navigation = TrainerSectionNavigation(), layout = Layout()
-    let host = NSHostingView(rootView: Page(navigation: navigation, layout: layout).trainerTheme(.standard))
+    let navigation = TrainerSectionNavigation(), layout = Layout(), visibility = TrainerGamePageVisibility()
+    let host = NSHostingView(rootView: Page(navigation: navigation, layout: layout)
+        .trainerTheme(.standard)
+        .environmentObject(TrainerLocalizationStore(defaults: InMemoryDefaults()))
+        .environment(\.trainerGamePageVisibility, visibility))
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 260),
                           styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.contentView = host
     window.orderBack(nil)
     defer { window.contentView = nil; window.close() }
+    func disclosureButton(_ view: NSView) -> TrainerDisclosureClickIntent.Probe? {
+        (view as? TrainerDisclosureClickIntent.Probe) ?? view.subviews.lazy.compactMap(disclosureButton).first
+    }
     waitWindow(host, message: "mounted collapsed section") {
         (viewportProbe(host)?.enclosingScrollView?.documentView?.bounds.height ?? 0) > 1_300
+            && (disclosureButton(host)?.bounds.height ?? 0) > 0
     }
     let scroll = viewportProbe(host)!.enclosingScrollView!, clip = scroll.contentView
+    let button = disclosureButton(host)!
+    let motion = TrainerMotion.animation(.disclosure)
+    check(motion != nil && button.rotationAnimation == motion, "visible disclosure lost its rotation")
+    clip.scroll(to: NSPoint(x: 0, y: button.convert(button.bounds, to: clip).midY))
+    scroll.reflectScrolledClipView(clip)
+    check(!button.visibleRect.contains(button.bounds) && button.rotationAnimation == motion,
+          "part of the disclosure was visible but its rotation was disabled")
     clip.scroll(to: NSPoint(x: 0, y: 700))
     scroll.reflectScrolledClipView(clip)
     pump()
@@ -133,6 +147,7 @@ private func verifyOffscreenSectionReveal() {
         }
     }
     defer { NotificationCenter.default.removeObserver(observer) }
+    check(!button.isCollapse && button.rotationAnimation == nil, "an offscreen toggle would animate during the jump")
     layout.expanded = true
     navigation.navigate(to: "above")
     waitWindow(host, message: "revealed and reached the section") {
@@ -141,4 +156,12 @@ private func verifyOffscreenSectionReveal() {
     }
     check(abs((layout.firstOffset ?? -1) - initial - 220) < 1,
           "revealing an offscreen section jumped the rows in view before navigation began")
+    check(button.isCollapse && button.rotationAnimation == motion, "returning to the heading did not restore rotation")
+    visibility.setVisible(false)
+    check(button.rotationAnimation == nil, "a retained page kept animating before its viewport was hidden")
+    waitWindow(host, message: "hidden workbench") { scroll.isHidden }
+    visibility.setVisible(true)
+    waitWindow(host, message: "visible workbench recovered its disclosure rotation") {
+        !scroll.isHidden && button.rotationAnimation == motion
+    }
 }

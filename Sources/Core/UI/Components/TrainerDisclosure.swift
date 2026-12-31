@@ -77,6 +77,7 @@ package struct TrainerDisclosureButton: View {
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Binding var isExpanded: Bool
+    @State private var button = TrainerDisclosureClickIntent.Anchor()
     let expandTitle: String?
     let collapseTitle: String?
 
@@ -93,7 +94,7 @@ package struct TrainerDisclosureButton: View {
                     : expandTitle ?? localization.localized("host.disclosure.expand"))
                 Image(systemName: "chevron.down")
                     .rotationEffect(.degrees(isExpanded ? 180 : 0))
-                    .animation(TrainerMotion.animation(.disclosure), value: isExpanded)
+                    .animation(button.probe?.rotationAnimation, value: isExpanded)
             }
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
@@ -101,7 +102,7 @@ package struct TrainerDisclosureButton: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
             .background(TrainerDisclosureClickIntent(isCollapse: isExpanded && enabled && parentExpanded,
-                pageVisibility: pageVisibility).allowsHitTesting(false))
+                pageVisibility: pageVisibility, anchor: button).allowsHitTesting(false))
         }
         .buttonStyle(.plain)
     }
@@ -113,12 +114,26 @@ package struct TrainerDisclosureButton: View {
 struct TrainerDisclosureClickIntent: NSViewRepresentable {
     let isCollapse: Bool
     let pageVisibility: TrainerGamePageVisibility?
+    let anchor: Anchor
     private static let probes = NSHashTable<Probe>.weakObjects()
+
+    final class Anchor {
+        weak var probe: Probe?
+    }
 
     final class Probe: NSView {
         var isCollapse = false
         weak var pageVisibility: TrainerGamePageVisibility?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        // Rotating even an offscreen chevron makes SwiftUI update the
+        // workbench on every frame of the jump. Check the existing button
+        // probe at the toggle, without tracking geometry throughout a scroll.
+        var rotationAnimation: Animation? {
+            guard window != nil, pageVisibility?.isVisible != false, !isHiddenOrHasHiddenAncestor,
+                  bounds.intersects(visibleRect) else { return nil }
+            return TrainerMotion.animation(.disclosure)
+        }
     }
 
     static func contains(_ event: NSEvent) -> Bool {
@@ -136,6 +151,7 @@ struct TrainerDisclosureClickIntent: NSViewRepresentable {
         return probe
     }
     func updateNSView(_ probe: Probe, context: Context) {
+        anchor.probe = probe
         probe.isCollapse = isCollapse
         probe.pageVisibility = pageVisibility
     }
