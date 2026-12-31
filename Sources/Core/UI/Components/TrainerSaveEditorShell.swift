@@ -306,9 +306,16 @@ package struct TrainerSaveEditorWorkspace<Results: View, Paging: View, Review: V
         VStack(spacing: 0) {
             // Both lists scroll. Let their viewports shrink when recovery
             // notices need room, keeping the file pickers and Apply visible.
-            results
-                .id(identity)
-                .frame(minHeight: 96, idealHeight: hasReview ? 445 : 610, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                results.id(identity)
+            }
+            // A new baseline replaces the controls immediately. Animate the
+            // review and viewport dimensions without retaining the old fields.
+            .transaction(value: identity) { transaction in
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
+            .frame(minHeight: 96, idealHeight: hasReview ? 445 : 610, maxHeight: .infinity)
 
             if showsPaging {
                 Divider()

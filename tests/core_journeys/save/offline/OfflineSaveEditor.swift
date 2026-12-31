@@ -868,6 +868,7 @@ import SwiftUI
         let restoreSheet = managerWindow.attachedSheet!.contentView!
         let staleRestore = editorControl(restoreSheet, "host.restore")!
         precondition(staleRestore.enabled)
+        let preApplyField = field(root)!
         precondition(button()?.press() == true)
         wait("Verified Apply did not reload the draft as the new baseline") {
             !model.busy && !model.queryLoading && model.receipt?.verified == true
@@ -875,6 +876,10 @@ import SwiftUI
                 && model.rows.first?.value == .int(58) && field(root)?.stringValue == "58"
                 && !model.canApply && button()?.enabled != true && shows("host.saveEditor.applied")
         }
+        // The retired field already displayed the staged value. It must not
+        // overlap the new baseline or be mistaken for its verified control.
+        precondition(preApplyField.window == nil && field(root) !== preApplyField,
+                     "Verified Apply kept the previous baseline mounted")
         precondition(model.receipt?.target.id == "main/Slot1.json" && model.failures.isEmpty)
         wait("Manager did not observe the checkpoint and automatic retention after Apply") {
             !manager.busy && managerWindow.isVisible && manager.snapshots.map(\.id) == ["auto-edit", "manual"]
