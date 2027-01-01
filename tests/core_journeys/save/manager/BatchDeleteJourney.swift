@@ -261,7 +261,7 @@ enum BatchDeleteJourney {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
-        enableNativeAccessibility()
+        prepareNativeFixture()
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
         func queued(_ id: String) -> Fields {

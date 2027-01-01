@@ -88,7 +88,11 @@ func namedNativeControl(_ root: Any, role: String, name: String) -> NativeAccess
     }
 }
 
-func enableNativeAccessibility() {
+@MainActor
+func prepareNativeFixture() {
+    // Match the shipped App's native appearance for controls and attached sheets.
+    // Keep activation and input ownership local to the fixture process.
+    NSApp.appearance = NSAppearance(named: .darkAqua)
     // Activate native control inspection within this fixture process only.
     NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
 }
@@ -110,11 +114,19 @@ enum FixtureSheetGesture {
                                      windowNumber: target.windowNumber, context: nil, characters: value,
                                      charactersIgnoringModifiers: value, isARepeat: false, keyCode: self == .escape ? 53 : 36)
         case .parentClick:
-            event = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 10, y: 10), modifierFlags: [],
-                                       timestamp: timestamp, windowNumber: target.windowNumber, context: nil,
-                                       eventNumber: 1, clickCount: 1, pressure: 1)
+            Self.click(in: target)
+            return
         }
         guard let event, event.window === target else { fatalError("Lost fixture input target") }
+        NSApp.sendEvent(event)
+    }
+
+    /// A native mouse-down in a separate fixture-owned window, never a
+    /// foreground/system click. The caller verifies the actual window remains.
+    @MainActor static func click(in window: NSWindow) {
+        guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 10, y: 10), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: 1), event.window === window else { fatalError("Lost fixture click target") }
         NSApp.sendEvent(event)
     }
 }

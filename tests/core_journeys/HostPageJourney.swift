@@ -7,7 +7,7 @@ private enum BetaPageProbe: PageProbeID { static let id = "beta_ui_fixture" }
 
 @MainActor
 private func verifyShortcutColumns() {
-    enableNativeAccessibility()
+    prepareNativeFixture()
     // Percentage rows display the paired action's shortcut. A plain action
     // in the same group participates in the same column, even after a swap.
     func rate(_ id: String, bound: Bool) -> String {
@@ -1459,7 +1459,7 @@ func verifyRetainedHostPages() {
     let initialWidth = viewport.bounds.width
     let rail = TrainerSidebarDivider.standardRailWidth
     let fullWidth = initialWidth + TrainerTheme.standard.sidebarWidth - rail
-    enableNativeAccessibility()
+    prepareNativeFixture()
     func hasSidebar() -> Bool {
         namedNativeControl(host, role: "AXButton", name: "host.game." + a) != nil
     }
@@ -1822,7 +1822,7 @@ func verifyRetainedHostPages() {
     check(second.enclosingScrollView === secondScroll && secondScroll.contentView.bounds.origin == scrolled,
           "switching pages lost the scroll position")
     // AppKit can deliver an old sidebar action after the Pack or its version leaves.
-    enableNativeAccessibility()
+    prepareNativeFixture()
     verifyDisclosureContinuity()
     func sidebarButton() -> NativeAccessibilityControl? {
         namedNativeControl(host, role: "AXButton", name: "host.game." + a)
