@@ -187,9 +187,14 @@ final class MountedPackParity {
     }
 
     func pick(_ option: String, in id: String, root: NSView? = nil) {
-        wait("enabled native picker \(id)", layout: root) { self.popup(id, in: root)?.isEnabled == true }
-        guard let item = options(id, in: root).first(where: { $0.choiceID == option }),
-              item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+        // The model settles with its report. AppKit gets the new menu when SwiftUI updates.
+        var ready: NSMenuItem?
+        wait("enabled native choice \(option) in \(id)", layout: root) {
+            guard self.popup(id, in: root)?.isEnabled == true else { return false }
+            ready = self.options(id, in: root).first { $0.choiceID == option && $0.isEnabled }
+            return ready != nil
+        }
+        guard let item = ready, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
             fail("could not pick \(option) in \(id)")
         }
     }

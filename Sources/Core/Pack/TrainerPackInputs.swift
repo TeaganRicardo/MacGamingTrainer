@@ -225,20 +225,18 @@ extension TrainerPackModel {
             let inputs: [Input?]
             if row.kind == .select { inputs = [nil] }
             else { inputs = row.inputs.filter { $0.kind == .choice }.map(Optional.some) }
-            for input in inputs { _ = pickerReadout(row, input: input) }
+            for input in inputs {
+                pickerReadouts[.init(row: row, input: input)] = TrainerPackPickerReadout { [weak self] in
+                    self?.pickerValue(row, input: input)
+                        ?? .init(owner: .init(row: row.id, input: input?.id, generation: 0, parents: []), choice: nil, hasChoices: false, canChoose: false, reason: nil)
+                }
+            }
         }
     }
 
-    /// Every declared picker has one from the start. A view can also draw a row that the pack doesn't declare.
+    /// Only declared pickers are drawn. Their owners are retired with the declared rows.
     func pickerReadout(_ row: Row, input: Input?) -> TrainerPackPickerReadout {
-        let key = TrainerPackPickerReadout.Key(row: row, input: input)
-        if let known = pickerReadouts[key] { return known }
-        let readout = TrainerPackPickerReadout { [weak self] in
-            self?.pickerValue(row, input: input)
-                ?? .init(owner: .init(row: row.id, input: input?.id, generation: 0, parents: []), choice: nil, hasChoices: false, canChoose: false, reason: nil)
-        }
-        pickerReadouts[key] = readout
-        return readout
+        pickerReadouts[.init(row: row, input: input)]!
     }
 
     func settlePickers() {

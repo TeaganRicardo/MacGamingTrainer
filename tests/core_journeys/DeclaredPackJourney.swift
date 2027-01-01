@@ -19,10 +19,10 @@ private func wait(_ message: String, _ ready: () -> Bool) {
     fail("timed out: " + message)
 }
 
-/// Core draws a declared editor over the pack's own controls: they share the
-/// declared lines, and a narrow page wraps them without ending a live edit.
+/// Core draws a declared editor over the pack's own readings: its controls share
+/// the declared lines, and a narrow page wraps them without ending a live edit.
 @MainActor
-private func verifyEditorLines(_ model: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
+private func verifyEditorLines(_ source: TrainerPackModel, _ localization: TrainerLocalizationStore) throws {
     func input(_ id: String, number: Bool = false) -> [String: Any] {
         var fields: [String: Any] = ["kind": number ? "number" : "choice", "id": id, "title": "referencePack.quality", "param": id]
         if number { fields["count"] = ["minimum": 1, "maximum": 50] }
@@ -42,7 +42,23 @@ private func verifyEditorLines(_ model: TrainerPackModel, _ localization: Traine
         "actions": [action("changeCharm"), action("setLevel", changes: ["level"]),
                     action("setQuality", changes: ["quality"]), action("forgetSkills")],
     ]
-    let editor = try JSONDecoder().decode(GamePackWorkbench.ChoiceEditor.self, from: JSONSerialization.data(withJSONObject: declaration))
+    let plan = try JSONDecoder().decode(GamePackWorkbench.self, from: JSONSerialization.data(withJSONObject: [
+        "workbenchVersion": 1, "session": ["refresh": ["command": "status"]],
+        "sections": [["id": "values", "title": "host.section.values", "icon": "chart",
+                      "groups": [["kind": "editor", "editor": declaration], ["kind": "management"]]]],
+    ] as [String: Any]))
+    let model = TrainerPackModel(workbench: plan, commands: source.commands, services: source.services)
+    // The Worker's own report, for these controls. A choice names its action's
+    // button only for a plain row, and an editor's actions have fixed titles.
+    guard var report = source.state, let editor = plan.editors.first else { fail("No report to draw the lines over") }
+    let drawn = Set(editor.inputs.map(\.id) + editor.actions.map(\.id))
+    report.controls = report.controls.filter { drawn.contains($0.key) }
+    for index in (report.controls["charm"]?.choices ?? []).indices {
+        report.controls["charm"]!.choices![index].button = nil
+        report.controls["charm"]!.choices![index].destructive = nil
+    }
+    model.applyBackendPayload([WorkbenchState.payloadKey: try JSONSerialization.jsonObject(with: JSONEncoder().encode(report))])
+    guard model.state?.controls == report.controls else { fail("The editor's lines refused the Worker's own report") }
     let page = NSHostingView(rootView: TrainerPackChoiceEditor(model: model, editor: editor)
         .trainerTheme(.standard).environmentObject(localization))
     page.sizingOptions = []
@@ -102,7 +118,6 @@ private func verifyEditorLines(_ model: TrainerPackModel, _ localization: Traine
     }
     guard level.currentEditor() === typing, typing.string == "9" else { fail("Wrapping ended a live edit") }
     _ = window.makeFirstResponder(nil)
-    model.drafts["level"] = nil
 }
 
 /// The actual mounted declaration puts the owner and subject below the first row.
