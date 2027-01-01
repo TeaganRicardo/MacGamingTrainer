@@ -232,7 +232,8 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     }
     private var closedHovered = false
     private var trackedMenus: [NSMenu] = []
-    var isTrackingMenu: Bool { !trackedMenus.isEmpty }
+    /// Whether the control's menu is open. A description can end earlier, for instance with the App's activation.
+    private(set) var isMenuOpen = false
     private var dwellTask: Task<Void, Never>?
     private var dwellGeneration: UInt64 = 0
     private var pending: Pending?
@@ -310,6 +311,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        if menu === button?.menu { isMenuOpen = true }
         closedHovered = false
         cancelAndHide()
         trackedMenus.removeAll { $0 === menu }
@@ -317,6 +319,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        if menu === button?.menu { isMenuOpen = false }
         if let index = trackedMenus.firstIndex(where: { $0 === menu }) {
             trackedMenus.removeSubrange(index...)
         }
@@ -502,6 +505,11 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         dwellTask = nil
         pending = nil
         hidePanel()
+    }
+
+    /// The description that is shown or due can be an old one.
+    func itemsChanged() {
+        cancelAndHide()
     }
 
     func reset() {

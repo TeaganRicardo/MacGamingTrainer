@@ -25,6 +25,7 @@ struct TrainerPackResourceEditor: View {
             grouped[group.id].map { .init(id: index, title: group.names[localization.language.rawValue]!, items: $0) }
         }
     }
+    /// The menu reads every item's amount when it opens. The panel itself follows only the selected one.
     private func label(_ item: Item) -> TrainerPopupLabel {
         let reading = model.resourceReading(editor, item: item.id)
         let count = reading?.value?.readingText

@@ -753,7 +753,8 @@ private struct TrainerSaveEditorFieldRow: View {
                 entries: row.choices.enumerated().map { index, choice in
                     .item(id: String(index), label: .init(primary: choice.name), enabled: editable,
                           selected: choice.value == effectiveValue, toolTip: choice.descriptions?[localization.language.rawValue])
-                }, menuTitle: row.name, toolTip: warningHelp
+                }, menuTitle: row.name,
+                toolTip: warningHelp ?? row.choices.first { $0.value == effectiveValue }?.descriptions?[localization.language.rawValue]
             ) { value in
                 guard let index = Int(value), row.choices.indices.contains(index) else { return }
                 model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)

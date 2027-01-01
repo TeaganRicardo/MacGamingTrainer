@@ -968,14 +968,20 @@ private func verifyNativeVisibilityOwnership() {
     check(scroll.contentView.bounds.maxY == document.bounds.maxY, "reselection after interruption did not finish")
 }
 
+@MainActor @Observable
+private final class PickerStock {
+    var gold = 1
+    var refused = false
+}
+
 @MainActor
 private func verifyPopupRefresh() {
     var selections: [String] = []
-    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true,
-                 entries: [TrainerPopupMenuEntry] = [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)]) -> some View {
-        TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]), entries: entries,
-            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, onSelect: { selections.append($0) })
-            .disabled(!enabled).frame(width: 200, height: 40)
+    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true, owner: Int = 1,
+                 entries: [TrainerPopupMenuEntry] = [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)]) -> AnyView {
+        AnyView(TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]), entries: entries,
+            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, selectionIdentity: owner, onSelect: { selections.append($0) })
+            .disabled(!enabled).frame(width: 200, height: 40))
     }
     func popup(in view: NSView) -> TrainerPopupDescriptionButton? {
         if let button = view as? TrainerPopupDescriptionButton { return button }
@@ -1007,7 +1013,7 @@ private func verifyPopupRefresh() {
     }
     host.rootView = control("last", title: "Changed", id: "updated", enabled: false)
     waitWindow(host, message: "disabled popup state reached the button, title and menu") {
-        !button.isEnabled && !cell.isEnabled && cell.menuItem?.isEnabled == false && button.menu?.items.first?.isEnabled == false
+        !button.isEnabled && !cell.isEnabled && cell.menuItem?.isEnabled == false && button.openedItems.first?.isEnabled == false
             && (cell.menuItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
                 == .disabledControlTextColor
     }
@@ -1015,12 +1021,12 @@ private func verifyPopupRefresh() {
     let second = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second"), enabled: true, selected: true)
     host.rootView = control("empty", title: "Choose", entries: [first])
     waitWindow(host, message: "unselected popup has no implicit first choice") {
-        button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
+        button.openedItems.first?.state == .off && button.indexOfSelectedItem == -1
     }
     host.rootView = control("nested", entries: [first, .submenu(label: .init(primary: "More"), enabled: true, entries: [second])])
     waitWindow(host, message: "only the selected child carries a checkmark") {
-        button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
-            && button.menu?.items.last?.submenu?.items.first?.state == .on
+        button.openedItems.first?.state == .off && button.indexOfSelectedItem == -1
+            && button.itemArray.last?.submenu?.items.first?.state == .on
     }
     guard let root = button.menu, let top = root.items.first, let submenu = root.items.last?.submenu,
           let child = submenu.items.first, let coordinator = child.target as? TrainerNestedPopupButton.Coordinator
@@ -1028,29 +1034,103 @@ private func verifyPopupRefresh() {
     let selected = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "First"), enabled: true, selected: true)
     let cleared = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second"), enabled: true, selected: false)
     host.rootView = control("moved", entries: [selected, .submenu(label: .init(primary: "More"), enabled: true, entries: [cleared])])
-    waitWindow(host, message: "selected a top-level item instead of the child") { button.indexOfSelectedItem == 0 }
+    waitWindow(host, message: "selected a top-level item instead of the child") {
+        button.openedItems.first?.state == .on && button.indexOfSelectedItem == 0
+    }
     check(button.menu === root && root.items.first === top && submenu.items.first === child
           && top.state == .on && child.state == .off, "moving a checkmark rebuilt or desynchronized the menu")
 
-    // A native menu might still be tracking a click for the old reading.
-    // The visible items stay frozen and their actions must be retired.
+    // While the menu is open, the pointer is on one of its items. They keep
+    // their places and show what is current, and only that can be picked.
+    func settle(_ message: String) {
+        var drained = false
+        DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+        waitWindow(host, message: message) { drained }
+    }
+    func more(_ entries: [TrainerPopupMenuEntry]) -> TrainerPopupMenuEntry { .submenu(label: .init(primary: "More"), enabled: true, entries: entries) }
     root.delegate?.menuWillOpen?(root)
     submenu.delegate?.menuWillOpen?(submenu)
-    host.rootView = control("tracked", entries: [first, .submenu(label: .init(primary: "More"), enabled: true, entries: [second])])
-    waitWindow(host, message: "new menu during submenu tracking") { button.menu !== root }
-    check(child.state == .off && button.menu?.items.last?.submenu?.items.first?.state == .on,
-          "a tracked submenu changed under the pointer")
+    let noted = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second", metadata: ["2"]), enabled: true, selected: true)
+    host.rootView = control("tracked", entries: [first, more([noted])])
+    waitWindow(host, message: "the open submenu shows a new reading") { child.attributedTitle?.string == "Second · 2" }
+    check(root.items.first === top && submenu.items.first === child && top.state == .off && child.state == .on,
+          "a new reading replaced or desynchronized an open menu")
     coordinator.selectItem(child)
+    check(selections == ["second"], "the item under the pointer could not be picked")
+    host.rootView = control("shorter", entries: [first])
+    waitWindow(host, message: "an open menu refuses an item that is gone") { !child.isEnabled }
+    check(submenu.items.first === child && top.isEnabled, "an open menu lost its items")
+    child.isEnabled = true
+    coordinator.selectItem(child)
+    check(selections == ["second"], "an item that is gone was picked")
+    host.rootView = control("another owner", owner: 2, entries: [first, more([noted])])
+    waitWindow(host, message: "another owner of the open menu") { button.descriptionHover?.closedText == "another owner" }
+    coordinator.selectItem(child)
+    coordinator.selectItem(top)
     submenu.delegate?.menuDidClose?(submenu)
     root.delegate?.menuDidClose?(root)
+    check(selections == ["second"] && button.openedItems.first !== top && root.items.last?.submenu?.items.first?.isEnabled == true,
+          "an open menu acted for an earlier owner, or the next one did not open")
+    selections = []
+
+    // A closed control follows only its label. Its menu follows what the entries
+    // read, while it is open. AppKit's own tracking delivers both.
+    let stock = PickerStock()
+    var looks = 0
+    func entries() -> [TrainerPopupMenuEntry] {
+        looks += 1
+        return [.item(id: "gold", label: .init(primary: "Gold", metadata: [String(stock.gold)]), enabled: !stock.refused, selected: true)]
+    }
+    host.rootView = AnyView(TrainerNestedPopupButton(title: .init(primary: "Gold"), entries: entries(), menuTitle: "Stock",
+        toolTip: "stock", onSelect: { selections.append($0) }).frame(width: 200, height: 40))
+    waitWindow(host, message: "a picker of live readings") { popup(in: host)?.descriptionHover?.closedText == "stock" }
+    guard let live = popup(in: host) else { fail("no live picker") }
+    stock.gold = 2
+    settle("a reading behind a closed menu")
+    check(looks == 0, "a closed menu read its entries")
+    for refused in [false, true] {
+        var seen: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: live.menu, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                guard let menu = live.menu, let item = menu.items.first else { return }
+                seen.append(item.title)
+                stock.gold += 1
+                stock.refused = refused
+                // Two turns of AppKit's tracking loop: the change, then its effect.
+                let timer = Timer(timeInterval: 0.05, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        if menu.items.first === item { seen.append(item.title) }
+                        check(item.isEnabled != refused, "an open menu kept an old permission")
+                        menu.cancelTrackingWithoutAnimation()
+                        menu.performActionForItem(at: 0)
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .eventTracking)
+            }
+        }
+        let before = stock.gold
+        live.performClick(nil)
+        NotificationCenter.default.removeObserver(observer)
+        check(seen == ["Gold · \(before)", "Gold · \(before + 1)"], "an open menu did not show its readings: \(seen)")
+        check(selections == ["gold"], "an open menu picked what it refused, or refused what it offered: \(selections)")
+    }
+    let closed = looks
+    stock.gold += 1
+    settle("a reading after the menu closed")
+    stock.gold += 1
+    settle("another reading after the menu closed")
+    check(looks == closed, "a closed menu went on reading its entries")
+    selections = []
 
     host.rootView = control("flat", entries: [first, second])
     waitWindow(host, message: "top-level selection matches the declared item") {
-        button.indexOfSelectedItem == 1 && button.menu?.items.map(\.state) == [.off, .on]
+        popup(in: host)?.openedItems.map(\.state) == [.off, .on] && popup(in: host)?.indexOfSelectedItem == 1
     }
     host.rootView = control("shared", entries: [selected, second])
-    waitWindow(host, message: "the first of two matching rows is selected") { button.indexOfSelectedItem == 0 }
-    check(button.menu?.items.map(\.state) == [.on, .on], "selecting the first match erased another checkmark")
+    waitWindow(host, message: "the first of two matching rows is selected") {
+        popup(in: host)?.openedItems.map(\.state) == [.on, .on]
+    }
+    check(popup(in: host)?.indexOfSelectedItem == 0, "selecting the first match erased another checkmark")
     check(selections.isEmpty, "refreshing popup state delivered a user selection")
 }
 
@@ -1082,7 +1162,7 @@ private func verifyPackPickerRefresh() {
     window.orderBack(nil)
     defer { window.contentView = nil; window.close() }
     waitWindow(host, message: "numeric sorting of localized picker options") {
-        popup(in: host)?.menu?.items.map(\.title) == ["Reward 2", "Reward 10"]
+        popup(in: host)?.openedItems.map(\.title) == ["Reward 2", "Reward 10"]
     }
     guard let button = popup(in: host), let menu = button.menu, let original = menu.items.first,
           let coordinator = original.target as? TrainerNestedPopupButton.Coordinator else { fail("missing picker owner") }
@@ -1091,33 +1171,35 @@ private func verifyPackPickerRefresh() {
     check(button.menu === menu, "unchanged picker lost its menu")
     coordinator.selectItem(original)
     host.rootView = picker(choices, "third", owner: 2)
-    waitWindow(host, message: "replacement picker owner") { button.menu !== menu }
+    waitWindow(host, message: "replacement picker owner") { button.menu?.title == "third" }
     coordinator.selectItem(original)
+    check(picked == ["second.b"] && button.openedItems.first !== original, "a retired item was kept")
+    _ = button.openedItems
     button.menu?.performActionForItem(at: 0)
     check(picked == ["second.b", "third.b"], "reused picker invoked a retired callback")
 
-    let sameOwner = button.menu
+    let sameItem = button.itemArray.first
     host.rootView = picker(choices, "selected", owner: 2, selected: "b")
     waitWindow(host, message: "selection moved without an option change") {
-        button.menu?.items.first?.state == .on && button.menu?.items.last?.state == .off
+        button.openedItems.first?.state == .on && button.openedItems.last?.state == .off
     }
-    check(button.menu === sameOwner && button.indexOfSelectedItem == 0, "selection rebuilt the Pack menu")
+    check(button.itemArray.first === sameItem && button.indexOfSelectedItem == 0, "selection rebuilt the Pack menu")
     host.rootView = picker(choices, "unsorted", selected: "b", sorted: false)
     waitWindow(host, message: "source order and new picker selection") {
-        button.menu?.items.map(\.title) == ["Reward 10", "Reward 2"] && button.menu?.items.last?.state == .on
+        button.openedItems.map(\.title) == ["Reward 10", "Reward 2"] && button.openedItems.last?.state == .on
     }
     host.rootView = picker(choices, "sorted", selected: "b")
-    waitWindow(host, message: "same options sorted again") { button.menu?.items.first?.title == "Reward 2" }
+    waitWindow(host, message: "same options sorted again") { button.openedItems.first?.title == "Reward 2" }
     strings.language = .zhCN
     waitWindow(host, message: "translated options reordered") {
-        button.menu?.items.map(\.title) == ["奖励1", "奖励2"] && button.menu?.items.last?.state == .on
+        button.openedItems.map(\.title) == ["奖励1", "奖励2"] && button.openedItems.last?.state == .on
     }
     var changed = choices
     changed[0].enabled = false
     changed[0].help = ["zh-CN": "暂不可用"]
     host.rootView = picker(changed, "disabled", selected: "b")
     waitWindow(host, message: "same identities with new availability and help") {
-        button.menu?.items.first?.isEnabled == false && button.menu?.items.first?.toolTip == "暂不可用"
+        button.openedItems.first?.isEnabled == false && button.openedItems.first?.toolTip == "暂不可用"
     }
     guard let native = button as? TrainerPopupDescriptionButton else { fail("missing native picker help") }
     let reason = strings.string("host.readback.unavailable")
@@ -1141,13 +1223,13 @@ private func verifyPackPickerRefresh() {
                                    ownerGroup: grouped ? old : nil)
             waitWindow(host, message: "a different ID or group cannot select the replacement") {
                 let title = (native.cell as? NSPopUpButtonCell)?.menuItem?.title
-                return native.menu?.items.first?.state == .off && native.descriptionText == nil
+                return native.openedItems.first?.state == .off && native.descriptionText == nil
                     && title == strings.localized("host.workbench.choose")
             }
             host.rootView = picker([option], "same title", selected: option.id, ownerGroup: option.group)
             waitWindow(host, message: "the current identity restores title, help and checkmark") {
                 let title = (native.cell as? NSPopUpButtonCell)?.menuItem?.title
-                return native.menu?.items.first?.state == .on && native.descriptionText == "说明" && title == "新选项"
+                return native.openedItems.first?.state == .on && native.descriptionText == "说明" && title == "新选项"
             }
         }
     }
@@ -1161,7 +1243,7 @@ private func verifyPackPickerRefresh() {
     ]
     host.rootView = picker(grouped, "nested")
     waitWindow(host, message: "first-seen sections, submenus and separate ungrouped runs") {
-        guard let items = button.menu?.items, items.map(\.title) == ["before", "类型", "middle", "其他"] else { return false }
+        guard let items = Optional(button.openedItems), items.map(\.title) == ["before", "类型", "middle", "其他"] else { return false }
         return items[1].submenu?.items.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "other"]
     }
     var label = "奖励10"
@@ -1169,7 +1251,7 @@ private func verifyPackPickerRefresh() {
     var sections = grouped
     sections[3].title = .init("fixture.other")
     sections.append(Choice(id: "third", names: ["zh-CN": "奖励3"], sectionNames: ["zh-CN": "组二"], menu: ["zh-CN": "类型"]))
-    func submenuItems() -> [NSMenuItem]? { button.menu?.item(withTitle: "类型")?.submenu?.items }
+    func submenuItems() -> [NSMenuItem]? { button.openedItems.first { $0.title == "类型" }?.submenu?.items }
     host.rootView = picker(sections, "two sorted headings")
     waitWindow(host, message: "each heading sorts its own choices") {
         submenuItems()?.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "奖励3", "奖励10"]
@@ -1191,15 +1273,15 @@ private func verifyPackPickerRefresh() {
     label = "奖励10"
     let dynamic = [Choice(id: "a", title: .init("fixture.a")), choices[1]]
     host.rootView = picker(dynamic, "dynamic")
-    waitWindow(host, message: "module-provided option") { button.menu?.items.map(\.title) == ["奖励2", "奖励10"] }
+    waitWindow(host, message: "module-provided option") { button.openedItems.map(\.title) == ["奖励2", "奖励10"] }
     label = "奖励1"
     host.rootView = picker(dynamic, "fresh")
-    waitWindow(host, message: "picker reordered fresh module text") { button.menu?.items.map(\.title) == ["奖励1", "奖励2"] }
+    waitWindow(host, message: "picker reordered fresh module text") { button.openedItems.map(\.title) == ["奖励1", "奖励2"] }
     label = "奖励2"
     host.rootView = picker(Array(dynamic.reversed()), "equal")
     waitWindow(host, message: "equal names break ties by option ID") {
-        button.menu?.items.compactMap { $0.representedObject as? String } == ["a", "b"]
-            && button.menu?.items.map(\.title) == ["奖励2", "奖励2"]
+        button.openedItems.compactMap { $0.representedObject as? String } == ["a", "b"]
+            && button.openedItems.map(\.title) == ["奖励2", "奖励2"]
     }
     var identities: [Choice.Identity] = []
     for group in ["é", "e\u{301}", "é"] {
@@ -1208,6 +1290,7 @@ private func verifyPackPickerRefresh() {
         host.rootView = picker(duplicate, name, selected: nil, sorted: false, onIdentity: { identities.append($0) })
         waitWindow(host, message: "current unselected grouped picker") { button.menu?.title == name }
         let prior = identities.count
+        _ = button.openedItems
         button.menu?.performActionForItem(at: 0)
         check(identities.count == prior + 1 && identities.last?.group?.utf8.elementsEqual(group.utf8) == true
               && identities.last?.id == "same" && picked == ["second.b", "third.b"],
@@ -1217,6 +1300,7 @@ private func verifyPackPickerRefresh() {
         let name = "plain.\(id.utf8.count)"
         host.rootView = picker([Choice(id: id, names: ["zh-CN": "一"])], name, selected: nil)
         waitWindow(host, message: "plain picker with a canonically equivalent ID") { button.menu?.title == name }
+        _ = button.openedItems
         button.menu?.performActionForItem(at: 0)
         check(picked.last?.utf8.elementsEqual((name + "." + id).utf8) == true, "plain picker sent an old ID encoding")
     }
@@ -1229,30 +1313,30 @@ private func verifyPackPickerRefresh() {
     }
     host.rootView = picker(catalog, "all", selected: "item.10")
     waitWindow(host, message: "localized catalog with numeric ordering") {
-        button.numberOfItems == 96 && button.indexOfSelectedItem == 9 && native.descriptionText == "说明10"
+        button.openedItems.count == 96 && button.indexOfSelectedItem == 9 && native.descriptionText == "说明10"
     }
-    guard let all = button.menu, let retired = all.items.first else { fail("missing catalog menu") }
+    guard let retired = button.itemArray.first else { fail("missing catalog menu") }
     host.rootView = picker(catalog, "next", selected: "item.12")
     waitWindow(host, message: "selection moved along with closed help") {
-        button.indexOfSelectedItem == 11 && native.descriptionText == "说明12"
+        button.openedItems.count == 96 && button.indexOfSelectedItem == 11 && native.descriptionText == "说明12"
     }
-    check(button.menu === all && all.items[9].state == .off, "selection discarded the native catalog")
+    check(button.itemArray.first === retired && button.itemArray[9].state == .off, "selection discarded the native catalog")
     var filtered = catalog.filter { $0.id.hasSuffix("2") }
     filtered[0].enabled = false
     filtered[0].help = ["zh-CN": "暂不可用"]
     host.rootView = picker(filtered, "matches", selected: "item.12")
     waitWindow(host, message: "filtered catalog with refreshed reasons") {
-        button.numberOfItems == 10 && button.indexOfSelectedItem == 1 && button.menu?.items.last?.toolTip == "暂不可用"
+        button.openedItems.count == 10 && button.indexOfSelectedItem == 1 && button.openedItems.last?.toolTip == "暂不可用"
     }
     let oldCount = picked.count
     coordinator.selectItem(retired)
-    let title = button.menu?.items.last?.attributedTitle
+    let title = button.openedItems.last?.attributedTitle
     check(picked.count == oldCount && title?.string == "道具🎯92 ×2 · 常见 · 武器"
           && title?.attribute(.foregroundColor, at: "道具🎯92".utf16.count, effectiveRange: nil) as? NSColor == .tertiaryLabelColor,
           "a filtered-out item fired or the disabled note lost its styling")
     host.rootView = picker(catalog, "clear search", selected: "item.92")
     waitWindow(host, message: "restored full menu with current selection") {
-        button.indexOfSelectedItem == 91 && button.menu?.items[91].isEnabled == true && native.descriptionText == "说明92"
+        button.openedItems.count == 96 && button.indexOfSelectedItem == 91 && button.itemArray[91].isEnabled && native.descriptionText == "说明92"
     }
 }
 
@@ -1878,7 +1962,7 @@ func verifyRetainedHostPages() {
     // presentation path without moving the system pointer. Changing pages
     // must close it synchronously, even before the queued native viewport hide.
     guard let hover = secondPopup.descriptionHover,
-          let menu = secondPopup.menu, let child = menu.items.first?.submenu else { fail("Missing nested menu") }
+          let child = secondPopup.openedItems.first?.submenu, let menu = secondPopup.menu else { fail("Missing nested menu") }
     func showDescription() -> NSPanel {
         guard let frame = hover.visibleFrame, let panel = hover.show(.init(key: ObjectIdentifier(secondPopup),
             text: b + ".description", frame: frame, anchor: frame, opened: false)), panel.isVisible

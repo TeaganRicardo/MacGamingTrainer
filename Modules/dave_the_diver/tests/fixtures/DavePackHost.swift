@@ -964,7 +964,7 @@ private struct DavePackHost {
             descendants(expanded).contains { ($0 as? NSPopUpButton)?.accessibilityIdentifier() == prefix + ".item" }
         }
         let popup = descendants(expanded).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityIdentifier() == prefix + ".item" }!
-        let ore = popup.itemArray.first { $0.representedObject as? String == "inventory/1015001" }!
+        let ore = popup.openedItems.first { $0.representedObject as? String == "inventory/1015001" }!
         precondition(ore.isEnabled && NSApp.sendAction(ore.action!, to: ore.target, from: ore))
         waitForPack("owned ore count") { field(prefix + ".amount")?.stringValue == "4" && field(prefix + ".amount")?.isEnabled == true }
         let itemRequestsBefore = try requestCount(log, "set_item_count", sink: logSink)

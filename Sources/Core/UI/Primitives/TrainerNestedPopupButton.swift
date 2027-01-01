@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// Structured label with primary text and visually muted secondary suffixes
@@ -52,9 +53,11 @@ package enum TrainerPopupMenuEntry: Equatable {
 package struct TrainerNestedPopupButton: NSViewRepresentable {
     @Environment(\.isEnabled) private var enabled
     let title: TrainerPopupLabel
-    let entries: [TrainerPopupMenuEntry]
+    /// Read when the menu opens, while it is open and for a pick. The closed control shows none of it.
+    let entries: @MainActor () -> [TrainerPopupMenuEntry]
     let menuTitle: String
     var accessibilityIdentifier: String? = nil
+    /// Shown on the closed control: why it cannot be used, or what the selected item does.
     let toolTip: String?
     /// Identical-looking menus may belong to a different native/default owner.
     let selectionIdentity: AnyHashable?
@@ -62,7 +65,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
 
     package init(
         title: TrainerPopupLabel,
-        entries: [TrainerPopupMenuEntry],
+        entries: @autoclosure @escaping @MainActor () -> [TrainerPopupMenuEntry],
         menuTitle: String,
         accessibilityIdentifier: String? = nil,
         toolTip: String? = nil,
@@ -78,26 +81,226 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         self.onSelect = onSelect
     }
 
+    /// Owns the native menu, which has the button's lifetime. Its items belong to one
+    /// owner: a new owner, or a control that was disabled, retires them for good.
     @MainActor package final class Coordinator: NSObject {
-        var parent: TrainerNestedPopupButton
-        var lastEntries: [TrainerPopupMenuEntry]?
-        var lastMenuEnabled: Bool?
-        var lastSelectionIdentity: AnyHashable?
-        var currentItems = Set<ObjectIdentifier>()
-        var selectedToolTip: String?
-        var lastTitle: TrainerPopupLabel?
-        var lastTitleFont: NSFont?
-        weak var titleItem: NSMenuItem?
-        let descriptionHover = TrainerPopupDescriptionHover()
+        fileprivate var parent: TrainerNestedPopupButton
+        fileprivate var enabled = true
+        fileprivate let descriptionHover = TrainerPopupDescriptionHover()
+        fileprivate weak var button: TrainerPopupDescriptionButton? {
+            didSet {
+                descriptionHover.button = button
+                NotificationCenter.default.removeObserver(self, name: NSPopUpButton.willPopUpNotification, object: nil)
+                guard let button else { return }
+                NotificationCenter.default.addObserver(self, selector: #selector(menuWillPopUp),
+                                                       name: NSPopUpButton.willPopUpNotification, object: button)
+            }
+        }
+        /// What the menu's items show. Nil when the next opening has to make new ones.
+        private var shown: [TrainerPopupMenuEntry]?
+        private var currentItems = Set<ObjectIdentifier>()
+        private var reading = 0
+        private var lastTitle: TrainerPopupLabel?
+        private var lastTitleFont: NSFont?
+        private weak var titleItem: NSMenuItem?
 
         init(_ parent: TrainerNestedPopupButton) {
             self.parent = parent
         }
 
-        @MainActor @objc func selectItem(_ sender: NSMenuItem) {
-            guard lastMenuEnabled == true, sender.isEnabled, currentItems.contains(ObjectIdentifier(sender)),
-                  let id = sender.representedObject as? String else { return }
+        @objc package func selectItem(_ sender: NSMenuItem) {
+            // The menu can have been open for a while. Only what it would offer now can be picked.
+            guard enabled, sender.isEnabled, currentItems.contains(ObjectIdentifier(sender)),
+                  let id = sender.representedObject as? String,
+                  Self.latest(id, in: parent.entries())?.enabled == true else { return }
             parent.onSelect(id)
+        }
+
+        /// AppKit places the menu by its selected item right after this. Its
+        /// delegate is asked later, when the place is already decided.
+        @objc private func menuWillPopUp(_ notification: Notification) {
+            guard let button, let menu = button.menu else { return }
+            let entries = read()
+            if let shown, menu.numberOfItems == shown.count, Self.sameItems(shown, entries) {
+                update(menu, from: shown, to: entries, enabled: enabled)
+            } else {
+                menu.removeAllItems()
+                currentItems.removeAll()
+                populate(menu, with: entries, enabled: enabled)
+            }
+            shown = entries
+            // AppKit implicitly checks the first item when no top-level item is selected, and a click
+            // checks the clicked one. It also unchecks the one before, but a shared value can mark several.
+            let selection = entries.firstIndex { if case .item(_, _, _, true, _) = $0 { true } else { false } } ?? -1
+            if button.indexOfSelectedItem != selection { button.selectItem(at: selection) }
+            check(menu, entries)
+            applyTitle()
+        }
+
+        /// An open menu keeps its items and their places, because the pointer is on one of them.
+        fileprivate func refreshOpenMenu() {
+            guard descriptionHover.isMenuOpen, let menu = button?.menu, let old = shown else { return }
+            let entries = read()
+            guard entries != old else { return }
+            if Self.sameItems(old, entries) {
+                update(menu, from: old, to: entries, enabled: enabled)
+                check(menu, entries)
+                shown = entries
+            } else {
+                // Other items can only be shown by the next opening.
+                keep(menu, asIn: entries)
+                shown = nil
+            }
+            descriptionHover.itemsChanged()
+        }
+
+        fileprivate func retire() {
+            currentItems.removeAll()
+            shown = nil
+            descriptionHover.reset()
+        }
+
+        /// The entries, and one more look if what they were made of changes while the menu is open.
+        private func read() -> [TrainerPopupMenuEntry] {
+            reading &+= 1
+            let current = reading
+            return withObservationTracking(parent.entries) { [weak self] in
+                // Called before the change.
+                DispatchQueue.main.async {
+                    guard let self, self.reading == current else { return }
+                    self.refreshOpenMenu()
+                }
+            }
+        }
+
+        fileprivate func applyTitle() {
+            guard let button, let cell = button.cell as? NSPopUpButtonCell else { return }
+            let titleFont = button.font ?? .systemFont(ofSize: NSFont.systemFontSize)
+            // AppKit may replace the cell's title item as the menu changes.
+            // Otherwise preserve it when only the callback or help changed.
+            if lastTitle == parent.title, lastTitleFont == titleFont,
+               let titleItem, titleItem === cell.menuItem, titleItem.isEnabled == enabled { return }
+            let text = parent.title.plainText
+            let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+            item.isEnabled = enabled
+            item.attributedTitle = parent.title.attributed(
+                text, font: titleFont,
+                primaryColor: enabled ? .labelColor : .disabledControlTextColor,
+                mutedColor: enabled ? .secondaryLabelColor : .tertiaryLabelColor
+            )
+            cell.menuItem = item
+            titleItem = item
+            lastTitle = parent.title
+            lastTitleFont = titleFont
+        }
+
+        // MARK: Items
+
+        private static func sameItems(_ old: [TrainerPopupMenuEntry], _ new: [TrainerPopupMenuEntry]) -> Bool {
+            old.count == new.count && zip(old, new).allSatisfy {
+                switch ($0, $1) {
+                case (.sectionHeader, .sectionHeader): true
+                case let (.item(old, _, _, _, _), .item(new, _, _, _, _)): old.utf8.elementsEqual(new.utf8)
+                case let (.submenu(_, _, old), .submenu(_, _, new)): sameItems(old, new)
+                default: false
+                }
+            }
+        }
+
+        private static func latest(_ id: String, in entries: [TrainerPopupMenuEntry],
+                                   enabled: Bool = true) -> (entry: TrainerPopupMenuEntry, enabled: Bool)? {
+            for entry in entries {
+                switch entry {
+                case let .item(other, _, itemEnabled, _, _) where other.utf8.elementsEqual(id.utf8):
+                    return (entry, enabled && itemEnabled)
+                case let .submenu(_, subEnabled, children):
+                    if let found = latest(id, in: children, enabled: enabled && subEnabled) { return found }
+                default: break
+                }
+            }
+            return nil
+        }
+
+        private func update(_ menu: NSMenu, from old: [TrainerPopupMenuEntry], to new: [TrainerPopupMenuEntry], enabled: Bool) {
+            for (item, (old, new)) in zip(menu.items, zip(old, new)) where old != new {
+                style(item, as: new, enabled: enabled)
+                if case let (.submenu(_, _, before), .submenu(_, subEnabled, after)) = (old, new), let child = item.submenu {
+                    update(child, from: before, to: after, enabled: enabled && subEnabled)
+                }
+            }
+        }
+
+        private func keep(_ menu: NSMenu, asIn entries: [TrainerPopupMenuEntry]) {
+            for item in menu.items {
+                if let child = item.submenu { keep(child, asIn: entries) }
+                guard let id = item.representedObject as? String else { continue }
+                if let latest = Self.latest(id, in: entries, enabled: enabled) {
+                    style(item, as: latest.entry, enabled: latest.enabled)
+                } else {
+                    item.isEnabled = false
+                }
+            }
+        }
+
+        private func check(_ menu: NSMenu, _ entries: [TrainerPopupMenuEntry]) {
+            for (item, entry) in zip(menu.items, entries) {
+                switch entry {
+                case let .item(_, _, _, selected, _):
+                    let state: NSControl.StateValue = selected ? .on : .off
+                    if item.state != state { item.state = state }
+                case let .submenu(_, _, children):
+                    if item.state != .off { item.state = .off }
+                    if let child = item.submenu { check(child, children) }
+                case .sectionHeader: break
+                }
+            }
+        }
+
+        private func populate(_ menu: NSMenu, with entries: [TrainerPopupMenuEntry], enabled: Bool) {
+            for entry in entries {
+                switch entry {
+                case let .sectionHeader(header):
+                    menu.addItem(.sectionHeader(title: header))
+                case let .item(id, _, _, _, _):
+                    let item = TrainerPopupDescriptionItem(title: "", action: #selector(Coordinator.selectItem(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = id
+                    currentItems.insert(ObjectIdentifier(item))
+                    style(item, as: entry, enabled: enabled)
+                    menu.addItem(item)
+                case let .submenu(_, subEnabled, subEntries):
+                    let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+                    let child = NSMenu()
+                    child.delegate = descriptionHover
+                    child.autoenablesItems = false
+                    populate(child, with: subEntries, enabled: enabled && subEnabled)
+                    item.submenu = child
+                    style(item, as: entry, enabled: enabled)
+                    menu.addItem(item)
+                }
+            }
+        }
+
+        private func style(_ item: NSMenuItem, as entry: TrainerPopupMenuEntry, enabled: Bool) {
+            func label(_ label: TrainerPopupLabel, enabled: Bool) {
+                item.isEnabled = enabled
+                item.title = label.plainText
+                item.attributedTitle = label.attributed(
+                    item.title, font: NSFont.menuFont(ofSize: 0), primaryColor: nil,
+                    mutedColor: enabled ? .secondaryLabelColor : .tertiaryLabelColor
+                )
+            }
+            switch entry {
+            case let .sectionHeader(header):
+                item.title = header
+            case let .item(_, text, itemEnabled, _, toolTip):
+                label(text, enabled: enabled && itemEnabled)
+                (item as? TrainerPopupDescriptionItem)?.descriptionText = toolTip
+                item.toolTip = item.isEnabled ? nil : toolTip
+            case let .submenu(text, subEnabled, _):
+                label(text, enabled: enabled && subEnabled)
+                item.submenu?.title = item.title
+            }
         }
     }
 
@@ -107,17 +310,18 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
 
     package func makeNSView(context: Context) -> NSPopUpButton {
         let button = TrainerPopupDescriptionButton(frame: .zero, pullsDown: false)
-        // Only controls created here with an unavailable empty menu may share
-        // the first measurement. The native cell verifies the final styling.
-        button.canShareInitialPlaceholder = !enabled && entries.isEmpty
+        // Only controls created here as unavailable may share the first
+        // measurement. The native cell verifies the final styling.
+        button.canShareInitialPlaceholder = !enabled
         button.descriptionHover = context.coordinator.descriptionHover
-        context.coordinator.descriptionHover.button = button
+        context.coordinator.button = button
         button.controlSize = .regular
         button.font = .systemFont(ofSize: NSFont.systemFontSize)
         button.alignment = .left
         button.lineBreakMode = .byTruncatingTail
         button.autoenablesItems = false
         button.menu?.autoenablesItems = false
+        button.menu?.delegate = context.coordinator.descriptionHover
         if let cell = button.cell as? NSPopUpButtonCell {
             cell.usesItemFromMenu = false
         }
@@ -128,171 +332,35 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
 
     package func updateNSView(_ button: NSPopUpButton, context: Context) {
         let coordinator = context.coordinator
+        if coordinator.parent.selectionIdentity != selectionIdentity || coordinator.enabled != enabled { coordinator.retire() }
         coordinator.parent = self
+        coordinator.enabled = enabled
         coordinator.descriptionHover.pageVisibility = context.environment.trainerGamePageVisibility
+        coordinator.descriptionHover.closedText = toolTip.flatMap { $0.isEmpty ? nil : $0 }
         if button.isEnabled != enabled { button.isEnabled = enabled }
+        if button.menu?.title != menuTitle { button.menu?.title = menuTitle }
         let identifier = accessibilityIdentifier ?? menuTitle
         if button.identifier?.rawValue != identifier { button.identifier = NSUserInterfaceItemIdentifier(identifier) }
         if button.accessibilityIdentifier() != identifier { button.setAccessibilityIdentifier(identifier) }
-
-        let enabledChanged = coordinator.lastMenuEnabled != enabled
-        let sameOwner = coordinator.lastSelectionIdentity == selectionIdentity
-        if !sameOwner || enabledChanged || coordinator.lastEntries != entries {
-            // A shared value can mark multiple rows. Selecting a new first
-            // match in place would make AppKit uncheck the previous one.
-            let checked = entries.indices.filter {
-                if case .item(_, _, _, true, _) = entries[$0] { return true }
-                return false
-            }
-            // Keep the native menu and its layout when only checkmarks move.
-            // During tracking, leave AppKit's snapshot intact and retire its
-            // senders just as we do for an owner or content change.
-            if !sameOwner || enabledChanged || checked.count > 1 || coordinator.descriptionHover.isTrackingMenu
-                || !updateSelection(in: button.menu, from: coordinator.lastEntries) {
-                coordinator.currentItems.removeAll()
-                let menu = NSMenu(title: menuTitle)
-                menu.delegate = coordinator.descriptionHover
-                menu.autoenablesItems = false
-                populateMenu(menu, with: entries, coordinator: coordinator, controlEnabled: enabled)
-                button.menu = menu
-            }
-            coordinator.descriptionHover.reset()
-            // AppKit implicitly checks the first item when no top-level item
-            // is selected, including when only a submenu has a selection.
-            let selection = checked.first ?? -1
-            if button.indexOfSelectedItem != selection { button.selectItem(at: selection) }
-            coordinator.lastEntries = entries
-            coordinator.lastMenuEnabled = enabled
-            coordinator.lastSelectionIdentity = selectionIdentity
-            coordinator.selectedToolTip = selectedToolTip(in: entries)
+        if let cell = button.cell as? NSPopUpButtonCell {
+            if cell.isEnabled != enabled { cell.isEnabled = enabled }
+            if cell.accessibilityIdentifier() != identifier { cell.setAccessibilityIdentifier(identifier) }
         }
-
-        if button.menu?.title != menuTitle { button.menu?.title = menuTitle }
-
-        let explicitToolTip = toolTip.flatMap { $0.isEmpty ? nil : $0 }
-        coordinator.descriptionHover.closedText = explicitToolTip ?? coordinator.selectedToolTip
-
-        guard let cell = button.cell as? NSPopUpButtonCell else { return }
-        if cell.isEnabled != enabled { cell.isEnabled = enabled }
-        if cell.accessibilityIdentifier() != identifier { cell.setAccessibilityIdentifier(identifier) }
-        let titleFont = button.font ?? .systemFont(ofSize: NSFont.systemFontSize)
-        // AppKit may replace the cell's title item as the menu changes.
-        // Otherwise preserve it when only the callback or help changed.
-        if !enabledChanged, coordinator.lastTitle == title, coordinator.lastTitleFont == titleFont,
-           let item = coordinator.titleItem, item === cell.menuItem, item.isEnabled == enabled { return }
-        let text = title.plainText
-        let titleItem = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-        titleItem.isEnabled = enabled
-        titleItem.attributedTitle = title.attributed(
-            text, font: titleFont,
-            primaryColor: enabled ? .labelColor : .disabledControlTextColor,
-            mutedColor: enabled ? .secondaryLabelColor : .tertiaryLabelColor
-        )
-        cell.menuItem = titleItem
-        coordinator.titleItem = titleItem
-        coordinator.lastTitle = title
-        coordinator.lastTitleFont = titleFont
+        coordinator.applyTitle()
+        // Not here: SwiftUI would add what the entries read to what this control follows.
+        if coordinator.descriptionHover.isMenuOpen {
+            DispatchQueue.main.async { coordinator.refreshOpenMenu() }
+        }
     }
 
     package static func dismantleNSView(_ button: NSPopUpButton, coordinator: Coordinator) {
-        coordinator.currentItems.removeAll()
-        coordinator.descriptionHover.reset()
+        coordinator.retire()
+        coordinator.button = nil
     }
 
     package func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {
         let size = (nsView as? TrainerPopupDescriptionButton)?.layoutSize ?? nsView.intrinsicContentSize
         let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? size.width
         return CGSize(width: width, height: size.height)
-    }
-
-    private func updateSelection(in menu: NSMenu?, from previous: [TrainerPopupMenuEntry]?) -> Bool {
-        // Validate the whole tree before touching a native item. Even the
-        // final row can invalidate an otherwise matching selection change.
-        var changes: [(NSMenuItem, NSControl.StateValue)] = []
-        func compare(_ menu: NSMenu, _ old: [TrainerPopupMenuEntry], _ new: [TrainerPopupMenuEntry]) -> Bool {
-            guard old.count == new.count, menu.numberOfItems == new.count else { return false }
-            for i in new.indices where old[i] != new[i] {
-                guard let item = menu.item(at: i) else { return false }
-                switch (old[i], new[i]) {
-                case let (.item(id, label, enabled, _, help), .item(nextID, nextLabel, nextEnabled, selected, nextHelp))
-                    where id.utf8.elementsEqual(nextID.utf8) && label == nextLabel && enabled == nextEnabled && help == nextHelp:
-                    changes.append((item, selected ? .on : .off))
-                case let (.submenu(label, enabled, children), .submenu(nextLabel, nextEnabled, nextChildren))
-                    where label == nextLabel && enabled == nextEnabled:
-                    guard let child = item.submenu, compare(child, children, nextChildren) else { return false }
-                default: return false
-                }
-            }
-            return true
-        }
-        guard let menu, let previous, compare(menu, previous, entries) else { return false }
-        for (item, state) in changes where item.state != state { item.state = state }
-        return true
-    }
-
-    private func selectedToolTip(in entries: [TrainerPopupMenuEntry]) -> String? {
-        for entry in entries {
-            switch entry {
-            case let .item(_, _, _, true, toolTip):
-                if let toolTip { return toolTip }
-            case let .submenu(_, _, children):
-                if let toolTip = selectedToolTip(in: children) { return toolTip }
-            default:
-                break
-            }
-        }
-        return nil
-    }
-
-    private func populateMenu(
-        _ menu: NSMenu,
-        with entries: [TrainerPopupMenuEntry],
-        coordinator: Coordinator,
-        controlEnabled: Bool
-    ) {
-        let menuFont = NSFont.menuFont(ofSize: 0)
-        for entry in entries {
-            switch entry {
-            case let .sectionHeader(header):
-                menu.addItem(.sectionHeader(title: header))
-            case let .item(id, label, itemEnabled, selected, toolTip):
-                let effectiveEnabled = controlEnabled && itemEnabled
-                let text = label.plainText
-                let item = TrainerPopupDescriptionItem(
-                    title: text,
-                    action: #selector(Coordinator.selectItem(_:)),
-                    keyEquivalent: ""
-                )
-                item.target = coordinator
-                item.representedObject = id
-                coordinator.currentItems.insert(ObjectIdentifier(item))
-                item.isEnabled = effectiveEnabled
-                item.state = selected ? .on : .off
-                item.descriptionText = toolTip
-                item.toolTip = effectiveEnabled ? nil : toolTip
-                item.attributedTitle = label.attributed(
-                    text, font: menuFont,
-                    primaryColor: nil,
-                    mutedColor: effectiveEnabled ? .secondaryLabelColor : .tertiaryLabelColor
-                )
-                menu.addItem(item)
-            case let .submenu(label, subEnabled, subEntries):
-                let effectiveEnabled = controlEnabled && subEnabled
-                let text = label.plainText
-                let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
-                item.isEnabled = effectiveEnabled
-                item.attributedTitle = label.attributed(
-                    text, font: menuFont,
-                    primaryColor: nil,
-                    mutedColor: effectiveEnabled ? .secondaryLabelColor : .tertiaryLabelColor
-                )
-                let child = NSMenu(title: text)
-                child.delegate = coordinator.descriptionHover
-                child.autoenablesItems = false
-                populateMenu(child, with: subEntries, coordinator: coordinator, controlEnabled: effectiveEnabled)
-                item.submenu = child
-                menu.addItem(item)
-            }
-        }
     }
 }

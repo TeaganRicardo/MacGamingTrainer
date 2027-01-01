@@ -135,7 +135,7 @@ private func verifyUnselectedEditor(_ model: TrainerPackModel, _ localization: T
         wait("enabled native choice " + value + " in " + id) {
             page.layoutSubtreeIfNeeded()
             guard let button = popup(id, in: page), button.isEnabled else { return false }
-            ready = button.itemArray.flatMap { [$0] + ($0.submenu?.items ?? []) }
+            ready = button.openedItems.flatMap { [$0] + ($0.submenu?.items ?? []) }
                 .first { $0.representedObject as? String == value && $0.isEnabled }
             return ready != nil
         }

@@ -84,7 +84,8 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                               toolTip: itemDescription?(item))
                     }
                 },
-                menuTitle: title, accessibilityIdentifier: identifierPrefix.map { $0 + ".item" }
+                menuTitle: title, accessibilityIdentifier: identifierPrefix.map { $0 + ".item" },
+                toolTip: selected.flatMap { itemDescription?($0) }
             ) { selection = $0 }
             .trainerPicker(.expanding, state: (popupItemLabel != nil || enabled) && hasOptions ? .interactive : .unavailable)
         } else {

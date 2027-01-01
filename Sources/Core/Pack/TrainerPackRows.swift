@@ -150,7 +150,6 @@ struct TrainerPackPicker: View {
         }
         struct Projection {
             let grouped: Bool
-            let identities: [WorkbenchState.Choice.Identity]
             var entries: [TrainerPopupMenuEntry]
         }
         private var last: (key: Key, selected: String?, menu: Projection)?
@@ -209,7 +208,7 @@ struct TrainerPackPicker: View {
             let literal = picker.choices.allSatisfy {
                 $0.title == nil && $0.section == nil && $0.detail?.isEmpty != false && $0.warnings?.isEmpty != false
             }
-            let menu = Projection(grouped: grouped, identities: picker.choices.map(\.identity), entries: result)
+            let menu = Projection(grouped: grouped, entries: result)
             last = literal ? (key, selected, menu) : nil
             return menu
         }
@@ -259,15 +258,14 @@ struct TrainerPackPicker: View {
 
     var body: some View {
         let current = selectedChoice
-        let menu = menuCache.projection(self, current: current)
-        let groupedKeys = menu.grouped
-        let hasDescription = current?.help?[localization.language.rawValue]?.isEmpty == false
+        let description = current?.help?[localization.language.rawValue] ?? ""
         TrainerNestedPopupButton(
             title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
-            entries: menu.entries,
-            menuTitle: title, accessibilityIdentifier: identifier, toolTip: hasDescription ? nil : reason,
-            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: menu.identities),
+            entries: menuCache.projection(self, current: current).entries,
+            menuTitle: title, accessibilityIdentifier: identifier, toolTip: description.isEmpty ? reason : description,
+            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: choices.map(\.identity)),
             onSelect: { id in
+                let groupedKeys = menuCache.projection(self, current: current).grouped
                 // AppKit can retain a canonically equivalent string. Dispatch
                 // the Worker's current bytes and keep grouped keys menu-local.
                 guard let choice = choices.first(where: { menuID($0, grouped: groupedKeys) == id }), choice.isEnabled else { return }
