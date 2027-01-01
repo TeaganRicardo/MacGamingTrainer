@@ -24,7 +24,12 @@ final class TrainerPackModel: TrainerHostModel {
     @ObservationIgnored private var askedAfterStaleReply = false
     /// Nil for a pack that works offline only.
     @ObservationIgnored let lifecycle: TrainerWorkerLifecycleSource?
-    @ObservationIgnored var following = TrainerPackFollowing()
+    @ObservationIgnored var following = TrainerPackFollowing() {
+        didSet { if refreshWaits != following.manualRefreshWaits { refreshWaits = following.manualRefreshWaits } }
+    }
+    private var refreshWaits = false
+    /// A Refresh that waits for earlier work is shown from the click, like one already in the queue.
+    var waitingConnectionActivity: TrainerTextToken? { refreshWaits ? .init(key: "host.refreshStatus") : nil }
     var launchReadiness = TrainerLaunchReadinessGate()
     /// The last settings a Worker reported, for the one that replaces it.
     @ObservationIgnored private var settings: BackendFields?
@@ -339,7 +344,7 @@ final class TrainerPackModel: TrainerHostModel {
                 // post-restore observation. Never refresh a refused restore.
                 DispatchQueue.main.async { [weak self] in
                     guard let self, !self.following.ending, self.status.error.isEmpty else { return }
-                    self.refreshFromHost()
+                    self.refreshAutomaticallyFromHost()
                 }
             }
             if !current.busy { self.askAfterSignal() }
@@ -369,7 +374,15 @@ final class TrainerPackModel: TrainerHostModel {
         case .offlineOnly, nil: return .offlineOnly
         }
     }
+    /// Nothing is under way, so Core can send its own follow-ups.
     var transportActionsEnabled: Bool { status.backendAvailable && status.protocolCompatible && !status.busy }
+    /// The sidebar's requests need nothing from the page's settings, actions or
+    /// saves, so they wait behind those. Only another one of their own holds them
+    /// back, or a Worker that has not answered yet.
+    private var connectionActionsEnabled: Bool {
+        status.backendAvailable && status.protocolCompatible && status.connectionActivity == nil && !refreshWaits
+            && (!status.busy || status.backendProtocolVersion != nil)
+    }
     /// An unavailable native route may project disconnected readings while
     /// the player still needs to end the local session/automatic following.
     var localDisconnectAvailable: Bool {
@@ -387,9 +400,9 @@ final class TrainerPackModel: TrainerHostModel {
             // Without a usable Worker only local Host following can be
             // released; never claim that native effects were removed.
             if !status.backendAvailable || !status.protocolCompatible { return !status.busy }
-            return transportActionsEnabled && sessionIssue(.disconnect) == nil
+            return connectionActionsEnabled && sessionIssue(.disconnect) == nil
         }
-        guard transportActionsEnabled else { return false }
+        guard connectionActionsEnabled else { return false }
         guard workbench.session.observedReadiness else { return true }
         return connectionMode != .offlineOnly && sessionIssue(primaryRole) == nil
     }
@@ -473,7 +486,7 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func connectFromHost(reason: TrainerHostConnectReason) {
-        guard mayRestoreLiveIntent, let connect = workbench.session.connect, !following.ending, transportActionsEnabled, sessionIssue(.connect) == nil,
+        guard mayRestoreLiveIntent, let connect = workbench.session.connect, !following.ending, connectionActionsEnabled, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return }
         if reason == .manual {
             following.disconnected = nil
@@ -489,7 +502,24 @@ final class TrainerPackModel: TrainerHostModel {
             askAfterSignal()
             return
         }
-        send(connect, operation: "host.connectGame", announceSuccess: false)
+        sendConnection(connect, role: .connect, operation: "host.connectGame")
+    }
+
+    /// A sidebar request can wait behind other work. Before it leaves, the card
+    /// has to offer the same thing as when it was clicked.
+    private func sendConnection(_ action: Action, role: WorkbenchState.SessionRole, operation: String,
+                                failed: ((BackendFailure) -> Void)? = nil, completion: ((_ sent: Bool, _ success: Bool) -> Void)? = nil) {
+        let wasConnected = connected
+        var sent = false
+        send(action, operation: operation, activity: .connection, announceSuccess: false, canDispatch: { [weak self] in
+            guard let self, !self.following.ending, self.connected == wasConnected,
+                  role != .launch || !self.services.targetObservation.isRunning else { return false }
+            if role == .connect {
+                guard self.mayRestoreLiveIntent, !self.isHeld,
+                      !self.workbench.session.observedReadiness || self.connectionMode == .attachable else { return false }
+            }
+            return self.sessionAction(role) == action && self.sessionIssue(role) == nil
+        }, started: { sent = true }, failed: failed, completion: { completion?(sent, $0) })
     }
 
     func disconnectFromHost() {
@@ -503,14 +533,22 @@ final class TrainerPackModel: TrainerHostModel {
             services.feedback.present("host.backend.error.effectsUnconfirmed", tone: .warning)
             return
         }
-        guard let disconnect = sessionAction(.disconnect), transportActionsEnabled, sessionIssue(.disconnect) == nil,
+        guard let disconnect = sessionAction(.disconnect), connectionActionsEnabled, sessionIssue(.disconnect) == nil,
               localSessionAction(.disconnect) != nil || !workbench.session.observedReadiness || connected && connectionMode == .attachable else { return }
         services.feedback.setLaunchUnconfirmed(false)
         retirePendingMetricIntents()
-        following.disconnected = .init(process: services.targetObservation.processIdentifier)
+        let previous = following.disconnected
+        let disconnected = TrainerPackFollowing.Disconnected(process: services.targetObservation.processIdentifier)
+        following.disconnected = disconnected
         following.runtimeReadiness = nil
         launchReadiness.cancel()
-        send(disconnect, operation: "host.disconnectGame", announceSuccess: false)
+        sendConnection(disconnect, role: .disconnect, operation: "host.disconnectGame", completion: { [weak self] sent, _ in
+            guard let self, !sent, self.following.disconnected == disconnected else { return }
+            // Earlier work can already have detached the same running game.
+            // The explicit hold must still prevent following it back in.
+            if !self.connected, self.services.targetObservation.isRunning, self.isHeld { return }
+            self.following.disconnected = previous
+        })
     }
 
     /// The Host refuses a second launch while the first one is under way.
@@ -518,7 +556,7 @@ final class TrainerPackModel: TrainerHostModel {
         guard let launch = workbench.session.launch else { return nil }
         if workbench.session.observedReadiness && (connectionMode == .offlineOnly || sessionIssue(.launch) != nil) { return nil }
         return { [weak self] in
-            guard let self, !self.following.ending, self.transportActionsEnabled, self.sessionIssue(.launch) == nil,
+            guard let self, !self.following.ending, self.connectionActionsEnabled, self.sessionIssue(.launch) == nil,
                   !self.workbench.session.observedReadiness || self.connectionMode != .offlineOnly else { return }
             let target = self.services.targetObservation, session = self.services.session
             let worker = session.lifecycleID, observation = session.currentTargetObservationID
@@ -531,9 +569,9 @@ final class TrainerPackModel: TrainerHostModel {
             }
             self.services.launchGame(afterExpiry: unconfirmed) { finished in
                 self.following.disconnected = nil
-                self.send(launch, operation: "host.launchGame", announceSuccess: false, failed: { failure in
+                self.sendConnection(launch, role: .launch, operation: "host.launchGame", failed: { failure in
                     if failure.outcomeUnknown && !failure.earlierAction { unconfirmed() }
-                }, completion: { [weak self] success in
+                }, completion: { [weak self] _, success in
                     finished(success)
                     self?.searchForLaunchedGame()
                 })
@@ -565,10 +603,14 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     /// While another App owns the game, the Host uses a refresh to ask for it again.
-    var canRefreshFromHost: Bool { transportActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
-    var refreshIssue: TrainerTextToken? { sessionIssue(.refresh, afterBarrier: true) }
+    var canRefreshFromHost: Bool { connectionActionsEnabled && (status.targetOwnershipIssue != nil || refreshIssue == nil) }
+    var refreshIssue: TrainerTextToken? { sessionIssue(.refresh) ?? (connectionActionsEnabled ? nil : .busy) }
 
     func refreshFromHost() {
+        if connectionActionsEnabled { refresh(.connection) }
+    }
+
+    func refreshAutomaticallyFromHost() {
         if transportActionsEnabled { refresh() }
     }
 
@@ -588,22 +630,31 @@ final class TrainerPackModel: TrainerHostModel {
         settings = nil
         retire()
         launchReadiness.observeRuntimeReset()
-        following.signalled = false
+        following.cancelQuestion()
         following.connects = false
         following.runtimeReadiness = nil
-        send(reacquire, operation: "host.refreshStatus", announceSuccess: false)
+        send(reacquire, operation: "host.refreshStatus", activity: .connection, announceSuccess: false)
     }
 
     /// Waits behind the requests already sent.
-    func refresh() {
-        guard !following.ending, !connectAgain(), sessionIssue(.refresh) == nil else { return }
+    func refresh(_ activity: TrainerRequestActivity = .ordinary) {
+        let clicked = activity == .connection
+        guard !following.ending, !connectAgain(clicked: clicked) else { return }
+        if let reason = sessionIssue(.refresh) {
+            if clicked { services.feedback.present(reason, tone: .warning) }
+            return
+        }
         if following.runtimeReadiness == .readyToRead {
             // Let a reset or pre-readiness status already in the queue settle.
             // Do not invalidate its admission just because readiness arrived.
-            guard !status.busy else { following.signalled = true; return }
+            guard !status.busy else {
+                following.signalled = true
+                if clicked { following.manualRefreshWaits = true }
+                return
+            }
             following.runtimeReadiness = .reading
         }
-        send(refreshAction, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false, completion: { [weak self] _ in
+        sendRefresh(refreshAction, activity: activity, clicked: clicked, completion: { [weak self] _ in
             if self?.following.runtimeReadiness == .reading { self?.following.runtimeReadiness = .readyToRead }
         })
     }
@@ -687,7 +738,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     func backendDidStart() {
         hadWorker = true
-        refreshFromHost()
+        refreshAutomaticallyFromHost()
     }
     /// A disconnected report can keep its durable settings, but the old
     /// process observation must no longer authorize an automatic connection.
@@ -698,9 +749,13 @@ final class TrainerPackModel: TrainerHostModel {
 
     func backendWillRestart() {
         services.feedback.setLaunchUnconfirmed(false)
+        following.retireClick()
         retire()
     }
-    func backendDidStop() { retire() }
+    func backendDidStop() {
+        following.retireClick()
+        retire()
+    }
 
     func retire(newResourceOwner: Bool = true, keepingAwaiting: Bool = false) {
         acceptedWorkbenchReceiptID = nil
@@ -1183,10 +1238,11 @@ final class TrainerPackModel: TrainerHostModel {
             }
             return
         }
-        guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
+        guard payload[WorkbenchState.payloadKey] != nil, following.hasQuestion || !askedAfterStaleReply,
+              transportActionsEnabled else { return }
         // A signal that retired the reply is no such disagreement. This question answers it too.
-        if following.signalled { following.signalled = false } else { askedAfterStaleReply = true }
-        refreshFromHost()
+        if !following.hasQuestion { askedAfterStaleReply = true }
+        refresh(following.takeQuestion())
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
@@ -2460,7 +2516,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// `fields` go back to the Worker as it reported them.
     func send(
         _ action: Action, with fields: BackendFields = [:], value: Any? = nil, inputs: [String: Any] = [:], operation: String,
-        interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
+        interaction: TrainerRequestInteraction = .barrier, activity: TrainerRequestActivity = .ordinary, announceSuccess: Bool = true,
         receiptExpectation: WorkbenchState.ReceiptExpectation = .action,
         canDispatch: (() -> Bool)? = nil, started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
@@ -2472,10 +2528,14 @@ final class TrainerPackModel: TrainerHostModel {
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
-        send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess,
-             receiptExpectation: receiptExpectation, canDispatch: canDispatch, started: started, reply: reply, failed: failed, completion: { [weak self] in
-            // Its own answer already says whether the game was ready.
-            if connects { self?.following.connects = false }
+        var sentConnect = false
+        send(request.command, params: params, operation: operation, interaction: interaction, activity: activity, announceSuccess: announceSuccess,
+             receiptExpectation: receiptExpectation, canDispatch: canDispatch, started: {
+                sentConnect = connects
+                started?()
+             }, reply: reply, failed: failed, completion: { [weak self] in
+            // Only a dispatched Connect answers whether the game was ready.
+            if sentConnect { self?.following.connects = false }
             completion?($0)
         })
     }
@@ -2483,7 +2543,8 @@ final class TrainerPackModel: TrainerHostModel {
     /// Every command that reads or changes what the page shows answers with the complete state.
     func send(
         _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
-        announceSuccess: Bool = true, receiptExpectation: WorkbenchState.ReceiptExpectation = .action,
+        activity: TrainerRequestActivity = .ordinary, announceSuccess: Bool = true,
+        receiptExpectation: WorkbenchState.ReceiptExpectation = .action,
         coalesceKey: String? = nil, canDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
@@ -2496,7 +2557,7 @@ final class TrainerPackModel: TrainerHostModel {
             && command != workbench.session.localDisableAll?.request(connected: connected).command
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
-            interaction: interaction, coalesceKey: coalesceKey, announceSuccess: false,
+            interaction: interaction, activity: activity, coalesceKey: coalesceKey, announceSuccess: false,
             canDispatch: canDispatch, started: { [weak self] in
                 if let self, self.pendingLocalDisableAll, newDesiredIntent {
                     self.pendingLocalDisableAll = false

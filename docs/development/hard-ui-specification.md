@@ -91,6 +91,8 @@ Keep visited pages mounted for drafts/scroll. Hide their native scroll views, no
 
 Each section/control reads only its own model state; pass the model, not root-observed values. `TrainerHostView` does not observe the context; only management reads `trainerManagementGroups`. Mark tokens/counters/caches that are not UI state `@ObservationIgnored`.
 
+A busy Worker is not a connection change. Only requests sent with `TrainerRequestActivity.connection` (connect, attach, launch, disconnect, a refresh the player asked for) and a Worker replacement may color a game's dot; settings, actions, saves and automatic readings keep the last observed color. Such a request counts from the click, also while it waits for earlier work, and is checked again when it leaves. Never infer this from an operation name, `busy` or `TrainerRequestInteraction`, which only decides queue admission.
+
 ### Motion
 
 Use `TrainerMotion` roles on player actions, not readings; toasts/notices fade in place. For smooth clipped height changes animate a measured height, not `nil` ↔ number.

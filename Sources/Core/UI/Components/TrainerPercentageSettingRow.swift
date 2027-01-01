@@ -6,7 +6,6 @@ import SwiftUI
 package struct TrainerPercentageSettingRow: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.isEnabled) private var rowEnabled
-    @Environment(\.trainerActionPause) private var pause
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
     @StateObject private var pairedAction: TrainerPairedTextAction
 
@@ -120,7 +119,7 @@ package struct TrainerPercentageSettingRow: View {
                 .accessibilityIdentifier(identifier + ".action")
                 .background {
                     if let paired {
-                        TrainerPairedTextActionIntent(owner: paired, enabled: rowEnabled && actionEnabled && pause?.active != true,
+                        TrainerPairedTextActionIntent(owner: paired, enabled: rowEnabled && actionEnabled,
                                                        pageVisibility: pageVisibility)
                             .allowsHitTesting(false)
                     }
