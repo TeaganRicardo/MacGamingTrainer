@@ -1,7 +1,7 @@
 import Foundation
 
 /// Direct compiler modes share the same manifest and binding renderer as the
-/// distributable package. The flattened Worker is one compiler module.
+/// distributable package. The shared SDK is compiled once per exact variant.
 enum DirectWorkers {
     struct Inputs {
         let sources: [URL]
@@ -110,28 +110,39 @@ enum DirectWorkers {
         sourceOverrides: [String: URL]
     ) throws {
         try withTemporaryDirectory { directory in
-            var sources = inputs.sources
-            let generated = directory.appendingPathComponent("WorkerBinding.swift")
-            try Data(inputs.binding.utf8).write(to: generated)
-            for (name, replacement) in sourceOverrides.sorted(by: { $0.key < $1.key }) {
-                let indices = sources.indices.filter { sources[$0].lastPathComponent == name }
-                guard indices.count == 1 else {
-                    throw BuildToolError("Expected one worker source named '\(name)', found \(indices.count)")
+            let effective = try BuildFixtureWorkers.resolveEffectiveSources(inputs.sources, overrides: sourceOverrides)
+            let partition = try WorkerSDK.partition(root: root, sources: inputs.sources, effective: effective)
+            var platform: [String] = []
+            if let sdk, !sdk.isEmpty { platform += ["-sdk", sdk] }
+            if let target { platform += ["-target", target] }
+            let optimization = typecheck ? [] : optimize ? ["-O"] : ["-num-threads", "4"]
+            let shared = WorkerSDK.sharedCache
+            let context = try shared.map { _ in try BuildFixtureWorkers.compilerConfiguration(root: root, command: compiler, sdk: sdk) }
+            let builtSDK = try WorkerSDK.build(
+                root: root, partition: partition, cache: shared ?? directory.appendingPathComponent("sdk"),
+                compiler: compiler, sdk: sdk, context: context, platform: platform,
+                optimization: optimization, typecheck: typecheck
+            )
+            var sources: [URL] = []
+            for input in partition.worker {
+                if input.owner == input.source {
+                    sources.append(input.source)
+                } else {
+                    let override = directory.appendingPathComponent(input.owner.lastPathComponent)
+                    try FileManager.default.copyItem(at: input.source, to: override)
+                    sources.append(override)
                 }
-                let override = directory.appendingPathComponent(name)
-                try FileManager.default.copyItem(at: replacement, to: override)
-                sources[indices[0]] = override
             }
-            var flags = baseFlags(root: root)
-            if let sdk, !sdk.isEmpty { flags += ["-sdk", sdk] }
-            if let target { flags += ["-target", target] }
+            let generated = directory.appendingPathComponent("WorkerBinding.swift")
+            try Data((inputs.binding + workerSDKImports).utf8).write(to: generated)
+            var flags = baseFlags(root: root) + platform + builtSDK.imports + optimization + ["-whole-module-optimization"]
             if typecheck {
-                // Typecheck the module in one frontend job instead of reparsing
-                // all shared sources for every primary file. No code is emitted.
-                flags += ["-typecheck", "-whole-module-optimization"]
+                flags += ["-typecheck"]
             } else {
-                flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
-                flags += ["-o", output.path]
+                flags += builtSDK.link + ["-o", output.path]
+            }
+            if !builtSDK.compiled.isEmpty {
+                FileHandle.standardError.write(Data("MGT_WORKER_SDK_COMPILED sources=\(builtSDK.compiled.count)\n".utf8))
             }
             try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path],
                             env: compilerEnvironment(sdk: sdk))

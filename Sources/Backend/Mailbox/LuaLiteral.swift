@@ -2,9 +2,9 @@ import CoreFoundation
 import Foundation
 
 /// Exact Lua 5.2 literal encoding shared by Lua-resident workers.
-enum LuaLiteral {
+package enum LuaLiteral {
     /// Preserves exact UTF-8 bytes inside a Lua 5.2 double-quoted literal.
-    static func string(_ value: String) -> String {
+    package static func string(_ value: String) -> String {
         let digits = Array("0123456789abcdef".utf8)
         var bytes: [UInt8] = [34]
         bytes.reserveCapacity(value.utf8.count + 2)
@@ -19,7 +19,7 @@ enum LuaLiteral {
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    static func encode(_ value: Any) throws -> String {
+    package static func encode(_ value: Any) throws -> String {
         if value is NSNull { return "nil" }
         // Check NSNumber (and CFBoolean) before Bool because Foundation bridges numeric NSNumber(1) to Bool.
         if let number = value as? NSNumber {

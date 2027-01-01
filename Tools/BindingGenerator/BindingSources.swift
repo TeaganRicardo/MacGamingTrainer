@@ -213,7 +213,10 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
 
     """
     guard case .swiftPM = layout else { return configuration }
-    return configuration + """
+    return configuration + workerSDKImports
+}
+
+let workerSDKImports = """
 
     import TrainerBackendCore
     typealias BackendFiles = TrainerBackendCore.BackendFiles
@@ -221,9 +224,19 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
     typealias TrainerJSON = TrainerBackendCore.TrainerJSON
     typealias LosslessJSONScalars = TrainerBackendCore.LosslessJSONScalars
     typealias BackendDiagnostic = TrainerBackendCore.BackendDiagnostic
+    typealias TrainerTargetExecutable = TrainerBackendCore.TrainerTargetExecutable
+    typealias SteamBundleInstall = TrainerBackendCore.SteamBundleInstall
+    typealias LuaLiteral = TrainerBackendCore.LuaLiteral
+    typealias AtomicFilePublication = TrainerBackendCore.AtomicFilePublication
+    #if canImport(Darwin)
+    typealias BackendLogTail<Event: Sendable> = TrainerBackendCore.BackendLogTail<Event>
+    #endif
+    #if canImport(MachO)
+    typealias RegularFileIdentity = TrainerBackendCore.RegularFileIdentity
+    typealias ExecutableUUIDProof = TrainerBackendCore.ExecutableUUIDProof
+    #endif
 
     """
-}
 
 func generate(root: URL, target: URL, localizationInputs: [String]?) throws -> [String: Data] {
     guard target.lastPathComponent == "worker" else {

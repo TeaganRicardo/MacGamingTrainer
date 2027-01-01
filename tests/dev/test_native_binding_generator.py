@@ -25,8 +25,20 @@ typealias BackendStorageError = TrainerBackendCore.BackendStorageError
 typealias TrainerJSON = TrainerBackendCore.TrainerJSON
 typealias LosslessJSONScalars = TrainerBackendCore.LosslessJSONScalars
 typealias BackendDiagnostic = TrainerBackendCore.BackendDiagnostic
+typealias TrainerTargetExecutable = TrainerBackendCore.TrainerTargetExecutable
+typealias SteamBundleInstall = TrainerBackendCore.SteamBundleInstall
+typealias LuaLiteral = TrainerBackendCore.LuaLiteral
+typealias AtomicFilePublication = TrainerBackendCore.AtomicFilePublication
+#if canImport(Darwin)
+typealias BackendLogTail<Event: Sendable> = TrainerBackendCore.BackendLogTail<Event>
+#endif
+#if canImport(MachO)
+typealias RegularFileIdentity = TrainerBackendCore.RegularFileIdentity
+typealias ExecutableUUIDProof = TrainerBackendCore.ExecutableUUIDProof
+#endif
 """
-    excluded = {root / "Sources/Core/Runtime/TrainerJSON.swift", root / "Sources/Backend/State/BackendFiles.swift"}
+    excluded = {root / path.resolve(strict=True).relative_to(ROOT)
+                for path in (ROOT / "Plugins/TrainerBackendCore").glob("*.swift")}
     expected = {"WorkerBinding.swift": binding.read_bytes() + aliases.encode()}
     for value in paths:
         source = Path(value)
@@ -55,9 +67,9 @@ def main():
         app = next(target for target in graph["targets"] if target["name"] == "TrainerApp")
         assert not app.get("pluginUsages")
         assert not storage.get("pluginUsages")
-        assert {(ROOT / storage["path"] / source).resolve(strict=True) for source in storage["sources"]} == {
-            ROOT / "Sources/Backend/State/BackendFiles.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
-        }
+        assert storage["path"] == "Plugins/TrainerBackendCore"
+        assert not storage.get("sources"), "SDK source membership is discovered from its checked-in links"
+        assert len(list((ROOT / storage["path"]).glob("*.swift"))) == 7
         target = ROOT / "ContractFixtures/reference_module/worker"
         output = scratch / "reference"
         command = [str(binary), str(ROOT), str(output), "ReferenceFixtureWorker", str(target)]

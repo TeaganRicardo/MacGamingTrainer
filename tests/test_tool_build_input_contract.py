@@ -694,20 +694,32 @@ def test_native_direct_inputs_and_worker_routes():
         compiler = work / "explicit-swiftc"
         capture = work / "capture"
         capture.mkdir()
-        compiler.write_text('''#!/bin/sh
-printf '%s\\n' "$@" > "$CAPTURE/args"
+        compiler.write_text("""#!/bin/sh
+phase=worker
 for arg do
-    case "$arg" in
-        */WorkerBinding.swift) cp "$arg" "$CAPTURE/binding.swift";;
-        */OverrideProbe.swift) cp "$arg" "$CAPTURE/override.swift";;
-    esac
+    if [ "$arg" = TrainerBackendCore ]; then phase=sdk; fi
 done
+if [ "$phase" = sdk ]; then
+    printf '%s\\n' "$@" > "$CAPTURE/sdk-args"
+    mkdir -p "$CAPTURE/sdk-sources"
+    for arg do
+        case "$arg" in *.swift) cp "$arg" "$CAPTURE/sdk-sources/$(basename "$arg")";; esac
+    done
+else
+    printf '%s\\n' "$@" > "$CAPTURE/args"
+    for arg do
+        case "$arg" in
+            */WorkerBinding.swift) cp "$arg" "$CAPTURE/binding.swift";;
+            */OverrideProbe.swift) cp "$arg" "$CAPTURE/override.swift";;
+        esac
+    done
+fi
 if [ "${COMPILER_RESULT:-0}" != 0 ]; then exit "$COMPILER_RESULT"; fi
 while [ "$#" -gt 0 ]; do
-    if [ "$1" = -o ]; then shift; printf compiled > "$1"; fi
+    if [ "$1" = -o ] || [ "$1" = -emit-module-path ]; then shift; printf compiled > "$1"; fi
     shift
 done
-''')
+""")
         compiler.chmod(0o755)
         probe = reference / "worker/OverrideProbe.swift"
         probe.write_text("let overrideProbe = 1\n")
@@ -719,7 +731,7 @@ done
         def worker(*args, success=True, fail=False):
             (capture / "args").unlink(missing_ok=True)
             call(exported, "build-swift-worker", exported, MODULE_ID, output, "--compiler", compiler, *args,
-                 success=success, extra_env={"CAPTURE": str(capture), "COMPILER_RESULT": "23" if fail else "0"})
+                 success=success, extra_env={"CAPTURE": str(capture), "MGT_WORKER_SDK_CACHE_DIR": "", "COMPILER_RESULT": "23" if fail else "0"})
             return (capture / "args").read_text().splitlines() if (capture / "args").exists() else []
 
         release = worker()
@@ -732,13 +744,28 @@ done
         binding_plan = work / "binding-plan.swift"
         planned_paths = json.loads(call(exported, "prepare-worker-inputs", exported, MODULE_ID, binding_plan))
         expected_worker = {"sources": planned_paths, "binding": binding_plan.read_text()}
-        actual_files = [arg for arg in release if arg.endswith(".swift") and not arg.endswith("/WorkerBinding.swift")]
-        # Compare ordered absolute source paths across Darwin's /private/var alias.
-        assert [Path(f).resolve(strict=True) for f in actual_files] == [
-            Path(f).resolve(strict=True) for f in expected_worker["sources"]]
+        sdk_owners = {path.resolve(strict=True).relative_to(ROOT) for path in
+                      (ROOT / "Plugins/TrainerBackendCore").glob("*.swift")}
+
+        def assert_partition(args, planned, root):
+            sdk_files = {(root / relative).resolve(strict=True) for relative in sdk_owners}
+            actual = [Path(arg).resolve(strict=True) for arg in args
+                      if arg.endswith(".swift") and not arg.endswith("/WorkerBinding.swift")]
+            expected = [Path(path).resolve(strict=True) for path in planned]
+            assert actual == [path for path in expected if path not in sdk_files]
+            sdk_args = (capture / "sdk-args").read_text().splitlines()
+            sdk_names = [Path(arg).name for arg in sdk_args if arg.endswith(".swift")]
+            assert set(sdk_names) == {path.name for path in sdk_files}
+            assert {"-emit-module", "-emit-library", "-static", "-O"} | gate <= set(sdk_args)
+            assert "TrainerBackendCore" in sdk_args and any("libTrainerBackendCore.a" in arg for arg in args)
+            for path in sdk_files:
+                assert (capture / "sdk-sources" / path.name).read_bytes() == path.read_bytes()
+
+        assert_partition(release, expected_worker["sources"], exported.resolve())
         # Public metadata JSON may be serialized in a different key order; the
         # command declarations and remaining WorkerConfiguration are exact.
         def split_binding(text):
+            text = text.split("\nimport TrainerBackendCore", 1)[0].rstrip()
             prefix, _, tail = text.partition("    static let gameJSON = ")
             metadata, _, suffix = tail.partition("\n")
             return prefix, json.loads(json.loads(metadata)), suffix
@@ -757,12 +784,10 @@ done
             assert all(path.is_relative_to(ROOT / "Sources") or path in owned for path in planned)
             assert f'gameID: "{game}"' in binding.read_text()
             call(ROOT, "build-swift-worker", ROOT, game, work / f"{game}-worker", "--compiler", compiler,
-                 extra_env={"CAPTURE": str(capture), "COMPILER_RESULT": "0"})
+                 extra_env={"CAPTURE": str(capture), "MGT_WORKER_SDK_CACHE_DIR": "", "COMPILER_RESULT": "0"})
             args = (capture / "args").read_text().splitlines()
             assert gate <= set(args) and "-O" in args
-            captured = [Path(arg).resolve(strict=True) for arg in args
-                        if arg.endswith(".swift") and not arg.endswith("/WorkerBinding.swift")]
-            assert captured == planned
+            assert_partition(args, planned, ROOT)
             assert split_binding((capture / "binding.swift").read_text()) == split_binding(binding.read_text())
 
         debug = worker("--debug")

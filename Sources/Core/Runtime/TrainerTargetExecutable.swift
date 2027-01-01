@@ -7,11 +7,11 @@ import Foundation
 
 /// A kernel executable path and the enclosing bundle metadata, shared by
 /// Host notification matching and the backend's authoritative target query.
-struct TrainerTargetExecutable {
-    let url: URL
-    let bundle: URL?
+package struct TrainerTargetExecutable {
+    package let url: URL
+    package let bundle: URL?
 
-    init(_ path: String) {
+    package init(_ path: String) {
         url = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL
         let macOS = url.deletingLastPathComponent()
         let contents = macOS.deletingLastPathComponent()
@@ -22,9 +22,9 @@ struct TrainerTargetExecutable {
 
     /// The folder the game is installed in: the program's own, or the one that
     /// holds its app bundle.
-    var folder: URL { (bundle ?? url).deletingLastPathComponent() }
+    package var folder: URL { (bundle ?? url).deletingLastPathComponent() }
 
-    static func path(for pid: pid_t) -> String? {
+    package static func path(for pid: pid_t) -> String? {
         #if canImport(Darwin)
         var buffer = [CChar](repeating: 0, count: 4096)
         let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
@@ -41,7 +41,7 @@ struct TrainerTargetExecutable {
         return (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
     }
 
-    func matches(suffix: String, bundleID: String, processName: String = "", presenceOnly: Bool = false) -> Bool {
+    package func matches(suffix: String, bundleID: String, processName: String = "", presenceOnly: Bool = false) -> Bool {
         if !suffix.isEmpty {
             // A bare game program can be wrapped in an app bundle where it was installed.
             let unwrapped = folder.appendingPathComponent(url.lastPathComponent)
