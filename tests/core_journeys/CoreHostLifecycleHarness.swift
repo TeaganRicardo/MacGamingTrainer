@@ -668,9 +668,14 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     pump()
     check(window.attachedSheet === keyboardSheet && (field.currentEditor()?.string ?? field.stringValue) == "Unsubmitted Name",
           "blocked parent click discarded the Profile draft")
+    // Test field cancellation in a separate explicit editing episode; the
+    // native parent click may keep or resign the previous editor.
+    check(keyboardSheet.makeFirstResponder(nil), "could not settle the local Profile field")
+    check(field.stringValue == "Unsubmitted Name", "local Profile draft was discarded")
+    typeName("Discarded Edit")
     FixtureSheetGesture.escape.send(toSheetOf: window)
     waitWindow(keyboardHost, message: "Escape cancels only the active Profile name edit") {
-        window.attachedSheet === keyboardSheet && field.currentEditor() == nil && field.stringValue == "Retained Name"
+        window.attachedSheet === keyboardSheet && field.currentEditor() == nil && field.stringValue == "Unsubmitted Name"
     }
     FixtureSheetGesture.escape.send(toSheetOf: window)
     waitUntil(message: "Escape outside editing dismisses the Profile sheet") { window.attachedSheet == nil }
