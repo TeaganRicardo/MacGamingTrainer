@@ -253,6 +253,9 @@ package class TrainerGameContext: ObservableObject, Identifiable {
 
     var backendStatus: TrainerBackendStatus { services.backendStatus }
 
+    /// What the connection is doing, from the player's click until the Worker has answered.
+    var connectionActivity: TrainerTextToken? { backendStatus.connectionActivity ?? hostModel.waitingConnectionActivity }
+
     var canTerminate: Bool {
         return !backendStatus.busy && !saveManager.busy && toolWindows.canCloseAll
     }
@@ -560,7 +563,8 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     private func trackHostState() {
         withObservationTracking {
             _ = (hostModel.connected, hostModel.connectionStatus, hostModel.connectionDetailText, hostModel.hostActionsEnabled,
-                 hostModel.canRefreshFromHost, hostModel.canAcceptManagementActionsFromHost, hostModel.connectionMode,
+                 hostModel.canRefreshFromHost, hostModel.waitingConnectionActivity,
+                 hostModel.canAcceptManagementActionsFromHost, hostModel.connectionMode,
                  hostModel.primaryConnectionAction, hostModel.localDisconnectAvailable, hostModel.hostCurrentIssues, hostModel.launchActionFromHost, services.launch.isPending)
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in

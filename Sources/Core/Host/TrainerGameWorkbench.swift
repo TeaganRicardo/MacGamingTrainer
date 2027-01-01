@@ -338,6 +338,9 @@ package protocol TrainerHostModel: ObservableObject {
 
     func connectFromHost(reason: TrainerHostConnectReason)
     func disconnectFromHost()
+    /// A connection operation the player asked for that has to wait before it can
+    /// be sent. Once sent, the session reports it.
+    var waitingConnectionActivity: TrainerTextToken? { get }
     /// The player asked for this read, so it is shown as connection activity.
     func refreshFromHost()
     /// The Host needs a new reading. Nobody asked for one, so nothing shows it.
@@ -368,6 +371,7 @@ extension TrainerHostModel {
     package var localDisconnectAvailable: Bool { false }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }
     package func backendDidStart() {}
+    package var waitingConnectionActivity: TrainerTextToken? { nil }
     package func refreshAutomaticallyFromHost() { refreshFromHost() }
     package func targetOwnershipAcquiredFromHost() { refreshFromHost() }
     package func backendWillRestart() {}

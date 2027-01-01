@@ -199,6 +199,45 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
     }
     model.following.disconnected = nil
+
+    // A new scene can become readable while other work runs. Its read then has
+    // to wait before it may even be queued. The player's own Refresh is shown
+    // from the click and always sent; an automatic read shows nothing.
+    for connected in [false, true] {
+        for clicked in [false, true] {
+            let what = "\(clicked ? "a clicked" : "an automatic") read, connected \(connected)"
+            model.following.runtimeReadiness = nil
+            report(connected: connected)
+            var reads = 0, wrong = 0
+            let observer = session.observeStatus { previous, status in
+                guard status.busy else { return }
+                let reading = status.operation.key == "host.refreshStatus"
+                if reading, !previous.busy || previous.operation != status.operation { reads += 1 }
+                if (status.connectionActivity != nil) != (reading && clicked) { wrong += 1 }
+            }
+            session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+            model.following.runtimeReadiness = .readyToRead
+            if clicked { model.refreshFromHost() } else { model.refresh() }
+            guard model.waitingConnectionActivity?.key == (clicked ? "host.refreshStatus" : nil),
+                  model.hostActionsEnabled == !clicked, model.canRefreshFromHost == !clicked else {
+                fail("\(what) did not show what waits")
+            }
+            guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.signalled }) else {
+                fail("\(what) did not settle")
+            }
+            session.removeStatusObserver(observer)
+            guard reads == (clicked || connected ? 1 : 0), wrong == 0, model.waitingConnectionActivity == nil else {
+                fail("\(what) was sent \(reads) times, with \(wrong) wrong readings")
+            }
+        }
+    }
+    // Dropping the question also ends what it shows.
+    model.following.signalled = true
+    model.following.manualRefreshWaits = true
+    guard model.waitingConnectionActivity != nil else { fail("a waiting Refresh was not shown") }
+    model.following.signalled = false
+    guard model.waitingConnectionActivity == nil else { fail("a dropped Refresh is still shown") }
+    model.following.runtimeReadiness = nil
     report()
 
     // The live request ID must advance even if pre-entry authority did not.

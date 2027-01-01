@@ -1049,21 +1049,38 @@ struct DeclaredPackJourney {
         keepsSidebarSteady("the save inventory", { context.saveManager.refresh() }) { !context.saveManager.busy }
 
         // The player's own refresh waits behind a setting. It is shown from
-        // the click, sent once and never lost.
-        var sent: [String] = []
-        let requests = context.services.backendStatusTransitions.sink { previous, status in
-            if status.busy, !previous.busy || previous.operation != status.operation { sent.append(status.operation.key) }
+        // the click, sent once and never lost. That also holds when the game
+        // became readable meanwhile, so that the read cannot be queued yet.
+        for readable in [false, true] {
+            var sent: [String] = [], gaps: [String] = []
+            let requests = context.services.backendStatusTransitions.sink { previous, status in
+                if status.busy, !previous.busy || previous.operation != status.operation { sent.append(status.operation.key) }
+            }
+            let before = enabled()
+            model.toggle(switchRow, generation: model.controlGeneration(switchRow.id))
+            if readable { model.following.runtimeReadiness = .readyToRead }
+            context.connectionStatusCard(onLaunch: nil).onRefresh()
+            guard indicator.state == .busy, !context.connectionStatusCard(onLaunch: nil).refreshEnabled else {
+                fail("A refresh behind a setting was not shown or could be sent twice (readable: \(readable))")
+            }
+            guard (model.waitingConnectionActivity != nil) == readable else { fail("The refresh did not wait as this case needs") }
+            let shown = context.session.observeStatus { previous, status in
+                let answered = sent.last == "host.refreshStatus" && !status.busy
+                if !answered, indicator.state != .busy { gaps.append(status.operation.key) }
+            }
+            wait("the refresh behind a setting") {
+                context.session.hasNothingPending && model.waitingConnectionActivity == nil
+                    && indicator.state == .inactive && enabled() != before
+            }
+            context.session.removeStatusObserver(shown)
+            requests.cancel()
+            guard gaps.isEmpty else { fail("The refresh lost its activity before its answer: \(gaps)") }
+            guard sent == [switchRow.title, "host.refreshStatus"] else { fail("The queued refresh was lost or reordered: \(sent)") }
+            guard model.following.runtimeReadiness == nil, context.connectionStatusCard(onLaunch: nil).refreshEnabled else {
+                fail("The sidebar stayed held after the refresh")
+            }
         }
-        model.toggle(switchRow, generation: model.controlGeneration(switchRow.id))
-        context.connectionStatusCard(onLaunch: nil).onRefresh()
-        guard indicator.state == .busy, !context.connectionStatusCard(onLaunch: nil).refreshEnabled else {
-            fail("A refresh behind a setting was not shown or could be sent twice")
-        }
-        wait("the refresh behind a setting") {
-            context.session.hasNothingPending && indicator.state == .inactive && enabled() == .bool(false)
-        }
-        requests.cancel()
-        guard sent == [switchRow.title, "host.refreshStatus"] else { fail("The queued refresh was lost or reordered: \(sent)") }
+        keepsSidebarSteady("the next switch", { press("trainer.toggle.enabled") }) { enabled() == .bool(false) }
         keepsSidebarSteady("the last switch", { press("trainer.toggle.enabled") }) { enabled() == .bool(true) }
 
         // The actual Worker rejects stale input instead of changing the page;

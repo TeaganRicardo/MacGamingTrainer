@@ -24,7 +24,12 @@ final class TrainerPackModel: TrainerHostModel {
     @ObservationIgnored private var askedAfterStaleReply = false
     /// Nil for a pack that works offline only.
     @ObservationIgnored let lifecycle: TrainerWorkerLifecycleSource?
-    @ObservationIgnored var following = TrainerPackFollowing()
+    @ObservationIgnored var following = TrainerPackFollowing() {
+        didSet { if refreshWaits != following.manualRefreshWaits { refreshWaits = following.manualRefreshWaits } }
+    }
+    private var refreshWaits = false
+    /// A Refresh that waits for earlier work is shown from the click, like one already in the queue.
+    var waitingConnectionActivity: TrainerTextToken? { refreshWaits ? .init(key: "host.refreshStatus") : nil }
     var launchReadiness = TrainerLaunchReadinessGate()
     /// The last settings a Worker reported, for the one that replaces it.
     @ObservationIgnored private var settings: BackendFields?
@@ -375,7 +380,7 @@ final class TrainerPackModel: TrainerHostModel {
     /// saves, so they wait behind those. Only another one of their own holds them
     /// back, or a Worker that has not answered yet.
     private var connectionActionsEnabled: Bool {
-        status.backendAvailable && status.protocolCompatible && status.connectionActivity == nil
+        status.backendAvailable && status.protocolCompatible && status.connectionActivity == nil && !refreshWaits
             && (!status.busy || status.backendProtocolVersion != nil)
     }
     /// An unavailable native route may project disconnected readings while
@@ -631,7 +636,11 @@ final class TrainerPackModel: TrainerHostModel {
         if following.runtimeReadiness == .readyToRead {
             // Let a reset or pre-readiness status already in the queue settle.
             // Do not invalidate its admission just because readiness arrived.
-            guard !status.busy else { following.signalled = true; return }
+            guard !status.busy else {
+                following.signalled = true
+                if activity == .connection { following.manualRefreshWaits = true }
+                return
+            }
             following.runtimeReadiness = .reading
         }
         send(refreshAction, operation: "host.refreshStatus", interaction: .observation, activity: activity, announceSuccess: false, completion: { [weak self] _ in
@@ -1216,8 +1225,9 @@ final class TrainerPackModel: TrainerHostModel {
         }
         guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
         // A signal that retired the reply is no such disagreement. This question answers it too.
-        if following.signalled { following.signalled = false } else { askedAfterStaleReply = true }
-        refreshAutomaticallyFromHost()
+        if !following.signalled { askedAfterStaleReply = true }
+        let activity = following.takeQuestion()
+        if transportActionsEnabled { refresh(activity) }
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {

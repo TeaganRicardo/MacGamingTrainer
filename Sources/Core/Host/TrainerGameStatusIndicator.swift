@@ -11,7 +11,7 @@ struct TrainerGameStatusIndicator: View {
     }
 
     var state: State {
-        if context.backendStatus.connectionActivity != nil { return .busy }
+        if context.connectionActivity != nil { return .busy }
         if context.hostModel.connected { return .connected }
         if context.services.targetObservation.isRunning { return .running }
         return .inactive
@@ -28,7 +28,7 @@ struct TrainerGameStatusIndicator: View {
 
     private var statusHelp: String {
         let model = context.hostModel
-        let tokens = [context.backendStatus.connectionActivity, model.connectionStatus.title, model.connectionDetailText]
+        let tokens = [context.connectionActivity, model.connectionStatus.title, model.connectionDetailText]
         return tokens.compactMap { $0.map { localization.string($0) } }.joined(separator: "\n")
     }
 

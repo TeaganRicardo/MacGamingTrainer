@@ -11,7 +11,9 @@ struct TrainerPackFollowing {
     /// The Host is ending this game's session, so nothing is asked or connected by itself any more.
     var ending = false
     /// The Worker sent a lifecycle signal, and nothing has asked for a report since.
-    var signalled = false
+    var signalled = false { didSet { if !signalled { manualRefreshWaits = false } } }
+    /// That question is also the player's own Refresh, which could not be sent at once.
+    var manualRefreshWaits = false
     var asking = false
     /// The last report that did not come from `session.connect` was the first to say `waiting`.
     var connects = false
@@ -22,6 +24,12 @@ struct TrainerPackFollowing {
     var retiredScene: RetiredScene?
     var search: Task<Void, Never>?
     var processWatch: (pid: pid_t, source: DispatchSourceProcess)?
+
+    /// One question answers every signal so far. It keeps showing a click that it also answers.
+    mutating func takeQuestion() -> TrainerRequestActivity {
+        defer { signalled = false }
+        return manualRefreshWaits ? .connection : .ordinary
+    }
 
     struct Disconnected: Equatable {
         /// Nil until macOS names the process.
@@ -101,10 +109,10 @@ extension TrainerPackModel {
             following.signalled = true
             askAfterSignal()
         }
-        // A new subscription cannot use what an earlier one announced.
+        // A new subscription cannot use what an earlier one announced. The player's Refresh is still owed.
         lifecycle.onAvailability = { [weak self] available in
             guard let self else { return }
-            if available != true { following.signalled = false }
+            if available != true { following.signalled = following.manualRefreshWaits }
             guard workbench.session.deferAutomaticConnectUntilReady != nil else { return }
             if available == nil {
                 launchReadiness.observeRuntimeReset()
@@ -157,9 +165,9 @@ extension TrainerPackModel {
             // business receipt settle before a new native attachment.
             if consumeDeferredLaunchConnect() { return }
             guard following.runtimeReadiness != .awaiting, following.signalled else { return }
-            following.signalled = false
-            // A signal can also have cancelled the question for the first report.
-            if waiting || connected || state == nil || workbench.session.observedReadiness { refresh() }
+            let activity = following.takeQuestion()
+            // A signal can also have cancelled the question for the first report. The player's own is always asked.
+            if activity == .connection || waiting || connected || state == nil || workbench.session.observedReadiness { refresh(activity) }
         }
     }
 
