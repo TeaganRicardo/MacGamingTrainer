@@ -174,7 +174,7 @@ package struct TrainerTheme: Equatable {
 
 }
 
-package enum TrainerPickerWidthRole {
+package enum TrainerPickerWidthRole: Equatable, Sendable {
     case compactValue
     case rowValue
     case rowAction

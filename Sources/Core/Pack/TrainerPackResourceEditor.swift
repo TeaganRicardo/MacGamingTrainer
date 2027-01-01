@@ -53,13 +53,21 @@ struct TrainerPackResourceEditor: View {
         let observation = model.resourceReading(editor, item: item)
         let observed = observation?.value?.numberText ?? ""
         let readings = selected == nil ? [:] : [item: observed]
+        let menuOwner = model.resourceCatalogIdentity(editor)
         let generation = model.resourceGeneration(editor, item: item)
         let lockGeneration = model.resourceLockGeneration(editor, item: item)
         let reason = model.resourceIssue(editor, item: item)
         return TrainerResourceEditor(
             title: localization.string(editor.title), icon: .declared(selected?.icon ?? editor.icon),
             search: Binding(get: { search }, set: { revealedItem = nil; search = $0 }),
-            selection: Binding(get: { selection }, set: { revealedItem = nil; selection = $0 }),
+            selection: Binding(get: { selection }, set: { picked in
+                guard model.resourceCatalogIdentity(editor) == menuOwner,
+                      model.searchIndex.items(matching: .init(catalog: search), editorID: editor.id,
+                          catalog: model.resourceCatalog(editor)).contains(where: { $0.id.utf8.elementsEqual(picked.utf8) })
+                else { return }
+                revealedItem = nil
+                selection = picked
+            }),
             amount: $drafts.binding(item, default: observed),
             sections: sections(matching, in: catalog), enabled: reason == nil,
             preserveDisabledDraft: observation?.value != nil && observation?.issue == nil,
@@ -73,7 +81,7 @@ struct TrainerPackResourceEditor: View {
                     model.toggleResourceLock(editor, item: item, locked: locked, generation: lockGeneration)
                 }
             },
-            identifierPrefix: "trainer.resource." + editor.id, catalogIdentity: model.resourceCatalogIdentity(editor),
+            identifierPrefix: "trainer.resource." + editor.id, catalogIdentity: menuOwner,
             itemLabel: { $0.names[localization.language.rawValue]! }, popupItemLabel: label,
             itemDescription: { $0.descriptions?[localization.language.rawValue] },
             onEditingChanged: TrainerTextField.editingTracker($focused, equals: item),

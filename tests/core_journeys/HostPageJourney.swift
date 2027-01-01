@@ -1226,6 +1226,193 @@ private func verifyPopupHelpOverReadings() {
     hover.menuDidClose(menu)
 }
 
+/// Exercise the actual declared dependent picker, not just a static array
+/// supplied to the native primitive. Its choices may change under the same
+/// owner even though the input's edit revision needs to advance.
+@MainActor
+private func verifyDeclaredPickerOwner() {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"editor","editor":{
+       "id":"options","title":"stub.options","icon":"gift",
+       "inputs":[{"kind":"choice","id":"family","title":"stub.family","param":"family"},
+                 {"kind":"choice","id":"grade","title":"stub.grade","param":"grade","dependsOn":"family"},
+                 {"kind":"choice","id":"quality","title":"stub.grade","param":"quality","dependsOn":"grade"}],
+       "actions":[{"id":"apply","button":"stub.apply","action":{"command":"fixture_edit"},
+                   "inputIDs":["family","grade","quality"],"subject":"grade"}],
+       "layout":{"rows":[["family","grade"],["quality","apply"]]}
+     }},{"kind":"rows","rows":[{"kind":"action","id":"legacy","title":"stub.options","icon":"gift","button":"stub.apply",
+       "inputs":[{"kind":"choice","id":"door","title":"stub.family","param":"door"},
+                 {"kind":"choice","id":"reward","title":"stub.grade","param":"reward"}],
+       "action":{"command":"fixture_edit"},"retainsSelection":true}]}]}]}
+    """#
+    let workbench = try! GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"],
+        prefix: "stub.", texts: ["stub.values", "stub.options", "stub.family", "stub.grade", "stub.apply"])
+    let services = TrainerModuleServices(descriptor: LifecycleStubModule.descriptor, session: .unavailableFixture(),
+        logSink: TrainerLogSink(gameID: "fixture", homeDirectory: FileManager.default.temporaryDirectory),
+        targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
+    let model = TrainerPackModel(workbench: workbench, commands: try! TrainerCommandAdmissionTable(packCommands: []), services: services)
+    let row = workbench.rows.first { $0.id == "apply" }!, family = row.inputs[0], grade = row.inputs[1], quality = row.inputs[2]
+    let legacy = workbench.rows.first { $0.id == "legacy" }!, door = legacy.inputs[0], reward = legacy.inputs[1]
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    func option(_ id: String, name: String) -> [String: Any] {
+        ["id": id, "names": ["en": name, "zh-CN": name]]
+    }
+    func report(_ second: String, extra: Bool = false, first: String = "First", legacyDoor: String = "A", selectedFamily: String = "A") {
+        var choices = [option("a", name: first), option("b", name: second)]
+        if extra { choices.append(option("c", name: "Third")) }
+        let grouped = ["A", "B"].flatMap { group in
+            [("a", "first"), ("b", "second")].map { id, name -> [String: Any] in
+                var choice = option(id, name: group + " " + name)
+                choice["group"] = group
+                return choice
+            }
+        }
+        let qualityVariant: [String: Any] = ["selected": "low", "choices": [option("low", name: "Low"), option("high", name: "High")]]
+        var qualityVariants = ["a": qualityVariant, "b": qualityVariant]
+        if extra { qualityVariants["c"] = qualityVariant }
+        let controls: [String: Any] = [
+            "family": ["selected": selectedFamily, "choices": [["id": "A"], ["id": "B"]]],
+            "grade": ["variants": [
+                "A": ["selected": "a", "choices": choices],
+                "B": ["selected": "a", "choices": [option("a", name: "Other first"), option("b", name: "Other second")]]
+            ]],
+            "quality": ["variants": qualityVariants],
+            "apply": ["binding": ["owner": "same"]],
+            "legacy": ["binding": ["owner": "legacy"]],
+            "door": ["selected": legacyDoor, "choices": [["id": "A"], ["id": "B"]]],
+            "reward": ["selected": "a", "choices": grouped]
+        ]
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
+        check(model.state != nil, "invalid declared picker report")
+    }
+    report("Second")
+    let host = NSHostingView(rootView: TrainerPackView(model: model).trainerTheme(.standard).environmentObject(strings))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 760, height: 420),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func popup(_ view: NSView, input: String = "grade") -> NSPopUpButton? {
+        if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == "trainer.input." + input { return button }
+        return view.subviews.lazy.compactMap { popup($0, input: input) }.first
+    }
+    let readout = model.pickerReadout(row, input: grade)
+    waitWindow(host, message: "declared closed dependent picker") {
+        readout.value.choice?.id == "a" && popup(host)?.isEnabled == true
+    }
+    let button = popup(host)!, native = button.menu!
+    guard let original = button.openedItems.first(where: { $0.choiceID == "b" }),
+          let coordinator = original.target as? TrainerNestedPopupButton.Coordinator else { fail("missing actual Pack choice") }
+    let owner = readout.value.owner
+    let revision = model.inputGeneration(grade, in: row)
+    @MainActor final class Probe { var changed = false }
+    let probe = Probe()
+    withObservationTracking { _ = readout.value } onChange: { MainActor.assumeIsolated { probe.changed = true } }
+    report("Renamed")
+    var drained = false
+    DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+    waitWindow(host, message: "closed projection settled an unrelated label") { drained }
+    check(model.inputGeneration(grade, in: row) != revision && !probe.changed
+          && readout.value.owner == owner && original.title == "Second",
+          "unselected label invalidated the closed picker or its owner")
+
+    // Opening sees the new label; ordinary membership changes do not retire
+    // the item or its exact group. The menu uses the newest edit revision.
+    check(button.openedItems.first(where: { $0.choiceID == "b" }) === original && original.title == "Renamed",
+          "opening lost a surviving Pack choice")
+    native.delegate?.menuWillOpen?(native)
+    report("Current second", extra: true)
+    waitWindow(host, message: "membership change in the actual open Pack menu") {
+        original.title == "Current second" && original.isEnabled
+    }
+    check(native.items.contains(where: { $0 === original }) && !native.items.contains(where: { $0.choiceID == "c" }),
+          "a membership change replaced the current native list")
+    coordinator.selectItem(original)
+    check(model.value(of: grade, in: row) == .string("b"), "surviving choice did not use the current input revision")
+    report("Current second", extra: true, first: "Changed first")
+    waitWindow(host, message: "the open menu changed another choice") {
+        native.items.first(where: { $0.choiceID == "a" })?.title == "Changed first"
+    }
+    check(model.value(of: grade, in: row) == .string("b"), "changing another option discarded the current local pick")
+    // A different source is a real owner change, including a round trip
+    // before SwiftUI may render. Reusing the same ID cannot revive the item.
+    for source in ["B", "A"] {
+        model.choose(source, for: family, in: row, generation: model.inputGeneration(family, in: row))
+        check(model.value(of: family, in: row) == .string(source), "could not switch the declared owner")
+    }
+    let restored = model.value(of: grade, in: row)
+    coordinator.selectItem(original)
+    check(model.pickerOwner(row, input: grade) != owner && model.value(of: grade, in: row) == restored,
+          "a stale item crossed a real parent-owner round trip")
+    native.delegate?.menuDidClose?(native)
+    report("Current second", extra: true, first: "New first")
+    waitWindow(host, message: "selected display changed") { readout.value.choice?.names?["en"] == "New first" }
+    check(probe.changed, "the closed picker did not follow its selected reading or owner")
+
+    // Hades I/II have source → selected trait/reward → level/rarity.
+    // Keep the direct parent ID identical while the ancestor changes.
+    model.dropDrafts(of: row.id)
+    let qualityReadout = model.pickerReadout(row, input: quality)
+    waitWindow(host, message: "three-level dependent picker") {
+        qualityReadout.value.owner == model.pickerOwner(row, input: quality)
+            && popup(host, input: "quality")?.openedItems.contains { $0.choiceID == "high" && $0.isEnabled } == true
+    }
+    let child = popup(host, input: "quality")!.openedItems.first { $0.choiceID == "high" }!
+    let childOwner = model.pickerOwner(row, input: quality), childTarget = child.target!, childAction = child.action!
+    for source in ["B", "A"] {
+        report("Current second", extra: true, selectedFamily: source)
+        check(model.value(of: family, in: row) == .string(source)
+              && model.value(of: grade, in: row) == .string("a"), "ancestor transition changed its direct child")
+    }
+    check(NSApp.sendAction(childAction, to: childTarget, from: child)
+          && model.pickerOwner(row, input: quality) != childOwner
+          && model.value(of: quality, in: row) == .string("low"),
+          "a stale native item crossed a reported ancestor round trip")
+
+    // Hades exit rewards and Dead Cells mutations instead use a legacy
+    // grouped second picker. Equal IDs must not revive a former owner.
+    let legacyReadout = model.pickerReadout(legacy, input: reward)
+    waitWindow(host, message: "ordinary grouped choice") {
+        legacyReadout.value.choice?.id == "a" && popup(host, input: "reward")?.isEnabled == true
+    }
+    let legacyButton = popup(host, input: "reward")!, legacyMenu = legacyButton.menu!
+    func secondItem() -> NSMenuItem {
+        legacyButton.openedItems.first { $0.choiceID == "b" }!
+    }
+    let oldItem = secondItem(), oldAction = oldItem.action!, oldTarget = oldItem.target!
+    let oldOwner = model.pickerOwner(legacy, input: reward)
+    for source in ["B", "A"] {
+        model.choose(source, for: door, in: legacy, generation: model.inputGeneration(door, in: legacy))
+        check(model.value(of: door, in: legacy) == .string(source), "could not change ordinary group")
+    }
+    check(NSApp.sendAction(oldAction, to: oldTarget, from: oldItem)
+          && model.pickerOwner(legacy, input: reward) != oldOwner
+          && model.value(of: reward, in: legacy) == .string("a"),
+          "a stale native item crossed a local legacy group round trip")
+
+    // The same owner transition can come from a Worker receipt rather than
+    // a local selection. Remove the local parent draft, then capture a fresh
+    // native item, before the two receipts can trigger a SwiftUI update.
+    model.dropDrafts(of: legacy.id)
+    waitWindow(host, message: "legacy owner settled") {
+        legacyReadout.value.owner == model.pickerOwner(legacy, input: reward)
+            && legacyButton.openedItems.contains { $0.choiceID == "b" && $0 !== oldItem && $0.isEnabled }
+    }
+    let current = secondItem(), currentAction = current.action!, currentTarget = current.target!
+    check(current !== oldItem, "the old native item was not retired")
+    let reportedOwner = model.pickerOwner(legacy, input: reward)
+    report("Current second", extra: true, legacyDoor: "B")
+    check(model.value(of: door, in: legacy) == .string("B"), "group report did not reach the ordinary picker")
+    report("Current second", extra: true, legacyDoor: "A")
+    check(NSApp.sendAction(currentAction, to: currentTarget, from: current)
+          && model.pickerOwner(legacy, input: reward) != reportedOwner
+          && model.value(of: reward, in: legacy) == .string("a"),
+          "a stale native item crossed a reported legacy group round trip")
+    legacyMenu.delegate?.menuDidClose?(legacyMenu)
+}
+
 @MainActor
 private func verifyPackPickerRefresh() {
     typealias Choice = WorkbenchState.Choice
@@ -1793,6 +1980,7 @@ func verifyRetainedHostPages() {
     verifyPopupNaturalSize()
     verifyPackPickerRefresh()
     verifyPackMenuOwners()
+    verifyDeclaredPickerOwner()
     verifyRetainedSearch()
     verifyRetainedSectionAfterReflow()
     verifyHostTemplateResolution()

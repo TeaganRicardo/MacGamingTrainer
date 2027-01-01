@@ -298,6 +298,9 @@ final class TrainerPackModel: TrainerHostModel {
     /// What the player picked or typed for an input and has not sent, by input ID.
     let drafts = TrainerPackFields<String>.inputValues()
     let inputRevisions = TrainerPackFields<UInt64>()
+    /// Native menu lifetime follows the input owner, not the changing choice list.
+    let choiceMenuRevisions = TrainerPackFields<UInt64>()
+    @ObservationIgnored var pickerReadouts: [TrainerPackPickerReadout.Key: TrainerPackPickerReadout] = [:]
     let adjustedInputs = TrainerPackFlags()
     let retainedChoiceValues = TrainerPackFields<String>.inputValues()
     let reviewedAdjustments = TrainerPackFlags()
@@ -408,6 +411,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         followGame()
         installShortcuts()
+        installPickerReadouts()
     }
 
     isolated deinit {
@@ -1140,6 +1144,7 @@ final class TrainerPackModel: TrainerHostModel {
             }
             let connectedChanged = next.connected != connected
             let oldScopes = connectedChanged ? [:] : editorInputScopes()
+            let parentOwners = pickerParentOwners(in: declaredRows)
             let retainedSelections = connectedChanged ? [:] : ownerRetainedSelections(in: next)
             var retiredEditors = Set<String>()
             if connectedChanged {
@@ -1252,6 +1257,7 @@ final class TrainerPackModel: TrainerHostModel {
                 findChoices()
                 retireChangedEditorScopes(oldScopes, excluding: retiredEditors)
             }
+            if !connectedChanged { retireChangedPickerParents(parentOwners, in: declaredRows) }
             unreadableState = false
             retireInvalidMetricIntents(awaitingReport: metricGrantReport)
             if let asked = actionQuestion,
@@ -1393,11 +1399,12 @@ final class TrainerPackModel: TrainerHostModel {
     /// Which directory the items are from, not what they hold.
     struct ResourceCatalogIdentity: Hashable {
         let owner: UInt64
+        let panelGeneration: UInt64
         let version: Data?
     }
 
     func resourceCatalogIdentity(_ editor: GamePackWorkbench.ResourceEditor) -> ResourceCatalogIdentity {
-        .init(owner: resourceOwner, version: editor.catalog == nil ? liveResourceCatalogs[editor.id]?.version : nil)
+        .init(owner: resourceOwner, panelGeneration: controlGeneration(editor.id), version: editor.catalog == nil ? liveResourceCatalogs[editor.id]?.version : nil)
     }
 
     /// Search is a local destination. It never refreshes the Worker or authorizes an edit.

@@ -1,10 +1,58 @@
 import Foundation
+import Observation
 
 /// Dictionary lookup accepts canonically equivalent spellings. An editor's
 /// variant and action keys must name the exact option the Worker reported.
 private func editorEntry<Value>(_ values: [String: Value]?, for id: String) -> Value? {
     guard let values, let index = values.index(forKey: id), values[index].key.utf8.elementsEqual(id.utf8) else { return nil }
     return values[index].value
+}
+
+/// A closed picker displays one selected item, availability and an owner.
+/// Resolve these facts separately from the native menu's full projection.
+/// Resolve these derived facts outside SwiftUI's observation scope. A change
+/// to an unselected option can refresh the facts without invalidating the view.
+@MainActor @Observable
+final class TrainerPackPickerReadout {
+    struct Key: Hashable {
+        let row: String
+        let input: String?
+    }
+
+    struct Owner: Hashable {
+        let row: String
+        let input: String?
+        let generation: UInt64
+        let parents: [Data?]
+
+        var group: Data? { parents.first ?? nil }
+    }
+
+    struct Value: Equatable {
+        let owner: Owner
+        let choice: WorkbenchState.Choice?
+        let hasChoices: Bool
+        let canChoose: Bool
+        let reason: TrainerTextToken?
+    }
+
+    private(set) var value: Value
+    @ObservationIgnored private let read: @MainActor () -> Value
+
+    init(read: @escaping @MainActor () -> Value) {
+        self.read = read
+        value = read()
+        refresh()
+    }
+
+    private func refresh() {
+        let next = withObservationTracking(read) { [weak self] in
+            // Observation callbacks precede the mutation. Resolve the final
+            // model state after the receipt or local selection has settled.
+            DispatchQueue.main.async { self?.refresh() }
+        }
+        if value != next { value = next }
+    }
 }
 
 /// The inputs of an action. A pick stays in Core until the action is sent. It is
@@ -75,6 +123,7 @@ extension TrainerPackModel {
         for input in editor.inputs where editor.layout.header.contains(input.id) {
             if case .number = input.kind { drafts[input.id] = nil }
             inputRevisions.advance(input.id)
+            if input.kind == .choice { choiceMenuRevisions.advance(input.id) }
         }
         editorSettingsSubjects[editor.id] = subject
         reviewedAdjustments.subtract(editor.rows.map(\.id))
@@ -84,6 +133,103 @@ extension TrainerPackModel {
     func choices(_ id: String) -> [Choice] {
         guard let control = reportedControl(id) else { return [] }
         return control.choices ?? control.list.flatMap(reportedList) ?? []
+    }
+
+    func pickerOwner(_ row: Row, input: Input?) -> TrainerPackPickerReadout.Owner {
+        let revision = input.flatMap { choiceMenuRevisions[$0.id] } ?? 0
+        return .init(row: row.id, input: input?.id, generation: controlGeneration(row.id) &+ revision,
+                     parents: input.map { pickerParents($0, in: row) } ?? [])
+    }
+
+    /// Preserve the entire declared ancestor chain. The older grouped rows
+    /// (world exits and mutations) use the preceding choice as their owner.
+    private func pickerParents(_ input: Input, in row: Row) -> [Data?] {
+        guard input.kind == .choice else { return [] }
+        var parents: [Data?] = [], child = input
+        while let parent = child.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }) {
+            parents.append(inputOwner(child, in: row).map { Data($0.utf8) })
+            child = leader
+        }
+        if let parent = row.inputs.prefix(while: { $0 != child }).last(where: { $0.kind == .choice }),
+           choices(child.id).contains(where: { $0.group != nil }) {
+            let group: Data?
+            if case .string(let id) = value(of: parent, in: row) { group = Data(id.utf8) }
+            else { group = nil }
+            parents.append(group)
+        }
+        return parents
+    }
+
+    func pickerParentOwners(in rows: [Row]) -> [TrainerPackPickerReadout.Key: [Data?]] {
+        var owners: [TrainerPackPickerReadout.Key: [Data?]] = [:]
+        for row in rows {
+            for input in row.inputs where input.kind == .choice {
+                let parents = pickerParents(input, in: row)
+                if !parents.isEmpty { owners[.init(row: row.id, input: input.id)] = parents }
+            }
+        }
+        return owners
+    }
+
+    func retireChangedPickerParents(_ previous: [TrainerPackPickerReadout.Key: [Data?]], in rows: [Row]) {
+        let current = pickerParentOwners(in: rows)
+        for key in Set(previous.keys).union(current.keys) where previous[key] != current[key] {
+            choiceMenuRevisions.advance(key.input!)
+        }
+    }
+
+    func pickerChoices(_ row: Row, input: Input?) -> [Choice] {
+        input.map { displayedChoices($0, in: row) } ?? choices(row.id)
+    }
+
+    func pickerSelected(_ row: Row, input: Input?) -> BackendValue? {
+        if let input { return value(of: input, in: row) }
+        return reportedControl(row.id)?.value
+    }
+
+    func pickerValue(_ row: Row, input: Input?) -> TrainerPackPickerReadout.Value {
+        let owner = pickerOwner(row, input: input)
+        let choices = pickerChoices(row, input: input)
+        let selected = pickerSelected(row, input: input)
+        let current: Choice?
+        if case .string(let id)? = selected {
+            current = choices.first {
+                $0.id.utf8.elementsEqual(id.utf8) && (owner.group == nil || $0.group == nil || $0.group.map { Data($0.utf8) } == owner.group)
+            }
+        } else { current = nil }
+        let reason = unavailableReason(row)
+        return .init(owner: owner, choice: current, hasChoices: !choices.isEmpty,
+                     canChoose: input.map { canChoose($0, in: row) } ?? (reason == nil), reason: reason)
+    }
+
+    func installPickerReadouts() {
+        for row in declaredRows {
+            let inputs: [Input?]
+            if row.kind == .select { inputs = [nil] }
+            else { inputs = row.inputs.filter { $0.kind == .choice }.map(Optional.some) }
+            for input in inputs {
+                let key = TrainerPackPickerReadout.Key(row: row.id, input: input?.id)
+                pickerReadouts[key] = TrainerPackPickerReadout { [weak self] in
+                    self?.pickerValue(row, input: input)
+                        ?? .init(owner: .init(row: row.id, input: input?.id, generation: 0, parents: []), choice: nil, hasChoices: false, canChoose: false, reason: nil)
+                }
+            }
+        }
+    }
+
+    func pickerReadout(_ row: Row, input: Input?) -> TrainerPackPickerReadout {
+        pickerReadouts[.init(row: row.id, input: input?.id)]!
+    }
+
+    /// A closed projection can lag a receipt by one main-queue turn. Validate
+    /// the actual owner and latest item before using the current input revision.
+    func pickMenuChoice(_ identity: Choice.Identity, row: Row, input: Input?, owner: TrainerPackPickerReadout.Owner) {
+        guard pickerOwner(row, input: input) == owner else { return }
+        if let input {
+            chooseDisplayed(identity, for: input, in: row, owner: owner)
+        } else {
+            select(identity.id, in: row, generation: controlGeneration(row.id))
+        }
     }
 
     /// The single declared parent owns a dependent input's effective reading.
@@ -110,24 +256,6 @@ extension TrainerPackModel {
 
     func inputGeneration(_ input: Input, in row: Row) -> UInt64 {
         controlGeneration(row.id) &+ (inputRevisions[input.id] ?? 0)
-    }
-
-    /// Whom an input's menu belongs to: its control, and the choices that it depends on.
-    /// Another list, name or availability for the same ones is not another owner.
-    struct MenuOwner: Hashable {
-        let row: String
-        let input: String
-        let generation: UInt64
-        let parents: [Data?]
-    }
-
-    func menuOwner(_ input: Input, in row: Row) -> MenuOwner {
-        var parents: [Data?] = [], child = input
-        while let parent = child.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }) {
-            parents.append(inputOwner(child, in: row).map { Data($0.utf8) })
-            child = leader
-        }
-        return .init(row: row.id, input: input.id, generation: controlGeneration(row.id), parents: parents)
     }
 
     func inputOwner(_ input: Input, in row: Row) -> String? {
@@ -168,9 +296,8 @@ extension TrainerPackModel {
         return editorSearchCatalog(input, in: row).filter { found.contains($0.identity) }
     }
 
-    /// A menu can be open for a while. Its owner has to be the same, and what it offers is asked again.
-    func chooseDisplayed(_ choice: Choice.Identity, for input: Input, in row: Row, owner: MenuOwner) {
-        guard owner == menuOwner(input, in: row),
+    func chooseDisplayed(_ choice: Choice.Identity, for input: Input, in row: Row, owner: TrainerPackPickerReadout.Owner) {
+        guard owner == pickerOwner(row, input: input),
               displayedChoices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
         if workbench.editors.contains(where: { $0.searchInput == input.id }),
            let parent = input.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }),
@@ -425,6 +552,8 @@ extension TrainerPackModel {
     func choose(_ identity: Choice.Identity, for input: Input, in row: Row, generation: UInt64) {
         guard generation == inputGeneration(input, in: row), canChoose(input, in: row),
               choices(input, in: row).contains(where: { $0.identity == identity && $0.isEnabled }) else { return }
+        let parentOwners = pickerParentOwners(in: declaredRows)
+        defer { retireChangedPickerParents(parentOwners, in: declaredRows) }
         activateSettings(for: row)
         let choice = identity.id
         let editor = workbench.editors.first { $0.inputs.contains(where: { $0.id == input.id }) }
@@ -495,9 +624,11 @@ extension TrainerPackModel {
     /// Narrow the items of a panel by their names in either language. A hidden item cannot be taken by accident.
     func search(_ text: String, for input: Input, names: TrainerLocalizationStore) {
         let scopes = editorInputScopes()
+        let parentOwners = pickerParentOwners(in: declaredRows)
         searches[input.id] = Search(text: text, names: names)
         findChoices()
         retireChangedEditorScopes(scopes)
+        retireChangedPickerParents(parentOwners, in: declaredRows)
     }
 
     /// The Worker's list or the search changed.
@@ -537,12 +668,15 @@ extension TrainerPackModel {
 
     /// The control describes something else now, or its action was sent.
     func dropDrafts(of id: String) {
-        for id in [id] + (declaredRows.first { $0.id == id }?.inputs.map(\.id) ?? []) {
+        let rows = declaredRows.filter { $0.id == id }
+        let parentOwners = pickerParentOwners(in: rows)
+        for id in [id] + (rows.first?.inputs.map(\.id) ?? []) {
             drafts[id] = nil
             searches[id] = nil
             adjustedInputs.remove(id)
             reviewedAdjustments.remove(id)
         }
+        retireChangedPickerParents(parentOwners, in: rows)
     }
 
     /// Retention is limited to declared top-level choices. The same owner can
@@ -607,9 +741,17 @@ extension TrainerPackModel {
         for editor in workbench.editors where !retiredEditors.contains(editor.id) {
             for input in editor.inputs {
                 guard let old = previous[input.id], let scope = now[input.id], old != scope else { continue }
-                drafts[input.id] = nil
+                let ownerChanged = old.owner != scope.owner || old.enabled != scope.enabled || old.omitted != scope.omitted
+                    || (old.issue == nil) != (scope.issue == nil)
+                // The current choice may still be valid when an unrelated
+                // option's label or availability changes. Keep its local pick;
+                // action/edit revisions still advance for the changed input.
+                if input.kind != .choice || ownerChanged || drafts[input.id].map({ scope.effective?.sameWireIdentity(as: .string($0)) != true }) == true {
+                    drafts[input.id] = nil
+                }
                 adjustedInputs.remove(input.id)
                 inputRevisions.advance(input.id)
+                if input.kind == .choice && ownerChanged { choiceMenuRevisions.advance(input.id) }
                 reviewedAdjustments.subtract(editor.rows.map(\.id))
                 guard input.retainChoice, case .string(let prior) = old.effective else { continue }
                 if retainedChoiceValues[input.preferenceKey] == nil { retainedChoiceValues[input.preferenceKey] = prior }
