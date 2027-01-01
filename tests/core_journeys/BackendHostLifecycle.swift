@@ -158,6 +158,49 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         fail("the control remained blocked after its barrier")
     }
 
+    // A sidebar request waits behind the page's own work. It is connection
+    // activity from the click on, leaves once, and only if it still applies.
+    enum Ahead: CaseIterable { case setting, action, sameSession, otherSession }
+    for connected in [false, true] {
+        for ahead in Ahead.allCases {
+            let role = connected ? "disconnect" : "connect"
+            report(connected: connected)
+            model.following.disconnected = nil
+            let before = edits().count
+            switch ahead {
+            case .setting: model.toggle(row, generation: model.controlGeneration(row.id))
+            case .action: session.send("read", operation: "fixture.read", interaction: .barrier, announceSuccess: false)
+            case .sameSession, .otherSession:
+                session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false,
+                             reply: { _ in report(connected: ahead == .otherSession ? !connected : connected) })
+            }
+            guard session.currentStatus.busy, session.currentStatus.connectionActivity == nil,
+                  model.hostActionsEnabled, model.canRefreshFromHost else {
+                fail("\(ahead) was shown as connection activity or held the sidebar back")
+            }
+            for _ in 0..<2 {
+                if connected { model.disconnectFromHost() } else { model.connectFromHost(reason: .manual) }
+            }
+            guard session.currentStatus.connectionActivity?.key == "host.\(role)Game",
+                  !model.hostActionsEnabled, !model.canRefreshFromHost else {
+                fail("a waiting \(role) was not shown behind \(ahead)")
+            }
+            guard waitUntil(waitBudget, { session.hasNothingPending }), session.currentStatus.connectionActivity == nil else {
+                fail("\(role) behind \(ahead) did not settle")
+            }
+            let sent = edits().dropFirst(before).map { $0["session"] as? String ?? "setting" }
+            let applies = ahead != .otherSession
+            guard sent == (ahead == .setting ? ["setting"] : []) + (applies ? [role] : []) else {
+                fail("\(role) behind \(ahead) was lost, repeated or sent for another session: \(sent)")
+            }
+            guard (model.following.disconnected != nil) == (connected && applies) else {
+                fail("an unsent disconnect still holds the game, or a sent one does not")
+            }
+        }
+    }
+    model.following.disconnected = nil
+    report()
+
     // The live request ID must advance even if pre-entry authority did not.
     guard case .metrics(let cards, _, _) = model.workbench.sections[0].groups[2] else { fail("missing cards") }
     let partial: [String: Any] = ["workbench": ["connected": false, "controls": ["current": [:]]]]

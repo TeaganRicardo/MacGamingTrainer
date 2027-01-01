@@ -78,61 +78,14 @@ package enum TrainerActionWidthRole {
     case sheet
 }
 
-/// Optional input barrier. Its identity never changes during a request.
-/// Only the controls which compete for the same operation observe it.
-@MainActor @Observable
-package final class TrainerActionPause {
-    package private(set) var active = false
-    package private(set) var visiblyBlocked = false
-    package private(set) var preservesStatusColor = false
-    package init() {}
-
-    // A reservation during a settings-only queue blocks input, not paint.
-    // FIFO edits can admit the next action while keeping the status dot steady.
-    package func update(settingsOnly: Bool, blocked: Bool) {
-        let reserved = settingsOnly && blocked
-        let dimmed = !settingsOnly && blocked
-        if active != reserved { active = reserved }
-        if visiblyBlocked != dimmed { visiblyBlocked = dimmed }
-        if preservesStatusColor != settingsOnly { preservesStatusColor = settingsOnly }
-    }
-}
-
-private enum TrainerActionPauseKey: EnvironmentKey {
-    static let defaultValue: TrainerActionPause? = nil
-}
-
-extension EnvironmentValues {
-    package var trainerActionPause: TrainerActionPause? {
-        get { self[TrainerActionPauseKey.self] }
-        set { self[TrainerActionPauseKey.self] = newValue }
-    }
-}
-
 struct TrainerActionButton<Label: View>: View {
-    @Environment(\.trainerActionPause) private var pause
-    @Environment(\.isEnabled) private var parentEnabled
     let enabled: Bool
     var role: ButtonRole? = nil
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
-    private func perform() {
-        guard enabled, parentEnabled, pause?.active != true else { return }
-        action()
-    }
-
     var body: some View {
-        if let pause {
-            // Keep the native style and input admission independent while an
-            // operation temporarily reserves the queue.
-            Button(role: role, action: perform, label: label)
-                .environment(\.isEnabled, parentEnabled && enabled)
-                .allowsHitTesting(!pause.active)
-                .disabled(!enabled || pause.active)
-        } else {
-            Button(role: role, action: action, label: label).disabled(!enabled)
-        }
+        Button(role: role, action: action, label: label).disabled(!enabled)
     }
 }
 

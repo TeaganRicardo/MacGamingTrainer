@@ -23,7 +23,7 @@ struct TrainerPackFollowing {
     var search: Task<Void, Never>?
     var processWatch: (pid: pid_t, source: DispatchSourceProcess)?
 
-    struct Disconnected {
+    struct Disconnected: Equatable {
         /// Nil until macOS names the process.
         var process: Int32?
     }
@@ -180,7 +180,7 @@ extension TrainerPackModel {
                    busy: status.busy, connected: connected, exiting: following.ending,
                    requiresTargetRestart: status.requiresTargetRestart) else { return false }
         following.signalled = false
-        send(connect, operation: "host.connectGame", announceSuccess: false)
+        send(connect, operation: "host.connectGame", activity: .connection, announceSuccess: false)
         return true
     }
 
@@ -194,7 +194,7 @@ extension TrainerPackModel {
               waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable else { return false }
-        send(connect, operation: "host.refreshStatus", interaction: .observation, announceSuccess: false)
+        send(connect, operation: "host.refreshStatus", interaction: .observation, activity: .connection, announceSuccess: false)
         return true
     }
 
@@ -328,7 +328,7 @@ extension TrainerPackModel {
 
     func hostDidBecomeActive() {
         guard following.runtimeReadiness == nil else { return }
-        if connected || waiting || workbench.session.observedReadiness && services.targetObservation.isRunning { refreshFromHost() }
+        if connected || waiting || workbench.session.observedReadiness && services.targetObservation.isRunning { refreshAutomaticallyFromHost() }
     }
 
     /// Requests already sent still settle, and the Host sends `session.quit` itself.

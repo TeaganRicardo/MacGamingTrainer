@@ -315,10 +315,10 @@ package protocol TrainerHostModel: ObservableObject {
     /// language-neutral token. The Host owns the live presentation of both.
     var connectionStatus: TrainerConnectionStatus { get }
     var connectionDetailText: TrainerTextToken { get }
+    /// Whether the connection can be acted on. Ordinary work in the queue does
+    /// not change that: the request waits behind it.
     var hostActionsEnabled: Bool { get }
     var canRefreshFromHost: Bool { get }
-    /// A module may temporarily reserve the worker without losing eligibility.
-    var hostActionPause: TrainerActionPause? { get }
     var canAcceptManagementActionsFromHost: Bool { get }
     /// Connection / auto-attach policy declared for the Host sidebar card and
     /// lifecycle coordinator.
@@ -338,7 +338,10 @@ package protocol TrainerHostModel: ObservableObject {
 
     func connectFromHost(reason: TrainerHostConnectReason)
     func disconnectFromHost()
+    /// The player asked for this read, so it is shown as connection activity.
     func refreshFromHost()
+    /// The Host needs a new reading. Nobody asked for one, so nothing shows it.
+    func refreshAutomaticallyFromHost()
     func targetOwnershipAcquiredFromHost()
     func hostDidBecomeActive()
     func hostTargetLifetimeChanged(observation: TrainerTargetObservation)
@@ -360,12 +363,12 @@ extension TrainerHostModel {
     package var hostCurrentIssues: [TrainerCurrentIssue] { [] }
     package var canAcceptManagementActionsFromHost: Bool { true }
     package var canRefreshFromHost: Bool { hostActionsEnabled }
-    package var hostActionPause: TrainerActionPause? { nil }
     package var connectionMode: TrainerHostConnectionMode { .attachable }
     package var primaryConnectionAction: TrainerHostPrimaryActionState? { nil }
     package var localDisconnectAvailable: Bool { false }
     package var launchActionFromHost: (@MainActor () -> Void)? { nil }
     package func backendDidStart() {}
+    package func refreshAutomaticallyFromHost() { refreshFromHost() }
     package func targetOwnershipAcquiredFromHost() { refreshFromHost() }
     package func backendWillRestart() {}
     package func backendDidStop() {}

@@ -11,9 +11,7 @@ struct TrainerGameStatusIndicator: View {
     }
 
     var state: State {
-        if context.backendStatus.busy,
-           !context.isInitialStatusCheck,
-           context.hostModel.hostActionPause?.preservesStatusColor != true { return .busy }
+        if context.backendStatus.connectionActivity != nil { return .busy }
         if context.hostModel.connected { return .connected }
         if context.services.targetObservation.isRunning { return .running }
         return .inactive
@@ -28,13 +26,10 @@ struct TrainerGameStatusIndicator: View {
         }
     }
 
-    // Short setting writes and startup checks still reserve input. Include
-    // their operation in help even when the dot keeps its connection color.
     private var statusHelp: String {
-        let status = context.backendStatus, model = context.hostModel
-        let lines = [model.connectionStatus.title, model.connectionDetailText]
-        let tokens = status.busy ? [status.operation] + lines : lines
-        return tokens.map { localization.string($0) }.joined(separator: "\n")
+        let model = context.hostModel
+        let tokens = [context.backendStatus.connectionActivity, model.connectionStatus.title, model.connectionDetailText]
+        return tokens.compactMap { $0.map { localization.string($0) } }.joined(separator: "\n")
     }
 
     var body: some View {

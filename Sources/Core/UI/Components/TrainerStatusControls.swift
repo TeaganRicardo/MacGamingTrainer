@@ -2,7 +2,6 @@ import SwiftUI
 
 struct TrainerConnectionStatusCard: View {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.trainerActionPause) private var pause
 
     @EnvironmentObject private var localization: TrainerLocalizationStore
     let connected: Bool
@@ -121,10 +120,9 @@ struct TrainerConnectionStatusCard: View {
     var body: some View {
         HStack(spacing: 0) {
             if showsPrimaryButton {
-                let eligible = backendAvailable && connectionMode != .offlineOnly && primaryActionOverride == nil
                 let button = TrainerPrimaryActionButton(
                     title: primaryButtonTitle,
-                    enabled: primaryActionEnabled || (eligible && pause?.active == true),
+                    enabled: primaryActionEnabled,
                     widthRole: .connection,
                     action: performPrimaryAction
                 )
@@ -137,7 +135,7 @@ struct TrainerConnectionStatusCard: View {
             }
             Spacer(minLength: 8)
             TrainerActionButton(
-                                enabled: backendAvailable && (refreshEnabled || pause?.active == true),
+                                enabled: backendAvailable && refreshEnabled,
                                 action: onRefresh) {
                 TrainerGlyph(TrainerSemanticIcon.Tool.refreshStatus)
                     .frame(width: theme.sidebarTrailingColumnWidth)

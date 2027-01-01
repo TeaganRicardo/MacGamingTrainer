@@ -1009,24 +1009,62 @@ struct DeclaredPackJourney {
         guard amount.stringValue == "75", context.session.hasNothingPending, try valueWrites() == beforeDraft else {
             fail("Cancelling, leaving or rejecting a draft submitted health")
         }
-        press("trainer.toggle.enabled")
-        wait("the Worker's switch receipt") { model.state?.controls["enabled"]?.value == .bool(true) && context.session.hasNothingPending }
+        // Settings, actions and saves reserve the Worker, but none of them
+        // changes the connection. Check every status this real Worker causes.
+        func keepsSidebarSteady(_ work: String, _ request: () -> Void, until settled: @escaping () -> Bool) {
+            var reserved = 0
+            let observer = context.session.observeStatus { _, status in
+                guard status.busy else { return }
+                reserved += 1
+                let card = context.connectionStatusCard(onLaunch: nil)
+                guard indicator.state == .inactive else { fail("\(work) changed the connection color") }
+                guard card.refreshEnabled else { fail("\(work) dimmed the sidebar") }
+                guard !context.canTerminate else { fail("\(work) allowed quit before its receipt") }
+            }
+            request()
+            wait(work) { settled() && context.session.hasNothingPending }
+            context.session.removeStatusObserver(observer)
+            guard reserved > 0 else { fail("\(work) never reached the Worker") }
+        }
+        func enabled() -> BackendValue? { model.state?.controls["enabled"]?.value }
+        keepsSidebarSteady("the Worker's switch receipt", { press("trainer.toggle.enabled") }) { enabled() == .bool(true) }
         guard model.services.feedback.notice?.text.key == "host.backend.notice.deferred",
               model.services.feedback.notice?.tone == .information else { fail("A saved toggle was presented as a native effect") }
         var toggleSound: TrainerHotkeyFeedback?
-        model.performShortcut("enabled", play: { toggleSound = $0 })
-        wait("the same offline toggle by shortcut") { toggleSound != nil && context.session.hasNothingPending }
-        guard toggleSound == .deferred, model.state?.controls["enabled"]?.value == .bool(false),
+        keepsSidebarSteady("the same offline toggle by shortcut", { model.performShortcut("enabled", play: { toggleSound = $0 }) }) {
+            toggleSound != nil
+        }
+        guard toggleSound == .deferred, enabled() == .bool(false),
               model.services.feedback.notice?.text.key == "host.backend.notice.deferred",
               model.services.feedback.notice?.tone == .information else { fail("Mouse and keyboard disagreed on a deferred toggle") }
-        press("trainer.toggle.enabled")
-        wait("restore enabled fixture setting") { model.state?.controls["enabled"]?.value == .bool(true) && context.session.hasNothingPending }
-        press("trainer.action.addGold")
-        wait("the Worker's action receipt and readback") {
-            shows(gold: "125", gifts: "1") && context.session.hasNothingPending
+        let switchRow = model.workbench.rows.first { $0.id == "enabled" }!
+        keepsSidebarSteady("queued switches", {
+            for _ in 0..<3 { model.toggle(switchRow, generation: model.controlGeneration(switchRow.id)) }
+        }) { enabled() == .bool(true) }
+        keepsSidebarSteady("the Worker's action receipt and readback", { press("trainer.action.addGold") }) {
+            shows(gold: "125", gifts: "1")
         }
         guard model.services.feedback.notice?.text.key == "referencePack.addGold.receipt",
               model.services.feedback.notice?.tone == .success else { fail("Specific action receipt was overwritten") }
+        keepsSidebarSteady("the save inventory", { context.saveManager.refresh() }) { !context.saveManager.busy }
+
+        // The player's own refresh waits behind a setting. It is shown from
+        // the click, sent once and never lost.
+        var sent: [String] = []
+        let requests = context.services.backendStatusTransitions.sink { previous, status in
+            if status.busy, !previous.busy || previous.operation != status.operation { sent.append(status.operation.key) }
+        }
+        model.toggle(switchRow, generation: model.controlGeneration(switchRow.id))
+        context.connectionStatusCard(onLaunch: nil).onRefresh()
+        guard indicator.state == .busy, !context.connectionStatusCard(onLaunch: nil).refreshEnabled else {
+            fail("A refresh behind a setting was not shown or could be sent twice")
+        }
+        wait("the refresh behind a setting") {
+            context.session.hasNothingPending && indicator.state == .inactive && enabled() == .bool(false)
+        }
+        requests.cancel()
+        guard sent == [switchRow.title, "host.refreshStatus"] else { fail("The queued refresh was lost or reordered: \(sent)") }
+        keepsSidebarSteady("the last switch", { press("trainer.toggle.enabled") }) { enabled() == .bool(true) }
 
         // The actual Worker rejects stale input instead of changing the page;
         // this is also a small witness that its manifest protocol is used.
