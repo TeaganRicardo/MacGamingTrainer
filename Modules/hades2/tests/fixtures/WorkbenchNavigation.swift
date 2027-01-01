@@ -58,7 +58,7 @@ func workbenchNavigation(labelsURL: URL) throws {
     XCTAssertTrue(matches("无法匹配的功能").isEmpty)
     XCTAssertEqual(Set(entries.map(\.id)).count,entries.count)
     XCTAssertEqual(entries.filter{$0.section.id == "values"}.map(\.id),[
-        "health","mana","armor","money","damageMultiplier","crit","attackSpeed","chargeSpeed","attackRange","specialRange",
+        "health","mana","money","armor","primedMana","damageMultiplier","crit","attackSpeed","chargeSpeed","attackRange","specialRange",
         "castRadius","castDuration","moveSpeed","sprintSpeed","dashSpeed","dashInterval","manaCost","manaRegen","spellCharge",
         "grasp","dodge","enemyProjectileSpeed","enemyDamage","enemyHealth","rerolls","biomeTime"
     ])
