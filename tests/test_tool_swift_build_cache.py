@@ -299,6 +299,12 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         self.assertEqual(report["action"], "cold")
         self.assertEqual(self.read(first), "debug ordinary 1 1")
         output = self.root / "second-flags-worker"
+        # Core-only declarations do not participate in a standalone Worker cache key.
+        app = self.project / "app.json"
+        app.write_text("not a module input")
+        self.assertEqual(build(output)["action"], "no-op")
+        self.assertEqual(first.read_bytes(), output.read_bytes())
+        app.unlink()
         self.assertEqual(build(output)["action"], "no-op")
         self.assertEqual(first.read_bytes(), output.read_bytes())
         stamp = self.header.stat()

@@ -212,8 +212,7 @@ enum BuildFixtureWorkers {
         let output = fixtureDir.appendingPathComponent("\(id)-worker")
         let cache = fixtureDir.appendingPathComponent("incremental")
         let module = root.appendingPathComponent(try text(manifest["moduleDirectory"], "moduleDirectory"))
-        let declarations = [root.appendingPathComponent("app.json"),
-            module.appendingPathComponent("module.json"), module.appendingPathComponent("commands.json")]
+        let declarations = [module.appendingPathComponent("module.json"), module.appendingPathComponent("commands.json")]
         let resolvedCache = cache.resolvingSymlinksInPath().path
         let resolvedOutput = requested.resolvingSymlinksInPath().path
         guard resolvedOutput != resolvedCache, !resolvedOutput.hasPrefix(resolvedCache + "/") else {
