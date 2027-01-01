@@ -208,6 +208,37 @@
               }
             },
             {
+              "id": "money",
+              "title": "hades2.vital.runGold",
+              "icon": "coin",
+              "tint": "currency",
+              "style": "count",
+              "edit": {
+                "action": {
+                  "command": "set_resource",
+                  "params": {
+                    "resource": "Money"
+                  },
+                  "valueParam": "amount"
+                },
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999999,
+                  "whole": true
+                }
+              },
+              "lock": {
+                "id": "moneyLock",
+                "action": {
+                  "command": "lock_resource",
+                  "params": {
+                    "resource": "Money"
+                  },
+                  "valueParam": "locked"
+                }
+              }
+            },
+            {
               "id": "armor",
               "title": "hades2.vital.armor",
               "icon": "armor",
@@ -234,37 +265,6 @@
                   "command": "lock_vital",
                   "params": {
                     "vital": "armor"
-                  },
-                  "valueParam": "locked"
-                }
-              }
-            },
-            {
-              "id": "money",
-              "title": "hades2.vital.runGold",
-              "icon": "coin",
-              "tint": "currency",
-              "style": "count",
-              "edit": {
-                "action": {
-                  "command": "set_resource",
-                  "params": {
-                    "resource": "Money"
-                  },
-                  "valueParam": "amount"
-                },
-                "count": {
-                  "minimum": 0,
-                  "maximum": 999999,
-                  "whole": true
-                }
-              },
-              "lock": {
-                "id": "moneyLock",
-                "action": {
-                  "command": "lock_resource",
-                  "params": {
-                    "resource": "Money"
                   },
                   "valueParam": "locked"
                 }
