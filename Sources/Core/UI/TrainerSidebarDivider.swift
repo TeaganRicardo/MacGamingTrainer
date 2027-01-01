@@ -50,7 +50,7 @@ struct TrainerSidebarDivider: View {
         var expanded = false
         var onChange: ((Bool) -> Void)?
         var onMeasure: ((CGFloat) -> Void)?
-        private var origin: (x: CGFloat, width: CGFloat)?
+        private var origin: (screenX: CGFloat, width: CGFloat)?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { enabled }
         override var mouseDownCanMoveWindow: Bool { false }
@@ -84,18 +84,20 @@ struct TrainerSidebarDivider: View {
         }
 
         override func mouseDown(with event: NSEvent) {
-            guard enabled else { return }
+            guard enabled, let window else { return }
             if event.clickCount == 2 {
                 origin = nil
                 onChange?(!expanded)
             } else {
-                origin = (event.locationInWindow.x, expanded ? full : rail)
+                origin = (window.convertPoint(toScreen: event.locationInWindow).x, expanded ? full : rail)
             }
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard enabled, let origin else { self.origin = nil; return }
-            let delta = event.locationInWindow.x - origin.x
+            guard enabled, let origin, let window else { self.origin = nil; return }
+            // Expanding at the screen's right edge can move the window left
+            // under a stationary pointer. Measure only the user's movement.
+            let delta = window.convertPoint(toScreen: event.locationInWindow).x - origin.screenX
             let width = min(full, max(rail, origin.width + delta))
             // Separate the two thresholds so a small hand movement at the
             // midpoint cannot keep expanding and collapsing the sidebar.

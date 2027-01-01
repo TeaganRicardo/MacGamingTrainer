@@ -1254,7 +1254,17 @@ func verifyRetainedHostPages() {
     }
     let subscription = application.objectWillChange.sink { probe.published = true }
     beta.objectWillChange.send()
-    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
+    // SwiftUI manages contentMaxSize. Simulate a hard upper bound even
+    // when the offscreen test window has no associated display.
+    final class LimitedWindow: NSWindow {
+        var widthLimit: CGFloat = .infinity
+        override var contentMaxSize: NSSize {
+            get { NSSize(width: min(super.contentMaxSize.width, widthLimit), height: super.contentMaxSize.height) }
+            set { super.contentMaxSize = newValue }
+        }
+    }
+    let window = LimitedWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
+                               styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     final class Sidebar: ObservableObject {
         @Published var shown = true
@@ -1454,10 +1464,17 @@ func verifyRetainedHostPages() {
     mouse(.leftMouseDown, rail)
     mouse(.leftMouseDragged, wide)
     mouse(.leftMouseUp, wide)
-    waitWindow(host, message: "sidebar revealed over the narrow workbench") { hasSidebar() }
+    let expandedMinimum = minimum + wide - rail
+    waitWindow(host, message: "expanded sidebar and narrow workbench fit side by side") {
+        let frame = viewport.convert(viewport.bounds, to: host)
+        return hasSidebar() && window.contentMinSize.width == expandedMinimum
+            && host.bounds.size == NSSize(width: expandedMinimum, height: small.height)
+            && frame.minX == wide + 1 && frame.maxX == expandedMinimum
+            && viewport.contentView.bounds.width == contentWidth && popup(a, in: host).map(receivesClicks) == true
+    }
     pump(TrainerMotion.duration(.disclosure))
-    check(host.bounds.size == small && viewport.bounds.width == small.width - rail - 1,
-          "restoring the sidebar grew the window or compressed the workbench")
+    check(sidebar.shown && first.currentEditor() === firstEditor && firstEditor.hasMarkedText(),
+          "restoring the sidebar obscured the editor or interrupted composition")
     func shortcut(_ target: NSWindow, repeatKey: Bool = false) -> Bool {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .command],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber, context: nil,
@@ -1469,7 +1486,53 @@ func verifyRetainedHostPages() {
     check(!shortcut(other) && sidebar.shown, "another window received the main sidebar command")
     other.close()
     check(shortcut(window), "the sidebar shortcut did not reach the narrow window")
-    waitWindow(host, message: "narrow sidebar fully dismissed") { !hasSidebar() }
+    waitWindow(host, message: "collapsing releases the expanded minimum") {
+        !hasSidebar() && window.contentMinSize.width == minimum
+    }
+    window.setContentSize(small)
+    waitWindow(host, message: "window can shrink back to rail width") { host.bounds.size == small }
+    window.widthLimit = small.width
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    pump()
+    check(shortcut(window), "could not reopen the sidebar at a fixed width")
+    let clip = viewport.contentView
+    waitWindow(host, message: "constrained workbench keeps the visible sidebar beside it") {
+        let frame = viewport.convert(viewport.bounds, to: host)
+        return hasSidebar() && host.bounds.size == small && frame.minX == wide + 1
+            && frame.maxX == small.width && viewport.hasHorizontalScroller
+            && clip.documentRect.width == contentWidth && popup(a, in: host).map(receivesClicks) == true
+    }
+    // The system may change the split several times. A wider allocation
+    // must not become the minimum for subsequent resizes.
+    window.widthLimit = small.width + 64
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    for width in [small.width + 64, small.width] {
+        window.setContentSize(NSSize(width: width, height: small.height))
+        waitWindow(host, message: "resizing a constrained workbench in both directions") {
+            host.bounds.width == width && window.contentMinSize.width == minimum
+                && viewport.bounds.width == width - wide - 1 && clip.documentRect.width == contentWidth
+        }
+    }
+    clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: contentWidth, dy: 0)).origin)
+    viewport.reflectScrolledClipView(clip)
+    check(clip.bounds.maxX == contentWidth && sidebar.shown, "last workbench column was inaccessible")
+    window.widthLimit = .infinity
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    waitWindow(host, message: "leaving a constrained display restores the same viewport") {
+        host.bounds.width == expandedMinimum && first.enclosingScrollView === viewport
+            && clip.bounds.minX == 0 && clip.bounds.width == contentWidth
+    }
+    window.widthLimit = small.width
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    waitWindow(host, message: "moving a wide window to a smaller display fits both columns") {
+        hasSidebar() && host.bounds.size == small && viewport.hasHorizontalScroller
+            && clip.documentRect.width == contentWidth
+    }
+    window.widthLimit = .infinity
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    waitWindow(host, message: "restored normal desktop width") { host.bounds.width == expandedMinimum }
+    check(shortcut(window), "could not close the sidebar after leaving a fixed width")
+    waitWindow(host, message: "rail restored after width change") { !hasSidebar() }
     window.setContentSize(originalSize)
     waitWindow(host, message: "wide workbench") { viewport.bounds.width == fullWidth }
     check(shortcut(window, repeatKey: true) && !sidebar.shown, "a held shortcut kept toggling the sidebar")
