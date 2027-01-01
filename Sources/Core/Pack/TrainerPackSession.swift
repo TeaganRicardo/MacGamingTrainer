@@ -78,8 +78,6 @@ struct TrainerPackFollowing {
 /// When to ask the Worker again without the player. Nothing here runs on a clock
 /// except the search for a game that is being launched, which ends with the launch.
 extension TrainerPackModel {
-    var waiting: Bool { state?.waiting == true }
-
     func followGame() {
         guard let lifecycle else { return }
         let target = services.targetObservation

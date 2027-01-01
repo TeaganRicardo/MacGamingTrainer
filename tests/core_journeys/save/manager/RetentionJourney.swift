@@ -968,7 +968,6 @@ enum RetentionJourney {
         }
         wait("mounted Save Management button did not become available") { mountedSaveEnabled == true }
         supportedContext.beginTermination()
-        supportedContext.objectWillChange.send()
         wait("mounted Save Management button ignored a Host-only change") { mountedSaveEnabled == false }
         let listsBeforeTermination = requests("core.save.list", log: log).count
         check(reservedSaveAction?.isEnabled == false, "captured Host Save action ignored shutdown")

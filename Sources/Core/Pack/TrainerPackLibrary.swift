@@ -116,7 +116,7 @@ package final class TrainerPackLibrary: ObservableObject {
         scanning = true
         watcher = TrainerFolderWatcher(store.directory) { [weak self] in self?.scan() }
         take(Result { try store.items(atLaunch: true) })
-        application.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+        application.objectWillChange.merge(with: application.lifecycleChanges).receive(on: DispatchQueue.main).sink { [weak self] _ in
             guard let self, self.pendingReconcile || !self.trials.isEmpty || self.rows.contains(where: { $0.status.isPending }) else { return }
             self.reconcile()
         }.store(in: &changes)

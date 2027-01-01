@@ -120,6 +120,13 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     let pageVisibility = TrainerGamePageVisibility()
     private var connectionPolicy = TrainerConnectionPolicy()
     private var subscriptions: Set<AnyCancellable> = []
+    /// Something about this game settled, so whoever waits for it can look again:
+    /// a quit, an update, a removal, or an action's permission. It comes several
+    /// times per request and says nothing about what changed, so no view redraws
+    /// for it. Views follow `objectWillChange`, which announces only a change of
+    /// `presented`, or read one value of the observable model.
+    package let lifecycleChanges = PassthroughSubject<Void, Never>()
+    private var lastPresented: Presented?
     private var lastKnownTargetProcessIdentifier: pid_t?
     private var lockedTargetProcessIdentifier: pid_t?
     /// The restart lock began before any game process was seen, so it names none.
@@ -131,6 +138,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     private var backendStartAttempted = false
     private var packVersionLease: TrainerPackStore.VersionLease?
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
+    private let managementSources = NSMapTable<TrainerLocalizationStore, TrainerManagementGroupSource>.weakToStrongObjects()
 
     init<Model: TrainerHostModel>(
         identity: TrainerGameIdentity,
@@ -223,15 +231,15 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         // Save Manager data belongs to its tool window. Only its busy state
         // affects Host termination and needs to update the Host.
         saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.objectWillChange.send()
+            self?.publishChanges()
         }.store(in: &subscriptions)
         // A change of the game can wait for the player to clear the last unconfirmed write.
         saveManager.$unconfirmedWrites.map(\.isEmpty).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.objectWillChange.send()
+            self?.publishChanges()
         }.store(in: &subscriptions)
         // A change of the game can wait for its last tool window to close.
         toolWindows.$hasOpenWindows.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.objectWillChange.send()
+            self?.publishChanges()
         }.store(in: &subscriptions)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
             self?.applicationBecameActive()
@@ -399,7 +407,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             session.refreshTargetOwnership()
             feedback.syncCurrentIssues()
             if session.hasTargetOwnership { hostModel.targetOwnershipAcquiredFromHost() }
-            objectWillChange.send()
+            publishChanges()
         } else {
             targetMonitor.refresh()
             hostModel.refreshFromHost()
@@ -503,14 +511,23 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         resolvedManagementCatalog(localization: localization, theme: theme)?.groups ?? []
     }
 
-    package func resolvedWorkbenchSearch(
-        localization: TrainerLocalizationStore,
-        theme: TrainerTheme = .standard
-    ) -> TrainerWorkbenchSearchCatalog? {
-        let management = TrainerManagementGroupSource(changes: objectWillChange) { [weak self] in
-            self?.managementGroups(localization: localization, theme: theme) ?? []
+    /// The same groups for the page, its search and the App menu. Each of them
+    /// follows this game alone. `pageVisibilityChanged` creates it before they draw.
+    func managementSource(localization: TrainerLocalizationStore) -> TrainerManagementGroupSource {
+        if let source = managementSources.object(forKey: localization) { return source }
+        let source = TrainerManagementGroupSource(changes: lifecycleChanges.merge(with: localization.languageChanges)) {
+            [weak self, weak localization] in
+            guard let self, let localization else { return [] }
+            return self.managementGroups(localization: localization)
         }
-        return resolvedWorkbenchSearch(management: management)
+        managementSources.setObject(source, forKey: localization)
+        return source
+    }
+
+    package func resolvedWorkbenchSearch(
+        localization: TrainerLocalizationStore
+    ) -> TrainerWorkbenchSearchCatalog? {
+        resolvedWorkbenchSearch(management: managementSource(localization: localization))
     }
 
     func registerPresentation(_ localization: TrainerLocalizationStore) {
@@ -553,6 +570,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         services.logSink.flush()
         guard registeredStores.contains(localization) else { return }
         registeredStores.remove(localization)
+        managementSources.removeObject(forKey: localization)
         localization.unregisterModulePresentation(prefix: identity.presentationKeyPrefix)
     }
 
@@ -577,8 +595,32 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         }
     }
 
+    /// Everything the sidebar shows of this game besides its sections.
+    private struct Presented: Equatable {
+        let connected, running: Bool
+        let activity: TrainerTextToken?
+        let status: TrainerTextToken
+        let detail: TrainerTextToken
+        let card: TrainerConnectionStatusCard.Reading
+    }
+
+    private var presented: Presented {
+        Presented(connected: hostModel.connected, running: services.targetObservation.isRunning, activity: connectionActivity,
+                  status: hostModel.connectionStatus.title, detail: hostModel.connectionDetailText,
+                  card: connectionStatusCard(onLaunch: hostModel.launchActionFromHost).reading)
+    }
+
+    private func publishChanges() {
+        lifecycleChanges.send()
+        let next = presented
+        guard next != lastPresented else { return }
+        lastPresented = next
+        objectWillChange.send()
+    }
+
     private func modelChanged() {
-        guard !terminationRequested else { objectWillChange.send(); return }
+        defer { publishChanges() }
+        guard !terminationRequested else { return }
         let backendAvailable = backendStatus.backendAvailable
         if backendAvailable != previousBackendAvailable {
             previousBackendAvailable = backendAvailable
@@ -596,7 +638,6 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             connectionPolicy.connectionChanged(connected: hostModel.connected)
         }
         reconcileAutomaticConnection()
-        objectWillChange.send()
     }
 
     private func targetChanged(_ observed: TrainerTargetObservation) {
@@ -650,7 +691,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             saveManager.applyStagedIfPossible()
         }
         reconcileAutomaticConnection()
-        objectWillChange.send()
+        publishChanges()
     }
 
     private func notifyTargetLifetime(_ observation: TrainerTargetObservation) {
@@ -705,6 +746,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         hostModel.beginTerminationFromHost()
         session.beginTermination()
         toolWindows.setInteractionEnabled(false)
+        publishChanges()
     }
 
     private var hasSettingsToResetOnQuit: Bool {
@@ -735,6 +777,7 @@ extension TrainerGameContext {
     }
 
     func pageVisibilityChanged(_ visible: Bool) {
+        if visible { registeredStores.allObjects.forEach { _ = managementSource(localization: $0) } }
         pageVisibility.setVisible(visible)
         navigation.setVisible(visible)
     }
@@ -798,10 +841,11 @@ package enum TrainerGameHold: Equatable {
 @MainActor
 @Observable
 package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
-    // Library reconciliation and the selected game's Commands still need
-    // publications from individual contexts. The window and its title read
-    // the structural properties below through Observation instead.
+    /// The set of games, the selection or a change of them. The App menu follows
+    /// this; the window and its title read the same properties through Observation.
     package let objectWillChange = ObservableObjectPublisher()
+    /// Some game's `lifecycleChanges`. Nothing that is drawn may follow it.
+    package let lifecycleChanges = PassthroughSubject<Void, Never>()
     package private(set) var contexts: [TrainerGameContext] {
         willSet { objectWillChange.send() }
         didSet { sidebarOrder.update(contexts) }
@@ -865,8 +909,8 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
     }
 
     private func observe(_ context: TrainerGameContext) {
-        subscriptions[context.id] = context.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.objectWillChange.send()
+        subscriptions[context.id] = context.lifecycleChanges.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.lifecycleChanges.send()
             self?.attemptTermination()
         }
     }
