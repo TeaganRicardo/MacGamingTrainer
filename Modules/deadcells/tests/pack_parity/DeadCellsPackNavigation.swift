@@ -70,7 +70,9 @@ enum DeadCellsPackNavigation {
             for id in ["health", "ammo", "movementSpeed"] {
                 model.expandedSections.remove("values")
                 search.query.wrappedValue = "Values"
-                search.reveal(results.first { $0.id == "control." + id }!, navigate: { precondition($0 == "values") })
+                search.reveal(results.first { $0.id == "control." + id }!) { section, target, _ in
+                    precondition(section == "values" && target == id)
+                }
                 precondition(model.expandedSections.contains("values") && search.query.wrappedValue.isEmpty)
             }
             let values = TrainerPackGame.workbenchSections(model: model).first { $0.id == "values" }!

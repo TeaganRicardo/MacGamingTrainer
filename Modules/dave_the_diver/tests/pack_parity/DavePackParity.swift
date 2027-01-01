@@ -68,7 +68,9 @@ enum DavePackParity: MountedPackParityOwner {
             journey.fail("missing expandable Dave values destination")
         }
         verifySearch(search, journey: journey)
-        search.reveal(item, navigate: { _ in })
+        search.reveal(item) { section, target, _ in
+            journey.require(section == "values" && target == "itemCount", "search lost exact Dave metric destination")
+        }
         journey.wait("one shared tool lock") { journey.control("trainer.lock.infiniteItems") != nil }
         journey.require(!model.expandedSections.isEmpty, "search did not reveal collapsed metrics")
         let editorID = "trainer.resource.ownedItems"

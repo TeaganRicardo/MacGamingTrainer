@@ -270,13 +270,17 @@ enum LiesOfPPackParity: MountedPackParityOwner {
             journey.fail("missing multiplier search destination")
         }
         model.expandedSections.remove("values")
-        search.reveal(factor, navigate: { _ in })
+        search.reveal(factor) { section, target, _ in
+            journey.require(section == "values" && target == "damageMultiplier", "search lost exact factor destination")
+        }
         journey.require(model.expandedSections.contains("values"), "search did not reveal collapsed values")
         model.expandedSections.remove("values")
         guard let selected = search.search("", journey.localization).first(where: { $0.id == "control.querySelectedItem" }) else {
             journey.fail("missing selected inventory action")
         }
-        search.reveal(selected, navigate: { _ in })
+        search.reveal(selected) { _, target, _ in
+            journey.require(target == "querySelectedItem", "search lost exact inventory action destination")
+        }
         journey.wait("actual detached inventory action") { journey.control("trainer.action.querySelectedItem")?.enabled == false }
         var rejected = false, receipt: Bool?
         model.performShortcut("querySelectedItem", play: { if case .rejected = $0 { rejected = true } },

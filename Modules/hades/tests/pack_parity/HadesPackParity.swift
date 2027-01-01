@@ -150,7 +150,10 @@ enum HadesPackParity: MountedPackParityOwner {
         journey.require(keyDestination?.canNavigate == true && keyDestination?.isAvailable == false,
                         "individual detached resource missing from opposite-language global search")
         var section: String?
-        search.reveal(keyDestination!) { section = $0 }
+        search.reveal(keyDestination!) { destination, target, _ in
+            section = destination
+            journey.require(target == "permanentResources", "resource search lost the editor destination")
+        }
         journey.wait("global search reveals the actual detached Hades item") {
             journey.options(picker).contains { $0.state == .on && $0.representedObject as? String == keys.id }
                 && journey.field("trainer.resource.permanentResources.amount")?.isEnabled == false
@@ -165,7 +168,10 @@ enum HadesPackParity: MountedPackParityOwner {
         let gemDestination = search.search(reverseQuery, journey.localization).first { $0.title == gems.names["zh-CN"] }
         journey.require(gemDestination?.canNavigate == true && gemDestination?.isAvailable == false,
                         "individual Hades resource missing in reverse-language search")
-        search.reveal(gemDestination!) { section = $0 }
+        search.reveal(gemDestination!) { destination, target, _ in
+            section = destination
+            journey.require(target == "permanentResources", "reverse-language resource search lost the editor destination")
+        }
         journey.wait("reverse-language global reveal selects the actual Gems entry") {
             journey.options(picker).contains { $0.state == .on && $0.representedObject as? String == gems.id } && settled()
         }
