@@ -10,32 +10,41 @@ package struct TrainerDisclosure<Content: View>: View {
     @Environment(\.trainerSectionScroll) private var sectionScroll
     let isExpanded: Bool
     let content: Content
+    let forwardsHeightProposal: Bool
     @State private var layoutExpanded: Bool
     @State private var expandedHeight: CGFloat?
     @State private var transition = TrainerDisclosureTransition()
 
-    package init(isExpanded: Bool, @ViewBuilder content: () -> Content) {
+    package init(isExpanded: Bool, forwardsHeightProposal: Bool = false, @ViewBuilder content: () -> Content) {
         self.isExpanded = isExpanded
         self.content = content()
+        self.forwardsHeightProposal = forwardsHeightProposal
         _layoutExpanded = State(initialValue: isExpanded)
     }
 
-    package var body: some View {
-        content
-            .fixedSize(horizontal: false, vertical: true)
-            // Measure at full height, even while clipped. A page that mounts
-            // expanded can use its natural height before the first measurement.
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                guard height.isFinite, height != expandedHeight else { return }
-                if isExpanded && layoutExpanded && transition.inFlight {
-                    // Reflow during a reveal changes its destination, not the
-                    // position of every row below it in a single frame.
-                    animate(transition.retarget()) { expandedHeight = height }
-                } else {
-                    expandedHeight = height
-                }
+    private func measuring(_ child: some View) -> some View {
+        // Measure at full height, even while clipped.
+        child.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            guard height.isFinite, height != expandedHeight else { return }
+            if !forwardsHeightProposal && isExpanded && layoutExpanded && transition.inFlight {
+                animate(transition.retarget()) { expandedHeight = height }
+            } else {
+                expandedHeight = height
             }
-            .frame(height: layoutExpanded ? expandedHeight : 0, alignment: .top)
+        }
+    }
+
+    @ViewBuilder private var clippedContent: some View {
+        if forwardsHeightProposal {
+            TrainerDisclosureClipLayout(progress: layoutExpanded ? 1 : 0) { measuring(content) }
+        } else {
+            measuring(content.fixedSize(horizontal: false, vertical: true))
+                .frame(height: layoutExpanded ? expandedHeight : 0, alignment: .top)
+        }
+    }
+
+    package var body: some View {
+        clippedContent
             .clipped()
             .contentShape(Rectangle())
             .opacity(layoutExpanded ? 1 : 0)
@@ -67,6 +76,33 @@ package struct TrainerDisclosure<Content: View>: View {
         // through its last frame, including any reversal or retarget.
         transaction.addAnimationCompletion(criteria: .removed) { transition.finish(generation) }
         withTransaction(transaction, update)
+    }
+}
+
+/// Continued metric rows need the same height on each side of a disclosure.
+/// Measure and place the full child with its parent's row-height proposal;
+/// animate only the clipped fraction, without replacing the retained editor.
+private struct TrainerDisclosureClipLayout: Layout {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let natural = subviews[0].sizeThatFits(proposal)
+        return CGSize(width: natural.width, height: max(0, progress) * natural.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading,
+                         proposal: .init(width: bounds.width, height: proposal.height))
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide == .trainerContinuationHeight else { return nil }
+        return subviews[0].dimensions(in: .init(width: bounds.width, height: nil))[explicit: guide]
     }
 }
 

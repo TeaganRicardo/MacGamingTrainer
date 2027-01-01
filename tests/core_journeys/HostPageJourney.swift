@@ -249,39 +249,57 @@ private func verifyMetricReflow() {
 /// Visible and expanded cards stay two grids, so neither loses an editor. On a
 /// compact page they must still read, and take clicks, as one.
 @MainActor
-private func verifyContinuedMetrics() {
+private func verifyContinuedMetrics(visibleCount: Int) {
     final class Values: ObservableObject {
         @Published var compact = true
         @Published var expanded = false
+        @Published var tallerCard: Int? = nil
+        var lockHits: Set<Int> = []
     }
     struct Panel: View {
         @ObservedObject var values: Values
-        func grid(_ cards: Range<Int>, after preceding: Int) -> some View {
-            TrainerMetricGrid(columns: values.compact ? 3 : 4, precedingCards: preceding) {
-                ForEach(cards, id: \.self) {
-                    TrainerTextField(title: "Value", text: .constant("100"), accessibilityIdentifier: "card.\($0)")
+        let visibleCount: Int
+        @State private var focus: Int?
+        func grid(_ cards: Range<Int>, after preceding: Int, adjoiningRow: TrainerMetricGrid.AdjoiningRow) -> some View {
+            TrainerMetricGrid(columns: values.compact ? 3 : 4, precedingCards: preceding, adjoiningRow: adjoiningRow) {
+                ForEach(cards, id: \.self) { card in
+                    TrainerStatMetricCard(
+                        title: "Value", icon: .gauge, text: .constant("100"), focus: $focus, focusValue: card,
+                        unit: .count, accessibilityIdentifier: "card.\(card)", supported: true, available: true, editable: true,
+                        accessory: .lock(locked: false, enabled: true, accessibilityIdentifier: "lock.\(card)") {
+                            values.lockHits.insert(card)
+                        }
+                    )
+                    .frame(minHeight: values.tallerCard == card ? 96 : 64, maxHeight: .infinity)
+                    .background { ContinuedBounds(id: "bounds.\(card)").allowsHitTesting(false) }
                 }
             }
         }
         var body: some View {
             TrainerContinuedMetricLayout(continues: values.compact, spacing: 12) {
-                grid(0..<4, after: 0).zIndex(1)
-                TrainerDisclosure(isExpanded: values.expanded) { grid(4..<9, after: values.compact ? 4 : 0) }
+                grid(0..<visibleCount, after: 0, adjoiningRow: .last).zIndex(1)
+                TrainerDisclosure(isExpanded: values.expanded, forwardsHeightProposal: true) {
+                    grid(visibleCount..<9, after: values.compact ? visibleCount : 0, adjoiningRow: .first)
+                }
             }
-            .background { ContinuedBounds() }
+            .background { ContinuedBounds(id: "continued.bounds").allowsHitTesting(false) }
+            .environment(\.trainerWorkbenchCompact, values.compact)
             .frame(width: 624)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
     struct ContinuedBounds: NSViewRepresentable {
+        let id: String
         func makeNSView(context: Context) -> NSView {
             let view = NSView()
-            view.identifier = .init("continued.bounds")
+            view.identifier = .init(id)
             return view
         }
         func updateNSView(_ view: NSView, context: Context) {}
     }
-    let values = Values(), host = NSHostingView(rootView: Panel(values: values))
+    let values = Values()
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults())
+    let host = NSHostingView(rootView: Panel(values: values, visibleCount: visibleCount).environmentObject(strings))
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 680, height: 400), styleMask: [.titled],
                           backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -292,17 +310,28 @@ private func verifyContinuedMetrics() {
         if view.identifier?.rawValue == id { return view }
         return view.subviews.lazy.compactMap { find(id, in: $0) }.first
     }
-    waitWindow(host, message: "mounted visible and hidden cards") { (0..<9).allSatisfy { find("card.\($0)", in: host) != nil } }
+    waitWindow(host, message: "mounted visible and hidden cards") {
+        (0..<9).allSatisfy { find("card.\($0)", in: host) != nil && find("bounds.\($0)", in: host) != nil }
+    }
     let cards = (0..<9).map { find("card.\($0)", in: host)! }
+    let cardBounds = (0..<9).map { find("bounds.\($0)", in: host)! }
     func rect(_ view: NSView) -> NSRect { view.convert(view.bounds, to: host) }
     func height() -> CGFloat { rect(find("continued.bounds", in: host)!).height }
-    /// Card n is in slot n of one grid.
-    func fills(_ columns: Int) -> Bool {
-        let first = rect(cards[0]), width = (624 - CGFloat(columns - 1) * 12) / CGFloat(columns)
-        return cards.indices.allSatisfy {
-            let frame = rect(cards[$0])
-            return abs(frame.minX - first.minX - CGFloat($0 % columns) * (width + 12)) <= 1
-                && abs(frame.minY - first.minY - CGFloat($0 / columns) * (first.height + 12)) <= 1
+    let baseHeight: CGFloat = 64
+    func near(_ lhs: CGFloat, _ rhs: CGFloat) -> Bool { abs(lhs - rhs) <= 1 }
+    /// Every card in the joined row gets its actual tallest member's height,
+    /// even when that member belongs to the other grid.
+    func fills(_ columns: Int, joined: Bool = true, tallerCard: Int? = nil) -> Bool {
+        let origin = rect(cardBounds[0]), width = (624 - CGFloat(columns - 1) * 12) / CGFloat(columns)
+        let hiddenStart = (visibleCount + columns - 1) / columns * columns
+        func slot(_ index: Int) -> Int { joined || index < visibleCount ? index : hiddenStart + index - visibleCount }
+        let tallerRow = tallerCard.map { slot($0) / columns }
+        func rowHeight(_ row: Int) -> CGFloat { row == tallerRow ? 96 : baseHeight }
+        return cardBounds.indices.allSatisfy {
+            let frame = rect(cardBounds[$0]), position = slot($0), row = position / columns
+            let y = (0..<row).reduce(origin.minY) { $0 + rowHeight($1) + 12 }
+            return near(frame.minX, origin.minX + CGFloat(position % columns) * (width + 12))
+                && near(frame.minY, y) && near(frame.height, rowHeight(row))
         }
     }
     func receivesClick(_ card: NSView) -> Bool {
@@ -310,26 +339,50 @@ private func verifyContinuedMetrics() {
         guard let hit = host.hitTest(host.convert(NSPoint(x: frame.midX, y: frame.midY), to: host.superview)) else { return false }
         return hit === card || hit.isDescendant(of: card)
     }
-    let row = rect(cards[0]).height + 12
-    waitWindow(host, message: "collapsed cards take no room") { abs(height() - 2 * row) <= 1 }
-    check(receivesClick(cards[3]) && !receivesClick(cards[4]), "a collapsed card took a click beside the visible ones")
-    guard let fourth = cards[3] as? NSTextField, window.makeFirstResponder(fourth),
-          let editor = fourth.currentEditor() as? NSTextView else { fail("cannot edit the last visible card") }
+    let row = baseHeight + 12
+    waitWindow(host, message: "collapsed cards take no room") { near(height(), 2 * row) }
+    check(receivesClick(cards[visibleCount - 1]) && !receivesClick(cards[visibleCount]), "a collapsed card took a click beside the visible ones")
+    guard let edited = cards[visibleCount - 1] as? NSTextField, window.makeFirstResponder(edited),
+          let editor = edited.currentEditor() as? NSTextView else { fail("cannot edit the last visible card") }
     editor.selectAll(nil)
     editor.insertText("007", replacementRange: editor.selectedRange())
     values.expanded = true
     waitWindow(host, message: "expanded cards fill the last visible row first") {
-        fills(3) && abs(height() - (3 * row - 12)) <= 1
+        fills(3) && near(height(), 3 * row - 12)
     }
-    waitWindow(host, message: "every joined card receives clicks") { cards.allSatisfy(receivesClick) }
+    for taller in [visibleCount - 1, visibleCount] {
+        values.tallerCard = taller
+        waitWindow(host, message: "joined row takes taller card \(taller) on either side") {
+            fills(3, tallerCard: taller) && near(height(), 3 * row - 12 + 96 - baseHeight)
+        }
+        waitWindow(host, message: "all mixed-height cards receive clicks") { cards.allSatisfy(receivesClick) }
+    }
+    values.tallerCard = nil
+    waitWindow(host, message: "joined row shrinks again") { fills(3) }
     values.compact = false
     waitWindow(host, message: "a regular page keeps expanded cards below the visible ones") {
-        fills(4) && abs(height() - (3 * row - 12)) <= 1
+        fills(4, joined: false) && near(height(), CGFloat((visibleCount + 3) / 4 + (9 - visibleCount + 3) / 4) * row - 12)
     }
     values.compact = true
     waitWindow(host, message: "the cards join again") { fills(3) }
     check(cards.indices.allSatisfy { find("card.\($0)", in: host) === cards[$0] }
-          && fourth.currentEditor() === editor && editor.string == "007", "joining the cards replaced one or lost its draft")
+          && edited.currentEditor() === editor && editor.string == "007", "joining the cards replaced one or lost its draft")
+
+    // Click actual SwiftUI lock buttons in the shared row, not just AppKit
+    // fields. Their hit region overlaps the other grid's rectangular bounds.
+    window.makeFirstResponder(nil)
+    for card in (visibleCount - 1)...visibleCount {
+        guard let lock = namedNativeControl(host, role: "AXButton", name: "lock.\(card)") else {
+            fail("missing lock in the joined row")
+        }
+        let point = window.convertPoint(fromScreen: .init(x: lock.frame.midX, y: lock.frame.midY))
+        for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 8, clickCount: 1, pressure: 1)!)
+        }
+        waitWindow(host, message: "joined lock \(card) received its pointer click") { values.lockHits.contains(card) }
+    }
 }
 
 @MainActor
@@ -1446,7 +1499,8 @@ func verifyRetainedHostPages() {
     verifyShortcutColumns()
     verifyLocalizedNumberRejection()
     verifyMetricReflow()
-    verifyContinuedMetrics()
+    verifyContinuedMetrics(visibleCount: 4)
+    verifyContinuedMetrics(visibleCount: 5)
     verifyLocalizedMetricLayout()
     localization.language = .zhCN
     let alpha = FixtureGameContext<ProbeModule<AlphaPageProbe>>(

@@ -7,15 +7,20 @@ package struct TrainerMetricGrid: Layout {
     private let fittingHeaders: Bool
     private let minimumHeaderWidth: CGFloat
     private let precedingCards: Int
+    private let adjoiningRow: AdjoiningRow?
+
+    package enum AdjoiningRow { case first, last }
     static let spacing: CGFloat = 12
 
     /// `minimumHeaderWidth` covers cards of other grids that share these
     /// columns. The first row leaves the slots of `precedingCards` empty.
-    package init(columns: Int = 4, fittingHeaders: Bool = false, minimumHeaderWidth: CGFloat = 0, precedingCards: Int = 0) {
+    package init(columns: Int = 4, fittingHeaders: Bool = false, minimumHeaderWidth: CGFloat = 0, precedingCards: Int = 0,
+                 adjoiningRow: AdjoiningRow? = nil) {
         self.columns = columns
         self.fittingHeaders = fittingHeaders
         self.minimumHeaderWidth = minimumHeaderWidth
         self.precedingCards = precedingCards
+        self.adjoiningRow = adjoiningRow
     }
 
     package struct Cache {
@@ -50,12 +55,11 @@ package struct TrainerMetricGrid: Layout {
         return count
     }
 
-    private func metrics(width proposedWidth: CGFloat?, subviews: Subviews, cache: inout Cache) -> Metrics {
+    private func naturalMetrics(width proposedWidth: CGFloat?, subviews: Subviews, cache: inout Cache) -> Metrics {
         let constrainedWidth = proposedWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
         let columns = columnCount(width: constrainedWidth, subviews: subviews, cache: &cache)
         let leading = precedingCards % columns
-        // Height proposals never affect row heights. Placement can also
-        // reuse an ideal measurement when given exactly its resolved width.
+        // Placement can reuse an ideal measurement at its resolved width.
         if let measured = cache.measured, measured.columns == columns, measured.count == subviews.count, measured.leading == leading,
            constrainedWidth == cache.proposedWidth || constrainedWidth == measured.size.width {
             return measured
@@ -77,12 +81,28 @@ package struct TrainerMetricGrid: Layout {
         return measured
     }
 
+    private func metrics(_ proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> Metrics {
+        let natural = naturalMetrics(width: proposal.width, subviews: subviews, cache: &cache)
+        // Only a continued grid interprets the height as its adjoining row's
+        // minimum. Keep the natural measurement cached across both proposals.
+        guard let adjoiningRow, let minimum = proposal.height, minimum.isFinite, !natural.rowHeights.isEmpty else {
+            return natural
+        }
+        let row = adjoiningRow == .first ? 0 : natural.rowHeights.count - 1
+        guard natural.rowHeights[row] < minimum else { return natural }
+        var heights = natural.rowHeights
+        heights[row] = minimum
+        return Metrics(columns: natural.columns, count: natural.count, leading: natural.leading, columnWidth: natural.columnWidth,
+                       rowHeights: heights, size: CGSize(width: natural.size.width,
+                       height: natural.size.height + minimum - natural.rowHeights[row]))
+    }
+
     package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
-        metrics(width: proposal.width, subviews: subviews, cache: &cache).size
+        metrics(proposal, subviews: subviews, cache: &cache).size
     }
 
     package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
-        let measured = metrics(width: bounds.width, subviews: subviews, cache: &cache)
+        let measured = metrics(.init(width: bounds.width, height: proposal.height), subviews: subviews, cache: &cache)
         let columns = measured.columns
         var y = bounds.minY
         for index in subviews.indices {
@@ -96,18 +116,28 @@ package struct TrainerMetricGrid: Layout {
     /// Where a following grid can continue a last row that still has room.
     package func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                                    subviews: Subviews, cache: inout Cache) -> CGFloat? {
-        guard guide == .trainerOpenRow else { return nil }
-        let measured = metrics(width: bounds.width, subviews: subviews, cache: &cache)
-        guard (measured.leading + measured.count) % measured.columns != 0, let last = measured.rowHeights.last else { return nil }
-        return bounds.minY + measured.size.height - last
+        guard guide == .trainerOpenRow || guide == .trainerContinuationHeight else { return nil }
+        let measured = naturalMetrics(width: bounds.width, subviews: subviews, cache: &cache)
+        if guide == .trainerOpenRow {
+            guard (measured.leading + measured.count) % measured.columns != 0, let last = measured.rowHeights.last else { return nil }
+            return bounds.minY + measured.size.height - last
+        }
+        if guide == .trainerContinuationHeight {
+            return adjoiningRow == .first ? measured.rowHeights.first : measured.rowHeights.last
+        }
+        return nil
     }
 }
 
-private extension VerticalAlignment {
-    enum OpenRow: AlignmentID {
+extension VerticalAlignment {
+    private enum OpenRow: AlignmentID {
         static func defaultValue(in context: ViewDimensions) -> CGFloat { context.height }
     }
+    private enum ContinuationHeight: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { 0 }
+    }
     static let trainerOpenRow = VerticalAlignment(OpenRow.self)
+    static let trainerContinuationHeight = VerticalAlignment(ContinuationHeight.self)
 }
 
 /// Places collapsible cards after the visible ones, whose last row they fill
@@ -122,12 +152,28 @@ package struct TrainerContinuedMetricLayout: Layout {
         self.spacing = spacing
     }
 
-    private func frames(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (top: CGFloat, size: CGSize) {
+    private func frames(_ proposal: ProposedViewSize, _ subviews: Subviews)
+        -> (top: CGFloat, size: CGSize, childProposal: ProposedViewSize) {
         let width = ProposedViewSize(width: proposal.width, height: nil)
-        let visible = subviews[0].dimensions(in: width), hidden = subviews[1].sizeThatFits(width)
+        let visible = subviews[0].dimensions(in: width), hidden = subviews[1].dimensions(in: width)
         let below = visible.height + spacing
-        let top = continues ? visible[explicit: .trainerOpenRow] ?? below : below
-        return (top, CGSize(width: proposal.width ?? max(visible.width, hidden.width), height: max(below, top + hidden.height)))
+        let resolvedWidth = proposal.width ?? max(visible.width, hidden.width)
+        guard continues, let top = visible[explicit: .trainerOpenRow] else {
+            return (below, CGSize(width: resolvedWidth, height: below + hidden.height), width)
+        }
+
+        // The last visible and first hidden cards are one visual row, despite
+        // the separate disclosure subtree. Negotiate its height before placing
+        // either child; a shorter grid must not pull the next row upwards.
+        guard hidden.height > 0,
+              let last = visible[explicit: .trainerContinuationHeight],
+              let first = hidden[explicit: .trainerContinuationHeight] else {
+            return (top, CGSize(width: resolvedWidth, height: max(below, top + hidden.height)), width)
+        }
+        let shared = ProposedViewSize(width: proposal.width, height: max(last, first))
+        let visibleHeight = subviews[0].sizeThatFits(shared).height
+        let hiddenHeight = subviews[1].sizeThatFits(shared).height
+        return (top, CGSize(width: resolvedWidth, height: max(below, visibleHeight, top + hiddenHeight)), shared)
     }
 
     package func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -135,8 +181,8 @@ package struct TrainerContinuedMetricLayout: Layout {
     }
 
     package func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let width = ProposedViewSize(width: bounds.width, height: nil)
-        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: width)
-        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + frames(width, subviews).top), anchor: .topLeading, proposal: width)
+        let measured = frames(.init(width: bounds.width, height: nil), subviews)
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: measured.childProposal)
+        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + measured.top), anchor: .topLeading, proposal: measured.childProposal)
     }
 }

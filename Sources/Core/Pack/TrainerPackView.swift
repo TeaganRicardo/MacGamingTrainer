@@ -110,10 +110,11 @@ private struct TrainerPackMetrics: View {
     let columns: Int
     var minimumHeaderWidth: CGFloat = 0
     var precedingCards = 0
+    var adjoiningRow: TrainerMetricGrid.AdjoiningRow? = nil
 
     var body: some View {
         TrainerMetricGrid(columns: columns, fittingHeaders: true, minimumHeaderWidth: minimumHeaderWidth,
-                          precedingCards: precedingCards) {
+                          precedingCards: precedingCards, adjoiningRow: adjoiningRow) {
             ForEach(metrics) { TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id) }
         }
     }
@@ -138,11 +139,11 @@ private struct TrainerPackContinuedMetrics: View {
         let header = compact
             ? measurement.minimum((visible + hidden).map { localization.string($0.title) }, in: fontContext, compact: true) : 0
         TrainerContinuedMetricLayout(continues: compact, spacing: theme.sectionSpacing) {
-            TrainerPackMetrics(model: model, metrics: visible, columns: columns, minimumHeaderWidth: header)
+            TrainerPackMetrics(model: model, metrics: visible, columns: columns, minimumHeaderWidth: header, adjoiningRow: .last)
                 .zIndex(1)
-            TrainerDisclosure(isExpanded: isExpanded) {
+            TrainerDisclosure(isExpanded: isExpanded, forwardsHeightProposal: true) {
                 TrainerPackMetrics(model: model, metrics: hidden, columns: columns, minimumHeaderWidth: header,
-                                   precedingCards: compact ? visible.count : 0)
+                                   precedingCards: compact ? visible.count : 0, adjoiningRow: .first)
             }
         }
     }
