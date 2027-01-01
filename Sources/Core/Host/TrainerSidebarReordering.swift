@@ -19,6 +19,8 @@ private struct TrainerSidebarMoves {
     let application: TrainerApplicationCoordinator
     let game: TrainerGameContext
     let names: TrainerLocalizationStore
+    let pressed: Bool
+    let onReselect: (() -> Void)?
 
     func move(relativeTo target: TrainerGameContext, after: Bool) {
         withAnimation(TrainerMotion.animation(.selection)) {
@@ -29,6 +31,13 @@ private struct TrainerSidebarMoves {
     @ViewBuilder var commands: some View {
         let games = application.sidebarGames
         if let index = games.firstIndex(where: { $0 === game }) {
+            if let onReselect, game.id == application.selectedGameID {
+                Button(names.localized("host.sidebar.gameActions")) {
+                    guard application.selectedGameID == game.id else { return }
+                    application.selectFromSidebar(game, onReselect: onReselect)
+                }
+                Divider()
+            }
             Button(names.localized("host.sidebar.moveUp")) {
                 if index > 0 { move(relativeTo: games[index - 1], after: false) }
             }
@@ -50,7 +59,9 @@ private struct TrainerSidebarMoves {
 private struct TrainerSidebarOrderActions: ViewModifier {
     @Environment(\.sidebarMoves) private var moves
     func body(content: Content) -> some View {
-        content.accessibilityActions { moves?.commands }
+        content
+            .opacity(moves?.pressed == true ? 0.7 : 1)
+            .accessibilityActions { moves?.commands }
     }
 }
 
@@ -63,22 +74,26 @@ extension View {
         modifier(TrainerSidebarOrderActions())
     }
 
-    func trainerOrderableGame(_ game: TrainerGameContext, in application: TrainerApplicationCoordinator) -> some View {
-        modifier(TrainerOrderableGame(game: game, application: application))
+    func trainerOrderableGame(_ game: TrainerGameContext, in application: TrainerApplicationCoordinator,
+                              onReselect: (() -> Void)? = nil) -> some View {
+        modifier(TrainerOrderableGame(game: game, application: application, onReselect: onReselect))
     }
 }
 
 private struct TrainerOrderableGame: ViewModifier {
     let game: TrainerGameContext
     let application: TrainerApplicationCoordinator
+    let onReselect: (() -> Void)?
     @EnvironmentObject private var names: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var feedback: TrainerGameDrag.Feedback?
 
     func body(content: Content) -> some View {
-        let moves = TrainerSidebarMoves(application: application, game: game, names: names)
+        let moves = TrainerSidebarMoves(application: application, game: game, names: names,
+                                        pressed: feedback == .pressed, onReselect: onReselect)
         content
             .environment(\.sidebarMoves, moves)
+            .opacity(feedback == .source ? 0.5 : 1)
             .overlayPreferenceValue(TrainerGameHeader.self) { header in
                 GeometryReader { geometry in
                     // The open card's action rows must stay independently clickable.
@@ -89,17 +104,11 @@ private struct TrainerOrderableGame: ViewModifier {
                 }
             }
             .overlay {
-                if let feedback {
-                    if feedback == .source {
-                        RoundedRectangle(cornerRadius: theme.cardCornerRadius)
-                            .fill(theme.accent.opacity(0.12))
-                            .allowsHitTesting(false)
-                    } else {
-                        Capsule().fill(theme.accent).frame(height: 2)
-                            .padding(.horizontal, theme.sidebarPadding)
-                            .frame(maxHeight: .infinity, alignment: feedback == .before ? .top : .bottom)
-                            .allowsHitTesting(false)
-                    }
+                if feedback == .before || feedback == .after {
+                    Capsule().fill(theme.accent).frame(height: 2)
+                        .padding(.horizontal, theme.sidebarPadding)
+                        .frame(maxHeight: .infinity, alignment: feedback == .before ? .top : .bottom)
+                        .allowsHitTesting(false)
                 }
             }
     }
@@ -108,7 +117,7 @@ private struct TrainerOrderableGame: ViewModifier {
 /// A move is local to one scroll view. It never puts module paths on a
 /// pasteboard or claims file drops intended for the pack installer.
 struct TrainerGameDrag: NSViewRepresentable {
-    enum Feedback { case source, before, after }
+    enum Feedback { case pressed, source, before, after }
     fileprivate let moves: TrainerSidebarMoves
     let height: CGFloat
     @Binding var feedback: Feedback?
@@ -158,12 +167,6 @@ struct TrainerGameDrag: NSViewRepresentable {
             else { Self.handles.add(self) }
         }
 
-        override func resetCursorRects() {
-            if enabled && moves.application.sidebarGames.count > 1 {
-                addCursorRect(visibleRect, cursor: .openHand)
-            }
-        }
-
         override func menu(for event: NSEvent) -> NSMenu? {
             guard enabled else { return nil }
             return NSHostingMenu(rootView: moves.commands)
@@ -174,6 +177,9 @@ struct TrainerGameDrag: NSViewRepresentable {
             guard enabled else { return }
             start = event.locationInWindow
             original = moves.application.sidebarGames.map(ObjectIdentifier.init)
+            // The overlay owns the mouse, so mirror the button's press until
+            // the pointer has actually travelled far enough to start a move.
+            preview?(.pressed)
             // Escape also cancels an undecided press. A shortcut or a
             // window switch must not leave an edge scroll running.
             interruption = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -192,7 +198,8 @@ struct TrainerGameDrag: NSViewRepresentable {
             guard enabled, let start else { cancel(); return }
             pointer = event.locationInWindow
             if !dragging {
-                guard original.count > 1, hypot(pointer.x - start.x, pointer.y - start.y) >= 5 else { return }
+                guard hypot(pointer.x - start.x, pointer.y - start.y) >= 5 else { return }
+                guard original.count > 1 else { cancel(); return }
                 dragging = true
                 preview?(.source)
             }
@@ -209,7 +216,7 @@ struct TrainerGameDrag: NSViewRepresentable {
                     moves.move(relativeTo: target.moves.game, after: after)
                 }
             } else if visibleRect.contains(convert(pointer, from: nil)) {
-                moves.application.selectFromSidebar(moves.game)
+                moves.application.selectFromSidebar(moves.game, onReselect: moves.onReselect)
             }
         }
 
@@ -223,9 +230,9 @@ struct TrainerGameDrag: NSViewRepresentable {
             interruption = nil
             timer?.invalidate()
             timer = nil
+            if start != nil { preview?(nil) }
             start = nil
             original = []
-            if dragging { preview?(nil) }
             dragging = false
             target?.preview?(nil)
             target = nil

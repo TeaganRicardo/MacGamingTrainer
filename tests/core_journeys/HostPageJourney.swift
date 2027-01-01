@@ -331,6 +331,108 @@ private enum ProbeModule<Page: PageProbeID>: FixtureWorkbench {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
+@MainActor
+func verifyRailConnectionActions(_ context: FixtureGameContext<LifecycleStubModule>, localization: TrainerLocalizationStore) {
+    let model = context.model
+    var launches = 0
+    model.launchActionFromHost = { launches += 1 }
+    model.notifyChanged()
+    let other = FixtureGameContext<ProbeModule<AlphaPageProbe>>(session: .unavailableFixture(), startsBackendOnDemand: true)
+    let app = TrainerApplicationCoordinator(contexts: [context, other], localization: localization, sidebarDefaults: InMemoryDefaults())
+    let width = TrainerSidebarDivider.standardRailWidth
+    let host = NSHostingView(rootView: TrainerGameRail(application: app, width: width)
+        .environmentObject(localization).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: width, height: 300),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close(); other.session.stop() }
+
+    func icon(_ game: TrainerGameContext = context) -> NativeAccessibilityControl? {
+        namedNativeControl(host, role: "AXButton", name: "host.game.icon." + game.id)
+    }
+    func action(_ key: String) -> NativeAccessibilityControl? {
+        NSApp.windows.lazy.filter {
+            $0 !== window && $0.isVisible && hasAXText(context.descriptor.displayName, in: $0)
+        }.compactMap {
+            namedNativeControl($0, role: "AXButton", name: localization.localized(key))
+        }.first
+    }
+    waitWindow(host, message: "compact artwork retains a 48-point target and 58-point center spacing") {
+        guard let first = icon(), first.selected, let second = icon(other) else { return false }
+        return first.frame.height == 48 && second.frame.height == 48 && first.frame.midY - second.frame.midY == 58
+    }
+    func event(_ kind: NSEvent.EventType, at game: TrainerGameContext, dy: CGFloat = 0) -> NSEvent {
+        guard let frame = icon(game)?.frame else { fail("missing game icon") }
+        let point = window.convertPoint(fromScreen: .init(x: frame.midX, y: frame.midY + dy))
+        return NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 8, clickCount: 1, pressure: 1)!
+    }
+    func click(_ game: TrainerGameContext, dy: CGFloat = 0) {
+        window.sendEvent(event(.leftMouseDown, at: game, dy: dy))
+        window.sendEvent(event(.leftMouseUp, at: game, dy: dy))
+    }
+    let connects = model.manualConnectCount, disconnects = model.manualDisconnectCount, refreshes = model.refreshCount
+    click(context, dy: 21) // Inside the existing target, just outside the smaller icon.
+    waitWindow(host, message: "reselecting a rail icon exposes the current game's controls") {
+        action("host.launchGame")?.enabled == true && action("host.refreshStatus")?.enabled == true
+    }
+    check(launches == 0 && model.manualConnectCount == connects && model.refreshCount == refreshes
+          && app.mountedGameIDs == [context.id], "opening the controls executed a command or visited another game")
+    check(action("host.launchGame")!.press(), "compact launch refused activation")
+    waitUntil(message: "compact launch reached its owner") { launches == 1 }
+    check(action("host.refreshStatus")!.press(), "compact refresh refused activation")
+    waitUntil(message: "compact refresh reached its owner") { model.refreshCount == refreshes + 1 }
+    model.launchActionFromHost = nil
+    model.connected = true
+    model.notifyChanged()
+    waitWindow(host, message: "open rail actions followed connection") { action("host.disconnectGame")?.enabled == true }
+    check(action("host.disconnectGame")!.press(), "compact disconnect refused activation")
+    waitUntil(message: "compact disconnect reached its owner") { model.manualDisconnectCount == disconnects + 1 }
+    model.connected = false
+    model.notifyChanged()
+    waitWindow(host, message: "compact reconnect") { action("host.connectGame")?.enabled == true }
+    check(action("host.connectGame")!.press(), "compact reconnect refused activation")
+    waitUntil(message: "compact reconnect reached its owner") { model.manualConnectCount == connects + 1 }
+
+    click(other)
+    waitWindow(host, message: "another game dismissed the compact controls") {
+        icon(other)?.selected == true && action("host.refreshStatus") == nil
+    }
+    click(context)
+    waitWindow(host, message: "clicking another icon only selects it") { icon()?.selected == true }
+    check(action("host.refreshStatus") == nil && launches == 1 && model.manualConnectCount == connects + 1,
+          "switching games activated connection controls")
+    let menuEvent = event(.rightMouseDown, at: context)
+    let point = host.superview?.convert(menuEvent.locationInWindow, from: nil) ?? menuEvent.locationInWindow
+    guard let handle = host.hitTest(point) as? TrainerGameDrag.Handle,
+          let menu = handle.menu(for: menuEvent) else { fail("missing rail menu") }
+    menu.update()
+    let index = menu.indexOfItem(withTitle: localization.localized("host.sidebar.gameActions"))
+    check(index >= 0, "no actions entry for the selected game")
+    menu.performActionForItem(at: index)
+    waitWindow(host, message: "right-click exposes the same controls") { action("host.refreshStatus") != nil }
+    app.selectedGameID = other.id
+    waitWindow(host, message: "changing selection dismissed the menu's popover") { action("host.refreshStatus") == nil }
+    check(launches == 1 && model.manualConnectCount == connects + 1, "showing actions sent another game command")
+    app.selectedGameID = context.id
+    waitWindow(host, message: "selected game returned") { icon()?.selected == true }
+    check(icon()!.press(), "selected icon refused accessibility activation")
+    waitWindow(host, message: "accessibility reaches the same compact controls") { action("host.refreshStatus") != nil }
+    click(context)
+    waitWindow(host, message: "clicking the selected icon again dismisses its controls") { action("host.refreshStatus") == nil }
+    window.sendEvent(event(.leftMouseDown, at: context))
+    window.sendEvent(event(.leftMouseDragged, at: other, dy: -10))
+    window.sendEvent(event(.leftMouseUp, at: other, dy: -10))
+    waitWindow(host, message: "selected icon moved below its neighbor") {
+        app.sidebarGames.last === context && icon()!.frame.midY < icon(other)!.frame.midY
+    }
+    check(icon()?.selected == true && action("host.refreshStatus") == nil && launches == 1,
+          "sorting the current game opened its controls or changed the selection")
+}
+
 private enum SidebarPage: TrainerGameWorkbench {
     static let rows = 0..<7
     static func makeContent(model: LifecycleStubModel) -> some View {
@@ -1254,7 +1356,17 @@ func verifyRetainedHostPages() {
     }
     let subscription = application.objectWillChange.sink { probe.published = true }
     beta.objectWillChange.send()
-    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860), styleMask: [.titled], backing: .buffered, defer: false)
+    // SwiftUI manages contentMaxSize. Simulate a hard upper bound even
+    // when the offscreen test window has no associated display.
+    final class LimitedWindow: NSWindow {
+        var widthLimit: CGFloat = .infinity
+        override var contentMaxSize: NSSize {
+            get { NSSize(width: min(super.contentMaxSize.width, widthLimit), height: super.contentMaxSize.height) }
+            set { super.contentMaxSize = newValue }
+        }
+    }
+    let window = LimitedWindow(contentRect: NSRect(x: -12000, y: -12000, width: 1160, height: 860),
+                               styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     final class Sidebar: ObservableObject {
         @Published var shown = true
@@ -1351,6 +1463,10 @@ func verifyRetainedHostPages() {
             NSApp.sendEvent(escape)
         }
         handle.mouseDown(with: event(.leftMouseDown, start))
+        let slightMove = NSPoint(x: start.x + 2, y: start.y + 2)
+        handle.mouseDragged(with: event(.leftMouseDragged, slightMove))
+        check(application.selectedGameID == a && !application.hasCustomSidebarOrder,
+              "a short press visited a game or entered sorting before release")
         cancelWithEscape()
         handle.mouseUp(with: event(.leftMouseUp, start))
         check(application.selectedGameID == a, "Escape turned a press into a selection")
@@ -1450,10 +1566,17 @@ func verifyRetainedHostPages() {
     mouse(.leftMouseDown, rail)
     mouse(.leftMouseDragged, wide)
     mouse(.leftMouseUp, wide)
-    waitWindow(host, message: "sidebar revealed over the narrow workbench") { hasSidebar() }
+    let expandedMinimum = minimum + wide - rail
+    waitWindow(host, message: "expanded sidebar and narrow workbench fit side by side") {
+        let frame = viewport.convert(viewport.bounds, to: host)
+        return hasSidebar() && window.contentMinSize.width == expandedMinimum
+            && host.bounds.size == NSSize(width: expandedMinimum, height: small.height)
+            && frame.minX == wide + 1 && frame.maxX == expandedMinimum
+            && viewport.contentView.bounds.width == contentWidth && popup(a, in: host).map(receivesClicks) == true
+    }
     pump(TrainerMotion.duration(.disclosure))
-    check(host.bounds.size == small && viewport.bounds.width == small.width - rail - 1,
-          "restoring the sidebar grew the window or compressed the workbench")
+    check(sidebar.shown && first.currentEditor() === firstEditor && firstEditor.hasMarkedText(),
+          "restoring the sidebar obscured the editor or interrupted composition")
     func shortcut(_ target: NSWindow, repeatKey: Bool = false) -> Bool {
         let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .command],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber, context: nil,
@@ -1465,7 +1588,53 @@ func verifyRetainedHostPages() {
     check(!shortcut(other) && sidebar.shown, "another window received the main sidebar command")
     other.close()
     check(shortcut(window), "the sidebar shortcut did not reach the narrow window")
-    waitWindow(host, message: "narrow sidebar fully dismissed") { !hasSidebar() }
+    waitWindow(host, message: "collapsing releases the expanded minimum") {
+        !hasSidebar() && window.contentMinSize.width == minimum
+    }
+    window.setContentSize(small)
+    waitWindow(host, message: "window can shrink back to rail width") { host.bounds.size == small }
+    window.widthLimit = small.width
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    pump()
+    check(shortcut(window), "could not reopen the sidebar at a fixed width")
+    let clip = viewport.contentView
+    waitWindow(host, message: "constrained workbench keeps the visible sidebar beside it") {
+        let frame = viewport.convert(viewport.bounds, to: host)
+        return hasSidebar() && host.bounds.size == small && frame.minX == wide + 1
+            && frame.maxX == small.width && viewport.hasHorizontalScroller
+            && clip.documentRect.width == contentWidth && popup(a, in: host).map(receivesClicks) == true
+    }
+    // The system may change the split several times. A wider allocation
+    // must not become the minimum for subsequent resizes.
+    window.widthLimit = small.width + 64
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    for width in [small.width + 64, small.width] {
+        window.setContentSize(NSSize(width: width, height: small.height))
+        waitWindow(host, message: "resizing a constrained workbench in both directions") {
+            host.bounds.width == width && window.contentMinSize.width == minimum
+                && viewport.bounds.width == width - wide - 1 && clip.documentRect.width == contentWidth
+        }
+    }
+    clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: contentWidth, dy: 0)).origin)
+    viewport.reflectScrolledClipView(clip)
+    check(clip.bounds.maxX == contentWidth && sidebar.shown, "last workbench column was inaccessible")
+    window.widthLimit = .infinity
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    waitWindow(host, message: "leaving a constrained display restores the same viewport") {
+        host.bounds.width == expandedMinimum && first.enclosingScrollView === viewport
+            && clip.bounds.minX == 0 && clip.bounds.width == contentWidth
+    }
+    window.widthLimit = small.width
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    waitWindow(host, message: "moving a wide window to a smaller display fits both columns") {
+        hasSidebar() && host.bounds.size == small && viewport.hasHorizontalScroller
+            && clip.documentRect.width == contentWidth
+    }
+    window.widthLimit = .infinity
+    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+    waitWindow(host, message: "restored normal desktop width") { host.bounds.width == expandedMinimum }
+    check(shortcut(window), "could not close the sidebar after leaving a fixed width")
+    waitWindow(host, message: "rail restored after width change") { !hasSidebar() }
     window.setContentSize(originalSize)
     waitWindow(host, message: "wide workbench") { viewport.bounds.width == fullWidth }
     check(shortcut(window, repeatKey: true) && !sidebar.shown, "a held shortcut kept toggling the sidebar")
@@ -1475,7 +1644,17 @@ func verifyRetainedHostPages() {
           "narrow presentation lost an edit")
     firstEditor.unmarkText()
     firstEditor.insertText("draft A", replacementRange: NSRange(location: 0, length: firstEditor.string.utf16.count))
-    application.selectedGameID = b
+    guard let game = namedNativeControl(host, role: "AXButton", name: "host.game." + b) else {
+        fail("missing second game after expanding the sidebar")
+    }
+    let down = window.convertPoint(fromScreen: NSPoint(x: game.frame.midX, y: game.frame.midY))
+    for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+        let point = kind == .leftMouseDown ? down : NSPoint(x: down.x + 2, y: down.y + 2)
+        window.sendEvent(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 7, clickCount: 1, pressure: 1)!)
+    }
+    check(application.selectedGameID == b && !application.hasCustomSidebarOrder, "small click movement started a reorder")
     check(probe.changed, "the window missed a real selection")
     waitWindow(host, message: "second page mounted and previous edit completed") { field(b, in: host) != nil && first.currentEditor() == nil }
     let second = field(b, in: host)!
