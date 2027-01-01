@@ -270,7 +270,7 @@ static void vsPutStatus(VSText *out) {
     const bool ready = vsObserve(&live);
     bool speedAvailable = false;
     char speed[24];
-    vsFormatSpeed(&speedAvailable, speed);
+    mgtUnitySpeedFormat(&vsSpeedHook, &speedAvailable, speed);
     vsPut(out, "{\"command\":\"status\",\"runtimeReady\":%s,\"isOnline\":%s,\"isPaused\":%s,"
                "\"speedAvailable\":%s,\"speed\":%s,\"profile\":",
           ready ? "true" : "false",

@@ -145,7 +145,7 @@ static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     int relicLength=formatMapRelics(mapRelics,sizeof(mapRelics));
     if(relicLength<=0||(size_t)relicLength>=sizeof(mapRelics))memcpy(mapRelics,"null",5);
     bool speedAvailable; char speed[24];
-    formatSpeed(&speedAvailable, speed);
+    mgtUnitySpeedFormat(&speedHook, &speedAvailable, speed);
     char guardStatus[512];
     formatGuards(&match, guardStatus);
     char mapVitals[512] = "null", scoreStatus[1024];
@@ -272,7 +272,7 @@ static bool clearEffects(void) {
     clearEventChoice();
     clearShopStockIntent();
     clearAltarGuard();
-    return clearSpeed() && challengeRestored;
+    return mgtUnitySpeedClear(&speedHook) && challengeRestored;
 }
 // A lost or newly installed lease also forgets every owner it observed.
 static void clearLeaseState(void) {
@@ -804,11 +804,11 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
     }
     int32_t speed;
     if (parseSpeed(request, &speed)) {
-        SpeedOutcome result = executeSpeed(speed, &actual, &hasActual);
+        MGTUnitySpeedOutcome result = mgtUnitySpeedExecute(&speedHook, speed, &actual, &hasActual);
         char actualText[24] = "null";
         if (hasActual) snprintf(actualText, sizeof(actualText), "%d", actual);
         finishMutation(lease, request, started, "speed", "process", NULL, NULL,
-                       speed, actualText, result != SPEED_NOT_STARTED, result == SPEED_CONFIRMED);
+                       speed, actualText, result != MGT_UNITY_SPEED_NOT_STARTED, result == MGT_UNITY_SPEED_CONFIRMED);
         return;
     }
     const char error[] = "invalid";
