@@ -208,7 +208,7 @@ struct TrainerSaveManagerView: View {
             TrainerSection(title: localization.localized("host.save.history"), icon: TrainerSemanticIcon.Tool.saveHistory) {
                 if let currentEditor {
                     Button(action: currentEditor.perform) {
-                        Label(currentEditor.title, trainerIcon: currentEditor.icon)
+                        Label(currentEditor.searchTitleKey.map { localization.string($0) } ?? currentEditor.title, trainerIcon: currentEditor.icon)
                     }
                     .disabled(model.busy || reviewing || !currentEditor.isEnabled)
                     .accessibilityIdentifier("trainer.save.openEditor")

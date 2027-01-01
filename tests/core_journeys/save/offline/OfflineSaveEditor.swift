@@ -859,6 +859,7 @@ import SwiftUI
             !model.queryLoading && model.failures["review"] == nil && model.canApply && button()?.enabled == true
                 && model.review.actions.first?.name == "数量"
                 && namedNativeControl(root, role: "AXStaticText", name: "数量") != nil
+                && namedNativeControl(managerWindow.contentView!, role: "AXButton", name: localization.localized("host.saveEditor.title")) != nil
         }
         _ = englishApply.press()
         precondition(!model.busy && model.canApply)
