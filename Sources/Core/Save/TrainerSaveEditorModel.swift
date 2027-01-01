@@ -14,7 +14,7 @@ private extension TrainerSaveEditorReview {
 
 /// Shared Core Save Editor model backed by `CoreSaveEditor` in the selected Swift Worker
 /// and `TrainerStructuredSaveEditorClient` for workspace, baseline, and recovery safety.
-@MainActor
+@MainActor @Observable
 package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private struct InventoryPayload: Decodable {
         let sourceIssues: [TrainerSaveSourceIssue]?
@@ -145,75 +145,122 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         }
     }
 
-    @Published package private(set) var sources: [TrainerSaveEditorFile] = []
-    @Published package private(set) var targets: [TrainerSaveEditorFile] = []
+    package private(set) var sources: [TrainerSaveEditorFile] = []
+    package private(set) var targets: [TrainerSaveEditorFile] = []
     private(set) var fileListingID = UUID()
     struct FileMenuIdentity: Hashable {
         let listing: UUID
         let document: UUID
-        let review: UUID?
     }
 
-    // A query or a keystroke must keep the native popups mounted. A new
-    // binding, even to the same file and baseline, retires their action targets.
+    // A query, a keystroke or a staged edit must keep the native popups mounted. A
+    // new binding, even to the same file and baseline, retires their action targets.
     var fileMenuIdentity: FileMenuIdentity {
-        .init(listing: fileListingID, document: client.requests.epoch, review: currentReviewID)
+        .init(listing: fileListingID, document: documentID)
     }
+    /// One binding of a document. A Worker can use the same workspace and baseline IDs again.
+    var documentID: UUID { client.requests.epoch }
 
-    @Published package var selectedSourceID = ""
-    @Published package private(set) var selectedTargetID = ""
-    @Published package private(set) var source: TrainerSaveEditorSource?
-    @Published package private(set) var sourceSHA256 = ""
-    @Published package private(set) var domains: [TrainerSaveEditorDomain] = []
-    @Published package private(set) var selectedDomainID: String?
-    @Published package var search = ""
-    @Published package private(set) var rows: [TrainerSaveEditorRow] = []
-    @Published package private(set) var breadcrumbs: [TrainerSaveEditorBreadcrumb] = []
-    @Published private var navigation: TrainerSaveEditorNavigation?
-    @Published package private(set) var retiredDrafts: [TrainerSaveEditorRetiredDraft] = [] {
-        didSet { if oldValue != retiredDrafts { closeRevision &+= 1 } }
+    // IDs are opaque bytes. Observation compares text, so it would keep quiet
+    // about another spelling of the same name. These are published by their bytes.
+    package var selectedSourceID: String {
+        get { access(keyPath: \.selectedSourceID); return chosenSource }
+        set {
+            guard !newValue.utf8.elementsEqual(chosenSource.utf8) else { return }
+            withMutation(keyPath: \.selectedSourceID) { chosenSource = newValue }
+        }
     }
-    @Published private var textDrafts: [Data: TrainerSaveEditorRetiredDraft] = [:] {
-        didSet { if oldValue != textDrafts { closeRevision &+= 1 } }
+    package private(set) var selectedTargetID: String {
+        get { access(keyPath: \.selectedTargetID); return chosenTarget }
+        set {
+            guard !newValue.utf8.elementsEqual(chosenTarget.utf8) else { return }
+            withMutation(keyPath: \.selectedTargetID) { chosenTarget = newValue }
+        }
     }
+    @ObservationIgnored private var chosenSource = ""
+    @ObservationIgnored private var chosenTarget = ""
+    package private(set) var source: TrainerSaveEditorSource?
+    package private(set) var sourceSHA256 = ""
+    package private(set) var domains: [TrainerSaveEditorDomain] = []
+    package private(set) var selectedDomainID: String? { didSet { pageScopeChanged() } }
+    package var search = "" { didSet { pageScopeChanged() } }
+    package private(set) var rows: [TrainerSaveEditorRow] {
+        get { access(keyPath: \.rows); return page }
+        set {
+            guard !newValue.elementsEqual(page, by: { $0.samePageRow(as: $1) }) else { return }
+            withMutation(keyPath: \.rows) { page = newValue }
+        }
+    }
+    @ObservationIgnored private var page: [TrainerSaveEditorRow] = []
+    package private(set) var breadcrumbs: [TrainerSaveEditorBreadcrumb] = []
+    private var navigation: TrainerSaveEditorNavigation? { didSet { pageScopeChanged() } }
+    package private(set) var retiredDrafts: [TrainerSaveEditorRetiredDraft] = [] {
+        didSet { if oldValue != retiredDrafts { draftsChanged() } }
+    }
+    /// What each field holds that is not staged. A row reads only its own text.
+    @ObservationIgnored private var textDrafts: [Data: TrainerSaveEditorRetiredDraft] = [:] {
+        didSet {
+            guard oldValue != textDrafts else { return }
+            shownDrafts.replace(with: textDrafts)
+            hasTextDrafts = !textDrafts.isEmpty
+            draftsChanged()
+        }
+    }
+    private let shownDrafts = TrainerKeyedFields<Data, TrainerSaveEditorRetiredDraft>()
+    private var hasTextDrafts = false
     private var retainsDrafts = false
-    private var draftOwners: [Data: UUID] = [:]
-    package var hasUnsavedDrafts: Bool { review.count > 0 || !textDrafts.isEmpty || !retiredDrafts.isEmpty || sheetDraftDirty }
-    @Published package private(set) var total = 0
-    @Published package private(set) var offset = 0
-    @Published package private(set) var pageLimit = TrainerSaveEditorModel.pageSize
-    @Published package private(set) var nextOffset = 0
-    @Published package private(set) var review = TrainerSaveEditorReview.empty {
-        didSet { if oldValue != review { closeRevision &+= 1 } }
+    @ObservationIgnored private var draftOwners: [Data: UUID] = [:]
+    package private(set) var hasUnsavedDrafts = false
+    /// Counts every change that a close, read or review disposal could lose.
+    /// Local-draft authority is independent of the visible review identity.
+    private func draftsChanged() {
+        closeRevision &+= 1
+        hasUnsavedDrafts = review.count > 0 || hasTextDrafts || !retiredDrafts.isEmpty || sheetDraftDirty
     }
+    package private(set) var total = 0
+    package private(set) var offset = 0
+    package private(set) var pageLimit = TrainerSaveEditorModel.pageSize
+    package private(set) var nextOffset = 0
+    package private(set) var review: TrainerSaveEditorReview {
+        get { access(keyPath: \.review); return staged }
+        set {
+            guard newValue != staged || newValue.actions.map(\.byteID) != staged.actions.map(\.byteID) else { return }
+            withMutation(keyPath: \.review) { staged = newValue }
+            stagedEdits.replace(with: Dictionary(newValue.actions.map { ($0.byteID, $0) }, uniquingKeysWith: { first, _ in first }))
+            draftsChanged()
+        }
+    }
+    @ObservationIgnored private var staged = TrainerSaveEditorReview.empty
+    private let stagedEdits = TrainerKeyedFields<Data, TrainerSaveEditorReview.Action>()
+    func stagedEdit(_ row: TrainerSaveEditorRow) -> TrainerSaveEditorReview.Action? { stagedEdits[row.byteID] }
     // Staging edits and changing language both keep the document baseline.
     // A retained native button belongs to one rendered review and destination.
     struct ReviewIdentity: Hashable {
         fileprivate let revision: UUID?
         fileprivate let target: Data
-        fileprivate let draftRevision: UInt64
     }
 
-    @Published private var currentReviewID: UUID?
+    private var currentReviewID: UUID?
     var hasCurrentReview: Bool { currentReviewID != nil }
     var reviewIdentity: ReviewIdentity {
-        ReviewIdentity(revision: currentReviewID, target: Data(selectedTargetID.utf8), draftRevision: closeRevision)
+        ReviewIdentity(revision: currentReviewID, target: Data(selectedTargetID.utf8))
     }
-    @Published private var pendingPage: (offset: Int, history: [Int]?)?
-    package var queryLoading: Bool { pendingPage != nil }
-    @Published package private(set) var applying = false
+    @ObservationIgnored private var pendingPage: (offset: Int, history: [Int]?)? {
+        didSet { queryLoading = pendingPage != nil }
+    }
+    package private(set) var queryLoading = false
+    package private(set) var applying = false
     package var recoveryUnresolved: Bool { client.recoveryUnresolved }
-    @Published private var readyGeneration: String?
-    @Published private var activeEdits: Set<Data> = []
-    @Published private var failedDrafts: Set<Data> = []
-    @Published package private(set) var failures: [FailureScope: TrainerTextToken] = [:]
-    @Published package private(set) var receipt: TrainerSaveEditorReceipt?
-    @Published package private(set) var editingRow: TrainerSaveEditorRow?
-    @Published package private(set) var detailID = UUID()
-    @Published private var sheetDraftDirty = false {
-        didSet { if oldValue != sheetDraftDirty { closeRevision &+= 1 } }
+    private var readyGeneration: String?
+    private var activeEdits: Set<Data> = []
+    private var failedDrafts: Set<Data> = []
+    package private(set) var failures: [FailureScope: TrainerTextToken] = [:]
+    package private(set) var receipt: TrainerSaveEditorReceipt?
+    package private(set) var editingRow: TrainerSaveEditorRow?
+    package private(set) var detailID = UUID()
+    private var sheetDraftDirty = false {
+        didSet { if oldValue != sheetDraftDirty { draftsChanged() } }
     }
-    @Published package private(set) var editRevision = 0
 
     package var recoverySources: [TrainerSaveRecoveryFile] {
         guard recoveryInventoryLifecycle == client.backendLifecycleID else { return [] }
@@ -232,15 +279,14 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private var recoveryInventoryLifecycle: UUID?
     package func refreshRecoveryInventory() { refreshInventory() }
     package let client: TrainerStructuredSaveEditorClient
-    weak var saveManager: TrainerSaveManagerModel?
-    @Published package var recovery = TrainerSaveRecoveryDraft()
-    @Published package private(set) var sourceIssues: [TrainerSaveSourceIssue] = []
-    @Published private var repairTargets: [TrainerSaveEditorFile] = []
+    @ObservationIgnored weak var saveManager: TrainerSaveManagerModel?
+    package var recovery = TrainerSaveRecoveryDraft()
+    package private(set) var sourceIssues: [TrainerSaveSourceIssue] = []
+    private var repairTargets: [TrainerSaveEditorFile] = []
     package let repairState: TrainerSaveRecoveryState
     /// A Worker without the recovery commands can still name damaged saves.
     private let offersRecovery: Bool
-    private var repairObserver: AnyCancellable?
-    private var recoveryInventoryObserver: AnyCancellable?
+    @ObservationIgnored private var recoveryInventoryObserver: AnyCancellable?
     package var hasPendingRecoveryEdits: Bool {
         confirmingRead || confirmingClose || hasUnsavedDrafts || applying || editingRow != nil
             || !activeEdits.isEmpty || !failedDrafts.isEmpty
@@ -260,11 +306,14 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         return domains.first(where: { $0.id == selectedDomainID }) ?? domains.first
     }
 
-    package private(set) var language: TrainerPresentationLanguage = .en
-    private var acceptedPageScope: PageScope?
+    package private(set) var language: TrainerPresentationLanguage = .en { didSet { pageScopeChanged() } }
+    private var acceptedPageScope: PageScope? { didSet { pageScopeChanged() } }
     private var currentPageScope: PageScope {
         PageScope(domainID: selectedDomainID, language: language.rawValue, search: search, navigation: navigation)
     }
+    /// Whether the rows are the page that is asked for.
+    private var showsRequestedPage = false
+    private func pageScopeChanged() { showsRequestedPage = acceptedPageScope == currentPageScope }
     struct ResultLocation: Equatable {
         let domainID: String?
         let search: String
@@ -280,14 +329,13 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         }
     }
 
-    private var pageHistory: [Int] = []
-    private var searchTask: DispatchWorkItem?
-    private var started = false
-    private var clientObserver: AnyCancellable?
-    private var quitAfterRequest: AnyCancellable?
-    private var closeDecision: ((Bool) -> Void)?
-    private(set) var closeRevision: UInt64 = 0
-    @Published private(set) var confirmingClose = false
+    @ObservationIgnored private var pageHistory: [Int] = []
+    @ObservationIgnored private var searchTask: DispatchWorkItem?
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var quitAfterRequest: AnyCancellable?
+    @ObservationIgnored private var closeDecision: ((Bool) -> Void)?
+    @ObservationIgnored private(set) var closeRevision: UInt64 = 0
+    private(set) var confirmingClose = false
 
     struct ReadQuestion {
         let id = UUID()
@@ -302,7 +350,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let draftRevision: UInt64
     }
 
-    @Published private(set) var readQuestion: ReadQuestion?
+    private(set) var readQuestion: ReadQuestion?
     var confirmingRead: Bool { readQuestion != nil }
 
     package init(
@@ -316,10 +364,6 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         self.offersRecovery = offersRecovery
         client = TrainerStructuredSaveEditorClient(session: session, connected: connected)
         self.snapshotID = snapshotID
-        repairObserver = self.repairState.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
-        clientObserver = client.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }
         client.onLifecycleExpired = { [weak self] in
             guard let self else { return }
             if self.recovery.prepared != nil {
@@ -360,7 +404,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         if busy {
             if reason == .application {
                 // An outstanding stage may be the first edit in this document.
-                quitAfterRequest = client.$activeLocks.filter(\.isEmpty).first()
+                quitAfterRequest = client.settled.first()
                     .receive(on: DispatchQueue.main).sink { [weak self] _ in
                         guard let self else { decide(true); return }
                         self.quitAfterRequest = nil
@@ -419,7 +463,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             && activeEdits.isEmpty
             && editingRow == nil
             && failedDrafts.isEmpty
-            && (retainsDrafts || textDrafts.isEmpty)
+            && (retainsDrafts || !hasTextDrafts)
             && confirmedTarget != nil
             && reviewMatchesSelection
             && hasCurrentReview
@@ -445,7 +489,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package func textDraft(_ row: TrainerSaveEditorRow) -> String? {
-        textDrafts[row.byteID]?.text
+        shownDrafts[row.byteID]?.text
     }
 
     package func updateTextDraft(_ text: String?, row: TrainerSaveEditorRow, workspace: String?) {
@@ -468,6 +512,10 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
 
     private func ownsMutation(_ workspace: String?, _ baseline: String?) -> Bool {
         client.owns(workspaceID: workspace, baseline: baseline) && canEditRows
+    }
+
+    private func clearFailure(_ scope: FailureScope) {
+        if failures[scope] != nil { failures.removeValue(forKey: scope) }
     }
 
     private func stale(_ id: String) {
@@ -638,7 +686,6 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 path: summary.recoveryPath ?? summary.recoveryPaths?.first
             )
             self.failures = [:]
-            self.editRevision += 1
             self.activeEdits = []
             self.failedDrafts = []
             self.receipt = nil
@@ -672,7 +719,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 return
             }
             let retiredQuery = self.client.bind(workspaceID: summary.workspaceId, baselineGeneration: summary.baselineGeneration)
-            self.failures.removeValue(forKey: "apply")
+            self.clearFailure("apply")
             self.selectedTargetID = target.id
             self.domains = summary.domains
             self.client.updateRecovery(
@@ -713,7 +760,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     package var canBrowse: Bool {
-        canEditRows && !hasWorkspaceLock && !queryLoading && acceptedPageScope == currentPageScope
+        canEditRows && !hasWorkspaceLock && !queryLoading && showsRequestedPage
     }
 
     // AppKit can retain a button, menu or editor after the page changes.
@@ -725,7 +772,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     func isCurrentRow(_ row: TrainerSaveEditorRow, workspace: String?) -> Bool {
-        displayedRow(row, workspace: workspace) == row
+        displayedRow(row, workspace: workspace)?.samePageRow(as: row) == true
     }
 
     // A text field keeps its original binding and completion while focused.
@@ -784,7 +831,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private var canPage: Bool {
         !busy && !applying && !queryLoading
             && workspaceID != nil && baselineGeneration != nil && readyGeneration == baselineGeneration
-            && acceptedPageScope == currentPageScope
+            && showsRequestedPage
     }
 
     package var canPreviousPage: Bool { canPage && offset > 0 }
@@ -914,8 +961,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             activeEdits.remove(draftKey(row.id, row.baselineGeneration))
             textDrafts.removeValue(forKey: row.byteID)
             draftOwners.removeValue(forKey: row.byteID)
-            failures.removeValue(forKey: .entry(row.byteID))
-            editRevision += 1
+            clearFailure(.entry(row.byteID))
         }
         if editingRow?.byteID == row.byteID && editingRow?.baselineGeneration == row.baselineGeneration {
             dismissDetail()
@@ -1072,7 +1118,6 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 } else { self.failedDrafts.insert(self.draftKey(id, baseline)) }
             }
             guard acceptedReview else { accepted(false); return }
-            self.editRevision += 1
             self.query(offset: self.offset)
             accepted(true)
         }
@@ -1081,6 +1126,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package func unstage(
         _ id: String,
         baseline: String,
+        discardingDraftsAt revision: UInt64? = nil,
         accepted: @escaping (Bool) -> Void = { _ in }
     ) {
         guard reviewMatchesSelection, ownsMutation(workspaceID, baseline) else {
@@ -1089,6 +1135,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         }
         let entry = Data(id.utf8)
         let requestedLanguage = language
+        let discardRevision = revision ?? closeRevision
         perform(
             "unstage",
             params: ["entryId": id, "language": language.rawValue],
@@ -1100,22 +1147,26 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             onFailed: { accepted(false) }
         ) { [weak self] result in
             guard let self else { return }
+            let mayDiscardDrafts = self.closeRevision == discardRevision
             guard self.applyReview(result, scope: .entry(entry), language: requestedLanguage) else {
                 accepted(false)
                 return
             }
-            self.failedDrafts.remove(self.draftKey(id, baseline))
-            self.textDrafts.removeValue(forKey: entry)
-            self.draftOwners.removeValue(forKey: entry)
-            self.editRevision += 1
+            // A review removes a staged edit; it does not own newer local text.
+            if mayDiscardDrafts {
+                self.failedDrafts.remove(self.draftKey(id, baseline))
+                self.textDrafts.removeValue(forKey: entry)
+                self.draftOwners.removeValue(forKey: entry)
+            }
             self.query(offset: self.offset)
             accepted(true)
         }
     }
 
-    package func cancel(baseline: String?) {
+    package func cancel(baseline: String?, discardingDraftsAt revision: UInt64? = nil) {
         guard !busy, reviewMatchesSelection, ownsMutation(workspaceID, baseline) else { return }
         let requestedLanguage = language
+        let discardRevision = revision ?? closeRevision
         perform(
             "cancel",
             params: ["language": language.rawValue],
@@ -1124,13 +1175,21 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             explicitBaseline: baseline,
             invalidatesReview: true
         ) { [weak self] result in
-            guard let self, self.applyReview(result, scope: "cancel", language: requestedLanguage) else { return }
-            self.failedDrafts = []
-            self.textDrafts = [:]
-            self.draftOwners = [:]
-            self.editRevision += 1
+            guard let self else { return }
+            let mayDiscardDrafts = self.closeRevision == discardRevision
+            guard self.applyReview(result, scope: "cancel", language: requestedLanguage) else { return }
+            if mayDiscardDrafts {
+                self.failedDrafts = []
+                self.textDrafts = [:]
+                self.draftOwners = [:]
+            }
             self.query(offset: self.offset)
         }
+    }
+
+    func refreshRows() {
+        query(offset: offset)
+        if !hasCurrentReview { refreshReview() }
     }
 
     package func refreshReview() {
@@ -1230,7 +1289,6 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
                 effectCount: 0,
                 validationError: nil
             )
-            self.editRevision += 1
             self.dismissDetail()
             self.query()
         }
@@ -1310,7 +1368,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private func acceptReview(_ decoded: TrainerSaveEditorReview, language: TrainerPresentationLanguage) {
         review = decoded
         currentReviewID = language == self.language ? UUID() : nil
-        if hasCurrentReview { failures.removeValue(forKey: "review") }
+        if hasCurrentReview { clearFailure("review") }
     }
 
     private func perform(
@@ -1334,7 +1392,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         onFinished: @escaping () -> Void = {},
         receive: @escaping ([String: Any]) -> Void
     ) {
-        failures.removeValue(forKey: scope)
+        clearFailure(scope)
         client.send(
             "save_editor_" + suffix,
             params: params,

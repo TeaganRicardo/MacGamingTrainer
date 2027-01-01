@@ -2,6 +2,7 @@
 
 import AppKit
 import SwiftUI
+import Synchronization
 
 @MainActor
 @main struct OfflineEditor {
@@ -658,7 +659,7 @@ import SwiftUI
         let previous = model.fileMenuIdentity
         model.requestRead()
         opened(slot1)
-        precondition(previous.document != model.fileMenuIdentity.document && previous.review != model.fileMenuIdentity.review)
+        precondition(previous.document != model.fileMenuIdentity.document)
         beforeReopen()
         precondition(model.selectedSourceID == slot1 && !model.busy)
         fileMenu(root, readSource, localization.localized("host.saveEditor.chooseSource"))
@@ -700,6 +701,60 @@ import SwiftUI
         func editorControl(_ view: NSView, _ key: String) -> NativeAccessibilityControl? {
             namedNativeControl(view, role: "AXButton", name: localization.localized(key))
         }
+        // A keystroke is its own row's. It leaves the other rows, the file
+        // menus, the review and the place of everything alone.
+        do {
+            func menus(_ view: NSView) -> [NSPopUpButton] {
+                ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(menus)
+            }
+            func track(_ read: () -> Void) -> () -> Bool {
+                let told = Mutex(false)
+                withObservationTracking(read) { told.withLock { $0 = true } }
+                return { told.withLock { $0 } }
+            }
+            guard let amount = field(root), window.makeFirstResponder(amount), let typing = amount.currentEditor() as? NSTextView,
+                  let edited = model.rows.first(where: { $0.id == "amount" }),
+                  let neighbour = model.rows.first(where: { $0.id == "payload" }) else { fatalError("missing rows") }
+            typing.setSelectedRange(NSRange(location: 1, length: 0))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            let popups = menus(root), frames = popups.map { $0.convert($0.bounds, to: nil) } + [amount.convert(amount.bounds, to: nil)]
+            let others = track {
+                _ = (model.documentID, model.canEdit(neighbour), model.textDraft(neighbour), model.stagedEdit(neighbour), model.rows)
+                _ = (model.fileMenuIdentity, model.selectedSourceID, model.selectedTargetID, model.review, model.reviewIdentity)
+            }
+            let own = track { _ = model.textDraft(edited) }
+            typing.insertText("5", replacementRange: typing.selectedRange())
+            wait("The keystroke is not a draft") { model.textDraft(edited) == "152" && model.hasUnsavedDrafts }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            precondition(own() && !others(), "A keystroke reached another row, a file menu or the review")
+            precondition(amount.currentEditor() === typing && typing.string == "152" && typing.selectedRange().location == 2
+                         && zip(menus(root), popups).allSatisfy { $0 === $1 } && menus(root).count == popups.count
+                         && frames == popups.map { $0.convert($0.bounds, to: nil) } + [amount.convert(amount.bounds, to: nil)],
+                         "A keystroke replaced or moved a native control")
+            typing.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            wait("Escape kept the draft") { !model.hasUnsavedDrafts && amount.stringValue == "12" }
+        }
+        // Change only opaque grouping bytes; labels and entry values are identical.
+        let rowSpelling = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("row-spelling")
+        let composedID = "caf\u{e9}", decomposedID = "cafe\u{301}"
+        func headingCount(_ label: String) -> Int {
+            nativeAccessibilityControls(root).filter { $0.role == "AXStaticText" && $0.text == label }.count
+        }
+        for spelling in ["original", "owner", "group", "original"] {
+            try Data(spelling.utf8).write(to: rowSpelling)
+            model.query()
+            wait("Exact owner/group spelling was suppressed: \(spelling)") {
+                guard !model.queryLoading, let last = model.rows.last else { return false }
+                return last.ownerId.utf8.elementsEqual((spelling == "owner" ? decomposedID : composedID).utf8)
+                    && last.groupId.utf8.elementsEqual((spelling == "group" ? decomposedID : composedID).utf8)
+                    && headingCount("Owner") == (spelling == "owner" ? 2 : 1)
+                    && headingCount("Group") == (spelling == "original" ? 1 : 2)
+            }
+        }
+        try FileManager.default.removeItem(at: rowSpelling)
+        model.query()
+        wait("Restore original groups") { !model.queryLoading && model.rows.last?.ownerId == "owner" }
+
         let note = editorControl(root, "host.saveEditor.detail")!
         let editPayload = editorControl(root, "host.saveEditor.editJson")!
         precondition(note.press())
@@ -824,6 +879,45 @@ import SwiftUI
 
         edit(41)
         wait("First draft unavailable") { button()?.enabled == true }
+
+        // A changed Effect ID must reach both the full review and the entry's
+        // scoped staged value, even with identical displayed text.
+        let effectSpelling = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("effect-spelling")
+        for (spelling, identity) in [("original", composedID), ("replacement", decomposedID)] {
+            try Data(spelling.utf8).write(to: effectSpelling)
+            model.refreshReview()
+            wait("Exact review Effect spelling was suppressed: \(spelling)") {
+                guard model.hasCurrentReview, let row = model.rows.first,
+                      let effect = model.review.actions.first?.effects.first,
+                      let stagedEffect = model.stagedEdit(row)?.effects.first else { return false }
+                return effect.byteID == Data(identity.utf8) && stagedEffect.byteID == effect.byteID
+            }
+        }
+        try FileManager.default.removeItem(at: effectSpelling)
+
+        // Reuse the actual native review actions while a newer local draft
+        // arrives. Both controls may remove the staged edit, but neither owns
+        // the replacement local text. A keystroke does not retire the review.
+        for identifier in [localization.localized("host.saveEditor.discardPrompt.discard"), "saveEditor.remove.amount"] {
+            let row = model.rows.first!
+            model.updateTextDraft("47", row: row, workspace: model.workspaceID)
+            wait("First local draft") { model.textDraft(row) == "47" && !model.canApply }
+            let owner = model.reviewIdentity
+            guard let retained = namedNativeControl(root, role: "AXButton", name: identifier), retained.enabled else {
+                fatalError("Missing disposal control: \(identifier)")
+            }
+            model.updateTextDraft("48", row: row, workspace: model.workspaceID)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            precondition(owner == model.reviewIdentity && model.textDraft(row) == "48")
+            precondition(retained.press())
+            wait("Review disposal erased a later local draft: \(identifier)") {
+                !model.busy && !model.queryLoading && model.review.count == 0 && model.textDraft(row) == "48"
+            }
+            model.updateTextDraft(nil, row: row, workspace: model.workspaceID)
+            wait("Clean after explicit draft discard") { !model.hasUnsavedDrafts && field(root)?.stringValue == "12" }
+            edit(41)
+            wait("Restaged edit unavailable") { button()?.enabled == true }
+        }
         retiredTarget()
         precondition(!model.busy && model.selectedTargetID.utf8.elementsEqual(replacementID.utf8) && model.canApply)
         let staged = model.review

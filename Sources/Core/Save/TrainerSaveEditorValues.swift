@@ -176,6 +176,16 @@ package struct TrainerSaveEditorRow: Decodable, Identifiable, Equatable {
     package let hasDetail: Bool?
     package let navigation: TrainerSaveEditorNavigation?
     package var byteID: Data { Data(id.utf8) }
+
+    /// The page and its groups are keyed by opaque Worker bytes, not Swift
+    /// String's canonical-equivalence relation.
+    func samePageRow(as other: Self) -> Bool {
+        self == other && id.utf8.elementsEqual(other.id.utf8)
+            && domain.utf8.elementsEqual(other.domain.utf8)
+            && baselineGeneration.utf8.elementsEqual(other.baselineGeneration.utf8)
+            && ownerId.utf8.elementsEqual(other.ownerId.utf8)
+            && groupId.utf8.elementsEqual(other.groupId.utf8)
+    }
 }
 
 package struct TrainerSaveEditorReview: Decodable, Equatable {
@@ -190,6 +200,11 @@ package struct TrainerSaveEditorReview: Decodable, Equatable {
         package let before: String
         package let after: String
         package var byteID: Data { Data(id.utf8) }
+
+        package static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.byteID == rhs.byteID && lhs.name == rhs.name
+                && lhs.before == rhs.before && lhs.after == rhs.after
+        }
     }
 
     package struct Action: Decodable, Identifiable, Equatable {

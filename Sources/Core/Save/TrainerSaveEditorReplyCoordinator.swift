@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// Main-thread request ownership for one structured Save Editor tool window.
 ///
@@ -6,6 +7,7 @@ import Foundation
 /// draft text, page navigation, native edit semantics and backend transport.
 /// Retiring a window or replacing a document invalidates every outstanding
 /// reply even if the backend reuses a workspace ID or a baseline string.
+@Observable
 package final class TrainerSaveEditorReplyCoordinator {
     package enum Lane: Hashable {
         case inventory
@@ -28,8 +30,8 @@ package final class TrainerSaveEditorReplyCoordinator {
     private(set) var epoch = UUID()
     private(set) var backendGeneration = UUID()
     package private(set) var documentBackendGeneration: UUID?
-    private var revisions: [Lane: UInt64] = [:]
-    private var queryInFlight = false
+    @ObservationIgnored private var revisions: [Lane: UInt64] = [:]
+    @ObservationIgnored private var queryInFlight = false
     private(set) var workspaceID: String?
     private(set) var baselineGeneration: String?
 
