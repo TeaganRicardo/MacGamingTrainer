@@ -83,7 +83,8 @@ def browse_page(params):
         if params["query"] == "choice" and index == 0:
             choices = [{"value": name.lower(), "name": name, "descriptions": {"en": f"About {name}", "zh-CN": name}}
                        for name in ("Alpha", "Beta")]
-            row.update(id="rarity", name="Rarity", editable=True, value="beta", displayValue="Beta", operations=["set"],
+            owner = "cafe\u0301" if Path(__file__).with_name("choice-owner").exists() else "caf\u00e9"
+            row.update(id="rarity", name="Rarity", ownerId=owner, editable=True, value="beta", displayValue="Beta", operations=["set"],
                        choices=choices[::-1] if Path(__file__).with_name("reordered").exists() else choices)
         if params["query"] == "choice" and index == 1:
             # The same length, and equal as Swift Strings.
@@ -137,7 +138,7 @@ for line in sys.stdin:
     command = request["command"]
     params = request.get("params", {})
     if browsing and command not in {"save_editor_inventory", "save_editor_open", "save_editor_query",
-                                    "save_editor_review", "save_editor_stage", "save_editor_close"}:
+                                    "save_editor_review", "save_editor_target", "save_editor_stage", "save_editor_close"}:
         raise ValueError(command)
     with Path(__file__).with_name("commands.jsonl").open("a") as log:
         log.write(line)

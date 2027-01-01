@@ -776,10 +776,11 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         let document: UUID
         let domain: Data
         let entry: Data
+        let owner: Data
     }
 
     func choiceOwner(_ row: TrainerSaveEditorRow) -> ChoiceOwner {
-        .init(document: documentID, domain: Data(row.domain.utf8), entry: row.byteID)
+        .init(document: documentID, domain: Data(row.domain.utf8), entry: row.byteID, owner: Data(row.ownerId.utf8))
     }
 
     func isCurrentRow(_ row: TrainerSaveEditorRow, workspace: String?) -> Bool {
