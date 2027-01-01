@@ -94,16 +94,13 @@ The build prints the exact App path and defaults to `dist/`. If your checkout is
 
 ### Swift Package Manager
 
-Open the static `Package.swift` with full Xcode for the Core App. For independent Worker targets, use a compatible Swift 6.1 or newer toolchain on macOS. The signed Core is built by `build.sh` and packs by the shared native build tool. Use `--typecheck` for a Core check without linking or publishing. No shipping build mode needs Python, and running the built Core and packs does not need Xcode.
+Open the static `Package.swift` with full Xcode for the Core App and its tests. Independent game Workers use the shared native build tool rather than SwiftPM targets. The signed Core is built by `build.sh` and packs by the same native build tool. Use `--typecheck` for a Core check without linking or publishing. No shipping build mode needs Python, and running the built Core and packs does not need Xcode.
 
 ```bash
 ./build.sh                       # signed Core App
 ./build.sh --typecheck           # Core typecheck
-swift build --product hades-worker
 python3 tests/test_core_backend_swiftpm.py  # macOS Host and reference Worker XCTest suite
 ```
-
-If SwiftPM reports stale localization inputs after a Worker’s language files move, repeat the build once with `--disable-build-manifest-caching` to refresh the file paths.
 
 For a standalone Worker, use the same native builders without building the Host:
 

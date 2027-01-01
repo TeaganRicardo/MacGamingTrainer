@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from build_support_fixture import compile_build_tool
-from dev.app_batch_products import check_app_batch
+from dev.app_product_build import check_app_product
 from reference_module_project import MODULE_ID, create_swift_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -251,8 +251,8 @@ def test_pack_fixture_link_inputs():
 
 
 def test_static_development_package():
-    # The static SwiftPM graph keeps the App Core-only and builds each
-    # standalone Worker independently, including the reference Worker.
+    # The static SwiftPM graph owns the Core and the reference tests, not
+    # game Worker products. Adding a game must not change this graph.
     plan = json.loads(subprocess.check_output(
         ["swift", "package", "--package-path", ROOT, "dump-package"], text=True,
     ))
@@ -260,15 +260,9 @@ def test_static_development_package():
     assert config["modules"] == []
     targets = {target["name"]: target for target in plan["targets"]}
     products = {product["name"]: product for product in plan["products"]}
-    worker_ids = discover_module_ids(ROOT)
-    assert {name for name in products if name.endswith("-worker")} == {
-        "reference_fixture-worker", *(game + "-worker" for game in worker_ids),
-    }
-    worker_targets = []
-    for game in worker_ids:
-        target, = products[game + "-worker"]["targets"]
-        assert targets[target]["path"] == f"Modules/{game}/worker"
-        worker_targets.append(target)
+    assert {name for name in products if name.endswith("-worker")} == {"reference_fixture-worker"}
+    assert not any(target.get("path", "").startswith("Modules/") for target in targets.values())
+    assert products["reference_fixture-worker"]["targets"] == ["ReferenceFixtureWorker"]
     assert plan["platforms"][0]["version"] == config["minimumMacOS"]
 
     def dependencies(name):
@@ -280,10 +274,9 @@ def test_static_development_package():
     assert not targets["TrainerApp"].get("pluginUsages")
     for name in ("TrainerCore", "TrainerBackendCore", "MGTMailboxClient"):
         assert not dependencies(name), (name, dependencies(name))
-    for worker in ["ReferenceFixtureWorker", *worker_targets]:
-        linked = dependencies(worker)
-        assert {"TrainerBackendCore"} <= linked <= {"TrainerBackendCore", "MGTMailboxClient"}, (worker, linked)
-    for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker", *worker_targets]:
+    assert dependencies("ReferenceFixtureWorker") == {"TrainerBackendCore", "MGTMailboxClient"}
+    assert dependencies("ReferenceTests") == {"TrainerCore", "TrainerBackendCore", "ReferenceFixtureWorker", "SaveProbe"}
+    for name in ["TrainerCore", "TrainerApp", "TrainerBackendCore", "ReferenceFixtureWorker"]:
         flags = {flag for setting in targets[name]["settings"] if setting["tool"] == "swift"
                  for flag in setting["kind"].get("unsafeFlags", {}).get("_0", [])}
         assert {"-strict-concurrency=targeted", "-warnings-as-errors"} <= flags, name
@@ -584,7 +577,7 @@ def test_native_direct_inputs_and_worker_routes():
             assert (result.returncode == 0) == success, result.stderr + result.stdout
             return result.stdout
 
-        check_app_batch(native, ROOT)
+        check_app_product(native, ROOT)
 
         def plan(root, selection, path, *options):
             actual = call(root, "product-selection", selection, *options)
@@ -750,6 +743,27 @@ done
             return prefix, json.loads(json.loads(metadata)), suffix
 
         assert split_binding((capture / "binding.swift").read_text()) == split_binding(expected_worker["binding"])
+        # Exercise the independent CLI for every current game. The compiler
+        # spy captures the actual ordered inputs, not the retired SwiftPM list.
+        for game in discover_module_ids(ROOT):
+            folder = ROOT / "Modules" / game / "worker"
+            binding = work / f"{game}-binding.swift"
+            paths = json.loads(call(ROOT, "prepare-worker-inputs", ROOT, game, binding))
+            planned = [Path(path).resolve(strict=True) for path in paths]
+            indexed = subprocess.check_output(["git", "-C", ROOT, "ls-files", "-z", "--", folder]).split(b"\0")
+            owned = {ROOT / os.fsdecode(path) for path in indexed if path.endswith(b".swift")}
+            assert owned and {path for path in planned if path.is_relative_to(folder)} == owned
+            assert all(path.is_relative_to(ROOT / "Sources") or path in owned for path in planned)
+            assert f'gameID: "{game}"' in binding.read_text()
+            call(ROOT, "build-swift-worker", ROOT, game, work / f"{game}-worker", "--compiler", compiler,
+                 extra_env={"CAPTURE": str(capture), "COMPILER_RESULT": "0"})
+            args = (capture / "args").read_text().splitlines()
+            assert gate <= set(args) and "-O" in args
+            captured = [Path(arg).resolve(strict=True) for arg in args
+                        if arg.endswith(".swift") and not arg.endswith("/WorkerBinding.swift")]
+            assert captured == planned
+            assert split_binding((capture / "binding.swift").read_text()) == split_binding(binding.read_text())
+
         debug = worker("--debug")
         assert "-O" not in debug and debug[debug.index("-num-threads") + 1] == "4"
         assert gate <= set(debug) and "-typecheck" not in debug
