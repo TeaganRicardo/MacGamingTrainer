@@ -35,9 +35,6 @@ extension HadesColdConnect {
             guard previous.scene == "run" else {
                 throw WorkerFailure("runtime_not_ready", "hades.error.worldUnavailable")
             }
-            guard previous.fields["canOpenSellTraits"] as? Bool == true else {
-                throw WorkerFailure("runtime_not_ready", "hades.error.runtimeNotReady")
-            }
             return try perform(action.rawValue, requestID: requestID, deadline: deadline, current: current,
                 validate: { $0.scene == "run" && $0.fields["canOpenSellTraits"] as? Bool == false },
                 dispatch: { try exchange($0, .submit(action, values)) })
