@@ -270,7 +270,7 @@ private func verifyContinuedMetrics(visibleCount: Int) {
                             values.lockHits.insert(card)
                         }
                     )
-                    .frame(minHeight: values.tallerCard == card ? 96 : 64, maxHeight: .infinity)
+                    .frame(minHeight: values.tallerCard == card ? 120 : 80, maxHeight: .infinity)
                     .background { ContinuedBounds(id: "bounds.\(card)").allowsHitTesting(false) }
                 }
             }
@@ -317,7 +317,7 @@ private func verifyContinuedMetrics(visibleCount: Int) {
     let cardBounds = (0..<9).map { find("bounds.\($0)", in: host)! }
     func rect(_ view: NSView) -> NSRect { view.convert(view.bounds, to: host) }
     func height() -> CGFloat { rect(find("continued.bounds", in: host)!).height }
-    let baseHeight: CGFloat = 64
+    let baseHeight: CGFloat = 80
     func near(_ lhs: CGFloat, _ rhs: CGFloat) -> Bool { abs(lhs - rhs) <= 1 }
     /// Every card in the joined row gets its actual tallest member's height,
     /// even when that member belongs to the other grid.
@@ -326,7 +326,7 @@ private func verifyContinuedMetrics(visibleCount: Int) {
         let hiddenStart = (visibleCount + columns - 1) / columns * columns
         func slot(_ index: Int) -> Int { joined || index < visibleCount ? index : hiddenStart + index - visibleCount }
         let tallerRow = tallerCard.map { slot($0) / columns }
-        func rowHeight(_ row: Int) -> CGFloat { row == tallerRow ? 96 : baseHeight }
+        func rowHeight(_ row: Int) -> CGFloat { row == tallerRow ? 120 : baseHeight }
         return cardBounds.indices.allSatisfy {
             let frame = rect(cardBounds[$0]), position = slot($0), row = position / columns
             let y = (0..<row).reduce(origin.minY) { $0 + rowHeight($1) + 12 }
@@ -337,7 +337,9 @@ private func verifyContinuedMetrics(visibleCount: Int) {
     func receivesClick(_ card: NSView) -> Bool {
         let frame = rect(card)
         guard let hit = host.hitTest(host.convert(NSPoint(x: frame.midX, y: frame.midY), to: host.superview)) else { return false }
-        return hit === card || hit.isDescendant(of: card)
+        if hit === card || hit.isDescendant(of: card) { return true }
+        guard let editor = (card as? NSTextField)?.currentEditor() else { return false }
+        return hit === editor || hit.isDescendant(of: editor)
     }
     let row = baseHeight + 12
     waitWindow(host, message: "collapsed cards take no room") { near(height(), 2 * row) }
@@ -353,7 +355,7 @@ private func verifyContinuedMetrics(visibleCount: Int) {
     for taller in [visibleCount - 1, visibleCount] {
         values.tallerCard = taller
         waitWindow(host, message: "joined row takes taller card \(taller) on either side") {
-            fills(3, tallerCard: taller) && near(height(), 3 * row - 12 + 96 - baseHeight)
+            fills(3, tallerCard: taller) && near(height(), 3 * row - 12 + 120 - baseHeight)
         }
         waitWindow(host, message: "all mixed-height cards receive clicks") { cards.allSatisfy(receivesClick) }
     }
