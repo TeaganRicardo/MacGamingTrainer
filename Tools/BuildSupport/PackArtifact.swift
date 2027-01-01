@@ -135,8 +135,7 @@ enum BuildPackArtifact {
                                            minimum: minimum, sdk: sdk)
         var native = try MGTBuildManifest.normalizedNativeLibraries(raw, module: source)
         if needsTimeWarp {
-            guard let arch = (raw["supportedBuild"] as? [String: Any])?["architecture"] as? String else { throw BuildToolError("Process Time Warp requires a target architecture.") }
-            native.append(["filename": "libMGTTimeWarp.dylib", "architectures": [arch]])
+            native.append(["filename": "libMGTTimeWarp.dylib", "architectures": [try MGTBuildManifest.timeWarpArchitecture(raw)]])
         }
         for library in native {
             let file = pack.appendingPathComponent("native/" + (try BuildVerify.string(library["filename"])))
