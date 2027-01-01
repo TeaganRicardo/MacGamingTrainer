@@ -140,6 +140,7 @@
 "host.show" = "Show";
 "host.save.history" = "Backup History";
 "host.save.empty" = "No save backups yet.";
+"host.save.backupNotFound" = "Backup {0} is no longer listed.";
 "host.done" = "Done";
 "host.deletePermanently" = "Delete Permanently";
 "host.save.deleteSelectedMessage" = "Permanently delete the selected {0} backups. This will not modify the current game save.";
@@ -219,6 +220,7 @@
 "host.manage.daily" = "Game and Tools";
 "host.manage.settings" = "Settings";
 "host.manage.maintenance" = "Diagnostics and Maintenance";
+"host.manage.logs" = "Logs";
 "host.shortcutSettings" = "Shortcut Settings";
 "host.viewLog" = "View Current Log";
 "host.viewLogHistory" = "View Log History";

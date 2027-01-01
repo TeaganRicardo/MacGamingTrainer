@@ -450,7 +450,22 @@ import SwiftUI
         model.saveManager = manager
         recoveryState.saveManager = manager
         let windows = TrainerToolWindowStore()
-        let originalManager = manager.windowContent()
+        var managementOpens = 0
+        let editorAction = TrainerManagementAction(.saveEditor, localization: localization) { [weak windows] in
+            windows?.open(id: "offline", title: "Editor", localization: localization, theme: .standard) {
+                model.windowContent()
+            }
+        }
+        windows.makeSaveManagementAction = { [weak windows] localization, theme in
+            .init(canOpen: { !manager.busy }, open: { snapshotID in
+                managementOpens += 1
+                manager.requestReveal(snapshotID: snapshotID)
+                windows?.open(id: "manager", title: "Manager", localization: localization, theme: theme) {
+                    manager.windowContent(currentEditor: editorAction)
+                }
+            })
+        }
+        let originalManager = manager.windowContent(currentEditor: editorAction)
         let managerWindow = windows.open(id: "manager", title: "Manager", localization: localization, theme: .standard) {
             originalManager
         }
@@ -472,6 +487,20 @@ import SwiftUI
         }
         let oldBackup = manager.snapshots[0]
         precondition(manager.canRestore(oldBackup) && manager.canDelete(oldBackup.id))
+        let openManager = nativeAccessibilityControls(root).first {
+            $0.identifier == "trainer.save.openManagement" && $0.enabled
+        }
+        precondition(openManager?.press() == true)
+        wait("Editor opens the existing Save Management") {
+            managementOpens == 1 && managerWindow.isVisible && manager.revealRequest == nil
+        }
+        let backToEditor = nativeAccessibilityControls(managerWindow.contentView!).first {
+            $0.identifier == "trainer.save.openEditor" && $0.enabled
+        }
+        precondition(backToEditor?.press() == true)
+        wait("Save Management returns to the existing Save Editor") {
+            window.isVisible && windows.owns(window) && managerWindow.isVisible
+        }
         func field(_ view: NSView) -> NSTextField? {
             if let input = view as? NSTextField, input.identifier?.rawValue == "Amount" { return input }
             return view.subviews.lazy.compactMap(field).first
@@ -889,6 +918,17 @@ import SwiftUI
         precondition(!manager.busy && managerWindow.attachedSheet != nil)
         precondition(editorControl(restoreSheet, "host.cancel")?.press() == true)
         wait("Restore confirmation did not close") { managerWindow.attachedSheet == nil }
+        let installedBackup = model.receipt!.previousSnapshotId!
+        let reveal = nativeAccessibilityControls(root).first {
+            $0.identifier == "trainer.save.revealBackup" && $0.enabled
+        }
+        precondition(reveal?.press() == true)
+        wait("verified editor receipt reveals its exact backup in the existing manager") {
+            managementOpens == 2 && managerWindow.isVisible
+                && manager.revealRequest?.byteID == Data(installedBackup.utf8)
+        }
+        precondition(model.baselineGeneration == "verified" && model.receipt?.verified == true
+                     && managerWindow.attachedSheet == nil && manager.canDelete("manual"))
         managerWindow.performClose(nil)
         wait("Manager did not close") { !managerWindow.isVisible }
         manager.refreshAfterEditorWrite(lifecycle: session.lifecycleID)

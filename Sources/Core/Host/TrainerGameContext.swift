@@ -170,6 +170,14 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         hostModel = model
         presentation = makePresentation(model)
         makePage = { AnyView(TrainerHostView(context: $0, model: model)) }
+        if descriptor.supportsSaveManagement {
+            toolWindows.makeSaveManagementAction = { [weak self] localization, theme in
+                .init(canOpen: { [weak self] in self?.canOpenSaveManagementFromHost == true },
+                      open: { [weak self] snapshotID in
+                          self?.openSaveManagement(localization: localization, theme: theme, snapshotID: snapshotID)
+                      })
+            }
+        }
         services.feedback.setIssueProvider(observing: model) { [weak model] in
             model?.hostCurrentIssues ?? []
         }
@@ -441,8 +449,9 @@ package class TrainerGameContext: ObservableObject, Identifiable {
 
     var canOpenSaveManagementFromHost: Bool { saveManagementUnavailableReason == nil }
 
-    func openSaveManagement(localization: TrainerLocalizationStore, theme: TrainerTheme) {
+    func openSaveManagement(localization: TrainerLocalizationStore, theme: TrainerTheme, snapshotID: String? = nil) {
         guard identity.descriptor.supportsSaveManagement, canOpenSaveManagementFromHost else { return }
+        saveManager.requestReveal(snapshotID: snapshotID)
         toolWindows.open(
             id: "host-save-management",
             title: localization.localized("host.saveManagement"),
@@ -450,7 +459,8 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             theme: theme
         ) {
             let editor = self.backupEditor(localization: localization, theme: theme)
-            return self.saveManager.windowContent(managedBackupEditor: editor)
+            let currentEditor = self.resolvedManagementCatalog(localization: localization, theme: theme)?.saveEditor
+            return self.saveManager.windowContent(managedBackupEditor: editor, currentEditor: currentEditor)
         }
     }
 

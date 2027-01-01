@@ -13,6 +13,7 @@ package struct TrainerSaveEditorView: View {
     @Environment(\.trainerTheme) private var theme
 
     @Environment(\.trainerCloseToolWindow) private var closeWindow
+    @Environment(\.trainerToolWindows) private var toolWindows
     @Environment(\.dismiss) private var dismiss
 
     package init(model: TrainerSaveEditorModel, titleKey: String = "host.saveEditor.title",
@@ -195,7 +196,8 @@ package struct TrainerSaveEditorView: View {
     }
 
     private var headerBar: some View {
-        TrainerSaveEditorWindowHeader(
+        let management = toolWindows.saveManagement
+        return TrainerSaveEditorWindowHeader(
             title: localization.string(titleKey),
             subtitle: model.source.map { $0.snapshotId ?? $0.relativePath },
             busy: model.busy || model.queryLoading,
@@ -204,6 +206,11 @@ package struct TrainerSaveEditorView: View {
             doneTitle: text("host.done"),
             doneEnabled: !model.busy,
             onRefresh: requestCurrentSourceRead,
+            backupTitle: management == nil ? nil : text("host.saveManagement"),
+            backupEnabled: !model.busy && management?.canOpen() == true,
+            onBackups: management.map { action in
+                { action.open(model.source?.snapshotId ?? model.snapshotID) }
+            },
             onDone: {
                 if let closeWindow { closeWindow() } else { dismiss() }
             }
@@ -530,9 +537,15 @@ package struct TrainerSaveEditorView: View {
                 .font(.caption2.monospaced())
                 .textSelection(.enabled)
             if let backup = receipt.previousSnapshotId {
-                Text(text("host.saveEditor.recoverableBackup") + ": " + backup)
-                    .font(.caption)
-                    .textSelection(.enabled)
+                let title = text("host.saveEditor.recoverableBackup") + ": " + backup
+                if let management = toolWindows.saveManagement {
+                    Button(title) { management.open(backup) }
+                        .buttonStyle(.link)
+                        .disabled(model.busy || !management.canOpen())
+                        .accessibilityIdentifier("trainer.save.revealBackup")
+                } else {
+                    Text(title).font(.caption).textSelection(.enabled)
+                }
             }
             Text(text(receipt.runtimeReloaded == true ? "host.saveEditor.runtimeReloaded" :
                       receipt.hot == true ? "host.saveEditor.hot" : "host.saveEditor.loadInGame"))

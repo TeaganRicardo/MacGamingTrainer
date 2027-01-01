@@ -121,13 +121,13 @@ extension TrainerWorkbenchSearchCatalog {
         return Self(query: query, placeholderKey: placeholderKey, emptyLabelKey: emptyLabelKey) { query, localization in
             let detail = localization.string(management.titleKey)
             var seen: Set<String> = []
-            let actions = source.groups.flatMap { group in group.actions.map { (group.id, $0) } }
-                .compactMap { groupID, action -> (result: Result, keys: [String])? in
+            let actions = source.groups.flatMap { group in group.actions.map { (group, $0) } }
+                .compactMap { group, action -> (result: Result, keys: [String])? in
                 let id = management.resultID(for: action.id)
                 guard seen.insert(id).inserted else { return nil }
                 let isAvailable = action.isEnabled
                 let result = Result(id: id, title: action.title, detail: detail, icon: action.icon,
-                    sectionID: management.sectionID, targetID: id, fallbackID: "management.group." + groupID,
+                    sectionID: management.sectionID, targetID: group.pageTargetID(for: action.id), fallbackID: "management.group." + group.id,
                     relevance: TrainerWorkbenchSearch.relevance(query, titles: [action.title] +
                         (action.searchTitleKey.map { key in TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) } } ?? [])),
                     isAvailable: isAvailable, canNavigate: true,
