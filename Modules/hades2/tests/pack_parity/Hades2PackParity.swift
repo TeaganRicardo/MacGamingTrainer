@@ -145,7 +145,9 @@ enum Hades2PackParity: MountedPackParityOwner {
             }
             journey.wait("four mounted metrics at 760 points") {
                 let fields = ids.compactMap { journey.field($0) }
-                guard fields.count == 4 else { return false }
+                guard fields.count == 4, let clip = fields[0].enclosingScrollView?.contentView,
+                      abs(clip.bounds.width - (theme.contentRegularWidth + 2 * theme.pagePadding)) <= 1,
+                      abs(journey.host.bounds.width - width) <= 1 else { return false }
                 let frames = fields.map { $0.convert($0.bounds,to:journey.host) }
                 return zip(frames,frames.dropFirst()).allSatisfy { abs($0.0.midY - $0.1.midY) < 8 && $0.0.maxX < $0.1.maxX }
             }
