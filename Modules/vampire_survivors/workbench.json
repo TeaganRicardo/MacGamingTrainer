@@ -1,0 +1,1097 @@
+{
+  "workbenchVersion": 1,
+  "session": {
+    "refresh": {"command": "status"},
+    "connect": {"command": "connect"},
+    "disconnect": {"command": "disconnect"},
+    "launch": {"command": "launch"},
+    "localDisconnect": {"command": "local_disconnect"},
+    "observedReadiness": true,
+    "disableAll": {"command": "disable_all"},
+    "localDisableAll": {"command": "local_disable_all"},
+    "quit": {"command": "quit"},
+    "localQuit": {"command": "local_quit"},
+    "restore": {"command": "restore_settings"},
+    "refreshAfterSaveRestore": true
+  },
+  "management": {
+    "profiles": {"help": "vampireSurvivors.profile.help"},
+    "diagnostics": {"help": "vampireSurvivors.diagnostics.help"},
+    "saveEditor": {
+      "icons": {"currencies": "coin", "powerups": "starBase", "eggs": "gem", "progression": "crown", "options": "controls"}
+    },
+    "maintenance": [
+      {
+        "id": "prepare",
+        "title": "vampireSurvivors.manage.prepare",
+        "icon": "hammer",
+        "action": {"command": "prepare"},
+        "confirm": "vampireSurvivors.manage.prepareHelp"
+      },
+      {
+        "id": "restore",
+        "title": "vampireSurvivors.manage.restore",
+        "icon": "undo",
+        "action": {"command": "restore"},
+        "confirm": "vampireSurvivors.manage.restoreHelp"
+      }
+    ]
+  },
+  "sections": [
+    {
+      "id": "values",
+      "title": "host.section.values",
+      "icon": "chart",
+      "groups": [
+        {
+          "kind": "metrics",
+          "metrics": [
+            {
+              "id": "health",
+              "style": "vital",
+              "title": "vampireSurvivors.metric.health",
+              "help": "vampireSurvivors.metric.health.help",
+              "icon": "heart",
+              "tint": "vitality",
+              "feature": "keepHealth",
+              "searchTerms": ["vampireSurvivors.search.health"],
+              "edit": {
+                "count": {"minimum": 1, "maximum": 9999999, "whole": false},
+                "action": {"command": "set_run_value", "params": {"field": "health"}, "valueParam": "value"}
+              },
+              "maximumEdit": {
+                "id": "maxHealth",
+                "title": "vampireSurvivors.metric.maxHealth",
+                "help": "vampireSurvivors.metric.maxHealth.help",
+                "count": {"minimum": 1, "maximum": 9999999, "whole": false},
+                "action": {"command": "set_run_value", "params": {"field": "maxHealth"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "level",
+              "title": "vampireSurvivors.metric.level",
+              "help": "vampireSurvivors.metric.level.help",
+              "icon": "level",
+              "tint": "tempo",
+              "edit": {
+                "count": {"minimum": 1, "maximum": 999999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "level"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "coins",
+              "title": "vampireSurvivors.metric.coins",
+              "help": "vampireSurvivors.metric.coins.help",
+              "icon": "coin",
+              "tint": "currency",
+              "feature": "infiniteGold",
+              "searchTerms": ["vampireSurvivors.search.coins"],
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999999999999, "whole": true},
+                "action": {"command": "set_profile_value", "params": {"field": "coins"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "stageTime",
+              "style": "clock",
+              "title": "vampireSurvivors.metric.stageTime",
+              "help": "vampireSurvivors.metric.stageTime.help",
+              "icon": "timer",
+              "tint": "duration",
+              "feature": "freezeStageTimer",
+              "searchTerms": ["vampireSurvivors.search.stageTime"],
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "stageTime"}, "valueParam": "value"}
+              }
+            }
+          ]
+        },
+        {
+          "kind": "metrics",
+          "collapsed": true,
+          "metrics": [
+            {
+              "id": "xp",
+              "title": "vampireSurvivors.metric.xp",
+              "help": "vampireSurvivors.metric.xp.help",
+              "icon": "crystals",
+              "tint": "energy",
+              "searchTerms": ["vampireSurvivors.search.xp"],
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999999999, "whole": false},
+                "action": {"command": "set_run_value", "params": {"field": "xp"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "runCoins",
+              "title": "vampireSurvivors.metric.runCoins",
+              "help": "vampireSurvivors.metric.runCoins.help",
+              "icon": "coinStacks",
+              "tint": "economy",
+              "searchTerms": ["vampireSurvivors.search.coins"],
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999999999999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "runCoins"}, "valueParam": "value"}
+              }
+            },
+            {"id": "kills", "title": "vampireSurvivors.metric.kills", "help": "vampireSurvivors.metric.kills.help", "icon": "skull", "tint": "impact"},
+            {
+              "id": "adventureStars",
+              "title": "vampireSurvivors.metric.adventureStars",
+              "help": "vampireSurvivors.metric.adventureStars.help",
+              "icon": "sharpStar",
+              "tint": "chance",
+              "searchTerms": ["vampireSurvivors.search.adventureStars"],
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999999, "whole": true},
+                "action": {"command": "set_profile_value", "params": {"field": "adventureStars"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "revivals",
+              "title": "vampireSurvivors.metric.revivals",
+              "help": "vampireSurvivors.metric.revivals.help",
+              "icon": "spark",
+              "tint": "recovery",
+              "feature": "keepRevivals",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "revivals"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "rerolls",
+              "title": "vampireSurvivors.metric.rerolls",
+              "help": "vampireSurvivors.metric.rerolls.help",
+              "icon": "dice",
+              "tint": "chance",
+              "feature": "keepRerolls",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "rerolls"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "skips",
+              "title": "vampireSurvivors.metric.skips",
+              "help": "vampireSurvivors.metric.skips.help",
+              "icon": "skip",
+              "tint": "tempo",
+              "feature": "keepSkips",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "skips"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "banishes",
+              "title": "vampireSurvivors.metric.banishes",
+              "help": "vampireSurvivors.metric.banishes.help",
+              "icon": "prune",
+              "tint": "resistance",
+              "feature": "keepBanishes",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "banishes"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "damageMultiplier",
+              "style": "percent",
+              "title": "vampireSurvivors.metric.damageMultiplier",
+              "help": "vampireSurvivors.metric.damageMultiplier.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "burst",
+              "tint": "impact",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_multiplier", "params": {"multiplier": "damageMultiplier"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "xpMultiplier",
+              "style": "percent",
+              "title": "vampireSurvivors.metric.xpMultiplier",
+              "help": "vampireSurvivors.metric.xpMultiplier.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "gem",
+              "tint": "energy",
+              "searchTerms": ["vampireSurvivors.search.xp"],
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_multiplier", "params": {"multiplier": "xpMultiplier"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "coinMultiplier",
+              "style": "percent",
+              "title": "vampireSurvivors.metric.coinMultiplier",
+              "help": "vampireSurvivors.metric.coinMultiplier.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "addCrystal",
+              "tint": "currency",
+              "searchTerms": ["vampireSurvivors.search.coins"],
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_multiplier", "params": {"multiplier": "coinMultiplier"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "enemySpeedMultiplier",
+              "style": "percent",
+              "title": "vampireSurvivors.metric.enemySpeedMultiplier",
+              "help": "vampireSurvivors.metric.enemySpeedMultiplier.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "enemyBurst",
+              "tint": "resistance",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 0, "maximum": 500, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_multiplier", "params": {"multiplier": "enemySpeedMultiplier"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "might",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.might",
+              "help": "vampireSurvivors.stat.might.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "hit",
+              "tint": "impact",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "might"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "area",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.area",
+              "help": "vampireSurvivors.stat.area.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "wideField",
+              "tint": "area",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 5000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "area"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "projectileSpeed",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.projectileSpeed",
+              "help": "vampireSurvivors.stat.projectileSpeed.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "comet",
+              "tint": "tempo",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 5000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "projectileSpeed"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "duration",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.duration",
+              "help": "vampireSurvivors.stat.duration.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "moonCharge",
+              "tint": "duration",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 5000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "duration"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "amount",
+              "style": "stat",
+              "title": "vampireSurvivors.stat.amount",
+              "help": "vampireSurvivors.stat.amount.help",
+              "icon": "charges",
+              "tint": "impact",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 99, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "amount"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "cooldown",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.cooldown",
+              "help": "vampireSurvivors.stat.cooldown.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "bolt",
+              "tint": "tempo",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 1, "maximum": 500, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "cooldown"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "armor",
+              "style": "stat",
+              "title": "vampireSurvivors.stat.armor",
+              "help": "vampireSurvivors.stat.armor.help",
+              "icon": "medicalShield",
+              "tint": "protection",
+              "edit": {
+                "count": {"minimum": -999, "maximum": 9999, "whole": false},
+                "action": {"command": "set_run_value", "params": {"field": "armor"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "recovery",
+              "style": "stat",
+              "unit": "perSecond",
+              "title": "vampireSurvivors.stat.recovery",
+              "help": "vampireSurvivors.stat.recovery.help",
+              "icon": "drops",
+              "tint": "recovery",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 9999, "whole": false},
+                "action": {"command": "set_run_value", "params": {"field": "recovery"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "moveSpeed",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.moveSpeed",
+              "help": "vampireSurvivors.stat.moveSpeed.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "shoe",
+              "tint": "mobility",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 2000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "moveSpeed"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "magnet",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.magnet",
+              "help": "vampireSurvivors.stat.magnet.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "field",
+              "tint": "reach",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "magnet"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "luck",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.luck",
+              "help": "vampireSurvivors.stat.luck.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "starBase",
+              "tint": "chance",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 0, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "luck"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "growth",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.growth",
+              "help": "vampireSurvivors.stat.growth.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "sprout",
+              "tint": "energy",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "growth"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "greed",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.greed",
+              "help": "vampireSurvivors.stat.greed.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "chest",
+              "tint": "currency",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "greed"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "curse",
+              "style": "percent",
+              "title": "vampireSurvivors.stat.curse",
+              "help": "vampireSurvivors.stat.curse.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "mask",
+              "tint": "resistance",
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 0, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_run_value", "params": {"field": "curse"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "charm",
+              "style": "stat",
+              "title": "vampireSurvivors.stat.charm",
+              "help": "vampireSurvivors.stat.charm.help",
+              "icon": "people",
+              "tint": "charge",
+              "edit": {
+                "count": {"minimum": 0, "maximum": 9999, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "charm"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "defang",
+              "style": "stat",
+              "title": "vampireSurvivors.stat.defang",
+              "help": "vampireSurvivors.stat.defang.help",
+              "icon": "brokenMask",
+              "tint": "evasion",
+              "edit": {
+                "percent": {"meaning": "absoluteProbability", "minimum": 0, "maximum": 100, "step": 1, "factor": true},
+                "action": {"command": "set_run_value", "params": {"field": "defang"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "stageTimerSpeed",
+              "style": "percent",
+              "title": "vampireSurvivors.metric.stageTimerSpeed",
+              "help": "vampireSurvivors.metric.stageTimerSpeed.help",
+              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
+              "icon": "hourglass",
+              "tint": "duration",
+              "searchTerms": ["vampireSurvivors.search.stageTime"],
+              "edit": {
+                "percent": {"meaning": "relativeScale", "minimum": 0, "maximum": 1000, "step": 1, "factor": true, "reset": 1},
+                "action": {"command": "set_multiplier", "params": {"multiplier": "stageTimerSpeed"}, "valueParam": "value"}
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "common",
+      "title": "host.section.common",
+      "icon": "bolt",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "invincibility",
+              "title": "vampireSurvivors.feature.invincibility",
+              "help": "vampireSurvivors.feature.invincibility.help",
+              "icon": "shield",
+              "shortcut": true,
+              "searchTerms": ["vampireSurvivors.search.health"],
+              "action": {"command": "set_toggle", "params": {"feature": "invincibility"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "keepHealth",
+              "title": "vampireSurvivors.feature.keepHealth",
+              "help": "vampireSurvivors.feature.keepHealth.help",
+              "icon": "heart",
+              "shortcut": true,
+              "searchTerms": ["vampireSurvivors.search.health"],
+              "action": {"command": "set_toggle", "params": {"feature": "keepHealth"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "infiniteGold",
+              "title": "vampireSurvivors.feature.infiniteGold",
+              "help": "vampireSurvivors.feature.infiniteGold.help",
+              "icon": "coin",
+              "shortcut": true,
+              "searchTerms": ["vampireSurvivors.search.coins"],
+              "action": {"command": "set_toggle", "params": {"feature": "infiniteGold"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "noWeaponCooldown",
+              "title": "vampireSurvivors.feature.noWeaponCooldown",
+              "help": "vampireSurvivors.feature.noWeaponCooldown.help",
+              "icon": "timerOff",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "noWeaponCooldown"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "oneHitKill",
+              "title": "vampireSurvivors.feature.oneHitKill",
+              "help": "vampireSurvivors.feature.oneHitKill.help",
+              "icon": "slashes",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "oneHitKill"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "freezeEnemies",
+              "title": "vampireSurvivors.feature.freezeEnemies",
+              "help": "vampireSurvivors.feature.freezeEnemies.help",
+              "icon": "pause",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "freezeEnemies"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "keepRevivals",
+              "title": "vampireSurvivors.feature.keepRevivals",
+              "help": "vampireSurvivors.feature.keepRevivals.help",
+              "icon": "spark",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "keepRevivals"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "freezeStageTimer",
+              "title": "vampireSurvivors.feature.freezeStageTimer",
+              "help": "vampireSurvivors.feature.freezeStageTimer.help",
+              "icon": "hourglass",
+              "shortcut": true,
+              "searchTerms": ["vampireSurvivors.search.stageTime"],
+              "action": {"command": "set_toggle", "params": {"feature": "freezeStageTimer"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "bestTreasure",
+              "title": "vampireSurvivors.feature.bestTreasure",
+              "help": "vampireSurvivors.feature.bestTreasure.help",
+              "icon": "chest",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "bestTreasure"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "quickTreasureAnim",
+              "title": "vampireSurvivors.feature.quickTreasureAnim",
+              "help": "vampireSurvivors.feature.quickTreasureAnim.help",
+              "icon": "bolt",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "quickTreasureAnim"}, "valueParam": "value"}
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "speed",
+              "id": "gameSpeed",
+              "title": "vampireSurvivors.feature.gameSpeed",
+              "help": "vampireSurvivors.feature.gameSpeed.help",
+              "icon": "speedometer",
+              "searchTerms": ["vampireSurvivors.search.speed"],
+              "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 500, "step": 1, "factor": true, "reset": 1},
+              "action": {"command": "set_game_speed", "valueParam": "value"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "run",
+      "title": "vampireSurvivors.section.run",
+      "icon": "flag",
+      "groups": [
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "triggerLevelUp",
+              "title": "vampireSurvivors.action.triggerLevelUp",
+              "help": "vampireSurvivors.action.triggerLevelUp.help",
+              "icon": "level",
+              "button": "vampireSurvivors.button.levelUp",
+              "shortcut": true,
+              "action": {"command": "run_action", "params": {"action": "triggerLevelUp"}}
+            },
+            {
+              "kind": "action",
+              "id": "triggerVacuum",
+              "title": "vampireSurvivors.action.triggerVacuum",
+              "help": "vampireSurvivors.action.triggerVacuum.help",
+              "icon": "field",
+              "button": "vampireSurvivors.button.collect",
+              "shortcut": true,
+              "action": {"command": "run_action", "params": {"action": "triggerVacuum"}}
+            },
+            {
+              "kind": "action",
+              "id": "clearEnemies",
+              "title": "vampireSurvivors.action.clearEnemies",
+              "help": "vampireSurvivors.action.clearEnemies.help",
+              "icon": "clean",
+              "button": "vampireSurvivors.button.clear",
+              "shortcut": true,
+              "action": {"command": "run_action", "params": {"action": "clearEnemies"}}
+            },
+            {
+              "kind": "action",
+              "id": "triggerGoldFever",
+              "title": "vampireSurvivors.action.triggerGoldFever",
+              "help": "vampireSurvivors.action.triggerGoldFever.help",
+              "icon": "flame",
+              "button": "vampireSurvivors.button.trigger",
+              "shortcut": true,
+              "action": {"command": "run_action", "params": {"action": "triggerGoldFever"}}
+            },
+            {
+              "kind": "action",
+              "id": "triggerGoldFinger",
+              "title": "vampireSurvivors.action.triggerGoldFinger",
+              "help": "vampireSurvivors.action.triggerGoldFinger.help",
+              "icon": "crown",
+              "button": "vampireSurvivors.button.trigger",
+              "shortcut": true,
+              "action": {"command": "run_action", "params": {"action": "triggerGoldFinger"}}
+            },
+            {
+              "kind": "action",
+              "id": "openMerchant",
+              "title": "vampireSurvivors.action.openMerchant",
+              "help": "vampireSurvivors.action.openMerchant.help",
+              "icon": "exchange",
+              "button": "vampireSurvivors.button.open",
+              "shortcut": true,
+              "action": {"command": "run_action", "params": {"action": "openMerchant"}}
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "spawnTreasureChest",
+              "title": "vampireSurvivors.action.spawnTreasureChest",
+              "help": "vampireSurvivors.action.spawnTreasureChest.help",
+              "icon": "chest",
+              "button": "vampireSurvivors.button.generate",
+              "shortcut": true,
+              "retainsSelection": true,
+              "inputs": [
+                {"kind": "choice", "id": "chestKind", "title": "vampireSurvivors.input.chestKind", "param": "chest"}
+              ],
+              "action": {"command": "spawn_treasure"}
+            },
+            {
+              "kind": "action",
+              "id": "spawnPickup",
+              "title": "vampireSurvivors.action.spawnPickup",
+              "help": "vampireSurvivors.action.spawnPickup.help",
+              "icon": "gift",
+              "button": "vampireSurvivors.button.generate",
+              "shortcut": true,
+              "retainsSelection": true,
+              "inputs": [
+                {"kind": "choice", "id": "pickupChoice", "title": "vampireSurvivors.input.pickupChoice", "param": "pickup"}
+              ],
+              "action": {"command": "spawn_pickup"}
+            },
+            {
+              "kind": "action",
+              "id": "triggerRandomEvent",
+              "title": "vampireSurvivors.action.triggerRandomEvent",
+              "help": "vampireSurvivors.action.triggerRandomEvent.help",
+              "icon": "dice",
+              "button": "vampireSurvivors.button.trigger",
+              "shortcut": true,
+              "retainsSelection": true,
+              "inputs": [
+                {"kind": "choice", "id": "eventChoice", "title": "vampireSurvivors.input.eventChoice", "param": "event", "sorted": true}
+              ],
+              "action": {"command": "trigger_random_event"}
+            }
+          ]
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "toggle",
+              "id": "keepRerolls",
+              "title": "vampireSurvivors.feature.keepRerolls",
+              "help": "vampireSurvivors.feature.keepRerolls.help",
+              "icon": "dice",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "keepRerolls"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "keepSkips",
+              "title": "vampireSurvivors.feature.keepSkips",
+              "help": "vampireSurvivors.feature.keepSkips.help",
+              "icon": "skip",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "keepSkips"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "keepBanishes",
+              "title": "vampireSurvivors.feature.keepBanishes",
+              "help": "vampireSurvivors.feature.keepBanishes.help",
+              "icon": "prune",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "keepBanishes"}, "valueParam": "value"}
+            },
+            {
+              "kind": "toggle",
+              "id": "preventWhiteHand",
+              "title": "vampireSurvivors.feature.preventWhiteHand",
+              "help": "vampireSurvivors.feature.preventWhiteHand.help",
+              "icon": "skull",
+              "shortcut": true,
+              "action": {"command": "set_toggle", "params": {"feature": "preventWhiteHand"}, "valueParam": "value"}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "equipment",
+      "title": "vampireSurvivors.section.equipment",
+      "icon": "slashes",
+      "groups": [
+        {
+          "kind": "metrics",
+          "columns": 2,
+          "metrics": [
+            {
+              "id": "maxWeaponSlots",
+              "title": "vampireSurvivors.metric.maxWeaponSlots",
+              "help": "vampireSurvivors.metric.maxWeaponSlots.help",
+              "icon": "slashes",
+              "tint": "capacity",
+              "edit": {
+                "count": {"minimum": 1, "maximum": 20, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "maxWeaponSlots"}, "valueParam": "value"}
+              }
+            },
+            {
+              "id": "maxPassiveSlots",
+              "title": "vampireSurvivors.metric.maxPassiveSlots",
+              "help": "vampireSurvivors.metric.maxPassiveSlots.help",
+              "icon": "armor",
+              "tint": "capacity",
+              "edit": {
+                "count": {"minimum": 1, "maximum": 20, "whole": true},
+                "action": {"command": "set_run_value", "params": {"field": "maxPassiveSlots"}, "valueParam": "value"}
+              }
+            }
+          ]
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "equipmentEditor",
+            "title": "vampireSurvivors.editor.equipment",
+            "icon": "controls",
+            "searchInput": "equippedItem",
+            "inputs": [
+              {"kind": "choice", "id": "equippedItem", "title": "vampireSurvivors.input.equippedItem", "param": "instance", "retainChoice": true},
+              {
+                "kind": "number",
+                "id": "equippedLevel",
+                "title": "vampireSurvivors.input.level",
+                "param": "level",
+                "count": {"minimum": 1, "maximum": 99, "whole": true},
+                "dependsOn": "equippedItem"
+              }
+            ],
+            "actions": [
+              {
+                "id": "setEquipmentLevel",
+                "button": "vampireSurvivors.button.apply",
+                "help": "vampireSurvivors.action.setEquipmentLevel.help",
+                "action": {"command": "set_equipment_level"},
+                "inputIDs": ["equippedItem", "equippedLevel"],
+                "subject": "equippedItem",
+                "changes": ["equippedLevel"]
+              },
+              {
+                "id": "maxEquipmentLevel",
+                "button": "vampireSurvivors.button.maxLevel",
+                "help": "vampireSurvivors.action.maxEquipmentLevel.help",
+                "action": {"command": "max_equipment_level"},
+                "inputIDs": ["equippedItem"],
+                "subject": "equippedItem"
+              },
+              {
+                "id": "removeEquipment",
+                "button": "vampireSurvivors.button.remove",
+                "help": "vampireSurvivors.action.removeEquipment.help",
+                "action": {"command": "remove_equipment"},
+                "inputIDs": ["equippedItem"],
+                "subject": "equippedItem",
+                "destructive": true
+              }
+            ],
+            "layout": {
+              "header": ["equippedItem"],
+              "rows": [
+                ["equippedLevel", "setEquipmentLevel", "maxEquipmentLevel", "removeEquipment"]
+              ]
+            }
+          }
+        },
+        {
+          "kind": "acquisition",
+          "row": {
+            "kind": "action",
+            "id": "acquireEquipment",
+            "title": "vampireSurvivors.action.acquireEquipment",
+            "help": "vampireSurvivors.action.acquireEquipment.help",
+            "icon": "gift",
+            "button": "vampireSurvivors.button.acquire",
+            "inputs": [
+              {
+                "kind": "number",
+                "id": "acquireLevel",
+                "title": "vampireSurvivors.input.level",
+                "param": "level",
+                "count": {"minimum": 1, "maximum": 9, "whole": true}
+              },
+              {"kind": "choice", "id": "acquireItem", "title": "vampireSurvivors.input.acquireItem", "param": "item", "sorted": true}
+            ],
+            "action": {"command": "acquire_equipment"}
+          }
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "grantArcana",
+              "title": "vampireSurvivors.action.grantArcana",
+              "help": "vampireSurvivors.action.grantArcana.help",
+              "icon": "tablet",
+              "button": "vampireSurvivors.button.acquire",
+              "retainsSelection": true,
+              "inputs": [
+                {"kind": "choice", "id": "arcanaChoice", "title": "vampireSurvivors.input.arcanaChoice", "param": "arcana"}
+              ],
+              "action": {"command": "grant_arcana"}
+            },
+            {
+              "kind": "action",
+              "id": "openArcanaSelection",
+              "title": "vampireSurvivors.action.openArcanaSelection",
+              "help": "vampireSurvivors.action.openArcanaSelection.help",
+              "icon": "twinStars",
+              "button": "vampireSurvivors.button.open",
+              "action": {"command": "run_action", "params": {"action": "openArcanaSelection"}}
+            },
+            {
+              "kind": "action",
+              "id": "openSurvarotSelection",
+              "title": "vampireSurvivors.action.openSurvarotSelection",
+              "help": "vampireSurvivors.action.openSurvarotSelection.help",
+              "icon": "pattern",
+              "button": "vampireSurvivors.button.open",
+              "action": {"command": "run_action", "params": {"action": "openSurvarotSelection"}}
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "progression",
+      "title": "vampireSurvivors.section.progression",
+      "icon": "crown",
+      "groups": [
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "powerUpEditor",
+            "title": "vampireSurvivors.editor.powerUp",
+            "icon": "starBase",
+            "searchInput": "powerUpSubject",
+            "inputs": [
+              {"kind": "choice", "id": "powerUpSubject", "title": "vampireSurvivors.input.powerUpSubject", "param": "powerup", "retainChoice": true},
+              {
+                "kind": "number",
+                "id": "powerUpRank",
+                "title": "vampireSurvivors.input.rank",
+                "param": "rank",
+                "count": {"minimum": 0, "maximum": 10, "whole": true},
+                "dependsOn": "powerUpSubject"
+              }
+            ],
+            "actions": [
+              {
+                "id": "setPowerUpRank",
+                "button": "vampireSurvivors.button.apply",
+                "help": "vampireSurvivors.action.setPowerUpRank.help",
+                "action": {"command": "set_powerup_rank"},
+                "inputIDs": ["powerUpSubject", "powerUpRank"],
+                "subject": "powerUpSubject",
+                "changes": ["powerUpRank"]
+              },
+              {
+                "id": "maxPowerUpRank",
+                "button": "vampireSurvivors.button.maxLevel",
+                "help": "vampireSurvivors.action.maxPowerUpRank.help",
+                "action": {"command": "max_powerup_rank"},
+                "inputIDs": ["powerUpSubject"],
+                "subject": "powerUpSubject"
+              }
+            ],
+            "layout": {"header": ["powerUpSubject"], "rows": [["powerUpRank", "setPowerUpRank", "maxPowerUpRank"]]}
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "goldenEggEditor",
+            "title": "vampireSurvivors.editor.goldenEggs",
+            "icon": "gem",
+            "searchInput": "eggCharacter",
+            "inputs": [
+              {"kind": "choice", "id": "eggCharacter", "title": "vampireSurvivors.input.eggCharacter", "param": "character", "retainChoice": true},
+              {
+                "kind": "number",
+                "id": "eggAddCount",
+                "title": "vampireSurvivors.input.eggAddCount",
+                "param": "amount",
+                "count": {"minimum": 1, "maximum": 1000000, "whole": true},
+                "dependsOn": "eggCharacter"
+              }
+            ],
+            "actions": [
+              {
+                "id": "addGoldenEggs",
+                "button": "vampireSurvivors.button.add",
+                "help": "vampireSurvivors.action.addGoldenEggs.help",
+                "action": {"command": "add_golden_eggs"},
+                "inputIDs": ["eggCharacter", "eggAddCount"],
+                "subject": "eggCharacter"
+              },
+              {
+                "id": "clearCharacterEggs",
+                "button": "vampireSurvivors.button.clearEggs",
+                "help": "vampireSurvivors.action.clearCharacterEggs.help",
+                "action": {"command": "clear_character_eggs"},
+                "inputIDs": ["eggCharacter"],
+                "subject": "eggCharacter",
+                "destructive": true
+              }
+            ],
+            "layout": {"header": ["eggCharacter"], "rows": [["eggAddCount", "addGoldenEggs", "clearCharacterEggs"]]}
+          }
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "singleUnlockEditor",
+            "title": "vampireSurvivors.editor.singleUnlock",
+            "icon": "unlock",
+            "searchInput": "unlockTarget",
+            "inputs": [
+              {"kind": "choice", "id": "unlockCategory", "title": "vampireSurvivors.input.unlockCategory", "param": "category"},
+              {
+                "kind": "choice",
+                "id": "unlockTarget",
+                "title": "vampireSurvivors.input.unlockTarget",
+                "param": "target",
+                "dependsOn": "unlockCategory"
+              }
+            ],
+            "actions": [
+              {
+                "id": "unlockSingle",
+                "button": "vampireSurvivors.button.unlock",
+                "help": "vampireSurvivors.action.unlockSingle.help",
+                "action": {"command": "unlock_single"},
+                "inputIDs": ["unlockCategory", "unlockTarget"],
+                "subject": "unlockTarget"
+              }
+            ],
+            "layout": {"header": [], "rows": [["unlockCategory", "unlockTarget", "unlockSingle"]]}
+          }
+        },
+        {
+          "kind": "rows",
+          "rows": [
+            {
+              "kind": "action",
+              "id": "maxAllPowerUps",
+              "title": "vampireSurvivors.action.maxAllPowerUps",
+              "help": "vampireSurvivors.action.maxAllPowerUps.help",
+              "icon": "starBase",
+              "button": "vampireSurvivors.button.maxAll",
+              "confirmation": {"title": "vampireSurvivors.action.maxAllPowerUps", "message": "vampireSurvivors.confirm.maxAllPowerUps"},
+              "action": {"command": "max_all_powerups"}
+            },
+            {
+              "kind": "action",
+              "id": "unlockAllCharacters",
+              "title": "vampireSurvivors.action.unlockAllCharacters",
+              "help": "vampireSurvivors.action.unlockAllCharacters.help",
+              "icon": "people",
+              "button": "vampireSurvivors.button.unlockAll",
+              "confirmation": {"title": "vampireSurvivors.action.unlockAllCharacters", "message": "vampireSurvivors.confirm.unlockAllCharacters"},
+              "action": {"command": "bulk_progression", "params": {"category": "characters"}}
+            },
+            {
+              "kind": "action",
+              "id": "unlockAllStages",
+              "title": "vampireSurvivors.action.unlockAllStages",
+              "help": "vampireSurvivors.action.unlockAllStages.help",
+              "icon": "map",
+              "button": "vampireSurvivors.button.unlockAll",
+              "confirmation": {"title": "vampireSurvivors.action.unlockAllStages", "message": "vampireSurvivors.confirm.unlockAllStages"},
+              "action": {"command": "bulk_progression", "params": {"category": "stages"}}
+            },
+            {
+              "kind": "action",
+              "id": "unlockAllWeapons",
+              "title": "vampireSurvivors.action.unlockAllWeapons",
+              "help": "vampireSurvivors.action.unlockAllWeapons.help",
+              "icon": "slashes",
+              "button": "vampireSurvivors.button.unlockAll",
+              "confirmation": {"title": "vampireSurvivors.action.unlockAllWeapons", "message": "vampireSurvivors.confirm.unlockAllWeapons"},
+              "action": {"command": "bulk_progression", "params": {"category": "weapons"}}
+            },
+            {
+              "kind": "action",
+              "id": "unlockAllArcanas",
+              "title": "vampireSurvivors.action.unlockAllArcanas",
+              "help": "vampireSurvivors.action.unlockAllArcanas.help",
+              "icon": "twinStars",
+              "button": "vampireSurvivors.button.unlockAll",
+              "confirmation": {"title": "vampireSurvivors.action.unlockAllArcanas", "message": "vampireSurvivors.confirm.unlockAllArcanas"},
+              "action": {"command": "bulk_progression", "params": {"category": "arcanas"}}
+            },
+            {
+              "kind": "action",
+              "id": "unlockAllCollection",
+              "title": "vampireSurvivors.action.unlockAllCollection",
+              "help": "vampireSurvivors.action.unlockAllCollection.help",
+              "icon": "book",
+              "button": "vampireSurvivors.button.unlockAll",
+              "confirmation": {"title": "vampireSurvivors.action.unlockAllCollection", "message": "vampireSurvivors.confirm.unlockAllCollection"},
+              "action": {"command": "bulk_progression", "params": {"category": "collection"}}
+            },
+            {
+              "kind": "action",
+              "id": "unlockAllSecrets",
+              "title": "vampireSurvivors.action.unlockAllSecrets",
+              "help": "vampireSurvivors.action.unlockAllSecrets.help",
+              "icon": "key",
+              "button": "vampireSurvivors.button.unlockAll",
+              "confirmation": {"title": "vampireSurvivors.action.unlockAllSecrets", "message": "vampireSurvivors.confirm.unlockAllSecrets"},
+              "action": {"command": "bulk_progression", "params": {"category": "secrets"}}
+            }
+          ]
+        }
+      ]
+    },
+    {"id": "management", "title": "host.section.management", "icon": "settings", "separated": true, "groups": [{"kind": "management"}]}
+  ]
+}

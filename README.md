@@ -1,6 +1,6 @@
 # MacGamingTrainer
 
-MacGamingTrainer is a native macOS trainer host with game-specific modules. The Core App built from this branch contains no game Worker. Install independently built **Hades II**, **Hades**, **Dead Cells**, **DAVE THE DIVER**, **Lies of P**, and **Demonic Mahjong** packs and select them from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
+MacGamingTrainer is a native macOS trainer host with game-specific modules. The Core App built from this branch contains no game Worker. Install independently built **Hades II**, **Hades**, **Dead Cells**, **DAVE THE DIVER**, **Lies of P**, **Demonic Mahjong**, and **Vampire Survivors** packs and select them from the left sidebar. Switching the displayed game keeps other game contexts connected, with their pending operations and tool windows intact. Only the displayed trainer responds to global shortcuts.
 
 ## Download and system requirements
 
@@ -58,6 +58,10 @@ The independent Lies of P pack supports the native arm64 Steam build declared in
 ## Demonic Mahjong
 
 The independent Demonic Mahjong pack supports the native arm64 Steam build declared in [module.json](Modules/demonic_mahjong/module.json) (0.2.75, Steam build 26865333). Connect to a compatible game; if its executable signature prevents attachment, use Prepare while the game is stopped. Offline Save editing targets the Steam JSON slots with stopped-game ownership, and reusable preferences (guards, multipliers, and game speed) can be configured before connecting. See the [supported-build evidence](Modules/demonic_mahjong/evidence/0.2.75-26865333/identity.md) and [feature inventory](Modules/demonic_mahjong/evidence/functions.md) for scope and verification boundaries.
+
+## Vampire Survivors
+
+The independent Vampire Survivors pack supports the native arm64 Steam build declared in [module.json](Modules/vampire_survivors/module.json) (1.17.129, Steam build 27500607), in local play. Connect to a compatible game; if its executable signature prevents attachment, use Prepare while the game is stopped. Switches, multipliers and Game Speed can be set before connecting, and the Save Editor edits the Steam save slots while the game is stopped. See the [supported-build evidence](Modules/vampire_survivors/evidence/1.17.129-27500607/identity.md) and [feature inventory](Modules/vampire_survivors/evidence/functions.md) for scope and verification boundaries.
 
 ## Build
 

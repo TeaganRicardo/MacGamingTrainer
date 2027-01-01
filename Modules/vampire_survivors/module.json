@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "id": "vampire_survivors",
+  "displayName": "Vampire Survivors",
+  "packVersion": "1.0.0",
+  "protocolVersion": 1,
+  "commandContract": {
+    "metadata": "commands.json",
+    "enumName": "VampireSurvivorsCommand",
+    "portableNumericTest": "test_vampire_survivors_workbench.py",
+    "defaultTimeoutSeconds": 6.0
+  },
+  "buildRequirements": {
+    "swiftWorker": true,
+    "architectures": [
+      "arm64"
+    ],
+    "minimumMacOS": "26.0",
+    "debuggerEntitlement": true,
+    "entitlements": "signing/trainer-entitlements.plist"
+  },
+  "targetApplication": {
+    "processName": "Vampire Survivors",
+    "executablePathSuffix": "Vampire_Survivors.app/Contents/MacOS/Vampire Survivors",
+    "bundleIdentifier": "com.poncle.VampireSurvivors"
+  },
+  "steamAppId": "1794680",
+  "hostCapabilities": {
+    "recoversLostOutcomes": true,
+    "quitResetSettingsPaths": [],
+    "presentationKeyPrefix": "vampireSurvivors.",
+    "sidebarIconResource": "SidebarIcon.icns",
+    "workbench": "workbench.json"
+  },
+  "appResources": [
+    {
+      "source": "workbench.json",
+      "destination": "workbench.json"
+    },
+    {
+      "source": "presentation/Localization/vampire_survivors.en.json",
+      "destination": "vampire_survivors.en.json"
+    },
+    {
+      "source": "presentation/Localization/vampire_survivors.zh-CN.json",
+      "destination": "vampire_survivors.zh-CN.json"
+    },
+    {
+      "source": "presentation/SidebarIcon.icns",
+      "destination": "SidebarIcon.icns"
+    },
+    {
+      "source": "@supportedBuild/installed_source_hashes.json",
+      "destination": "vampire_survivors.installed_source_hashes.json"
+    },
+    {
+      "source": "@supportedBuild/game_catalog.json",
+      "destination": "vampire_survivors.game_catalog.json"
+    }
+  ],
+  "supportedBuild": {
+    "architecture": "arm64",
+    "buildVersion": "1.17.129",
+    "steamBuildID": "27500607",
+    "uuid": "81CD688D-8CAF-3FD5-8203-95FCBB1E6F82",
+    "originalExecutableSHA256": "2c24f1313d5195d915bf1fe784d79fa09b7a086ce5e1bb9b54fc5b1072bf63c6",
+    "referenceDirectory": "evidence/1.17.129-27500607",
+    "nativeUUIDHeader": "native/SupportedBuildIdentity.h"
+  },
+  "nativeLibraries": [
+    {
+      "source": "native/CommandMailbox.c",
+      "filename": "libMGTVampireSurvivors.dylib",
+      "architectures": [
+        "arm64"
+      ]
+    }
+  ],
+  "saveManagement": {
+    "roots": [
+      {
+        "id": "steam",
+        "path": "~/Library/Application Support/Steam/userdata",
+        "include": [
+          "[0-9]*/1794680/remote/SaveData*"
+        ]
+      }
+    ],
+    "hotBackup": false,
+    "restorePolicy": "stoppedOnly",
+    "stagedRestore": false
+  }
+}
