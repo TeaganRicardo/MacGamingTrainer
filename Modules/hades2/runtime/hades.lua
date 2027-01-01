@@ -36,32 +36,10 @@ if __MacGamingTrainerV1 == nil then
   local M = {
     version = 1, revision = residentRevision,
     retainsPendingActions = true,
-    -- BEGIN GENERATED DURABLE FEATURE STATE
-    damageMultiplier = 1,
-    moneyMultiplier = 2,
-    resourceMultiplier = 2,
-    -- END GENERATED DURABLE FEATURE STATE
     damageMultiplierLocked = false,
     -- true means force one currently eligible special boon into the native pool.
     boonRarityTarget = "Heroic", boonForceLegendary = false, boonForceDuo = false,
     nextOccurrenceTarget = nil, nextOccurrenceToken = nil, lastConsumedNextOccurrenceToken = nil,
-    -- BEGIN GENERATED DURABLE DESIRED FEATURES
-    desiredFeatures = {
-      invincibility = false,
-      infiniteHealth = false,
-      infiniteMana = false,
-      infiniteMoney = false,
-      infiniteRerolls = false,
-      instantCastCooldown = false,
-      hexAlwaysReady = false,
-      infiniteAmmo = false,
-      autoMiniGames = false,
-      boonRarityEnabled = false,
-      forceEnableRerolls = false,
-      moneyMultiplierEnabled = false,
-      resourceMultiplierEnabled = false,
-    },
-    -- END GENERATED DURABLE DESIRED FEATURES
     biomeTimerFrozen = false,
     resourceLocks = {}, vitalLocks = {}, elementLocks = {}, statTargets = {}, statLocks = {}, statRuntime = {}, hooks = {}, featureErrors = {}, gatheringProbabilities = {},
     catalogCache = {}, specialChoiceOpens = {}, specialChoiceRun = nil,
@@ -73,6 +51,22 @@ if __MacGamingTrainerV1 == nil then
     -- intentionally neither saved nor carried across a resident replacement.
     traitInventoryGeneration = tostring({}),
   }
+  local runtimeConfig = {}
+  -- BEGIN GENERATED DURABLE FEATURE TABLES
+  M.desiredFeatures = {
+    invincibility = false, infiniteHealth = false, infiniteMana = false,
+    infiniteMoney = false, infiniteRerolls = false, instantCastCooldown = false,
+    hexAlwaysReady = false, infiniteAmmo = false, autoMiniGames = false,
+    boonRarityEnabled = false, forceEnableRerolls = false, moneyMultiplierEnabled = false,
+    resourceMultiplierEnabled = false,
+  }
+  runtimeConfig.residentMultipliers = {
+    damageMultiplier = { default = 1, min = 1, max = 100 },
+    moneyMultiplier = { default = 2, min = 1, max = 100 },
+    resourceMultiplier = { default = 2, min = 1, max = 100 },
+  }
+  -- END GENERATED DURABLE FEATURE TABLES
+  for key, spec in pairs(runtimeConfig.residentMultipliers) do M[key] = spec.default end
   for key, desired in pairs(M.desiredFeatures) do M[key] = desired end
   __MacGamingTrainerV1 = M
   local runtimeState = {}
@@ -86,8 +80,6 @@ if __MacGamingTrainerV1 == nil then
     runtimeState.mutationRevisions[coroutine.running()] = runtimeState.mutationRevision() + 1
   end
   local catalogs = {}
-  local runtimeConfig = {}
-
   local arrayMeta = { __trainerJSONArray = true }
   local jsonNull = {}
   local function finite(n)
@@ -16201,41 +16193,35 @@ if __MacGamingTrainerV1 == nil then
     end
     if command == "set_feature" then
       local feature, value = params.feature, params.value
-      -- BEGIN GENERATED DURABLE MULTIPLIER DISPATCH
-      if feature == "damageMultiplier" then
-        if not finite(value) or value < 1 or value > 100 then error("Multiplier must be 1..100") end
-        local locked = params.locked
-        if locked == nil then locked = value ~= 1 end
-        if type(locked) ~= "boolean" then error("Feature value must be boolean") end
-        local previous, wasLocked = M.damageMultiplier, M.damageMultiplierLocked
-        M.damageMultiplier, M.damageMultiplierLocked = value, locked
-        M.featureErrors.damageMultiplier = nil
-        local ok, message = pcall(function() reconcileDesired(true, "damageMultiplier") end)
-        if not ok then
-          if M.terminalActionUnknown then error(message) end
-          M.damageMultiplier, M.damageMultiplierLocked = previous, wasLocked
-          M.featureErrors.damageMultiplier = nil
-          reconcileDesired(false, "damageMultiplier")
-          error("Feature unavailable: " .. tostring(message))
+      local spec = runtimeConfig.residentMultipliers[feature]
+      if spec then
+        if not finite(value) or value < spec.min or value > spec.max then
+          error("Multiplier must be " .. spec.min .. ".." .. spec.max)
         end
-        if anyDesired() then installGuard()
-        elseif not anyRuntimeActive() then releaseGuard() end
-        runtimeState.markMutation()
+        if feature == "damageMultiplier" then
+          local locked = params.locked
+          if locked == nil then locked = value ~= 1 end
+          if type(locked) ~= "boolean" then error("Feature value must be boolean") end
+          local previous, wasLocked = M.damageMultiplier, M.damageMultiplierLocked
+          M.damageMultiplier, M.damageMultiplierLocked = value, locked
+          M.featureErrors.damageMultiplier = nil
+          local ok, message = pcall(function() reconcileDesired(true, "damageMultiplier") end)
+          if not ok then
+            if M.terminalActionUnknown then error(message) end
+            M.damageMultiplier, M.damageMultiplierLocked = previous, wasLocked
+            M.featureErrors.damageMultiplier = nil
+            reconcileDesired(false, "damageMultiplier")
+            error("Feature unavailable: " .. tostring(message))
+          end
+          if anyDesired() then installGuard()
+          elseif not anyRuntimeActive() then releaseGuard() end
+          runtimeState.markMutation()
+        else
+          runtimeState.markMutation()
+          M[feature] = value
+        end
         return state(params.includeCatalogs)
       end
-      if feature == "moneyMultiplier" then
-        if not finite(value) or value < 1 or value > 100 then error("Multiplier must be 1..100") end
-        runtimeState.markMutation()
-        M.moneyMultiplier = value
-        return state(params.includeCatalogs)
-      end
-      if feature == "resourceMultiplier" then
-        if not finite(value) or value < 1 or value > 100 then error("Multiplier must be 1..100") end
-        runtimeState.markMutation()
-        M.resourceMultiplier = value
-        return state(params.includeCatalogs)
-      end
-      -- END GENERATED DURABLE MULTIPLIER DISPATCH
       if type(value) ~= "boolean" then error("Feature value must be boolean") end
       if M.desiredFeatures[feature] == nil then error("Unknown feature") end
       local previous = M.desiredFeatures[feature]
