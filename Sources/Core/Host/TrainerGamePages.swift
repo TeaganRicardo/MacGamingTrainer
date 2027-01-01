@@ -1,6 +1,23 @@
 import AppKit
 import SwiftUI
 
+/// An open sidebar needs a wider window than the icon rail. Keep the player's
+/// choice while there is no room for it, and widen the window only on request.
+package struct TrainerSidebarRoom {
+    fileprivate(set) var available = true
+    fileprivate(set) var requests = 0
+
+    package init() {}
+
+    /// Whether the sidebar is open now. Setting it is the player's choice.
+    package static func sidebar(_ preferred: Binding<Bool>, in room: Binding<Self>) -> Binding<Bool> {
+        Binding(get: { preferred.wrappedValue && room.wrappedValue.available }, set: { open in
+            preferred.wrappedValue = open
+            if open && !room.wrappedValue.available { room.wrappedValue.requests += 1 }
+        })
+    }
+}
+
 package struct TrainerGamePages: View {
     let application: TrainerApplicationCoordinator
     @EnvironmentObject private var localization: TrainerLocalizationStore
@@ -8,17 +25,20 @@ package struct TrainerGamePages: View {
     @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
 
     @Binding private var sidebarVisible: Bool
+    @Binding private var room: TrainerSidebarRoom
     @State private var topBarHidden = false
     @State private var short = false
-    @State private var narrow = false
-    @State private var windowLimit: CGFloat? = .infinity
-    @State private var railWidth = TrainerSidebarDivider.standardRailWidth
+    @State private var compact = false
     @State private var scrollerStyle = NSScroller.preferredScrollerStyle
+    @State private var railWidth = TrainerSidebarDivider.standardRailWidth
     private let minimumHeight: CGFloat = 360
 
-    package init(application: TrainerApplicationCoordinator, sidebarVisible: Binding<Bool> = .constant(true)) {
+    /// `sidebarVisible` is the binding that `TrainerSidebarRoom` derives.
+    package init(application: TrainerApplicationCoordinator, sidebarVisible: Binding<Bool> = .constant(true),
+                 room: Binding<TrainerSidebarRoom> = .constant(TrainerSidebarRoom())) {
         self.application = application
         _sidebarVisible = sidebarVisible
+        _room = room
     }
 
     private var sidebar: some View {
@@ -40,21 +60,12 @@ package struct TrainerGamePages: View {
         let hasGames = !application.contexts.isEmpty
         let shown = sidebarVisible && hasGames
         let reserved = hasGames ? (shown ? theme.sidebarWidth : railWidth) + 1 : 0
-        // The workbench minimum is a content size. A permanent vertical
-        // scroller also needs space on the outside of that content.
-        let contentWidth = theme.contentMinWidth + 2 * theme.pagePadding
-        let pageWidth = hasGames ? NSScrollView.frameSize(
-            forContentSize: NSSize(width: contentWidth, height: minimumHeight),
-            horizontalScrollerClass: nil, verticalScrollerClass: NSScroller.self,
-            borderType: .noBorder, controlSize: .regular, scrollerStyle: scrollerStyle
-        ).width : contentWidth
-        // A desktop window can grow to fit both columns. In Split View the
-        // system owns the width. Feeding its current value back as a minimum
-        // would prevent dragging the split back after making it wider.
-        let required = pageWidth + reserved
-        let railMinimum = pageWidth + (hasGames ? railWidth + 1 : 0)
-        let allowed = windowLimit ?? railMinimum
-        let minimum = max(0, (allowed < required ? min(allowed, railMinimum) : required) - reserved)
+        // Always leave space for a permanent vertical scroller, so the window
+        // has one minimum in every scroll bar setting.
+        let scroller = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+        let pageMinimum = theme.contentMinWidth + 2 * theme.compactPagePadding + scroller
+        let pageRegular = theme.contentRegularWidth + 2 * theme.pagePadding + (scrollerStyle == .legacy ? scroller : 0)
+        let required = theme.sidebarWidth + 1 + pageMinimum
         ZStack(alignment: .leading) {
             ZStack(alignment: .topLeading) {
                 if application.contexts.isEmpty {
@@ -63,9 +74,8 @@ package struct TrainerGamePages: View {
                 }
                 ForEach(application.contexts.filter { application.mountedGameIDs.contains($0.id) }) { context in
                     TrainerRetainedGamePage(game: context, selected: context.id == application.selectedGameID,
-                                            constrained: narrow)
-                        .frame(minWidth: minimum,
-                               maxWidth: .infinity, maxHeight: .infinity)
+                                            compact: compact)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .disabled(context.id == application.stoppingGameID)
                         .id(ObjectIdentifier(context))
                 }
@@ -75,8 +85,7 @@ package struct TrainerGamePages: View {
             .transaction(value: application.contexts.map(ObjectIdentifier.init)) { $0.animation = nil }
             // Change the workbench width once. Do not send every sidebar
             // animation frame through all the AppKit fields and row layouts.
-            .frame(minWidth: minimum)
-            .onGeometryChange(for: Bool.self) { $0.size.width < pageWidth } action: { narrow = $0 }
+            .onGeometryChange(for: Bool.self) { $0.size.width < pageRegular } action: { compact = $0 }
             .padding(.leading, reserved)
             if hasGames {
                 HStack(spacing: 0) {
@@ -100,12 +109,15 @@ package struct TrainerGamePages: View {
                 }
             }
         }
-        .frame(minHeight: shown ? nil : minimumHeight)
+        // The same minimum with an open sidebar lets the window reach the
+        // width where the icon rail replaces it.
+        .frame(minWidth: railWidth + 1 + pageMinimum, maxWidth: .infinity, minHeight: shown ? nil : minimumHeight)
         // Full screen hides the top bar until the pointer reaches the top
         // edge. The pages then need their own margin there.
         .environment(\.trainerUnifiedTopBar, unifiedTopBar && !topBarHidden)
         .onGeometryChange(for: Bool.self) { $0.safeAreaInsets.top == 0 } action: { topBarHidden = $0 }
-        .background(TrainerSidebarWindow(requiredWidth: required, limit: $windowLimit)
+        .onGeometryChange(for: Bool.self) { $0.size.width >= required } action: { room.available = $0 }
+        .background(TrainerSidebarWindow(requiredWidth: required, requests: room.requests)
             .allowsHitTesting(false))
         .onGeometryChange(for: Bool.self) { $0.size.height < theme.contentMinHeight } action: { short = $0 }
         .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
@@ -124,7 +136,7 @@ package struct TrainerGamePages: View {
 private struct TrainerRetainedGamePage: NSViewRepresentable {
     let game: TrainerGameContext
     let selected: Bool
-    let constrained: Bool
+    let compact: Bool
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
@@ -136,14 +148,14 @@ private struct TrainerRetainedGamePage: NSViewRepresentable {
         let theme: TrainerTheme
         let unifiedTopBar: Bool
         let enabled: Bool
-        let constrained: Bool
+        let compact: Bool
 
         var body: some View {
             game.content
                 .trainerTheme(theme)
                 .environmentObject(localization)
                 .environment(\.trainerUnifiedTopBar, unifiedTopBar)
-                .environment(\.trainerWorkbenchConstrained, constrained)
+                .environment(\.trainerWorkbenchCompact, compact)
                 .disabled(!enabled)
         }
     }
@@ -193,7 +205,7 @@ private struct TrainerRetainedGamePage: NSViewRepresentable {
 
     private var content: Content {
         Content(game: game, localization: localization, theme: theme, unifiedTopBar: unifiedTopBar,
-                enabled: enabled, constrained: constrained)
+                enabled: enabled, compact: compact)
     }
 
     func makeNSView(context: Context) -> Page { Page(content) }
@@ -209,72 +221,45 @@ private struct TrainerRetainedGamePage: NSViewRepresentable {
     func updateNSView(_ view: Page, context: Context) {
         let current = view.host.rootView
         if current.game !== game || current.localization !== localization || current.unifiedTopBar != unifiedTopBar
-            || current.enabled != enabled || current.theme != theme || (selected && current.constrained != constrained) {
+            || current.enabled != enabled || current.theme != theme || (selected && current.compact != compact) {
             view.host.rootView = content
         }
         view.select(selected)
     }
 }
 
-/// A larger content minimum grows a normal window to the right, even
-/// when its trailing edge already touches the screen.
+/// Makes room for a sidebar the player opened in a narrow window. A window at
+/// the right edge of its screen moves left to fit.
 private struct TrainerSidebarWindow: NSViewRepresentable {
     let requiredWidth: CGFloat
-    @Binding var limit: CGFloat?
+    let requests: Int
 
-    func makeNSView(context: Context) -> Observer { Observer() }
+    final class Anchor: NSView {
+        var requests = 0
 
-    func updateNSView(_ view: Observer, context: Context) {
-        view.report = { if limit != $0 { limit = $0 } }
-        guard view.requiredWidth != requiredWidth else { return }
-        view.requiredWidth = requiredWidth
-        view.refresh()
+        func widen(to width: CGFloat) {
+            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            let visible = window.screen?.visibleFrame
+            var frame = window.frame
+            let target = min(width, visible?.width ?? .infinity, window.contentMaxSize.width)
+            guard frame.width < target else { return }
+            frame.size.width = target
+            if let visible, frame.maxX > visible.maxX { frame.origin.x = max(visible.minX, visible.maxX - target) }
+            window.setFrame(frame, display: true)
+        }
     }
 
-    final class Observer: NSView {
-        var requiredWidth: CGFloat = 0
-        var report: ((CGFloat?) -> Void)?
+    func makeNSView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.requests = requests
+        return view
+    }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            let center = NotificationCenter.default
-            center.removeObserver(self)
-            guard let window else { return }
-            for name in [NSWindow.didChangeScreenNotification, NSWindow.didEnterFullScreenNotification,
-                         NSWindow.didExitFullScreenNotification] {
-                center.addObserver(self, selector: #selector(changed(_:)), name: name, object: window)
-            }
-            center.addObserver(self, selector: #selector(changed(_:)),
-                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
-            refresh()
-        }
-
-        @objc private func changed(_ note: Notification) { refresh() }
-
-        func refresh() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let window else { return }
-                if window.styleMask.contains(.fullScreen) {
-                    report?(nil)
-                    return
-                }
-                let visible = window.screen?.visibleFrame
-                let width = min(visible?.width ?? .infinity, window.contentMaxSize.width)
-                guard width > 0 else { return }
-                report?(width)
-                var frame = window.frame
-                let target = min(requiredWidth, width)
-                // A restored window can already exceed the new display.
-                if width < requiredWidth && frame.width > width {
-                    frame.size.width = width
-                }
-                if let visible, frame.width <= target, frame.minX >= visible.minX,
-                   frame.minX + target > visible.maxX {
-                    frame.origin.x = visible.maxX - target
-                }
-                if frame != window.frame { window.setFrame(frame, display: true) }
-            }
-        }
+    func updateNSView(_ view: Anchor, context: Context) {
+        guard view.requests != requests else { return }
+        view.requests = requests
+        let width = requiredWidth
+        DispatchQueue.main.async { [weak view] in view?.widen(to: width) }
     }
 }
 

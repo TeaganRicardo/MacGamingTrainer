@@ -85,7 +85,7 @@ struct TrainerTimeWarpRow: View {
                     },
                     onCommit: { finish($0, generation: generation) }
                 )
-                Text("%").foregroundStyle(.secondary)
+                Text("%").foregroundStyle(.secondary).fixedSize()
             }
             TrainerShortcutBadgeSlot(text: model.shortcutText(GamePackWorkbench.ReservedShortcut.decreaseGameSpeed.rawValue))
             TrainerGamePageVisibilityGate { pageVisible in
@@ -107,8 +107,10 @@ struct TrainerTimeWarpRow: View {
                         if value == nil && !editing { input = text() }
                     }
                 )
-                .frame(width: 200)
+                .frame(minWidth: 100, idealWidth: 200, maxWidth: 200)
             }
+            // Before the spacer, after the title.
+            .layoutPriority(0.5)
             TrainerShortcutBadgeSlot(text: model.shortcutText(GamePackWorkbench.ReservedShortcut.increaseGameSpeed.rawValue))
         }
         .trainerGroupedRows()

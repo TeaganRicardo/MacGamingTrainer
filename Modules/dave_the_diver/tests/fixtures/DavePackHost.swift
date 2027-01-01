@@ -755,8 +755,8 @@ private struct DavePackHost {
         }
 
         let theme = TrainerTheme.standard
-        // The real viewport adds pagePadding outside contentMinWidth.
-        let width = theme.contentMinWidth
+        // The regular viewport adds pagePadding outside its content width.
+        let width = theme.contentRegularWidth
         let narrowWidth = width - 2 * theme.pagePadding
         func content(at width: CGFloat) -> some View {
             TrainerPackGame.makeContent(model: model).frame(width: width)

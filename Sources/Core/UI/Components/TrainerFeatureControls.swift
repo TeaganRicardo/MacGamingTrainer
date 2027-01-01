@@ -236,7 +236,7 @@ struct TrainerFeatureMultiplierRow: View {
                     width: theme.resourceFieldWidth,
                     enabled: state.canEditValue,
                     onEditingChanged: onEditingChanged, onCommit: onCommit)
-                Text("%").foregroundStyle(.secondary)
+                Text("%").foregroundStyle(.secondary).fixedSize()
             }
             if let reset {
                 TrainerResetButton(title: reset.label, enabled: state.canEditValue && reset.enabled, action: reset.action)
