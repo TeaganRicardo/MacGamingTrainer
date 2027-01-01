@@ -97,7 +97,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
                 latched: Bool = false, refused: Bool = false, includeB: Bool = true, fallback: Bool = false,
                 subject: [String: Any]? = nil, other: String = "B",
                 update: (id: String, fields: [String: Any])? = nil, withoutReading: String? = nil,
-                connected: Bool = false) {
+                connected: Bool = false, waiting: Bool = false) {
         var controls: [String: [String: Any]] = [
             "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1], "generate": [:],
             "pick": ["latched": latched],
@@ -117,7 +117,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         if let update { controls[update.id]?.merge(update.fields) { _, new in new } }
         if let withoutReading { controls[withoutReading]?["value"] = nil }
         if let owner { for id in controls.keys where id != "choice" { controls[id]?["binding"] = ["item": owner] } }
-        model.applyBackendPayload(["workbench": ["connected": connected, "controls": controls]])
+        model.applyBackendPayload(["workbench": ["connected": connected, "waiting": waiting, "controls": controls]])
         guard model.state != nil else { fail("invalid queue fixture report") }
     }
     func choices(_ value: String) {
@@ -199,6 +199,60 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
     }
     model.following.disconnected = nil
+
+    // A running, unchanged target can report waiting while a sidebar request
+    // has the next queue slot. The receipt-driven auto-follow must neither
+    // duplicate an admitted Connect nor undo an admitted explicit detach.
+    let absentTarget = services.targetObservation
+    let runningTarget = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 42)
+    services.targetObservation = runningTarget
+    model.following.target = runningTarget
+    for connected in [false, true] {
+        report(connected: connected)
+        let before = edits().count
+        model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
+                   reply: { _ in report(waiting: true) })
+        if connected { model.disconnectFromHost() } else { model.connectFromHost(reason: .manual) }
+        guard waitUntil(waitBudget, { session.hasNothingPending }), session.currentStatus.connectionActivity == nil else {
+            fail("the same-target waiting receipt did not settle")
+        }
+        let sent = edits().dropFirst(before).compactMap { $0["session"] as? String }
+        guard sent == (connected ? [] : ["connect"]) else {
+            fail("the same-target waiting receipt repeated or contradicted the pending connection: \(sent)")
+        }
+        guard model.isHeld == connected else { fail("the already-detached running target lost the explicit hold") }
+        if connected {
+            // A later lifecycle observation cannot spend an attach intent
+            // while this same running process is explicitly held.
+            model.following.signalled = true
+            model.askAfterSignal()
+            guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.signalled }),
+                  edits().count == before, model.isHeld else {
+                fail("a lifecycle signal reconnected the explicitly held process")
+            }
+            report(waiting: true)
+            model.connectFromHost(reason: .manual)
+            guard waitUntil(waitBudget, { session.hasNothingPending }),
+                  edits().dropFirst(before).compactMap({ $0["session"] as? String }) == ["connect"], !model.isHeld else {
+                fail("the player could not explicitly connect again")
+            }
+        }
+    }
+
+    // An automatic attach queued by the first reply must recheck the waiting
+    // report at dispatch, after work already ahead of it changes the session.
+    report()
+    let beforeAutomatic = edits().count
+    model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
+               reply: { _ in report(waiting: true) })
+    model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
+               reply: { _ in report(connected: true) })
+    guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == beforeAutomatic,
+          model.connected, session.currentStatus.connectionActivity == nil else {
+        fail("an automatic Connect outlived the waiting report that admitted it")
+    }
+    services.targetObservation = absentTarget
+    model.following.target = absentTarget
 
     // A new scene can become readable while other work runs. Its read then has
     // to wait before it may even be queued. The player's own Refresh is shown

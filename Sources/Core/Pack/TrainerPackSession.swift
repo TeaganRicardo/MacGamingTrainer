@@ -173,7 +173,9 @@ extension TrainerPackModel {
 
     /// The Worker reported for the first time that it is not done connecting.
     func connectIfNewlyWaiting() {
-        guard following.connects else { return }
+        // A queued sidebar Connect owns this attach. A queued Refresh can
+        // settle the observation first; do not spend its pending attach here.
+        guard following.connects, status.connectionActivity == nil else { return }
         following.connects = false
         connectAgain(applying: workbench.session.deferAutomaticConnectUntilReady == nil)
     }
@@ -181,7 +183,7 @@ extension TrainerPackModel {
     /// Only the actual readiness signal may spend the new-launch attach intent.
     @discardableResult
     func consumeDeferredLaunchConnect() -> Bool {
-        guard mayRestoreLiveIntent, launchReadiness.isPending, !isHeld, services.targetObservation.isRunning,
+        guard status.connectionActivity == nil, mayRestoreLiveIntent, launchReadiness.isPending, !isHeld, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
               !workbench.session.observedReadiness || connectionMode == .attachable,
               launchReadiness.consumeIfEligible(backendAvailable: status.backendAvailable,
@@ -195,15 +197,21 @@ extension TrainerPackModel {
     /// False if the player disconnected, the game is not there yet or the command is not admitted.
     @discardableResult
     func connectAgain(applying settings: Bool = false) -> Bool {
+        guard status.connectionActivity == nil, let connect = followUpConnect(applying: settings) else { return false }
+        send(connect, operation: "host.refreshStatus", interaction: .observation, activity: .connection, announceSuccess: false,
+             canDispatch: { [weak self] in self?.followUpConnect(applying: settings) == connect })
+        return true
+    }
+
+    private func followUpConnect(applying settings: Bool) -> Action? {
         // An attached page can still be waiting for an uncommitted or
         // refused setting. Refreshing that report must not replay its write:
         // only the report that is the first to say so applies it, once.
         guard mayRestoreLiveIntent, following.runtimeReadiness == nil, settings || !connected,
               waiting, !launchReadiness.isPending, !isHeld, !following.ending, services.targetObservation.isRunning,
               let connect = workbench.session.connect, sessionIssue(.connect) == nil,
-              !workbench.session.observedReadiness || connectionMode == .attachable else { return false }
-        send(connect, operation: "host.refreshStatus", interaction: .observation, activity: .connection, announceSuccess: false)
-        return true
+              !workbench.session.observedReadiness || connectionMode == .attachable else { return nil }
+        return connect
     }
 
     func watchTargetProcess(pid: pid_t) {

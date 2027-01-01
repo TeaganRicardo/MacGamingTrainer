@@ -514,6 +514,10 @@ final class TrainerPackModel: TrainerHostModel {
         send(action, operation: operation, activity: .connection, announceSuccess: false, canDispatch: { [weak self] in
             guard let self, !self.following.ending, self.connected == wasConnected,
                   role != .launch || !self.services.targetObservation.isRunning else { return false }
+            if role == .connect {
+                guard self.mayRestoreLiveIntent, !self.isHeld,
+                      !self.workbench.session.observedReadiness || self.connectionMode == .attachable else { return false }
+            }
             return self.sessionAction(role) == action && self.sessionIssue(role) == nil
         }, started: { sent = true }, failed: failed, completion: { completion?(sent, $0) })
     }
@@ -539,8 +543,10 @@ final class TrainerPackModel: TrainerHostModel {
         following.runtimeReadiness = nil
         launchReadiness.cancel()
         sendConnection(disconnect, role: .disconnect, operation: "host.disconnectGame", completion: { [weak self] sent, _ in
-            // Work ahead of it can end the session first. The player can then still release the game.
             guard let self, !sent, self.following.disconnected == disconnected else { return }
+            // Earlier work can already have detached the same running game.
+            // The explicit hold must still prevent following it back in.
+            if !self.connected, self.services.targetObservation.isRunning, self.isHeld { return }
             self.following.disconnected = previous
         })
     }
@@ -2513,10 +2519,14 @@ final class TrainerPackModel: TrainerHostModel {
         params.merge(inputs) { $1 }
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
+        var sentConnect = false
         send(request.command, params: params, operation: operation, interaction: interaction, activity: activity, announceSuccess: announceSuccess,
-             receiptExpectation: receiptExpectation, canDispatch: canDispatch, started: started, reply: reply, failed: failed, completion: { [weak self] in
-            // Its own answer already says whether the game was ready.
-            if connects { self?.following.connects = false }
+             receiptExpectation: receiptExpectation, canDispatch: canDispatch, started: {
+                sentConnect = connects
+                started?()
+             }, reply: reply, failed: failed, completion: { [weak self] in
+            // Only a dispatched Connect answers whether the game was ready.
+            if sentConnect { self?.following.connects = false }
             completion?($0)
         })
     }
