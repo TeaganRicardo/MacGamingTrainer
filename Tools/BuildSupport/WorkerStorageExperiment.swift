@@ -4,6 +4,10 @@ import Foundation
 /// One-shot A/B witness only. Each split trial builds a fresh private SDK once;
 /// every measured product uses the real Pack build, signing and archive path.
 enum WorkerStorageExperiment {
+    private static func log(_ text: String) {
+        FileHandle.standardError.write(Data((text + "\n").utf8))
+    }
+
     static func run(_ arguments: [String]) throws {
         guard let path = arguments.first else {
             throw BuildToolError("experiment-worker-storage OUTPUT [MODULE_ID...]")
@@ -25,8 +29,8 @@ enum WorkerStorageExperiment {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let toolchain = try BuildIO.run([compiler, "--version"], capture: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        print("MGT_STORAGE_SDK_EXPERIMENT target=\(target) sdk=\(sdk) version=\(sdkVersion) compiler=\(compiler)")
-        print(toolchain)
+        log("MGT_STORAGE_SDK_EXPERIMENT target=\(target) sdk=\(sdk) version=\(sdkVersion) compiler=\(compiler)")
+        log(toolchain)
 
         // This is not a general cache or compiler configuration API.
         // The experiment owns its empty output and same-checkout sources.
@@ -46,31 +50,31 @@ enum WorkerStorageExperiment {
             for variant in variants {
                 let directory = output.appendingPathComponent("round-\(round)-\(variant)")
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-                print("MGT_STORAGE_SDK_TRIAL round=\(round) variant=\(variant) modules=\(order.joined(separator: ","))")
+                log("MGT_STORAGE_SDK_TRIAL round=\(round) variant=\(variant) modules=\(order.joined(separator: ","))")
                 let start = ProcessInfo.processInfo.systemUptime
                 let storage: DirectWorkers.StorageSDK?
                 if variant == "partitioned" {
                     let started = ProcessInfo.processInfo.systemUptime
                     storage = try .build(root: root, directory: directory.appendingPathComponent("storage-sdk"),
                                          compiler: compiler, target: target, sdk: sdk)
-                    print("MGT_STORAGE_SDK_SHARED round=\(round) seconds=\(ProcessInfo.processInfo.systemUptime - started)")
+                    log("MGT_STORAGE_SDK_SHARED round=\(round) seconds=\(ProcessInfo.processInfo.systemUptime - started)")
                 } else {
                     storage = nil
                 }
                 for id in order {
                     let module = root.appendingPathComponent("Modules/\(id)")
                     let pack = directory.appendingPathComponent("\(id).pack")
-                    print("MGT_STORAGE_SDK_PACK round=\(round) variant=\(variant) id=\(id)")
+                    log("MGT_STORAGE_SDK_PACK round=\(round) variant=\(variant) id=\(id)")
                     let started = ProcessInfo.processInfo.systemUptime
                     _ = try BuildPackBuilder.buildPack(
                         moduleDirectory: module, outputDirectory: pack, compiler: compiler,
                         requestedArchitectures: [architecture], clang: nil, sdk: sdk,
                         requestedMinimumMacOS: minimum, skipSign: false, storageSDK: storage, measureWorker: true
                     )
-                    print("MGT_STORAGE_SDK_PACK_BUILD round=\(round) variant=\(variant) id=\(id) seconds=\(ProcessInfo.processInfo.systemUptime - started)")
+                    log("MGT_STORAGE_SDK_PACK_BUILD round=\(round) variant=\(variant) id=\(id) seconds=\(ProcessInfo.processInfo.systemUptime - started)")
                 }
                 let elapsed = ProcessInfo.processInfo.systemUptime - start
-                print("MGT_STORAGE_SDK_BUILD_TOTAL round=\(round) variant=\(variant) seconds=\(elapsed)")
+                log("MGT_STORAGE_SDK_BUILD_TOTAL round=\(round) variant=\(variant) seconds=\(elapsed)")
                 // Keep verification outside compilation totals; both graphs
                 // must produce a source-verified signed Pack and hello peer.
                 for id in order {
