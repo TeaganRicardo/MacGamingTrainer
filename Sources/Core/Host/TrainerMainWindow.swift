@@ -53,31 +53,5 @@ package struct TrainerMainWindow: View {
         let available = !application.terminationRequested && !application.contexts.isEmpty
         TrainerGamePages(application: application, sidebarVisible: $sidebarVisible)
             .focusedSceneValue(\.trainerSidebar, available ? $sidebarVisible : nil)
-            .toolbar {
-                ToolbarItem(placement: .navigation) {
-                    if !sidebarVisible, let game = application.context(id: application.selectedGameID) {
-                        TrainerCompactGameTitle(game: game)
-                            .id(ObjectIdentifier(game))
-                            .disabled(!available)
-                    } else {
-                        // Keep the unified title bar at the same height.
-                        Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
-                    }
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
-    }
-}
-
-private struct TrainerCompactGameTitle: View {
-    let game: TrainerGameContext
-
-    var body: some View {
-        Text(game.descriptor.displayName)
-            .font(.headline)
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .help(game.descriptor.displayName)
-            .padding(.leading, 20)
     }
 }
