@@ -356,7 +356,9 @@ for raw in sys.stdin:
 
 
 def _run_journey(argv: list[str], *, journey: str, home: Path, failures: list[str]) -> None:
-    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+    phase_file = home / "fixture-phase.txt"
+    env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home),
+               MGT_FIXTURE_PHASE_FILE=str(phase_file))
     try:
         proc = launch_fixture(
             argv,
@@ -366,6 +368,7 @@ def _run_journey(argv: list[str], *, journey: str, home: Path, failures: list[st
             capture_output=True,
             journey=journey,
             budgets=JOURNEY_BUDGETS,
+            phase_file=phase_file,
         )
         if proc.returncode != 0:
             if proc.stdout:

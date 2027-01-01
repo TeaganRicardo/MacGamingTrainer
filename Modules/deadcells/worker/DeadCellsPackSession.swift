@@ -50,7 +50,7 @@ final class DeadCellsPackSession {
         if let control {
             // Core checks a setting against its reading. One that waits for a weapon has no effect to check yet.
             let dormant = (state["controls"] as? [String: Fields])?[control]?["dormant"] != nil
-            if control == "gameSpeed" && !ready {
+            if (control == "gameSpeed" || control == "disableAll") && !ready {
                 state["shortcutFeedback"] = "deferred"
             } else if !DeadCellsPackWorkbench.settings.contains(where: { $0.id == control }) {
                 state["shortcutFeedback"] = "completed"
@@ -261,7 +261,7 @@ final class DeadCellsPackSession {
             if !unresolved.isEmpty || live?.phase == .unavailable {
                 endedWait = cleanupWarning("host.backend.error.intentClearedEffectsUnconfirmed")
             }
-            return report(prefs, scope: .independent)
+            return report(prefs, scope: .independent, confirming: "disableAll")
         case "pack_restore":
             guard !ready else { throw DeadCellsPreferences.invalid }
             _ = try prefs.restore(params)

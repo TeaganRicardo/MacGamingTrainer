@@ -227,7 +227,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         case .prepare, .restore:
             try target.prepare(restore: request.command == SelectedWorkerCommand.restore.rawValue)
             session.close()
-            return reply((target.independentStatus(), nil, .observation))
+            return reply((target.independentStatus(), nil, .observation), shortcutFeedback: .completed)
         case .disconnect, .quit:
             let scope = try session.disconnect(requestID: request.id, until: request.replyDeadline(timeout: command.timeout),
                                                resetDesired: command == .quit)
@@ -249,58 +249,57 @@ final class DemonicMahjongWorker: WorkerAdapter {
         case .setProfileCurrency:
             let edit = try DemonicMahjongProgression.CurrencyRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: SelectedWorkerCommand.setProfileCurrency.timeout)))
+                until: request.replyDeadline(timeout: SelectedWorkerCommand.setProfileCurrency.timeout)), shortcutFeedback: .completed)
         case .unlockAllPatterns:
             let edit = try DemonicMahjongPatterns.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .unlockCharacter, .unlockAllCharacters:
             let edit = try DemonicMahjongRoleUnlock.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .discoverAllCollections:
             let edit = try DemonicMahjongCollectionDiscovery.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .unlockAllAvailability:
             let edit = try DemonicMahjongEligibility.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .unlockDifficulty:
             let edit = try DemonicMahjongDifficulty.Request(params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .unlockTalent, .setTalentLevel:
             let edit = try DemonicMahjongTalents.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .raiseCharacterLevel, .maxCharacterLevels, .setActiveSkillLevel, .setPassiveSkillLevel:
             let edit = try DemonicMahjongRoles.Request(method: command.rawValue, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .setDrawsRemaining:
             let edit = try DemonicMahjongMatch.DrawRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: SelectedWorkerCommand.setDrawsRemaining.timeout)))
+                until: request.replyDeadline(timeout: SelectedWorkerCommand.setDrawsRemaining.timeout)), shortcutFeedback: .completed)
         case .setMatchScore:
             let edit = try DemonicMahjongMatch.ScoreRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: SelectedWorkerCommand.setMatchScore.timeout)))
+                until: request.replyDeadline(timeout: SelectedWorkerCommand.setMatchScore.timeout)), shortcutFeedback: .completed)
         case .setMatchWinSlots:
             let edit = try DemonicMahjongMatch.WinRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: SelectedWorkerCommand.setMatchWinSlots.timeout)))
+                until: request.replyDeadline(timeout: SelectedWorkerCommand.setMatchWinSlots.timeout)), shortcutFeedback: .completed)
         case .setMatchVital:
             let edit = try DemonicMahjongMatch.VitalRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .replaceHandTile, .replaceDeckTile, .removeDeckTile, .addDeckTile,
              .setHandTileSpirit, .setHandTileVariant, .addHandTile, .removeHandTile:
             let edit = try DemonicMahjongTiles.Request(command: command.rawValue, fields: request.params)
             let observation = try session.mutate(edit.mutation(), requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout))
-            let feedback: WorkbenchState.ShortcutFeedback? = (command == .addHandTile || command == .addDeckTile) ? .completed : nil
-            return reply(observation, tileReplacement: edit.replacement(observation.1?.tiles), shortcutFeedback: feedback)
+            return reply(observation, tileReplacement: edit.replacement(observation.1?.tiles), shortcutFeedback: .completed)
         case .clearCorpsePoison:
             let edit = try DemonicMahjongCorpsePoison.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -319,11 +318,11 @@ final class DemonicMahjongWorker: WorkerAdapter {
             }
             let edit = try DemonicMahjongScoreEffects.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .setScoreLock:
             let edit = try DemonicMahjongScoreEffects.LockRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .nextEvent:
             let edit = try DemonicMahjongEventChoice.Request(command: command.rawValue, fields: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -351,27 +350,27 @@ final class DemonicMahjongWorker: WorkerAdapter {
             let kind = DemonicMahjongSpiritProgress.Kind(rawValue: command.rawValue)!
             let edit = try DemonicMahjongSpiritProgress.Request(kind: kind, params: request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .discoverCollectionEntry:
             let mutation = try DemonicMahjongProgressionWorkbench.discoverEntryMutation(request.params)
             return reply(try session.mutate(mutation, requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .unlockCollectionAvailability:
             let mutation = try DemonicMahjongProgressionWorkbench.unlockAvailabilityMutation(request.params)
             return reply(try session.mutate(mutation, requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .acquireMapItem:
             let mutation = try DemonicMahjongInventoryWorkbench.acquireMutation(request.params)
             return reply(try session.mutate(mutation, requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .replaceMapItem:
             let mutation = try DemonicMahjongInventoryWorkbench.replaceMutation(request.params)
             return reply(try session.mutate(mutation, requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .removeInventoryItem:
             let mutation = try DemonicMahjongInventoryWorkbench.removeMutation(request.params)
             return reply(try session.mutate(mutation, requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .refreshShop:
             let edit = try DemonicMahjongShop.RefreshRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
@@ -379,7 +378,7 @@ final class DemonicMahjongWorker: WorkerAdapter {
         case .setMapEconomy:
             let edit = try DemonicMahjongEconomy.Request(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout)))
+                until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         case .winMatch:
             let edit = try DemonicMahjongMatch.ForceWinRequest(request.params)
             return reply(try session.mutate(edit.mutation(), requestID: request.id,

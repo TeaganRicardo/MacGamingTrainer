@@ -36,6 +36,7 @@ private func viewportProbe(_ view: NSView) -> TrainerSectionViewportProbe.Probe?
 @MainActor
 func verifySectionScrollInterruptions() {
     verifyOffscreenSectionReveal()
+    verifySearchControlDestinations()
     recordPhase("section-scroll.interruptions")
     let navigation = TrainerSectionNavigation()
     let host = NSHostingView(rootView: TrainerWorkbenchViewport(navigation: navigation) {
@@ -82,6 +83,73 @@ func verifySectionScrollInterruptions() {
     navigation.navigate(to: "bottom")
     waitWindow(host, message: "retry reached the last section") {
         abs(clip.bounds.maxY - scroll.documentView!.bounds.maxY) < 1
+    }
+}
+
+@MainActor
+private func verifySearchControlDestinations() {
+    recordPhase("section-scroll.control-destination")
+    final class Layout: ObservableObject {
+        @Published var expanded = false
+        @Published var subjectSelected = false
+    }
+    struct Page: View {
+        let navigation: TrainerSectionNavigation
+        @ObservedObject var layout: Layout
+        var body: some View {
+            TrainerWorkbenchViewport(navigation: navigation) {
+                VStack(spacing: 0) {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: 320)
+                        TrainerDisclosure(isExpanded: layout.expanded) {
+                            Color.clear.frame(height: 50).trainerControlTarget("metric")
+                        }
+                        Color.clear.frame(height: 300)
+                        Color.clear.frame(height: 40).trainerControlTarget("editor")
+                        Color.clear.frame(height: 120)
+                        if layout.subjectSelected {
+                            Color.clear.frame(height: 50).trainerControlTarget("adjust")
+                        }
+                    }.trainerSectionTarget("values")
+                    Color.clear.frame(height: 600).trainerSectionTarget("after")
+                }
+            } feedback: { EmptyView() }
+        }
+    }
+    let navigation = TrainerSectionNavigation(), layout = Layout()
+    let host = NSHostingView(rootView: Page(navigation: navigation, layout: layout)
+        .trainerTheme(.standard).environmentObject(TrainerLocalizationStore(defaults: InMemoryDefaults())))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 480, height: 260),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "mounted search target viewport") { viewportProbe(host)?.enclosingScrollView != nil }
+    let scroll = viewportProbe(host)!.enclosingScrollView!, clip = scroll.contentView
+    layout.expanded = true
+    navigation.navigate(to: "values", control: "metric", fallback: nil)
+    waitWindow(host, message: "search reveals the actual collapsed metric, not the section header") {
+        navigation.selection == "values" && clip.bounds.minY > 300 && clip.bounds.minY < 400
+    }
+    navigation.navigate(to: "values", control: "adjust", fallback: "editor")
+    waitWindow(host, message: "unreachable adjustment falls back to its editor") {
+        clip.bounds.minY > 650 && clip.bounds.minY < 750
+    }
+    check(!layout.subjectSelected && navigation.selection == "values", "search changed the subject or sidebar section")
+    let beforeSelection = scroll.documentView!.bounds.height
+    layout.subjectSelected = true
+    // The same result now has an actual row; no subject is picked by navigation.
+    waitWindow(host, message: "selected subject adds its adjustment") {
+        scroll.documentView!.bounds.height >= beforeSelection + 49
+    }
+    navigation.navigate(to: "values", control: "adjust", fallback: "editor")
+    waitWindow(host, message: "mounted adjustment is preferred over the editor fallback") {
+        clip.bounds.minY > 810 && clip.bounds.minY < 910
+    }
+    navigation.navigate(to: "values")
+    waitWindow(host, message: "sidebar still navigates to the section itself") {
+        clip.bounds.minY < 50 && navigation.selection == "values"
     }
 }
 

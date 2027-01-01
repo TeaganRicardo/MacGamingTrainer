@@ -336,10 +336,13 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     )
     browsed = [json.loads(line)["command"] for line in (browse / "commands.jsonl").read_text().splitlines()]
     assert not {"save_editor_stage", "save_editor_unstage", "save_editor_apply"}.intersection(browsed), browsed
+    phase = base / "offline-phase.txt"
     launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(peer)],
         journey="native.core_save_editor_offline", provisional=True, check=True, cwd=base,
-        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
+        phase_file=phase, diagnostics=(base / "commands.jsonl",),
+        env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base),
+                 MGT_FIXTURE_PHASE_FILE=str(phase)),
     )
     commands = [json.loads(line) for line in (base / "commands.jsonl").read_text().splitlines()]
     # Only explicit choices and the unresolved-recovery reopen may load another file.
@@ -347,7 +350,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert reads == ["Slot1.json", "Slot2.json", "Slot1.json", "Slot1.json", "caf\u00e9.json", "cafe\u0301.json",
                      "Slot1.json", "Slot1.json"], reads
     details = [r["params"]["entryId"] for r in commands if r["command"] == "save_editor_detail"]
-    assert details == ["evidence", "payload"], details
+    assert details == ["evidence", "payload", "payload", "payload", "payload"], details
     mutations = [(r["command"], r["params"]) for r in commands
                  if r["command"] in ("save_editor_stage", "save_editor_target", "save_editor_apply")]
     assert all(p["workspaceId"] == "editor" and p["baselineGeneration"] == "original" for _, p in mutations)

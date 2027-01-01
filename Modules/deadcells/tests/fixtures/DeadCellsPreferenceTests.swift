@@ -35,6 +35,12 @@ final class DeadCellsPreferenceTests: XCTestCase {
         let observedValues = Dictionary(uniqueKeysWithValues: fields.map { ($0.0, DeadCellsLiveValue.number($0.1)) })
         let live = deadCellsFixtureState(pid: 1234, run: 12, values: observedValues)
         let observed = try report(live: live, desired: desired)
+        var unlocked = desired
+        for (id, _, _) in fields { unlocked[id + "Locked"] = false }
+        let stock = Dictionary(uniqueKeysWithValues: fields.map { ($0.0, DeadCellsLiveValue.number(1)) })
+        let unlockedState = deadCellsFixtureState(pid: 1234, run: 12, values: stock,
+            locks: Dictionary(uniqueKeysWithValues: fields.map { ($0.0, 0) }))
+        let released = try report(live: unlockedState, desired: unlocked)
         let workbench = try declaration()
         for (id, factor, expected) in fields {
             let entry = try XCTUnwrap(metrics(workbench).first { $0.id == id })
@@ -44,8 +50,14 @@ final class DeadCellsPreferenceTests: XCTestCase {
             XCTAssertEqual(edit.receiptFeedback?.applied, "deadcells.multiplierReceipt.applied")
             let field = try XCTUnwrap(percent.editor)
             XCTAssertEqual(offline.controls[id]?.value?.number, factor)
+            XCTAssertEqual(offline.controls[id]?.readback?.kind, .setting)
             XCTAssertNil(offline.controls[id]?.binding)
             XCTAssertEqual(observed.controls[id]?.value?.number, factor)
+            XCTAssertEqual(observed.controls[id]?.readback?.kind, .coefficient)
+            XCTAssertEqual(observed.controls[id]?.readback?.value?.number, factor)
+            XCTAssertEqual(released.controls[id]?.value?.number, factor)
+            XCTAssertEqual(released.controls[id]?.readback?.kind, .setting)
+            XCTAssertNil(released.controls[id]?.readback?.value)
             XCTAssertEqual(observed.controls[id]?.binding?["pid"]?.number, 1234)
             XCTAssertEqual(observed.controls[id]?.binding?["runId"]?.number, 12)
             XCTAssertEqual(field.display(factor), expected)

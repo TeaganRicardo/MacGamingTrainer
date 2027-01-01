@@ -37,7 +37,13 @@ package struct TrainerToolWindowContent {
 }
 
 package struct TrainerToolWindowActions {
+    struct SaveManagement {
+        let canOpen: () -> Bool
+        let open: (String?) -> Void
+    }
+
     package let open: (String, String, () -> TrainerToolWindowContent) -> Void
+    var saveManagement: SaveManagement? = nil
     static let none = TrainerToolWindowActions(open: { _, _, _ in })
 }
 
@@ -84,6 +90,7 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
     }
     @Published private(set) var interactionEnabled = true
     @Published private(set) var hasOpenWindows = false
+    var makeSaveManagementAction: ((TrainerLocalizationStore, TrainerTheme) -> TrainerToolWindowActions.SaveManagement)?
 
     func setInteractionEnabled(_ enabled: Bool) {
         interactionEnabled = enabled
@@ -144,9 +151,9 @@ final class TrainerToolWindowStore: NSObject, ObservableObject, NSWindowDelegate
     }
 
     func actions(localization: TrainerLocalizationStore, theme: TrainerTheme) -> TrainerToolWindowActions {
-        TrainerToolWindowActions { [weak self] id, title, content in
+        TrainerToolWindowActions(open: { [weak self] id, title, content in
             self?.open(id: id, title: title, localization: localization, theme: theme, content: content)
-        }
+        }, saveManagement: makeSaveManagementAction?(localization, theme))
     }
 
     /// Reuse the existing view/model before invoking the factory. Opening the

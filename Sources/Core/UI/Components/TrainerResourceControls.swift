@@ -12,21 +12,6 @@ package struct TrainerPickerSection<Item: Identifiable>: Identifiable {
     }
 }
 
-/// The selected item's lock, for a game that offers one on this editor.
-package struct TrainerResourceLock {
-    let locked: Bool
-    /// Nil inherits the amount field admission (the built-in editors).
-    /// Declarative locks can carry their own independent admission.
-    let enabled: Bool?
-    let toggle: () -> Void
-
-    package init(locked: Bool, enabled: Bool? = nil, toggle: @escaping () -> Void) {
-        self.locked = locked
-        self.enabled = enabled
-        self.toggle = toggle
-    }
-}
-
 // Only the text field needs AppKit's native disable/suspend cycle.
 // Keep catalogue construction, search and the header outside that observation.
 private struct TrainerResourceDraftPause: ViewModifier {
@@ -49,7 +34,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     let enabled: Bool
     let preserveDisabledDraft: Bool
     /// Nil when the game offers no lock for these items: no lock affordance.
-    let lock: TrainerResourceLock?
+    let lock: TrainerMetricFeatureLock?
     let itemLabel: (Item) -> String
     let identifierPrefix: String?
     let itemDescription: ((Item) -> String?)?
@@ -66,7 +51,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         sections: [TrainerPickerSection<Item>],
         enabled: Bool,
         preserveDisabledDraft: Bool = false,
-        lock: TrainerResourceLock?,
+        lock: TrainerMetricFeatureLock?,
         identifierPrefix: String? = nil,
         itemLabel: @escaping (Item) -> String,
         popupItemLabel: ((Item) -> TrainerPopupLabel)? = nil,
@@ -167,15 +152,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                 .environment(\.trainerPreserveDisabledDraft, preserveDisabledDraft)
                 .id(selection)
 
-                if let lock {
-                    TrainerLockButton(
-                        title: title,
-                        locked: lock.locked,
-                        enabled: (lock.enabled ?? enabled) && !selection.isEmpty,
-                        accessibilityIdentifier: identifierPrefix.map { $0 + ".lock" },
-                        action: lock.toggle
-                    )
-                }
+                if let lock { lock }
             }
         }
     }

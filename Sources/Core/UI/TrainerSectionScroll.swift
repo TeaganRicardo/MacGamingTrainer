@@ -18,14 +18,16 @@ final class TrainerSectionScroll: ObservableObject {
         let request: TrainerSectionNavigation.Request
         weak var navigation: TrainerSectionNavigation?
         weak var target: NSView?
+        let targetID: String
         weak var scroll: NSScrollView?
         let origin: NSPoint
         let animation: ProgressAnimation
 
-        init(_ pending: Pending, target: NSView, scroll: NSScrollView, duration: TimeInterval) {
+        init(_ pending: Pending, targetID: String, target: NSView, scroll: NSScrollView, duration: TimeInterval) {
             request = pending.request
             navigation = pending.navigation
             self.target = target
+            self.targetID = targetID
             self.scroll = scroll
             origin = scroll.contentView.bounds.origin
             animation = ProgressAnimation(duration: duration, animationCurve: .easeInOut)
@@ -61,7 +63,7 @@ final class TrainerSectionScroll: ObservableObject {
     }
 
     func register(_ view: NSView, id: String) {
-        targets[id] = Target(view: view)
+        if targets[id]?.view !== view { targets[id] = Target(view: view) }
         targetDidLayout(id)
     }
 
@@ -175,7 +177,8 @@ final class TrainerSectionScroll: ObservableObject {
     }
 
     func targetDidLayout(_ id: String) {
-        guard pending?.request.destination == id || alignedSection?.id == id, !layoutCheckScheduled else { return }
+        guard pending?.request.destination == id || pending?.request.target == id || pending?.request.fallback == id || alignedSection?.id == id,
+              !layoutCheckScheduled else { return }
         layoutCheckScheduled = true
         // Native layout callbacks can run within a SwiftUI update. Consume the
         // latest request afterwards, once its newly revealed target has a frame.
@@ -216,23 +219,36 @@ final class TrainerSectionScroll: ObservableObject {
             updateInputMonitoring()
             return
         }
-        guard let target = targets[pending.request.destination]?.view,
-              target.window != nil, target.bounds.height > 0,
-              let scroll = target.enclosingScrollView, scroll.contentView.bounds.height > 0,
-              let destination = destination(of: target, in: scroll) else { return }
         let request = pending.request
-        guard pending.navigation.consume(request, finishScroll: { [weak self] in
+        // A conditional editor control may not exist for the current subject.
+        // The editor itself is the declared fallback, not a new selection or action.
+        let ready = [request.target, request.fallback].compactMap { $0 }.compactMap { id
+            -> (String, NSView, NSScrollView, NSPoint)? in
+            guard let target = targets[id]?.view, target.window != nil, target.bounds.height > 0,
+                  let scroll = target.enclosingScrollView, scroll.contentView.bounds.height > 0,
+                  let destination = destination(of: target, in: scroll) else { return nil }
+            // The disclosure retains its measured children while clipped.
+            // Wait until their actual section has room for the chosen row.
+            if id != request.destination, let section = targets[request.destination]?.view, let document = scroll.documentView {
+                let rowFrame = target.convert(target.bounds, to: document)
+                let sectionFrame = section.convert(section.bounds, to: document)
+                guard rowFrame.minY >= sectionFrame.minY - 1, rowFrame.maxY <= sectionFrame.maxY + 1 else { return nil }
+            }
+            return (id, target, scroll, destination)
+        }.first
+        guard let (targetID, target, scroll, destination) = ready else { return }
+        guard pending.navigation.consume(request, actualTarget: targetID, finishScroll: { [weak self] in
             self?.finish(request)
         }) else { return }
         self.pending = nil
         let duration = TrainerMotion.duration(.selection)
         if duration == 0 || scroll.contentView.bounds.origin == destination {
-            align(request.destination, at: destination, in: scroll)
+            align(targetID, at: destination, in: scroll)
             pending.navigation.didFinishScroll(request)
             updateInputMonitoring()
             return
         }
-        let jump = Jump(pending, target: target, scroll: scroll, duration: duration)
+        let jump = Jump(pending, targetID: targetID, target: target, scroll: scroll, duration: duration)
         active = jump
         updateInputMonitoring()
         jump.animation.update = { [weak self] progress in self?.advance(request, progress: progress) }
@@ -261,7 +277,7 @@ final class TrainerSectionScroll: ObservableObject {
         let point = NSPoint(x: jump.origin.x + (destination.x - jump.origin.x) * progress,
                             y: jump.origin.y + (destination.y - jump.origin.y) * progress)
         if progress == 1 {
-            align(request.destination, at: destination, in: scroll)
+            align(jump.targetID, at: destination, in: scroll)
             retire(jump)
         } else {
             setOffset(point, in: scroll)
@@ -274,7 +290,7 @@ final class TrainerSectionScroll: ObservableObject {
         jump.animation.stop()
         if let scroll = jump.scroll, let target = jump.target,
            let destination = destination(of: target, in: scroll) {
-            align(request.destination, at: destination, in: scroll)
+            align(jump.targetID, at: destination, in: scroll)
         }
         retire(jump)
     }
@@ -389,6 +405,7 @@ private struct TrainerSectionTarget: NSViewRepresentable {
     let id: String
 
     final class TargetView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
         weak var owner: TrainerSectionScroll?
         var id = ""
         override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); owner?.targetDidLayout(id) }
@@ -412,5 +429,23 @@ private struct TrainerSectionTarget: NSViewRepresentable {
 extension View {
     package func trainerSectionTarget(_ id: String) -> some View {
         self.id(id).background(TrainerSectionTarget(id: id).allowsHitTesting(false))
+    }
+
+    func trainerControlTarget(_ id: String, active: Bool = true) -> some View {
+        modifier(TrainerControlTarget(id: id, active: active))
+    }
+}
+
+private struct TrainerControlTarget: ViewModifier {
+    @Environment(\.trainerDisclosureExpanded) private var expanded
+    let id: String
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.background {
+            if active && expanded {
+                TrainerSectionTarget(id: TrainerSectionNavigation.controlTarget(id)).allowsHitTesting(false)
+            }
+        }
     }
 }

@@ -68,7 +68,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         "action":{"command":"fixture_edit","valueParam":"value"}},
        {"kind":"percent","id":"rate","title":"stub.rate","icon":"gift",
         "percent":{"minimum":25,"maximum":300,"factor":true,"reset":null},
-        "action":{"command":"fixture_edit","valueParam":"value"}}
+        "action":{"command":"fixture_edit","valueParam":"value"},
+        "pairedAction":{"id":"generate","button":"stub.add","action":{"command":"fixture_edit"}}}
      ]},{"kind":"rows","rows":[
        {"kind":"speed","id":"speed","title":"stub.speed","icon":"speedometer",
         "action":{"command":"fixture_edit","valueParam":"value"}}
@@ -98,7 +99,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
                 update: (id: String, fields: [String: Any])? = nil, withoutReading: String? = nil,
                 connected: Bool = false) {
         var controls: [String: [String: Any]] = [
-            "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1],
+            "enabled": ["value": false], "claim": [:], "speed": ["value": 1], "rate": ["value": 1], "generate": [:],
             "pick": ["latched": latched],
             "choice": ["choices": includeB ? [["id": "A"], ["id": other]] : [["id": "A"]]],
             "subject": subject ?? ["value": "A", "choices": [["id": "A"], ["id": "B"]]],
@@ -291,6 +292,53 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         refreshed(select.id, to: nil) { model.select("B", in: select, generation: $0) },
     ]
     guard writes == [0, 0, 0, 0, 0, 0, 0, 1, 1] else { fail("queued edits lost their readings: \(writes)") }
+
+    // The visible reading stays authoritative, but reversing an admitted
+    // numeric edit to that reading is a new intent rather than a no-op.
+    do {
+        report(owner: "same")
+        let generation = model.controlGeneration(factor.id), before = edits().count
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+        model.setMultiplier(factor, to: 1.5, title: row.title, generation: generation)
+        guard model.newestNumeric(factor.id)?.number == 1.5, model.number(factor.id) == 1 else { fail("pending intent replaced live reading") }
+        model.setMultiplier(factor, to: 1, title: row.title, generation: generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }),
+              edits().dropFirst(before).compactMap({ ($0["value"] as? NSNumber)?.doubleValue }) == [1.5, 1],
+              model.newestNumeric(factor.id)?.number == 1 else { fail("reversal to acknowledged numeric value was lost") }
+    }
+    do {
+        report(owner: "same")
+        let generation = model.controlGeneration(factor.id), before = edits().count
+        services.feedback.clearNotice()
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false,
+                     reply: { _ in report(owner: "same", update: (factor.id, ["issue": ["key": "stub.disabled"]])) })
+        model.setMultiplier(factor, to: 1.5, title: row.title, generation: generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before,
+              services.feedback.notice?.text.key == "host.workbench.requestNotSent" else { fail("same-owner numeric refusal lost its feedback") }
+    }
+    do {
+        report(owner: "same", update: (rate.id, ["value": NSNull()]))
+        let generation = model.controlGeneration(rate.id), before = edits().count
+        let paired = rate.pairedAction!
+        guard model.pairedIssue(paired) == nil else { fail("idle paired action unavailable") }
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+        guard model.pairedIssue(paired) == .busy else { fail("paired action offered while dispatch is blocked") }
+        model.set(rate, to: 1.5, generation: generation)
+        model.resetNative(rate, generation: generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), model.pairedIssue(paired) == nil else { fail("paired admission did not recover") }
+        let sent = Array(edits().dropFirst(before))
+        guard sent.count == 2, (sent[0]["value"] as? NSNumber)?.doubleValue == 1.5, sent[1]["value"] is NSNull else { fail("native clear lost behind an earlier override") }
+    }
+    do {
+        report(owner: "same")
+        let generation = model.controlGeneration(factor.id), before = edits().count
+        services.feedback.clearNotice()
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false, reply: { _ in report(owner: "new") })
+        model.setMultiplier(factor, to: 1.5, title: row.title, generation: generation)
+        model.setMultiplier(factor, to: 1, title: row.title, generation: generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before,
+              model.newestNumeric(factor.id)?.number == 1, services.feedback.notice == nil else { fail("queued numeric reversal followed a retired owner") }
+    }
 
     func queuedSelection(_ choices: [[String: Any]], value: String = "A", refused: Bool = false,
                          owner: String? = "same", replacement: String? = "same", pick: String = "B",
@@ -647,7 +695,7 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
     }
     for change in Change.allCases {
         let model = TrainerPackModel(workbench: workbench, commands: commands, services: services)
-        func report(_ update: Change?) {
+        func report(_ update: Change?, connected: Bool = false, locked: Bool = false, active: Bool? = nil) {
             // A new owner may reuse a version token with a different order
             // and a byte-distinct address for the very same item.
             let reordered = update == .reordered || update == .owner
@@ -659,7 +707,8 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
             let entry: [String: Any] = ["id": item, "group": "group", "names": names,
                                         "params": [key: update == .address || reordered ? alias : original]]
             let reading = update == .reading || update == .cachedReading ? alias : item
-            var values: [String: Any] = ["value": update == .counts ? 12 : 11, "locked": false]
+            var values: [String: Any] = ["value": update == .counts ? 12 : 11, "locked": locked]
+            if let active { values["active"] = active }
             if update == .fractional { values["value"] = 11.5 }
             if update == .collision { values["binding"] = [key: "occupied"] }
             var readings = [reading: values]
@@ -674,9 +723,32 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
                 resource["catalog"] = ["items": reordered ? [other, entry] : [entry, other],
                                        "groups": [["id": "group", "names": names] as [String: Any]]]
             }
-            model.applyBackendPayload(["workbench": ["connected": false, "controls": [editor.id: ["resource": resource]]]])
+            model.applyBackendPayload(["workbench": ["connected": connected, "controls": [editor.id: ["resource": resource]]]])
         }
         report(nil)
+        if change == .counts {
+            report(nil, connected: true, locked: true)
+            guard model.resourceLockPresentation(editor, item: original).phase == .mismatch else {
+                fail("legacy resource lock without active proof presented as effective")
+            }
+            report(nil, connected: true, locked: true, active: false)
+            guard model.resourceLockPresentation(editor, item: original).phase == .mismatch else {
+                fail("resource lock mismatch lost its pending presentation")
+            }
+            report(nil, connected: true, locked: true, active: true)
+            guard model.resourceLockPresentation(editor, item: original).phase == .active else {
+                fail("proven current resource lock did not present as active")
+            }
+            report(nil)
+            let started = edits().count, generation = model.resourceGeneration(editor, item: original)
+            session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+            model.setResource(editor, item: original, to: 23, generation: generation)
+            model.setResource(editor, item: original, to: 11, generation: generation)
+            guard waitUntil(waitBudget, { session.hasNothingPending }),
+                  edits().dropFirst(started).compactMap({ ($0["value"] as? NSNumber)?.intValue }) == [23, 11] else {
+                fail("resource reversal to the acknowledged amount was lost")
+            }
+        }
         let before = edits().count
         let generation = model.resourceGeneration(editor, item: original)
         guard model.resourceIssue(editor, item: original) == nil,

@@ -318,7 +318,9 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
             journey.fail("missing collapsed adventureStars search destination")
         }
         model.expandedSections.remove("values")
-        search.reveal(stars, navigate: { _ in })
+        search.reveal(stars) { section, target, _ in
+            journey.require(section == "values" && target == "adventureStars", "search lost exact Stars destination")
+        }
         journey.require(model.expandedSections.contains("values"), "search did not expand collapsed values")
         model.expandedSections.remove("values")
     }

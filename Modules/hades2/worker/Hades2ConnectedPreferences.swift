@@ -31,6 +31,21 @@ extension Hades2Profiles {
         ] as Fields
 
         var active = state["activeFeatures"] as? Fields ?? [:]
+        // Capture native coefficients before the desired preferences replace
+        // the displayed number. A disabled gate is only a saved setting.
+        var metricApplied: Fields = [:]
+        if Hades2DesiredReconciler.bool(base["connected"]) == true,
+           Hades2DesiredReconciler.bool(base["hasCurrentRuntimeObservations"]) != false,
+           base["status"] as? String == "ready" {
+            for (id, gate) in [("damageMultiplier", "damageMultiplier"), ("moneyMultiplier", "moneyMultiplierEnabled"),
+                               ("resourceMultiplier", "resourceMultiplierEnabled")] {
+                if Hades2DesiredReconciler.bool(active[gate]) == true,
+                   let actual = Hades2DesiredReconciler.number(base[id]) {
+                    metricApplied[id] = actual
+                }
+            }
+        }
+        state["metricApplied"] = metricApplied
         // The overlay above publishes the saved target. Only the original
         // resident receipt can confirm that this exact factor is mounted.
         active["damageMultiplier"] = Hades2DesiredReconciler.bool(active["damageMultiplier"]) == true
