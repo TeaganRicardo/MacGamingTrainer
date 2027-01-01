@@ -140,16 +140,18 @@ enum Hades2PackParity: MountedPackParityOwner {
         defer { journey.window.setContentSize(previous) }
         for language in [TrainerPresentationLanguage.en,.zhCN] {
             journey.changeLanguage(language)
-            let ids = ["hades2.vital.health","hades2.vital.mana","hades2.vital.armor","hades2.vital.runGold"].enumerated().map {
+            let ids = ["hades2.vital.health","hades2.vital.mana","hades2.vital.runGold","hades2.vital.armor","hades2.vital.primedMana"].enumerated().map {
                 journey.localization.string($0.element) + ($0.offset < 2 ? ".current" : "")
             }
-            journey.wait("four mounted metrics at 760 points") {
+            journey.wait("four leading metrics followed by primed Magick at regular width") {
                 let fields = ids.compactMap { journey.field($0) }
-                guard fields.count == 4, let clip = fields[0].enclosingScrollView?.contentView,
+                guard fields.count == 5, let clip = fields[0].enclosingScrollView?.contentView,
                       abs(clip.bounds.width - (theme.contentRegularWidth + 2 * theme.pagePadding)) <= 1,
                       abs(journey.host.bounds.width - width) <= 1 else { return false }
                 let frames = fields.map { $0.convert($0.bounds,to:journey.host) }
-                return zip(frames,frames.dropFirst()).allSatisfy { abs($0.0.midY - $0.1.midY) < 8 && $0.0.maxX < $0.1.maxX }
+                let primed = frames[4], armor = frames[3]
+                guard abs(primed.midY - armor.midY) >= 8 || armor.maxX < primed.minX else { return false }
+                return zip(frames.prefix(3),frames.dropFirst()).allSatisfy { abs($0.0.midY - $0.1.midY) < 8 && $0.0.maxX < $0.1.maxX }
             }
         }
         journey.changeLanguage(.en)
