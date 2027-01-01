@@ -331,6 +331,108 @@ private enum ProbeModule<Page: PageProbeID>: FixtureWorkbench {
     static func presentationText(key: String, arguments: [String], language: TrainerPresentationLanguage) -> String { key }
 }
 
+@MainActor
+func verifyRailConnectionActions(_ context: FixtureGameContext<LifecycleStubModule>, localization: TrainerLocalizationStore) {
+    let model = context.model
+    var launches = 0
+    model.launchActionFromHost = { launches += 1 }
+    model.notifyChanged()
+    let other = FixtureGameContext<ProbeModule<AlphaPageProbe>>(session: .unavailableFixture(), startsBackendOnDemand: true)
+    let app = TrainerApplicationCoordinator(contexts: [context, other], localization: localization, sidebarDefaults: InMemoryDefaults())
+    let width = TrainerSidebarDivider.standardRailWidth
+    let host = NSHostingView(rootView: TrainerGameRail(application: app, width: width)
+        .environmentObject(localization).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: width, height: 300),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close(); other.session.stop() }
+
+    func icon(_ game: TrainerGameContext = context) -> NativeAccessibilityControl? {
+        namedNativeControl(host, role: "AXButton", name: "host.game.icon." + game.id)
+    }
+    func action(_ key: String) -> NativeAccessibilityControl? {
+        NSApp.windows.lazy.filter {
+            $0 !== window && $0.isVisible && hasAXText(context.descriptor.displayName, in: $0)
+        }.compactMap {
+            namedNativeControl($0, role: "AXButton", name: localization.localized(key))
+        }.first
+    }
+    waitWindow(host, message: "compact artwork retains a 48-point target and 58-point center spacing") {
+        guard let first = icon(), first.selected, let second = icon(other) else { return false }
+        return first.frame.height == 48 && second.frame.height == 48 && first.frame.midY - second.frame.midY == 58
+    }
+    func event(_ kind: NSEvent.EventType, at game: TrainerGameContext, dy: CGFloat = 0) -> NSEvent {
+        guard let frame = icon(game)?.frame else { fail("missing game icon") }
+        let point = window.convertPoint(fromScreen: .init(x: frame.midX, y: frame.midY + dy))
+        return NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 8, clickCount: 1, pressure: 1)!
+    }
+    func click(_ game: TrainerGameContext, dy: CGFloat = 0) {
+        window.sendEvent(event(.leftMouseDown, at: game, dy: dy))
+        window.sendEvent(event(.leftMouseUp, at: game, dy: dy))
+    }
+    let connects = model.manualConnectCount, disconnects = model.manualDisconnectCount, refreshes = model.refreshCount
+    click(context, dy: 21) // Inside the existing target, just outside the smaller icon.
+    waitWindow(host, message: "reselecting a rail icon exposes the current game's controls") {
+        action("host.launchGame")?.enabled == true && action("host.refreshStatus")?.enabled == true
+    }
+    check(launches == 0 && model.manualConnectCount == connects && model.refreshCount == refreshes
+          && app.mountedGameIDs == [context.id], "opening the controls executed a command or visited another game")
+    check(action("host.launchGame")!.press(), "compact launch refused activation")
+    waitUntil(message: "compact launch reached its owner") { launches == 1 }
+    check(action("host.refreshStatus")!.press(), "compact refresh refused activation")
+    waitUntil(message: "compact refresh reached its owner") { model.refreshCount == refreshes + 1 }
+    model.launchActionFromHost = nil
+    model.connected = true
+    model.notifyChanged()
+    waitWindow(host, message: "open rail actions followed connection") { action("host.disconnectGame")?.enabled == true }
+    check(action("host.disconnectGame")!.press(), "compact disconnect refused activation")
+    waitUntil(message: "compact disconnect reached its owner") { model.manualDisconnectCount == disconnects + 1 }
+    model.connected = false
+    model.notifyChanged()
+    waitWindow(host, message: "compact reconnect") { action("host.connectGame")?.enabled == true }
+    check(action("host.connectGame")!.press(), "compact reconnect refused activation")
+    waitUntil(message: "compact reconnect reached its owner") { model.manualConnectCount == connects + 1 }
+
+    click(other)
+    waitWindow(host, message: "another game dismissed the compact controls") {
+        icon(other)?.selected == true && action("host.refreshStatus") == nil
+    }
+    click(context)
+    waitWindow(host, message: "clicking another icon only selects it") { icon()?.selected == true }
+    check(action("host.refreshStatus") == nil && launches == 1 && model.manualConnectCount == connects + 1,
+          "switching games activated connection controls")
+    let menuEvent = event(.rightMouseDown, at: context)
+    let point = host.superview?.convert(menuEvent.locationInWindow, from: nil) ?? menuEvent.locationInWindow
+    guard let handle = host.hitTest(point) as? TrainerGameDrag.Handle,
+          let menu = handle.menu(for: menuEvent) else { fail("missing rail menu") }
+    menu.update()
+    let index = menu.indexOfItem(withTitle: localization.localized("host.sidebar.gameActions"))
+    check(index >= 0, "no actions entry for the selected game")
+    menu.performActionForItem(at: index)
+    waitWindow(host, message: "right-click exposes the same controls") { action("host.refreshStatus") != nil }
+    app.selectedGameID = other.id
+    waitWindow(host, message: "changing selection dismissed the menu's popover") { action("host.refreshStatus") == nil }
+    check(launches == 1 && model.manualConnectCount == connects + 1, "showing actions sent another game command")
+    app.selectedGameID = context.id
+    waitWindow(host, message: "selected game returned") { icon()?.selected == true }
+    check(icon()!.press(), "selected icon refused accessibility activation")
+    waitWindow(host, message: "accessibility reaches the same compact controls") { action("host.refreshStatus") != nil }
+    click(context)
+    waitWindow(host, message: "clicking the selected icon again dismisses its controls") { action("host.refreshStatus") == nil }
+    window.sendEvent(event(.leftMouseDown, at: context))
+    window.sendEvent(event(.leftMouseDragged, at: other, dy: -10))
+    window.sendEvent(event(.leftMouseUp, at: other, dy: -10))
+    waitWindow(host, message: "selected icon moved below its neighbor") {
+        app.sidebarGames.last === context && icon()!.frame.midY < icon(other)!.frame.midY
+    }
+    check(icon()?.selected == true && action("host.refreshStatus") == nil && launches == 1,
+          "sorting the current game opened its controls or changed the selection")
+}
+
 private enum SidebarPage: TrainerGameWorkbench {
     static let rows = 0..<7
     static func makeContent(model: LifecycleStubModel) -> some View {

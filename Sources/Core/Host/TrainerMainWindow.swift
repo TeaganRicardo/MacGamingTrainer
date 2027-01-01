@@ -1,10 +1,10 @@
 import SwiftUI
 
 extension TrainerApplicationCoordinator {
-    func selectFromSidebar(_ game: TrainerGameContext) {
+    func selectFromSidebar(_ game: TrainerGameContext, onReselect: (() -> Void)? = nil) {
         // A retained button or menu item can outlive a game or version.
-        guard !terminationRequested, game.id != stoppingGameID, selectedGameID != game.id,
-              context(id: game.id) === game else { return }
+        guard !terminationRequested, context(id: game.id) === game else { return }
+        if selectedGameID == game.id { onReselect?(); return }
         selectedGameID = game.id
     }
 }

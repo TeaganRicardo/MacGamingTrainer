@@ -1640,6 +1640,7 @@ struct Runner {
             }
             sidebarWindow.contentView = nil
             sidebarWindow.close()
+            verifyRailConnectionActions(context, localization: localization)
         }
 
         // 7. TrainerManagementAction.Common, TrainerManagementCatalog & rendered TrainerManagementGroups (en & zh-CN).

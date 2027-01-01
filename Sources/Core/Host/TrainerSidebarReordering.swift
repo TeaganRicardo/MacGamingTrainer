@@ -20,6 +20,7 @@ private struct TrainerSidebarMoves {
     let game: TrainerGameContext
     let names: TrainerLocalizationStore
     let pressed: Bool
+    let onReselect: (() -> Void)?
 
     func move(relativeTo target: TrainerGameContext, after: Bool) {
         withAnimation(TrainerMotion.animation(.selection)) {
@@ -30,6 +31,13 @@ private struct TrainerSidebarMoves {
     @ViewBuilder var commands: some View {
         let games = application.sidebarGames
         if let index = games.firstIndex(where: { $0 === game }) {
+            if let onReselect, game.id == application.selectedGameID {
+                Button(names.localized("host.sidebar.gameActions")) {
+                    guard application.selectedGameID == game.id else { return }
+                    application.selectFromSidebar(game, onReselect: onReselect)
+                }
+                Divider()
+            }
             Button(names.localized("host.sidebar.moveUp")) {
                 if index > 0 { move(relativeTo: games[index - 1], after: false) }
             }
@@ -66,20 +74,23 @@ extension View {
         modifier(TrainerSidebarOrderActions())
     }
 
-    func trainerOrderableGame(_ game: TrainerGameContext, in application: TrainerApplicationCoordinator) -> some View {
-        modifier(TrainerOrderableGame(game: game, application: application))
+    func trainerOrderableGame(_ game: TrainerGameContext, in application: TrainerApplicationCoordinator,
+                              onReselect: (() -> Void)? = nil) -> some View {
+        modifier(TrainerOrderableGame(game: game, application: application, onReselect: onReselect))
     }
 }
 
 private struct TrainerOrderableGame: ViewModifier {
     let game: TrainerGameContext
     let application: TrainerApplicationCoordinator
+    let onReselect: (() -> Void)?
     @EnvironmentObject private var names: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
     @State private var feedback: TrainerGameDrag.Feedback?
 
     func body(content: Content) -> some View {
-        let moves = TrainerSidebarMoves(application: application, game: game, names: names, pressed: feedback == .pressed)
+        let moves = TrainerSidebarMoves(application: application, game: game, names: names,
+                                        pressed: feedback == .pressed, onReselect: onReselect)
         content
             .environment(\.sidebarMoves, moves)
             .opacity(feedback == .source ? 0.5 : 1)
@@ -205,7 +216,7 @@ struct TrainerGameDrag: NSViewRepresentable {
                     moves.move(relativeTo: target.moves.game, after: after)
                 }
             } else if visibleRect.contains(convert(pointer, from: nil)) {
-                moves.application.selectFromSidebar(moves.game)
+                moves.application.selectFromSidebar(moves.game, onReselect: moves.onReselect)
             }
         }
 

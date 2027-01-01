@@ -207,40 +207,40 @@ package struct TrainerHostWorkbenchSearch: View {
     }
 }
 
-struct TrainerHostSidebarCard: View {
-    @Environment(\.trainerTheme) private var theme
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @ObservedObject private var context: TrainerGameContext
-    private var model: any TrainerHostModel { context.hostModel }
-    private var targetMonitor: TrainerTargetProcessMonitor { context.targetMonitor }
-    let selected: Bool
-    let onSelect: () -> Void
-
-    init(context: TrainerGameContext, selected: Bool, onSelect: @escaping () -> Void) {
-        _context = ObservedObject(wrappedValue: context)
-        self.selected = selected
-        self.onSelect = onSelect
-    }
+/// The expanded card and the selected icon's popover use the same live
+/// actions, including module overrides, pause and recovery eligibility.
+struct TrainerSidebarConnectionControls: View {
+    @ObservedObject var context: TrainerGameContext
 
     private var launchAction: (@MainActor () -> Void)? {
-        guard let launch = model.launchActionFromHost else { return nil }
+        guard let launch = context.hostModel.launchActionFromHost else { return nil }
         return {
-            // Retain the existing owner and refresh before choosing launch or
-            // connection; sidebar animation does not choose either action.
-            targetMonitor.refresh()
-            if targetMonitor.isRunning { context.performConnectionAction() }
+            // The game may have appeared while the controls were visible.
+            context.targetMonitor.refresh()
+            if context.targetMonitor.isRunning { context.performConnectionAction() }
             else { launch() }
         }
     }
 
     var body: some View {
-        let pause = model.hostActionPause
+        context.connectionStatusCard(onLaunch: launchAction)
+            .environment(\.trainerActionPause, context.hostModel.hostActionPause)
+    }
+}
+
+struct TrainerHostSidebarCard: View {
+    @Environment(\.trainerTheme) private var theme
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    let context: TrainerGameContext
+    let selected: Bool
+    let onSelect: () -> Void
+
+    var body: some View {
         TrainerSidebarCard(
             descriptor: context.identity.descriptor, presentation: context.identity.presentation(),
             statusIndicator: TrainerGameStatusIndicator(context: context), selected: selected, onSelect: onSelect
         ) {
-            context.connectionStatusCard(onLaunch: launchAction)
-                .environment(\.trainerActionPause, pause)
+            TrainerSidebarConnectionControls(context: context)
             TrainerHostSidebarSections(context: context, navigation: context.navigation)
         }
         .environment(\.trainerToolWindows, context.toolWindows.actions(localization: localization, theme: theme))
