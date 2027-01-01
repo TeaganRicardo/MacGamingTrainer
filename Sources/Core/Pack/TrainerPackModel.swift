@@ -748,11 +748,11 @@ final class TrainerPackModel: TrainerHostModel {
 
     func backendWillRestart() {
         services.feedback.setLaunchUnconfirmed(false)
-        following.manualRefreshWaits = false
+        following.retireClick()
         retire()
     }
     func backendDidStop() {
-        following.manualRefreshWaits = false
+        following.retireClick()
         retire()
     }
 

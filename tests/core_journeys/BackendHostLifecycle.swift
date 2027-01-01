@@ -273,6 +273,39 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
         session.removeStatusObserver(observer)
     }
+    // That click is about this process and this Worker. A new one drops the
+    // Connect too, but must not be asked in the player's name.
+    for replacesWorker in [false, true] {
+        services.targetObservation = runningTarget
+        model.following.target = runningTarget
+        report(waiting: true)
+        model.following.connects = false
+        let before = edits().count
+        var clicked = 0
+        let observer = session.observeStatus { previous, status in
+            if status.busy, status.operation.key == "host.refreshStatus", status.connectionActivity != nil,
+               !previous.busy || previous.operation != status.operation { clicked += 1 }
+        }
+        model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false)
+        model.refreshFromHost()
+        guard session.currentStatus.connectionActivity != nil else { fail("the clicked Connect was not queued") }
+        if replacesWorker {
+            model.backendWillRestart()
+        } else {
+            services.targetObservation = .init(isRunning: true, launchGeneration: 2, processIdentifier: 43)
+            model.hostTargetLifetimeChanged(observation: services.targetObservation)
+            session.targetLifetimeChanged()
+        }
+        var shown = false
+        guard waitUntil(waitBudget, {
+            shown = shown || model.waitingConnectionActivity != nil
+            return session.hasNothingPending && !model.following.hasQuestion && !model.following.asking
+        }), clicked == 0, !shown, edits().count == before, session.currentStatus.connectionActivity == nil else {
+            fail("a Refresh of a replaced \(replacesWorker ? "Worker" : "process") was carried over \(clicked) times")
+        }
+        session.removeStatusObserver(observer)
+    }
+    model.stopWatchingTargetProcess()
     services.targetObservation = absentTarget
     model.following.target = absentTarget
 

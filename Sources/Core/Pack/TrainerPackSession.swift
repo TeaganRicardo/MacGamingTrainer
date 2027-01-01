@@ -15,6 +15,8 @@ struct TrainerPackFollowing {
     /// The player's own Refresh is independent of a transient native readiness signal. It leaves
     /// as soon as nothing is under way, because Disconnect is held back until then.
     var manualRefreshWaits = false
+    /// The player's own Refresh left as a connect that is still queued. It becomes a read if that is not needed any more.
+    var clickedConnectWaits = false
     var hasQuestion: Bool { signalled || manualRefreshWaits }
     var asking = false
     /// The last report that did not come from `session.connect` was the first to say `waiting`.
@@ -35,7 +37,13 @@ struct TrainerPackFollowing {
 
     mutating func cancelQuestion() {
         signalled = false
+        retireClick()
+    }
+
+    /// A click is about the process and the Worker of its time. Neither a new one nor its first report owes an answer.
+    mutating func retireClick() {
         manualRefreshWaits = false
+        clickedConnectWaits = false
     }
 
     struct Disconnected: Equatable {
@@ -206,11 +214,13 @@ extension TrainerPackModel {
     @discardableResult
     func connectAgain(applying settings: Bool = false, clicked: Bool = false) -> Bool {
         guard status.connectionActivity == nil, let connect = followUpConnect(applying: settings) else { return false }
-        var sent = false
+        following.clickedConnectWaits = clicked
         send(connect, operation: "host.refreshStatus", interaction: .observation, activity: .connection, announceSuccess: false,
              canDispatch: { [weak self] in self?.followUpConnect(applying: settings) == connect },
-             started: { sent = true }, completion: { [weak self] _ in
-                 guard let self, clicked, !sent, !following.ending, status.backendAvailable else { return }
+             started: { [weak self] in self?.following.clickedConnectWaits = false }, completion: { [weak self] _ in
+                 guard let self, following.clickedConnectWaits else { return }
+                 following.clickedConnectWaits = false
+                 guard !following.ending, status.backendAvailable else { return }
                  following.manualRefreshWaits = true
                  askAfterSignal()
              })
@@ -312,7 +322,7 @@ extension TrainerPackModel {
             advanceAwaitingMetricTarget(to: observation)
             cancelActionQuestion()
             if !sameKnownProcess {
-                following.manualRefreshWaits = false
+                following.retireClick()
                 retireResourceCatalogAuthority()
                 launchReadiness.targetLifetimeChanged()
                 following.runtimeReadiness = nil
