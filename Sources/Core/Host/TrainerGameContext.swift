@@ -129,8 +129,6 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     private var terminationRequested = false
     private let backendScriptURL: URL?
     private var backendStartAttempted = false
-    private var initialWorkerID: UUID?
-    private var checkingInitialSaveQueue = false
     private var packVersionLease: TrainerPackStore.VersionLease?
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
 
@@ -224,8 +222,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         }.store(in: &subscriptions)
         // Save Manager data belongs to its tool window. Only its busy state
         // affects Host termination and needs to update the Host.
-        saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] busy in
-            if !busy { self?.checkingInitialSaveQueue = false }
+        saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &subscriptions)
         // A change of the game can wait for the player to clear the last unconfirmed write.
@@ -256,14 +253,8 @@ package class TrainerGameContext: ObservableObject, Identifiable {
 
     var backendStatus: TrainerBackendStatus { services.backendStatus }
 
-    /// Only the first Worker reads the initial status on behalf of page
-    /// selection. A manual refresh or recovery can use the same operation.
-    var isInitialStatusCheck: Bool {
-        let status = backendStatus
-        guard status.busy, initialWorkerID == session.lifecycleID else { return false }
-        if status.interaction == .observation, status.backendProtocolVersion == nil { return true }
-        return checkingInitialSaveQueue && status.operation.key == "host.save.operation.applyPending"
-    }
+    /// What the connection is doing, from the player's click until the Worker has answered.
+    var connectionActivity: TrainerTextToken? { backendStatus.connectionActivity ?? hostModel.waitingConnectionActivity }
 
     var canTerminate: Bool {
         return !backendStatus.busy && !saveManager.busy && toolWindows.canCloseAll
@@ -277,7 +268,6 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     /// so starting one leaves the target lifetime and its trust gate alone.
     func startBackendIfNeeded() {
         guard !terminationRequested, startBackend() else { return }
-        initialWorkerID = session.lifecycleID
         hostModel.backendDidStart()
     }
 
@@ -318,7 +308,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
                     // needs a restart. Ask now, so that a pending automatic
                     // connect waits for the current state.
                     guard let self, !self.terminationRequested else { return }
-                    self.hostModel.refreshFromHost()
+                    self.hostModel.refreshAutomaticallyFromHost()
                 }
             )
             return true
@@ -489,7 +479,6 @@ package class TrainerGameContext: ObservableObject, Identifiable {
                     self.performCardRefreshAction()
                 }
             }
-            catalog.refresh?.actionPause = refresh.actionPause
         }
         let saveManagementAction: TrainerManagementAction? = identity.descriptor.supportsSaveManagement
             ? TrainerManagementAction(
@@ -574,7 +563,8 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     private func trackHostState() {
         withObservationTracking {
             _ = (hostModel.connected, hostModel.connectionStatus, hostModel.connectionDetailText, hostModel.hostActionsEnabled,
-                 hostModel.canRefreshFromHost, hostModel.canAcceptManagementActionsFromHost, hostModel.connectionMode,
+                 hostModel.canRefreshFromHost, hostModel.waitingConnectionActivity,
+                 hostModel.canAcceptManagementActionsFromHost, hostModel.connectionMode,
                  hostModel.primaryConnectionAction, hostModel.localDisconnectAvailable, hostModel.hostCurrentIssues, hostModel.launchActionFromHost, services.launch.isPending)
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
@@ -595,10 +585,6 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             if backendAvailable {
                 connectionPolicy.backendBecameAvailable()
                 if services.descriptor.supportsSaveManagement, !services.targetObservation.isRunning {
-                    // A real staged restore still gets busy feedback. The
-                    // Worker checks the queue unconditionally either way.
-                    checkingInitialSaveQueue = initialWorkerID == session.lifecycleID
-                        && !TrainerSaveManagerModel.restoreIsStaged(gameID: id)
                     saveManager.applyStagedIfPossible()
                 }
             } else {
@@ -698,7 +684,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             connectionMode: hostModel.connectionMode
         ) {
         case .refreshAfterTargetExit:
-            hostModel.refreshFromHost()
+            hostModel.refreshAutomaticallyFromHost()
         case .restartBackend:
             restartBackend(resetRecoveryBudget: false)
         case .connect(let targetJustLaunched):

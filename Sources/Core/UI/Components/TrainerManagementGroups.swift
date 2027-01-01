@@ -46,9 +46,6 @@ package struct TrainerManagementAction: Identifiable {
     let searchTitleKey: String?
     let searchAliasKeys: [String]
     private let searchReason: () -> TrainerTextToken?
-    // Opt-in for actions whose only temporary restriction is a shared
-    // reservation. Menus and perform() always use the live admission check.
-    package var actionPause: TrainerActionPause?
     private let availability: () -> Bool
     private let handler: () -> Void
 
@@ -270,9 +267,8 @@ package struct TrainerManagementGroups: View {
 
     private func button(_ action: TrainerManagementAction) -> some View {
         TrainerSecondaryActionButton(title: action.title,
-                                     enabled: action.isEnabled || action.actionPause?.active == true,
+                                     enabled: action.isEnabled,
                                      action: action.perform)
-            .environment(\.trainerActionPause, action.actionPause)
             .accessibilityIdentifier("trainer.management.\(action.id)")
             .trainerControlTarget("management." + action.id)
     }
