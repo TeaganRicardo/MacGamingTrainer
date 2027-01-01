@@ -123,14 +123,14 @@ struct TrainerLockButton: View {
             Image(systemName: locked ? "lock.fill" : "lock.open")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(awaitingEffect ? theme.warning : (locked ? theme.accent : Color.secondary))
-                .frame(width: TrainerLockSlot.width, height: 24)
+                .frame(width: TrainerLockSlot.width, height: TrainerLockSlot.height)
                 .contentShape(Rectangle())
                 .contentTransition(.opacity)
                 .animation(TrainerMotion.animation(.selection), value: locked)
         }
         .buttonStyle(.plain)
         .controlSize(.mini)
-        .frame(width: TrainerLockSlot.width, height: 24)
+        .frame(width: TrainerLockSlot.width, height: TrainerLockSlot.height)
         .accessibilityIdentifier(accessibilityIdentifier ?? "trainer.lock." + title)
         .help(label)
     }
@@ -139,11 +139,12 @@ struct TrainerLockButton: View {
 /// Reserves `TrainerLockButton`'s footprint so unlocked sibling controls match height and alignment.
 package struct TrainerLockSlot: View {
     static let width: CGFloat = 26
+    static let height: CGFloat = 24
 
     package init() {}
 
     package var body: some View {
         Color.clear
-            .frame(width: Self.width, height: 24)
+            .frame(width: Self.width, height: Self.height)
     }
 }

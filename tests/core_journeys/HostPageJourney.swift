@@ -246,27 +246,27 @@ private func verifyMetricReflow() {
     check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
 }
 
-/// Visible and expanded cards stay two grids, so neither loses an editor. On a
-/// compact page they must still read, and take clicks, as one.
+/// Visible and expanded cards stay two grids, so neither loses an editor. They
+/// must still read, and take clicks, as one.
 @MainActor
 private func verifyContinuedMetrics() {
     final class Values: ObservableObject {
-        @Published var compact = true
+        @Published var columns = 3
         @Published var expanded = false
     }
     struct Panel: View {
         @ObservedObject var values: Values
         func grid(_ cards: Range<Int>, after preceding: Int) -> some View {
-            TrainerMetricGrid(columns: values.compact ? 3 : 4, precedingCards: preceding) {
+            TrainerMetricGrid(columns: values.columns, precedingCards: preceding) {
                 ForEach(cards, id: \.self) {
                     TrainerTextField(title: "Value", text: .constant("100"), accessibilityIdentifier: "card.\($0)")
                 }
             }
         }
         var body: some View {
-            TrainerContinuedMetricLayout(continues: values.compact, spacing: 12) {
+            TrainerContinuedMetricLayout(spacing: 12) {
                 grid(0..<4, after: 0).zIndex(1)
-                TrainerDisclosure(isExpanded: values.expanded) { grid(4..<9, after: values.compact ? 4 : 0) }
+                TrainerDisclosure(isExpanded: values.expanded) { grid(4..<9, after: 4) }
             }
             .background { ContinuedBounds() }
             .frame(width: 624)
@@ -322,14 +322,92 @@ private func verifyContinuedMetrics() {
         fills(3) && abs(height() - (3 * row - 12)) <= 1
     }
     waitWindow(host, message: "every joined card receives clicks") { cards.allSatisfy(receivesClick) }
-    values.compact = false
-    waitWindow(host, message: "a regular page keeps expanded cards below the visible ones") {
+    values.columns = 4
+    waitWindow(host, message: "a full last row keeps expanded cards below the visible ones") {
         fills(4) && abs(height() - (3 * row - 12)) <= 1
     }
-    values.compact = true
+    values.columns = 3
     waitWindow(host, message: "the cards join again") { fills(3) }
     check(cards.indices.allSatisfy { find("card.\($0)", in: host) === cards[$0] }
           && fourth.currentEditor() === editor && editor.string == "007", "joining the cards replaced one or lost its draft")
+}
+
+/// A current and maximum pair is shorter than a card with one value. Where the
+/// two meet in a shared row, they still end together.
+@MainActor
+private func verifyMixedContinuedRow() {
+    struct Bounds: NSViewRepresentable {
+        let id: String
+        func makeNSView(context: Context) -> NSView {
+            let view = NSView()
+            view.identifier = .init(id)
+            return view
+        }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+    final class Presses { var cards: [Int] = [] }
+    struct Panel: View {
+        let pairs: Set<Int>
+        let presses: Presses
+        @State private var focus: Int?
+        @ViewBuilder func card(_ index: Int) -> some View {
+            let lock = TrainerMetricAccessory.lock(locked: false, enabled: true, action: { presses.cards.append(index) })
+            if pairs.contains(index) {
+                TrainerVitalMetricCard(title: "Card \(index)", icon: .heart, tint: .red, current: .constant("1"),
+                                       maximum: .constant("2"), focus: $focus, currentField: index, maximumField: index + 100,
+                                       editable: true, maximumEditable: true, accessory: lock)
+            } else {
+                TrainerStatMetricCard(title: "Card \(index)", icon: .gauge, tint: .red, text: .constant("1"), focus: $focus,
+                                      focusValue: index, unit: .percent(.gameSpeed), supported: true, available: true,
+                                      editable: true, accessory: lock)
+            }
+        }
+        func grid(_ cards: Range<Int>, after preceding: Int) -> some View {
+            TrainerMetricGrid(columns: 3, precedingCards: preceding, openRowHeight: TrainerMetricCardSize.height) {
+                ForEach(cards, id: \.self) { index in card(index).background { Bounds(id: "mixed.\(index)") } }
+            }
+        }
+        var body: some View {
+            TrainerContinuedMetricLayout(spacing: 12) {
+                grid(0..<4, after: 0).zIndex(1)
+                TrainerDisclosure(isExpanded: true) { grid(4..<9, after: 4) }
+            }
+            .frame(width: 624)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    func find(_ id: String, in view: NSView) -> NSView? {
+        if view.identifier?.rawValue == id { return view }
+        return view.subviews.lazy.compactMap { find(id, in: $0) }.first
+    }
+    for pairs in [[3], [4, 5]] as [Set<Int>] {
+        let strings = TrainerLocalizationStore(defaults: InMemoryDefaults()), presses = Presses()
+        let host = NSHostingView(rootView: Panel(pairs: pairs, presses: presses).environmentObject(strings).trainerTheme(.standard))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 680, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.close() }
+        func cards() -> [NSRect] { (0..<9).compactMap { find("mixed.\($0)", in: host) }.map { $0.convert($0.bounds, to: host) } }
+        waitWindow(host, message: "cards \(pairs.sorted()) end with the others in their row") {
+            let cards = cards()
+            return cards.count == 9 && stride(from: 0, to: 9, by: 3).allSatisfy { first in
+                cards[first..<first + 3].allSatisfy {
+                    abs($0.minY - cards[first].minY) < 0.5 && abs($0.height - cards[0].height) < 0.5
+                } && (first == 0 || abs(cards[first].minY - cards[first - 1].maxY - 12) < 0.5)
+            }
+        }
+        // The revealed area lies behind the last visible card, not over its lock.
+        for (index, card) in cards().enumerated() where (3..<6).contains(index) {
+            let point = host.convert(NSPoint(x: card.maxX - 25, y: host.isFlipped ? card.minY + 18 : card.maxY - 18), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: index, clickCount: 1, pressure: 1)!)
+            }
+            waitWindow(host, message: "lock \(index) of the shared row receives its click") { presses.cards.last == index }
+        }
+    }
 }
 
 @MainActor
@@ -1447,6 +1525,7 @@ func verifyRetainedHostPages() {
     verifyLocalizedNumberRejection()
     verifyMetricReflow()
     verifyContinuedMetrics()
+    verifyMixedContinuedRow()
     verifyLocalizedMetricLayout()
     localization.language = .zhCN
     let alpha = FixtureGameContext<ProbeModule<AlphaPageProbe>>(
@@ -1947,9 +2026,8 @@ private func verifyLocalizedMetricLayout() {
         @Published var width = TrainerTheme.standard.contentRegularWidth
         @Published var compact = false
         @Published var columns = 4
-        @Published var cards = 6
-        @Published var shared: CGFloat = 0
-        @Published var title = "Bonus Critical Chance (percentage points)"
+        let cards = 6
+        @Published var title = "Speed"
         @Published var reading = "100"
         @Published var locked = false
         @Published var expanded = false
@@ -1961,7 +2039,7 @@ private func verifyLocalizedMetricLayout() {
         @State private var draft = "100"
 
         var body: some View {
-            TrainerMetricGrid(columns: values.columns, fittingHeaders: true, minimumHeaderWidth: values.shared) {
+            TrainerMetricGrid(columns: values.columns, minimumCardWidth: values.compact ? TrainerMetricCardSize.compactMinimum : 0) {
                 ForEach(0..<values.cards, id: \.self) { index in
                     TrainerStatMetricCard(
                         title: index == 1 ? values.title : "Speed", icon: .gauge,
@@ -1996,59 +2074,59 @@ private func verifyLocalizedMetricLayout() {
     window.contentView = host
     window.orderBack(nil)
     defer { window.contentView = nil; window.close() }
+    var rowPitch: CGFloat?
     func expectColumns(_ count: Int) {
-        waitWindow(host, message: "localized metric grid uses \(count) columns") {
+        waitWindow(host, message: "localized metric grid uses \(count) columns at one card height") {
             let fields = (0..<values.cards).compactMap { field($0, in: host) }
             guard fields.count == values.cards, fields[0].stringValue == values.reading else { return false }
             let frames = fields.map { $0.convert($0.bounds, to: host) }
-            return frames.filter { abs($0.midY - frames[0].midY) <= 1 }.count == count
-                && abs(frames[0].midX - frames[count].midX) <= 1
+            let pitch = frames[count].midY - frames[0].midY
+            guard frames.filter({ abs($0.midY - frames[0].midY) <= 1 }).count == count,
+                  abs(frames[0].midX - frames[count].midX) <= 1, abs(pitch - (rowPitch ?? pitch)) < 0.5 else { return false }
+            rowPitch = pitch
+            return true
         }
     }
-    expectColumns(2)
+    func expectName(_ name: String, lines: CGFloat) {
+        values.title = name
+        waitWindow(host, message: "a name takes \(lines) lines: \(name)") {
+            guard let one = namedNativeControl(host, role: "AXStaticText", name: "Speed")?.frame.height,
+                  let shown = namedNativeControl(host, role: "AXStaticText", name: name)?.frame.height else { return false }
+            return one > 0 && abs(shown - lines * one) <= 1
+        }
+    }
+    values.title = "Fire"
+    expectColumns(4)
     guard let active = field(2, in: host), window.makeFirstResponder(active),
           let editor = active.currentEditor() as? NSTextView else { fail("Cannot edit a reflowing metric") }
     editor.selectAll(nil)
     editor.insertText("0137", replacementRange: editor.selectedRange())
-    values.width = 900
-    expectColumns(3)
+    let regular = field(0, in: host)!.bounds.width
+    // The width alone decides the columns. A long name takes a second line,
+    // a longer one is cut there, and neither changes a card's height.
+    let long = "Bonus Critical Chance (percentage points)"
+    func expectNames(columns: Int) {
+        for (name, lines) in [("Fire", 1), ("暴击率加成（百分点）", 1), (long, 2), (long + " " + long, 2)] as [(String, CGFloat)] {
+            expectName(name, lines: lines)
+            expectColumns(columns)
+        }
+    }
+    expectNames(columns: 4)
     values.width = 1160
+    expectName("Enemy Animation Speed", lines: 1)
     expectColumns(4)
     values.width = TrainerTheme.standard.contentRegularWidth
-    expectColumns(2)
     values.locked = true
     values.reading = "98765432123456789"
-    expectColumns(2)
-    values.title = "暴击率加成（百分点）"
-    expectColumns(4)
-    // This standard-width caption must keep the partial second row aligned
-    // at the regular page width, even with an active lock.
-    values.title = "Enemy Animation Speed"
-    expectColumns(4)
-    values.title = "Gold Reserves Level"
-    expectColumns(4)
+    expectNames(columns: 4)
     values.expanded = true
-    expectColumns(3)
-    values.expanded = false
     expectColumns(4)
-    values.title = "Fire"
-    let regular = field(0, in: host)!.bounds.width
+    values.expanded = false
     values.compact = true
     values.width = TrainerTheme.standard.contentMinWidth
     // Fewer cards, each with at least the room it had at the regular width.
-    expectColumns(3)
+    expectNames(columns: 3)
     check(field(0, in: host)!.bounds.width >= regular, "a compact page squeezed a reading")
-    // A short first grid keeps the columns of the cards expanded below it.
-    values.cards = 4
-    expectColumns(3)
-    values.shared = 250
-    expectColumns(2)
-    values.shared = 0
-    values.cards = 6
-    expectColumns(3)
-    values.title = "Bonus Critical Chance (percentage points)"
-    expectColumns(1)
-    values.title = "Fire"
     values.compact = false
     values.width = TrainerTheme.standard.contentRegularWidth
     values.columns = 5

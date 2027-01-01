@@ -423,8 +423,11 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
         let short = sample()
         values.long = true
         let long = sample()
-        guard zip(short.cards, long.cards).allSatisfy({ abs($0.0.height - $0.1.height) <= 1.5 && abs($0.0.midY - $0.1.midY) <= 1.5 }),
-              zip(short.text, long.text).allSatisfy({ $0.1.height <= $0.0.height + 1.0 }) else {
+        // A title may take a second line, in a card of the same height.
+        guard zip(short.cards, long.cards).allSatisfy({ abs($0.0.height - $0.1.height) < 0.5 && abs($0.0.midY - $0.1.midY) < 0.5 }),
+              zip(short.text, long.text).enumerated().allSatisfy({ index, text in
+                  text.1.height <= (index < values.titles.count ? 2 : 1) * text.0.height + 1
+              }) else {
             fail("Long metric titles, values, separators or suffixes grew vertically")
         }
         if let cut = long.fields.first(where: { !showsEveryDigit($0) }) {
@@ -520,6 +523,8 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
         wait("percent and relative metric help, blocked=\(blocked)") {
             let nodes = nativeAccessibilityControls(host).filter { $0.role == "AXStaticText" }
             let titles = ["referencePack.power", "host.control.gameSpeed"].map { localization.string($0) }
+            // A card can cut a long name, so its help starts with all of it.
+            let expected = zip(titles, expected).map { $0 + "\n" + $1 }
             return nodes.filter { $0.text == "%" }.compactMap(\.help) == expected
                 && zip(titles, expected).allSatisfy { title, help in
                     nodes.contains { $0.text == title && $0.help == help }

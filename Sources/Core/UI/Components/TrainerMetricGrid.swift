@@ -4,22 +4,23 @@ import SwiftUI
 /// rows cannot recycle native editors or their view-local drafts.
 package struct TrainerMetricGrid: Layout {
     private let columns: Int
-    private let fittingHeaders: Bool
-    private let minimumHeaderWidth: CGFloat
+    private let minimumCardWidth: CGFloat
     private let precedingCards: Int
+    private let openRowHeight: CGFloat
     static let spacing: CGFloat = 12
 
-    /// `minimumHeaderWidth` covers cards of other grids that share these
-    /// columns. The first row leaves the slots of `precedingCards` empty.
-    package init(columns: Int = 4, fittingHeaders: Bool = false, minimumHeaderWidth: CGFloat = 0, precedingCards: Int = 0) {
+    /// Columns follow from the width alone, never from a card's contents.
+    /// The first row leaves the slots of `precedingCards` in another grid empty.
+    /// Two grids can share a row that neither fills. Both give it at least
+    /// `openRowHeight`, since neither can measure the other's cards.
+    package init(columns: Int = 4, minimumCardWidth: CGFloat = 0, precedingCards: Int = 0, openRowHeight: CGFloat = 0) {
         self.columns = columns
-        self.fittingHeaders = fittingHeaders
-        self.minimumHeaderWidth = minimumHeaderWidth
+        self.minimumCardWidth = minimumCardWidth
         self.precedingCards = precedingCards
+        self.openRowHeight = openRowHeight
     }
 
     package struct Cache {
-        fileprivate var minimumHeaderWidth: CGFloat?
         fileprivate var proposedWidth: CGFloat?
         fileprivate var measured: Metrics?
     }
@@ -39,20 +40,16 @@ package struct TrainerMetricGrid: Layout {
         let size: CGSize
     }
 
-    private func columnCount(width: CGFloat?, subviews: Subviews, cache: inout Cache) -> Int {
-        guard fittingHeaders, columns > 1, let width else { return columns }
-        // Header requirements change with the subviews, not the grid width.
-        let own = cache.minimumHeaderWidth ?? subviews.reduce(CGFloat.zero) { max($0, $1[TrainerMetricHeaderWidth.self]) }
-        cache.minimumHeaderWidth = own
-        let minimum = max(own, minimumHeaderWidth)
+    private func columnCount(width: CGFloat?) -> Int {
+        guard let width else { return columns }
         var count = columns
-        while count > 1, CGFloat(count) * minimum + CGFloat(count - 1) * Self.spacing > width { count -= 1 }
+        while count > 1, CGFloat(count) * minimumCardWidth + CGFloat(count - 1) * Self.spacing > width { count -= 1 }
         return count
     }
 
     private func metrics(width proposedWidth: CGFloat?, subviews: Subviews, cache: inout Cache) -> Metrics {
         let constrainedWidth = proposedWidth.flatMap { $0.isFinite ? max(0, $0) : nil }
-        let columns = columnCount(width: constrainedWidth, subviews: subviews, cache: &cache)
+        let columns = columnCount(width: constrainedWidth)
         let leading = precedingCards % columns
         // Height proposals never affect row heights. Placement can also
         // reuse an ideal measurement when given exactly its resolved width.
@@ -68,6 +65,10 @@ package struct TrainerMetricGrid: Layout {
             let row = (leading + index) / columns
             rowHeights[row] = max(rowHeights[row],
                 subviews[index].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height)
+        }
+        if leading > 0 { rowHeights[0] = max(rowHeights[0], openRowHeight) }
+        if (leading + subviews.count) % columns != 0, let last = rowHeights.indices.last {
+            rowHeights[last] = max(rowHeights[last], openRowHeight)
         }
         let height = rowHeights.reduce(0, +) + CGFloat(max(0, rowHeights.count - 1)) * Self.spacing
         let measured = Metrics(columns: columns, count: subviews.count, leading: leading, columnWidth: columnWidth,
@@ -111,14 +112,12 @@ private extension VerticalAlignment {
 }
 
 /// Places collapsible cards after the visible ones, whose last row they fill
-/// first when `continues`. Both grids keep their own children, editors and drafts.
+/// first. Both grids keep their own children, editors and drafts.
 /// Keep the visible cards in front: the revealed area also covers their last row.
 package struct TrainerContinuedMetricLayout: Layout {
-    let continues: Bool
     let spacing: CGFloat
 
-    package init(continues: Bool, spacing: CGFloat) {
-        self.continues = continues
+    package init(spacing: CGFloat) {
         self.spacing = spacing
     }
 
@@ -126,7 +125,7 @@ package struct TrainerContinuedMetricLayout: Layout {
         let width = ProposedViewSize(width: proposal.width, height: nil)
         let visible = subviews[0].dimensions(in: width), hidden = subviews[1].sizeThatFits(width)
         let below = visible.height + spacing
-        let top = continues ? visible[explicit: .trainerOpenRow] ?? below : below
+        let top = visible[explicit: .trainerOpenRow] ?? below
         return (top, CGSize(width: proposal.width ?? max(visible.width, hidden.width), height: max(below, top + hidden.height)))
     }
 

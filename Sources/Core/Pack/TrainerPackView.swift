@@ -108,41 +108,36 @@ private struct TrainerPackMetrics: View {
     let model: TrainerPackModel
     let metrics: [GamePackWorkbench.Metric]
     let columns: Int
-    var minimumHeaderWidth: CGFloat = 0
     var precedingCards = 0
+    var openRowHeight: CGFloat = 0
+    @Environment(\.trainerWorkbenchCompact) private var compact
 
     var body: some View {
-        TrainerMetricGrid(columns: columns, fittingHeaders: true, minimumHeaderWidth: minimumHeaderWidth,
-                          precedingCards: precedingCards) {
+        TrainerMetricGrid(columns: columns, minimumCardWidth: compact ? TrainerMetricCardSize.compactMinimum : 0,
+                          precedingCards: precedingCards, openRowHeight: openRowHeight) {
             ForEach(metrics) { TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id) }
         }
     }
 }
 
-/// The visible cards and the ones their section expands. On a compact page
-/// they read as one grid: the longest title of either decides the columns of
-/// both, and the first expanded card follows the last visible one.
+/// The visible cards and the ones their section expands, which read as one
+/// grid: the first expanded card follows the last visible one.
 private struct TrainerPackContinuedMetrics: View {
     let model: TrainerPackModel
     let visible: [GamePackWorkbench.Metric]
     let hidden: [GamePackWorkbench.Metric]
     let columns: Int
     let isExpanded: Bool
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerWorkbenchCompact) private var compact
-    @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.trainerTheme) private var theme
-    @State private var measurement = TrainerMetricHeaderWidth.Measurement()
 
     var body: some View {
-        let header = compact
-            ? measurement.minimum((visible + hidden).map { localization.string($0.title) }, in: fontContext, compact: true) : 0
-        TrainerContinuedMetricLayout(continues: compact, spacing: theme.sectionSpacing) {
-            TrainerPackMetrics(model: model, metrics: visible, columns: columns, minimumHeaderWidth: header)
+        let height = TrainerMetricCardSize.height
+        TrainerContinuedMetricLayout(spacing: theme.sectionSpacing) {
+            TrainerPackMetrics(model: model, metrics: visible, columns: columns, openRowHeight: height)
                 .zIndex(1)
             TrainerDisclosure(isExpanded: isExpanded) {
-                TrainerPackMetrics(model: model, metrics: hidden, columns: columns, minimumHeaderWidth: header,
-                                   precedingCards: compact ? visible.count : 0)
+                TrainerPackMetrics(model: model, metrics: hidden, columns: columns, precedingCards: visible.count,
+                                   openRowHeight: height)
             }
         }
     }
@@ -190,7 +185,8 @@ private struct TrainerPackMetric: View {
         return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil, detail: detail)
             .environment(\.trainerDraftGeneration, generation)
             .environment(\.trainerUnavailableFieldHelp, editIssue ?? reason)
-            .help(reason ?? detail ?? metric.help.map { localization.string($0) } ?? "")
+            .help([localization.string(metric.title), reason ?? detail ?? metric.help.map { localization.string($0) }]
+                .compactMap { $0 }.joined(separator: "\n"))
     }
 
     @ViewBuilder
