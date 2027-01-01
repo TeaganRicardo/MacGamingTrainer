@@ -347,7 +347,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert reads == ["Slot1.json", "Slot2.json", "Slot1.json", "Slot1.json", "caf\u00e9.json", "cafe\u0301.json",
                      "Slot1.json", "Slot1.json"], reads
     details = [r["params"]["entryId"] for r in commands if r["command"] == "save_editor_detail"]
-    assert details == ["evidence", "payload", "payload"], details
+    assert details == ["evidence", "payload", "payload", "payload", "payload"], details
     mutations = [(r["command"], r["params"]) for r in commands
                  if r["command"] in ("save_editor_stage", "save_editor_target", "save_editor_apply")]
     assert all(p["workspaceId"] == "editor" and p["baselineGeneration"] == "original" for _, p in mutations)
