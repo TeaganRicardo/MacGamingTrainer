@@ -1,19 +1,18 @@
 # Hades management and Save Editor scope
 
-Parent: [#573](https://github.com/TeaganRicardo/MacGamingTrainer/issues/573).
-Semantic Save Editor delivery: [#584](https://github.com/TeaganRicardo/MacGamingTrainer/issues/584).
+Shipped under [#573](https://github.com/TeaganRicardo/MacGamingTrainer/issues/573); the Save Editor under [#584](https://github.com/TeaganRicardo/MacGamingTrainer/issues/584).
 
-The integrated Hades I batch has separate source-backed maps for [Common and Boons & Effects](38284-10929685/combat_effects.md) and [Resources, Gathering, Rooms & Rewards](38284-10929685/rooms_resources.md). Their live one-shot state remains outside feature profiles.
+[Common and Boons & Effects](38284-10929685/combat_effects.md) and [Resources, Gathering, Rooms & Rewards](38284-10929685/rooms_resources.md) have their own source-backed maps. Their live one-shot state remains outside feature profiles.
 
 ## Management entrypoints
 
 | Player task | Hades II owner | Hades I owner |
 | --- | --- | --- |
 | Refresh connection/runtime observation | Host session + game model | Same Host session, Hades `status` |
-| Disable all continuous intent | Game adapter/runtime + process speed | Hades adapter/runtime + process speed |
+| Disable all continuous intent | Game Worker/runtime + process speed | Hades Worker/runtime + process speed |
 | Save backups, staged restore, recovery | Core Save tool window | Same Core Save tool window, Hades membership provider |
 | Shortcut settings | Host capture controls, game shortcut store | Same controls, Hades shortcut store |
-| Feature presets | Hades II Profile service | Hades `HadesProfileStore`, separate `hades/profiles` directory and schema |
+| Feature presets | Hades II Profile service | Shared `ProfileStore` configured by `HadesPreferences.profiles`, with a separate `hades/profiles` directory and schema |
 | Current session, history, completed-log cleanup | Host `TrainerLogSink` | Same Host owner, Hades target-process lifetime |
 | Diagnostics and export | Game observation/report + Host logs | Hades observation/report + current Host-owned log files |
 | Semantic Save Editor | Hades II document/workspace and codec | Hades-owned version-16 document, typed domains/Advanced, pinned workspaces and native tool windows; [evidence and execution boundary](38284-10929685/save_editor.md) |
@@ -23,11 +22,11 @@ The Management section uses Daily Actions, Settings & Profiles, and Maintenance 
 
 ## Feature profile semantics
 
-A profile stores Hades continuous feature preferences, the game-native simulation-speed multiplier, and optional normalized shortcut bindings (`shortcuts`). Older profiles without `shortcuts` keep existing bindings unchanged, and an unsupported shortcut layout version preserves existing shortcuts while surfacing a localization warning on dismissal-clearable sheet state (`profileSection.warning`). It does not store native saves, absolute hero/resource edits, acquisition/removal actions or room tokens. The profile format is independently owned by `Modules/hades/backend/profiles.py`: the feature-set schema version owned by `PREFERENCE_SCHEMA_VERSION` in `Modules/hades/backend/schema.py` (older versions migrate on read), `gameID: hades`, normalized name, update time, and validated `DEFAULT_PREFERENCES` values. A Hades II/invalid profile is rejected without rewriting its bytes; a profile from a newer Trainer is refused with its own error, skipped by listing and never replaced by a same-name save. Names map to hashed filenames and cannot select arbitrary filesystem paths.
+A profile stores Hades continuous feature preferences, the game-native simulation-speed multiplier, and optional normalized shortcut bindings (`shortcuts`). Older profiles without `shortcuts` keep existing bindings unchanged, and an unsupported shortcut layout version preserves existing shortcuts while showing a localized warning. It does not store native saves, absolute hero/resource edits, acquisition/removal actions or room tokens. `Modules/hades/worker/HadesPreferences.swift` owns the format: the supported schema range `versions` (older versions migrate on read), `gameID: hades`, normalized name, update time, and validated `defaults` values. A Hades II/invalid profile is left out of the list without rewriting its bytes. A profile from a newer Trainer is listed as opaque, with its name and format version but none of its settings: it can be copied, exported or deleted as it is, but loading it is refused and a same-name save never replaces it. Names map to hashed filenames and cannot select arbitrary filesystem paths.
 
 Save reads the durable preference owner. Apply validates the complete preset and persists desired state before entering the runtime. While connected, one native `configure` call reconciles resident settings through their existing native mounting/teardown, followed by `sgg::App::TimeScale` speed reconciliation when its desired value differs from the observed applied value. While disconnected, the preset remains desired until an explicit connection restores it. Feedback distinguishes that pending state. A lost configure result stops the flow; the action is never retried and game-speed mutation does not continue after that unknown outcome. Reconnection retains the existing runtime recovery journal guard.
 
-Diagnostics performs an explicit status refresh only when already connected. An offline report does not attach a debugger or launch a game. The report identifies the supported image from the module manifest, the actual backend/protocol, observed connection/hero/game-native speed multiplier, and durable desired settings. A supported-image declaration is not a new live image-verification result. Export refreshes the report, flushes Host diagnostics, and writes the report plus current Trainer log text to a user-selected JSON file. Native game logs and saves are excluded; the Host remains the log writer, retention and cleanup owner.
+Diagnostics performs an explicit status refresh only when already connected. An offline report does not attach a debugger or launch a game. The report identifies the supported image from the module manifest, the actual Worker/protocol, observed connection/hero/game-native speed multiplier, and durable desired settings. A supported-image declaration is not a new live image-verification result. Export refreshes the report, flushes Host diagnostics, and writes the report plus current Trainer log text to a user-selected JSON file. Native game logs and saves are excluded; the Host remains the log writer, retention and cleanup owner.
 
 ## Offline rollback to v0.5.1 (#1499)
 
@@ -95,7 +94,7 @@ builds, live recovery, or release performance. The [Hades II version rollback](.
 is separate from this co-load check.
 
 
-## Native Save inventory and #584
+## Native Save inventory
 
 Read-only source inspection used the supported native image declared in `module.json.supportedBuild`. The local scripts under `Game.macOS.app/Contents/Resources/Content/Scripts` establish these owners:
 
@@ -105,34 +104,34 @@ Read-only source inspection used the supported native image declared in `module.
 | Resources and progression | `RunManager.lua:157–205` initializes `GameState.Resources`, `WeaponUnlocks`, Mirror unlock/selection/levels | Semantic edits must own proven linked state; seven runtime resource setters do not implement offline Save editing |
 | Relationships | `GiftScripts.lua:1–5`, `190–220` initializes and changes `GameState.Gift` values | Gift levels and awarded traits need source-backed linked operations; direct stored values remain separately editable |
 | Statistics/history/equipment | `RunManager.lua:1724–1958` appends run history, updates caches and weapon projections | Stored statistics remain directly editable; selected equipment and linked derived caches need explicit owner analysis |
-| Save membership | Module `saveManagement` + `HadesSaveProvider` | Core manages profile `.sav`, `.sjson`, `.ctrls` and `activeProfile` files; current `SGB1` parsing only identifies the active profile for backup naming |
+| Save membership | Module `saveManagement` + `HadesSaveProvider` | Core manages profile `.sav`, `.sjson`, `.ctrls` and `activeProfile` files; backup names read only the active marker and the header of the save that the game would resume |
 
-Native source hashes and official bilingual identity extraction are owned by `Modules/hades/backend/save_catalog.json.sourceEvidence`.
+Native source hashes and official bilingual identity extraction are owned by `Modules/hades/data/save_catalog.json.sourceEvidence`.
 
-#584 implements those owners through the independent [Save Editor](38284-10929685/save_editor.md). Its native artifact map, representation differences from Hades II, linked Mirror/aspect operations, direct statistics and typed/path editing, recoverable replacement and authored complete journeys are recorded there. Unknown native impact receives an editable warning. Executed checks and final-head review remain the completion gates under the current pause.
+The [Save Editor](38284-10929685/save_editor.md) implements those owners. Its native artifact map, representation differences from Hades II, linked Mirror/aspect operations, direct statistics and typed/path editing, recoverable replacement and authored complete journeys are recorded there. Unknown native impact receives an editable warning.
 
 ## Verification boundary
 
-`Modules/hades/tests/test_hades_management.py` covers profile isolation/validation, disconnected desired state, connected configure/speed reconciliation, durable-write failure, outcome-unknown non-replay and offline diagnostic truth. Core draws the management controls: `test_core_opens_shows_and_drives_a_declared_pack` covers their replies and profile dispatch, and `Modules/hades/tests/pack_parity/` the built Hades pack. Executed automation evidence belongs to each exact-source PR; native and rendered acceptance belong to the owner (see `AGENTS.md`). Native Save-load and later game-authored persistence require their own evidence.
+`Modules/hades/tests/hades_worker_profiles.py`, run by `test_hades_worker_catalog.py`, covers profile validation, migration and newer formats against archived replies. `test_hades_connected_state.py` covers desired state, connected reconciliation and locks; `test_hades_reconnect_recovery.py` covers which lost room commands a later Worker may settle; `fixtures/hades_worker_session.py` checks the offline and connected diagnostic reports. Core draws the management controls: `test_core_opens_shows_and_drives_a_declared_pack` covers their replies and profile dispatch, and `Modules/hades/tests/pack_parity/` the built Hades pack. Executed automation evidence belongs to each exact-source PR; native and rendered acceptance belong to the owner (see `AGENTS.md`). Native Save-load and later game-authored persistence require their own evidence.
 
-## Independent acceptance for #1527
+## Independent replays
 
-Keep the comparisons while the old worker exists. The [dependency inventory](https://github.com/TeaganRicardo/MacGamingTrainer/blob/710c02096414504efe896ee9bfeff207de6e3801/docs/reference/core/backend-test-inventory.md)
-tracks the older runners and helper imports. These are the durable checks, not a claim that all build tooling is independent:
+These checks came from retiring the Python Worker (#1527). They compare the Swift Worker with expectations that do not come from it:
 
-| Existing evidence in `tests/` | Replacement assertion or retained owner |
+| Test | What it checks |
 | --- | --- |
-| `test_hades_scene_replay`, `test_hades_resident_scene` (Lua inputs, router and recovery decoder) | `hades_scene_contract.py` checks ordered bilingual catalogs, House → Courtyard → run → unnamed House → next slot, owner, warnings and stale replies. `hades_reward_contract.py` checks rejection, success and uncertain receipts with dispatch counts, not live pickup creation. |
-| `test_hades_cold_connect`, `hades_worker_recovery`, embedded child in `test_hades_recovery` | `ColdConnect --contract` checks unsupported refusal, first verified readiness, lost replies and no automatic retry. `fixtures/hades_storage_contract.py` observes an incompatible, uniquely named Host copy without connecting. A 2.5× preference must remain unobserved (null actual and active) even on duplicate status; #1627 covers clock reset with a cooperative peer. `fixtures/hades_worker_session.py` retains the cooperative peer, reconnect and replacement checks. Keep clock differential and embedded UI drivers for speed/reset and presentation until separately covered. |
-| `hades_worker_profiles`, `test_hades_persistence_and_profiles` | The independent replay checks 224 archived replies and the complete persisted JSON tree, including schemas 1–10, shortcuts across restart, and future-schema management. Its 30 unreadable-version operations must refuse without changing the input bytes. |
-| `hades_catalog_contract` | Check bilingual catalog order and search, invalid arguments, duplicate replies, and the moved package's Host handshake without importing the retired adapter. |
-| `test_hades_save_workspace` (Linux), `test_hades_worker_save_replay` (macOS) | The same Save-only Swift worker and real Host run archived editor and transaction receipts without either Python backend. Check pinned source, typed errors, structural and semantic edits, raw Lua and checksum, rollback after an external save, duplicate replies, snapshot restore and unchanged companions. The Swift worker rejects missing Save management or target at binding; the retired Python adapter's unbound method is not a shipping interface. |
-| `test_hades_save_error_presentation` | Corrupt a disposable checksum; check the returned typed error and its actual English and Chinese strings, not just the absence of old source literals. |
+| `hades_scene_contract.py` (run by `test_hades_resident_scene.py`) | Ordered bilingual catalogs, House → Courtyard → run → unnamed House → next slot, owner, warnings and stale replies. |
+| `hades_reward_contract.py` (run by `test_hades_occurrence.py`) | Rejected, successful and uncertain receipts with dispatch counts, not live pickup creation. |
+| `test_hades_cold_connect.py` | `ColdConnect --contract` checks unsupported refusal, first verified readiness, lost replies and no automatic retry. |
+| `fixtures/hades_storage_contract.py` | An incompatible, uniquely named Host copy is observed without connecting. A 2.5× preference stays unobserved (null actual and active), even on duplicate status. |
+| `fixtures/hades_worker_session.py` | The cooperative peer, reconnect, replacement and diagnostic reports. |
+| `hades_worker_profiles.py` | Archived replies and the complete persisted JSON tree, including older schemas, shortcuts across restart and management of newer formats. Operations on unreadable versions refuse without changing the input bytes. |
+| `hades_catalog_contract.py` | Bilingual catalog order and search, invalid arguments, duplicate replies, and the moved package's Host handshake. |
+| `test_hades_worker_save_replay.py` | The Save-only Worker and real Host run archived editor and transaction receipts: pinned source, typed errors, structural and semantic edits, raw Lua and checksum, rollback after an external save, duplicate replies, snapshot restore and unchanged companions. Missing Save management or target is rejected at binding. |
+| `test_hades_worker_save_provider.py` | Save membership, the active slot, backup names in both languages, and hot backup/restore. |
+| `test_hades_save_error_presentation.py` | The typed error for a corrupt checksum and its actual English and Chinese strings. |
 
-`test_hades_worker_catalog.py` builds the macOS fixtures once and runs the standalone catalog and profile contracts under its watchdog.
+`test_hades_worker_catalog.py` builds the macOS fixtures once and runs the storage, session, catalog and profile contracts under its watchdog.
 The child replayers can also use prebuilt fixtures: `python3 -I -S hades_worker_profiles.py HOST WORKER MODULE` and
 `python3 -I -S hades_catalog_contract.py HOST WORKER MODULE checkout`. Use absolute paths to the prebuilt binaries,
-manifest and sibling JSON catalogs. The mixed diagnostic, recovery and session checks retain their existing paths.
-The profile-shortcut, shortcut-semantics, run-log and Save Editor UI runners all pass `games=("hades",)` to
-`swift_test_compiler`; their layout child loads `product_support` → `module_support`. Retain that development tooling and
-the dynamic command checks in `test_hades_module_contracts` separately from the prebuilt replays.
+manifest and sibling JSON catalogs.

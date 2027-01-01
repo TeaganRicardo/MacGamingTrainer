@@ -1,6 +1,6 @@
 # Hades I resources, gathering, rooms and rewards
 
-This is the source-backed capability map for [#572](https://github.com/TeaganRicardo/MacGamingTrainer/issues/572). The supported image is owned by `Modules/hades/module.json.supportedBuild`. `world_catalog.json.sourceEvidence` binds the native script and official bilingual text inputs; `Modules/hades/tools/generate_hades_world_catalog.py --content <Content>` reproduces that registry without executing game scripts. Combat and boon effects have their own [map](combat_effects.md); [management parity](../management-parity.md) records [#573](https://github.com/TeaganRicardo/MacGamingTrainer/issues/573), with semantic Save Editor completion retained in [#584](https://github.com/TeaganRicardo/MacGamingTrainer/issues/584).
+This is the source-backed capability map shipped under [#572](https://github.com/TeaganRicardo/MacGamingTrainer/issues/572). The supported image is owned by `Modules/hades/module.json.supportedBuild`. `world_catalog.json.sourceEvidence` binds the native script and official bilingual text inputs; `Modules/hades/tools/generate_hades_world_catalog.py --content <Content>` reproduces that registry without executing game scripts. Combat and boon effects have their own [map](combat_effects.md); [management parity](../management-parity.md) covers profiles, diagnostics and the Save Editor.
 
 ## Native capability and delivered behavior
 
@@ -36,7 +36,7 @@ Named occurrences are one-shot resident state scoped to the current run and hero
 
 During the synchronous `HandleSecretSpawns` call, the Trainer admits only the selected facility, filters out occupied pedestals and admits the trove definitions needed for that spawn. The scope ends on success or error. Permanent unlocks and ordinary spawn rules keep their existing values. Native creation failures after mutation remain unknown outcomes under the existing recovery journal. A lost acknowledgement retains that record and requires the existing same-process restart interlock.
 
-## Evidence and pending acceptance
+## Evidence and acceptance
 
 The implementation was written from the supported native owners and official bilingual text. `world_catalog.json` owns generated reward identities, native facility names and each reward's Generate row and section; the generator classifies rewards as the Hades II resident catalog does (Olympian gods and Hermes; Hammer, Pom and room/resource drops; Chaos as a character reward under its native NPC title). Trainer-owned action and section labels use explicit bilingual pairs. Whole-workbench search discovers both those names and the action destinations; fishing, Chaos Gate and the three Generate reward rows have workbench-ordered customizable shortcuts.
 
@@ -48,7 +48,7 @@ Executed automation evidence belongs to each exact-source PR; manual acceptance 
 
 ## House and Courtyard ownership
 
-`DeathLoop.lua` `HandleDeath` keeps `CurrentRun`, so in the House and the Courtyard `CurrentRun.CurrentRoom` still names the ended run's last chamber. `activeRunRoom()` in `runtime.lua` returns that room only while no `CurrentDeathAreaRoom` is published, and `currentRoom()`, deferred trait commands and direct world operations and `spawn_reward` read it. In the House and the Courtyard `world` is therefore nil: exits, fishing, Chaos Gates, chamber objects and occurrences have no room owner there.
+`DeathLoop.lua` `HandleDeath` keeps `CurrentRun`, so in the House and the Courtyard `CurrentRun.CurrentRoom` still names the ended run's last chamber. `activeRunRoom()` in `hades.lua` returns that room only while no `CurrentDeathAreaRoom` is published, and `currentRoom()`, deferred trait commands and direct world operations and `spawn_reward` read it. In the House and the Courtyard `world` is therefore nil: exits, fishing, Chaos Gates, chamber objects and occurrences have no room owner there.
 
 `spawn_reward` is Hero-owned. In the House and the Courtyard it takes no room token, skips run-room source eligibility and `ApplyConsumableItemResourceMultiplier`, and refuses an ended-run room token as stale. The spawned object belongs to the ended run, so the frontend's success notice there is a bilingual warning that run-only effects are lost when the next run starts; permanent resources collected from it stay in `GameState.Resources`.
 
