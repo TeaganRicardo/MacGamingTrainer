@@ -242,7 +242,7 @@ final class PortableControlTests: XCTestCase {
         XCTAssertEqual(reset.confirm(reading(connected: false, actual: NSNull()), independent: true, awaitingRuntime: false), .deferred)
         XCTAssertEqual(reset.confirm(reading(actual: 0), independent: false, awaitingRuntime: false), .unconfirmed)
         let resource = Expectation.resource("resources", item: "gold", expected: .bool(true), lock: true)
-        func lockReading(_ locked: Bool, active: Bool?) -> [String: Any] {
+        func lockReading(_ locked: Bool, active: Any?) -> [String: Any] {
             var item: [String: Any] = ["locked": locked]
             item["active"] = active
             return ["connected": true, "controls": ["resources": ["resource": ["items": ["gold": item]]]]]
@@ -253,7 +253,12 @@ final class PortableControlTests: XCTestCase {
         XCTAssertEqual(resource.confirm(lockReading(true, active: nil), independent: false, awaitingRuntime: false), .deferred)
         let release = Expectation.resource("resources", item: "gold", expected: .bool(false), lock: true)
         XCTAssertEqual(release.confirm(lockReading(false, active: true), independent: false, awaitingRuntime: false), .unconfirmed)
-        XCTAssertEqual(release.confirm(lockReading(false, active: nil), independent: false, awaitingRuntime: false), .unconfirmed)
+        // A legacy selected-OFF receipt proves the durable clear, not the
+        // separate native effect. Malformed or contradictory proof never does.
+        XCTAssertEqual(release.confirm(lockReading(false, active: nil), independent: false, awaitingRuntime: false), .deferred)
+        for invalid in [NSNull(), "false", 0] as [Any] {
+            XCTAssertEqual(release.confirm(lockReading(false, active: invalid), independent: false, awaitingRuntime: false), .unconfirmed)
+        }
         XCTAssertEqual(release.confirm(lockReading(false, active: false), independent: false, awaitingRuntime: false), .completed)
         XCTAssertEqual(resource.confirm(resources, independent: true, awaitingRuntime: false), .deferred)
         XCTAssertEqual(Expectation.resource("resources", item: "other", expected: .bool(true), lock: true)

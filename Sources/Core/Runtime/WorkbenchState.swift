@@ -191,7 +191,10 @@ struct WorkbenchState: Codable, Equatable {
                 if lock {
                     let active = reading["active"].flatMap { try? BackendValue($0) }
                     if expected == .bool(true) { return active == .bool(true) ? .completed : .deferred }
-                    return active == .bool(false) ? .completed : .unconfirmed
+                    if active == .bool(false) { return .completed }
+                    // Older Packs acknowledge clearing the selection without
+                    // publishing a separate proof that its native effect ended.
+                    return reading["active"] == nil ? .deferred : .unconfirmed
                 }
                 return .completed
             case .toggle, .speed: return .unconfirmed // handled above
