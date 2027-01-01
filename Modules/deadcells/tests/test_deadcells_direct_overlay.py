@@ -315,10 +315,10 @@ class _MiniVM:
         self.raise_on_call = raise_on_call
         self.callbacks = []
 
-    def run(self, ops: list[Opcode], reg_types: list[tIndex], *, start=0, args=None) -> None:
+    def run(self, ops: list[Opcode], reg_types: list[tIndex], *, start=0, args=None, stop=None):
         regs = dict(args or {})
         pc = start
-        while pc < len(ops):
+        while pc < len(ops) and pc != stop:
             op = ops[pc]
             pc += 1
             df = {k: v.value for k, v in op.df.items()}
@@ -361,8 +361,16 @@ class _MiniVM:
                 regs[df["dst"]] = regs[df["a"]] + regs[df["b"]]
             elif name == "ToSFloat":
                 regs[df["dst"]] = float(regs[df["src"]])
-            elif name == "ToDyn":
+            elif name == "ToInt":
+                regs[df["dst"]] = int(regs[df["src"]])
+            elif name in ("ToDyn", "SafeCast", "ToVirtual"):
                 regs[df["dst"]] = regs[df["src"]]
+            elif name == "Mul":
+                regs[df["dst"]] = regs[df["a"]] * regs[df["b"]]
+            elif name == "SDiv":
+                regs[df["dst"]] = regs[df["a"]] / regs[df["b"]]
+            elif name == "GetArray":
+                regs[df["dst"]] = regs[df["array"]][regs[df["index"]]]
             elif name == "Ref":
                 regs[df["dst"]] = [regs[df["src"]]]
             elif name == "JNull":
@@ -400,7 +408,7 @@ class _MiniVM:
             elif name == "JAlways":
                 pc += df["offset"]
             elif name == "Ret":
-                return
+                return regs
             elif name == "CallThis":
                 self.callbacks.append(df["field"])
                 regs[df["dst"]] = False
@@ -414,7 +422,13 @@ class _MiniVM:
                 self.calls.append((fid, args))
                 if self.raise_on_call == fid:
                     raise RuntimeError(f"Simulated HL exception in fn {fid}")
-                if fid == 313:  # Bytes.getInt32(packet, offset)
+                if fid == 6007:  # Stock class membership; fixtures list actual virtual classes.
+                    regs[df["dst"]] = args[1] in args[0].get("classes", ())
+                elif fid == 1814:
+                    regs[df["dst"]] = args[0].get("success", True)
+                elif fid == 873:
+                    regs[df["dst"]] = args[1] in args[0].get("affects", ())
+                elif fid == 313:  # Bytes.getInt32(packet, offset)
                     pkt, offset = args
                     raw_buf = pkt[1]
                     regs[df["dst"]] = struct.unpack_from("<i", raw_buf, offset)[0]
@@ -442,6 +456,7 @@ class _MiniVM:
                     regs[df["dst"]] = False
             else:
                 raise AssertionError(f"Unhandled opcode in MiniVM: {name}")
+        return regs
 
 
 def _shipped_overlay_functions():
@@ -544,6 +559,100 @@ class DirectOverlayTests(unittest.TestCase):
                     self.assertEqual(target[51], life - actual_debit)
                     self.assertEqual(attack[20], accounted)
                     self.assertEqual(vm.callbacks, [58, 64] if target[51] > 0 else [58, 59, 64, 66])
+
+    def test_shipped_one_hit_phase_damage(self):
+        # Run the generated recipe itself through the common native settlement.
+        # The fixture deliberately starts after shield absorption; the previous
+        # stock instruction is tested too, including its fully absorbed edge.
+        functions, health_global = _shipped_overlay_functions()
+        function = functions[852]
+        recipe = json.loads((TOOLS.parent / "data/direct_overlay_patch.json").read_text())
+        slots = {g["name"]: g["globalIndex"] for g in recipe["appendedGlobals"]}
+        enabled_global = slots["oneHitKills"]
+        (guard,) = [i for i, op in enumerate(function.ops)
+                    if op.op == "GetGlobal" and op.df["global"].value == enabled_global]
+        self.assertEqual((function.ops[guard-1].op, function.ops[guard-2].op), ("JSGte", "Int"))
+        stock = next(i for i in range(guard, len(function.ops))
+                     if function.ops[i].op == "Mov" and function.ops[i].df["dst"].value == 13
+                     and function.ops[i].df["src"].value == 11)
+        code = _make_synthetic_bytecode()
+        code.ints = [Int32(0) for _ in range(162)]
+        for index, value in {13: 1, 14: 2, 15: 3, 3: 4, 161: 44}.items():
+            code.ints[index] = Int32(value)
+        code.floats.extend([Float64(struct.pack("<d", 0.0))] * (121-len(code.floats)))
+        for index, value in {28: .9, 2: .7, 35: .55, 49: .4, 120: .85}.items():
+            code.floats[index] = Float64(struct.pack("<d", value))
+        update = LiveUpdate(code)
+
+        def table(*rows):
+            return {0: len(rows), 1: [{1: level, 2: ratio} for level, ratio in rows]}
+
+        def hit(*, life=100, maximum=100, classes=(), fields=None, enabled=True,
+                owner="hero", success=True, shielded=False, stop_at_stock=False,
+                potion=False, target_trap=False, damage=4):
+            vm = _MiniVM(code, update)
+            lvl = {20: "enemy"}
+            hero = {25: lvl, 51: 100, 91: False, "affects": [44] if potion else []}
+            target = {51: life, 53: maximum, 122: False, 25: lvl, 108: "enemy",
+                      99: target_trap, "classes": [397, *classes], 55: .1, 56: .2}
+            target.update(fields or {})
+            source = {25: lvl, 118: hero} if owner == "summon" else hero if owner == "hero" else None
+            attack = {7: source, 8: None, 20: -1, "success": success}
+            vm.globals[429] = {5: {20: hero}}
+            vm.globals[397] = 397
+            for g in (341, 1564, 2860, 2526, 1575, 4112, 2586, 10113, 10114):
+                vm.globals[g] = g
+            vm.globals[slots["secondaryAttackScope"]] = attack if owner == "scoped" else None
+            vm.globals[enabled_global] = enabled
+            vm.globals[health_global] = False
+            debit = 0 if shielded else damage
+            regs = vm.run(function.ops, function.regs, start=guard-2,
+                          args={0: target, 1: attack, 2: None, 3: life, 4: 2, 11: debit},
+                          stop=stock if stop_at_stock else None)
+            if stop_at_stock:
+                self.assertEqual(regs[11], debit)
+                self.assertEqual(vm.callbacks, [])
+                return target[51]
+            applied = life - target[51]
+            self.assertEqual(attack[20], 2 + applied)
+            self.assertEqual(vm.callbacks, [58, 64] if target[51] else [58, 59, 64, 66])
+            return target[51]
+
+        # Ordinary and capped enemies take their remaining HP; a disabled,
+        # missed, unowned or trap hit enters the untouched stock cap route.
+        self.assertEqual(hit(), 0)
+        self.assertEqual(hit(owner="summon"), 0)
+        self.assertEqual(hit(owner="scoped"), 0)
+        self.assertEqual(hit(shielded=True), 100)
+        for args in ({"enabled": False}, {"success": False}, {"owner": "other"}, {"target_trap": True}):
+            self.assertEqual(hit(stop_at_stock=True, **args), 100)
+
+        # Live phase rows (including Boss Rush mutations and skipped levels)
+        # are authoritative. Rapid repeated hits cannot skip pending steps.
+        rows = table((1, .75), (3, .5), (5, .25))
+        for level, life, expected in ((1,100,74), (1,74,74), (2,74,74), (3,74,49),
+                                      (4,49,49), (5,49,24), (6,24,0)):
+            self.assertEqual(hit(life=life, classes=[341], fields={222:level,223:rows}), expected)
+        self.assertEqual(hit(classes=[341], fields={222:1,223:table((1,.65))}), 64)
+        self.assertEqual(hit(maximum=103, life=103, classes=[341], fields={222:1,223:table((1,.75))}), 77)
+        self.assertEqual(hit(classes=[341], fields={222:0,223:table()}), 0)
+
+        # Collector waits for native phase 4 and the real living Hero potion
+        # condition; early lethal hits would restore the original life.
+        for drinks, phase, expected in ((1,1,40),(2,2,55),(3,3,70),(4,3,100),(4,4,90)):
+            self.assertEqual(hit(classes=[341,1564], fields={235:phase,248:drinks}), expected)
+        self.assertEqual(hit(life=90, classes=[341,1564], fields={235:4,248:4}, potion=True), 0)
+        self.assertEqual(hit(life=90, classes=[341,1564], fields={235:4,248:4}, potion=True, owner="summon"), 90)
+
+        # King's Hand, Scarecrow, Giant Eye use their original owner state.
+        for phase, life, expected in ((0,100,85),(1,85,40),(2,40,0)):
+            self.assertEqual(hit(life=life, classes=[341,2860], fields={237:phase,239:None}), expected)
+        self.assertEqual(hit(life=85, classes=[341,2860], fields={237:1,239:10114}), 85)
+        for quarter, life, pending, expected in ((4,100,False,74),(3,74,True,74),
+                                                (3,74,False,49),(2,49,False,24),(1,24,False,0)):
+            self.assertEqual(hit(life=life, classes=[341,2526], fields={292:pending,293:quarter,294:4}), expected)
+        for level, life, expected in ((1,100,74),(1,74,74),(2,74,49),(3,49,0)):
+            self.assertEqual(hit(life=life, classes=[1575], fields={222:{222:level},227:table((1,.75),(2,.5))}), expected)
 
     def test_hl_bytecode_roundtrip_and_unchanged_function_stubbing(self):
         code = _make_synthetic_bytecode()
