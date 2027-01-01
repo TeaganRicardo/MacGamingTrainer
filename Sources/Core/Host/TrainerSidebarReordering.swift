@@ -19,6 +19,7 @@ private struct TrainerSidebarMoves {
     let application: TrainerApplicationCoordinator
     let game: TrainerGameContext
     let names: TrainerLocalizationStore
+    let pressed: Bool
 
     func move(relativeTo target: TrainerGameContext, after: Bool) {
         withAnimation(TrainerMotion.animation(.selection)) {
@@ -50,7 +51,9 @@ private struct TrainerSidebarMoves {
 private struct TrainerSidebarOrderActions: ViewModifier {
     @Environment(\.sidebarMoves) private var moves
     func body(content: Content) -> some View {
-        content.accessibilityActions { moves?.commands }
+        content
+            .opacity(moves?.pressed == true ? 0.7 : 1)
+            .accessibilityActions { moves?.commands }
     }
 }
 
@@ -76,7 +79,7 @@ private struct TrainerOrderableGame: ViewModifier {
     @State private var feedback: TrainerGameDrag.Feedback?
 
     func body(content: Content) -> some View {
-        let moves = TrainerSidebarMoves(application: application, game: game, names: names)
+        let moves = TrainerSidebarMoves(application: application, game: game, names: names, pressed: feedback == .pressed)
         content
             .environment(\.sidebarMoves, moves)
             .overlayPreferenceValue(TrainerGameHeader.self) { header in
@@ -89,7 +92,7 @@ private struct TrainerOrderableGame: ViewModifier {
                 }
             }
             .overlay {
-                if let feedback {
+                if let feedback, feedback != .pressed {
                     if feedback == .source {
                         RoundedRectangle(cornerRadius: theme.cardCornerRadius)
                             .fill(theme.accent.opacity(0.12))
@@ -108,7 +111,7 @@ private struct TrainerOrderableGame: ViewModifier {
 /// A move is local to one scroll view. It never puts module paths on a
 /// pasteboard or claims file drops intended for the pack installer.
 struct TrainerGameDrag: NSViewRepresentable {
-    enum Feedback { case source, before, after }
+    enum Feedback { case pressed, source, before, after }
     fileprivate let moves: TrainerSidebarMoves
     let height: CGFloat
     @Binding var feedback: Feedback?
@@ -158,12 +161,6 @@ struct TrainerGameDrag: NSViewRepresentable {
             else { Self.handles.add(self) }
         }
 
-        override func resetCursorRects() {
-            if enabled && moves.application.sidebarGames.count > 1 {
-                addCursorRect(visibleRect, cursor: .openHand)
-            }
-        }
-
         override func menu(for event: NSEvent) -> NSMenu? {
             guard enabled else { return nil }
             return NSHostingMenu(rootView: moves.commands)
@@ -174,6 +171,9 @@ struct TrainerGameDrag: NSViewRepresentable {
             guard enabled else { return }
             start = event.locationInWindow
             original = moves.application.sidebarGames.map(ObjectIdentifier.init)
+            // The overlay owns the mouse, so mirror the button's press until
+            // the pointer has actually travelled far enough to start a move.
+            preview?(.pressed)
             // Escape also cancels an undecided press. A shortcut or a
             // window switch must not leave an edge scroll running.
             interruption = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -192,7 +192,8 @@ struct TrainerGameDrag: NSViewRepresentable {
             guard enabled, let start else { cancel(); return }
             pointer = event.locationInWindow
             if !dragging {
-                guard original.count > 1, hypot(pointer.x - start.x, pointer.y - start.y) >= 5 else { return }
+                guard hypot(pointer.x - start.x, pointer.y - start.y) >= 5 else { return }
+                guard original.count > 1 else { cancel(); return }
                 dragging = true
                 preview?(.source)
             }
@@ -223,9 +224,9 @@ struct TrainerGameDrag: NSViewRepresentable {
             interruption = nil
             timer?.invalidate()
             timer = nil
+            if start != nil { preview?(nil) }
             start = nil
             original = []
-            if dragging { preview?(nil) }
             dragging = false
             target?.preview?(nil)
             target = nil

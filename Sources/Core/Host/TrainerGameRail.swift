@@ -58,14 +58,13 @@ struct TrainerGameRail: View {
                             .renderingMode(.original)
                             .resizable()
                             .interpolation(.high)
-                            .scaledToFit()
                     } else {
-                        Image(systemName: "gamecontroller").font(.title2)
+                        Image(systemName: "gamecontroller").resizable()
                     }
                 }
-                .frame(width: TrainerGamePresentation.sidebarIconSize, height: TrainerGamePresentation.sidebarIconSize)
+                .scaledToFit()
                 .frame(width: 48, height: 48)
-                .background(selected ? theme.selectedFill : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: theme.controlCornerRadius))
                 .help(game.descriptor.displayName)
                 TrainerGameStatusIndicator(context: game)
                     .frame(width: 12, height: 12)
