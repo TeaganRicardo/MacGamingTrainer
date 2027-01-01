@@ -36,7 +36,7 @@ enum TrainerPackGame {
                 aliases[id] = resolved
                 return resolved
             }
-            func breadcrumb(_ keys: [String]) -> String {
+            @MainActor func breadcrumb(_ keys: [String]) -> String {
                 var seen: Set<String> = []
                 return keys.map { localization.string($0) }.filter { seen.insert($0).inserted }.joined(separator: " · ")
             }

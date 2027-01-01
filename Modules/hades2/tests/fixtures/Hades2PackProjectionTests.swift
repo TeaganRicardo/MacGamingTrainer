@@ -109,10 +109,10 @@ extension FixtureContracts {
         XCTAssertEqual(coefficients.controls["moneyMultiplier"]?.readback?.kind, .configured)
         XCTAssertNil(coefficients.controls["moneyMultiplier"]?.readback?.value)
         XCTAssertEqual(coefficients.controls["resourceMultiplier"]?.readback?.value?.number, 4)
-        var detached = state
-        detached["connected"] = .bool(false)
-        XCTAssertEqual(Hades2PackWorkbench.project(detached)?.controls["resourceMultiplier"]?.readback?.kind, .setting)
-        XCTAssertNil(Hades2PackWorkbench.project(detached)?.controls["resourceMultiplier"]?.readback?.value)
+        var detachedCoefficients = state
+        detachedCoefficients["connected"] = .bool(false)
+        XCTAssertEqual(Hades2PackWorkbench.project(detachedCoefficients)?.controls["resourceMultiplier"]?.readback?.kind, .setting)
+        XCTAssertNil(Hades2PackWorkbench.project(detachedCoefficients)?.controls["resourceMultiplier"]?.readback?.value)
         XCTAssertEqual(coefficients.controls["chaosGateProbability"]?.readback?.kind, .setting)
 
         XCTAssertEqual(report.controls["gatheringFlora"]?.value, .integer(0))
