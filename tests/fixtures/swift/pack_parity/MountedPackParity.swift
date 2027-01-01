@@ -398,7 +398,6 @@ final class MountedPackParity {
             }
             let told = Mutex(Set<String>()), sidebar = "the issues below the sections", drawn = Drawn()
             let issuesBefore = game.feedback.issues
-            let priorError = game.session.currentStatus.errorText
             let statusBefore = model.connectionStatus
             let detailBefore = model.connectionDetailText
             let cardBefore = game.connectionStatusCard(onLaunch: model.launchActionFromHost).reading
@@ -415,24 +414,13 @@ final class MountedPackParity {
                 let told = told.withLock { $0 }
                 let idle = zip(rows, before).filter { told.contains($0.0.id) && shown($0.0) == $0.1 }.map(\.0.id)
                 let issuesAfter = game.feedback.issues
-                // A startup scan can have reported a failed operation before
-                // the fixture's successful offline edit. The backend status
-                // retires that error at the next operation, but the connection
-                // card and all module-owned persistent issues must remain.
-                // Require that exact real change, never a redraw of equal
-                // issues (and never any issue redraw on the same-report test).
-                let clearedPriorError = changed != nil && !priorError.key.isEmpty
-                    && issuesBefore.contains(.init(id: "backend", text: priorError))
-                    && game.session.currentStatus.errorText.key.isEmpty
-                    && issuesAfter == issuesBefore.filter { $0.id != "backend" }
                 self.require(issuesAfter == game.feedback.currentIssues,
                              "\(id): \(work) left a stale issue projection")
                 let sameConnection = model.connectionStatus == statusBefore && model.connectionDetailText == detailBefore
                     && game.connectionStatusCard(onLaunch: model.launchActionFromHost).reading == cardBefore
-                self.require(drawn.games.isEmpty && sameConnection && told.contains(sidebar) == clearedPriorError
-                             && (clearedPriorError || issuesAfter == issuesBefore),
+                self.require(drawn.games.isEmpty && sameConnection && !told.contains(sidebar) && issuesAfter == issuesBefore,
                              "\(id): \(work) unexpectedly redrew the sidebar of \(drawn.games); issues \(issuesBefore) -> \(issuesAfter), "
-                             + "error \(priorError) -> \(game.session.currentStatus.errorText); issue observer: \(told.contains(sidebar)); "
+                             + "error \(game.session.currentStatus.errorText); issue observer: \(told.contains(sidebar)); "
                              + "connection reading unchanged: \(sameConnection)")
                 self.require(idle.isEmpty, "\(id): \(work) redrew controls that show the same: \(idle)")
             }

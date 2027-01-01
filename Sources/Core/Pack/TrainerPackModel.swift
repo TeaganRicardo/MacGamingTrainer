@@ -1574,7 +1574,11 @@ final class TrainerPackModel: TrainerHostModel {
 
     private func refreshResource(_ editor: GamePackWorkbench.ResourceEditor, forNewOwner: Bool = false) {
         guard !following.ending, state?.controls[editor.id]?.resource?.refreshNeeded == true, resourceRefreshes[editor.id] == nil,
-              let refresh = editor.refresh, issue(refresh) == nil else { return }
+              let refresh = editor.refresh, issue(refresh) == nil,
+              // A read of the running game has nothing to ask before Connect, whose
+              // reply starts it. Its refusal would only flash in the sidebar.
+              connected || commands.rule(for: refresh.request(connected: false).command)?.requiresTrustedTarget(connected: false) != true
+        else { return }
         let token = UUID(), owner = state?.controls[editor.id]?.binding, target = services.targetObservation
         resourceRefreshes[editor.id] = token
         let request = refresh.request(connected: connected)

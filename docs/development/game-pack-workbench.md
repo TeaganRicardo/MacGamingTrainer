@@ -231,7 +231,7 @@ Report `resource`:
 | --- | --- |
 | `items` | `{<item ID>:{value?,locked?,issue?,binding?}}`; missing value not zero |
 | `missingIssue` | Reason for missing readings |
-| `refreshNeeded` | One refresh, no timer retry |
+| `refreshNeeded` | One refresh, no timer retry; a `requiresTrustedTarget` read waits for Connect |
 | `catalogVersion`,`catalog` | Worker catalog: both initially, then version alone until change. Version uniquely identifies whole catalog; refresh must return it for new connection |
 
 An edit sends item params, constants, both bindings and value; parameter names must be distinct.
