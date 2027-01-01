@@ -8,6 +8,8 @@
 /* Held effects and their arithmetic, free of any game object so the native
  * test can run them. Every effect is neutral at rest and after a clear. */
 
+enum { VS_SPEED_MIN_POINTS = 10, VS_SPEED_MAX_POINTS = 500 };
+
 typedef enum {
     VS_INVINCIBILITY, VS_KEEP_HEALTH, VS_INFINITE_GOLD, VS_NO_WEAPON_COOLDOWN, VS_ONE_HIT_KILL,
     VS_FREEZE_ENEMIES, VS_KEEP_REVIVALS, VS_FREEZE_STAGE_TIMER, VS_BEST_TREASURE, VS_QUICK_TREASURE,

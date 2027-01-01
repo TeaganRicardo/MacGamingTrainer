@@ -1,7 +1,7 @@
 #if defined(__APPLE__) && defined(__arm64__)
 #include "CommandMailbox.c"
 #else
-#include "VSSpeed.h"
+#include "UnityTimeScale.h"
 #include "VSState.h"
 #endif
 #include <assert.h>
@@ -22,57 +22,57 @@ static bool approx(float a, float b) { return fabsf(a - b) < 1e-4f; }
 static void test_speed_state_machine(void) {
     g_mock_time_scale = 1.0f;
     g_reject_writes = false;
-    VSSpeed sp = { .get = mock_get_time_scale, .set = mock_set_time_scale, .points = 100 };
+    MGTUnitySpeed sp = { .get = mock_get_time_scale, .set = mock_set_time_scale, .points = 100 };
 
     int32_t actual = 0;
     bool hasActual = false;
 
     /* Stock neutral state reads 100%. */
-    assert(vsActualSpeed(&sp, &actual) && actual == 100);
-    assert(approx(vsGameSpeedGet(&sp), 1.0f));
+    assert(mgtUnitySpeedActual(&sp, &actual) && actual == 100);
+    assert(approx(mgtUnitySpeedGet(&sp), 1.0f));
 
     /* Set 150% over stock 1.0x -> raw 1.5x, game still sees stock 1.0x. */
-    assert(vsChangeSpeed(&sp, 150, &actual, &hasActual) == VS_SPEED_CONFIRMED);
+    assert(mgtUnitySpeedChange(&sp, 150, VS_SPEED_MIN_POINTS, VS_SPEED_MAX_POINTS, &actual, &hasActual) == MGT_UNITY_SPEED_CONFIRMED);
     assert(hasActual && actual == 150);
     assert(approx(g_mock_time_scale, 1.5f));
-    assert(approx(vsGameSpeedGet(&sp), 1.0f));
+    assert(approx(mgtUnitySpeedGet(&sp), 1.0f));
 
     /* Native SpeedupManager switches stock to 2.0x -> effective becomes 3.0x,
      * while game's own get_timeScale still reads stock 2.0x. */
-    vsGameSpeedSetForLease(&sp, 2.0f, true);
+    mgtUnitySpeedSetForLease(&sp, 2.0f, true);
     assert(approx(g_mock_time_scale, 3.0f));
-    assert(approx(vsGameSpeedGet(&sp), 2.0f));
-    assert(vsActualSpeed(&sp, &actual) && actual == 150);
+    assert(approx(mgtUnitySpeedGet(&sp), 2.0f));
+    assert(mgtUnitySpeedActual(&sp, &actual) && actual == 150);
 
     /* Game pauses (stock = 0.0f) -> raw becomes 0.0f, speed reports unavailable
      * while paused, never unpauses the game. */
-    vsGameSpeedSetForLease(&sp, 0.0f, true);
+    mgtUnitySpeedSetForLease(&sp, 0.0f, true);
     assert(approx(g_mock_time_scale, 0.0f));
-    assert(!vsActualSpeed(&sp, &actual));
+    assert(!mgtUnitySpeedActual(&sp, &actual));
     /* Changing speed while paused refuses without mutating pause state. */
-    assert(vsChangeSpeed(&sp, 200, &actual, &hasActual) == VS_SPEED_NOT_STARTED);
+    assert(mgtUnitySpeedChange(&sp, 200, VS_SPEED_MIN_POINTS, VS_SPEED_MAX_POINTS, &actual, &hasActual) == MGT_UNITY_SPEED_NOT_STARTED);
     assert(approx(g_mock_time_scale, 0.0f));
 
     /* Game unpauses back to 2.0x -> 150% automatically resumes at 3.0x. */
-    vsGameSpeedSetForLease(&sp, 2.0f, true);
+    mgtUnitySpeedSetForLease(&sp, 2.0f, true);
     assert(approx(g_mock_time_scale, 3.0f));
-    assert(vsActualSpeed(&sp, &actual) && actual == 150);
+    assert(mgtUnitySpeedActual(&sp, &actual) && actual == 150);
 
     /* Lease loss while game sets stock 2.0x -> neutral release back to 2.0x. */
-    vsGameSpeedSetForLease(&sp, 2.0f, false);
+    mgtUnitySpeedSetForLease(&sp, 2.0f, false);
     assert(approx(g_mock_time_scale, 2.0f));
     assert(sp.points == 100 && !sp.owned);
 
     /* Re-apply 500% (max bound) and 10% (min bound), reject out of bounds. */
-    assert(vsChangeSpeed(&sp, 500, &actual, &hasActual) == VS_SPEED_CONFIRMED && actual == 500);
+    assert(mgtUnitySpeedChange(&sp, 500, VS_SPEED_MIN_POINTS, VS_SPEED_MAX_POINTS, &actual, &hasActual) == MGT_UNITY_SPEED_CONFIRMED && actual == 500);
     assert(approx(g_mock_time_scale, 10.0f));
-    assert(vsChangeSpeed(&sp, 10, &actual, &hasActual) == VS_SPEED_CONFIRMED && actual == 10);
+    assert(mgtUnitySpeedChange(&sp, 10, VS_SPEED_MIN_POINTS, VS_SPEED_MAX_POINTS, &actual, &hasActual) == MGT_UNITY_SPEED_CONFIRMED && actual == 10);
     assert(approx(g_mock_time_scale, 0.2f));
-    assert(vsChangeSpeed(&sp, 9, &actual, &hasActual) == VS_SPEED_NOT_STARTED);
-    assert(vsChangeSpeed(&sp, 501, &actual, &hasActual) == VS_SPEED_NOT_STARTED);
+    assert(mgtUnitySpeedChange(&sp, 9, VS_SPEED_MIN_POINTS, VS_SPEED_MAX_POINTS, &actual, &hasActual) == MGT_UNITY_SPEED_NOT_STARTED);
+    assert(mgtUnitySpeedChange(&sp, 501, VS_SPEED_MIN_POINTS, VS_SPEED_MAX_POINTS, &actual, &hasActual) == MGT_UNITY_SPEED_NOT_STARTED);
 
     /* Neutral release restores exact stock 2.0x. */
-    assert(vsChangeSpeed(&sp, 100, &actual, &hasActual) == VS_SPEED_CONFIRMED && actual == 100);
+    assert(mgtUnitySpeedChange(&sp, 100, VS_SPEED_MIN_POINTS, VS_SPEED_MAX_POINTS, &actual, &hasActual) == MGT_UNITY_SPEED_CONFIRMED && actual == 100);
     assert(approx(g_mock_time_scale, 2.0f));
     assert(!sp.owned);
 }
