@@ -188,7 +188,7 @@ final class MountedPackParity {
 
     func pick(_ option: String, in id: String, root: NSView? = nil) {
         wait("enabled native picker \(id)", layout: root) { self.popup(id, in: root)?.isEnabled == true }
-        guard let item = options(id, in: root).first(where: { $0.representedObject as? String == option }),
+        guard let item = options(id, in: root).first(where: { $0.choiceID == option }),
               item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
             fail("could not pick \(option) in \(id)")
         }

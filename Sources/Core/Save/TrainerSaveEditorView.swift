@@ -733,6 +733,12 @@ private struct TrainerSaveEditorFieldRow: View {
         }
     }
 
+    /// By the choice's own value: an open menu can show an earlier order.
+    private func stage(choice id: String) {
+        guard let choice = row.choices.first(where: { $0.id.utf8.elementsEqual(id.utf8) }) else { return }
+        model.stage(row, operation: "set", value: choice.value.anyObject, workspace: workspace)
+    }
+
     @ViewBuilder
     private var controls: some View {
         let warningHelp = row.warning.flatMap { $0.isEmpty ? nil : $0 }
@@ -750,15 +756,13 @@ private struct TrainerSaveEditorFieldRow: View {
         } else if row.choices.contains(where: { $0.descriptions?[localization.language.rawValue] != nil }) {
             TrainerNestedPopupButton(
                 title: .init(primary: displayValue),
-                entries: row.choices.enumerated().map { index, choice in
-                    .item(id: String(index), label: .init(primary: choice.name), enabled: editable,
+                entries: row.choices.map { choice in
+                    .item(id: choice.id, label: .init(primary: choice.name), enabled: editable,
                           selected: choice.value == effectiveValue, toolTip: choice.descriptions?[localization.language.rawValue])
                 }, menuTitle: row.name,
-                toolTip: warningHelp ?? row.choices.first { $0.value == effectiveValue }?.descriptions?[localization.language.rawValue]
-            ) { value in
-                guard let index = Int(value), row.choices.indices.contains(index) else { return }
-                model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
-            }
+                toolTip: warningHelp ?? row.choices.first { $0.value == effectiveValue }?.descriptions?[localization.language.rawValue],
+                selectionIdentity: Data(row.id.utf8)
+            ) { stage(choice: $0) }
             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
         } else if !row.choices.isEmpty {
             Picker(
@@ -766,17 +770,14 @@ private struct TrainerSaveEditorFieldRow: View {
                 selection: Binding(
                     get: {
                         let selected = currentValue
-                        return row.choices.firstIndex(where: { $0.value == selected }) ?? -1
+                        return row.choices.first { $0.value == selected }?.id ?? ""
                     },
-                    set: { index in
-                        guard row.choices.indices.contains(index) else { return }
-                        model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
-                    }
+                    set: { stage(choice: $0) }
                 )
             ) {
-                Text(displayValue).tag(-1)
+                Text(displayValue).tag("")
                 ForEach(row.choices.indices, id: \.self) { index in
-                    Text(row.choices[index].name).tag(index)
+                    Text(row.choices[index].name).tag(row.choices[index].id)
                 }
             }
             .labelsHidden()

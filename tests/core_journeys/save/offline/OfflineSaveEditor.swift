@@ -365,9 +365,24 @@ import SwiftUI
             model.canBrowse && model.failures["query"] == nil && model.rows.isEmpty &&
                 namedNativeControl(host, role: "AXStaticText", name: localization.localized("host.saveEditor.empty")) != nil
         }
+        // The choices can come back in another order while their menu is open.
+        editor.insertText("choice", replacementRange: NSRange(location: 0, length: 5))
+        expectTop("Rarity")
+        guard let popup = views(NSPopUpButton.self, in: host).first(where: { $0.identifier?.rawValue == "Rarity" }),
+              let alpha = popup.openedItems.first(where: { $0.title == "Alpha" }), let menu = popup.menu else { fatalError("Missing choices") }
+        menu.delegate?.menuWillOpen?(menu)
+        let reordered = peer.deletingLastPathComponent().appendingPathComponent("reordered")
+        try Data().write(to: reordered)
+        model.query()
+        wait("Reordered choices") { model.canBrowse && model.rows.first?.choices.map(\.name) == ["Beta", "Alpha"] }
+        precondition(popup.itemArray.contains { $0 === alpha } && alpha.title == "Alpha" && alpha.isEnabled)
+        NSApp.sendAction(alpha.action!, to: alpha.target, from: alpha)
+        menu.delegate?.menuDidClose?(menu)
+        wait("Staging a choice") { !model.busy && model.canBrowse }
+        precondition(model.failures.isEmpty && popup.openedItems.map(\.title) == ["Beta", "Alpha"])
         // A field editor keeps the completion captured when editing began.
         // Changing only the label must still validate its draft on focus loss.
-        editor.insertText("scalar", replacementRange: NSRange(location: 0, length: 5))
+        editor.insertText("scalar", replacementRange: NSRange(location: 0, length: 6))
         expectTop("数量")
         let fields = views(NSTextField.self, in: host).filter { $0.isEditable }
         let field = fields.first { $0.stringValue == "42" }!

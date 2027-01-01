@@ -76,6 +76,11 @@ def browse_page(params):
             labels = ["数量", "余量", "总计"] if params["language"] == "zh-CN" else ["Amount", "Remaining", "Total"]
             row.update(id=entry, name=labels[index], ownerId=owner, editable=True, valueType="integer",
                        value=42 + index, displayValue=str(42 + index), operations=["set"])
+        if params["query"] == "choice" and index == 0:
+            choices = [{"value": name.lower(), "name": name, "descriptions": {"en": f"About {name}", "zh-CN": name}}
+                       for name in ("Alpha", "Beta")]
+            row.update(id="rarity", name="Rarity", editable=True, value="beta", displayValue="Beta", operations=["set"],
+                       choices=choices[::-1] if Path(__file__).with_name("reordered").exists() else choices)
         if domain == "advanced":
             row["navigation"] = f"folder-{index}"
             if index == 0 and not params["query"]:
@@ -123,7 +128,7 @@ for line in sys.stdin:
     command = request["command"]
     params = request.get("params", {})
     if browsing and command not in {"save_editor_inventory", "save_editor_open", "save_editor_query",
-                                    "save_editor_review", "save_editor_close"}:
+                                    "save_editor_review", "save_editor_stage", "save_editor_close"}:
         raise ValueError(command)
     with Path(__file__).with_name("commands.jsonl").open("a") as log:
         log.write(line)
@@ -224,6 +229,8 @@ for line in sys.stdin:
                   "offset": 0, "limit": params["limit"]}
     elif command == "save_editor_detail":
         result = {"row": {"evidence": note, "payload": payload}[params["entryId"]]}
+    elif command == "save_editor_stage" and browsing:
+        result = review()
     elif command == "save_editor_stage":
         assert params["entryId"] == "amount" and params["operation"] == "set"
         draft = params["value"]
@@ -334,8 +341,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
         journey="native.core_save_editor_browsing", provisional=True, check=True, cwd=browse,
         env=dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(base)),
     )
-    browsed = [json.loads(line)["command"] for line in (browse / "commands.jsonl").read_text().splitlines()]
-    assert not {"save_editor_stage", "save_editor_unstage", "save_editor_apply"}.intersection(browsed), browsed
+    browsed = [json.loads(line) for line in (browse / "commands.jsonl").read_text().splitlines()]
+    assert not {"save_editor_unstage", "save_editor_apply"}.intersection(r["command"] for r in browsed), browsed
+    # The item that was picked, not what stands in its place after the choices were reordered.
+    staged = [(r["params"]["entryId"], r["params"]["value"]) for r in browsed if r["command"] == "save_editor_stage"]
+    assert staged == [("rarity", "alpha")], staged
     phase = base / "offline-phase.txt"
     launch_fixture(
         [str(binary), FixtureWorker(sys.executable), str(peer)],

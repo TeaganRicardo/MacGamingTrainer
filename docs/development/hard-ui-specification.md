@@ -83,7 +83,7 @@ Use `TrainerTextField` and `TrainerObservedDrafts`. Send an edit on commit only 
 
 On macOS 26+ SwiftUI Picker has no `NSPopUpButton` to repaint. Use `.trainerPicker(role, state:)`, including popup width. Individual disabled choices, muted notes, submenu and per-choice help need `TrainerNestedPopupButton`; absent help is `nil`. Pass trailing controls as direct children to `TrainerPickerActionLayout`; nested stacks can clip. Align wide shortcuts with `.trainerShortcutBadgeLane`, not fixed width. Apply accent locally; keep AppKit `AccentColor` consistent. Put help on labels, not whole rows, which would override control help.
 
-`TrainerNestedPopupButton` makes its menu when the player opens it. The closed control follows only its title, help and owner (`selectionIdentity`); `entries` is read on opening, while the menu is open and again for a pick, so write it as an expression that reads the model. An open menu updates its items in place and disables the ones that are gone; new items wait for the next opening. Another owner retires the items for good.
+`TrainerNestedPopupButton` makes its menu when the player opens it. The closed control follows only its title, help and owner (`selectionIdentity`); `entries` is read on opening, while the menu is open and again for a pick, so write it as an expression that reads the model. An open menu updates its items in place until it closes and disables the ones that are gone; new items wait for the next opening. Another owner retires the items for good, so leave the list itself out of `selectionIdentity`. An item's ID must name the same choice in every list; never use its position.
 
 ### Pages of other games
 

@@ -144,15 +144,11 @@ struct TrainerPackPicker: View {
         private struct Key: Equatable {
             let language: TrainerPresentationLanguage
             let sorted: Bool
-            // Choice equality compares both group and ID byte-for-byte,
-            // including the group lengths used to form menu-local IDs.
+            let ownerGroup: Data?
+            // Choice equality compares both group and ID byte-for-byte.
             let choices: [WorkbenchState.Choice]
         }
-        struct Projection {
-            let grouped: Bool
-            var entries: [TrainerPopupMenuEntry]
-        }
-        private var last: (key: Key, selected: String?, menu: Projection)?
+        private var last: (key: Key, selected: String?, entries: [TrainerPopupMenuEntry])?
         private struct SortKey: Equatable {
             let name: String
             let id: String
@@ -180,24 +176,22 @@ struct TrainerPackPicker: View {
         private var orders: [SortOrder] = []
 
         @MainActor
-        func projection(_ picker: TrainerPackPicker, current choice: WorkbenchState.Choice?) -> Projection {
-            let key = Key(language: picker.localization.language, sorted: picker.sorted, choices: picker.choices)
+        func entries(_ picker: TrainerPackPicker, current choice: WorkbenchState.Choice?) -> [TrainerPopupMenuEntry] {
+            let key = Key(language: picker.localization.language, sorted: picker.sorted, ownerGroup: picker.ownerGroup, choices: picker.choices)
+            let selected = choice.map(picker.menuID)
             if var last, key == last.key {
-                let selected = choice.map { picker.menuID($0, grouped: last.menu.grouped) }
                 if last.selected != selected {
                     last.selected = selected
-                    last.menu.entries = Self.select(selected, in: last.menu.entries)
+                    last.entries = Self.select(selected, in: last.entries)
                     self.last = last
                 }
-                return last.menu
+                return last.entries
             }
-            let grouped = Set(picker.choices.map(\.id)).count != picker.choices.count
-            let selected = choice.map { picker.menuID($0, grouped: grouped) }
             // Each heading sorts independently. Check the previous order at
             // the same position and drop any sections that disappeared.
             let previous = orders
             var current: [SortOrder] = []
-            let result = picker.entries(selected, grouped: grouped) { choices in
+            let result = picker.entries(selected) { choices in
                 let index = current.count
                 let (order, indices) = Self.order(choices, using: picker.localization,
                                                   reusing: index < previous.count ? previous[index] : nil)
@@ -208,9 +202,8 @@ struct TrainerPackPicker: View {
             let literal = picker.choices.allSatisfy {
                 $0.title == nil && $0.section == nil && $0.detail?.isEmpty != false && $0.warnings?.isEmpty != false
             }
-            let menu = Projection(grouped: grouped, entries: result)
-            last = literal ? (key, selected, menu) : nil
-            return menu
+            last = literal ? (key, selected, result) : nil
+            return result
         }
 
         /// A new selection can reuse literal labels, grouping and sort order.
@@ -244,10 +237,10 @@ struct TrainerPackPicker: View {
         }
     }
 
+    /// What the choices are for. An open menu follows the choices themselves by their exact `menuID`.
     private struct MenuIdentity: Hashable {
         let generation: UInt64
         let ownerGroup: Data?
-        let choices: [WorkbenchState.Choice.Identity]
     }
 
     private var selectedChoice: WorkbenchState.Choice? {
@@ -261,30 +254,32 @@ struct TrainerPackPicker: View {
         let description = current?.help?[localization.language.rawValue] ?? ""
         TrainerNestedPopupButton(
             title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
-            entries: menuCache.projection(self, current: current).entries,
+            entries: menuCache.entries(self, current: current),
             menuTitle: title, accessibilityIdentifier: identifier, toolTip: description.isEmpty ? reason : description,
-            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: choices.map(\.identity)),
+            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup),
             onSelect: { id in
-                let groupedKeys = menuCache.projection(self, current: current).grouped
-                // AppKit can retain a canonically equivalent string. Dispatch
-                // the Worker's current bytes and keep grouped keys menu-local.
-                guard let choice = choices.first(where: { menuID($0, grouped: groupedKeys) == id }), choice.isEnabled else { return }
+                guard let choice = choices.first(where: { menuID($0).utf8.elementsEqual(id.utf8) }), choice.isEnabled else { return }
                 if let onIdentity { onIdentity(choice.identity) }
-                else if !groupedKeys { onSelect(choice.id) }
+                // Without its group, an ID that occurs twice doesn't say which choice it is.
+                else if Set(choices.map(\.id)).count == choices.count { onSelect(choice.id) }
             }
         )
     }
 
-    /// This is a menu-local key, never a native command parameter.
-    private func menuID(_ choice: WorkbenchState.Choice, grouped: Bool) -> String {
-        guard grouped else { return choice.id }
-        return (choice.group.map { "g\($0.utf8.count):" + $0 } ?? "n:") + choice.id
+    /// A menu-local key, never a native command parameter. A choice outside the owner's group also says
+    /// which group it is in, so an open menu can't take another group's choice for the one it shows.
+    private func menuID(_ choice: WorkbenchState.Choice) -> String {
+        let owned = choice.group.map { group in ownerGroup?.elementsEqual(group.utf8) == true } ?? (ownerGroup == nil)
+        if owned, !choice.id.contains(Self.groupMark) { return choice.id }
+        return choice.id + Self.groupMark + (choice.group ?? "") + Self.groupMark + (choice.group.map { String($0.utf8.count) } ?? "")
     }
+
+    private static let groupMark = "\u{1F}"
 
     private typealias SortChoices = ([WorkbenchState.Choice]) -> [WorkbenchState.Choice]
 
     /// A submenu stands where the Worker lists its first choice.
-    private func entries(_ selected: String?, grouped: Bool, sort: SortChoices) -> [TrainerPopupMenuEntry] {
+    private func entries(_ selected: String?, sort: SortChoices) -> [TrainerPopupMenuEntry] {
         var menus: [(names: [String: String]?, choices: [WorkbenchState.Choice])] = []
         var namedMenus: [[String: String]: Int] = [:]
         for choice in choices {
@@ -301,14 +296,14 @@ struct TrainerPackPicker: View {
             }
         }
         return menus.flatMap { names, choices -> [TrainerPopupMenuEntry] in
-            let items = items(choices, selected: selected, grouped: grouped, sort: sort)
+            let items = items(choices, selected: selected, sort: sort)
             // It opens also when every choice is refused, because each one says why.
             return names?[localization.language.rawValue].map { [.submenu(label: .init(primary: $0), enabled: true, entries: items)] } ?? items
         }
     }
 
     /// Headings in the order in which the Worker first uses them.
-    private func items(_ choices: [WorkbenchState.Choice], selected: String?, grouped: Bool,
+    private func items(_ choices: [WorkbenchState.Choice], selected: String?,
                        sort: SortChoices) -> [TrainerPopupMenuEntry] {
         struct Heading: Hashable {
             let key: String?
@@ -329,7 +324,7 @@ struct TrainerPackPicker: View {
         return sections.flatMap { heading, names, choices in
             ((names?[localization.language.rawValue] ?? heading.map { localization.string($0.token) }).map { [.sectionHeader($0)] } ?? [])
                 + (sorted && choices.count > 1 ? sort(choices) : choices).map {
-                    .item(id: menuID($0, grouped: grouped), label: localization.label(of: $0, inMenu: true), enabled: $0.isEnabled, selected: menuID($0, grouped: grouped) == selected,
+                    .item(id: menuID($0), label: localization.label(of: $0, inMenu: true), enabled: $0.isEnabled, selected: menuID($0) == selected,
                           toolTip: $0.help?[localization.language.rawValue])
                 }
         }

@@ -1063,8 +1063,23 @@ private func verifyPopupRefresh() {
     child.isEnabled = true
     coordinator.selectItem(child)
     check(selections == ["second"], "an item that is gone was picked")
+    // The same opening goes on following: a new reading, a refusal, and the item that was gone.
+    let renamed = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "First", metadata: ["3"]), enabled: false, selected: true)
+    host.rootView = control("renamed", entries: [renamed])
+    waitWindow(host, message: "a second change in one opening") { top.attributedTitle?.string == "First · 3" }
+    check(!top.isEnabled && top.state == .on && child.state == .off, "an open menu stopped at its first change")
+    host.rootView = control("back", entries: [first, more([noted])])
+    waitWindow(host, message: "an item that came back") { child.isEnabled && child.state == .on }
+    check(top.isEnabled && top.state == .off && root.items.first === top && submenu.items.first === child, "an open menu kept an old checkmark")
+    for allowed in [false, true] {
+        host.rootView = control("submenu", entries: [first, .submenu(label: .init(primary: "More"), enabled: allowed, entries: [noted])])
+        waitWindow(host, message: "a submenu's own permission") { child.isEnabled == allowed && root.items.last?.isEnabled == allowed }
+    }
     host.rootView = control("another owner", owner: 2, entries: [first, more([noted])])
     waitWindow(host, message: "another owner of the open menu") { button.descriptionHover?.closedText == "another owner" }
+    check(!child.isEnabled && !top.isEnabled, "an open menu still offers an earlier owner's items")
+    child.isEnabled = true
+    top.isEnabled = true
     coordinator.selectItem(child)
     coordinator.selectItem(top)
     submenu.delegate?.menuDidClose?(submenu)
@@ -1134,6 +1149,55 @@ private func verifyPopupRefresh() {
     check(selections.isEmpty, "refreshing popup state delivered a user selection")
 }
 
+private final class PointedMenu: NSMenu {
+    var pointed: NSMenuItem?
+    override var highlightedItem: NSMenuItem? { pointed }
+}
+
+/// The pointer rests on an item of an open menu while the menu follows its readings.
+@MainActor
+private func verifyPopupHelpOverReadings() {
+    guard let app = NSApp as? TestHostApplication else { fail("the fixture's application is not its own") }
+    app.fakeActive = true
+    defer { app.fakeActive = false }
+    let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let button = TrainerPopupDescriptionButton(frame: NSRect(x: 0, y: 0, width: 200, height: 30), pullsDown: false)
+    window.contentView?.addSubview(button)
+    window.orderBack(nil)
+    let hover = TrainerPopupDescriptionHover()
+    hover.button = button
+    defer { hover.reset(); window.close() }
+    let menu = PointedMenu(), item = TrainerPopupDescriptionItem(title: "One", action: nil, keyEquivalent: "")
+    menu.addItem(item)
+    menu.setAccessibilityFrame(NSRect(x: 200, y: 200, width: 120, height: 40))
+    item.setAccessibilityFrame(NSRect(x: 200, y: 210, width: 120, height: 20))
+    func help() -> String? {
+        NSApp.windows.first { $0.isVisible && $0.level.rawValue == Int(CGWindowLevelForKey(.helpWindow)) }
+            .flatMap { $0.contentView?.subviews.lazy.compactMap { ($0 as? NSTextView)?.string }.first }
+    }
+    item.descriptionText = "First help"
+    hover.menuWillOpen(menu)
+    menu.pointed = item
+    hover.menu(menu, willHighlight: item)
+    // Readings arrive faster than help is due.
+    let due = Date().addingTimeInterval(2)
+    while help() == nil, Date() < due {
+        hover.itemsChanged()
+        pump(0.05)
+    }
+    check(help() == "First help", "new readings kept the item's help away")
+    hover.itemsChanged()
+    check(help() == "First help", "a reading hid help that did not change")
+    item.descriptionText = "Second help"
+    hover.itemsChanged()
+    check(help() == "Second help", "the item's own help is an old one")
+    item.descriptionText = nil
+    hover.itemsChanged()
+    check(help() == nil, "help outlived its item's description")
+    hover.menuDidClose(menu)
+}
+
 @MainActor
 private func verifyPackPickerRefresh() {
     typealias Choice = WorkbenchState.Choice
@@ -1143,12 +1207,12 @@ private func verifyPackPickerRefresh() {
     var picked: [String] = []
     func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String? = "a",
                 sorted: Bool = true, reason: String? = nil, ownerGroup: String? = nil,
-                onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
-        TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
+                onIdentity: ((Choice.Identity) -> Void)? = nil) -> AnyView {
+        AnyView(TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
                           identifier: "rewards", generation: owner, reason: reason, ownerGroup: ownerGroup, onIdentity: onIdentity,
                           onSelect: { picked.append(name + "." + $0) })
             .environmentObject(strings)
-            .disabled(reason != nil)
+            .disabled(reason != nil))
     }
     func popup(in view: NSView) -> NSPopUpButton? {
         if let popup = view as? NSPopUpButton { return popup }
@@ -1177,6 +1241,32 @@ private func verifyPackPickerRefresh() {
     _ = button.openedItems
     button.menu?.performActionForItem(at: 0)
     check(picked == ["second.b", "third.b"], "reused picker invoked a retired callback")
+
+    // One opening of the same picker. Its list grows and shrinks; an ID can come back for another group.
+    var groups: [Choice.Identity] = []
+    func grouped(_ group: String?, _ extra: [Choice], _ name: String) -> AnyView {
+        picker([Choice(id: "a", names: ["en": "Reward 10"], group: group)] + extra, name, owner: 2, sorted: false, onIdentity: { groups.append($0) })
+    }
+    host.rootView = grouped("x", [], "one")
+    waitWindow(host, message: "a picker of one choice") { button.menu?.title == "one" }
+    guard let kept = button.openedItems.first, let opened = button.menu else { fail("missing choice") }
+    opened.delegate?.menuWillOpen?(opened)
+    for (extra, name) in [([choices[1]], "two"), ([], "one again")] {
+        host.rootView = grouped("x", extra, name)
+        waitWindow(host, message: "another list in one opening") { button.menu?.title == name }
+        pump(0.05)
+        check(button.itemArray.first === kept && kept.isEnabled, "a new list retired a choice that is still in it")
+        coordinator.selectItem(kept)
+    }
+    check(groups == Array(repeating: .init(group: "x", id: "a"), count: 2), "a choice that is still there could not be picked: \(groups)")
+    host.rootView = grouped("y", [], "another group")
+    waitWindow(host, message: "the same ID for another group") { !kept.isEnabled }
+    kept.isEnabled = true
+    coordinator.selectItem(kept)
+    check(groups.count == 2, "a choice was picked for another group")
+    opened.delegate?.menuDidClose?(opened)
+    host.rootView = picker(choices, "third", owner: 2)
+    waitWindow(host, message: "the next list") { button.menu?.title == "third" && button.openedItems.count == 2 }
 
     let sameItem = button.itemArray.first
     host.rootView = picker(choices, "selected", owner: 2, selected: "b")
@@ -1562,6 +1652,7 @@ func verifyRetainedHostPages() {
     verifyNativeVisibilityOwnership()
     verifyLargeSearchResults()
     verifyPopupRefresh()
+    verifyPopupHelpOverReadings()
     verifyPopupNaturalSize()
     verifyPackPickerRefresh()
     verifyRetainedSearch()

@@ -95,6 +95,8 @@ package struct TrainerSaveEditorChoice: Decodable, Equatable {
     package let value: TrainerSaveEditorJSONValue
     package let name: String
     package let descriptions: [String: String]?
+    /// Its exact value. A list can come back in another order.
+    package var id: String { value.jsonText }
 }
 
 package struct TrainerSaveEditorConstraints: Decodable, Equatable {

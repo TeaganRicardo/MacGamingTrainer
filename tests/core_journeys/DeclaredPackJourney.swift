@@ -136,7 +136,7 @@ private func verifyUnselectedEditor(_ model: TrainerPackModel, _ localization: T
             page.layoutSubtreeIfNeeded()
             guard let button = popup(id, in: page), button.isEnabled else { return false }
             ready = button.openedItems.flatMap { [$0] + ($0.submenu?.items ?? []) }
-                .first { $0.representedObject as? String == value && $0.isEnabled }
+                .first { $0.choiceID == value && $0.isEnabled }
             return ready != nil
         }
         guard let item = ready, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {

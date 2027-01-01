@@ -185,19 +185,19 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
 
     private enum Pending {
         case closed
-        case menuItem(menu: NSMenu, item: TrainerPopupDescriptionItem, text: String)
+        case menuItem(menu: NSMenu, item: TrainerPopupDescriptionItem)
 
         var key: ObjectIdentifier? {
             switch self {
             case .closed: return nil
-            case let .menuItem(_, item, _): return ObjectIdentifier(item)
+            case let .menuItem(_, item): return ObjectIdentifier(item)
             }
         }
 
         var menu: NSMenu? {
             switch self {
             case .closed: return nil
-            case let .menuItem(menu, _, _): return menu
+            case let .menuItem(menu, _): return menu
             }
         }
     }
@@ -241,6 +241,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     private var panel: DescriptionPanel?
     private var presented: ObjectIdentifier?
     private var shownFrame: NSRect = .zero
+    private var shownText: String?
     private var resignActiveObserver: NSObjectProtocol?
 
     override init() {
@@ -344,14 +345,14 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         if presented == key {
             let itemFrame = item.accessibilityFrame()
             let menuFrame = menu.accessibilityFrame()
-            if !itemFrame.isEmpty, !menuFrame.isEmpty, shownFrame != itemFrame {
+            if !itemFrame.isEmpty, !menuFrame.isEmpty, shownFrame != itemFrame || shownText != text {
                 show(Target(key: key, text: text, frame: itemFrame, anchor: menuFrame, opened: true))
             }
             return
         }
         if pending?.key == key, dwellTask != nil { return }
         cancelAndHide()
-        scheduleDwell(for: .menuItem(menu: menu, item: item, text: text))
+        scheduleDwell(for: .menuItem(menu: menu, item: item))
     }
 
     /// The part of the closed control the player can see and point at.
@@ -415,9 +416,9 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
             guard presented != key || shownFrame != frame else { return }
             presentedMenu = nil
             show(Target(key: key, text: closedText, frame: frame, anchor: frame, opened: false))
-        case let .menuItem(menu, item, text):
+        case let .menuItem(menu, item):
             guard trackedMenus.contains(where: { $0 === menu }),
-                  menu.highlightedItem === item else {
+                  menu.highlightedItem === item, let text = item.descriptionText, !text.isEmpty else {
                 hidePanel()
                 return
             }
@@ -488,6 +489,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         self.panel = panel
         presented = target.key
         shownFrame = target.frame
+        shownText = target.text
         return panel
     }
 
@@ -497,6 +499,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         presented = nil
         presentedMenu = nil
         shownFrame = .zero
+        shownText = nil
     }
 
     private func cancelAndHide() {
@@ -507,9 +510,11 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         hidePanel()
     }
 
-    /// The description that is shown or due can be an old one.
+    /// The pointer can rest on an item while an open menu follows its readings. Help that is
+    /// shown or due stays; only the highlighted item's own help can change it.
     func itemsChanged() {
-        cancelAndHide()
+        guard let menu = trackedMenus.last(where: { $0.highlightedItem != nil }) else { return }
+        self.menu(menu, willHighlight: menu.highlightedItem)
     }
 
     func reset() {
