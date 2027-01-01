@@ -581,6 +581,14 @@ enum HadesPackReadings {
         return result
     }
 
+    static func recoveryText(_ outcome: String?) -> String {
+        switch outcome {
+        case "unknown", "unconfirmed": return "host.backend.error.targetOutcomeUnknown"
+        case "confirmed": return "hades.error.commandResultConnectionLost"
+        default: return "hades.error.recoveryFailed"
+        }
+    }
+
     /// The main menu, a load with nobody there, or a playable scene with its Hero and room. Nil when none is certain.
     static func scene(_ receipt: Fields) -> Fields? {
         guard receipt["connected"] as? Bool == true, let scene = receipt["scene"] as? String else { return nil }
@@ -672,13 +680,7 @@ enum HadesPackReadings {
         if let recovery = receipt["recovery"] as? Fields,
            (receipt["pid"] as? NSNumber)?.intValue == nil || (recovery["pid"] as? NSNumber)?.intValue == nil ||
                (receipt["pid"] as? NSNumber)?.intValue == (recovery["pid"] as? NSNumber)?.intValue {
-            let key: String
-            switch recovery["outcome"] as? String {
-            case "unknown", "unconfirmed": key = "host.backend.error.targetOutcomeUnknown"
-            case "confirmed": key = "hades.error.commandResultConnectionLost"
-            default: key = "hades.error.recoveryFailed"
-            }
-            issues.append(["id": "recovery", "text": ["key": key]])
+            issues.append(["id": "recovery", "text": ["key": recoveryText(recovery["outcome"] as? String)]])
         } else if receipt["status"] as? String == "restart_required" {
             issues.append(["id": "recovery", "text": ["key": status]])
         }
