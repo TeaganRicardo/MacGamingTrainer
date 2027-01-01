@@ -490,7 +490,7 @@ package struct TrainerSaveEditorView: View {
                                     }
                                     .buttonStyle(.borderless)
                                     .id(identity)
-                                    .help(text("host.saveEditor.remove"))
+                                    .help(text("host.control.remove"))
                                     .accessibilityIdentifier("saveEditor.remove." + action.id)
                                     .disabled(!accepts() || !model.canEditEntry(action.id, baseline: baseline))
                                 }
@@ -1111,7 +1111,7 @@ private struct TrainerSaveJSONSheet: View {
                 )
                 if action != nil {
                     TrainerSecondaryActionButton(
-                        title: text("host.saveEditor.remove"),
+                        title: text("host.control.remove"),
                         enabled: !model.busy && !staging && model.canEdit(row),
                         widthRole: .sheet
                     ) {

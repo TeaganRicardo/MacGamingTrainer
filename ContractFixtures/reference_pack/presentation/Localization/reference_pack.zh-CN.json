@@ -2,7 +2,6 @@
   "schemaVersion": 1,
   "entries": {
     "referencePack.section.rewards": "奖励",
-    "referencePack.resetPower": "恢复{0}默认值",
     "referencePack.gold": "金币",
     "referencePack.gifts": "已收到的礼物",
     "referencePack.enabled": "示例开关",
@@ -14,7 +13,6 @@
     "referencePack.arrows": "箭矢",
     "referencePack.power": "攻击力",
     "referencePack.power.help": "调整示例伤害。清空即为 100%。",
-    "referencePack.speed": "游戏速度",
     "referencePack.luck": "掉落概率",
     "referencePack.luck.help": "替换示例自身的掉落概率。",
     "referencePack.section.equipment": "装备",

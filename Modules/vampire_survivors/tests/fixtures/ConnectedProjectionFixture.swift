@@ -167,7 +167,10 @@ enum ConnectedProjectionFixture {
                   found.isSuperset(of: ["ItemType.ROAST", "ItemType.RELIC_GRIMOIRE", "ItemType.FB_RAPIDFIRE",
                                         "WeaponType.FB_RAPIDFIRE"]) &&
                   detached.controls["unlockTarget"]?.variants?["collection"]?.list == "collection",
-                  "a single unlock covers the whole Collection")
+                  "single-item progression covers the whole Collection")
+        try check(detached.lists?["collection"]?.allSatisfy { $0.button?.key == "vampireSurvivors.button.collectEntry" } == true &&
+                  detached.lists?["characters"]?.allSatisfy { $0.button == nil } == true,
+                  "collection choices collect; ordinary choices retain Unlock")
         try check(detached.lists?["pickups"]?.contains { ["COIN", "COINBAG1", "GEM"].contains($0.id) } == false,
                   "no pickup the game refuses to make")
     }

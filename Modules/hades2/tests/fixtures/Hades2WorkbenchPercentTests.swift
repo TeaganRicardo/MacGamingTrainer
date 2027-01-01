@@ -41,7 +41,7 @@ extension FixtureContracts {
             if metric.id == "damageMultiplier" {
                 checkRoute(edit.action.live, command: "set_desired", key: "feature", id: metric.id)
                 XCTAssertEqual(declared.reset, 1)
-                XCTAssertEqual(metric.resetTitle, "hades2.stat.resetMultiplier")
+                XCTAssertEqual(metric.resetTitle, "host.control.reset")
                 factors[metric.id] = field
                 let lock = try XCTUnwrap(metric.lock)
                 XCTAssertEqual(lock.id, "damageMultiplierLock")

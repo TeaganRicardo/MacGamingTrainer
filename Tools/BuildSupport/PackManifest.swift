@@ -63,8 +63,26 @@ enum BuildPackManifest {
         let declaration = try project(manifestURL: manifestURL, workerRelativePath: "worker/\(id)-worker",
                                       architectures: [], collectFiles: nil, resource: readResource)
         _ = try GamePackValidator.validateDeclaration(declaration)
+        guard let workbench = try GamePackWorkbench.load(for: declaration, resource: readResource) else { return }
+        // Fixed Core semantics use the same vocabulary in every new source.
+        // Published archives keep their declared labels and remain readable.
+        func sharedTitle(_ title: String?, _ expected: String, _ control: String) throws {
+            if let title, title != expected { throw BuildToolError("\(id): \(control) must use \(expected).") }
+        }
+        if let speed = workbench.speed {
+            try sharedTitle(speed.title, "host.control.gameSpeed", speed.id)
+        }
+        for multiplier in workbench.rows.compactMap(\.multiplier) {
+            try sharedTitle(multiplier.resetTitle, "host.control.reset", multiplier.id + ".resetTitle")
+        }
+        for case .metrics(let metrics, _, _) in workbench.sections.flatMap(\.groups) {
+            for metric in metrics {
+                try sharedTitle(metric.resetTitle, "host.control.reset", metric.id + ".resetTitle")
+                try sharedTitle(metric.relative?.resetTitle, "host.control.reset", metric.id + ".relative.resetTitle")
+            }
+        }
         // Released archives keep these fields, so only the current sources refuse them.
-        guard let shortcuts = try GamePackWorkbench.load(for: declaration, resource: readResource)?.shortcuts else { return }
+        guard let shortcuts = workbench.shortcuts else { return }
         guard shortcuts.slots == nil, shortcuts.storageVersion == nil, shortcuts.actionPrefix == nil else {
             throw BuildToolError("\(id): remove shortcuts.slots, storageVersion and actionPrefix. Core orders shortcuts by the page.")
         }
@@ -174,8 +192,9 @@ enum BuildPackManifest {
         )
 
         let workbench = try capabilities.workbench.map { path in
-            try JSONDecoder().decode(GamePackWorkbench.self,
-                                     from: resource(try MGTModuleManifestContract.relative(path, "workbench path")))
+            try GamePackWorkbench.readDeclaration(
+                path: MGTModuleManifestContract.relative(path, "workbench path"), id: id, resources: resources,
+                commands: Set(commandRules.map(\.name)), prefix: capabilities.presentationKeyPrefix, resource: resource)
         }
         return GamePackManifest(
             packSchemaVersion: GamePackManifest.currentSchemaVersion,

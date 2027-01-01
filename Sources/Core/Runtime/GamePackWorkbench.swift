@@ -11,12 +11,15 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     public static let ownerRetainedChoiceCapability = "owner_retained_choice_v1"
     /// Earlier versions of Core cannot read `shortcuts` without `slots`.
     public static let pageOrderShortcutsCapability = "page_order_shortcuts_v1"
+    public static let sharedControlTitlesCapability = "shared_control_titles_v1"
 
+    /// Capabilities of the validated declaration.
     public var requiredCoreCapabilities: [String] {
         var names = [Self.coreCapability]
         if editors.contains(where: { $0.layout.settingsSubject != nil }) { names.append(Self.subjectSettingsCapability) }
         if rows.contains(where: { $0.inputs.contains(where: \.retainsOwnerChoice) }) { names.append(Self.ownerRetainedChoiceCapability) }
         if let shortcuts, shortcuts.slots == nil { names.append(Self.pageOrderShortcutsCapability) }
+        if usesSharedControlText { names.append(Self.sharedControlTitlesCapability) }
         return names
     }
 
@@ -1095,6 +1098,7 @@ public struct GamePackWorkbench: Decodable, Hashable, Sendable {
     public let sections: [Section]
     public let shortcuts: Shortcuts?
     private var catalogs: [String: ResourceCatalog] = [:]
+    private var usesSharedControlText = false
 
     public func catalog(for editor: ResourceEditor) -> ResourceCatalog? { catalogs[editor.id] }
     public var resourceEditors: [ResourceEditor] {
@@ -1150,16 +1154,35 @@ private func unknown(_ what: String, in decoder: Decoder) -> DecodingError {
 // MARK: - Validation
 
 extension GamePackWorkbench {
-    /// The only Host texts a pack may name. Every other Host key stays free to change.
-    public static let hostTexts: Set<String> = ["host.section.values", "host.section.common", "host.section.management"]
+    /// New common control names and verbs form a versioned presentation contract.
+    static let sharedControlTexts: Set<String> = [
+        "host.control.health", "host.control.gold", "host.control.infiniteHealth", "host.control.invincibility",
+        "host.control.infiniteAmmo", "host.control.infiniteGold",
+        "host.control.oneHitKill", "host.control.movementSpeed", "host.control.attackSpeed",
+        "host.control.gameSpeed", "host.control.enemyProjectileSpeed", "host.control.enemyHealthMultiplier",
+        "host.control.damageMultiplier", "host.control.goldGainMultiplier", "host.control.progression",
+        "host.control.prepareDebugSignature", "host.control.restoreOriginalSignature", "host.control.stealthMode",
+        "host.control.generate", "host.control.acquire", "host.control.remove",
+        "host.control.reset", "host.control.apply", "host.control.unlock", "host.control.unlockAllCharacters",
+        "host.control.discover", "host.control.clear", "host.control.open",
+        "host.control.level", "host.control.rarity", "host.control.category", "host.control.entry",
+        "host.control.character", "host.control.setLevel", "host.control.setRarity",
+        "host.control.expireNow", "host.control.ownedItems", "host.control.currentEquipment",
+        "host.control.refreshShop",
+        "host.refresh", "host.cancel",
+    ]
 
-    /// Read the declaration of a pack whose files already match its manifest.
-    static func load(for manifest: GamePackManifest, resource: (String) throws -> Data) throws -> GamePackWorkbench? {
-        guard let path = manifest.capabilities.workbench else { return nil }
+    /// The only Host texts a pack may name. Every other Host key stays free to change.
+    public static let hostTexts = Set(["host.section.values", "host.section.common", "host.section.management"])
+        .union(sharedControlTexts)
+
+    /// The emitter and loader admit the same declaration and derive its actual capabilities.
+    static func readDeclaration(path: String, id: String, resources: [String], commands: Set<String>,
+                                prefix: String, resource: (String) throws -> Data) throws -> GamePackWorkbench {
         var texts: Set<String>?
         for language in ["en", "zh-CN"] {
-            let table = "\(manifest.id).\(language).json"
-            guard manifest.resources.contains(table) else {
+            let table = "\(id).\(language).json"
+            guard resources.contains(table) else {
                 throw GamePackValidationError.invalidField("A declared workbench needs the string table \(table).")
             }
             let strings: [String: String]
@@ -1171,8 +1194,15 @@ extension GamePackWorkbench {
             }
             texts = texts.map { $0.intersection(strings.keys) } ?? Set(strings.keys)
         }
-        var workbench = try validated(resource(path), commands: Set(manifest.commands.map(\.name)),
-                                      prefix: manifest.capabilities.presentationKeyPrefix, texts: texts ?? [])
+        return try validated(resource(path), commands: commands, prefix: prefix, texts: texts ?? [])
+    }
+
+    /// Read the declaration of a pack whose files already match its manifest.
+    static func load(for manifest: GamePackManifest, resource: (String) throws -> Data) throws -> GamePackWorkbench? {
+        guard let path = manifest.capabilities.workbench else { return nil }
+        var workbench = try readDeclaration(path: path, id: manifest.id, resources: manifest.resources,
+                                            commands: Set(manifest.commands.map(\.name)),
+                                            prefix: manifest.capabilities.presentationKeyPrefix, resource: resource)
         guard Set(workbench.requiredCoreCapabilities).isSubset(of: Set(manifest.requiredCoreCapabilities)) else {
             throw GamePackValidationError.invalidField("Pack manifest omits a capability used by its workbench.")
         }
@@ -1321,19 +1351,24 @@ extension GamePackWorkbench {
                 }
             }
         }
-        let workbench: GamePackWorkbench
+        var workbench: GamePackWorkbench
         do { workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: data) }
         catch { throw GamePackValidationError.invalidField("Pack workbench is malformed: \(error)") }
-        try workbench.check(commands: commands, prefix: prefix, texts: texts)
+        workbench.usesSharedControlText = try workbench.check(commands: commands, prefix: prefix, texts: texts)
         return workbench
     }
 
-    private func check(commands: Set<String>, prefix: String, texts: Set<String>) throws {
+    private func check(commands: Set<String>, prefix: String, texts: Set<String>) throws -> Bool {
+        var shared = false
         func require(_ valid: Bool, _ message: @autoclosure () -> String) throws {
             if !valid { throw GamePackValidationError.invalidField("Pack workbench: " + message()) }
         }
         func text(_ key: String?) throws {
-            guard let key, !Self.hostTexts.contains(key) else { return }
+            guard let key else { return }
+            if Self.hostTexts.contains(key) {
+                shared = shared || Self.sharedControlTexts.contains(key)
+                return
+            }
             try require(!key.hasPrefix("host."), "\(key) is not a Host text that packs may use.")
             try require(key.hasPrefix(prefix), "\(key) is outside the pack's own keys.")
             try require(texts.contains(key), "\(key) is not in both string tables.")
@@ -1794,6 +1829,7 @@ extension GamePackWorkbench {
         // Core has 144 key combinations to assign.
         try require(shortcuts <= 100, "declare at most 100 shortcuts.")
         try require(management == 1, "declare the management group once.")
+        return shared
     }
 }
 

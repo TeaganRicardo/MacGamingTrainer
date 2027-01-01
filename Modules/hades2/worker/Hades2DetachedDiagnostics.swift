@@ -143,14 +143,13 @@ extension Hades2DetachedScan {
         }
 
         for id in Hades2Preferences.toggles + ["damageMultiplier", "gameSpeed"] {
-            let label = id == "gameSpeed" ? "hades2.gameSpeed.title" : "hades2.feature." +
-                (id.hasSuffix("Enabled") ? String(id.dropLast("Enabled".count)) : id)
+            let label = Hades2PackWorkbench.featureTitle(id)
             addSupport(domain: "featureSupport", key: id, raw: featureSupport[id], label: label)
         }
         for id in ["dodge", "crit", "chargeSpeed", "moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed",
                    "castRadius", "castDuration", "attackRange", "specialRange", "dashInterval", "manaCost",
                    "enemyProjectileSpeed", "manaRegen", "enemyDamage", "enemyHealth"] {
-            addSupport(domain: "statSupport", key: id, raw: statSupport[id], label: "hades2.stat." + id)
+            addSupport(domain: "statSupport", key: id, raw: statSupport[id], label: Hades2PackWorkbench.statTitle(id))
         }
         for (id, feature) in [("castRuntime", "instantCastCooldown"), ("hexRuntime", "hexAlwaysReady")] {
             let supported = (featureSupport[feature] as? NSNumber).flatMap {

@@ -90,7 +90,7 @@ package struct TrainerPacksView: View {
                     }
                     .help(row.detail ?? "")
                     Spacer(minLength: 0)
-                    TrainerSecondaryActionButton(title: localization.localized("host.modules.remove"),
+                    TrainerSecondaryActionButton(title: localization.localized("host.control.remove"),
                                                  enabled: !library.unlisted && !row.status.isRemoving, role: .destructive) {
                         guard active, !library.unlisted, !row.status.isRemoving else { return }
                         library.remove(row)

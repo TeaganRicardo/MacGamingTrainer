@@ -9,6 +9,24 @@ enum Hades2PackWorkbench {
     static func declared(in manifest: [String: Any]) -> Bool {
         manifest["packSchemaVersion"] != nil && (manifest["capabilities"] as? [String: Any])?["workbench"] is String
     }
+    static func featureTitle(_ id: String) -> String {
+        let base = id.hasSuffix("Enabled") ? String(id.dropLast("Enabled".count)) : id
+        switch base {
+        case "gameSpeed", "damageMultiplier", "invincibility", "infiniteAmmo":
+            return "host.control." + base
+        case "infiniteMoney": return "host.control.infiniteGold"
+        case "moneyMultiplier": return "host.control.goldGainMultiplier"
+        default: return "hades2.feature." + base
+        }
+    }
+    static func statTitle(_ id: String) -> String {
+        switch id {
+        case "moveSpeed": "host.control.movementSpeed"
+        case "attackSpeed", "enemyProjectileSpeed": "host.control." + id
+        case "enemyHealth": "host.control.enemyHealthMultiplier"
+        default: "hades2.stat." + id
+        }
+    }
     static let generationBoundCommands: Set<String> = ["set_vital", "lock_vital", "set_resource", "lock_resource",
         "set_rerolls", "lock_rerolls", "set_counter", "lock_biome_time", "set_stat", "set_element", "lock_element", "open_sell_traits"]
     static let metricDomains = ["hero", "run", "money", "elements", "session"]
@@ -310,10 +328,9 @@ enum Hades2PackWorkbench {
         for id in Set(errors.keys).union(presentations.keys).sorted() {
             let report = object(presentations[id]), key = string(report["presentation"])
             guard key != nil || string(errors[id]).map({ !$0.isEmpty }) == true else { continue }
-            let base = id.hasSuffix("Enabled") ? String(id.dropLast("Enabled".count)) : id
-            let title = id == "gameSpeed" ? "hades2.gameSpeed.title" : "hades2.feature." + base
+            let title = featureTitle(id)
             append("runtime." + id, .init(key ?? "hades2.error.runtimeActionFailed", arguments: strings(report["arguments"])),
-                   title: BackendFiles.localizedTextIfPresent(title, "en") == nil ? nil : .init(title))
+                   title: title.hasPrefix("host.control.") || BackendFiles.localizedTextIfPresent(title, "en") != nil ? .init(title) : nil)
         }
         switch string(object(state["recovery"])["outcome"]) {
         case "unknown", "unconfirmed": append("recovery", .init("host.backend.error.targetOutcomeUnknown"))
@@ -343,7 +360,7 @@ enum Hades2PackWorkbench {
             let seconds = ["dashInterval", "castDuration"].contains(id)
             if ["dodge","crit","chargeSpeed","moveSpeed","sprintSpeed","dashSpeed","attackSpeed","castRadius","attackRange",
                 "specialRange","manaCost","enemyProjectileSpeed","enemyDamage","enemyHealth"].contains(id) { value += "%" }
-            pending("stat." + id, control: id + "Lock", title: .init("hades2.stat." + id), target: value,
+            pending("stat." + id, control: id + "Lock", title: .init(statTitle(id)), target: value,
                     key: seconds ? "hades2.lock.pendingSeconds" : id == "manaRegen" ? "hades2.lock.pendingPerSecond" : "hades2.lock.pendingValue")
         }
         for (id, raw) in object(locks["elements"]).sorted(by: { $0.key < $1.key }) {
