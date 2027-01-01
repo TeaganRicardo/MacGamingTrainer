@@ -44,7 +44,7 @@ struct WorkerSDK {
     /// Compiler context and source bytes select an immutable archive/module
     /// pair. A fixture override has exactly the same ownership and cache key
     /// semantics as an ordinary source edit.
-    static func build(root: URL, partition: Partition, cache: URL, compiler: String, sdk: String?,
+    static func build(root: URL, partition: Partition, cache rawCache: URL, compiler: String, sdk: String?,
                       context: [String: Any]?, platform: [String], optimization: [String],
                       typecheck: Bool = false) throws -> WorkerSDK {
         let fm = FileManager.default
@@ -58,7 +58,7 @@ struct WorkerSDK {
             "sources": zip(inputs.map { $0.owner.path }, inputHashes).map { [$0.0, $0.1] },
         ])
         let key = try BuildFixtureWorkers.digest(identity)
-        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        let cache = try BuildFixtureWorkers.physicalDirectory(rawCache)
         let lock = try BuildFixtureWorkers.acquireLock(cache.appendingPathComponent(key + ".lock"))
         defer { close(lock) }
         let directory = cache.appendingPathComponent(key)
