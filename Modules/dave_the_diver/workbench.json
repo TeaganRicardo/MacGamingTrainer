@@ -708,7 +708,8 @@
                   "maximum": 10000,
                   "factor": true,
                   "step": null,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 1
                 },
                 "action": {
                   "command": "set_value",
@@ -718,6 +719,7 @@
                   "valueParam": "value"
                 }
               },
+              "resetTitle": "host.control.reset",
               "style": "stat",
               "lock": {
                 "id": "damageMultiplierLock",
@@ -745,7 +747,8 @@
                   "maximum": 500,
                   "factor": true,
                   "step": null,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 1
                 },
                 "action": {
                   "command": "set_value",
@@ -755,6 +758,7 @@
                   "valueParam": "value"
                 }
               },
+              "resetTitle": "host.control.reset",
               "style": "stat",
               "lock": {
                 "id": "swimSpeedLock",
@@ -844,7 +848,8 @@
                   "maximum": 1000,
                   "factor": true,
                   "step": null,
-                  "meaning": "relativeScale"
+                  "meaning": "relativeScale",
+                  "reset": 1
                 },
                 "action": {
                   "command": "set_value",
@@ -854,6 +859,7 @@
                   "valueParam": "value"
                 }
               },
+              "resetTitle": "host.control.reset",
               "style": "stat",
               "lock": {
                 "id": "breathTimeLock",

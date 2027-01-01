@@ -45,14 +45,20 @@ struct Hades2PackMaterials {
         }
         let published = directory.observe(Self.catalog(rows).map(Directory.init), for: scope, force: forceCatalog)
         currentItems = []
+        let desiredLocks = Hades2PackWorkbench.object(Hades2PackWorkbench.object(state["desiredLocks"])["resources"])
+        let residentLocks = Hades2PackWorkbench.object(Hades2PackWorkbench.object(state["residentDesiredLocks"])["resourceLocks"])
         var items: [String: Item] = [:]
         if validOwner, let generation = nextGeneration, let profile = nextProfile, let catalogVersion = directory.revision {
             for row in rows {
                 guard let id = Hades2PackWorkbench.string(row["id"]),
                       let value = Hades2PackWorkbench.number(row["count"]) else { continue }
-                let locked: Bool? = if case .bool(let flag) = row["locked"] { flag } else { nil }
+                let residentLocked: Bool? = if case .bool(let flag) = row["locked"] { flag } else { nil }
+                let target = Hades2PackWorkbench.number(desiredLocks[id])?.number
+                let selected: Bool? = target != nil ? true : residentLocked
+                let active = residentLocked == true && target != nil
+                    && Hades2PackWorkbench.number(residentLocks[id])?.number == target && value.number == target
                 if canEdit { currentItems.insert(Data(id.utf8)) }
-                items[id] = .init(value: value, locked: locked,
+                items[id] = .init(value: value, locked: selected, active: active,
                     issue: canEdit ? nil : .init("host.workbench.unavailable"),
                     binding: canEdit ? [
                         "expectedGeneration": .string(generation),

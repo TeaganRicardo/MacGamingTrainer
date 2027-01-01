@@ -35,8 +35,11 @@ struct WorkbenchState: Codable, Equatable {
               let control = (report["controls"] as? [String: [String: Any]])?[controlID] else { return (.unconfirmed, nil) }
         if let readback = control["readback"] as? [String: Any] {
             switch readback["kind"] as? String {
-            case "coefficient": break
-            case "configured":
+            case "coefficient", "configured":
+                // Older compatible Packs use the control's value as the
+                // coefficient. If an explicit readback is present, it must
+                // not contradict it (configured always requires an actual).
+                if readback["kind"] as? String == "coefficient", readback["value"] == nil { break }
                 guard let raw = readback["value"], let actual = (try? BackendValue(raw))?.number, actual.isFinite,
                       singlePrecision ? Float(actual).isFinite && Float(actual) == Float(requested) : actual == requested else {
                     return (.unconfirmed, nil)
@@ -73,12 +76,12 @@ struct WorkbenchState: Codable, Equatable {
 
             let control = controlID.flatMap { (report["controls"] as? [String: [String: Any]])?[$0] }
             let choice = control?["value"].flatMap { try? BackendValue($0) }
-            // A detached acknowledgement may confirm saved OFF intent, never
-            // a native effect. Otherwise keep its existing deferred feedback.
-            if independent || connected == .bool(false) {
-                return !expected && declared == .disabled && choice == .bool(false) ? .disabled : .deferred
-            }
             guard let control, choice == .bool(expected) else { return .unconfirmed }
+            // A detached reply can only acknowledge the matching durable
+            // choice, never claim a native effect from an old active bit.
+            if independent || connected == .bool(false) {
+                return !expected && declared == .disabled ? .disabled : .deferred
+            }
             // A deferred effect may be saved without a current native owner.
             // The tag is not authority to acknowledge a different choice.
             if declared == .deferred { return .deferred }
@@ -94,6 +97,106 @@ struct WorkbenchState: Codable, Equatable {
                 return .unconfirmed
             }
             return declared ?? .completed
+        }
+    }
+
+
+    /// The requested effect travels with its own receipt. A report's settings
+    /// or transport success alone cannot attest an applied value or action.
+    enum ReceiptExpectation {
+        case action, observation
+        case profile(String)
+        case toggle(String, expected: Bool)
+        case value(String, expected: BackendValue)
+        case resource(String, item: String, expected: BackendValue, lock: Bool)
+        case speed(String, requested: Double, singlePrecision: Bool)
+
+        func confirm(_ report: [String: Any]?, independent: Bool, awaitingRuntime: Bool,
+                     profileResult: [String: Any]? = nil) -> ShortcutFeedback {
+            if case let .speed(id, value, precision) = self {
+                return WorkbenchState.speedShortcutReceipt(report, controlID: id, requested: value,
+                    singlePrecision: precision, independent: independent, awaitingRuntime: awaitingRuntime).feedback
+            }
+            if case let .toggle(id, expected) = self {
+                return ShortcutFeedback.confirm(report, controlID: id, expectedToggle: expected,
+                    independent: independent, awaitingRuntime: awaitingRuntime)
+            }
+            guard let report else { return .unconfirmed }
+            let tag = report["shortcutFeedback"]
+            let declared = (tag as? String).flatMap(ShortcutFeedback.init(rawValue:))
+            guard tag == nil || declared != nil, declared != .unconfirmed else { return .unconfirmed }
+            let connected = report["connected"].flatMap { try? BackendValue($0) }
+            let controls = report["controls"] as? [String: [String: Any]]
+            switch self {
+            case .observation: return .completed
+            case .profile(let name):
+                // A profile load commits desired settings, not every native
+                // effect. Accept the actual profile/settings acknowledgement
+                // (including compatible older Packs' returned shortcuts).
+                if let loaded = profileResult?["loadedProfile"] {
+                    guard let text = loaded as? String, text.utf8.elementsEqual(name.utf8) else { return .unconfirmed }
+                } else {
+                    guard report["settings"] is [String: Any] || profileResult?["shortcuts"] is [String: Any]
+                        || profileResult?["profiles"] is [[String: Any]] || declared == .completed || declared == .deferred else {
+                        return .unconfirmed
+                    }
+                }
+                if independent || connected == .bool(false) || awaitingRuntime || declared == .deferred { return .deferred }
+                return connected == .bool(true) ? .completed : .unconfirmed
+            case .action:
+                // An action's own explicit outcome (including an independent
+                // verified local action) is the only positive action evidence.
+                if let declared { return awaitingRuntime ? .unconfirmed : declared }
+                if let notice = report["notice"] as? [String: Any] {
+                    switch notice["tone"] as? String {
+                    case "success": return .completed
+                    case "information": return .deferred
+                    case "warning": return .unconfirmed
+                    default: break
+                    }
+                }
+                return .unconfirmed
+            case let .value(id, expected):
+                guard let control = controls?[id], Self.matches(control["value"], expected) else { return .unconfirmed }
+                if independent || connected == .bool(false) || awaitingRuntime || declared == .deferred { return .deferred }
+                guard connected == .bool(true) else { return .unconfirmed }
+                if let readback = control["readback"] as? [String: Any] {
+                    switch readback["kind"] as? String {
+                    case "setting": return .deferred
+                    case "configured":
+                        guard let actual = readback["value"] else { return .deferred }
+                        // Null resets to the native value, not a requested
+                        // coefficient. A command-specific proof may confirm it.
+                        guard expected == .null ? declared == .completed : Self.matches(actual, expected) else { return .unconfirmed }
+                    case "coefficient":
+                        if let actual = readback["value"], !Self.matches(actual, expected) { return .unconfirmed }
+                    default: return .unconfirmed
+                    }
+                }
+                return .completed
+            case let .resource(id, item, expected, lock):
+                guard let resource = controls?[id]?["resource"] as? [String: Any],
+                      let items = resource["items"] as? [String: [String: Any]],
+                      let reading = items.first(where: { $0.key.utf8.elementsEqual(item.utf8) })?.value,
+                      Self.matches(reading[lock ? "locked" : "value"], expected) else { return .unconfirmed }
+                if independent || connected == .bool(false) || awaitingRuntime || declared == .deferred { return .deferred }
+                guard connected == .bool(true) else { return .unconfirmed }
+                if lock {
+                    let active = reading["active"].flatMap { try? BackendValue($0) }
+                    if expected == .bool(true) { return active == .bool(true) ? .completed : .deferred }
+                    return active == .bool(false) ? .completed : .unconfirmed
+                }
+                return .completed
+            case .toggle, .speed: return .unconfirmed // handled above
+            }
+        }
+
+        private static func matches(_ raw: Any?, _ expected: BackendValue) -> Bool {
+            guard let raw, let value = try? BackendValue(raw) else { return false }
+            // Integer and real JSON representations may differ; `number`
+            // exposes only values representable without losing a digit.
+            if let wanted = expected.number, let actual = value.number { return actual.bitPattern == wanted.bitPattern }
+            return value.sameWireIdentity(as: expected)
         }
     }
 
@@ -230,10 +333,12 @@ struct WorkbenchState: Codable, Equatable {
     struct ResourceItem: Codable, Equatable {
         var value: BackendValue?
         var locked: Bool?
+        /// Unlike a selected lock, this is proof of the current owner's effect.
+        var active: Bool? = nil
         var issue: Text?
         var binding: BackendFields?
         static func == (lhs: Self, rhs: Self) -> Bool {
-            Control.sameValue(lhs.value, rhs.value) && lhs.locked == rhs.locked && lhs.issue == rhs.issue
+            Control.sameValue(lhs.value, rhs.value) && lhs.locked == rhs.locked && lhs.active == rhs.active && lhs.issue == rhs.issue
                 && (lhs.binding == nil) == (rhs.binding == nil) && Control.sameBinding(lhs.binding, rhs.binding)
         }
     }

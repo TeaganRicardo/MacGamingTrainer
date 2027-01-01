@@ -1644,7 +1644,7 @@ extension GamePackWorkbench {
                             }
                         }
                         if let resetTitle = metric.resetTitle {
-                            guard metric.style == .percent,
+                            guard (metric.style == .percent || metric.style == .stat), metric.relative == nil,
                                   case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset,
                                   let field = percent.editor,
                                   (try? field.parse(field.editable(reset), locale: Locale(identifier: "en_US_POSIX"))) == reset else {

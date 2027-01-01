@@ -99,6 +99,7 @@ final class LiesOfPWorker: WorkerAdapter {
             // matching installation proof. Never sign during launch or connect.
             observation = try native { try transport.prepare(restore: command == .restore) }
             target = observation.scope
+            feedback = .completed
         case .disconnect, .quit:
             awaitingPlayer = nil
             if command == .quit { settings = .init() }
@@ -228,6 +229,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 guard params.count == 3, let staged, staged.kind == .humanity, staged.isCurrent(in: observation),
                       editNonce == .string(staged.nonce), params["player"] == .string(staged.player),
                       params["amount"]?.liesOfPCount(in: 1...Int.max) == staged.amount else { throw acquisitionStale() }
+                feedback = .completed
                 break
             }
             let proposed = params["amount"]
@@ -250,6 +252,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 }
                 acquisitionDraft = .init(kind: .humanity, player: player, nonce: nonce, amount: amount)
             }
+            feedback = .completed
         case .queryWheel:
             guard params.count == 1 else { throw WorkerFailure.invalid("unexpected Wheel query parameters") }
             try requireEvent(.wheelGrant)
@@ -262,6 +265,7 @@ final class LiesOfPWorker: WorkerAdapter {
                 }
                 return fresh
             }
+            feedback = .completed
         case .stageHumanityIncrease, .stageWheelGrant, .increaseHumanity, .grantWheel:
             let isHumanity = command == .stageHumanityIncrease || command == .increaseHumanity
             let stagesOnly = command == .stageHumanityIncrease || command == .stageWheelGrant

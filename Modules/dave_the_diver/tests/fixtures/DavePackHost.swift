@@ -328,6 +328,8 @@ private struct DavePackHost {
             // Gains follow their switch across scenes. A rate alone changes nothing.
             model.setRate(.moneyMultiplier, 4)
             waitForPack("staged rate") { model.rate(.moneyMultiplier) == 4 && model.ready }
+            precondition(model.control("moneyMultiplierRate")?.readback?.kind == .configured
+                && model.control("moneyMultiplierRate")?.readback?.value == nil)
             precondition(step(26) == 10100 && model.active.isEmpty)
             model.performShortcut("itemMultiplier")
             waitForPack("item gain") { model.active == ["itemMultiplier"] && model.ready }
@@ -336,6 +338,8 @@ private struct DavePackHost {
             model.performShortcut("moneyMultiplier")
             waitForPack("both gains") { model.active == ["itemMultiplier", "moneyMultiplier"] && model.ready }
             precondition(model.rate(.itemMultiplier) == 3.5 && step(26) == 40350)
+            precondition(model.control("moneyMultiplierRate")?.readback?.value?.number == 4
+                && model.control("itemMultiplierRate")?.readback?.value?.number == 3.5)
             model.toggleLock(.gold)
             waitForPack("locked before save switch") { model.locked == [.gold] && model.ready }
             _ = step(19)
@@ -347,6 +351,7 @@ private struct DavePackHost {
             model.disableAll()
             waitForPack("release gains") { model.active.isEmpty && model.ready }
             precondition(step(26) == 10100 && model.rate(.itemMultiplier) == 2)
+            precondition(model.control("itemMultiplierRate")?.readback?.value == nil)
             _ = step(15)
             model.performShortcut("patientCustomers")
             waitForPack("enter service without activating MGT") { model.active == ["patientCustomers"] && model.ready }

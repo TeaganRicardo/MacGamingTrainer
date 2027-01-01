@@ -6,6 +6,36 @@ extension FixtureContracts {
         try Hades2PackWorkbench.inputFields(XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]))
     }
 
+    func testResourceLockNeedsCurrentOwnerAndExactResidentTarget() throws {
+        var state = try packFields("""
+        {"connected":true,"status":"ready","catalogGeneration":"G","hasCurrentRuntimeObservations":true,
+         "metricOwnerScope":{"profile":{"token":"G:metric:profile:1"}},"capabilities":{"setResource":true},
+         "desiredLocks":{"resources":{"Ash":7}},"residentDesiredLocks":{"resourceLocks":{"Ash":6}},
+         "resources":[{"id":"Ash","name":"余烬","englishName":"Ash","count":7,"locked":true,"sortOrder":1,
+                       "sectionId":"currencies","sectionTitle":"货币","englishSectionTitle":"Currencies"}]}
+        """)
+        var materials = Hades2PackMaterials()
+        let pending = materials.observe(state, ownerToken: "100:start")
+        XCTAssertEqual(pending.items["Ash"]?.locked, true)
+        XCTAssertEqual(pending.items["Ash"]?.active, false)
+        XCTAssertTrue(Hades2PackWorkbench.project(state, materials: pending)?.currentIssues?.contains { $0.id == "pendingLock.resource.Ash" } == true)
+        state["residentDesiredLocks"] = .object(["resourceLocks": .object(["Ash": .integer(7)])])
+        let matching = materials.observe(state, ownerToken: "100:start")
+        XCTAssertEqual(matching.items["Ash"]?.active, true)
+        XCTAssertFalse(Hades2PackWorkbench.project(state, materials: matching)?.currentIssues?.contains { $0.id == "pendingLock.resource.Ash" } == true)
+        var rows = Hades2PackWorkbench.rows(state["resources"])
+        rows[0]["count"] = .integer(6)
+        state["resources"] = .array(rows.map(BackendValue.object))
+        XCTAssertEqual(materials.observe(state, ownerToken: "100:start").items["Ash"]?.active, false)
+        rows[0]["locked"] = .bool(false)
+        state["resources"] = .array(rows.map(BackendValue.object))
+        let selected = materials.observe(state, ownerToken: "100:start")
+        XCTAssertEqual(selected.items["Ash"]?.locked, true)
+        XCTAssertEqual(selected.items["Ash"]?.active, false)
+        state["metricOwnerScope"] = .object(["profile": .object(["token": .string("old:metric:profile:1")])])
+        XCTAssertTrue(materials.observe(state, ownerToken: "100:start").items.isEmpty)
+    }
+
     func testDeclaredNumericAndResourceOwnership() throws {
         var state = try packFields("""
         {"connected":true,"status":"ready","scene":"run","version":"1","catalogGeneration":"G",
@@ -68,6 +98,23 @@ extension FixtureContracts {
         XCTAssertEqual(report.controls["invincibility"]?.value, .bool(true))
         XCTAssertEqual(report.controls["invincibility"]?.active, false)
         XCTAssertEqual(report.controls["gameSpeed"]?.readback?.value?.number, 1.0)
+        // Saved multipliers are not themselves resident coefficients.
+        state["damageMultiplier"] = .integer(2)
+        state["moneyMultiplier"] = .integer(3)
+        state["resourceMultiplier"] = .integer(4)
+        state["metricApplied"] = .object(["damageMultiplier": .real(1.5), "resourceMultiplier": .integer(4)])
+        let coefficients = try XCTUnwrap(Hades2PackWorkbench.project(state))
+        XCTAssertEqual(coefficients.controls["damageMultiplier"]?.value?.number, 2)
+        XCTAssertEqual(coefficients.controls["damageMultiplier"]?.readback?.value?.number, 1.5)
+        XCTAssertEqual(coefficients.controls["moneyMultiplier"]?.readback?.kind, .configured)
+        XCTAssertNil(coefficients.controls["moneyMultiplier"]?.readback?.value)
+        XCTAssertEqual(coefficients.controls["resourceMultiplier"]?.readback?.value?.number, 4)
+        var detached = state
+        detached["connected"] = .bool(false)
+        XCTAssertEqual(Hades2PackWorkbench.project(detached)?.controls["resourceMultiplier"]?.readback?.kind, .setting)
+        XCTAssertNil(Hades2PackWorkbench.project(detached)?.controls["resourceMultiplier"]?.readback?.value)
+        XCTAssertEqual(coefficients.controls["chaosGateProbability"]?.readback?.kind, .setting)
+
         XCTAssertEqual(report.controls["gatheringFlora"]?.value, .integer(0))
         XCTAssertEqual(report.controls["gatheringMining"]?.value, .null)
         XCTAssertEqual(report.controls["chaosGateProbability"]?.value, .null)
@@ -576,15 +623,28 @@ extension FixtureContracts {
         let feature = WorkerInvocation(id:"now",command:"set_desired",params:["feature":.string("invincibility"),"value":.bool(true)])
         let speed = WorkerInvocation(id:"now",command:"set_desired",params:["feature":.string("gameSpeed"),"value":.real(1.125)])
         let generate = WorkerInvocation(id:"now",command:"generate_gathering",params:[:])
+        let chaos = WorkerInvocation(id:"now",command:"acquire_chaos_pair",params:[:])
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(feature,state:state),"unconfirmed")
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(speed,state:state),"unconfirmed")
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(generate,state:state),"unconfirmed")
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(chaos,state:state),"unconfirmed")
         state["lastAction"] = .object(["requestId":.string("now"),"outcome":.string("accepted")])
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(generate,state:state),"deferred")
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(chaos,state:state),"deferred")
         state["lastAction"] = .object(["requestId":.string("now"),"outcome":.string("completed")])
         state["activeFeatures"] = .object(["invincibility":.bool(true)])
         state["runtimeDiagnostics"] = .object(["gameSpeedAppliedValue":.real(1.125)])
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(generate,state:state),"completed")
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(chaos,state:state),"completed")
+        let clear = WorkerInvocation(id:"now",command:"set_stat",params:["stat":.string("attackSpeed"),"locked":.bool(false),"preserveValue":.bool(false)])
+        state["desiredLocks"] = .object(["stats":.object([:])])
+        state["residentDesiredLocks"] = .object(["statLocks":.object([:])])
+        state["stats"] = .object(["attackSpeed":.object(["value":.integer(100),"observedPercent":.integer(130),"locked":.bool(false)])])
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(clear,state:state),"completed")
+        state["residentDesiredLocks"] = .object(["statLocks":.object(["attackSpeed":.integer(100)])])
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(clear,state:state),"unconfirmed")
+        state["residentDesiredLocks"] = nil
+        XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(clear,state:state),"unconfirmed")
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(feature,state:state),"enabled")
         XCTAssertEqual(Hades2PackWorkbench.shortcutFeedback(speed,state:state),"completed")
         let fields = try Hades2PackWorkbench.fields(state,request:speed)
@@ -631,6 +691,8 @@ extension FixtureContracts {
         XCTAssertEqual(try offFeedback(state), .disabled) // detached intent
         var previous: BackendValue?
         var receipt: BackendFields = ["requestId":.string("modal"),"command":.string("open_sell_traits"),"outcome":.string("accepted")]
+        XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous,currentRequestID:"other"))
+        XCTAssertNil(previous)
         XCTAssertEqual(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous)?.text.key,"hades2.receipt.accepted")
         receipt["irrelevant"] = .integer(1)
         XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous))
