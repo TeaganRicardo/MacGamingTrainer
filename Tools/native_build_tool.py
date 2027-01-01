@@ -1,5 +1,7 @@
 """Invoke the checked-out native tooling from portable fixture/developer Python."""
 
+from __future__ import annotations
+
 from functools import cache
 import os
 from pathlib import Path
@@ -14,7 +16,7 @@ def native_tool() -> Path:
         ["bash", ROOT / "Tools/BuildSupport/run.sh", "--tool-path"], cwd=ROOT, text=True).strip())
 
 
-def native_run(root: Path, *arguments: str | Path, check: bool = True) -> subprocess.CompletedProcess[str]:
+def native_run(root: Path, *arguments: str | Path, check: bool = True, input: str | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run([native_tool(), *arguments], cwd=root,
                           env={**os.environ, "MGT_BUILD_ROOT": str(root)},
-                          capture_output=True, text=True, check=check)
+                          input=input, capture_output=True, text=True, check=check)

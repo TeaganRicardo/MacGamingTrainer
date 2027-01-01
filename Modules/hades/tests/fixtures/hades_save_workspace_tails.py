@@ -1,6 +1,7 @@
 """Additional Hades I workspace invariants through the offline Save Host."""
 
 from hashlib import sha256
+import json
 import struct
 import sys
 
@@ -23,7 +24,8 @@ def save_session(worker, manifest, home, *, running=False):
     )
     argv = [sys.executable, "-I", "-S", "-c", private_group, "1" if running else "0",
             worker, manifest, "--game", "hades"]
-    return WorkerSession(argv, home=home, manifest=manifest)
+    protocol = json.loads(manifest.with_name("fixture-hello.json").read_text())["hostProtocolRange"]
+    return WorkerSession(argv, home=home, manifest=manifest, protocol_range=protocol)
 
 
 def check_workspace_tails(saves, snapshots, request, run, *, worker, manifest):

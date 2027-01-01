@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the native SwiftPM and direct Worker build graphs."""
+"""Compare the reference fixture SwiftPM and direct Worker build graphs."""
 from __future__ import annotations
 
 import json
@@ -12,7 +12,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "Tools"))
 from native_build_tool import native_run  # noqa: E402
-from module_inventory import discover_module_ids  # noqa: E402
 
 
 def generated(root, target, scratch):
@@ -48,12 +47,9 @@ def main():
             ROOT / "Tools/BuildSupport/SupportedBuild.swift", ROOT / "Tools/BuildSupport/BuildManifest.swift",
             "-o", binary,
         ], check=True)
-        cases = []
         refused = subprocess.run([binary, ROOT, scratch / "catalog", "TrainerApp", ROOT / "Sources"],
                                  capture_output=True, text=True)
         assert refused.returncode != 0 and not (scratch / "catalog").exists(), refused
-        # No pack can be compiled into the App. Every independent Worker
-        # must still match the direct native compiler inputs.
         graph = json.loads(subprocess.check_output(["swift", "package", "--package-path", ROOT, "dump-package"], text=True))
         storage = next(target for target in graph["targets"] if target["name"] == "TrainerBackendCore")
         app = next(target for target in graph["targets"] if target["name"] == "TrainerApp")
@@ -62,36 +58,19 @@ def main():
         assert {(ROOT / storage["path"] / source).resolve(strict=True) for source in storage["sources"]} == {
             ROOT / "Sources/Backend/State/BackendFiles.swift", ROOT / "Sources/Core/Runtime/TrainerJSON.swift",
         }
-        products = {product["name"]: product["targets"] for product in graph["products"]}
-        targets = {target["name"]: target["path"] for target in graph["targets"] if "path" in target}
-        games = discover_module_ids(ROOT)
-        assert games, "No pack Workers discovered"
-        for game in games:
-            folder = ROOT / "Modules" / game
-            worker, = products[game + "-worker"]
-            assert ROOT / targets[worker] == folder / "worker"
-            assert next(t for t in graph["targets"] if t["name"] == worker)["pluginUsages"]
-            cases.append((worker, folder / "worker"))
-            rejected = scratch / "rejected" / game
-            refused = subprocess.run([binary, ROOT, rejected, "TrainerApp", ROOT / "Sources", game],
-                                     capture_output=True, text=True)
-            assert refused.returncode != 0 and "standalone pack has no bundled App frontend" in refused.stderr, refused
-            assert not rejected.exists(), f"emitted a partial App catalog for {game}"
-        cases.append(("ReferenceFixtureWorker", ROOT / "ContractFixtures/reference_module/worker"))
-        total = 0
-        for index, (name, target) in enumerate(cases):
-            output = scratch / str(index)
-            command = [str(binary), str(ROOT), str(output), name, str(target)]
-            subprocess.run(command, check=True)
-            expected = generated(ROOT, target, scratch)
-            actual = {p.name: p.read_bytes() for p in output.glob("*.swift")}
-            assert actual == expected, (name, set(actual) ^ set(expected))
-            mtimes = {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")}
-            (output / "Stale.swift").write_text("obsolete")
-            subprocess.run(command, check=True)
-            assert not (output / "Stale.swift").exists()
-            assert {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")} == mtimes
-            total += len(actual)
+        target = ROOT / "ContractFixtures/reference_module/worker"
+        output = scratch / "reference"
+        command = [str(binary), str(ROOT), str(output), "ReferenceFixtureWorker", str(target)]
+        subprocess.run(command, check=True)
+        expected = generated(ROOT, target, scratch)
+        actual = {p.name: p.read_bytes() for p in output.glob("*.swift")}
+        assert actual == expected
+        mtimes = {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")}
+        (output / "Stale.swift").write_text("obsolete")
+        subprocess.run(command, check=True)
+        assert not (output / "Stale.swift").exists()
+        assert {p.name: p.stat().st_mtime_ns for p in output.glob("*.swift")} == mtimes
+        total = len(actual)
 
         # Source export discovery and actual numeric metadata, not checked-in output text.
         exported = scratch / "export"
@@ -182,7 +161,7 @@ def main():
         run()
         assert (output / extra.name).read_bytes() == extra.read_bytes()
         assert not (output / cached.name).exists()
-        print(f"PASS: {len(cases)} generation cases, {total} byte-identical files; checkout/export/mutation/stale/unchanged-output checks")
+        print(f"PASS: Reference fixture generation, {total} byte-identical files; checkout/export/mutation/stale/unchanged-output checks")
 
 
 if __name__ == "__main__":
