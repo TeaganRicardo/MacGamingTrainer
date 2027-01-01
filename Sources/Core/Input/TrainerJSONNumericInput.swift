@@ -31,6 +31,29 @@ package enum TrainerJSONNumericInput {
         return sign + String(digits.prefix(point)) + "." + String(digits.dropFirst(point))
     }
 
+    /// A reading for people: every whole digit, and at most six significant
+    /// digits. Six is what single precision always holds, so what a game's own
+    /// arithmetic leaves behind (184.99997 for 185) never shows. Display only:
+    /// edits, limits and comparisons use the exact text.
+    package static func readingText(_ exact: String) -> String {
+        let sign = exact.hasPrefix("-") ? "-" : ""
+        let parts = exact.dropFirst(sign.count).split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return exact }
+        let whole = parts[0].drop { $0 == "0" }, fraction = parts[1]
+        let places = whole.isEmpty ? fraction.prefix { $0 == "0" }.count + 6 : max(0, 6 - whole.count)
+        guard fraction.count > places else { return exact }
+        var digits = [0] + (whole + fraction.prefix(places)).utf8.map { Int($0) - 48 }
+        if fraction.utf8.dropFirst(places).first! >= 53 {
+            var index = digits.count - 1
+            while digits[index] == 9 { digits[index] = 0; index -= 1 }
+            digits[index] += 1
+        }
+        let text = digits.map(String.init).joined()
+        let head = text.dropLast(places).drop { $0 == "0" }, tail = text.suffix(places)
+        let kept = tail.dropLast(tail.reversed().prefix { $0 == "0" }.count)
+        return sign + (head.isEmpty ? "0" : head) + (kept.isEmpty ? "" : "." + kept)
+    }
+
     /// Writes the finite JSON values produced by typed Save owners without
     /// decimal reparsing or rounding the numbers in editable prefills.
     package static func jsonText(from object: Any, preserveRealKind: Bool = false) -> String {

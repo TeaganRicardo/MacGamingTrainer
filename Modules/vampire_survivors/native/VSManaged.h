@@ -101,6 +101,9 @@ static bool vsResolveManagedApi(void *image) {
     X(goldFeverController, game, "VampireSurvivors", "GoldFeverController") \
     X(playerOptions, game, "VampireSurvivors.Objects", "PlayerOptions") \
     X(playerStats, game, "VampireSurvivors.Objects", "PlayerModifierStats") \
+    X(magnetZone, game, "VampireSurvivors.Objects", "MagnetZone") \
+    X(phaserGameObject, phaser, "", "PhaserGameObject") \
+    X(baseBody, phaser, "", "BaseBody") \
     X(stage, game, "VampireSurvivors.Objects", "Stage") \
     X(stageEventManager, game, "VampireSurvivors.Objects", "StageEventManager") \
     X(destructibles, game, "VampireSurvivors.Objects", "DestructibleManager") \
@@ -155,6 +158,9 @@ static bool vsResolveManagedApi(void *image) {
     X(xpFactor, levelUpFactory, "_currentXpFactor", "Single", false) \
     X(mainConfig, playerOptions, "_mainGameConfig", "PlayerOptionsData", false) \
     X(characterStats, character, "_playerStats", "PlayerModifierStats", false) \
+    X(characterMagnet, character, "_magnet", "MagnetZone", false) \
+    X(phaserBody, phaserGameObject, "body", "BaseBody", false) \
+    X(bodyIsCircle, baseBody, "_isCircle", "Boolean", false) \
     X(characterWeapons, character, "_weaponsManager", "CharacterWeaponsManager", false) \
     X(characterAccessories, character, "_accessoriesManager", "CharacterAccessoriesManager", false) \
     X(characterHealth, character, "_currentHp", "Single", false) \
@@ -214,6 +220,7 @@ static bool vsResolveManagedApi(void *image) {
     X(powerUpInit, powerUpLevel, ".ctor", "Void()", false) \
     X(position, character, "get_CurrentPos", "Vector2()", false) \
     X(updateMagnet, character, "UpdateMagnet", "Void()", false) \
+    X(phaserRadius, baseBody, "get_PhaserRadius", "Single()", false) \
     X(addWeapon, weaponsFacade, "AddWeapon", "Weapon(WeaponType,CharacterController,Boolean)", false) \
     X(removeWeapon, weaponsFacade, "RemoveWeapon", "Weapon(WeaponType,CharacterController,Boolean)", false) \
     X(addAccessory, accessoriesFacade, "AddAccessory", "Void(WeaponType,CharacterController,Boolean)", false) \
@@ -396,7 +403,7 @@ static bool vsEnumValue(Class *type, const char *name, int32_t *value) {
 static bool vsBindManaged(void) {
     Domain *domain = vsManaged.domain_get();
     if (!domain || !vsManaged.thread_current()) return false;
-    const Image *unity = NULL, *game = NULL, *zenject = NULL;
+    const Image *unity = NULL, *game = NULL, *zenject = NULL, *phaser = NULL;
     size_t count = 0;
     const Assembly **assemblies = vsManaged.domain_get_assemblies(domain, &count);
     for (size_t i = 0; assemblies && i < count; ++i) {
@@ -406,10 +413,11 @@ static bool vsBindManaged(void) {
         if (!strcmp(name, "UnityEngine.CoreModule.dll")) unity = image;
         else if (!strcmp(name, "VampireSurvivors.Runtime.dll")) game = image;
         else if (!strcmp(name, "Zenject.dll")) zenject = image;
+        else if (!strcmp(name, "PhaserPort.dll")) phaser = image;
     }
     if (!unity || !game || !zenject) return false;
     vsGameImage = game;
-#define X(member, image, space, name) vsClass.member = vsManaged.class_from_name(image, space, name);
+#define X(member, image, space, name) vsClass.member = image ? vsManaged.class_from_name(image, space, name) : NULL;
     VS_CLASSES(X)
 #undef X
 #define X(member, owner, name, type, isStatic) vsField.member = vsFindField(vsClass.owner, name, type, isStatic);

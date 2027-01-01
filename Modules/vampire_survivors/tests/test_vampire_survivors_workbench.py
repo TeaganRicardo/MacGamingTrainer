@@ -33,7 +33,6 @@ LIVE_STAT_PERCENT_BOUNDS = {
     "duration": (10, 5000, "relativeScale", 1),
     "cooldown": (1, 500, "relativeScale", 1),
     "moveSpeed": (10, 2000, "relativeScale", 1),
-    "magnet": (10, 10000, "relativeScale", 1),
     "luck": (0, 10000, "relativeScale", 1),
     "growth": (10, 10000, "relativeScale", 1),
     "greed": (10, 10000, "relativeScale", 1),
@@ -49,7 +48,7 @@ NEUTRAL_SETTINGS = {row[3]: 100 for row in REUSABLE_PERCENT_CONTROLS} | dict.fro
 
 EXPECTED_COUNTS = {
     "acquireLevel", "adventureStars", "amount", "armor", "banishes", "charm",
-    "coins", "eggAddCount", "equippedLevel", "health", "level", "maxHealth",
+    "coins", "eggAddCount", "equippedLevel", "health", "level", "magnet", "maxHealth",
     "maxPassiveSlots", "maxWeaponSlots", "powerUpRank", "recovery", "rerolls",
     "revivals", "runCoins", "skips", "stageTime", "xp",
 }

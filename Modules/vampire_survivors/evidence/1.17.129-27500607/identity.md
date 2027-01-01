@@ -31,5 +31,5 @@ hashes are recorded in [installed_source_hashes.json](installed_source_hashes.js
   computes lowercase hex `SHA-256` over the UTF-8 JSON text with the `checksum`
   value replaced by `""`. It matches the checksum of an installed `SaveData`.
 
-This record identifies installed files and static metadata only. No game launch,
-process attachment, code injection, or save write has been performed.
+This record identifies installed files and static metadata only. What was watched
+in the running game is in [functions.md](../functions.md#real-game-check).

@@ -2,9 +2,24 @@
 
 Build: Steam app `1794680`, build `27500607`, version `1.17.129`, Unity `6000.3.24f1` IL2CPP, native `arm64` only. File identities are in [identity.md](1.17.129-27500607/identity.md) and [installed_source_hashes.json](1.17.129-27500607/installed_source_hashes.json). Addresses below are offsets in that build's `GameAssembly.dylib`.
 
-**What has been checked.** Every hook entry, field, method signature, enum name and unlock table was compared with the installed files. The native rules, request packets, receipts, page readings and the Save Editor have tests. The effects have **not** been watched in a running game: no launch, attachment or save write has been done for this record.
+**What has been checked.** Every hook entry, field, method signature, enum name and unlock table was compared with the installed files. The native rules, request packets, receipts, page readings and the Save Editor have tests. A few were also watched in the running game, listed under [Real-game check](#real-game-check). The other effects have **not** been watched in a running game, and the Save Editor has written no real save.
 
 **Scope.** Local play. Effects rest, and edits are refused, unless the game reports that it is not in an online session (`GameManager.get_IsOnlineMultiplayer`). Steam achievements are not touched directly; the game itself may still award one for progress it sees.
+
+## Real-game check
+
+2027-01-01, on this build, with Core and pack from `4a7c5fd96`. The game ran with Orca Unlocker loaded. The save was copied first, and no permanent action was used.
+
+| Checked | Seen |
+| --- | --- |
+| Launch and connect | Connected about 9 s after launch, without errors. |
+| Readings | Every stat agreed with the pause screen, except Magnet: the page showed 150% and the game 94. |
+| `might` set to 200% | The pause screen showed +101%: 200%, plus 1% from a level-up. |
+| `freezeStageTimer` | The clock stayed at 00:05 while the kills went from 2 to 139. |
+| `spawnPickup`, Roast Chicken | It appeared beside the character. |
+| Disable All, then quitting the trainer while connected | The clock ran on, and so did the game. |
+
+The Magnet edit of that version reported success but could not change the pickup range. It wrote `PlayerModifierStats.Magnet`, which only adds up bonuses. The card now uses the radius, described below. The corrected card has **not** been watched in a running game.
 
 ## Sources
 
@@ -33,7 +48,7 @@ A value is read and written where the game keeps it. `EggFloat` and `EggDouble` 
 | `revivals`, `rerolls`, `skips`, `banishes` | 3 | keep | What is left in this run. | `PlayerModifierStats.{Revivals, ReRolls, Skips, Banish}` |
 | `maxWeaponSlots`, `maxPassiveSlots` | 5 | add | Slots in this run, 1–20. | `CharacterController._maxWeaponCount`, `_maxAccessoryCount` |
 | `might`, `area`, `projectileSpeed`, `duration`, `cooldown`, `moveSpeed`, `luck`, `growth`, `greed`, `curse`, `armor`, `recovery`, `amount` | 1, 2, 3 | change: one card per stat instead of Get/Set Stat | The stat under the game's own name. 100% is normal for the percentages. | `PlayerModifierStats.{Power, Area, Speed, Duration, Cooldown, MoveSpeed, Luck, Growth, Greed, Curse, Armor, Regen, Amount}` |
-| `magnet` | 1, 3 | change | Pickup range, applied at once. | `PlayerModifierStats.Magnet`, then `CharacterController.UpdateMagnet` |
+| `magnet` | 1, 3 | change | Pickup range as the pause screen shows it, applied at once. 30 is normal. Not covered: Jet Black, which reads the bonus sum `PlayerModifierStats.Magnet`. | `CharacterController._magnet`, `MagnetZone.Radius` (starts at 30 in `MagnetZone..ctor` `0x7c2647c`), then `CharacterController.UpdateMagnet` `0x82d1284`, which sizes the pickup circle from it in `MagnetZone.RefreshSize` `0x7c2637c`. The zone inherits `PhaserGameObject.body` (`PhaserPort.dll`); the virtual `BaseBody.setCircle` / `Body.setCircle` stores `_radius = Radius * 0.01f` and `_isCircle = true` (`0x5a0e468–0x5a0e594` / `0x5a0fd50–0x5a0fe5c`). The receipt checks the same actual body, circle state and `get_PhaserRadius` `0x5a0e838`, which returns `_radius / 0.01f`. |
 | `charm`, `defang` | 5 | add | Extra enemies; chance for an enemy to spawn unable to deal damage. | `PlayerModifierStats.Charm` (Int32), `.Defang` (Single, 0–1) |
 
 ## Effects

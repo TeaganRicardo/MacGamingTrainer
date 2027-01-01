@@ -121,7 +121,7 @@
     "vampireSurvivors.stat.moveSpeed": "Move Speed",
     "vampireSurvivors.stat.moveSpeed.help": "Character speed in this run. Golden Egg bonuses are included. 100% is normal.",
     "vampireSurvivors.stat.magnet": "Magnet",
-    "vampireSurvivors.stat.magnet.help": "Pickup range in this run. Golden Egg bonuses are included. 100% is normal.",
+    "vampireSurvivors.stat.magnet.help": "Pickup range in this run, the same number as on the pause screen. Golden Egg bonuses are included. 30 is normal.",
     "vampireSurvivors.stat.luck": "Luck",
     "vampireSurvivors.stat.luck.help": "Chance of lucky outcomes in this run. Golden Egg bonuses are included. 100% is normal.",
     "vampireSurvivors.stat.growth": "Growth",

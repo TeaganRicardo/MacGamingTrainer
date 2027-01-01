@@ -21,10 +21,12 @@ struct VampireSurvivorsValue {
         .init("maxWeaponSlots", 1...20, whole: true), .init("maxPassiveSlots", 1...20, whole: true),
         .init("amount", 0...99, whole: true), .init("charm", 0...9999, whole: true),
         .init("armor", -999...9999), .init("recovery", 0...9999),
+        // The radius itself, as the pause screen shows it. The game starts everyone at 30.
+        .init("magnet", 1...9999),
         // Factors: 1 is the character's normal amount.
         .init("might", 0.1...100), .init("area", 0.1...50), .init("projectileSpeed", 0.1...50),
         .init("duration", 0.1...50), .init("cooldown", 0.01...5), .init("moveSpeed", 0.1...20),
-        .init("magnet", 0.1...100), .init("luck", 0...100), .init("growth", 0.1...100),
+        .init("luck", 0...100), .init("growth", 0.1...100),
         .init("greed", 0.1...100), .init("curse", 0...100), .init("defang", 0...1),
     ]
     static let profile: [Self] = [

@@ -121,16 +121,25 @@ static int vsRunRunValue(const VSLive *live, char **arguments, VSResult *result)
     double target = 0;
     const int refused = vsPrepareValue(live, kVSRunValues, VS_RUN_VALUES, arguments, &value, &target);
     if (refused) return refused;
-    Object *levels = NULL;
+    Object *levels = NULL, *body = NULL;
     const bool level = !strcmp(arguments[0], "level"), magnet = !strcmp(arguments[0], "magnet");
     if (level && (!vsMethod.updateXpFactor ||
                   !(levels = vsGetObject(live->manager, vsField.gmLevelUp, vsClass.levelUpFactory)))) return VS_REFUSED;
-    if (magnet && !vsMethod.updateMagnet) return VS_REFUSED;
+    if (magnet && (!vsMethod.updateMagnet || !vsMethod.phaserRadius || !vsField.bodyIsCircle ||
+                   !(body = vsMagnetBody(value.owner)))) return VS_REFUSED;
     result->started = true;
     result->confirmed = vsWriteValue(&value, target);
-    /* The XP goal and pickup radius are computed once from these values. */
+    /* The XP goal and the pickup circle are set once from these values. */
     if (level) result->confirmed &= vsCall(vsMethod.updateXpFactor, levels, NULL, NULL);
-    if (magnet) result->confirmed &= vsCall(vsMethod.updateMagnet, live->character, NULL, NULL);
+    if (magnet) {
+        double actual = 0, configured = 0, eggs = 0;
+        result->confirmed = result->confirmed && vsCall(vsMethod.updateMagnet, live->character, NULL, NULL) &&
+            vsGetObject(live->character, vsField.characterMagnet, vsClass.magnetZone) == value.owner &&
+            vsMagnetBody(value.owner) == body &&
+            vsReadValue(&value, &configured, &eggs) && vsReadMagnetRange(body, &actual) &&
+            fabs(configured - target) <= fmax(1e-4, fabs(target) * 1e-6) &&
+            fabs(actual - target) <= fmax(1e-4, fabs(target) * 1e-6);
+    }
     return VS_DONE;
 }
 
