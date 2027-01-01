@@ -391,6 +391,7 @@ else: raise AssertionError(sys.argv)
         res = subprocess.run(
             [str(self.build_tool), *(str(a) for a in args)],
             cwd=ROOT,
+            env=dict(os.environ, MGT_WORKER_SDK_CACHE_DIR=""),
             text=True,
             capture_output=True,
             check=False,
@@ -537,14 +538,18 @@ fi
             root = Path(td)
             sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
             compiler = root / "compiler"
-            compiler.write_text(r'''#!/bin/sh
-printf '%s\n' "$@" > "$MGT_TEST_ARGS"
-printf '%s\n' "${SDKROOT:-}" > "$MGT_TEST_ENV"
+            compiler.write_text(r"""#!/bin/sh
+phase=
+for arg do
+    if [ "$arg" = TrainerBackendCore ]; then phase=.sdk; fi
+done
+printf '%s\n' "$@" > "$MGT_TEST_ARGS$phase"
+printf '%s\n' "${SDKROOT:-}" > "$MGT_TEST_ENV$phase"
 while [ "$#" -gt 0 ]; do
-    if [ "$1" = -o ]; then shift; printf 'inert compiler fixture' > "$1"; fi
+    if [ "$1" = -o ] || [ "$1" = -emit-module-path ]; then shift; printf 'inert compiler fixture' > "$1"; fi
     shift
 done
-''')
+""")
             compiler.chmod(0o755)
             args, environment = root / "args", root / "sdkroot"
             module = root / "source"
@@ -557,13 +562,14 @@ done
             invocation = [str(self.build_tool), "build-pack", "--module-dir", str(module),
                           "--output", str(root / "pack"), "--compiler", str(compiler), "--sdk", sdk, "--skip-sign"]
             env = {**os.environ, "SDKROOT": str(root / "incorrect-sdk"),
-                   "MGT_TEST_ARGS": str(args), "MGT_TEST_ENV": str(environment)}
+                   "MGT_TEST_ARGS": str(args), "MGT_TEST_ENV": str(environment), "MGT_WORKER_SDK_CACHE_DIR": ""}
             result = subprocess.run(invocation, cwd=ROOT, env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            flags = args.read_text().splitlines()
-            self.assertEqual(flags[flags.index("-sdk") + 1], sdk)
-            self.assertEqual(environment.read_text().strip(), sdk)
-            self.assertEqual(flags[flags.index("-target") + 1], f"{os.uname().machine}-apple-macosx26.1")
+            for suffix in ("", ".sdk"):
+                flags = args.with_name(args.name + suffix).read_text().splitlines()
+                self.assertEqual(flags[flags.index("-sdk") + 1], sdk)
+                self.assertEqual(environment.with_name(environment.name + suffix).read_text().strip(), sdk)
+                self.assertEqual(flags[flags.index("-target") + 1], f"{os.uname().machine}-apple-macosx26.1")
             self.assertEqual(json.loads((root / "pack/pack.json").read_text())["worker"]["architectures"], [os.uname().machine])
             self.assertEqual(env["SDKROOT"], str(root / "incorrect-sdk"))
 
@@ -820,6 +826,7 @@ done
                 "#!/bin/sh\n"
                 f"printf called > {shlex.quote(str(marker))}\n"
                 'while [ "$#" -gt 0 ]; do\n'
+                '  if [ "$1" = "-emit-module-path" ]; then shift; printf module > "$1"; fi\n'
                 '  if [ "$1" = "-o" ]; then shift; printf "#!/bin/sh\\nexit 0\\n# replacement\\n" > "$1"; chmod +x "$1"; exit 0; fi\n'
                 "  shift\ndone\nexit 1\n"
             )
