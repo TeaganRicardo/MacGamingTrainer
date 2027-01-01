@@ -1351,6 +1351,10 @@ func verifyRetainedHostPages() {
             NSApp.sendEvent(escape)
         }
         handle.mouseDown(with: event(.leftMouseDown, start))
+        let slightMove = NSPoint(x: start.x + 2, y: start.y + 2)
+        handle.mouseDragged(with: event(.leftMouseDragged, slightMove))
+        check(application.selectedGameID == a && !application.hasCustomSidebarOrder,
+              "a short press visited a game or entered sorting before release")
         cancelWithEscape()
         handle.mouseUp(with: event(.leftMouseUp, start))
         check(application.selectedGameID == a, "Escape turned a press into a selection")
@@ -1475,7 +1479,17 @@ func verifyRetainedHostPages() {
           "narrow presentation lost an edit")
     firstEditor.unmarkText()
     firstEditor.insertText("draft A", replacementRange: NSRange(location: 0, length: firstEditor.string.utf16.count))
-    application.selectedGameID = b
+    guard let game = namedNativeControl(host, role: "AXButton", name: "host.game." + b) else {
+        fail("missing second game after expanding the sidebar")
+    }
+    let down = window.convertPoint(fromScreen: NSPoint(x: game.frame.midX, y: game.frame.midY))
+    for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+        let point = kind == .leftMouseDown ? down : NSPoint(x: down.x + 2, y: down.y + 2)
+        window.sendEvent(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 7, clickCount: 1, pressure: 1)!)
+    }
+    check(application.selectedGameID == b && !application.hasCustomSidebarOrder, "small click movement started a reorder")
     check(probe.changed, "the window missed a real selection")
     waitWindow(host, message: "second page mounted and previous edit completed") { field(b, in: host) != nil && first.currentEditor() == nil }
     let second = field(b, in: host)!
