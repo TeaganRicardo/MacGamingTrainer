@@ -625,10 +625,7 @@ extension MountedPackParity {
                 && optionIDs.allSatisfy { self.popup($0) != nil }
                 && self.window.contentMinSize.width > 0
         }
-        let speed = field(speedID)!
-        let retainedPickers = optionIDs.map { popup($0)! }
-        let viewport = speed.enclosingScrollView!
-        let clip = viewport.contentView
+        let initialScroll = field(speedID)!.enclosingScrollView!.contentView.bounds.origin
         let minimum = window.contentMinSize.width
         require(minimum <= 720, "workbench minimum does not fit half a laptop desktop")
 
@@ -646,43 +643,75 @@ extension MountedPackParity {
         require(editable.allSatisfy { model.shortcutText($0.action.rawValue)?.hasSuffix(longLabel) == true },
                 "saved shortcuts did not reach the real workbench")
 
-        func retained() -> Bool {
-            field(speedID) === speed && zip(optionIDs, retainedPickers).allSatisfy { popup($0.0) === $0.1 }
-        }
         func receivesClicks(_ control: NSView) -> Bool {
             let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: host.superview)
             guard let hit = host.hitTest(point) else { return false }
             return hit === control || hit.isDescendant(of: control)
         }
-        window.setContentSize(NSSize(width: minimum, height: 430))
         for language in TrainerPresentationLanguage.allCases {
+            // A language change and a width transition are separate operations.
+            // Test the actual native identities over the latter in both languages.
             changeLanguage(language)
-            speed.scrollToVisible(speed.bounds)
-            var overflow: [NSRect] = []
-            wait("real narrow controls in " + language.rawValue, details: { "overflow: \(overflow)" }) {
-                guard self.host.bounds.width == minimum, let document = viewport.documentView,
-                      !viewport.hasHorizontalScroller, clip.documentRect.width == clip.bounds.width,
-                      retained() else { return false }
-                let frame = clip.convert(clip.bounds, to: self.host)
+            wait("regular workbench controls in " + language.rawValue) {
+                self.field(speedID)?.enclosingScrollView != nil
+                    && optionIDs.allSatisfy { self.popup($0) != nil }
+            }
+            let speed = field(speedID)!
+            let viewport = speed.enclosingScrollView!, clip = viewport.contentView
+            let retainedPickers = optionIDs.map { popup($0)! }
+            func retained() -> Bool {
+                field(speedID) === speed && speed.enclosingScrollView === viewport
+                    && zip(optionIDs, retainedPickers).allSatisfy { popup($0.0) === $0.1 }
+            }
+            window.setContentSize(NSSize(width: minimum, height: 430))
+            wait("real narrow viewport in " + language.rawValue, details: {
+                "window: \(self.host.bounds.width) / \(minimum), document: \(clip.documentRect.width), clip: \(clip.bounds.width), horizontal: \(viewport.hasHorizontalScroller), native identity: \(retained())"
+            }) {
+                abs(self.host.bounds.width - minimum) < 1 && viewport.documentView != nil
+                    && !viewport.hasHorizontalScroller && abs(clip.documentRect.width - clip.bounds.width) <= 1
+                    && retained()
+            }
+            // Center this row rather than revealing only a field at an edge.
+            // A long badge can now legitimately be on an adjacent line.
+            let fieldFrame = speed.convert(speed.bounds, to: viewport.documentView!)
+            clip.scroll(to: NSPoint(x: clip.bounds.minX, y: fieldFrame.midY - clip.bounds.height / 2))
+            viewport.reflectScrolledClipView(clip)
+            wait("narrow speed editor receives clicks") { receivesClicks(speed) }
+
+            var overflow: [(String, NSRect)] = [], nativeCount = 0, badgeCount = 0, accessibilityCount = 0
+            wait("real narrow controls in " + language.rawValue, details: {
+                "native controls: \(nativeCount), accessibility nodes: \(accessibilityCount), visible long badges: \(badgeCount), overflow: \(overflow)"
+            }) {
+                let screen = self.window.convertToScreen(clip.convert(clip.bounds, to: nil))
+                let document = viewport.documentView!
                 let controls = self.descendants(NSControl.self, in: document) {
                     $0 is NSPopUpButton || $0 is NSTextField
                 }
-                overflow = controls.map { $0.convert($0.bounds, to: self.host) }.filter {
-                    !$0.isEmpty && ($0.minX < frame.minX - 1 || $0.maxX > frame.maxX + 1)
+                nativeCount = controls.count
+                func outside(_ frame: NSRect) -> Bool {
+                    !frame.isEmpty && (frame.minX < screen.minX - 1 || frame.maxX > screen.maxX + 1)
                 }
-                let screen = self.window.convertToScreen(clip.convert(clip.bounds, to: nil))
-                let accessibility = nativeAccessibilityControls(document)
+                overflow = controls.compactMap {
+                    let frame = self.window.convertToScreen($0.convert($0.bounds, to: nil))
+                    return outside(frame) ? ($0.accessibilityIdentifier(), frame) : nil
+                }
+                // SwiftUI owns the AX hierarchy at the hosting root, not at its
+                // AppKit scroll document. Inspect real drawn labels from that
+                // same root used by our other native Pack journeys.
+                let accessibility = nativeAccessibilityControls(self.host)
+                accessibilityCount = accessibility.count
                 let badges = accessibility.filter { $0.role == "AXStaticText" && $0.text?.hasSuffix(longLabel) == true }
-                overflow += accessibility.filter {
-                    if $0.role == "AXStaticText" && $0.text?.hasSuffix(longLabel) == true { return true }
-                    guard let id = $0.identifier else { return false }
-                    return id.hasPrefix("trainer.action.") || id.hasPrefix("trainer.toggle.")
-                        || id.hasPrefix("trainer.option.") || id.hasPrefix("trainer.lock.")
-                        || id.hasSuffix(".slider")
-                }.map(\.frame).filter {
-                    !$0.isEmpty && ($0.minX < screen.minX - 1 || $0.maxX > screen.maxX + 1)
+                badgeCount = badges.filter { !$0.frame.isEmpty && $0.frame.intersects(screen) }.count
+                overflow += accessibility.compactMap {
+                    let frame = $0.frame
+                    if $0.role == "AXStaticText" && $0.text?.hasSuffix(longLabel) == true {
+                        return outside(frame) ? ($0.text!, frame) : nil
+                    }
+                    guard let id = $0.identifier, id.hasPrefix("trainer.action.") || id.hasPrefix("trainer.toggle.")
+                        || id.hasPrefix("trainer.option.") || id.hasPrefix("trainer.lock.") || id.hasSuffix(".slider") else { return nil }
+                    return outside(frame) ? (id, frame) : nil
                 }
-                return !controls.isEmpty && badges.contains { !$0.frame.isEmpty } && overflow.isEmpty
+                return nativeCount > 0 && badgeCount > 0 && overflow.isEmpty && retained()
             }
 
             for picker in retainedPickers where picker.isEnabled {
@@ -694,14 +723,19 @@ extension MountedPackParity {
             require(window.makeFirstResponder(speed) && speed.currentEditor() is NSTextView,
                     "narrow speed editor cannot be edited")
             require(window.makeFirstResponder(nil), "cannot leave narrow speed editor")
+            window.setContentSize(originalSize)
+            wait("restored regular workbench retains native controls") {
+                self.host.bounds.size == originalSize && retained()
+            }
         }
 
         require(model.shortcuts.applyProfile(originalProfile) == .applied, "cannot restore original shortcuts")
         model.shortcutsChanged()
         model.expandedSections = expanded
         changeLanguage(originalLanguage)
-        window.setContentSize(originalSize)
-        wait("restored regular workbench retains native controls") { self.host.bounds.size == originalSize && retained() }
+        let viewport = field(speedID)!.enclosingScrollView!
+        viewport.contentView.scroll(to: initialScroll)
+        viewport.reflectScrolledClipView(viewport.contentView)
     }
 
     static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerPackContext,
