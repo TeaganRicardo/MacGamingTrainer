@@ -51,6 +51,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     {"workbenchVersion":1,"session":{"refresh":{"command":"status"},
        "connect":{"command":"fixture_edit","params":{"session":"connect"}},
        "disconnect":{"command":"fixture_edit","params":{"session":"disconnect"}},
+       "deferAutomaticConnectUntilReady":{"ready":["roomLoaded"],"reset":["roomTransitionStarted"]},
        "disableAll":{"command":"fixture_edit","params":{"session":"disable"}}},
      "management":{"maintenance":[{"id":"cleanup","title":"stub.cleanup","icon":"shield",
                                    "confirm":"stub.review","action":{"command":"fixture_edit"}}]},
@@ -285,12 +286,53 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
             }
         }
     }
-    // Dropping the question also ends what it shows.
-    model.following.signalled = true
+    // The real room-event handler may invalidate a just-announced scene while
+    // a manual refresh awaits another request. Keep the player's read, but
+    // never send it before the next scene is ready.
+    let previousTarget = services.targetObservation
+    let target = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 42)
+    services.targetObservation = target
+    model.following.target = target
+    model.following.runtimeReadiness = nil
+    report(connected: true)
+    guard let lifecycle = model.lifecycle else { fail("missing room lifecycle") }
+    var reads: [TrainerTextToken?] = []
+    let observer = session.observeStatus { previous, status in
+        if status.busy, status.operation.key == "host.refreshStatus",
+           !previous.busy || previous.operation != status.operation {
+            reads.append(status.connectionActivity)
+        }
+    }
+    session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+    lifecycle.onEvent?(.roomTransitionStarted)
+    lifecycle.onEvent?(.roomLoaded)
+    model.refreshFromHost()
+    guard model.waitingConnectionActivity?.key == "host.refreshStatus" else { fail("a waiting Refresh was not shown") }
+    lifecycle.onEvent?(.roomTransitionStarted)
+    guard model.following.runtimeReadiness == .awaiting, !model.following.signalled,
+          model.waitingConnectionActivity?.key == "host.refreshStatus",
+          !model.hostActionsEnabled, !model.canRefreshFromHost else {
+        fail("a same-process room transition dropped the player's pending Refresh")
+    }
+    guard waitUntil(waitBudget, { session.hasNothingPending }), reads.isEmpty,
+          model.waitingConnectionActivity?.key == "host.refreshStatus" else {
+        fail("a manual Refresh was lost or sent before the new room was ready")
+    }
+    lifecycle.onEvent?(.roomLoaded)
+    guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.hasQuestion }),
+          reads == [.init(key: "host.refreshStatus")], model.waitingConnectionActivity == nil,
+          services.targetObservation == target else {
+        fail("the manual Refresh did not settle once for the same process")
+    }
+    session.removeStatusObserver(observer)
+
+    // A retired Worker ends an unanswered question, unlike native scene changes.
     model.following.manualRefreshWaits = true
-    guard model.waitingConnectionActivity != nil else { fail("a waiting Refresh was not shown") }
-    model.following.signalled = false
-    guard model.waitingConnectionActivity == nil else { fail("a dropped Refresh is still shown") }
+    model.backendDidStop()
+    guard model.waitingConnectionActivity == nil else { fail("a retired Worker's Refresh still shows") }
+    services.targetObservation = previousTarget
+    model.following.target = previousTarget
+    model.following.cancelQuestion()
     model.following.runtimeReadiness = nil
     report()
 

@@ -11,9 +11,10 @@ struct TrainerPackFollowing {
     /// The Host is ending this game's session, so nothing is asked or connected by itself any more.
     var ending = false
     /// The Worker sent a lifecycle signal, and nothing has asked for a report since.
-    var signalled = false { didSet { if !signalled { manualRefreshWaits = false } } }
-    /// That question is also the player's own Refresh, which could not be sent at once.
+    var signalled = false
+    /// The player's own Refresh is independent of a transient native readiness signal.
     var manualRefreshWaits = false
+    var hasQuestion: Bool { signalled || manualRefreshWaits }
     var asking = false
     /// The last report that did not come from `session.connect` was the first to say `waiting`.
     var connects = false
@@ -27,8 +28,13 @@ struct TrainerPackFollowing {
 
     /// One question answers every signal so far. It keeps showing a click that it also answers.
     mutating func takeQuestion() -> TrainerRequestActivity {
-        defer { signalled = false }
+        defer { cancelQuestion() }
         return manualRefreshWaits ? .connection : .ordinary
+    }
+
+    mutating func cancelQuestion() {
+        signalled = false
+        manualRefreshWaits = false
     }
 
     struct Disconnected: Equatable {
@@ -112,7 +118,7 @@ extension TrainerPackModel {
         // A new subscription cannot use what an earlier one announced. The player's Refresh is still owed.
         lifecycle.onAvailability = { [weak self] available in
             guard let self else { return }
-            if available != true { following.signalled = following.manualRefreshWaits }
+            if available != true { following.signalled = false }
             guard workbench.session.deferAutomaticConnectUntilReady != nil else { return }
             if available == nil {
                 launchReadiness.observeRuntimeReset()
@@ -140,7 +146,7 @@ extension TrainerPackModel {
         following.search?.cancel()
         following.search = nil
         stopWatchingTargetProcess()
-        following.signalled = false
+        following.cancelQuestion()
         following.connects = false
         following.runtimeReadiness = nil
         launchReadiness.cancel()
@@ -154,7 +160,7 @@ extension TrainerPackModel {
 
     /// One question answers all signals so far, once no request is under way.
     func askAfterSignal() {
-        guard following.signalled || launchReadiness.isPending, !following.asking else { return }
+        guard following.hasQuestion || launchReadiness.isPending, !following.asking else { return }
         following.asking = true
         // The session turns idle before it applies the reply.
         DispatchQueue.main.async { [weak self] in
@@ -164,7 +170,7 @@ extension TrainerPackModel {
             // All already-delivered lifecycle messages and the current
             // business receipt settle before a new native attachment.
             if consumeDeferredLaunchConnect() { return }
-            guard following.runtimeReadiness != .awaiting, following.signalled else { return }
+            guard following.runtimeReadiness != .awaiting, following.hasQuestion else { return }
             let activity = following.takeQuestion()
             // A signal can also have cancelled the question for the first report. The player's own is always asked.
             if activity == .connection || waiting || connected || state == nil || workbench.session.observedReadiness { refresh(activity) }
@@ -189,7 +195,7 @@ extension TrainerPackModel {
               launchReadiness.consumeIfEligible(backendAvailable: status.backendAvailable,
                    busy: status.busy, connected: connected, exiting: following.ending,
                    requiresTargetRestart: status.requiresTargetRestart) else { return false }
-        following.signalled = false
+        following.cancelQuestion()
         send(connect, operation: "host.connectGame", activity: .connection, announceSuccess: false)
         return true
     }
@@ -298,6 +304,7 @@ extension TrainerPackModel {
             advanceAwaitingMetricTarget(to: observation)
             cancelActionQuestion()
             if !sameKnownProcess {
+                following.manualRefreshWaits = false
                 retireResourceCatalogAuthority()
                 launchReadiness.targetLifetimeChanged()
                 following.runtimeReadiness = nil

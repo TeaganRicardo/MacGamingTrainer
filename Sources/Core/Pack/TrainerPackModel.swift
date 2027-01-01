@@ -630,7 +630,7 @@ final class TrainerPackModel: TrainerHostModel {
         settings = nil
         retire()
         launchReadiness.observeRuntimeReset()
-        following.signalled = false
+        following.cancelQuestion()
         following.connects = false
         following.runtimeReadiness = nil
         send(reacquire, operation: "host.refreshStatus", activity: .connection, announceSuccess: false)
@@ -638,7 +638,11 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Waits behind the requests already sent.
     func refresh(_ activity: TrainerRequestActivity = .ordinary) {
-        guard !following.ending, !connectAgain(), sessionIssue(.refresh) == nil else { return }
+        guard !following.ending, !connectAgain() else { return }
+        if let reason = sessionIssue(.refresh) {
+            if activity == .connection { services.feedback.present(reason, tone: .warning) }
+            return
+        }
         if following.runtimeReadiness == .readyToRead {
             // Let a reset or pre-readiness status already in the queue settle.
             // Do not invalidate its admission just because readiness arrived.
@@ -744,9 +748,13 @@ final class TrainerPackModel: TrainerHostModel {
 
     func backendWillRestart() {
         services.feedback.setLaunchUnconfirmed(false)
+        following.manualRefreshWaits = false
         retire()
     }
-    func backendDidStop() { retire() }
+    func backendDidStop() {
+        following.manualRefreshWaits = false
+        retire()
+    }
 
     func retire(newResourceOwner: Bool = true, keepingAwaiting: Bool = false) {
         acceptedWorkbenchReceiptID = nil
@@ -1229,11 +1237,11 @@ final class TrainerPackModel: TrainerHostModel {
             }
             return
         }
-        guard payload[WorkbenchState.payloadKey] != nil, following.signalled || !askedAfterStaleReply else { return }
+        guard payload[WorkbenchState.payloadKey] != nil, following.hasQuestion || !askedAfterStaleReply,
+              transportActionsEnabled else { return }
         // A signal that retired the reply is no such disagreement. This question answers it too.
-        if !following.signalled { askedAfterStaleReply = true }
-        let activity = following.takeQuestion()
-        if transportActionsEnabled { refresh(activity) }
+        if !following.hasQuestion { askedAfterStaleReply = true }
+        refresh(following.takeQuestion())
     }
 
     func prepareForTermination(completion: @escaping () -> Void) {
