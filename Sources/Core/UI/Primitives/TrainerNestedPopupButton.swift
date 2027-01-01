@@ -101,12 +101,15 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         /// What each item shows. Empty once the items are retired.
         private var looks: [ObjectIdentifier: Look] = [:]
         private var reading = 0
+        private var pendingRefresh: Int?
         private var lastTitle: TrainerPopupLabel?
         private var lastTitleFont: NSFont?
         private weak var titleItem: NSMenuItem?
 
         init(_ parent: TrainerNestedPopupButton) {
             self.parent = parent
+            super.init()
+            descriptionHover.onRootMenuOpen = { [weak self] in self?.settleOpenRefresh() }
         }
 
         @objc package func selectItem(_ sender: NSMenuItem) {
@@ -158,16 +161,34 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             descriptionHover.reset()
         }
 
+        /// Coalesce changes in one reading, including in AppKit's nested menu tracking loop.
+        fileprivate func scheduleOpenRefresh(reading current: Int? = nil) {
+            let current = current ?? reading
+            guard reading == current, pendingRefresh != current else { return }
+            pendingRefresh = current
+            RunLoop.main.perform(inModes: [.default, .modalPanel, .eventTracking]) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.reading == current else { return }
+                    self.settleOpenRefresh()
+                }
+            }
+        }
+
+        private func settleOpenRefresh() {
+            // A change between willPopUp and menuWillOpen still belongs to this opening.
+            guard pendingRefresh == reading, descriptionHover.isMenuOpen else { return }
+            pendingRefresh = nil
+            refreshOpenMenu()
+        }
+
         /// The entries, and one more look if what they were made of changes while the menu is open.
         private func read() -> [TrainerPopupMenuEntry] {
             reading &+= 1
+            pendingRefresh = nil
             let current = reading
             return withObservationTracking(parent.entries) { [weak self] in
-                // Called before the change.
-                DispatchQueue.main.async {
-                    guard let self, self.reading == current else { return }
-                    self.refreshOpenMenu()
-                }
+                // Called before the change. Read only once that change has been applied.
+                MainActor.assumeIsolated { self?.scheduleOpenRefresh(reading: current) }
             }
         }
 
@@ -357,7 +378,7 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
         coordinator.applyTitle()
         // Not here: SwiftUI would add what the entries read to what this control follows.
         if coordinator.descriptionHover.isMenuOpen {
-            DispatchQueue.main.async { coordinator.refreshOpenMenu() }
+            coordinator.scheduleOpenRefresh()
         }
     }
 

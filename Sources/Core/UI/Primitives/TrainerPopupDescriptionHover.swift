@@ -232,6 +232,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     private var trackedMenus: [NSMenu] = []
     /// Whether the control's menu is open. A description can end earlier, for instance with the App's activation.
     private(set) var isMenuOpen = false
+    var onRootMenuOpen: (() -> Void)?
     private var dwellTask: Task<Void, Never>?
     private var dwellGeneration: UInt64 = 0
     private var pending: Pending?
@@ -315,6 +316,7 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
         cancelAndHide()
         trackedMenus.removeAll { $0 === menu }
         trackedMenus.append(menu)
+        if menu === button?.menu { onRootMenuOpen?() }
     }
 
     func menuDidClose(_ menu: NSMenu) {
