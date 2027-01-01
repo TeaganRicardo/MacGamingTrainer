@@ -271,6 +271,7 @@ package final class TrainerManagementGroupSource {
 
     /// A reader follows only this action.
     func availability(of action: TrainerManagementAction) -> Availability { permissions[action.id] ?? .notOffered }
+    func allows(_ action: TrainerManagementAction.Common) -> Bool { permissions[action.rawValue]?.enabled == true }
 
     /// Create it outside a view's `body`, which would otherwise follow all that the first look reads.
     package init(changes: some Publisher<Void, Never>, resolve: @escaping () -> [TrainerManagementGroup]) {

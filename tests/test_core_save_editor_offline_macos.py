@@ -46,6 +46,10 @@ def review():
         {"id": "amount", "name": "Amount", "before": str(original), "after": str(draft),
          "operation": "set", "valueType": "integer", "value": draft, "effects": []},
     ]
+    effect_spelling = Path(__file__).with_name("effect-spelling")
+    if actions and effect_spelling.exists():
+        identity = "caf\u00e9" if effect_spelling.read_text() == "original" else "cafe\u0301"
+        actions[0]["effects"] = [{"id": identity, "name": "Effect", "before": "1", "after": "2"}]
     return {"baselineGeneration": baseline, "actions": actions,
             "count": len(actions), "effectCount": sum(len(action["effects"]) for action in actions)}
 
@@ -218,6 +222,14 @@ for line in sys.stdin:
                     value="Read-only", displayValue="Read-only", editable=False, operations=[], hasDetail=True)
         payload = dict(row, id="payload", name="Payload", englishName="Payload", valueType="json",
                        value={"level": 3}, displayValue='{"level":3}')
+        spelling = Path(__file__).with_name("row-spelling")
+        if spelling.exists():
+            for item in (row, note, payload):
+                item.update(ownerId="caf\u00e9", groupId="caf\u00e9")
+            if spelling.read_text() == "owner":
+                payload["ownerId"] = "cafe\u0301"
+            elif spelling.read_text() == "group":
+                payload["groupId"] = "cafe\u0301"
         if Path(__file__).with_name("unicode-inventory").exists():
             row["rowAction"] = {"title": "Set amount", "operation": "set", "value": 46 if params["query"] else 45}
         result = {"baselineGeneration": baseline, "rows": [row, note, payload], "total": 3,
@@ -227,6 +239,12 @@ for line in sys.stdin:
     elif command == "save_editor_stage":
         assert params["entryId"] == "amount" and params["operation"] == "set"
         draft = params["value"]
+        result = review()
+    elif command in ("save_editor_unstage", "save_editor_cancel"):
+        assert draft is not None and params["workspaceId"] == workspace and params["baselineGeneration"] == baseline
+        if command == "save_editor_unstage":
+            assert params["entryId"] == "amount"
+        draft = None
         result = review()
     elif command == "save_editor_review":
         result = review()
@@ -356,15 +374,20 @@ with tempfile.TemporaryDirectory(prefix="mgt-save-editor-offline-") as directory
     assert all(p["workspaceId"] == "editor" and p["baselineGeneration"] == "original" for _, p in mutations)
     # Two failed attempts and one explicit success, never a second write to the blocked target.
     assert [(name, p.get("value", p.get("target", {}).get("relativePath"))) for name, p in mutations] == [
-        ("save_editor_stage", 41), ("save_editor_target", "cafe\u0301.json"), ("save_editor_target", "Slot1.json"),
+        ("save_editor_stage", 41), ("save_editor_stage", 41), ("save_editor_stage", 41),
+        ("save_editor_target", "cafe\u0301.json"), ("save_editor_target", "Slot1.json"),
         ("save_editor_stage", 46), ("save_editor_apply", None), ("save_editor_target", "Slot2.json"),
         ("save_editor_apply", None), ("save_editor_stage", 58), ("save_editor_target", "Slot1.json"),
         ("save_editor_apply", None),
     ]
     reviews = [r["params"]["language"] for r in commands if r["command"] == "save_editor_review"]
-    assert reviews == ["zh-CN"] * 5 + ["en"], reviews
+    assert reviews == ["en", "en"] + ["zh-CN"] * 5 + ["en"], reviews
     assert [p["language"] for name, p in mutations if name == "save_editor_apply"] == ["zh-CN", "en", "en"]
-    assert not any(r["command"] in {"save_editor_cancel", "save_editor_unstage"} for r in commands)
+    disposals = [r for r in commands if r["command"] in {"save_editor_cancel", "save_editor_unstage"}]
+    assert [(r["command"], r["params"]) for r in disposals] == [
+        ("save_editor_cancel", {"workspaceId": "editor", "baselineGeneration": "original", "language": "en"}),
+        ("save_editor_unstage", {"workspaceId": "editor", "baselineGeneration": "original", "language": "en", "entryId": "amount"}),
+    ], disposals
     first_apply = next(i for i, r in enumerate(commands) if r["command"] == "save_editor_apply")
     pending = commands[first_apply - 1]
     assert pending["command"] == "save_editor_query" and pending["params"]["query"] == "old"

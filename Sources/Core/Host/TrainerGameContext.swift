@@ -185,7 +185,10 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         previousConnected = model.connected
         if descriptor.supportsSaveManagement {
             toolWindows.makeSaveManagementAction = { [weak self] localization, theme in
-                .init(canOpen: { [weak self] in self?.canOpenSaveManagementFromHost == true },
+                // A view follows the published permission; `openSaveManagement` checks the live one.
+                .init(canOpen: { [weak self] in
+                          self?.managementSource(localization: localization).allows(.saveManagement) == true
+                      },
                       open: { [weak self] snapshotID in
                           self?.openSaveManagement(localization: localization, theme: theme, snapshotID: snapshotID)
                       })
@@ -228,15 +231,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             guard self?.terminationRequested == false else { return }
             self?.connectionPolicy.targetActivated()
         }.store(in: &subscriptions)
-        // Save Manager data belongs to its tool window. Only its busy state
-        // affects Host termination and needs to update the Host.
-        saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.publishChanges()
-        }.store(in: &subscriptions)
-        // A change of the game can wait for the player to clear the last unconfirmed write.
-        saveManager.$unconfirmedWrites.map(\.isEmpty).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.publishChanges()
-        }.store(in: &subscriptions)
+        trackSaveManager()
         // A change of the game can wait for its last tool window to close.
         toolWindows.$hasOpenWindows.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.publishChanges()
@@ -436,7 +431,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         // An unconfirmed write can be cleared without the Worker. Otherwise one that
         // no longer starts could never give way to its update.
         let status = backendStatus
-        if !terminationRequested, !status.busy, !saveManager.unconfirmedWrites.isEmpty { return nil }
+        if !terminationRequested, !status.busy, saveManager.hasUnconfirmedWrites { return nil }
         if !status.backendAvailable { return .init(key: "host.backend.error.unavailable") }
         if !status.protocolCompatible { return .init(key: "host.backend.error.protocolMismatch") }
         if terminationRequested || !hostModel.canAcceptManagementActionsFromHost {
@@ -591,6 +586,20 @@ package class TrainerGameContext: ObservableObject, Identifiable {
                 self.trackHostState()
                 self.feedback.syncCurrentIssues()
                 self.modelChanged()
+            }
+        }
+    }
+
+    /// Save Manager data belongs to its tool window. Quit waits for its busy state, and a
+    /// change of the game for the player to clear the last unconfirmed write.
+    private func trackSaveManager() {
+        withObservationTracking {
+            _ = (saveManager.busy, saveManager.hasUnconfirmedWrites)
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.trackSaveManager()
+                self.publishChanges()
             }
         }
     }
@@ -975,7 +984,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         guard let game = contexts.first(where: { $0.id == id }) else { return nil }
         if game.runningTargetNeedsRestart { return .targetRestartRequired }
         if game.hostModel.connected { return .connected }
-        if !game.saveManager.unconfirmedWrites.isEmpty { return .saveUnconfirmed }
+        if game.saveManager.hasUnconfirmedWrites { return .saveUnconfirmed }
         if game.toolWindows.hasOpenWindows { return .toolWindow }
         if !game.canTerminate || game.services.launch.isPending { return .busy }
         // The Host window and its sheets show the selected game's page. A tool
@@ -1029,7 +1038,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
             if old.hostModel.connected { return .connected }
             // The next version would not know that the game is about to appear, and could open it again.
             // Nor would it know of a save write that the player still has to check.
-            return old.canTerminate && !old.services.launch.isPending && old.saveManager.unconfirmedWrites.isEmpty ? nil : .busy
+            return old.canTerminate && !old.services.launch.isPending && !old.saveManager.hasUnconfirmedWrites ? nil : .busy
         }
         if let refusal = stopRefusal() { completion(refusal); return }
         changingGames = true

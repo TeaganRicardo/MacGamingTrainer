@@ -3,7 +3,7 @@ import SwiftUI
 struct TrainerSaveRetentionSettings: View {
     private static let bytesPerMiB = 1024 * 1024
 
-    @ObservedObject var model: TrainerSaveManagerModel
+    let model: TrainerSaveManagerModel
     @Binding var isPresented: Bool
     @Environment(\.trainerTheme) private var theme
     @EnvironmentObject private var localization: TrainerLocalizationStore
