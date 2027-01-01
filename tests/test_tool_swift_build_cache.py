@@ -299,6 +299,12 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         self.assertEqual(report["action"], "cold")
         self.assertEqual(self.read(first), "debug ordinary 1 1")
         output = self.root / "second-flags-worker"
+        # Core-only declarations do not participate in a standalone Worker cache key.
+        app = self.project / "app.json"
+        app.write_text("not a module input")
+        self.assertEqual(build(output)["action"], "no-op")
+        self.assertEqual(first.read_bytes(), output.read_bytes())
+        app.unlink()
         self.assertEqual(build(output)["action"], "no-op")
         self.assertEqual(first.read_bytes(), output.read_bytes())
         stamp = self.header.stat()
@@ -309,7 +315,8 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         invocations = [json.loads(row) for row in log.read_text().splitlines()]
         compiles = [(args, sdk) for args, sdk in invocations if "-c" in args]
         links = [(args, sdk) for args, sdk in invocations if "-o" in args and "-c" not in args]
-        self.assertEqual((len(compiles), len(links)), (3, 2))
+        # Each request runs the incremental driver; only the two cold builds link.
+        self.assertEqual((len(compiles), len(links)), (4, 2))
         for args, _ in compiles:
             with self.subTest(phase="compile"):
                 cache = Path(args[args.index("-module-cache-path") + 1])

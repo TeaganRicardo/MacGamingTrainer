@@ -83,19 +83,21 @@ def check_feature_bindings_codegen():
     generator = "tools/generate_hades2_feature_bindings.py"
     data = "data/feature_bindings.json"
     lua = "runtime/hades.lua"
+    swift = "worker/Hades2Preferences.swift"
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-feature-bindings-") as temporary:
         isolated = Path(temporary)
         module = isolated / "Modules/hades2"
-        for relative in (generator, data, lua):
+        for relative in (generator, data, lua, swift):
             staged = module / relative
             staged.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / relative, staged)
         subprocess.run(
             [sys.executable, "-I", "-B", "-S", str(module / generator),
-             "--lua-source", str(module / lua)],
+             "--lua-source", str(module / lua), "--swift-source", str(module / swift)],
             cwd=isolated, check=True,
         )
-        assert (module / lua).read_bytes() == (source / lua).read_bytes(), lua
+        for relative in (lua, swift):
+            assert (module / relative).read_bytes() == (source / relative).read_bytes(), relative
 
 
 check_feature_bindings_codegen()

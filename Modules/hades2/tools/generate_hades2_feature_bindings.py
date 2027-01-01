@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate durable Hades II feature projections from data/feature_bindings.json."""
+"""Generate the durable feature data tables for Swift and Lua from feature_bindings.json."""
 import argparse
 import json
 from pathlib import Path
@@ -8,12 +8,10 @@ _BINDINGS = json.loads((Path(__file__).resolve().parents[1] / "data/feature_bind
 TOGGLES = tuple(_BINDINGS["toggles"])
 MULTIPLIER_RULES = _BINDINGS["multipliers"]
 
-LUA_STATE_BEGIN = "    -- BEGIN GENERATED DURABLE FEATURE STATE"
-LUA_STATE_END = "    -- END GENERATED DURABLE FEATURE STATE"
-LUA_DESIRED_BEGIN = "    -- BEGIN GENERATED DURABLE DESIRED FEATURES"
-LUA_DESIRED_END = "    -- END GENERATED DURABLE DESIRED FEATURES"
-LUA_MULTIPLIER_BEGIN = "      -- BEGIN GENERATED DURABLE MULTIPLIER DISPATCH"
-LUA_MULTIPLIER_END = "      -- END GENERATED DURABLE MULTIPLIER DISPATCH"
+LUA_BEGIN = "  -- BEGIN GENERATED DURABLE FEATURE TABLES"
+LUA_END = "  -- END GENERATED DURABLE FEATURE TABLES"
+SWIFT_BEGIN = "    // BEGIN GENERATED DURABLE FEATURE TABLES"
+SWIFT_END = "    // END GENERATED DURABLE FEATURE TABLES"
 
 
 def _lua_number(value):
@@ -40,82 +38,31 @@ def _validated_multipliers():
     return rows
 
 
-def _resident_multiplier_rows():
-    return [
-        row for row in _validated_multipliers()
-        if row[4] == "resident"
-    ]
+def render_lua_tables():
+    toggles = [f"{key} = false" for key in TOGGLES]
+    lines = [LUA_BEGIN, "  M.desiredFeatures = {"]
+    lines.extend("    " + ", ".join(toggles[i:i + 3]) + "," for i in range(0, len(toggles), 3))
+    lines.extend(["  }", "  runtimeConfig.residentMultipliers = {"])
+    for key, default, minimum, maximum, owner in _validated_multipliers():
+        if owner == "resident":
+            lines.append(f"    {key} = {{ default = {_lua_number(default)}, min = {_lua_number(minimum)}, max = {_lua_number(maximum)} }},")
+    return "\n".join([*lines, "  }", LUA_END])
 
 
-def render_lua_state():
-    lines = [LUA_STATE_BEGIN]
-    for key, default, _, _, _ in _resident_multiplier_rows():
-        lines.append(f"    {key} = {_lua_number(default)},")
-    lines.append(LUA_STATE_END)
-    return "\n".join(lines)
-
-
-def render_lua_desired_defaults():
-    lines = [
-        LUA_DESIRED_BEGIN,
-        "    desiredFeatures = {",
-    ]
-    for key in TOGGLES:
-        lines.append(f"      {key} = false,")
+def render_swift_tables():
+    toggles = [f'"{key}"' for key in TOGGLES]
+    lines = [SWIFT_BEGIN, "    static let toggles = ["]
+    lines.extend("        " + ", ".join(toggles[i:i + 4]) + "," for i in range(0, len(toggles), 4))
     lines.extend([
-        "    },",
-        LUA_DESIRED_END,
+        "    ]",
+        "    private static let multiplierSpecs: [String: (defaultValue: Double, bounds: ClosedRange<Double>)] = [",
+        *(f'        "{key}": ({_lua_number(default)}, {_lua_number(minimum)}...{_lua_number(maximum)}),'
+          for key, default, minimum, maximum, _ in _validated_multipliers()),
+        "    ]",
+        "    static let multipliers = multiplierSpecs.mapValues { $0.defaultValue }",
+        SWIFT_END,
     ])
     return "\n".join(lines)
-
-
-def render_lua_multiplier_dispatch():
-    lines = [LUA_MULTIPLIER_BEGIN]
-    for key, _, minimum, maximum, _ in _resident_multiplier_rows():
-        lo = _lua_number(minimum)
-        hi = _lua_number(maximum)
-        lines.extend([
-            f'      if feature == "{key}" then',
-            f'        if not finite(value) or value < {lo} or value > {hi} then error("Multiplier must be {lo}..{hi}") end',
-        ])
-        if key == "damageMultiplier":
-            lines.extend([
-                "        local locked = params.locked",
-                "        if locked == nil then locked = value ~= 1 end",
-                '        if type(locked) ~= "boolean" then error("Feature value must be boolean") end',
-                "        local previous, wasLocked = M.damageMultiplier, M.damageMultiplierLocked",
-                "        M.damageMultiplier, M.damageMultiplierLocked = value, locked",
-                "        M.featureErrors.damageMultiplier = nil",
-                '        local ok, message = pcall(function() reconcileDesired(true, "damageMultiplier") end)',
-                "        if not ok then",
-                "          if M.terminalActionUnknown then error(message) end",
-                "          M.damageMultiplier, M.damageMultiplierLocked = previous, wasLocked",
-                "          M.featureErrors.damageMultiplier = nil",
-                '          reconcileDesired(false, "damageMultiplier")',
-                '          error("Feature unavailable: " .. tostring(message))',
-                "        end",
-                "        if anyDesired() then installGuard()",
-                "        elseif not anyRuntimeActive() then releaseGuard() end",
-                "        runtimeState.markMutation()",
-                "        return state(params.includeCatalogs)",
-            ])
-        else:
-            lines.extend([
-                "        runtimeState.markMutation()",
-                f"        M.{key} = value",
-                "        return state(params.includeCatalogs)",
-            ])
-        lines.append("      end")
-    lines.append(LUA_MULTIPLIER_END)
-    return "\n".join(lines)
-
-
-def lua_projection_blocks():
-    return [
-        (LUA_STATE_BEGIN, LUA_STATE_END, render_lua_state()),
-        (LUA_DESIRED_BEGIN, LUA_DESIRED_END, render_lua_desired_defaults()),
-        (LUA_MULTIPLIER_BEGIN, LUA_MULTIPLIER_END, render_lua_multiplier_dispatch()),
-    ]
 
 
 def _replace_block(source, begin, end, replacement):
@@ -124,18 +71,17 @@ def _replace_block(source, begin, end, replacement):
     return source[:start] + replacement + source[finish:]
 
 
-def replace_lua_projections(source):
-    for begin, end, replacement in lua_projection_blocks():
-        source = _replace_block(source, begin, end, replacement)
-    return source
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser()
-    parser.add_argument("--lua-source", required=True)
+    parser.add_argument("--lua-source", required=True, type=Path)
+    parser.add_argument("--swift-source", type=Path)
     args = parser.parse_args(argv)
-    path = Path(args.lua_source)
-    path.write_text(replace_lua_projections(path.read_text(encoding="utf-8")), encoding="utf-8")
+    lua = args.lua_source
+    swift = args.swift_source or lua.parent.parent / "worker/Hades2Preferences.swift"
+    lua_source = _replace_block(lua.read_text(encoding="utf-8"), LUA_BEGIN, LUA_END, render_lua_tables())
+    swift_source = _replace_block(swift.read_text(encoding="utf-8"), SWIFT_BEGIN, SWIFT_END, render_swift_tables())
+    lua.write_text(lua_source, encoding="utf-8")
+    swift.write_text(swift_source, encoding="utf-8")
     return 0
 
 
