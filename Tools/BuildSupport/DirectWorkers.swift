@@ -11,7 +11,6 @@ enum DirectWorkers {
     static func inputs(root rawRoot: URL, id: String) throws -> Inputs {
         let root = rawRoot.resolvingSymlinksInPath().standardizedFileURL
         let manifest = try MGTBuildManifest.loadModule(root: root, id: id)
-        try MGTBuildManifest.validateOutputIdentities(root: root, module: manifest)
         let module = root.appendingPathComponent(try text(manifest["moduleDirectory"], "moduleDirectory"))
         return try inputs(root: root, moduleDirectory: module, expectedID: id)
     }

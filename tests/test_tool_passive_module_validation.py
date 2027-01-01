@@ -12,6 +12,7 @@ from reference_module_project import ROOT
 sys.path.insert(0, str(ROOT / "Tools"))
 from build_inputs import source_tree_entries
 from manifest_contract import HOST_PROTOCOL_VERSION
+from native_build_tool import native_run
 
 
 with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
@@ -59,7 +60,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     declarations = {path.parent.name: path for path in (checkout / "Modules").glob("*/module.json")}
     assert [module["id"] for module in manifest] == sorted(declarations)
     assert {module["hostProtocolVersion"] for module in manifest} == {HOST_PROTOCOL_VERSION}
-    assert all("frontend" not in row for row in manifest)
+    assert all("frontend" not in row and "app" not in row for row in manifest)
     for row in manifest:
         assert row["buildRequirements"]["minimumMacOS"] and "architectures" in row["buildRequirements"]
     save_modules = {key for key, path in declarations.items() if json.loads(path.read_bytes()).get("saveManagement")}
@@ -174,6 +175,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         subprocess.run([
             "bash", checkout / "Tools/compile_binding_tool.sh", "--compile", alternate, "MGTModuleValidator",
         ], check=True, timeout=90)
+        # The Python protocol view must follow the changed compiled owner too,
+        # using only the exported tooling and no live checkout imports.
+        protocol = subprocess.check_output([
+            sys.executable, "-I", "-S", "-c",
+            "import json, sys; sys.path.insert(0, sys.argv[1]); "
+            "from manifest_contract import host_protocol; print(json.dumps(host_protocol()))",
+            str(checkout / "Tools"),
+        ], text=True, timeout=180)
+        assert json.loads(protocol) == {"minimum": new_version, "maximum": new_version}
         id_ = next(iter(declarations))
         prior = json.loads(native_validate(id_, "--json").stdout)
         migrated = subprocess.check_output([alternate, "--validate-source", checkout, id_, "--json"], text=True)
@@ -337,6 +347,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     app = checkout / "app.json"
     original = app.read_text(encoding="utf-8")
     assert '"schemaVersion": 1' in original
+    arguments = ((module_id, "--json"), ("--all", "--json"))
+    independent_packs = {args: json.loads(native_validate(*args).stdout) for args in arguments}
     try:
         for schema, succeeds in [
             ('"schemaVersion": 1.9', False),
@@ -344,9 +356,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
             ('"schemaVersion": 1, "schemaVersion": 2', False),
         ]:
             app.write_text(original.replace('"schemaVersion": 1', schema), encoding="utf-8")
-            for arguments in ((module_id, "--json"), ("--all", "--json")):
-                result = native_validate(*arguments)
-                assert (result.returncode == 0) == succeeds, (schema, result.stderr)
+            # Standalone Pack validation is independent of the Core App schema.
+            for args in arguments:
+                result = native_validate(*args)
+                assert result.returncode == 0 and json.loads(result.stdout) == independent_packs[args], (schema, result.stderr)
+            # Only the actual Core product entry point owns the App schema.
+            core = native_run(checkout, "product-selection", ":core", check=False)
+            assert (core.returncode == 0) == succeeds, (schema, core.stderr)
+            if not succeeds:
+                assert "schemaVersion" in core.stderr, core.stderr
     finally:
         app.write_text(original, encoding="utf-8")
 
