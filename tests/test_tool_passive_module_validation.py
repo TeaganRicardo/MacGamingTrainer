@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
     declarations = {path.parent.name: path for path in (checkout / "Modules").glob("*/module.json")}
     assert [module["id"] for module in manifest] == sorted(declarations)
     assert {module["hostProtocolVersion"] for module in manifest} == {HOST_PROTOCOL_VERSION}
-    assert all("frontend" not in row for row in manifest)
+    assert all("frontend" not in row and "app" not in row for row in manifest)
     for row in manifest:
         assert row["buildRequirements"]["minimumMacOS"] and "architectures" in row["buildRequirements"]
     save_modules = {key for key, path in declarations.items() if json.loads(path.read_bytes()).get("saveManagement")}
