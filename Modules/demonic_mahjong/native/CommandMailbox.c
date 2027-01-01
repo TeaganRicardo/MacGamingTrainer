@@ -16,24 +16,19 @@
 #include "MailboxExports.h"
 #include "MailboxRendezvousProtocol.h"
 #include "MailboxLeaseEvents.h"
+#include "MailboxMainQueueDemand.h"
 #include "Arm64BootstrapArgs.h"
 
 static void mahjongUpdate(void);
 static void mahjong_request_update(void);
 static MGTLeaseWatch mahjong_watch = {.enqueue = mahjong_request_update};
 static MGTLeaseProducer mahjong_queued_producer;
-static atomic_bool mahjong_wake_queued, mahjong_unity_started;
+static MGTMainQueueDemand mahjong_demand = {.update = mahjongUpdate};
 
-static void mahjong_drain_async(void *context) {
-    (void)context;
-    atomic_store_explicit(&mahjong_wake_queued, false, memory_order_release);
-    mahjongUpdate();
-}
 static void mahjong_request_update(void) {
-    if (!atomic_load_explicit(&mahjong_unity_started, memory_order_acquire)) return;
-    if (!atomic_exchange_explicit(&mahjong_wake_queued, true, memory_order_acq_rel))
-        dispatch_async_f(dispatch_get_main_queue(), NULL, mahjong_drain_async);
+    mgtMainQueueDemandRequest(&mahjong_demand);
 }
+
 static void mahjong_rendezvous_queued(uint32_t peer_pid) {
     mahjong_queued_producer = mgtLeaseProducer(peer_pid);
     mahjong_request_update();
@@ -46,6 +41,7 @@ static void mahjong_rendezvous_queued(uint32_t peer_pid) {
 #define MGT_MAILBOX_RETAINS_RECEIPT 1
 typedef struct { MGTMailboxSlot *slot; uint64_t hi, lo; } MailboxLease;
 #include "MailboxConsumer.h"
+#include "MailboxWatchedInstall.h"
 #include "MahjongManaged.h"
 #include "MahjongDeferredClaim.h"
 static bool mahjongEffectLeaseCurrent(void) {
@@ -94,7 +90,7 @@ static bool mahjongEffectLeaseCurrent(void) {
 
 #include "MahjongMailboxPolicy.h"
 static int mgtMailboxIsReady(void) {
-    return atomic_load_explicit(&mahjong_unity_started, memory_order_acquire);
+    return atomic_load_explicit(&mahjong_demand.started, memory_order_acquire);
 }
 static int formatStatus(char *reply, size_t capacity, bool inventoryRows) {
     MahjongObservation snapshot = {0};
@@ -823,32 +819,19 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
         close(fd);if(wake>=0)close(wake);
         return failure(output,size,INSTALL_FAILURE,"Native Figurine replacement is still completing");
     }
-    int rc = mgtMailboxBeginInstall(output, size);
-    if (rc) {
-        close(fd);
-        if (wake >= 0) close(wake);
-        return rc;
-    }
-    MGTMailboxSlot *slot = NULL;
-    rc = mgtMailboxMapSlotFd(fd, hi, lo, owner, &slot, output, size);
-    if (rc) {
-        if (wake >= 0) close(wake);
-        return rc;
-    }
-    installing = 1;
-    MailboxLease candidate = {slot, hi, lo};
+    MailboxLease candidate;
     MGTLeaseProducer owner_identity = mahjong_queued_producer;
     MGTLeaseEvents watch = {0};
-    if (owner_identity.pid != owner || !mgtLeasePrepare(&mahjong_watch, wake, owner_identity, &watch))
-        return mgtMailboxFinishRendezvousInstall(&candidate, wake,
-            failure(output, size, INSTALL_FAILURE, "Cannot watch the authenticated mailbox producer lifetime"), owner);
+    int rc = mgtMailboxPrepareWatchedInstall(fd, wake, hi, lo, owner, output, size,
+        &mahjong_watch, owner_identity, &candidate, &watch, "Cannot watch the authenticated mailbox producer lifetime");
+    if (rc) return rc;
     int installed = mgtMailboxFinishRendezvousInstall(&candidate, wake, 0, owner);
     if (installed == 0) {
         // UI owner intents belong to this authenticated lease, not a
         // disconnected producer's retained draft.
         clearLeaseState();
         if (!mgtLeaseActivate(&mahjong_watch, watch, owner_identity))
-            (void)mgt_mailbox_close(slot, hi, lo);
+            (void)mgt_mailbox_close(candidate.slot, hi, lo);
     } else mgtLeaseDiscard(watch, true);
     return installed;
 }
@@ -924,9 +907,9 @@ static int mgtMainQueueStart(const char *path, char *diagnostic, size_t size) {
     (void)bindCollectionEligibility(gameImage, coreImage);
     (void)bindTalentProgression(gameImage, coreImage);
     (void)bindDifficulty(gameImage,coreImage);
-    atomic_store_explicit(&mahjong_unity_started, true, memory_order_release);
+    atomic_store_explicit(&mahjong_demand.started, true, memory_order_release);
     int rc = mgtRdvStart(path, diagnostic, size);
-    if (rc) atomic_store_explicit(&mahjong_unity_started, false, memory_order_release);
+    if (rc) atomic_store_explicit(&mahjong_demand.started, false, memory_order_release);
     return rc;
 }
 static void mahjongUpdate(void) {
