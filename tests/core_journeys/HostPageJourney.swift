@@ -362,8 +362,12 @@ private func verifyContinuedMetrics(visibleCount: Int) {
     values.tallerCard = nil
     waitWindow(host, message: "joined row shrinks again") { fills(3) }
     values.compact = false
+    let visibleRows = (visibleCount + 3) / 4
+    let expandedRows = (cards.count - visibleCount + 3) / 4
+    let regularRowCount = CGFloat(visibleRows + expandedRows)
+    let expectedRegularHeight = regularRowCount * row - 12
     waitWindow(host, message: "a regular page keeps expanded cards below the visible ones") {
-        fills(4, joined: false) && near(height(), CGFloat((visibleCount + 3) / 4 + (9 - visibleCount + 3) / 4) * row - 12)
+        fills(4, joined: false) && near(height(), expectedRegularHeight)
     }
     values.compact = true
     waitWindow(host, message: "the cards join again") { fills(3) }
