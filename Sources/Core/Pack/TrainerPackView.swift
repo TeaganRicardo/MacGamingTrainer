@@ -67,18 +67,18 @@ private struct TrainerPackSection: View {
                 case .rows(let rows):
                     if let speed = rows.first, speed.kind == .speed {
                         // This row draws its own card.
-                        TrainerTimeWarpRow(model: model, row: speed)
+                        TrainerTimeWarpRow(model: model, row: speed).trainerControlTarget(speed.id)
                     } else {
                         VStack(spacing: 1) {
-                            ForEach(rows) { TrainerPackRow(model: model, row: $0) }
+                            ForEach(rows) { TrainerPackRow(model: model, row: $0).trainerControlTarget($0.id) }
                                 .alignmentGuide(HorizontalAlignment.center) { $0.width / 2 }
                         }
                         .trainerShortcutBadgeLane(rows.map { model.shortcutText($0.pairedAction?.id ?? $0.id) })
                         .trainerGroupedRows()
                     }
-                case .acquisition(let row): TrainerPackAcquisition(model: model, row: row)
-                case .resourceEditor(let editor): TrainerPackResourceEditor(model: model, editor: editor).trainerPanel()
-                case .editor(let editor): TrainerPackChoiceEditor(model: model, editor: editor)
+                case .acquisition(let row): TrainerPackAcquisition(model: model, row: row).trainerControlTarget(row.id)
+                case .resourceEditor(let editor): TrainerPackResourceEditor(model: model, editor: editor).trainerPanel().trainerControlTarget(editor.id)
+                case .editor(let editor): TrainerPackChoiceEditor(model: model, editor: editor).trainerControlTarget(editor.id)
                 case .management:
                     TrainerManagementGroups(groups: managementGroups).trainerPanel()
                 }
@@ -96,7 +96,7 @@ private struct TrainerPackMetrics: View {
     let columns: Int
     var body: some View {
         TrainerMetricGrid(columns: columns, fittingHeaders: true) {
-            ForEach(metrics) { TrainerPackMetric(model: model, metric: $0) }
+            ForEach(metrics) { TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id) }
         }
     }
 }

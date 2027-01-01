@@ -212,6 +212,9 @@ package struct TrainerWorkbenchSearchCatalog {
         package let detail: String
         package let icon: TrainerSemanticIcon
         package let sectionID: String
+        package let targetID: String?
+        package let fallbackID: String?
+        let relevance: Int
         package let isAvailable: Bool
         /// A disabled action can still have a section the user can reveal.
         package let canNavigate: Bool
@@ -224,6 +227,9 @@ package struct TrainerWorkbenchSearchCatalog {
             detail: String,
             icon: TrainerSemanticIcon,
             sectionID: String,
+            targetID: String? = nil,
+            fallbackID: String? = nil,
+            relevance: Int = 2,
             isAvailable: Bool = true,
             canNavigate: Bool? = nil,
             unavailableReason: String? = nil,
@@ -234,6 +240,9 @@ package struct TrainerWorkbenchSearchCatalog {
             self.detail = detail
             self.icon = icon
             self.sectionID = sectionID
+            self.targetID = targetID
+            self.fallbackID = fallbackID
+            self.relevance = relevance
             self.isAvailable = isAvailable
             self.canNavigate = canNavigate ?? isAvailable
             self.unavailableReason = unavailableReason

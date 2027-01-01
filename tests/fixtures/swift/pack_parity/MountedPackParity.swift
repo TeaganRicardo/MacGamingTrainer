@@ -777,6 +777,46 @@ extension MountedPackParity {
         viewport.reflectScrolledClipView(viewport.contentView)
     }
 
+    /// Exercise the actual Pack declaration, section reveal and native scroll
+    /// destination for a later metric rather than a synthetic search result.
+    func checkGlobalSearchDestination(_ context: TrainerPackContext) {
+        let model = context.model
+        guard let section = model.workbench.sections.first(where: { section in
+            section.groups.contains { if case .metrics(_, true, _) = $0 { return true }; return false }
+        }), let metric = section.groups.flatMap({ group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let metrics, true, _) = group { return metrics }
+            return []
+        }).last(where: { $0.edit != nil && $0.style != .clock }),
+        let catalog = context.resolvedWorkbenchSearch(localization: localization) else {
+            fail("missing expandable search destination")
+        }
+        let expanded = model.expandedSections
+        let title = localization.string(metric.title)
+        let fieldID = switch metric.style {
+        case .vital: title + ".current"
+        case .count: title
+        case .percent, .stat, .clock: "trainer.metric." + metric.id
+        }
+        let result = catalog.search(title, localization).first { $0.id == "control." + metric.id }
+        require(result?.targetID == metric.id && result?.sectionID == section.id,
+                "search omitted the actual declared metric destination")
+        catalog.query.wrappedValue = title
+        catalog.reveal(result!) { sectionID, control, fallback in
+            context.navigation.navigate(to: sectionID, control: control, fallback: fallback)
+        }
+        wait("search opens and locates the late metric " + metric.id) {
+            guard let field = self.field(fieldID), let clip = field.enclosingScrollView?.contentView else { return false }
+            return context.navigation.selection == section.id && model.expandedSections.contains(section.id)
+                && clip.bounds.minY > 150 && !field.visibleRect.isEmpty
+        }
+        require(catalog.query.wrappedValue.isEmpty, "search query remained after navigation")
+        model.expandedSections = expanded
+        context.navigation.navigate(to: section.id)
+        wait("section navigation returns after exact-control search") {
+            (self.field(fieldID)?.enclosingScrollView?.contentView.bounds.minY ?? .infinity) < 150
+        }
+    }
+
     static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerPackContext,
                                       localization: TrainerLocalizationStore, alternate: TrainerPresentationLanguage,
                                       expected: [String]) {
@@ -791,7 +831,7 @@ extension MountedPackParity {
             precondition(search.search(localization.string(action.searchTitleKey!, language: alternate), localization)
                 .contains { $0.id == result.id })
             search.query.wrappedValue = result.title
-            search.reveal(result, navigate: { precondition($0 == "management") })
+            search.reveal(result, navigate: { section, target, _ in precondition(section == "management" && target == result.id) })
             precondition(search.query.wrappedValue.isEmpty && context.model.state == baseline && !context.session.currentStatus.busy)
         }
     }
@@ -1210,6 +1250,7 @@ struct FourPackParityJourney {
             journey.checkStandardPackBaseline(context)
             journey.checkMetricValues(context.model)
             journey.checkNarrowControls(context.model)
+            journey.checkGlobalSearchDestination(context)
             journey.mark("journey begins")
             try autoreleasepool { try entry.run(journey) }
             journey.reportLayouts()
