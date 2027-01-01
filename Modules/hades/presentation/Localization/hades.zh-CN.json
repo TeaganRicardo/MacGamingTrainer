@@ -194,7 +194,7 @@
     "hades.catalog": "指定祝福",
     "hades.exactSource": "来源",
     "hades.currentTraits": "祝福管理",
-    "hades.profile.explanation": "配置保存功能设置、游戏速度与快捷键。断开时载入的配置会在下次连接时生效；不含快捷键的旧版配置不会更改现有快捷键。",
+    "hades.profile.explanation": "配置保存功能开关、倍率与加成、数值锁、祝福稀有度设置、钓鱼点与混沌之门的出现概率、游戏速度和快捷键。已设定的出口与遭遇仅在本局生效。断开时载入的配置会在下次连接时生效；不含快捷键的旧版配置不会更改现有快捷键。",
     "hades.error.profileInvalid": "配置名称须为 1–64 个可见字符，不能包含路径分隔符。",
     "hades.error.profileNotFound": "此配置已不存在。",
     "hades.error.profileCorrupt": "此配置已损坏，原文件保持不变。",

@@ -194,7 +194,7 @@
     "hades.catalog": "Exact Boons",
     "hades.exactSource": "Source",
     "hades.currentTraits": "Boon Management",
-    "hades.profile.explanation": "A profile saves your feature settings, game speed and shortcuts. Loaded while disconnected, it takes effect on the next connection. An older profile without shortcuts leaves your current ones unchanged.",
+    "hades.profile.explanation": "A profile saves your feature toggles, multipliers and bonuses, value locks, boon rarity settings, Fishing Point and Chaos Gate probabilities, game speed and shortcuts. Exits and encounters you set for the current run stay with that run. Loaded while disconnected, a profile takes effect on the next connection. An older profile without shortcuts leaves your current shortcuts unchanged.",
     "hades.error.profileInvalid": "Use a profile name of 1–64 visible characters without path separators.",
     "hades.error.profileNotFound": "This profile no longer exists.",
     "hades.error.profileCorrupt": "This profile is damaged. Its file was left unchanged.",
