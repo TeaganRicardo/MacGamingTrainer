@@ -155,8 +155,7 @@ enum BuildPackBuilder {
                 "--clang", resolvedClang,
                 "--sdk", resolvedSDK,
                 "--minimum-macos", minimumMacOS,
-                "--architectures",
-            ] + architectures
+            ]
 
             if needsTimeWarp {
                 let timeWarpRoot = BuildIO.root.appendingPathComponent(MGTProductInputPaths.timeWarpSources)
@@ -170,7 +169,7 @@ enum BuildPackBuilder {
             if !nativeLibs.isEmpty {
                 try BuildNative.build([
                     nativeManifest.path, moduleDir.path, nativeStage.path,
-                ] + commonArgs)
+                ] + commonArgs + ["--architectures"] + architectures)
                 for lib in nativeLibs {
                     let filename = try MGTModuleManifestContract.string(lib["filename"], "native filename")
                     nativeBinaryPaths.append(nativeOut.appendingPathComponent(filename).path)

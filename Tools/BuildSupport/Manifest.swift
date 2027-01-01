@@ -281,6 +281,14 @@ extension MGTModuleManifestContract {
                   "hostCapabilities.residentResources must name declared resources once.")
     }
 
+    static func timeWarpArchitecture(_ raw: Object) throws -> String {
+        guard let arch = (raw["supportedBuild"] as? Object)?["architecture"] as? String,
+              ["arm64", "x86_64"].contains(arch) else {
+            throw MGTManifestError("Process Time Warp requires a supported target architecture.")
+        }
+        return arch
+    }
+
     /// Runtime paths produced by the module native build, shared by the
     /// standalone builder and manifest emitter. They remain ordinary hashed
     /// resources; Core does not need to know any module's library names.
