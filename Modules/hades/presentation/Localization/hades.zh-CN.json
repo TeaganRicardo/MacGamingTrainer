@@ -352,6 +352,8 @@
     "hades.worker.saveProgress.updates.the.saved.quest.record.only.does.not.grant.a.reward.or.e": "只更新存档中的任务记录，不发放奖励或判定是否符合条件。",
     "hades.worker.saveProgress.updates.whether.this.boon.has.been.collected.does.not.equip.it.o": "修改是否曾获得此祝福，不装备祝福或修改当前挑战。",
     "hades.worker.saveProvider.save.slot.0": "存档 {0}",
+    "hades.worker.saveProvider.escapes.0": "逃脱行动次数：{0}",
+    "hades.worker.saveProvider.heat.0": "热度 {0}",
     "hades.worker.saveRecords.held": "持有数量",
     "hades.worker.saveRecords.lifetime.catches": "累计钓获",
     "hades.worker.saveRecords.caught.this.run": "本局钓获",

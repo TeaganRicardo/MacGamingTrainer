@@ -47,6 +47,7 @@ if __name__ == "__main__":
             core=True,
             harness_sources=[
                 ROOT / "Sources/Backend/Save/SaveFiles.swift",
+                MODULE / "worker/HadesSaveHeader.swift",
                 MODULE / "worker/HadesSaveDocument.swift",
                 MODULE / "worker/HadesSaveValue.swift",
                 ROOT / "tests/fixtures/swift/InMemoryDefaults.swift",

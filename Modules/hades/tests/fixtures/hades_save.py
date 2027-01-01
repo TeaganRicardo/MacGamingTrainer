@@ -52,11 +52,12 @@ def sized(value):
     return struct.pack('<I', len(raw)) + raw
 
 
-def container(lua_bytes, *, version=16, location=b'RoomPreRun\xff', compressed=None):
+def container(lua_bytes, *, version=16, location=b'RoomPreRun\xff', rooms=('RoomPreRun', 'A_Opening01'),
+              compressed=None):
     compressed = literal_lz4(lua_bytes) if compressed is None else compressed
     body = (struct.pack('<IQ', version, 0x0102030405060708) + sized(location) +
             struct.pack('<IIIBBI', 2, 40, 3, 0, 1, 2) + sized('SwordWeapon') + sized(b'Trait\xfe') +
-            sized('RoomPreRun') + sized('A_Opening01') + sized(compressed))
+            sized(rooms[0]) + sized(rooms[1]) + sized(compressed))
     return b'SGB1' + struct.pack('<I', zlib.adler32(body) & 0xffffffff) + body
 
 

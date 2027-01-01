@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).with_name("fixtures"))]
 
 from fixture_worker_build import build_fixture_worker
-from hades_save import build_save, sized
+from hades_save import build_save, container, root_state, roots, sized
 from headless_worker import worker_fixture_localization_files, stage_worker_localizations
 from hades_save_deep_details import exercise as deep
 from hades_save_workspace_native import exercise as workspace
@@ -87,7 +87,8 @@ def shipping_save_smoke(host, module, root):
     saves = home / "saves"
     saves.mkdir(parents=True)
     target = {"rootId": "main", "relativePath": "Profile1.sav"}
-    original, changed = build_save(70), build_save(113)
+    original = container(roots(root_state(70)), location=b"Location_Tartarus")
+    changed = build_save(113)
     profile = saves / target["relativePath"]
     profile.write_bytes(original)
     (saves / "activeProfile").write_bytes(b"SGB1" + sized("Profile1"))
@@ -139,6 +140,10 @@ def shipping_save_smoke(host, module, root):
     assert backed_up["ok"] and backed_up == replay, (backed_up, replay)
     snapshot = backed_up["result"]["operation"]
     assert snapshot["hot"] is False, snapshot
+    assert [snapshot["localizedPresentation"][language]["details"] for language in ("en", "zh-CN")] == [
+        ["Escapes Attempted: 2", "Tartarus", "Heat 3", "Save Slot 1"],
+        ["逃脱行动次数：2", "塔耳塔罗斯", "热度 3", "存档 1"],
+    ], snapshot
     sid = snapshot["id"]
     assert [row["id"] for row in listing["result"]["snapshots"]] == [sid], listing
 

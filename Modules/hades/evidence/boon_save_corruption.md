@@ -166,6 +166,5 @@ Chaos categories separately. Exact intermediate-save scheduling and forced
 debugger interruption require a dedicated disposable fixture; ordinary manual
 timing cannot certify those windows. All native rows remained pending for the
 historical candidate. The forced LLDB expression-interruption row is specific
-to the retired transport, not a current Direct acceptance requirement. The
-current tracker retains the real-game native save, exit and reload persistence
-checks; it does not claim that these historical rows ran.
+to the retired transport, not a current Direct acceptance requirement. [#2078](https://github.com/TeaganRicardo/MacGamingTrainer/issues/2078) keeps
+the real-game native save, exit and reload persistence checks; it does not claim that these historical rows ran.
