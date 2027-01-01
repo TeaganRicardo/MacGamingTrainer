@@ -5,7 +5,7 @@ import SwiftUI
 package struct TrainerMetricGrid: Layout {
     private let columns: Int
     private let fittingHeaders: Bool
-    private let spacing: CGFloat = 12
+    static let spacing: CGFloat = 12
 
     package init(columns: Int = 4, fittingHeaders: Bool = false) {
         self.columns = columns
@@ -38,7 +38,10 @@ package struct TrainerMetricGrid: Layout {
         let minimum = cache.minimumHeaderWidth ?? subviews.reduce(CGFloat.zero) { max($0, $1[TrainerMetricHeaderWidth.self]) }
         cache.minimumHeaderWidth = minimum
         var count = columns
-        while count > 1, CGFloat(count) * minimum + CGFloat(count - 1) * spacing > width { count -= 1 }
+        while count > 1, CGFloat(count) * minimum + CGFloat(count - 1) * Self.spacing > width { count -= 1 }
+        // Four cards sit two by two instead of leaving one alone on a row.
+        func rows(_ columns: Int) -> Int { (subviews.count + columns - 1) / columns }
+        while count < columns, count > 2, rows(count - 1) == rows(count) { count -= 1 }
         return count
     }
 
@@ -52,14 +55,14 @@ package struct TrainerMetricGrid: Layout {
             return measured
         }
         let width = constrainedWidth ?? subviews.reduce(CGFloat.zero) { max($0, $1.sizeThatFits(.unspecified).width) }
-            * CGFloat(columns) + CGFloat(columns - 1) * spacing
-        let columnWidth = max(0, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+            * CGFloat(columns) + CGFloat(columns - 1) * Self.spacing
+        let columnWidth = max(0, (width - CGFloat(columns - 1) * Self.spacing) / CGFloat(columns))
         var rowHeights = Array(repeating: CGFloat.zero, count: (subviews.count + columns - 1) / columns)
         for index in subviews.indices {
             rowHeights[index / columns] = max(rowHeights[index / columns],
                 subviews[index].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height)
         }
-        let height = rowHeights.reduce(0, +) + CGFloat(max(0, rowHeights.count - 1)) * spacing
+        let height = rowHeights.reduce(0, +) + CGFloat(max(0, rowHeights.count - 1)) * Self.spacing
         let measured = Metrics(columns: columns, count: subviews.count, columnWidth: columnWidth, rowHeights: rowHeights,
                                size: CGSize(width: width, height: height))
         cache.proposedWidth = constrainedWidth
@@ -77,9 +80,9 @@ package struct TrainerMetricGrid: Layout {
         var y = bounds.minY
         for index in subviews.indices {
             let row = index / columns
-            subviews[index].place(at: CGPoint(x: bounds.minX + CGFloat(index % columns) * (measured.columnWidth + spacing), y: y),
+            subviews[index].place(at: CGPoint(x: bounds.minX + CGFloat(index % columns) * (measured.columnWidth + Self.spacing), y: y),
                 anchor: .topLeading, proposal: ProposedViewSize(width: measured.columnWidth, height: measured.rowHeights[row]))
-            if index % columns == columns - 1 { y += measured.rowHeights[row] + spacing }
+            if index % columns == columns - 1 { y += measured.rowHeights[row] + Self.spacing }
         }
     }
 }

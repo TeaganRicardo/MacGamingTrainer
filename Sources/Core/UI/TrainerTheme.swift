@@ -25,13 +25,18 @@ package struct TrainerTheme: Equatable {
     package let controlPadding: CGFloat
     package let compactControlSpacing: CGFloat
     package let compactCornerRadius: CGFloat
+    /// The narrowest supported workbench. Below the regular width its rows use
+    /// the compact padding. Text keeps its size at every width.
     let contentMinWidth: CGFloat
+    let contentRegularWidth: CGFloat
     let contentMinHeight: CGFloat
     let pagePadding: CGFloat
+    let compactPagePadding: CGFloat
     package let pageSpacing: CGFloat
     package let sectionSpacing: CGFloat
     let panelPadding: CGFloat
     package let rowHorizontalPadding: CGFloat
+    let compactRowPadding: CGFloat
     let rowMinimumHeight: CGFloat
     package let inlineRowVerticalPadding: CGFloat
     let shortcutCaptureWidth: CGFloat
@@ -93,13 +98,16 @@ package struct TrainerTheme: Equatable {
         controlPadding: 10,
         compactControlSpacing: 8,
         compactCornerRadius: 6,
-        contentMinWidth: 760,
+        contentMinWidth: 570,
+        contentRegularWidth: 760,
         contentMinHeight: 740,
         pagePadding: 28,
+        compactPagePadding: 16,
         pageSpacing: 22,
         sectionSpacing: 12,
         panelPadding: 20,
         rowHorizontalPadding: 22,
+        compactRowPadding: 14,
         rowMinimumHeight: 64,
         inlineRowVerticalPadding: 10,
         shortcutCaptureWidth: 180,

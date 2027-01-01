@@ -19,6 +19,17 @@ final class MountedPackParity {
     private let logs: LogBook
     private var layoutViolations: [String] = []
 
+    private struct Shell: View {
+        let application: TrainerApplicationCoordinator
+        @State private var preferred = true
+        @State private var room = TrainerSidebarRoom()
+
+        var body: some View {
+            TrainerGamePages(application: application,
+                             sidebarVisible: TrainerSidebarRoom.sidebar($preferred, in: $room), room: $room)
+        }
+    }
+
     init(home: URL, defaults: InMemoryDefaults) {
         self.home = home
         let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
@@ -28,7 +39,7 @@ final class MountedPackParity {
         let book = LogBook()
         logs = book
         library = TrainerPackLibrary(application: application) { book.lines.append($0) }
-        let hosted = NSHostingView(rootView: TrainerGamePages(application: application)
+        let hosted = NSHostingView(rootView: Shell(application: application)
             .trainerTheme(.standard).environmentObject(localization))
         // Enforce the shell's real minimum width without recomputing intrinsic
         // and maximum window constraints on every Worker status tick.
@@ -596,6 +607,176 @@ extension MountedPackParity {
         }
     }
 
+    /// Check the production Pack page, not a substitute row: even a saved
+    /// 16-character shortcut must fit the smallest supported native viewport.
+    func checkNarrowControls(_ model: TrainerPackModel) {
+        let originalSize = host.bounds.size, expanded = model.expandedSections
+        let originalProfile = model.shortcuts.store.payload()
+        let originalLanguage = localization.language
+        model.expandedSections = Set(model.workbench.sections.map(\.id))
+
+        let optionIDs = model.workbench.rows.compactMap { row -> String? in
+            guard let picker = row.options?.last else { return nil }
+            return "trainer.select." + picker.id
+        }
+        let speedID = "trainer.speed.gameSpeed.field"
+        wait("real workbench controls mounted") {
+            self.field(speedID)?.enclosingScrollView != nil
+                && optionIDs.allSatisfy { self.popup($0) != nil }
+                && self.window.contentMinSize.width > 0
+        }
+        let initialViewport = field(speedID)!.enclosingScrollView!
+        let initialScroll = initialViewport.contentView.bounds.origin
+        let regularViewportSize = initialViewport.bounds.size
+        let minimum = window.contentMinSize.width
+        require(minimum <= 720, "workbench minimum does not fit half a laptop desktop")
+
+        var profile = originalProfile
+        let editable = model.shortcuts.entries.filter { !model.shortcuts.isFixed($0) }
+        var shortcutOwners: [String: String] = [:]
+        for (index, entry) in editable.enumerated() {
+            // Each real badge identifies its owner in geometry errors.
+            let longLabel = String(repeating: "界", count: 15) + String(UnicodeScalar(0x4e00 + index)!)
+            var values = model.shortcuts.store.chord(entry.action).payload
+            values["keyLabel"] = longLabel
+            guard let chord = HotkeyChord(payload: values) else { fail("test shortcut is not a legal saved chord") }
+            profile[entry.action.rawValue] = chord.payload
+            shortcutOwners[chord.displayText] = entry.action.rawValue
+        }
+        require(!editable.isEmpty && model.shortcuts.applyProfile(profile) == .applied, "cannot load legal long shortcuts")
+        model.shortcutsChanged()
+        func savedShortcutsIntact() -> Bool {
+            editable.allSatisfy {
+                guard let text = model.shortcutText($0.action.rawValue) else { return false }
+                return shortcutOwners[text] == $0.action.rawValue
+            }
+        }
+        require(savedShortcutsIntact(), "saved shortcuts did not reach the real workbench")
+        // Both speed shortcuts are shown by every real Pack. The witnesses
+        // follow their respective drawn badges rather than guessing an offset.
+        let speedOwners: Set<String> = ["decreaseGameSpeed", "increaseGameSpeed"]
+        require(speedOwners.isSubset(of: Set(shortcutOwners.values)), "missing real speed shortcuts")
+
+        func receivesClicks(_ control: NSView) -> Bool {
+            let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: host.superview)
+            guard let hit = host.hitTest(point) else { return false }
+            return hit === control || hit.isDescendant(of: control)
+        }
+        for language in TrainerPresentationLanguage.allCases {
+            // A language change and a width transition are separate operations.
+            // Test the actual native identities over the latter in both languages.
+            changeLanguage(language)
+            wait("regular workbench controls in " + language.rawValue, details: {
+                "expected viewport: \(regularViewportSize), actual: \(String(describing: self.field(speedID)?.enclosingScrollView?.bounds.size))"
+            }) {
+                guard let viewport = self.field(speedID)?.enclosingScrollView else { return false }
+                return abs(viewport.bounds.width - regularViewportSize.width) <= 1
+                    && abs(viewport.bounds.height - regularViewportSize.height) <= 1
+                    && optionIDs.allSatisfy { self.popup($0) != nil }
+            }
+            require(savedShortcutsIntact(), "language change lost saved shortcuts")
+            let speed = field(speedID)!
+            let viewport = speed.enclosingScrollView!, clip = viewport.contentView
+            let retainedPickers = optionIDs.map { popup($0)! }
+            func retained() -> Bool {
+                field(speedID) === speed && speed.enclosingScrollView === viewport
+                    && zip(optionIDs, retainedPickers).allSatisfy { popup($0.0) === $0.1 }
+            }
+            window.setContentSize(NSSize(width: minimum, height: 430))
+            wait("real narrow viewport in " + language.rawValue, details: {
+                "window: \(self.host.bounds.width) / \(minimum), document: \(clip.documentRect.width), clip: \(clip.bounds.width), horizontal: \(viewport.hasHorizontalScroller), native identity: \(retained())"
+            }) {
+                abs(self.host.bounds.width - minimum) < 1 && viewport.documentView != nil
+                    && !viewport.hasHorizontalScroller && abs(clip.documentRect.width - clip.bounds.width) <= 1
+                    && retained()
+            }
+            // After a language or width change, SwiftUI can restore its
+            // scroll anchor asynchronously. Reveal the current rendered badge
+            // (or the real speed field until its badges are exposed), not an
+            // assumed offset captured before the page finishes reflowing.
+            func center(_ screenRect: NSRect) {
+                let rect = clip.convert(self.window.convertFromScreen(screenRect), from: nil)
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: rect.midY - clip.bounds.height / 2))
+                viewport.reflectScrolledClipView(clip)
+            }
+            func speedFrame() -> NSRect { self.window.convertToScreen(speed.convert(speed.bounds, to: nil)) }
+            center(speedFrame())
+            var overflow: [(String, NSRect)] = [], nativeCount = 0, accessibilityCount = 0
+            var screen = NSRect.zero, badgeFrames: [(String, NSRect)] = []
+            var witnessedSpeedOwners: Set<String> = []
+            wait("real narrow controls in " + language.rawValue, details: {
+                "screen clip: \(screen), scroll: \(clip.bounds.origin), speed field: \(speedFrame()), native controls: \(nativeCount), accessibility nodes: \(accessibilityCount), badge frames: \(badgeFrames), witnessed speed badges: \(witnessedSpeedOwners), saved chords intact: \(savedShortcutsIntact()), overflow: \(overflow)"
+            }) {
+                screen = self.window.convertToScreen(clip.convert(clip.bounds, to: nil))
+                let document = viewport.documentView!
+                let controls = self.descendants(NSControl.self, in: document) {
+                    $0 is NSPopUpButton || $0 is NSTextField
+                }
+                nativeCount = controls.count
+                func outside(_ frame: NSRect) -> Bool {
+                    !frame.isEmpty && (frame.minX < screen.minX - 1 || frame.maxX > screen.maxX + 1)
+                }
+                overflow = controls.compactMap {
+                    let frame = self.window.convertToScreen($0.convert($0.bounds, to: nil))
+                    return outside(frame) ? ($0.accessibilityIdentifier(), frame) : nil
+                }
+                // SwiftUI owns the AX hierarchy at the hosting root, not at its
+                // AppKit scroll document. Inspect real drawn labels from that
+                // same root used by our other native Pack journeys.
+                let accessibility = nativeAccessibilityControls(self.host)
+                accessibilityCount = accessibility.count
+                badgeFrames = accessibility.compactMap {
+                    guard $0.role == "AXStaticText", let owner = shortcutOwners[$0.text ?? ""], !$0.frame.isEmpty else { return nil }
+                    return (owner, $0.frame)
+                }
+                overflow += badgeFrames.compactMap { outside($0.1) ? ("shortcut " + $0.0, $0.1) : nil }
+                overflow += accessibility.compactMap {
+                    let frame = $0.frame
+                    guard let id = $0.identifier, id.hasPrefix("trainer.action.") || id.hasPrefix("trainer.toggle.")
+                        || id.hasPrefix("trainer.option.") || id.hasPrefix("trainer.lock.") || id.hasSuffix(".slider") else { return nil }
+                    return outside(frame) ? (id, frame) : nil
+                }
+                let visible = badgeFrames.filter { screen.insetBy(dx: -1, dy: -1).contains($0.1) }.map { $0.0 }
+                witnessedSpeedOwners.formUnion(speedOwners.intersection(visible))
+                let remaining = speedOwners.subtracting(witnessedSpeedOwners)
+                if !remaining.isEmpty && overflow.isEmpty {
+                    // The visible witness must actually be inside the clip;
+                    // merely reading a stored chord or an offscreen AX label is
+                    // not enough. Re-select its current frame after reflow.
+                    center(badgeFrames.first { remaining.contains($0.0) }?.1 ?? speedFrame())
+                }
+                return nativeCount > 0 && remaining.isEmpty && overflow.isEmpty
+                    && retained() && savedShortcutsIntact()
+            }
+
+            for picker in retainedPickers where picker.isEnabled {
+                picker.scrollToVisible(picker.bounds)
+                wait("narrow option picker receives clicks") { receivesClicks(picker) }
+            }
+            speed.scrollToVisible(speed.bounds)
+            wait("narrow speed editor receives clicks") { receivesClicks(speed) }
+            require(window.makeFirstResponder(speed) && speed.currentEditor() is NSTextView,
+                    "narrow speed editor cannot be edited")
+            require(window.makeFirstResponder(nil), "cannot leave narrow speed editor")
+            window.setContentSize(originalSize)
+            wait("restored regular workbench retains native controls", details: {
+                "expected viewport: \(regularViewportSize), actual: \(viewport.bounds.size), native identity: \(retained())"
+            }) {
+                self.host.bounds.size == originalSize && retained()
+                    && abs(viewport.bounds.width - regularViewportSize.width) <= 1
+                    && abs(viewport.bounds.height - regularViewportSize.height) <= 1
+            }
+        }
+
+        require(model.shortcuts.applyProfile(originalProfile) == .applied, "cannot restore original shortcuts")
+        model.shortcutsChanged()
+        model.expandedSections = expanded
+        changeLanguage(originalLanguage)
+        let viewport = field(speedID)!.enclosingScrollView!
+        viewport.contentView.scroll(to: initialScroll)
+        viewport.reflectScrolledClipView(viewport.contentView)
+    }
+
     static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerPackContext,
                                       localization: TrainerLocalizationStore, alternate: TrainerPresentationLanguage,
                                       expected: [String]) {
@@ -1028,6 +1209,7 @@ struct FourPackParityJourney {
             journey.mark("shared pack checks")
             journey.checkStandardPackBaseline(context)
             journey.checkMetricValues(context.model)
+            journey.checkNarrowControls(context.model)
             journey.mark("journey begins")
             try autoreleasepool { try entry.run(journey) }
             journey.reportLayouts()
