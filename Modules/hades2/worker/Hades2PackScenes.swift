@@ -29,7 +29,7 @@ enum Hades2PackScenes {
     }
     private static func probability(_ value: BackendValue?) -> Control {
         let observed = value == .null || value?.number.map({ (0...100).contains($0) }) == true ? value : nil
-        return .init(value: observed, issue: observed == nil ? unavailable : nil)
+        return .init(value: observed, issue: observed == nil ? unavailable : nil, readback: .init(kind: .setting))
     }
     private static func scope(_ target: BackendFields, ready: Bool, absent: String) -> Control {
         let token = ready && target["available"] == .bool(true) ? text(target["scopeToken"]) : nil

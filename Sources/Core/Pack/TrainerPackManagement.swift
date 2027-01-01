@@ -140,7 +140,8 @@ extension TrainerPackModel {
     func loadProfile(_ name: String) {
         guard issue(.loadProfile) == nil else { return }
         management.profileWarning = nil
-        send(BackendManagementCommand.loadProfile.rawValue, params: ["name": name], operation: "host.profile.load")
+        send(BackendManagementCommand.loadProfile.rawValue, params: ["name": name], operation: "host.profile.load",
+             receiptExpectation: .profile(name))
     }
 
     func deleteProfile(_ name: String) { manage(.deleteProfile, params: ["name": name], operation: "host.delete") }

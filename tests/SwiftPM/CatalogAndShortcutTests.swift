@@ -74,6 +74,32 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertEqual(matches("harvest 收获"), ["first", "second"])
     }
 
+    func testWorkbenchSearchRanksTitlesAndIdentifiesEditorFields() throws {
+        let data = Data("""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"refresh"}},
+         "sections":[{"id":"progression","title":"Progression","icon":"controls","groups":[
+          {"kind":"rows","rows":[{"kind":"toggle","id":"other","title":"Other","help":"Level",
+            "icon":"shield","action":{"command":"other","valueParam":"value"}}]},
+          {"kind":"editor","editor":{"id":"characters","title":"Characters","icon":"person",
+            "inputs":[{"kind":"choice","id":"character","title":"Character","param":"character"},
+                      {"kind":"number","id":"level","title":"Level","param":"level","count":{"minimum":1,"maximum":10}}],
+            "actions":[{"id":"applyLevel","button":"Apply","subject":"character","inputIDs":["character","level"],
+                        "changes":["level"],"action":{"command":"set_level"}}],
+            "layout":{"rows":[["character"],["level","applyLevel"]]}}}
+         ]}]}
+        """.utf8)
+        let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: data)
+        let level = TrainerPackSearchEntry.matches("Level", workbench: workbench) { [$0] }
+        XCTAssertEqual(level.map(\.id), ["level", "applyLevel", "other"])
+        let action = try XCTUnwrap(level.first { $0.id == "applyLevel" })
+        XCTAssertEqual(action.qualifiers, ["Level"])
+        XCTAssertEqual(action.context, ["Progression", "Characters"])
+        XCTAssertEqual(action.targetID, "applyLevel")
+        XCTAssertEqual(action.fallbackID, "characters")
+        let contextual = TrainerPackSearchEntry.matches("characters level", workbench: workbench) { [$0] }
+        XCTAssertEqual(contextual.map(\.id), ["level", "applyLevel"])
+    }
+
     func testResourceSearchResolvesSharedLabelsOncePerEditorAndQuery() throws {
         let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data("""
         {
@@ -103,6 +129,7 @@ final class CatalogAndShortcutTests: XCTestCase {
         XCTAssertTrue(reads.isEmpty)
         XCTAssertEqual(matches("items 库存 鱼"), ["cod", "tuna"])
         XCTAssertEqual(reads, ["editor": 1, "section": 1])
+        XCTAssertTrue(matches("items 库存").isEmpty, "the editor title must not enumerate its entire catalogue")
         names["editor"] = "Stock"
         XCTAssertEqual(matches("stock 鳕鱼"), ["cod"])
         XCTAssertTrue(matches("items").isEmpty)

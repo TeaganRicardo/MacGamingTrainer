@@ -1,14 +1,14 @@
 import SwiftUI
 
 private struct TrainerSectionNavigationKey: EnvironmentKey {
-    static let defaultValue: (String) -> Void = { _ in }
+    static let defaultValue: (String, String?, String?) -> Void = { _, _, _ in }
 }
 
 extension EnvironmentValues {
     /// The workbench is narrower than its regular width.
     @Entry var trainerWorkbenchCompact = false
 
-    package var trainerNavigateToSection: (String) -> Void {
+    var trainerNavigateToSearchTarget: (String, String?, String?) -> Void {
         get { self[TrainerSectionNavigationKey.self] }
         set { self[TrainerSectionNavigationKey.self] = newValue }
     }
@@ -60,6 +60,6 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
         }
         .onDisappear { sectionScroll.cancel() }
         .environment(\.trainerSectionScroll, sectionScroll)
-        .environment(\.trainerNavigateToSection, navigation.navigate)
+        .environment(\.trainerNavigateToSearchTarget, navigation.navigate(to:control:fallback:))
     }
 }

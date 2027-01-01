@@ -73,7 +73,7 @@ enum SaveCoreEditorJourney {
 
     static func run() throws {
         let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited); app.finishLaunching(); enableNativeAccessibility()
+        app.setActivationPolicy(.prohibited); app.finishLaunching(); prepareNativeFixture()
         let defaults = InMemoryDefaults()
         defaults.set(TrainerPresentationLanguage.en.rawValue, forKey: TrainerLocalizationStore.userDefaultsKey)
         localization = TrainerLocalizationStore(defaults: defaults)

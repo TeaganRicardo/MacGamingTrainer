@@ -116,6 +116,8 @@
 "host.backend.notice.restarted" = "Backend restarted";
 "host.backend.notice.recovered" = "Backend recovered automatically";
 "host.backend.notice.completed" = "Operation completed";
+"host.backend.notice.deferred" = "Accepted for later application";
+"host.backend.notice.unconfirmed" = "Operation effect could not be confirmed";
 "host.save.openFolder" = "Open Save Folder";
 "host.refresh" = "Refresh";
 "host.save.createBackup" = "Create Backup";
@@ -138,6 +140,7 @@
 "host.show" = "Show";
 "host.save.history" = "Backup History";
 "host.save.empty" = "No save backups yet.";
+"host.save.backupNotFound" = "Backup {0} is no longer listed.";
 "host.done" = "Done";
 "host.deletePermanently" = "Delete Permanently";
 "host.save.deleteSelectedMessage" = "Permanently delete the selected {0} backups. This will not modify the current game save.";
@@ -217,6 +220,7 @@
 "host.manage.daily" = "Game and Tools";
 "host.manage.settings" = "Settings";
 "host.manage.maintenance" = "Diagnostics and Maintenance";
+"host.manage.logs" = "Logs";
 "host.shortcutSettings" = "Shortcut Settings";
 "host.viewLog" = "View Current Log";
 "host.viewLogHistory" = "View Log History";
@@ -234,6 +238,7 @@
 "host.hotkeys.captureUnavailable" = "Shortcut capture could not start. Reopen shortcut settings and try again.";
 "host.hotkeys.listenerFailed" = "Hotkey listener initialization failed ({0}).";
 "host.hotkeys.registrationFailed" = "Some hotkeys could not be registered because they may already be used by the system or another app: {0}";
+"host.lock.currentValue" = "Keeps this value while the lock is active.";
 "host.feature.phase.waiting" = "This setting will stay on and take effect automatically when available.";
 "host.feature.phase.detached" = "The enabled state is retained and restores automatically after reconnecting.";
 "host.feature.phase.mismatch" = "The game hasn’t confirmed whether this feature is active.";
@@ -377,6 +382,7 @@
 "host.profile.picker" = "Profile";
 "host.profile.save" = "Save Current State";
 "host.profile.load" = "Load";
+"host.profile.notice.loaded" = "Profile loaded";
 "host.profile.empty" = "No custom profiles yet. Saved profiles appear here.";
 "host.diagnostics.title" = "Run Diagnostics";
 "host.diagnostics.rerun" = "Run Again";

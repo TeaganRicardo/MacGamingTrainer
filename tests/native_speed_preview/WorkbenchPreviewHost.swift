@@ -40,6 +40,7 @@ struct WorkbenchPreviewHost {
             return
         }
         NSApplication.shared.setActivationPolicy(.regular)
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         precondition(arguments.count == 6 && UUID(uuidString: arguments[5]) != nil,
                      "expected directory, scenario, language, rendered value, and preview ID")
         let work = URL(fileURLWithPath: arguments[1])

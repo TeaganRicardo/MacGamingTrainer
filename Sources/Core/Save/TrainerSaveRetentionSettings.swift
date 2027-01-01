@@ -83,10 +83,9 @@ struct TrainerSaveRetentionSettings: View {
             }
         } footer: {
             HStack {
-                Button(localization.localized("host.done"), action: onClose)
-                    .disabled(model.busy || saving)
-                    .keyboardShortcut(.defaultAction)
                 Spacer()
+                TrainerSecondaryActionButton(title: localization.localized("host.cancel"), enabled: !model.busy && !saving,
+                                             widthRole: .sheet, role: .cancel, action: onClose)
                 TrainerPrimaryActionButton(title: localization.localized("host.save.retention.save"), enabled: canSave, widthRole: .sheet) {
                     guard canSave, let values else { return }
                     saving = true
@@ -101,7 +100,7 @@ struct TrainerSaveRetentionSettings: View {
         .onAppear(perform: refreshDrafts)
         .onChange(of: model.retention) { _, _ in refreshDrafts() }
         .interactiveDismissDisabled(model.busy || saving)
-        .trainerSheetDoneGestures(enabled: !model.busy && !saving, perform: onClose)
+        .trainerSheetEscape(enabled: !model.busy && !saving, perform: onClose)
     }
 
     private func setEditing(_ field: String, _ active: Bool) {

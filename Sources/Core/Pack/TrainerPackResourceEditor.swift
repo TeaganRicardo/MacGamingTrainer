@@ -63,7 +63,10 @@ struct TrainerPackResourceEditor: View {
             sections: sections(matching, in: catalog), enabled: reason == nil,
             preserveDisabledDraft: observation?.value != nil && observation?.issue == nil,
             lock: editor.lock.map { _ in
-                TrainerResourceLock(locked: observation?.locked == true, enabled: model.resourceIssue(editor, item: item, lock: true) == nil) {
+                TrainerMetricFeatureLock(title: localization.string(editor.title),
+                                          state: model.resourceLockPresentation(editor, item: item),
+                                          help: localization.localized("host.lock.currentValue"),
+                                          accessibilityIdentifier: "trainer.resource." + editor.id + ".lock") {
                     guard selection == item else { return }
                     guard let locked = observation?.locked else { return }
                     model.toggleResourceLock(editor, item: item, locked: locked, generation: lockGeneration)

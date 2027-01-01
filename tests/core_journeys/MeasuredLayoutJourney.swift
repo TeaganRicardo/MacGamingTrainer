@@ -159,7 +159,7 @@ private func verifyLongInlineShortcuts() {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
-    enableNativeAccessibility()
+    prepareNativeFixture()
     let host = NSHostingView(rootView: Panel(decrease: decrease, increase: increase).trainerTheme(.standard))
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 350, height: 260),
                           styleMask: [.titled], backing: .buffered, defer: false)
@@ -198,7 +198,7 @@ private func verifyLongLabeledRow() {
         }
     }
 
-    enableNativeAccessibility()
+    prepareNativeFixture()
     let values = Values()
     let host = NSHostingView(rootView: Panel(values: values).trainerTheme(.standard))
     let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 320, height: 300),

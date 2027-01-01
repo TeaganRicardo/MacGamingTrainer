@@ -190,7 +190,11 @@ final class ReferencePackWorker: WorkerAdapter {
             values.merge(["power": 1, "gameSpeed": 1, "luck": Self.nativeLuck]) { $1 }
         default: throw WorkerFailure.invalid("unknown reference-pack command")
         }
-        return TypedWorkerReply(body: WorkbenchReport(workbench: workbench), target: .independent)
+        var report = workbench
+        if command == .addGold {
+            report.notice = .init(text: .init("referencePack.addGold.receipt"), tone: .success)
+        }
+        return TypedWorkerReply(body: WorkbenchReport(workbench: report), target: .independent)
     }
 
     /// The slot that the action was shown for. Another one may be selected by now.

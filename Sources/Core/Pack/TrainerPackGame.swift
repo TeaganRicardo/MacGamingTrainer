@@ -36,12 +36,9 @@ enum TrainerPackGame {
                 aliases[id] = resolved
                 return resolved
             }
-            var details: [String: String] = [:]
-            let detail: (GamePackWorkbench.Section) -> String = { section in
-                if let value = details[section.id] { return value }
-                let value = localization.string(section.title)
-                details[section.id] = value
-                return value
+            @MainActor func breadcrumb(_ keys: [String]) -> String {
+                var seen: Set<String> = []
+                return keys.map { localization.string($0) }.filter { seen.insert($0).inserted }.joined(separator: " · ")
             }
             let declared: [TrainerWorkbenchSearchCatalog.Result] = TrainerPackSearchEntry.matches(
                 query, workbench: model.workbench, index: model.searchIndex, resolving: terms
@@ -56,8 +53,10 @@ enum TrainerPackGame {
                 case .resource(let value): reason = model.resourcePanelIssue(value)
                 case .navigation: reason = nil
                 }
-                return .init(id: "control." + entry.id, title: localization.string(entry.title),
-                             detail: detail(entry.section), icon: .declared(entry.icon), sectionID: entry.section.id,
+                return .init(id: "control." + entry.id, title: breadcrumb([entry.title] + entry.qualifiers),
+                             detail: breadcrumb(entry.context), icon: .declared(entry.icon), sectionID: entry.section.id,
+                             targetID: entry.targetID, fallbackID: entry.fallbackID,
+                             relevance: entry.relevance,
                              isAvailable: reason == nil, canNavigate: true,
                              unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
             }
@@ -66,8 +65,8 @@ enum TrainerPackGame {
             ).map { match -> TrainerWorkbenchSearchCatalog.Result in
                 let reason = model.resourceIssue(match.editor, item: match.item.id)
                 return .init(id: match.id, title: match.item.names[localization.language.rawValue]!,
-                             detail: detail(match.section), icon: .declared(match.item.icon ?? match.editor.icon),
-                             sectionID: match.section.id, isAvailable: reason == nil, canNavigate: true,
+                             detail: breadcrumb([match.section.title, match.editor.title]), icon: .declared(match.item.icon ?? match.editor.icon),
+                             sectionID: match.section.id, targetID: match.editor.id, relevance: 3, isAvailable: reason == nil, canNavigate: true,
                              unavailableReason: reason.map { localization.string($0) },
                              onNavigate: { model.revealResource(match.editor, item: match.item.id) })
             }

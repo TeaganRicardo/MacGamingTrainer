@@ -13,6 +13,7 @@ package struct TrainerSaveEditorView: View {
     @Environment(\.trainerTheme) private var theme
 
     @Environment(\.trainerCloseToolWindow) private var closeWindow
+    @Environment(\.trainerToolWindows) private var toolWindows
     @Environment(\.dismiss) private var dismiss
 
     package init(model: TrainerSaveEditorModel, titleKey: String = "host.saveEditor.title",
@@ -195,7 +196,8 @@ package struct TrainerSaveEditorView: View {
     }
 
     private var headerBar: some View {
-        TrainerSaveEditorWindowHeader(
+        let management = toolWindows.saveManagement
+        return TrainerSaveEditorWindowHeader(
             title: localization.string(titleKey),
             subtitle: model.source.map { $0.snapshotId ?? $0.relativePath },
             busy: model.busy || model.queryLoading,
@@ -204,6 +206,11 @@ package struct TrainerSaveEditorView: View {
             doneTitle: text("host.done"),
             doneEnabled: !model.busy,
             onRefresh: requestCurrentSourceRead,
+            backupTitle: management == nil ? nil : text("host.saveManagement"),
+            backupEnabled: !model.busy && management?.canOpen() == true,
+            onBackups: management.map { action in
+                { action.open(model.source?.snapshotId ?? model.snapshotID) }
+            },
             onDone: {
                 if let closeWindow { closeWindow() } else { dismiss() }
             }
@@ -530,9 +537,15 @@ package struct TrainerSaveEditorView: View {
                 .font(.caption2.monospaced())
                 .textSelection(.enabled)
             if let backup = receipt.previousSnapshotId {
-                Text(text("host.saveEditor.recoverableBackup") + ": " + backup)
-                    .font(.caption)
-                    .textSelection(.enabled)
+                let title = text("host.saveEditor.recoverableBackup") + ": " + backup
+                if let management = toolWindows.saveManagement {
+                    Button(title) { management.open(backup) }
+                        .buttonStyle(.link)
+                        .disabled(model.busy || !management.canOpen())
+                        .accessibilityIdentifier("trainer.save.revealBackup")
+                } else {
+                    Text(title).font(.caption).textSelection(.enabled)
+                }
             }
             Text(text(receipt.runtimeReloaded == true ? "host.saveEditor.runtimeReloaded" :
                       receipt.hot == true ? "host.saveEditor.hot" : "host.saveEditor.loadInGame"))
@@ -869,11 +882,11 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
             return accepted
         }
         override func cancelOperation(_ sender: Any?) {
-            if !hasMarkedText(), let onCancel {
-                onCancel()
-                return
-            }
-            super.cancelOperation(sender)
+            // The input context sees the key before AppKit dispatches a text
+            // command. If composition remains, consume the fallback without
+            // committing its marked text or cancelling the enclosing sheet.
+            guard !hasMarkedText() else { return }
+            onCancel?()
         }
     }
 
@@ -888,13 +901,9 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
             parent.text = view.string
         }
         package func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)),
-               !textView.hasMarkedText(),
-               let cancel = parent.onCancel {
-                cancel()
-                return true
-            }
-            return false
+            guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            textView.cancelOperation(nil)
+            return true
         }
     }
 
@@ -1000,6 +1009,7 @@ private struct TrainerSaveEvidenceSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
+        .trainerSheetEscape(perform: dismiss)
     }
 }
 
@@ -1019,7 +1029,6 @@ private struct TrainerSaveJSONSheet: View {
     @State private var initialAppending = false
     @State private var editingKey = false
     @State private var staging = false
-    @State private var closeAfterStage = false
     @State private var discarding = false
     @State private var editing = false
 
@@ -1069,7 +1078,7 @@ private struct TrainerSaveJSONSheet: View {
                 if appending {
                     Text(text("host.saveEditor.appendKey")).font(.caption.weight(.semibold))
                     TrainerSaveJSONEditorView(title: text("host.saveEditor.appendKey"), text: draftBinding($appendKey),
-                                              focused: $editingKey, helpText: editorHelp, onCancel: finishSheet)
+                                              focused: $editingKey, helpText: editorHelp, onCancel: cancelSheet)
                         .frame(minHeight: 90, maxHeight: 130)
                         .disabled(staging)
                     Text(text("host.saveEditor.appendValue")).font(.caption.weight(.semibold))
@@ -1079,15 +1088,14 @@ private struct TrainerSaveJSONSheet: View {
                     text: draftBinding($json),
                     focused: $editing,
                     helpText: editorHelp,
-                    onCancel: finishSheet
+                    onCancel: cancelSheet
                 )
                 .frame(minHeight: 280)
                 .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
                 .disabled(staging)
                 .help(editorHelp)
-                .onChange(of: editing) { old, current in
+                .onChange(of: editing) { _, current in
                     guard ownsDetail else { return }
-                    if old && !current && !discarding && !model.confirmingClose && !row.operations.contains("append") { commit() }
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
                 }
                 // The Worker's own reason, or Core's if the text is not JSON.
@@ -1107,7 +1115,7 @@ private struct TrainerSaveJSONSheet: View {
                     title: text("host.cancel"),
                     enabled: !model.busy && !staging,
                     widthRole: .sheet,
-                    action: cancelSheet
+                    role: .cancel, action: cancelSheet
                 )
                 if action != nil {
                     TrainerSecondaryActionButton(
@@ -1134,15 +1142,11 @@ private struct TrainerSaveJSONSheet: View {
                 ) {
                     finishSheet()
                 }
-                .keyboardShortcut(.defaultAction)
             }
         }
         .trainerDismissTextEditingOnClickAway()
         .interactiveDismissDisabled(model.busy || staging)
-        .trainerSheetDoneGestures(
-            enabled: !model.busy && !staging && model.canEdit(row),
-            perform: finishSheet
-        )
+        .trainerSheetEscape(enabled: !model.busy && !staging, perform: cancelSheet)
         .onDisappear {
             editing = false
             if model.detailID == detailID { model.editingChanged(row.id, baseline: row.baselineGeneration, active: false) }
@@ -1164,7 +1168,7 @@ private struct TrainerSaveJSONSheet: View {
 
     private func finishSheet() {
         guard ownsDetail, !model.busy && !staging && model.canEdit(row) else { return }
-        commit(closeWhenAccepted: true)
+        commit()
         editing = false
     }
 
@@ -1175,11 +1179,10 @@ private struct TrainerSaveJSONSheet: View {
         model.discardDraft(row, workspace: workspace)
     }
 
-    private func commit(closeWhenAccepted: Bool = false) {
-        if closeWhenAccepted { closeAfterStage = true }
+    private func commit() {
         guard ownsDetail, !staging else { return }
         guard draftChanged else {
-            if closeAfterStage { model.discardDraft(row, workspace: workspace) }
+            model.discardDraft(row, workspace: workspace)
             return
         }
         let submittedJSON = json, submittedKey = appendKey, submittedAppend = appending
@@ -1187,25 +1190,18 @@ private struct TrainerSaveJSONSheet: View {
         let enqueued = model.commitSheet(row, text: submittedJSON, appendKey: submittedAppend ? submittedKey : nil, workspace: workspace) { accepted in
             staging = false
             guard ownsDetail else { return }
-            guard accepted else {
-                closeAfterStage = false
-                return
-            }
+            guard accepted else { return }
             initial = submittedJSON
             initialKey = submittedKey
             initialAppending = submittedAppend
             retainDraft()
-            if closeAfterStage && json.utf8.elementsEqual(submittedJSON.utf8) && appendKey.utf8.elementsEqual(submittedKey.utf8) && appending == submittedAppend {
+            if json.utf8.elementsEqual(submittedJSON.utf8) && appendKey.utf8.elementsEqual(submittedKey.utf8) && appending == submittedAppend {
                 discarding = true
                 editing = false
                 model.editingChanged(row.id, baseline: row.baselineGeneration, active: false)
                 model.dismissDetail()
             }
-            closeAfterStage = false
         }
-        if !enqueued {
-            staging = false
-            closeAfterStage = false
-        }
+        if !enqueued { staging = false }
     }
 }

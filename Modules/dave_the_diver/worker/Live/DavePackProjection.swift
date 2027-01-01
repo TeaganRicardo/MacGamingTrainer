@@ -265,6 +265,11 @@ struct DavePackProjection {
         for (name, rate) in evidence.desired.rates {
             var control: BackendFields = ["value": Self.number(rate)]
             control["issue"] = preferenceIssue
+            var readback: BackendFields = ["kind": .string(connected ? "configured" : "setting")]
+            // Snapshot.rates contains only rates active in this scene. Keep
+            // the durable preset separate from the rate actually in effect.
+            if connected, let actual = snapshot?.rates[name] { readback["value"] = Self.number(actual) }
+            control["readback"] = .object(readback)
             controls[name + "Rate"] = .object(control)
         }
         var speed: BackendFields = ["value": Self.number(evidence.desired.speed)]
@@ -379,6 +384,9 @@ struct DavePackProjection {
             report["shortcutFeedback"] = .string(tag)
         } else if command == .disableAll {
             report["shortcutFeedback"] = .string(receipt.target["kind"] as? String == "independent" ? "deferred" : "completed")
+        } else if command == .prepare || command == .restore {
+            // Direct preparation has verified the stopped installation.
+            report["shortcutFeedback"] = .string("completed")
         }
         if let cleanup = payload["localCleanup"] as? String {
             report["shortcutFeedback"] = .string("unconfirmed")

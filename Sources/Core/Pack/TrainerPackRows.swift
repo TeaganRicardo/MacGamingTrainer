@@ -83,7 +83,9 @@ struct TrainerPackRow: View {
         // SwiftUI may dismiss the native sheet before its button callback.
         .alert(row.confirmation.map { localization.string($0.title) } ?? "",
                isPresented: .constant(question != nil), presenting: question) { asked in
-            Button(localization.string(asked.intent.button)) { model.answerActionQuestion(asked.id, approved: true) }
+            Button(localization.string(asked.intent.button), role: asked.intent.role) {
+                model.answerActionQuestion(asked.id, approved: true)
+            }
             Button(localization.string("host.cancel"), role: .cancel) { model.answerActionQuestion(asked.id, approved: false) }
         } message: { _ in
             Text(row.confirmation.map { localization.string($0.message) } ?? "")
@@ -520,6 +522,7 @@ struct TrainerPackChoiceEditor: View {
         if case .input(let input, let reader, _) = part {
             if input.id == editor.searchInput {
                 TrainerPackInput(model: model, row: reader, input: input, role: .expanding)
+                    .trainerControlTarget(input.id)
             } else {
                 adjustment(input, reader: reader, actions: [])
             }
@@ -542,6 +545,7 @@ struct TrainerPackChoiceEditor: View {
                             }.fixedSize(horizontal: true, vertical: false)
                         } else { caption(input) }
                         TrainerPackInput(model: model, row: reader, input: input, role: .layoutAllocated)
+                            .trainerControlTarget(input.id)
                     case .action(let row): button(row, width: .compactRow)
                     }
                 }
@@ -568,6 +572,7 @@ struct TrainerPackChoiceEditor: View {
         return HStack(spacing: TrainerTheme.inlinePairSpacing) {
             caption(input)
             TrainerPackInput(model: model, row: reader, input: input, role: .compactValue, placeholderOnly: placeholderOnly)
+                .trainerControlTarget(input.id, active: !placeholderOnly)
             ForEach(actions) { button($0, width: .compactRow) }
         }
         .frame(minWidth: actions.isEmpty ? 0 : column, alignment: .trailing)
@@ -592,6 +597,7 @@ struct TrainerPackChoiceEditor: View {
             model.perform(row, intent: intent, generation: generation, keepingInputs: true)
         }
         .accessibilityIdentifier("trainer.action." + row.id)
+        .trainerControlTarget(row.id)
     }
 }
 
@@ -613,10 +619,12 @@ private struct TrainerPackPercentRow: View {
         let paired = row.pairedAction
         let actionGeneration = paired.map { model.controlGeneration($0.id) }
         let actionIssue = paired.flatMap(model.pairedIssue)
+        let newest = model.newestNumeric(row.id)
+        let hasOverride = newest.map { $0 != .null && (percent.reset == nil || $0.number != percent.reset) } ?? false
         TrainerPercentageSettingRow(
             title: localization.string(row.title), identifier: "trainer.percent.\(row.id)", icon: .declared(row.icon),
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
-            hasOverride: !reading.isEmpty, enabled: reason == nil,
+            hasOverride: hasOverride, enabled: reason == nil,
             nativeLabel: value == nil && model.reportedControl(row.id)?.value != .null ? "—" : localization.localized("host.percent.native"),
             resetLabel: localization.localized("host.control.reset"),
             probabilityHelp: reason ?? row.help.map { localization.string($0) } ?? "",
@@ -748,7 +756,7 @@ private struct TrainerPackMultiplierRow: View {
             valueID: multiplier.id, toggleID: row.id,
             percentPreset: multiplier.percent.field.editable(multiplier.preset),
             reset: multiplier.resetTitle.flatMap { label in multiplier.percent.reset.map { reset in
-                (localization.string(label, arguments: [localization.string(row.title)]), !editing && model.number(multiplier.id) != reset, {
+                (localization.string(label, arguments: [localization.string(row.title)]), !editing && model.newestNumeric(multiplier.id)?.number != reset, {
                     model.setMultiplier(multiplier, to: reset, title: row.title, generation: generation)
                     draft = nil
                 })

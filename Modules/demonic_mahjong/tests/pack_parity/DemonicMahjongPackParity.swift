@@ -236,7 +236,9 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
             journey.fail("missing collapsed coinMultiplier search destination")
         }
         model.expandedSections.remove("values")
-        search.reveal(multiplier, navigate: { _ in })
+        search.reveal(multiplier) { section, target, _ in
+            journey.require(section == "values" && target == "coinMultiplier", "search lost exact Mahjong metric destination")
+        }
         journey.require(model.expandedSections.contains("values"), "search did not expand collapsed values")
         model.expandedSections.remove("values")
     }

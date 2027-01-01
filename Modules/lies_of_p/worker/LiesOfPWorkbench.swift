@@ -219,8 +219,11 @@ extension LiesOfPObservation {
             let desired = settings[keyPath: factor.setting]
             let available = connected && eventCapabilities.contains(factor.capability)
             let actual = available ? self[keyPath: factor.reading] : nil
-            let readback: WorkbenchState.Readback = actual.map { .init(kind: .configured, value: .init(number: $0)) }
-                ?? .init(kind: .setting)
+            let readback: WorkbenchState.Readback = actual.map {
+                // Only the exact encoding of this requested native Float32
+                // coefficient is canonicalized, never a nearby real value.
+                .init(kind: .configured, value: .init(number: Double(Float(desired)) == $0 ? desired : $0))
+            } ?? .init(kind: .setting)
             let issue = eventIssue(factor.capability)
             controls[factor.id] = control(value: .init(number: desired), issue: issue, readback: readback)
             let locked = settings.factorLocks.contains(factor.capability)

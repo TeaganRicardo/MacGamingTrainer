@@ -154,12 +154,13 @@ def check_declared_read_ownership(root):
                     metricOwnerScope={"profile": {"token": f"{generation}:metric:profile:{profile}"}},
                     __trainerObservation=dict(generation=generation, revision=revision, retained=[]))
 
-    def status(before, generation, revision, count, command="status", outcome=None, profile=1, catalog_revision=1):
+    def status(before, generation, revision, count, command="status", outcome=None, profile=1, catalog_revision=1,
+               action_id="modal-observed"):
         request(command)
         state = observation(generation, revision, count, profile)
         state["catalogRevision"] = catalog_revision
         if outcome:
-            state["lastAction"] = dict(requestId="modal-observed", command="open_sell_traits", outcome=outcome)
+            state["lastAction"] = dict(requestId=action_id, command="open_sell_traits", outcome=outcome)
         frames.extend([[f"status:{before}", json.dumps(state)], ["ack", ""]])
 
     def catalog(generation, identifier, revision=1):
@@ -183,7 +184,8 @@ def check_declared_read_ownership(root):
     request("observe_status"); frames.append(["observe", json.dumps({"4242": "birth-A"})])
     status(2, "B", 3, 4, catalog_revision=2); catalog("B", "exact-B2", 2)
     status(3, "B", 4, 5, catalog_revision=2)
-    status(4, "B", 5, 5, "resource_status", catalog_revision=3); catalog("B", "exact-B3", 3)
+    status(4, "B", 5, 5, "resource_status", outcome="opened", catalog_revision=3, action_id="modal-refreshed")
+    catalog("B", "exact-B3", 3)
     select = dict(packGroup="pickup", selection="MoneyDrop",
                   selectionEvidence={"MoneyDrop": dict(command="spawn_reward", params={"reward": "MoneyDrop"},
                                                        generation="B", prior=3)})
@@ -210,6 +212,9 @@ def check_declared_read_ownership(root):
     assert workbenches[2]["notice"]["text"]["key"] == "hades2.receipt.failed"
     assert workbenches[2]["notice"]["tone"] == "warning"
     assert "notice" not in workbenches[3]
+    assert workbenches[-2]["notice"]["text"]["key"] == "hades2.receipt.opened"
+    assert workbenches[-2]["notice"]["tone"] == "success"
+    assert "notice" not in workbenches[-1]  # The later mutation cannot borrow the observed modal receipt.
     original, updated = reports[:7], reports[7:]
     first, passive, second, refreshed, other_profile, reset, replacement = [row["materials"]["resource"] for row in original]
     assert first["items"]["Leaf"]["value"] == 0 and first["catalog"]["items"]

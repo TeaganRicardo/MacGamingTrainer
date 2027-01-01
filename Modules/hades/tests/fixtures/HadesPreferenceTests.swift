@@ -628,7 +628,12 @@ final class HadesPreferenceTests: XCTestCase {
         let observed = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
         XCTAssertEqual(observed?["Gems"]?["binding"] as? [String: String], ["expectedResourceOwner": "loaded-save"])
         XCTAssertEqual(observed?["Gems"]?["locked"] as? Bool, true)
+        XCTAssertEqual(observed?["Gems"]?["active"] as? Bool, true)
         XCTAssertEqual(observed?["Gems"]?["value"] as? Double, 0)
+        receipt["resources"] = ["Gems": 1, "LockKeys": 3]
+        let pending = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
+        XCTAssertEqual(pending?["Gems"]?["locked"] as? Bool, true)
+        XCTAssertEqual(pending?["Gems"]?["active"] as? Bool, false)
         receipt["resourcesReady"] = false
         receipt["lastRuntimeObservation"] = ["resources": ["Gems": 0]]
         XCTAssertTrue(HadesPackReadings.permanentResources(receipt).isEmpty)
@@ -636,6 +641,7 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(previous?["Gems"]?["value"] as? Double, 0)
         XCTAssertEqual((previous?["Gems"]?["issue"] as? [String: String])?["key"], "hades.error.resourcesNotReady")
         XCTAssertNil(previous?["Gems"]?["locked"])
+        XCTAssertNil(previous?["Gems"]?["active"])
     }
 
     func testMetricLockReceiptsAndReleasePreserveTheConfiguredValue() throws {

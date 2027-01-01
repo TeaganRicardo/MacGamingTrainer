@@ -18,12 +18,6 @@ func pump(_ seconds: TimeInterval = 0.05) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
-func recordPhase(_ stage: String) {
-    guard let path = ProcessInfo.processInfo.environment["MGT_FIXTURE_PHASE_FILE"], !path.isEmpty else { return }
-    let line = "\(Date().timeIntervalSince1970) \(stage)\n"
-    try? line.write(to: URL(fileURLWithPath: path), atomically: true, encoding: .utf8)
-}
-
 func waitUntil(_ timeout: TimeInterval = 3.0, message: String, _ condition: () -> Bool) {
     recordPhase("wait: \(message)")
     let deadline = Date().addingTimeInterval(timeout)
@@ -498,7 +492,7 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     let warning = localization.localized("host.hotkeys.profileLayoutInvalid")
     var calls: [String] = []
     var exportReply: ((String?, Bool) -> Void)?
-    func sheet(_ entries: [TrainerProfileEntry] = []) -> some View {
+    func sheet(_ entries: [TrainerProfileEntry] = [], dismiss: @escaping () -> Void = {}) -> some View {
         TrainerProfileManagerView(
             labels: TrainerProfileManagerLabels(localization: localization, explanation: "Instructions"),
             entries: entries, busy: false, enabled: true, warning: warning,
@@ -509,7 +503,7 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
                     calls.append(action.rawValue + " " + id)
                     if action == .export { exportReply = done } else { done(nil, false) }
                 },
-                dismiss: {}
+                dismiss: dismiss
             )
         ).environmentObject(localization).trainerTheme(.standard)
     }
@@ -628,6 +622,58 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     waitUntil(message: "load exact saved profile") { calls.count == 4 }
     check(calls[2].utf8.elementsEqual(("save " + decomposed).utf8)
           && calls[3].utf8.elementsEqual(("load " + decomposed).utf8), "Saved and loaded profile names diverged")
+
+    // The actual native modal has a local name draft and no implicit Save.
+    let keyboardSheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
+    keyboardSheet.isReleasedWhenClosed = false
+    let keyboardHost = NSHostingView(rootView: sheet(dismiss: { window.endSheet(keyboardSheet) }))
+    keyboardSheet.contentView = keyboardHost
+    window.beginSheet(keyboardSheet)
+    defer { keyboardSheet.contentView = nil; keyboardSheet.close() }
+    func nameField(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        return view.subviews.lazy.compactMap(nameField).first
+    }
+    waitWindow(keyboardHost, message: "native Profile name sheet") {
+        window.attachedSheet === keyboardSheet && keyboardSheet.isVisible && nameField(keyboardHost) != nil
+    }
+    let field = nameField(keyboardHost)!
+    let callsBefore = calls
+    check(keyboardSheet.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
+          "Profile sheet does not use the shipped App appearance")
+    func typeName(_ value: String) {
+        check(keyboardSheet.makeFirstResponder(field), "could not edit real Profile field")
+        guard let editor = field.currentEditor() as? NSTextView else { fail("missing native Profile field editor") }
+        editor.selectAll(nil)
+        editor.insertText(value, replacementRange: editor.selectedRange())
+    }
+    typeName("Retained Name")
+    FixtureSheetGesture.returnKey.send(toSheetOf: window)
+    waitWindow(keyboardHost, message: "Return commits only the profile name field") {
+        window.attachedSheet === keyboardSheet && field.currentEditor() == nil && field.stringValue == "Retained Name"
+    }
+    FixtureSheetGesture.returnKey.send(toSheetOf: window)
+    pump()
+    check(window.attachedSheet === keyboardSheet && calls == callsBefore,
+          "Return outside the field saved or closed the Profile sheet")
+    typeName("Unsubmitted Name")
+    FixtureSheetGesture.parentClick.send(toSheetOf: window)
+    pump()
+    check(window.attachedSheet === keyboardSheet && (field.currentEditor()?.string ?? field.stringValue) == "Unsubmitted Name",
+          "blocked parent click discarded the Profile draft")
+    // Test field cancellation in a separate explicit editing episode; the
+    // native parent click may keep or resign the previous editor.
+    check(keyboardSheet.makeFirstResponder(nil), "could not settle the local Profile field")
+    check(field.stringValue == "Unsubmitted Name", "local Profile draft was discarded")
+    typeName("Discarded Edit")
+    FixtureSheetGesture.escape.send(toSheetOf: window)
+    waitWindow(keyboardHost, message: "Escape cancels only the active Profile name edit") {
+        window.attachedSheet === keyboardSheet && field.currentEditor() == nil && field.stringValue == "Unsubmitted Name"
+    }
+    FixtureSheetGesture.escape.send(toSheetOf: window)
+    waitUntil(message: "Escape outside editing dismisses the Profile sheet") { window.attachedSheet == nil }
+    check(calls == callsBefore, "keyboard navigation saved or loaded a profile")
 }
 
 @MainActor
@@ -765,6 +811,8 @@ struct Runner {
         guard raw.count >= 2 else { fail("expected subcommand") }
         switch raw[1] {
         case "text-field":
+            _ = NSApplication.shared
+            prepareNativeFixture()
             verifyWorkbenchSearchInput()
             verifyRetainedHostPages()
             verifySectionScrollInterruptions()
@@ -773,6 +821,8 @@ struct Runner {
             return
         case "game-set":
             guard raw.count >= 4 else { fail("expected python, worker") }
+            _ = NSApplication.shared
+            prepareNativeFixture()
             try verifyChangeableGameSet(python: URL(fileURLWithPath: raw[2]), worker: URL(fileURLWithPath: raw[3]))
             return
         case "lifecycle", "startup-crash":
@@ -787,7 +837,7 @@ struct Runner {
         recordPhase("startup.localization")
         let app = TestHostApplication.shared as! TestHostApplication
         app.setActivationPolicy(.accessory)
-        enableNativeAccessibility()
+        prepareNativeFixture()
         check(!NSApp.isActive, "Headless lifecycle fixture must start with NSApp.isActive == false")
 
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
@@ -1422,7 +1472,7 @@ struct Runner {
             let search = { query in catalog.search(query, localization) }
             var destinations: [String] = []
             let navigate = { (result: TrainerWorkbenchSearchCatalog.Result) in
-                catalog.reveal(result) { destinations.append($0) }
+                catalog.reveal(result) { section, _, _ in destinations.append(section) }
             }
             let presentation = TrainerWorkbenchSearchPresentation<String>()
             func present(_ query: String) {
@@ -1791,37 +1841,46 @@ struct Runner {
                     rootView: TrainerManagementGroups(
                         groups: TrainerManagementGroupSource(changes: ObservableObjectPublisher()) { catalog.groups })
                         .trainerTheme(.standard)
+                        .environmentObject(localization)
                 )
                 mgmtWindow.contentView = mgmtHost
                 mgmtWindow.orderBack(nil)
 
                 let allActions = catalog.groups.flatMap(\.actions)
-                waitWindow(mgmtHost, message: "management group buttons rendered") {
-                    allActions.allSatisfy { action in
-                        nativeAccessibilityControls(mgmtHost).contains {
-                            $0.role == "AXButton" && $0.identifier == "trainer.management.\(action.id)"
-                        }
+                let logIDs = ["log", "logHistory", "clearLogs"]
+                let maintenance = catalog.groups.first { $0.id == "maintenance" }!
+                check(maintenance.actions.filter { logIDs.contains($0.id) }.map(\.id) == logIDs
+                      && logIDs.allSatisfy { maintenance.pageTargetID(for: $0) == "management.log" },
+                      "log menu retired commands or lost their shared page target")
+                let pageActions = allActions.filter { !logIDs.contains($0.id) }
+                func node(_ id: String) -> NativeAccessibilityControl? {
+                    nativeAccessibilityControls(mgmtHost).first {
+                        $0.identifier == "trainer.management.\(id)"
+                            && ($0.role == "AXButton" || $0.role == "AXMenuButton")
                     }
                 }
-                for action in allActions {
-                    let ctrl = nativeAccessibilityControls(mgmtHost).first {
-                        $0.role == "AXButton" && $0.identifier == "trainer.management.\(action.id)"
-                    }!
+                waitWindow(mgmtHost, message: "management group buttons and compact log menu rendered") {
+                    pageActions.allSatisfy { node($0.id) != nil } && node("log")?.role == "AXMenuButton"
+                }
+                for action in pageActions {
+                    let ctrl = node(action.id)!
                     check(ctrl.label == action.title && ctrl.enabled == action.isEnabled,
                           "rendered management action \(action.id) label/enabled mismatch: label=\(String(describing: ctrl.label)) expected=\(action.title)")
                 }
-                let maintenanceIDs = ["log", "diagnostics", "logHistory", "clearLogs", "prepareSigning", "restoreSigning"]
-                func maintenanceFrames() -> [NSRect] {
-                    let nodes = nativeAccessibilityControls(mgmtHost)
-                    return maintenanceIDs.compactMap { id in
-                        nodes.first { $0.role == "AXButton" && $0.identifier == "trainer.management.\(id)" }?.frame
-                    }
-                }
+                check(node("logHistory") == nil && node("clearLogs") == nil,
+                      "low-frequency log actions are still separate page buttons")
+                let maintenanceIDs = ["log", "diagnostics", "prepareSigning", "restoreSigning"]
+                func maintenanceFrames() -> [NSRect] { maintenanceIDs.compactMap { node($0)?.frame } }
                 func sameRow(_ first: NSRect, _ second: NSRect) -> Bool {
-                    abs(first.midY - second.midY) < 2
+                    // The native Menu exposes its text's AX rect, not the
+                    // entire control. Its vertical span must still overlap
+                    // most of the shorter rect; separate rows are disjoint.
+                    let overlap = min(first.maxY, second.maxY) - max(first.minY, second.minY)
+                    return overlap > min(first.height, second.height) / 2
                 }
                 let wide = maintenanceFrames()
-                check(wide.count == maintenanceIDs.count && wide.allSatisfy { sameRow($0, wide[0]) },
+                check(wide.count == maintenanceIDs.count && wide.allSatisfy { sameRow($0, wide[0]) }
+                      && zip(wide, wide.dropFirst()).allSatisfy { $0.maxX <= $1.minX },
                       "maintenance has forced rows despite ample space in \(language): \(wide)")
 
                 mgmtWindow.setContentSize(NSSize(width: 355, height: 420))
@@ -1832,12 +1891,44 @@ struct Runner {
                 let narrow = maintenanceFrames()
                 check(sameRow(narrow[0], narrow[1]),
                       "narrow maintenance stacked actions that still fit together in \(language): \(narrow)")
+                check(sameRow(node("refreshStatus")!.frame, node("disableAll")!.frame),
+                      "frequent connection and Disable All controls no longer share the first row")
                 check(zip(wide, narrow).allSatisfy { abs($0.width - $1.width) < 2 },
                       "narrow maintenance compressed button labels in \(language): \(narrow)")
                 for (first, second) in zip(narrow, narrow.dropFirst()) {
                     check(sameRow(first, second) ? first.maxX <= second.minX : first.minY >= second.maxY,
                           "maintenance controls overlapped or changed order in \(language): \(narrow)")
                 }
+
+                // Exercise the actual merged native menu, not replacement model handlers.
+                func popup(_ view: NSView) -> NSPopUpButton? {
+                    if let popup = view as? NSPopUpButton { return popup }
+                    return view.subviews.lazy.compactMap(popup).first
+                }
+                mgmtWindow.makeKeyAndOrderFront(nil)
+                guard let logs = popup(mgmtHost), let menu = logs.menu else { fail("missing native Logs menu") }
+                for kind in [TrainerManagementAction.Common.log, .logHistory, .clearLogs] {
+                    let itemTitle = localization.localized(kind.titleKey)
+                    var used = false
+                    let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: menu, queue: .main) { notification in
+                        MainActor.assumeIsolated {
+                            guard let tracking = notification.object as? NSMenu else { return }
+                            RunLoop.main.perform(inModes: [.eventTracking]) {
+                                MainActor.assumeIsolated {
+                                    defer { tracking.cancelTrackingWithoutAnimation() }
+                                    guard let index = tracking.items.firstIndex(where: { $0.title == itemTitle }) else { return }
+                                    tracking.performActionForItem(at: index)
+                                    used = true
+                                }
+                            }
+                        }
+                    }
+                    logs.performClick(nil)
+                    NotificationCenter.default.removeObserver(observer)
+                    check(used, "could not invoke native log menu action")
+                }
+                check(fired == logIDs, "log menu action routing changed: \(fired)")
+                fired.removeAll()
 
                 let mgmtSaveBtn = nativeAccessibilityControls(mgmtHost).first {
                     $0.role == "AXButton" && $0.identifier == "trainer.management.saveManagement"

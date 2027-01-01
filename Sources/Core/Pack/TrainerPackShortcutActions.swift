@@ -105,10 +105,9 @@ extension TrainerPackModel {
             guard self.services.session.acceptsCurrentReply(reply) else { retired = true; return }
             if let failure = reply.failure { failed(failure); return }
             guard self.acceptsWorkbenchReceipt(reply) else { return }
-            let report = reply.result?[WorkbenchState.payloadKey] as? [String: Any]
-            confirmed = WorkbenchState.ShortcutFeedback.confirm(report,
-                controlID: id, expectedToggle: expectedToggle, independent: reply.isIndependentTargetReply,
-                awaitingRuntime: self.following.runtimeReadiness != nil)
+            confirmed = self.receiptFeedback(reply, expecting: expectedToggle.map {
+                .toggle(id, expected: $0)
+            } ?? .action)
         }
         let feedback: (Bool) -> Void = { [weak self] success in
             guard let self, !retired, owner == self.services.targetObservation else { return }
@@ -160,7 +159,7 @@ extension TrainerPackModel {
                 // The first tap can save a deferred target, but only an
                 // effective receipt permits a successful notice and the next held step.
                 let valid = success && reportedSpeed != nil && confirmed == .completed
-                if valid, let speed = reportedSpeed {
+                if valid, let speed = reportedSpeed, self.state?.notice == nil {
                     self.services.feedback.present("host.hotkeys.speedTarget",
                                                    arguments: [row.speedField.display(speed)], tone: .success)
                 }

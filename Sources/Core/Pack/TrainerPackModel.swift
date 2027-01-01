@@ -119,6 +119,15 @@ final class TrainerPackModel: TrainerHostModel {
 
     private let pendingToggles = TrainerPackFields<TrainerDesiredIntents<Bool>>()
     private var pendingSpeed: TrainerDesiredIntents<Double>?
+    // Keep the newest admitted value for de-duplication and Reset. The field
+    // itself continues to display the last observed reading, not this intent.
+    private let pendingNumeric = TrainerPackFields<TrainerDesiredIntents<BackendValue?>>()
+    private struct ResourceIntentKey: Hashable {
+        let editor: String
+        let item: Data
+    }
+    private var pendingResourceValues: [ResourceIntentKey: TrainerDesiredIntents<BackendValue?>] = [:]
+    private var pendingResourceLocks: [ResourceIntentKey: TrainerDesiredIntents<Bool>] = [:]
     /// Native edits always belong to the exact observed scope. An explicit
     /// awaiting grant only authorizes a local draft until the first actual
     /// owner returns the same token in a fresh, admissible receipt.
@@ -790,6 +799,9 @@ final class TrainerPackModel: TrainerHostModel {
     func retireEdits(keepingAwaiting: Bool = false) {
         pendingToggles.replace(with: [:])
         pendingSpeed = nil
+        pendingNumeric.replace(with: [:])
+        pendingResourceValues = [:]
+        pendingResourceLocks = [:]
         retirePendingMetricIntents(keepingAwaiting: keepingAwaiting)
         resourceRefreshes = [:]
         drafts.replace(with: [:])
@@ -875,7 +887,6 @@ final class TrainerPackModel: TrainerHostModel {
                 DispatchQueue.main.async { [weak self] in self?.flushPendingMetricIntents(after: reply) }
             } else {
                 metricReceipt = nil
-                if reply.success, reply.announceSuccess { services.feedback.suppressNextStatus() }
             }
             if let notice = state?.notice, !unreadableState {
                 let tone: TrainerFeedbackTone = switch notice.tone {
@@ -894,6 +905,53 @@ final class TrainerPackModel: TrainerHostModel {
     /// A transport-successful reply is not necessarily an admissible complete workbench receipt.
     func acceptsWorkbenchReceipt(_ reply: BackendReply) -> Bool {
         reply.success && services.session.acceptsCurrentReply(reply) && acceptedWorkbenchReceiptID == reply.requestID
+    }
+
+    func receiptFeedback(_ reply: BackendReply, expecting expectation: WorkbenchState.ReceiptExpectation) -> WorkbenchState.ShortcutFeedback {
+        guard acceptsWorkbenchReceipt(reply) else { return .unconfirmed }
+        let evidence: WorkbenchState.ReceiptExpectation
+        if case .action = expectation, commands.rule(for: reply.command)?.pureObservation == true { evidence = .observation }
+        else { evidence = expectation }
+        let result = reply.result
+        return evidence.confirm(result?[WorkbenchState.payloadKey] as? [String: Any],
+            independent: reply.isIndependentTargetReply, awaitingRuntime: following.runtimeReadiness != nil,
+            profileResult: result)
+    }
+
+    private func presentOperationFeedback(_ reply: BackendReply, expecting expectation: WorkbenchState.ReceiptExpectation,
+                                          announceSuccess: Bool) {
+        let outcome = receiptFeedback(reply, expecting: expectation)
+        if acceptsWorkbenchReceipt(reply), let notice = state?.notice {
+            // Keep specific warnings and action/observation notices. A
+            // positive notice cannot turn a contradictory typed receipt into
+            // success (a compatible older Pack may report another action).
+            if outcome != .unconfirmed || notice.tone == .warning { return }
+            switch expectation {
+            case .action, .observation: return
+            case .value, .resource, .toggle, .speed, .profile: break
+            }
+        }
+        if !announceSuccess {
+            // The speed field and a custom metric notice may present their
+            // own confirmed value. An unconfirmed edit still needs a warning.
+            switch expectation {
+            case .speed: guard outcome == .deferred || outcome == .unconfirmed else { return }
+            case .value, .resource, .toggle: guard outcome == .unconfirmed else { return }
+            case .action, .observation, .profile: return
+            }
+        }
+        if case .profile = expectation, outcome == .completed || outcome == .deferred {
+            services.feedback.present("host.profile.notice.loaded", tone: outcome == .completed ? .success : .information)
+            return
+        }
+        switch outcome {
+        case .completed, .enabled, .disabled:
+            services.feedback.present("host.backend.notice.completed", tone: .success)
+        case .deferred:
+            services.feedback.present("host.backend.notice.deferred", tone: .information)
+        case .unconfirmed:
+            services.feedback.present("host.backend.notice.unconfirmed", tone: .warning)
+        }
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
@@ -921,7 +979,7 @@ final class TrainerPackModel: TrainerHostModel {
                 if raw["value"] is NSNull { next.controls[id]!.value = .null }
                 let control = next.controls[id]!
                 if let readback = control.readback, let value = readback.value,
-                   readback.kind != .configured || value.numberText == nil {
+                   (readback.kind != .configured && readback.kind != .coefficient) || value.numberText == nil {
                     throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "invalid reported coefficient for \(id)"))
                 }
                 if [control.ceiling, control.minimum, control.maximum].compactMap({ $0 }).contains(where: { $0.numberText == nil }) {
@@ -975,6 +1033,9 @@ final class TrainerPackModel: TrainerHostModel {
             let retainedSelections = connectedChanged ? [:] : ownerRetainedSelections(in: next)
             var retiredEditors = Set<String>()
             if connectedChanged {
+                pendingNumeric.replace(with: [:])
+                pendingResourceValues = [:]
+                pendingResourceLocks = [:]
                 retirePendingMetricIntents(keepingAwaiting: acceptingMetricGrants)
                 drafts.replace(with: [:])
                 searches.replace(with: [:])
@@ -1010,6 +1071,7 @@ final class TrainerPackModel: TrainerHostModel {
                             if retiredEditors.insert(editor.id).inserted {
                                 for row in editor.rows {
                                     bindingRevisions.advance(row.id)
+                                    pendingNumeric[row.id] = nil
                                     dropDrafts(of: row.id)
                                 }
                                 for input in editor.inputs where input.preference == nil {
@@ -1020,6 +1082,7 @@ final class TrainerPackModel: TrainerHostModel {
                             let owner = declaredRows.first { $0.inputs.contains { $0.id == id } }?.id ?? id
                             bindingRevisions.advance(owner)
                             pendingToggles[owner] = nil
+                            pendingNumeric[owner] = nil
                             if owner == speedRow?.id { pendingSpeed = nil }
                             dropDrafts(of: owner)
                         }
@@ -1038,6 +1101,8 @@ final class TrainerPackModel: TrainerHostModel {
                     (old == nil) != (new == nil) ||
                     before?.issue != after?.issue {
                     bindingRevisions.advance(editor.id)
+                    pendingResourceValues = pendingResourceValues.filter { $0.key.editor != editor.id }
+                    pendingResourceLocks = pendingResourceLocks.filter { $0.key.editor != editor.id }
                 }
                 for item in Set(old?.items.keys.map { $0 } ?? []).union(new?.items.keys.map { $0 } ?? []) {
                     let previous = old?.items[item], current = new?.items[item]
@@ -1048,6 +1113,9 @@ final class TrainerPackModel: TrainerHostModel {
                         !WorkbenchState.Control.sameBinding(previous?.binding, current?.binding) ||
                         (previous?.value == nil) != (current?.value == nil) {
                         resourceRevisions[editor.id, default: [:]][item, default: 0] &+= 1
+                        let key = ResourceIntentKey(editor: editor.id, item: Data(item.utf8))
+                        pendingResourceValues[key] = nil
+                        pendingResourceLocks[key] = nil
                     }
                 }
             }
@@ -1143,6 +1211,8 @@ final class TrainerPackModel: TrainerHostModel {
             state?.controls[editor.id]?.binding = nil
             bindingRevisions.advance(editor.id)
         }
+        pendingResourceValues = [:]
+        pendingResourceLocks = [:]
         resourceRefreshes = [:]
     }
 
@@ -1311,19 +1381,42 @@ final class TrainerPackModel: TrainerHostModel {
     func setResource(_ editor: GamePackWorkbench.ResourceEditor, item: String, to value: Double, generation: UInt64) {
         guard editor.count.bounds(capacity: nil)?.contains(value) == true,
               !editor.count.whole || value.rounded() == value else { return }
-        changeResource(editor, item: item, value: BackendValue(number: value).foundation, lock: false, generation: generation) {
-            $0?.value?.number?.bitPattern != value.bitPattern
-        }
+        let key = ResourceIntentKey(editor: editor.id, item: Data(item.utf8))
+        let observed = resourceReading(editor, item: item)?.value
+        let expected = BackendValue(number: value)
+        guard !Self.sameNumericValue(pendingResourceValues[key]?.visible ?? observed, expected) else { return }
+        let followsEdit = pendingResourceValues[key] != nil
+        let request = TrainerDesiredIntents.enqueue(expected, in: &pendingResourceValues[key], acknowledged: observed)
+        changeResource(editor, item: item, value: expected, lock: false, generation: generation,
+                       when: { followsEdit || !Self.sameNumericValue($0?.value, expected) },
+                       completion: { [weak self] _ in
+            if let self { TrainerDesiredIntents.settle(request, in: &self.pendingResourceValues[key]) }
+        })
+    }
+
+    func resourceLockPresentation(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> TrainerFeaturePresentation {
+        let reading = resourceReading(editor, item: item)
+        let key = ResourceIntentKey(editor: editor.id, item: Data(item.utf8))
+        return .init(acknowledged: reading?.locked == true, pending: pendingResourceLocks[key],
+                     supported: reading?.locked != nil, connected: connected, observedActive: reading?.active == true,
+                     canActivate: connected, unavailableReason: resourceIssue(editor, item: item, lock: true))
     }
 
     func toggleResourceLock(_ editor: GamePackWorkbench.ResourceEditor, item: String, locked: Bool, generation: UInt64) {
-        changeResource(editor, item: item, value: !locked, lock: true, generation: generation) { $0?.locked == locked }
+        let key = ResourceIntentKey(editor: editor.id, item: Data(item.utf8))
+        guard pendingResourceLocks[key] == nil else { return }
+        let request = TrainerDesiredIntents.enqueue(!locked, in: &pendingResourceLocks[key], acknowledged: locked)
+        changeResource(editor, item: item, value: .bool(!locked), lock: true, generation: generation, when: { $0?.locked == locked },
+                       completion: { [weak self] _ in
+            if let self { TrainerDesiredIntents.settle(request, in: &self.pendingResourceLocks[key]) }
+        })
     }
 
     /// A queued resource action keeps its exact owner and required reading,
     /// whether it edits the amount or toggles the lock.
-    private func changeResource(_ editor: GamePackWorkbench.ResourceEditor, item: String, value: Any,
-                                lock: Bool, generation: UInt64, when matches: @escaping (WorkbenchState.ResourceItem?) -> Bool) {
+    private func changeResource(_ editor: GamePackWorkbench.ResourceEditor, item: String, value: BackendValue,
+                                lock: Bool, generation: UInt64, when matches: @escaping (WorkbenchState.ResourceItem?) -> Bool,
+                                completion: @escaping (Bool) -> Void) {
         func admitted(_ model: TrainerPackModel, afterBarrier: Bool) -> Bool {
             let current = lock ? model.resourceLockGeneration(editor, item: item) : model.resourceGeneration(editor, item: item)
             return generation == current && model.resourceIssue(editor, item: item, lock: lock, afterBarrier: afterBarrier) == nil
@@ -1331,13 +1424,14 @@ final class TrainerPackModel: TrainerHostModel {
         }
         let action = lock ? editor.lock : editor.action
         guard admitted(self, afterBarrier: true), let action,
-              var params = resourceParameters(editor, item: item, action: action) else { return }
+              var params = resourceParameters(editor, item: item, action: action) else { completion(false); return }
         let request = action.request(connected: connected)
-        params[request.valueParam!] = value
-        send(request.command, params: params, operation: editor.title, interaction: lock ? .barrier : .queuedEdit, canDispatch: { [weak self] in
+        params[request.valueParam!] = value.foundation
+        send(request.command, params: params, operation: editor.title, interaction: lock ? .barrier : .queuedEdit,
+             receiptExpectation: .resource(editor.id, item: item, expected: value, lock: lock), canDispatch: { [weak self] in
             guard let self, !self.following.ending else { return false }
             return admitted(self, afterBarrier: false)
-        })
+        }, completion: completion)
     }
 
     private func refreshResources() {
@@ -1913,7 +2007,7 @@ final class TrainerPackModel: TrainerHostModel {
                                   failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         let request = TrainerDesiredIntents.enqueue(desired, in: &pendingToggles[id], acknowledged: acknowledged)
         send(action, with: binding(id), value: desired, operation: title, interaction: .queuedEdit,
-             canDispatch: canDispatch, reply: reply, failed: failed, completion: { [weak self] success in
+             receiptExpectation: .toggle(id, expected: desired), canDispatch: canDispatch, reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
@@ -2011,7 +2105,7 @@ final class TrainerPackModel: TrainerHostModel {
     func select(_ choice: String, in row: Row, generation: UInt64) {
         guard canSelect(choice, in: row, generation: generation), unavailableReason(row) == nil else { return }
         send(row.action, with: binding(row.id), value: choice, operation: row.title,
-             canDispatch: { [weak self] in self?.canSelect(choice, in: row, generation: generation) == true })
+             receiptExpectation: .value(row.id, expected: .string(choice)), canDispatch: { [weak self] in self?.canSelect(choice, in: row, generation: generation) == true })
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
@@ -2053,19 +2147,22 @@ final class TrainerPackModel: TrainerHostModel {
     }
     func resetNative(_ row: Row, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         guard generation == controlGeneration(row.id), case .percent(let percent) = row.kind,
-              percent.resetsToNative, unavailableReason(row) == nil, state?.controls[row.id]?.value != .null else { completion?(false); return }
-        send(row.action, with: binding(row.id), value: NSNull(), operation: row.title, interaction: .queuedEdit,
-             canDispatch: checkBinding(row.id, generation: generation, reading: .number), reply: reply, completion: completion)
+              percent.resetsToNative, unavailableReason(row) == nil else { completion?(false); return }
+        // A same-owner earlier edit may install an override before this clear.
+        // Without one, a refresh that already restored native remains a no-op.
+        let reading: RequiredReading = pendingNumeric[row.id] == nil ? .number : .numberOrNative
+        sendValueIntent(row.id, row.action, value: .null, operation: row.title,
+                        canDispatch: checkBinding(row.id, generation: generation, reading: reading),
+                        reply: reply, completion: completion)
     }
     func pairedIssue(_ paired: GamePackWorkbench.PairedAction) -> TrainerTextToken? {
-        if following.ending { return .busy }
+        if following.ending || status.busy || !services.session.hasNothingPending { return .busy }
         return unavailableReason(paired.id, paired.action, hasReading: true)
     }
     func performPaired(_ paired: GamePackWorkbench.PairedAction, generation: UInt64, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         // Every Generate entry point uses the last confirmed probability;
         // a pending request could replace it before this action executes.
-        guard generation == controlGeneration(paired.id), pairedIssue(paired) == nil,
-              services.session.hasNothingPending else { completion?(false); return }
+        guard generation == controlGeneration(paired.id), pairedIssue(paired) == nil else { completion?(false); return }
         send(paired.action, with: binding(paired.id), operation: paired.button, reply: reply, failed: failed, completion: completion)
     }
     func commitPairedProbability(_ row: Row, value: BackendValue, generation: UInt64,
@@ -2081,11 +2178,12 @@ final class TrainerPackModel: TrainerHostModel {
         let receipt: (BackendReply) -> Void = { [weak self] reply in
             guard let self, !self.following.ending, self.acceptsWorkbenchReceipt(reply),
                   self.services.session.canCommitEdit(after: reply),
-                  self.services.targetObservation == target,
-                  let report = reply.result?[WorkbenchState.payloadKey] as? [String: Any],
-                  let controls = report["controls"] as? [String: [String: Any]],
-                  let raw = controls[row.id]?["value"], let returned = try? BackendValue(raw),
-                  value == .null ? returned == .null : value.number != nil && returned.number == value.number else { return }
+                  self.services.targetObservation == target else { return }
+            // The next Generate uses a proven exact saved probability, not
+            // an already-applied game effect. The shared classifier accepts a
+            // durable setting but rejects a missing/mismatched/unknown receipt.
+            let outcome = self.receiptFeedback(reply, expecting: .value(row.id, expected: value))
+            guard outcome == .completed || outcome == .deferred else { return }
             confirmed = reply
         }
         let follow: (Bool) -> Void = { [weak self] success in
@@ -2203,7 +2301,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         if case .percent(let percent) = edit.bounds {
             if let feedback = edit.receiptFeedback {
-                guard number(metric.id)?.bitPattern != value.bitPattern else { completion?(false); return }
+                guard !Self.sameNumericValue(newestNumeric(metric.id), BackendValue(number: value)) else { completion?(false); return }
                 let owner = binding(metric.id), live = connected
                 let target = services.targetObservation
                 let current: () -> Bool = { [weak self] in
@@ -2223,10 +2321,12 @@ final class TrainerPackModel: TrainerHostModel {
                         waitingNotice = self.services.feedback.notice?.id
                     }, reply: { [weak self] result in
                         reply?(result)
-                        guard let self, current(), self.acceptsWorkbenchReceipt(result),
-                              !live || !result.isIndependentTargetReply,
-                              self.number(metric.id) == value else { return }
-                        self.services.feedback.present(notice(live ? feedback.applied : feedback.saved), tone: .success)
+                        guard let self, current() else { return }
+                        let confirmed = self.receiptFeedback(result, expecting: .value(metric.id, expected: BackendValue(number: value)))
+                        if confirmed == .completed || confirmed == .deferred {
+                            self.services.feedback.present(notice(confirmed == .completed ? feedback.applied : feedback.saved),
+                                                           tone: confirmed == .completed ? .success : .information)
+                        }
                     }, completion: { [weak self] success in
                         if let waitingNotice { self?.services.feedback.dismiss(waitingNotice) }
                         completion?(success)
@@ -2306,7 +2406,8 @@ final class TrainerPackModel: TrainerHostModel {
         let edit = reportingCancelledEdit(row.id, check: checkBinding(row.id, generation: generation, reading: .number), failed: failed)
         // The slider already shows the outcome of each step.
         send(row.action, with: binding(row.id), value: BackendValue(number: value).foundation, operation: row.title,
-             interaction: .queuedEdit, announceSuccess: false, canDispatch: edit.check,
+             interaction: .queuedEdit, announceSuccess: false,
+             receiptExpectation: .speed(row.id, requested: value, singlePrecision: workbench.shortcuts?.speedPrecision == .float32), canDispatch: edit.check,
              reply: reply, failed: edit.failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingSpeed) }
@@ -2320,12 +2421,38 @@ final class TrainerPackModel: TrainerHostModel {
     private func set(_ id: String, _ action: Action, to value: Double, operation: String,
                      announceSuccess: Bool = true, canDispatch: (() -> Bool)? = nil, started: (() -> Void)? = nil,
                      reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
-        guard number(id)?.bitPattern != value.bitPattern else { completion?(false); return }
         // Deferred and pre-entry edits supply their own owner checks.
         let check = canDispatch ?? checkBinding(id, generation: controlGeneration(id), reading: .number)
-        send(action, with: binding(id), value: BackendValue(number: value).foundation, operation: operation,
-             interaction: .queuedEdit, announceSuccess: announceSuccess, canDispatch: check, started: started,
-             reply: reply, failed: failed, completion: completion)
+        sendValueIntent(id, action, value: BackendValue(number: value), operation: operation,
+                        announceSuccess: announceSuccess, canDispatch: check, started: started,
+                        reply: reply, failed: failed, completion: completion)
+    }
+
+    func newestNumeric(_ id: String) -> BackendValue? {
+        if let pending = pendingNumeric[id] { return pending.visible }
+        return reportedControl(id)?.value
+    }
+
+    private static func sameNumericValue(_ reading: BackendValue?, _ requested: BackendValue) -> Bool {
+        if requested == .null { return reading == .null }
+        guard let expected = requested.number else { return false }
+        return reading?.number?.bitPattern == expected.bitPattern
+    }
+
+    private func sendValueIntent(_ id: String, _ action: Action, value: BackendValue, operation: String,
+                                 announceSuccess: Bool = true, canDispatch: (() -> Bool)?, started: (() -> Void)? = nil,
+                                 reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil,
+                                 completion: ((Bool) -> Void)? = nil) {
+        guard !Self.sameNumericValue(newestNumeric(id), value) else { completion?(false); return }
+        let edit = reportingCancelledEdit(id, check: canDispatch ?? { true }, failed: failed)
+        let relative = metrics.contains(where: { $0.id == id && $0.relative != nil })
+        let request = TrainerDesiredIntents.enqueue(value, in: &pendingNumeric[id], acknowledged: reportedControl(id)?.value)
+        send(action, with: binding(id), value: value.foundation, operation: operation,
+             interaction: .queuedEdit, announceSuccess: announceSuccess, receiptExpectation: .value(id, expected: value, relative: relative),
+             canDispatch: edit.check, started: started, reply: reply, failed: edit.failed, completion: { [weak self] success in
+                 if let self { TrainerDesiredIntents.settle(request, in: &self.pendingNumeric[id]) }
+                 completion?(success)
+             })
     }
 
     func binding(_ id: String) -> BackendFields { reportedControl(id)?.binding ?? [:] }
@@ -2334,6 +2461,7 @@ final class TrainerPackModel: TrainerHostModel {
     func send(
         _ action: Action, with fields: BackendFields = [:], value: Any? = nil, inputs: [String: Any] = [:], operation: String,
         interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
+        receiptExpectation: WorkbenchState.ReceiptExpectation = .action,
         canDispatch: (() -> Bool)? = nil, started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
@@ -2345,7 +2473,7 @@ final class TrainerPackModel: TrainerHostModel {
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
         send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess,
-             canDispatch: canDispatch, started: started, reply: reply, failed: failed, completion: { [weak self] in
+             receiptExpectation: receiptExpectation, canDispatch: canDispatch, started: started, reply: reply, failed: failed, completion: { [weak self] in
             // Its own answer already says whether the game was ready.
             if connects { self?.following.connects = false }
             completion?($0)
@@ -2355,7 +2483,8 @@ final class TrainerPackModel: TrainerHostModel {
     /// Every command that reads or changes what the page shows answers with the complete state.
     func send(
         _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
-        announceSuccess: Bool = true, coalesceKey: String? = nil, canDispatch: (() -> Bool)? = nil,
+        announceSuccess: Bool = true, receiptExpectation: WorkbenchState.ReceiptExpectation = .action,
+        coalesceKey: String? = nil, canDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let replyCallback = reply
@@ -2367,7 +2496,7 @@ final class TrainerPackModel: TrainerHostModel {
             && command != workbench.session.localDisableAll?.request(connected: connected).command
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
-            interaction: interaction, coalesceKey: coalesceKey, announceSuccess: announceSuccess,
+            interaction: interaction, coalesceKey: coalesceKey, announceSuccess: false,
             canDispatch: canDispatch, started: { [weak self] in
                 if let self, self.pendingLocalDisableAll, newDesiredIntent {
                     self.pendingLocalDisableAll = false
@@ -2401,6 +2530,9 @@ final class TrainerPackModel: TrainerHostModel {
                               }) else { return }
                         self.refresh()
                     }
+                }
+                if let self, reply.success, self.services.session.acceptsCurrentReply(reply) {
+                    self.presentOperationFeedback(reply, expecting: receiptExpectation, announceSuccess: announceSuccess)
                 }
                 replyCallback?(reply)
             },

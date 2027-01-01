@@ -516,8 +516,17 @@ extension MountedPackParity {
         wait("native sheet protects its unsent draft") { save.hasUnsavedDrafts }
         var quitApproved: Bool?
         context.toolWindows.approveApplicationClose(keeping: [:]) { quitApproved = $0 != nil }
-        wait("close approval requires a typed-draft decision") { save.confirmingClose }
-        answer("host.saveEditor.discardPrompt.keep", on: sheet)
+        wait("close approval requires a typed-draft decision") {
+            save.confirmingClose && sheet.attachedSheet?.isVisible == true
+        }
+        let discardAlert = sheet.attachedSheet!
+        require(discardAlert.defaultButtonCell?.title != localization.string("host.saveEditor.discardPrompt.discard"),
+                "Discard Changes became the native default")
+        FixtureSheetGesture.returnKey.send(toSheetOf: sheet)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        require(sheet.attachedSheet === discardAlert && save.confirmingClose && quitApproved == nil,
+                "Return silently resolved the unsaved-document decision")
+        FixtureSheetGesture.escape.send(toSheetOf: sheet)
         wait("quit refusal keeps original native typed sheet and draft") {
             quitApproved == false && !save.confirmingClose && tool.attachedSheet === sheet &&
                 sheet.firstResponder === invalid && invalid.selectedRange() == selection && invalid.string == "invalid JSON draft"
@@ -777,6 +786,49 @@ extension MountedPackParity {
         viewport.reflectScrolledClipView(viewport.contentView)
     }
 
+    /// Exercise the actual Pack declaration, section reveal and native scroll
+    /// destination for a later metric rather than a synthetic search result.
+    func checkGlobalSearchDestination(_ context: TrainerPackContext) {
+        let model = context.model
+        guard let section = model.workbench.sections.first(where: { section in
+            section.groups.contains { if case .metrics(_, true, _) = $0 { return true }; return false }
+        }), let metric = section.groups.flatMap({ group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let metrics, true, _) = group { return metrics }
+            return []
+        }).last(where: { $0.edit != nil && $0.style != .clock }),
+        let catalog = context.resolvedWorkbenchSearch(localization: localization) else {
+            fail("missing expandable search destination")
+        }
+        let expanded = model.expandedSections
+        let title = localization.string(metric.title)
+        let fieldID = switch metric.style {
+        case .vital: title + ".current"
+        case .count: title
+        case .percent, .stat, .clock: "trainer.metric." + metric.id
+        }
+        let result = catalog.search(title, localization).first { $0.id == "control." + metric.id }
+        require(result?.targetID == metric.id && result?.sectionID == section.id,
+                "search omitted the actual declared metric destination")
+        catalog.query.wrappedValue = title
+        catalog.reveal(result!) { sectionID, control, fallback in
+            context.navigation.navigate(to: sectionID, control: control, fallback: fallback)
+        }
+        wait("search opens and locates the late metric " + metric.id) {
+            guard let field = self.field(fieldID), let clip = field.enclosingScrollView?.contentView else { return false }
+            return context.navigation.selection == section.id && model.expandedSections.contains(section.id)
+                && clip.bounds.minY > 150 && !field.visibleRect.isEmpty
+        }
+        require(catalog.query.wrappedValue.isEmpty, "search query remained after navigation")
+        // The original field is hidden again when restoring the disclosure.
+        // Observe the persistent viewport, not a disappearing native field.
+        guard let clip = field(fieldID)?.enclosingScrollView?.contentView else { fail("search viewport disappeared") }
+        model.expandedSections = expanded
+        context.navigation.navigate(to: section.id)
+        wait("section navigation returns after exact-control search") {
+            clip.bounds.minY < 150
+        }
+    }
+
     static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerPackContext,
                                       localization: TrainerLocalizationStore, alternate: TrainerPresentationLanguage,
                                       expected: [String]) {
@@ -791,7 +843,10 @@ extension MountedPackParity {
             precondition(search.search(localization.string(action.searchTitleKey!, language: alternate), localization)
                 .contains { $0.id == result.id })
             search.query.wrappedValue = result.title
-            search.reveal(result, navigate: { precondition($0 == "management") })
+            let group = context.managementGroups(localization: localization).first { $0.actions.contains(where: { $0.id == action.id }) }!
+            let expectedTarget = group.pageTargetID(for: action.id)
+            precondition(result.targetID == expectedTarget)
+            search.reveal(result, navigate: { section, target, _ in precondition(section == "management" && target == expectedTarget) })
             precondition(search.query.wrappedValue.isEmpty && context.model.state == baseline && !context.session.currentStatus.busy)
         }
     }
@@ -1148,7 +1203,7 @@ struct FourPackParityJourney {
     @MainActor static func main() throws {
         guard CommandLine.arguments.count >= 3 else { throw CocoaError(.fileReadUnknown) }
         NSApplication.shared.setActivationPolicy(.accessory)
-        enableNativeAccessibility()
+        prepareNativeFixture()
         let scope = CommandLine.arguments[2]
         let home = URL(fileURLWithPath: CommandLine.arguments[1])
         if scope == "compatibility-upgrade" {
@@ -1210,6 +1265,7 @@ struct FourPackParityJourney {
             journey.checkStandardPackBaseline(context)
             journey.checkMetricValues(context.model)
             journey.checkNarrowControls(context.model)
+            journey.checkGlobalSearchDestination(context)
             journey.mark("journey begins")
             try autoreleasepool { try entry.run(journey) }
             journey.reportLayouts()

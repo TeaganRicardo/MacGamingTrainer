@@ -104,7 +104,7 @@ enum DeadCellsPackOfflineNumeric {
                 let saved = localization.string("deadcells.multiplierReceipt.saved", arguments: [expectedTitle, "100%"])
                 let events = Array(notices.dropFirst(mark))
                 guard let waiting = events.firstIndex(where: { $0.tone == .information && localization.string($0.text) == pending }),
-                      let confirmed = events.firstIndex(where: { $0.tone == .success && localization.string($0.text) == saved }),
+                      let confirmed = events.firstIndex(where: { $0.tone == .information && localization.string($0.text) == saved }),
                       waiting < confirmed else { preconditionFailure("Lost per-multiplier pending/saved feedback: " + id) }
                 enter(invalid, at: metricID(id))
                 let error = localization.string("deadcells.error." + id + "Range")

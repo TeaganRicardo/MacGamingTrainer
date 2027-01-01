@@ -678,7 +678,7 @@ struct DeclaredPackJourney {
     @MainActor
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.accessory)
-        enableNativeAccessibility()
+        prepareNativeFixture()
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
         localization.language = .en
         var log: [String] = []
@@ -833,7 +833,9 @@ struct DeclaredPackJourney {
         }
         model.set(health, to: 75, generation: model.controlGeneration(health.id))
         wait("real durable unobserved offline value receipt") { model.number(health.id) == 75 && context.session.hasNothingPending }
-        guard model.pendingMetricTarget(health.id) == nil, !model.connected else {
+        guard model.pendingMetricTarget(health.id) == nil, !model.connected,
+              model.services.feedback.notice?.text.key == "host.backend.notice.deferred",
+              model.services.feedback.notice?.tone == .information else {
             fail("offline preference was converted into a future native write")
         }
 
@@ -848,7 +850,8 @@ struct DeclaredPackJourney {
         }
         guard model.state?.controls["gameSpeed"]?.value?.number == 1.1,
               speedSound == .deferred, speedStep == false,
-              model.services.feedback.notice?.text.key != "host.hotkeys.speedTarget" else {
+              model.services.feedback.notice?.text.key == "host.backend.notice.deferred",
+              model.services.feedback.notice?.tone == .information else {
             fail("A saved speed intent was not kept separate from a confirmed held step")
         }
 
@@ -1007,11 +1010,23 @@ struct DeclaredPackJourney {
             fail("Cancelling, leaving or rejecting a draft submitted health")
         }
         press("trainer.toggle.enabled")
-        wait("the Worker's switch receipt") { model.state?.controls["enabled"]?.value == .bool(true) }
+        wait("the Worker's switch receipt") { model.state?.controls["enabled"]?.value == .bool(true) && context.session.hasNothingPending }
+        guard model.services.feedback.notice?.text.key == "host.backend.notice.deferred",
+              model.services.feedback.notice?.tone == .information else { fail("A saved toggle was presented as a native effect") }
+        var toggleSound: TrainerHotkeyFeedback?
+        model.performShortcut("enabled", play: { toggleSound = $0 })
+        wait("the same offline toggle by shortcut") { toggleSound != nil && context.session.hasNothingPending }
+        guard toggleSound == .deferred, model.state?.controls["enabled"]?.value == .bool(false),
+              model.services.feedback.notice?.text.key == "host.backend.notice.deferred",
+              model.services.feedback.notice?.tone == .information else { fail("Mouse and keyboard disagreed on a deferred toggle") }
+        press("trainer.toggle.enabled")
+        wait("restore enabled fixture setting") { model.state?.controls["enabled"]?.value == .bool(true) && context.session.hasNothingPending }
         press("trainer.action.addGold")
         wait("the Worker's action receipt and readback") {
-            shows(gold: "125", gifts: "1") && !context.session.currentStatus.busy
+            shows(gold: "125", gifts: "1") && context.session.hasNothingPending
         }
+        guard model.services.feedback.notice?.text.key == "referencePack.addGold.receipt",
+              model.services.feedback.notice?.tone == .success else { fail("Specific action receipt was overwritten") }
 
         // The actual Worker rejects stale input instead of changing the page;
         // this is also a small witness that its manifest protocol is used.
@@ -1023,6 +1038,11 @@ struct DeclaredPackJourney {
         guard refusal?.code == "stale_action", shows(gold: "125", gifts: "1") else {
             fail("A stale action was not refused: \(String(describing: refusal))")
         }
+        var actionSound: TrainerHotkeyFeedback?
+        model.performShortcut("addGold", play: { actionSound = $0 })
+        wait("the same action by shortcut") { actionSound != nil && shows(gold: "150", gifts: "2") && context.session.hasNothingPending }
+        guard actionSound == .completed, model.services.feedback.notice?.text.key == "referencePack.addGold.receipt",
+              model.services.feedback.notice?.tone == .success else { fail("Mouse and keyboard disagreed on a verified action") }
         wait("the declared power metric is mounted") {
             field("trainer.metric.power", in: host)?.isEnabled == true
         }
@@ -1072,6 +1092,18 @@ struct DeclaredPackJourney {
             model.number("power") == 1 && power.stringValue == "100" && context.session.hasNothingPending
         }
         guard try valueWrites() == beforeReset + 1 else { fail("Secondary reset did not send exactly one value command") }
+
+        // A successful transport and a localized positive action notice
+        // cannot vouch for a contradictory typed value receipt. Exercise the
+        // same Host send path with an actual Reference Worker report.
+        model.send("add_gold", params: ["amount": 25, "expectedGold": 150], operation: "receipt fixture",
+                   receiptExpectation: .value("gold", expected: .integer(999)))
+        wait("the contradictory value receipt and its real action report") {
+            shows(gold: "175", gifts: "3") && context.session.hasNothingPending
+        }
+        guard model.state?.notice?.text.key == "referencePack.addGold.receipt",
+              model.services.feedback.notice?.text.key == "host.backend.notice.unconfirmed",
+              model.services.feedback.notice?.tone == .warning else { fail("A positive business notice masked a contradictory value receipt") }
 
         try verifyEditorLines(model, localization)
         try verifyMetricHelp(model, localization)

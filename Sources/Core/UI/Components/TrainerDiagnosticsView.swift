@@ -184,20 +184,19 @@ package struct TrainerDiagnosticsView: View {
         } footer: {
             HStack {
                 Spacer()
-                Button(localization.localized("host.done")) {
-                    guard lifetime.accepts(presentationID) else { return }
-                    lifetime.invalidate()
-                    actions.dismiss()
-                }
-                .disabled(busy)
-                .keyboardShortcut(.defaultAction)
+                TrainerPrimaryActionButton(title: localization.localized("host.done"), enabled: !busy,
+                                           widthRole: .sheet) { dismiss(presentationID) }
+                    .keyboardShortcut(.defaultAction)
             }
         }
-        .trainerSheetDoneGestures(enabled: lifetime.accepts(presentationID) && !busy) {
-            lifetime.invalidate()
-            actions.dismiss()
-        }
+        .trainerSheetEscape(enabled: lifetime.accepts(presentationID) && !busy) { dismiss(presentationID) }
         .onAppear { lifetime.appear() }
         .onDisappear { lifetime.invalidate() }
+    }
+
+    private func dismiss(_ presentationID: UUID) {
+        guard lifetime.accepts(presentationID), !busy else { return }
+        lifetime.invalidate()
+        actions.dismiss()
     }
 }

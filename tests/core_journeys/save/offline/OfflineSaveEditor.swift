@@ -435,13 +435,14 @@ import SwiftUI
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
-        enableNativeAccessibility()
+        prepareNativeFixture()
         if args.last == "--browse" {
             try browse(TrainerSaveEditorModel(session: session, offersRecovery: false), peer: URL(fileURLWithPath: args[2]))
             session.stop()
             print("core_save_editor_browsing_ok")
             return
         }
+        recordPhase("offline.open-tool-windows")
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
         let recoveryState = TrainerSaveRecoveryState()
@@ -450,7 +451,22 @@ import SwiftUI
         model.saveManager = manager
         recoveryState.saveManager = manager
         let windows = TrainerToolWindowStore()
-        let originalManager = manager.windowContent()
+        var managementOpens = 0
+        let editorAction = TrainerManagementAction(.saveEditor, localization: localization) { [weak windows] in
+            windows?.open(id: "offline", title: "Editor", localization: localization, theme: .standard) {
+                model.windowContent()
+            }
+        }
+        windows.makeSaveManagementAction = { [weak windows] localization, theme in
+            .init(canOpen: { !manager.busy }, open: { snapshotID in
+                managementOpens += 1
+                manager.requestReveal(snapshotID: snapshotID)
+                windows?.open(id: "manager", title: "Manager", localization: localization, theme: theme) {
+                    manager.windowContent(currentEditor: editorAction)
+                }
+            })
+        }
+        let originalManager = manager.windowContent(currentEditor: editorAction)
         let managerWindow = windows.open(id: "manager", title: "Manager", localization: localization, theme: .standard) {
             originalManager
         }
@@ -459,6 +475,7 @@ import SwiftUI
         }
         let root = window.contentView!
         func wait(_ message: String, until ready: () -> Bool) {
+            recordPhase("offline.wait: \(message)")
             let deadline = Date().addingTimeInterval(6)
             repeat {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
@@ -472,6 +489,30 @@ import SwiftUI
         }
         let oldBackup = manager.snapshots[0]
         precondition(manager.canRestore(oldBackup) && manager.canDelete(oldBackup.id))
+        func openManager() -> NativeAccessibilityControl? {
+            nativeAccessibilityControls(root).first { $0.identifier == "trainer.save.openManagement" && $0.enabled }
+        }
+        wait("Save Management link becomes available") { openManager() != nil }
+        precondition(openManager()?.press() == true)
+        wait("Editor opens the existing Save Management") {
+            managementOpens == 1 && managerWindow.isVisible && manager.revealRequest == nil
+        }
+        // Leave the manager as the key tool window, then interact with its
+        // sibling Editor. Native tool windows must not implicitly close.
+        recordPhase("offline.sibling-window-click")
+        managerWindow.makeKeyAndOrderFront(nil)
+        FixtureSheetGesture.click(in: window)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        precondition(managerWindow.isVisible && windows.owns(managerWindow) && window.isVisible,
+                     "clicking a sibling tool window closed Save Management")
+        func backToEditor() -> NativeAccessibilityControl? {
+            nativeAccessibilityControls(managerWindow.contentView!).first { $0.identifier == "trainer.save.openEditor" && $0.enabled }
+        }
+        wait("Save Editor link becomes available") { backToEditor() != nil }
+        precondition(backToEditor()?.press() == true)
+        wait("Save Management returns to the existing Save Editor") {
+            window.isVisible && windows.owns(window) && managerWindow.isVisible
+        }
         func field(_ view: NSView) -> NSTextField? {
             if let input = view as? NSTextField, input.identifier?.rawValue == "Amount" { return input }
             return view.subviews.lazy.compactMap(field).first
@@ -691,6 +732,96 @@ import SwiftUI
                      "A covered detail button replaced the new editor")
         precondition(detailControl("host.cancel")?.press() == true)
         wait("Payload did not close") { model.editingRow == nil && window.attachedSheet == nil }
+
+        // Repeat with valid JSON: Return is a native newline, not an implicit
+        // stage, an outside click keeps the draft, and Escape cancels it.
+        let reviewBeforeCancel = model.review
+        precondition(editPayload.press())
+        wait("Payload did not reopen") { model.editingRow?.id == "payload" && detailControl("host.cancel")?.enabled == true }
+        let editableSheet = window.attachedSheet!
+        precondition(editableSheet.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        let validDraft = payloadField(editableSheet.contentView!)!
+        precondition(editableSheet.makeFirstResponder(validDraft))
+        let json = #"{"cancelled":41}"#
+        func enterDraft(_ editor: NSTextView) {
+            editor.selectAll(nil)
+            editor.insertText(json, replacementRange: editor.selectedRange())
+        }
+        enterDraft(validDraft)
+        wait("valid JSON draft was not retained") { model.hasUnsavedDrafts && validDraft.string == json }
+        // Both actual key events belong to the active native IME composition.
+        // The native editor may commit or cancel its marked text, but neither
+        // event can stage or dismiss the sheet.
+        for gesture in [FixtureSheetGesture.returnKey, .escape] {
+            precondition(editableSheet.makeFirstResponder(validDraft))
+            enterDraft(validDraft)
+            validDraft.setMarkedText("输入", selectedRange: NSRange(location: 1, length: 0),
+                                     replacementRange: validDraft.selectedRange())
+            precondition(validDraft.hasMarkedText(), "missing native Advanced marked text")
+            if gesture == .escape {
+                // A Cancel command can also arrive directly via AppKit's
+                // responder chain after the input context declines the key.
+                let marked = validDraft.markedRange(), selection = validDraft.selectedRange()
+                let draft = validDraft.string
+                validDraft.cancelOperation(nil)
+                precondition(validDraft.hasMarkedText() && validDraft.markedRange() == marked
+                    && validDraft.selectedRange() == selection && validDraft.string == draft
+                    && window.attachedSheet === editableSheet && model.review == reviewBeforeCancel
+                    && model.hasUnsavedDrafts && !model.busy,
+                    "Native cancel command changed an Advanced composition")
+            }
+            gesture.send(toSheetOf: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            precondition(window.attachedSheet === editableSheet && model.editingRow?.id == "payload"
+                         && model.review == reviewBeforeCancel && model.hasUnsavedDrafts && !model.busy,
+                         "IME \(gesture) staged or discarded an Advanced draft")
+            if validDraft.hasMarkedText() { validDraft.unmarkText() }
+        }
+        precondition(editableSheet.makeFirstResponder(validDraft))
+        enterDraft(validDraft)
+        FixtureSheetGesture.returnKey.send(toSheetOf: window)
+        wait("Return did not insert a multiline newline") {
+            window.attachedSheet === editableSheet && validDraft.string == json + "\n"
+        }
+        FixtureSheetGesture.parentClick.send(toSheetOf: window)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        precondition(window.attachedSheet === editableSheet && validDraft.string == json + "\n"
+                     && model.review == reviewBeforeCancel && !model.busy)
+        precondition(editableSheet.makeFirstResponder(nil))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        precondition(model.review == reviewBeforeCancel && !model.busy
+                     && validDraft.string == json + "\n" && window.attachedSheet === editableSheet,
+                     "native Advanced editor blur staged an unsubmitted draft")
+        precondition(editableSheet.makeFirstResponder(validDraft))
+        FixtureSheetGesture.escape.send(toSheetOf: window)
+        wait("Escape did not cancel the valid JSON draft") { window.attachedSheet == nil && model.editingRow == nil && !model.busy }
+        precondition(model.review == reviewBeforeCancel && !model.hasUnsavedDrafts, "Escape staged a valid local JSON draft")
+
+        // Exercise the editor's native cancellation command independently
+        // from the key monitor, and Escape when no editor owns the key.
+        for nativeCommand in [true, false] {
+            precondition(editPayload.press())
+            wait("Advanced cancellation witness did not reopen") {
+                model.editingRow?.id == "payload" && detailControl("host.cancel")?.enabled == true
+            }
+            let sheet = window.attachedSheet!
+            let draft = payloadField(sheet.contentView!)!
+            precondition(sheet.makeFirstResponder(draft))
+            enterDraft(draft)
+            wait("Advanced cancellation draft missing") { model.hasUnsavedDrafts && draft.string == json }
+            if nativeCommand {
+                draft.cancelOperation(nil)
+            } else {
+                precondition(sheet.makeFirstResponder(nil))
+                FixtureSheetGesture.escape.send(toSheetOf: window)
+            }
+            wait("Advanced native cancellation did not close") {
+                window.attachedSheet == nil && model.editingRow == nil && !model.busy
+            }
+            precondition(model.review == reviewBeforeCancel && !model.hasUnsavedDrafts,
+                         "Native cancellation changed staged JSON")
+        }
+
         edit(41)
         wait("First draft unavailable") { button()?.enabled == true }
         retiredTarget()
@@ -830,6 +961,7 @@ import SwiftUI
             !model.queryLoading && model.failures["review"] == nil && model.canApply && button()?.enabled == true
                 && model.review.actions.first?.name == "数量"
                 && namedNativeControl(root, role: "AXStaticText", name: "数量") != nil
+                && namedNativeControl(managerWindow.contentView!, role: "AXButton", name: localization.localized("host.saveEditor.title")) != nil
         }
         _ = englishApply.press()
         precondition(!model.busy && model.canApply)
@@ -889,6 +1021,17 @@ import SwiftUI
         precondition(!manager.busy && managerWindow.attachedSheet != nil)
         precondition(editorControl(restoreSheet, "host.cancel")?.press() == true)
         wait("Restore confirmation did not close") { managerWindow.attachedSheet == nil }
+        let installedBackup = model.receipt!.previousSnapshotId!
+        let reveal = nativeAccessibilityControls(root).first {
+            $0.identifier == "trainer.save.revealBackup" && $0.enabled
+        }
+        precondition(reveal?.press() == true)
+        wait("verified editor receipt reveals its exact backup in the existing manager") {
+            managementOpens == 2 && managerWindow.isVisible
+                && manager.revealRequest?.byteID == Data(installedBackup.utf8)
+        }
+        precondition(model.baselineGeneration == "verified" && model.receipt?.verified == true
+                     && managerWindow.attachedSheet == nil && manager.canDelete("manual"))
         managerWindow.performClose(nil)
         wait("Manager did not close") { !managerWindow.isVisible }
         manager.refreshAfterEditorWrite(lifecycle: session.lifecycleID)
@@ -970,8 +1113,17 @@ import SwiftUI
 
         let cancelledConfirm = recoveryControl("confirm")!
         let cancel = namedNativeControl(sheet, role: "AXButton", name: localization.localized("host.cancel"))!
-        // Return is Cancel even when a write is available.
-        FixtureSheetGesture.returnKey.send(toSheetOf: window)
+        // Neither keyboard Return nor a blocked parent click authorizes
+        // or dismisses the destructive preview. Only Escape is Cancel.
+        let proposedRepair = model.repairPlan
+        let previewWindow = window.attachedSheet
+        for gesture in [FixtureSheetGesture.returnKey, .parentClick] {
+            gesture.send(toSheetOf: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            precondition(window.attachedSheet === previewWindow && !model.busy
+                         && model.repairPlan?.reviewID == proposedRepair?.reviewID)
+        }
+        FixtureSheetGesture.escape.send(toSheetOf: window)
         _ = cancelledConfirm.press()
         wait("cancelled preview retired") { window.attachedSheet == nil && model.repairPlan == nil && !model.busy }
         sheet = openRecovery()
@@ -1061,7 +1213,11 @@ import SwiftUI
             }
         }
         openAcknowledgement()
+        let acknowledgementSheet = other.attachedSheet
         FixtureSheetGesture.parentClick.send(toSheetOf: other)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        precondition(other.attachedSheet === acknowledgementSheet && reopened.repairUnconfirmed && !reopened.canApply)
+        FixtureSheetGesture.escape.send(toSheetOf: other)
         wait("Dismissal must not acknowledge an unconfirmed write") {
             other.attachedSheet == nil && reopened.repairUnconfirmed && !reopened.canApply
         }
@@ -1139,6 +1295,9 @@ import SwiftUI
         backup.close()
         status.performClose(nil)
         FixtureSheetGesture.parentClick.send(toSheetOf: other)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        precondition(other.attachedSheet?.contentView === pending)
+        FixtureSheetGesture.escape.send(toSheetOf: other)
         wait("Review dismissed") { other.attachedSheet == nil }
         other.performClose(nil)
         wait("Reopened workspace released") { reopened.workspaceID == nil && !session.currentStatus.busy }
@@ -1176,6 +1335,9 @@ import SwiftUI
         _ = oldPreview.press()
         precondition(!backup.busy && backup.repairPlan == nil)
         FixtureSheetGesture.parentClick.send(toSheetOf: picker)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        precondition(picker.attachedSheet?.contentView === selection && backup.repairPlan == nil)
+        FixtureSheetGesture.escape.send(toSheetOf: picker)
         wait("Close backup sheet") { picker.attachedSheet == nil }
         picker.performClose(nil)
     }
