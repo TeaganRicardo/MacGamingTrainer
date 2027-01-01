@@ -43,14 +43,31 @@ enum DeadCellsPackNavigation {
                 for (id, result) in zip(ids, actual) {
                     let metric = rules.first { $0.id == id }
                     let row = model.workbench.rows.first { $0.id == id }
-                    let editor = model.workbench.editors.first { $0.id == id || $0.inputs.contains { $0.id == id } }
+                    let editor = model.workbench.editors.first {
+                        $0.id == id || $0.inputs.contains { $0.id == id } || $0.rows.contains { $0.id == id }
+                    }
                     let input = editor?.inputs.first { $0.id == id }
                     let title = metric?.title ?? row?.title ?? input?.title ?? editor!.title
                     let icon = metric?.icon ?? row?.icon ?? editor!.icon
+                    let isEditorEntry = editor?.id == id || input != nil
+                    let qualifier = [
+                        "gearLevel": "deadcells.feature.gearLevel",
+                        "quality": "deadcells.feature.quality",
+                        "setModifier": "deadcells.feature.setModifier",
+                        "makeLegendary": "host.control.currentEquipment",
+                    ][id]
+                    let titleText = localization.string(title)
+                    let expectedTitle = qualifier.map { localization.string($0) }.map {
+                        $0 == titleText ? titleText : titleText + " · " + $0
+                    } ?? titleText
+                    let sectionText = localization.string(sectionTitle)
+                    let editorText = editor.map { localization.string($0.title) }
+                    let expectedDetail = editor?.id != id && editorText != nil && editorText != sectionText
+                        ? sectionText + " · " + editorText! : sectionText
                     let reason = metric.map(model.unavailableReason) ?? row.map(model.unavailableReason) ?? nil
-                    precondition(result.title == localization.string(title) && result.icon == .declared(icon)
-                                 && result.detail == localization.string(sectionTitle) && result.canNavigate
-                                 && result.isAvailable == (reason == nil) && result.isAvailable == (editor != nil || offline.contains(id))
+                    precondition(result.title == expectedTitle && result.icon == .declared(icon)
+                                 && result.detail == expectedDetail && result.canNavigate
+                                 && result.isAvailable == (reason == nil) && result.isAvailable == (isEditorEntry || offline.contains(id))
                                  && result.unavailableReason == reason.map { localization.string($0) })
                     let query = localization.string(title, language: alternate) + " " + localization.string(sectionTitle, language: language)
                     precondition(search.search(query, localization).contains { $0.id == result.id })
