@@ -820,7 +820,7 @@ struct Runner {
         guard raw.count >= 2 else { fail("expected subcommand") }
         switch raw[1] {
         case "text-field":
-            _ = NSApplication.shared
+            _ = TestHostApplication.shared
             prepareNativeFixture()
             verifyWorkbenchSearchInput()
             verifyRetainedHostPages()

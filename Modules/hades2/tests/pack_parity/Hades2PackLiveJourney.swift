@@ -64,9 +64,9 @@ enum Hades2PackLiveJourney {
             }
         }
         func picker(_ input: String) -> String { "trainer.input." + input }
-        func options(_ input: String) -> [String] { journey.options(picker(input), in: host).compactMap { $0.representedObject as? String } }
+        func options(_ input: String) -> [String] { journey.options(picker(input), in: host).compactMap(\.choiceID) }
         func picked(_ input: String) -> String? {
-            journey.options(picker(input), in: host).first { $0.state == .on }?.representedObject as? String
+            journey.options(picker(input), in: host).first { $0.state == .on }?.choiceID
         }
         func number(_ input: String) -> String? { journey.field(picker(input), in: host)?.stringValue }
         /// A button acts only on the picks that it was drawn for, so the page must show this one first.

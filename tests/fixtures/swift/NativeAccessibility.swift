@@ -88,6 +88,20 @@ func namedNativeControl(_ root: Any, role: String, name: String) -> NativeAccess
     }
 }
 
+extension NSPopUpButton {
+    /// What the player would see in the menu now. Core makes its items when AppKit announces that the menu
+    /// opens, before AppKit places it. A closed menu can show old ones or none.
+    @MainActor var openedItems: [NSMenuItem] {
+        NotificationCenter.default.post(name: NSPopUpButton.willPopUpNotification, object: self)
+        return itemArray
+    }
+}
+
+extension NSMenuItem {
+    /// The ID of the choice that the item offers. The key of a pack's choice can also name its group.
+    var choiceID: String? { (representedObject as? String).map { String($0.prefix { $0 != "\u{1F}" }) } }
+}
+
 @MainActor
 func prepareNativeFixture() {
     // Match the shipped App's native appearance for controls and attached sheets.

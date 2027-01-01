@@ -28,12 +28,7 @@ struct TrainerPackRow: View {
             }
         case .select:
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: reason ?? help) {
-                TrainerPackPicker(title: title, choices: model.choices(row.id), sorted: row.sorted,
-                                  selected: model.reportedControl(row.id)?.value,
-                                  identifier: "trainer.select.\(row.id)", generation: generation, reason: reason) {
-                    model.select($0, in: row, generation: generation)
-                }
-                .trainerPicker(.rowValue, state: reason == nil ? .interactive : .unavailable)
+                TrainerPackBoundPicker(model: model, row: row, role: .rowValue).equatable()
             }
         case .percent(let percent):
             TrainerPackPercentRow(model: model, row: row, percent: percent, reason: reason, generation: generation)
@@ -104,11 +99,15 @@ extension TrainerPackModel.ActionIntent {
 /// Options the Worker listed, by the game's own names.
 struct TrainerPackPicker: View {
     let title: String
-    let choices: [WorkbenchState.Choice]
+    let choices: @MainActor () -> [WorkbenchState.Choice]
     let sorted: Bool
-    private let selected: WorkbenchState.Choice.Identity?
+    private let selected: @MainActor () -> BackendValue?
+    /// What the closed control shows. SwiftUI compares text that a closure
+    /// captured by canonical equivalence; a choice compares its exact bytes.
+    private let current: WorkbenchState.Choice?
+    private let hasChoices: Bool
     let identifier: String
-    let generation: UInt64
+    let owner: AnyHashable
     let empty: String
     /// Shown on the closed control when no option brings its own description.
     let reason: String?
@@ -118,14 +117,19 @@ struct TrainerPackPicker: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @State private var menuCache = MenuCache()
 
-    init(title: String, choices: [WorkbenchState.Choice], sorted: Bool, selected: BackendValue?, identifier: String,
-         generation: UInt64, empty: String = "—", reason: String? = nil, ownerGroup: String? = nil,
+    init(title: String, choices: @autoclosure @escaping @MainActor () -> [WorkbenchState.Choice], sorted: Bool,
+         selected: @autoclosure @escaping @MainActor () -> BackendValue?, identifier: String,
+         owner: AnyHashable, empty: String = "—", reason: String? = nil, ownerGroup: String? = nil,
+         current: WorkbenchState.Choice?, hasChoices: Bool,
          onIdentity: ((WorkbenchState.Choice.Identity) -> Void)? = nil, onSelect: @escaping (String) -> Void) {
         self.title = title
         self.choices = choices
+        self.selected = selected
+        self.current = current
+        self.hasChoices = hasChoices
         self.sorted = sorted
         self.identifier = identifier
-        self.generation = generation
+        self.owner = owner
         self.empty = empty
         self.reason = reason
         self.onIdentity = onIdentity
@@ -133,8 +137,6 @@ struct TrainerPackPicker: View {
         // SwiftUI must also notice replacement by a canonically equivalent
         // string when every other property on the picker stays the same.
         self.ownerGroup = ownerGroup.map { Data($0.utf8) }
-        if case .string(let id) = selected { self.selected = .init(group: ownerGroup, id: id) }
-        else { self.selected = nil }
     }
 
     /// A Worker-supplied list can contain hundreds of localized names. Keep
@@ -144,16 +146,12 @@ struct TrainerPackPicker: View {
         private struct Key: Equatable {
             let language: TrainerPresentationLanguage
             let sorted: Bool
+            let ownerGroup: Data?
             // Choice equality compares both group and ID byte-for-byte,
             // including the group lengths used to form menu-local IDs.
             let choices: [WorkbenchState.Choice]
         }
-        struct Projection {
-            let grouped: Bool
-            let identities: [WorkbenchState.Choice.Identity]
-            var entries: [TrainerPopupMenuEntry]
-        }
-        private var last: (key: Key, selected: String?, menu: Projection)?
+        private var last: (key: Key, selected: Data?, menu: [TrainerPopupMenuEntry])?
         private struct SortKey: Equatable {
             let name: String
             let id: String
@@ -181,24 +179,24 @@ struct TrainerPackPicker: View {
         private var orders: [SortOrder] = []
 
         @MainActor
-        func projection(_ picker: TrainerPackPicker, current choice: WorkbenchState.Choice?) -> Projection {
-            let key = Key(language: picker.localization.language, sorted: picker.sorted, choices: picker.choices)
+        func projection(_ picker: TrainerPackPicker) -> [TrainerPopupMenuEntry] {
+            let choices = picker.choices()
+            let choice = choices.named(by: picker.selected(), in: picker.ownerGroup)
+            let key = Key(language: picker.localization.language, sorted: picker.sorted, ownerGroup: picker.ownerGroup, choices: choices)
+            let selected = choice.map { Data(picker.menuID($0).utf8) }
             if var last, key == last.key {
-                let selected = choice.map { picker.menuID($0, grouped: last.menu.grouped) }
                 if last.selected != selected {
                     last.selected = selected
-                    last.menu.entries = Self.select(selected, in: last.menu.entries)
+                    last.menu = Self.select(selected, in: last.menu)
                     self.last = last
                 }
                 return last.menu
             }
-            let grouped = Set(picker.choices.map(\.id)).count != picker.choices.count
-            let selected = choice.map { picker.menuID($0, grouped: grouped) }
             // Each heading sorts independently. Check the previous order at
             // the same position and drop any sections that disappeared.
             let previous = orders
             var current: [SortOrder] = []
-            let result = picker.entries(selected, grouped: grouped) { choices in
+            let result = picker.entries(choices, selected: selected) { choices in
                 let index = current.count
                 let (order, indices) = Self.order(choices, using: picker.localization,
                                                   reusing: index < previous.count ? previous[index] : nil)
@@ -206,20 +204,19 @@ struct TrainerPackPicker: View {
                 return indices.map { choices[$0] }
             }
             orders = current
-            let literal = picker.choices.allSatisfy {
+            let literal = choices.allSatisfy {
                 $0.title == nil && $0.section == nil && $0.detail?.isEmpty != false && $0.warnings?.isEmpty != false
             }
-            let menu = Projection(grouped: grouped, identities: picker.choices.map(\.identity), entries: result)
-            last = literal ? (key, selected, menu) : nil
-            return menu
+            last = literal ? (key, selected, result) : nil
+            return result
         }
 
         /// A new selection can reuse literal labels, grouping and sort order.
-        private static func select(_ selected: String?, in entries: [TrainerPopupMenuEntry]) -> [TrainerPopupMenuEntry] {
+        private static func select(_ selected: Data?, in entries: [TrainerPopupMenuEntry]) -> [TrainerPopupMenuEntry] {
             entries.map { entry in
                 switch entry {
-                case let .item(id, label, enabled, checked, help) where checked != (id == selected):
-                    .item(id: id, label: label, enabled: enabled, selected: id == selected, toolTip: help)
+                case let .item(id, label, enabled, checked, help) where checked != (Data(id.utf8) == selected):
+                    .item(id: id, label: label, enabled: enabled, selected: Data(id.utf8) == selected, toolTip: help)
                 case let .submenu(label, enabled, children):
                     .submenu(label: label, enabled: enabled, entries: select(selected, in: children))
                 default: entry
@@ -246,47 +243,43 @@ struct TrainerPackPicker: View {
     }
 
     private struct MenuIdentity: Hashable {
-        let generation: UInt64
+        let owner: AnyHashable
         let ownerGroup: Data?
-        let choices: [WorkbenchState.Choice.Identity]
-    }
-
-    private var selectedChoice: WorkbenchState.Choice? {
-        guard let selected else { return nil }
-        if selected.group != nil { return choices.first { $0.identity == selected } }
-        return choices.first { $0.id.utf8.elementsEqual(selected.id.utf8) }
     }
 
     var body: some View {
-        let current = selectedChoice
-        let menu = menuCache.projection(self, current: current)
-        let groupedKeys = menu.grouped
-        let hasDescription = current?.help?[localization.language.rawValue]?.isEmpty == false
+        let description = current?.help?[localization.language.rawValue] ?? ""
         TrainerNestedPopupButton(
-            title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
-            entries: menu.entries,
-            menuTitle: title, accessibilityIdentifier: identifier, toolTip: hasDescription ? nil : reason,
-            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup, choices: menu.identities),
+            title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: hasChoices ? localization.localized("host.workbench.choose") : empty),
+            entries: menuCache.projection(self),
+            menuTitle: title, accessibilityIdentifier: identifier, toolTip: description.isEmpty ? reason : description,
+            selectionIdentity: MenuIdentity(owner: owner, ownerGroup: ownerGroup),
             onSelect: { id in
                 // AppKit can retain a canonically equivalent string. Dispatch
                 // the Worker's current bytes and keep grouped keys menu-local.
-                guard let choice = choices.first(where: { menuID($0, grouped: groupedKeys) == id }), choice.isEnabled else { return }
+                let offered = choices()
+                guard let choice = offered.first(where: { menuID($0).utf8.elementsEqual(id.utf8) }), choice.isEnabled else { return }
                 if let onIdentity { onIdentity(choice.identity) }
-                else if !groupedKeys { onSelect(choice.id) }
+                // Without its group, an ID that occurs twice is ambiguous.
+                else if Set(offered.map(\.id)).count == offered.count { onSelect(choice.id) }
             }
         )
     }
 
-    /// This is a menu-local key, never a native command parameter.
-    private func menuID(_ choice: WorkbenchState.Choice, grouped: Bool) -> String {
-        guard grouped else { return choice.id }
-        return (choice.group.map { "g\($0.utf8.count):" + $0 } ?? "n:") + choice.id
+    /// A menu-local key, never a native command parameter. A choice outside the owner's group also says
+    /// which group it is in, so an open menu can't take another group's choice for the one it shows.
+    private func menuID(_ choice: WorkbenchState.Choice) -> String {
+        let owned = choice.group.map { group in ownerGroup?.elementsEqual(group.utf8) == true } ?? (ownerGroup == nil)
+        if owned, !choice.id.contains(Self.groupMark) { return choice.id }
+        return choice.id + Self.groupMark + (choice.group ?? "") + Self.groupMark + (choice.group.map { String($0.utf8.count) } ?? "")
     }
+
+    private static let groupMark = "\u{1F}"
 
     private typealias SortChoices = ([WorkbenchState.Choice]) -> [WorkbenchState.Choice]
 
     /// A submenu stands where the Worker lists its first choice.
-    private func entries(_ selected: String?, grouped: Bool, sort: SortChoices) -> [TrainerPopupMenuEntry] {
+    private func entries(_ choices: [WorkbenchState.Choice], selected: Data?, sort: SortChoices) -> [TrainerPopupMenuEntry] {
         var menus: [(names: [String: String]?, choices: [WorkbenchState.Choice])] = []
         var namedMenus: [[String: String]: Int] = [:]
         for choice in choices {
@@ -303,14 +296,14 @@ struct TrainerPackPicker: View {
             }
         }
         return menus.flatMap { names, choices -> [TrainerPopupMenuEntry] in
-            let items = items(choices, selected: selected, grouped: grouped, sort: sort)
+            let items = items(choices, selected: selected, sort: sort)
             // It opens also when every choice is refused, because each one says why.
             return names?[localization.language.rawValue].map { [.submenu(label: .init(primary: $0), enabled: true, entries: items)] } ?? items
         }
     }
 
     /// Headings in the order in which the Worker first uses them.
-    private func items(_ choices: [WorkbenchState.Choice], selected: String?, grouped: Bool,
+    private func items(_ choices: [WorkbenchState.Choice], selected: Data?,
                        sort: SortChoices) -> [TrainerPopupMenuEntry] {
         struct Heading: Hashable {
             let key: String?
@@ -331,10 +324,59 @@ struct TrainerPackPicker: View {
         return sections.flatMap { heading, names, choices in
             ((names?[localization.language.rawValue] ?? heading.map { localization.string($0.token) }).map { [.sectionHeader($0)] } ?? [])
                 + (sorted && choices.count > 1 ? sort(choices) : choices).map {
-                    .item(id: menuID($0, grouped: grouped), label: localization.label(of: $0, inMenu: true), enabled: $0.isEnabled, selected: menuID($0, grouped: grouped) == selected,
+                    .item(id: menuID($0), label: localization.label(of: $0, inMenu: true), enabled: $0.isEnabled, selected: Data(menuID($0).utf8) == selected,
                           toolTip: $0.help?[localization.language.rawValue])
                 }
         }
+    }
+}
+
+/// Stable declaration/owner inputs let SwiftUI skip this child when its
+/// enclosing action row is recomputed for some other piece of the receipt.
+private struct TrainerPackBoundPicker: View, Equatable {
+    let model: TrainerPackModel
+    let row: GamePackWorkbench.Row
+    let input: GamePackWorkbench.Input?
+    let role: TrainerPickerWidthRole
+    let empty: String
+    let placeholderOnly: Bool
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+
+    init(model: TrainerPackModel, row: GamePackWorkbench.Row, input: GamePackWorkbench.Input? = nil,
+         role: TrainerPickerWidthRole, empty: String = "—", placeholderOnly: Bool = false) {
+        self.model = model
+        self.row = row
+        self.input = input
+        self.role = role
+        self.empty = empty
+        self.placeholderOnly = placeholderOnly
+    }
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.row == rhs.row && lhs.input == rhs.input
+            && lhs.role == rhs.role && lhs.empty == rhs.empty && lhs.placeholderOnly == rhs.placeholderOnly
+    }
+
+    var body: some View {
+        let snapshot = model.pickerReadout(row, input: input).value
+        let owner = snapshot.owner
+        let current = placeholderOnly
+            ? TrainerPackPickerReadout.Value(owner: owner, choice: nil, hasChoices: false, canChoose: false, reason: snapshot.reason)
+            : snapshot
+        let identifier = input.map { "trainer.input." + $0.id } ?? "trainer.select." + row.id
+        TrainerPackPicker(title: localization.string(input?.title ?? row.title),
+                          choices: !placeholderOnly && model.pickerOwner(row, input: input) == owner
+                              ? model.pickerChoices(row, input: input) : [],
+                          sorted: input?.sorted ?? row.sorted,
+                          selected: placeholderOnly ? nil : model.pickerSelected(row, input: input),
+                          identifier: identifier, owner: owner, empty: empty,
+                          reason: current.reason.map { localization.string($0) },
+                          ownerGroup: owner.group.flatMap { String(data: $0, encoding: .utf8) },
+                          current: current.choice, hasChoices: current.hasChoices,
+                          onIdentity: { identity in
+                              model.pickMenuChoice(identity, row: row, input: input, owner: owner)
+                          }) { _ in }
+            .trainerPicker(role, state: current.canChoose ? .interactive : .unavailable)
     }
 }
 
@@ -365,18 +407,14 @@ private struct TrainerPackInput: View {
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
-        let title = localization.string(input.title), identifier = "trainer.input.\(input.id)"
-        let generation = model.inputGeneration(input, in: row)
+        let identifier = "trainer.input.\(input.id)"
         switch input.kind {
         case .choice:
-            let choices = placeholderOnly ? [] : model.displayedChoices(input, in: row)
-            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: placeholderOnly ? nil : model.value(of: input, in: row), identifier: identifier, generation: generation,
-                              reason: model.unavailableReason(row).map { localization.string($0) },
-                              ownerGroup: model.inputOwner(input, in: row), onIdentity: {
-                                  model.chooseDisplayed($0, for: input, in: row, generation: generation)
-                              }) { _ in }
-            .trainerPicker(role, state: !placeholderOnly && model.canChoose(input, in: row) ? .interactive : .unavailable)
+            TrainerPackBoundPicker(model: model, row: row, input: input, role: role,
+                                   placeholderOnly: placeholderOnly).equatable()
         case .number(let count):
+            let title = localization.string(input.title)
+            let generation = model.inputGeneration(input, in: row)
             let start = placeholderOnly ? "" : model.startText(input, in: row)
             TrainerNumberField(
                 numeric: .count(basis: "declared by the pack"),
@@ -703,9 +741,7 @@ private struct TrainerPackOptionToggleRow: View {
         let state = model.togglePresentation(row).trainerControlState(using: theme, localization: localization)
         let toggles = Array(options.dropLast())
         let picker = options.last!
-        let pickerTitle = localization.string(picker.title)
-        let pickerIssue = model.unavailableReason(picker).map { localization.string($0) }
-        let generation = model.controlGeneration(row.id), pickerGeneration = model.controlGeneration(picker.id)
+        let generation = model.controlGeneration(row.id)
         let help = row.help.map { localization.string($0) } ?? ""
         // One set of children, including the AppKit picker, survives a width
         // change. The layout places the options below the title when compact.
@@ -715,12 +751,7 @@ private struct TrainerPackOptionToggleRow: View {
                 TrainerIconLabel(title: title, icon: .declared(row.icon), tint: state.indicatorColor, emphasized: state.isOn)
                     .help(help)
                 ForEach(toggles, content: checkbox)
-                TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
-                                  selected: model.reportedControl(picker.id)?.value,
-                                  identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
-                    model.select(choice, in: picker, generation: pickerGeneration)
-                }
-                .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
+                TrainerPackBoundPicker(model: model, row: picker, role: .compactValue).equatable()
                 TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
                 TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
                                      helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
@@ -783,7 +814,6 @@ struct TrainerPackAcquisition: View {
     var body: some View {
         if case .action(_, let inputs) = row.kind, let item = inputs.last {
             let reason = model.unavailableReason(row).map { localization.string($0) }
-            let choices = model.choices(item, in: row)
             let search = Binding(get: { model.searches[item.id]?.text ?? "" }, set: { model.search($0, for: item, names: localization) })
             let generation = model.controlGeneration(row.id), intent = model.actionIntent(row)
             TrainerAcquisitionPanel(
@@ -802,16 +832,8 @@ struct TrainerPackAcquisition: View {
                 }
             } rows: {
                 HStack(spacing: theme.rowContentSpacing) {
-                    TrainerPackPicker(
-                        title: localization.string(item.title), choices: choices, sorted: item.sorted, selected: model.value(of: item, in: row),
-                        identifier: "trainer.input.\(item.id)", generation: generation, empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
-                        reason: reason
-                    ) { id in
-                        if let choice = choices.first(where: { $0.id == id }) {
-                            model.choose(choice.identity, for: item, in: row, generation: generation)
-                        }
-                    }
-                    .trainerPicker(.expanding, state: model.canChoose(item, in: row) ? .interactive : .unavailable)
+                    TrainerPackBoundPicker(model: model, row: row, input: item, role: .expanding,
+                        empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches")).equatable()
                     let title = localization.string(intent.button)
                     TrainerSecondaryActionButton(title: title, enabled: reason == nil, latched: intent.latched,
                                                  subduedLatched: true, widthRole: .compactRow,

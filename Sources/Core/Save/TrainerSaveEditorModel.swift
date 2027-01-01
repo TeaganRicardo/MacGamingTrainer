@@ -771,6 +771,18 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         return rows.first { $0.id.utf8.elementsEqual(row.id.utf8) && $0.domain.utf8.elementsEqual(row.domain.utf8) }
     }
 
+    /// What a row's choices are for.
+    struct ChoiceOwner: Hashable {
+        let document: UUID
+        let domain: Data
+        let entry: Data
+        let owner: Data
+    }
+
+    func choiceOwner(_ row: TrainerSaveEditorRow) -> ChoiceOwner {
+        .init(document: documentID, domain: Data(row.domain.utf8), entry: row.byteID, owner: Data(row.ownerId.utf8))
+    }
+
     func isCurrentRow(_ row: TrainerSaveEditorRow, workspace: String?) -> Bool {
         displayedRow(row, workspace: workspace)?.samePageRow(as: row) == true
     }

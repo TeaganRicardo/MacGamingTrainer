@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import Synchronization
 import TrainerCore
 
 /// Core-only shared native mount. Each game supplies its own assertions and
@@ -178,7 +179,7 @@ final class MountedPackParity {
     }
 
     func options(_ id: String, in root: NSView? = nil) -> [NSMenuItem] {
-        popup(id, in: root)?.itemArray.flatMap { [$0] + ($0.submenu?.items ?? []) }.filter { $0.representedObject != nil } ?? []
+        popup(id, in: root)?.openedItems.flatMap { [$0] + ($0.submenu?.items ?? []) }.filter { $0.representedObject != nil } ?? []
     }
 
     func picked(_ id: String, in root: NSView? = nil) -> String? {
@@ -186,9 +187,14 @@ final class MountedPackParity {
     }
 
     func pick(_ option: String, in id: String, root: NSView? = nil) {
-        wait("enabled native picker \(id)", layout: root) { self.popup(id, in: root)?.isEnabled == true }
-        guard let item = options(id, in: root).first(where: { $0.representedObject as? String == option }),
-              item.isEnabled, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+        // The model settles with its report. AppKit gets the new menu when SwiftUI updates.
+        var ready: NSMenuItem?
+        wait("enabled native choice \(option) in \(id)", layout: root) {
+            guard self.popup(id, in: root)?.isEnabled == true else { return false }
+            ready = self.options(id, in: root).first { $0.choiceID == option && $0.isEnabled }
+            return ready != nil
+        }
+        guard let item = ready, let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
             fail("could not pick \(option) in \(id)")
         }
     }
@@ -380,6 +386,51 @@ final class MountedPackParity {
             }
         }
 
+        // Every pack inherits it from Core: work that settles redraws no
+        // sidebar, and reaches another control only with something new for it.
+        func expectQuiet(_ id: String, besides changed: GamePackWorkbench.Row? = nil) -> (String) -> Void {
+            struct Shown: Equatable { let value: BackendValue?, reason: TrainerTextToken?, generation: UInt64 }
+            final class Drawn { var games: [String] = [] }
+            func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+            settle()
+            let game = contexts[id]!, model = game.model
+            let rows = model.workbench.rows.filter {
+                guard let changed else { return true }
+                return $0 != changed && changed.options?.contains($0) != true && $0.options?.contains(changed) != true
+            }
+            func shown(_ row: GamePackWorkbench.Row) -> Shown {
+                Shown(value: model.reading(row.id), reason: model.unavailableReason(row), generation: model.controlGeneration(row.id))
+            }
+            let told = Mutex(Set<String>()), sidebar = "the issues below the sections", drawn = Drawn()
+            let issuesBefore = game.feedback.issues
+            let statusBefore = model.connectionStatus
+            let detailBefore = model.connectionDetailText
+            let cardBefore = game.connectionStatusCard(onLaunch: model.launchActionFromHost).reading
+            let before = rows.map { row in
+                withObservationTracking { shown(row) } onChange: { told.withLock { _ = $0.insert(row.id) } }
+            }
+            withObservationTracking {
+                _ = TrainerHostSidebarSectionStack(feedback: game.feedback, diagnostics: game.services.diagnostics) { EmptyView() }.body
+            } onChange: { told.withLock { _ = $0.insert(sidebar) } }
+            let sinks = contexts.map { other in other.value.objectWillChange.sink { drawn.games.append(other.key) } }
+            return { work in
+                settle()
+                withExtendedLifetime(sinks) {}
+                let told = told.withLock { $0 }
+                let idle = zip(rows, before).filter { told.contains($0.0.id) && shown($0.0) == $0.1 }.map(\.0.id)
+                let issuesAfter = game.feedback.issues
+                self.require(issuesAfter == game.feedback.currentIssues,
+                             "\(id): \(work) left a stale issue projection")
+                let sameConnection = model.connectionStatus == statusBefore && model.connectionDetailText == detailBefore
+                    && game.connectionStatusCard(onLaunch: model.launchActionFromHost).reading == cardBefore
+                self.require(drawn.games.isEmpty && sameConnection && !told.contains(sidebar) && issuesAfter == issuesBefore,
+                             "\(id): \(work) unexpectedly redrew the sidebar of \(drawn.games); issues \(issuesBefore) -> \(issuesAfter), "
+                             + "error \(game.session.currentStatus.errorText); issue observer: \(told.contains(sidebar)); "
+                             + "connection reading unchanged: \(sameConnection)")
+                self.require(idle.isEmpty, "\(id): \(work) redrew controls that show the same: \(idle)")
+            }
+        }
+
         func numericField(_ row: GamePackWorkbench.Row, value: BackendValue) -> (String, String)? {
             guard let number = value.number else { return nil }
             switch row.kind {
@@ -396,6 +447,7 @@ final class MountedPackParity {
             guard let target = alternative(row, model: model, current: current, occupied: Array(expected.values)) else {
                 fail("co-installed probe lost its available alternative")
             }
+            let quiet = expectQuiet(id, besides: row)
             // Use actual controls on the selected page, with the real Worker.
             if let (fieldID, text) = numericField(row, value: target) {
                 type(text, in: fieldID, root: page)
@@ -416,6 +468,7 @@ final class MountedPackParity {
                 agrees(model.state?.controls[row.id]?.value, with: target) && !model.status.busy
             }
             expected[id] = target
+            quiet("the setting \(row.id)")
             checkIsolation()
         }
 
@@ -424,15 +477,23 @@ final class MountedPackParity {
         for id in ids {
             let model = select(id, revisiting: true).model
             let page = selectedViewport(id)
-            var accepted = false
-            var completed: Bool?
             let observation = model.workbench.session.passiveRefresh ?? model.workbench.session.refresh
-            model.send(observation, operation: "host.refreshStatus", interaction: .observation,
-                       announceSuccess: false, reply: { reply in
-                accepted = reply.gameID == id && model.acceptsWorkbenchReceipt(reply)
-            }, completion: { completed = $0 })
-            wait("fresh isolated Worker receipt") { completed != nil && !model.status.busy }
-            require(completed == true && accepted, "fresh receipt did not belong to \(id)")
+            func read() {
+                var accepted = false
+                var completed: Bool?
+                model.send(observation, operation: "host.refreshStatus", interaction: .observation,
+                           announceSuccess: false, reply: { reply in
+                    accepted = reply.gameID == id && model.acceptsWorkbenchReceipt(reply)
+                }, completion: { completed = $0 })
+                wait("fresh isolated Worker receipt") { completed != nil && !model.status.busy }
+                require(completed == true && accepted, "fresh receipt did not belong to \(id)")
+            }
+            // This command can describe an absent game differently than the
+            // first scan did, so only its second answer is the same report.
+            read()
+            let quiet = expectQuiet(id)
+            read()
+            quiet("the same report again")
             checkIsolation()
             if let row = probes[id], let target = expected[id], let (fieldID, text) = numericField(row, value: target) {
                 wait("retained page shows its own setting") { self.field(fieldID, in: page)?.stringValue == text }

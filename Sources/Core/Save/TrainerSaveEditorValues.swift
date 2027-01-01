@@ -29,6 +29,25 @@ package struct TrainerSaveEditorJSONValue: Equatable, Decodable {
         return fields.mapValues(Self.init)
     }
     package var jsonText: String { TrainerJSONNumericInput.jsonText(from: anyObject, preserveRealKind: true) }
+    /// Text that only the same wire value has: its kind, and its exact bytes or bits.
+    package var exactKey: String { Self.wireKey(wire) }
+
+    static func wireKey(_ value: BackendValue) -> String {
+        switch value {
+        case .null: "n;"
+        case .bool(let flag): flag ? "t;" : "f;"
+        case .integer(let number): "i\(number);"
+        case .unsigned(let number): "u\(number);"
+        case .real(let number): "r\(number.bitPattern);"
+        case .decimal(let number): "d\(number);"
+        case .wide(let digits): "w" + digits + ";"
+        case .string(let text): "s\(text.utf8.count);" + text
+        case .array(let items): "a\(items.count);" + items.map(wireKey).joined()
+        case .object(let fields):
+            "o\(fields.count);" + fields.map { wireKey(.string($0.key)) + wireKey($0.value) }
+                .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined()
+        }
+    }
     package static func parseJSON(_ text: String) -> Self? {
         guard TrainerJSONNumericInput.jsonObject(from: text) != nil,
               let raw = try? TrainerJSON.object(with: Data(text.utf8)) else { return nil }
@@ -95,6 +114,8 @@ package struct TrainerSaveEditorChoice: Decodable, Equatable {
     package let value: TrainerSaveEditorJSONValue
     package let name: String
     package let descriptions: [String: String]?
+    /// Its exact value. A list can come back in another order.
+    package var id: String { value.exactKey }
 }
 
 package struct TrainerSaveEditorConstraints: Decodable, Equatable {
