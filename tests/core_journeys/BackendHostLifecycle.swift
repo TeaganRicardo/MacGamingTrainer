@@ -307,6 +307,16 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
               model.newestNumeric(factor.id)?.number == 1 else { fail("reversal to acknowledged numeric value was lost") }
     }
     do {
+        report(owner: "same")
+        let generation = model.controlGeneration(factor.id), before = edits().count
+        services.feedback.clearNotice()
+        session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false,
+                     reply: { _ in report(owner: "same", update: (factor.id, ["issue": ["key": "stub.disabled"]])) })
+        model.setMultiplier(factor, to: 1.5, title: row.title, generation: generation)
+        guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before,
+              services.feedback.notice?.text.key == "host.workbench.requestNotSent" else { fail("same-owner numeric refusal lost its feedback") }
+    }
+    do {
         report(owner: "same", update: (rate.id, ["value": NSNull()]))
         let generation = model.controlGeneration(rate.id), before = edits().count
         let paired = rate.pairedAction!
@@ -322,11 +332,12 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     do {
         report(owner: "same")
         let generation = model.controlGeneration(factor.id), before = edits().count
+        services.feedback.clearNotice()
         session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false, reply: { _ in report(owner: "new") })
         model.setMultiplier(factor, to: 1.5, title: row.title, generation: generation)
         model.setMultiplier(factor, to: 1, title: row.title, generation: generation)
         guard waitUntil(waitBudget, { session.hasNothingPending }), edits().count == before,
-              model.newestNumeric(factor.id)?.number == 1 else { fail("queued numeric reversal followed a retired owner") }
+              model.newestNumeric(factor.id)?.number == 1, services.feedback.notice == nil else { fail("queued numeric reversal followed a retired owner") }
     }
 
     func queuedSelection(_ choices: [[String: Any]], value: String = "A", refused: Bool = false,

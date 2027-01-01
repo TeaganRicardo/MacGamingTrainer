@@ -527,12 +527,22 @@ enum Hades2PackWorkbench {
             if enabled && object(state["dormantFeatures"])[feature] == .bool(true) { return "deferred" }
             if object(state["activeFeatures"])[feature] == requested { return enabled ? "enabled" : "disabled" }
             return "unconfirmed"
-        case "set_stat" where request.params["locked"] == .bool(false) && request.params["preserveValue"] == .bool(false):
-            guard let stat = string(request.params["stat"]), ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"].contains(stat),
-                  ready, state["preferenceApplyError"] == nil || state["preferenceApplyError"] == .null else { return "unconfirmed" }
-            // The relative control's value is the Trainer layer (100 after
-            // release), not the game's measured bonus, which can be non-100.
+        case "set_stat":
+            guard let stat = string(request.params["stat"]), ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"].contains(stat) else { return nil }
             let row = object(object(state["stats"])[stat])
+            // The relative control's value is the Trainer layer; the
+            // measured coefficient also includes the game's own bonuses.
+            if let requested = number(request.params["value"])?.number {
+                guard ready, number(row["value"])?.number == requested,
+                      number(row["observedPercent"]) != nil,
+                      object(state["featureErrorPresentations"])["stat:" + stat] == nil,
+                      state["preferenceApplyError"] == nil || state["preferenceApplyError"] == .null else { return "unconfirmed" }
+                return "completed"
+            }
+            guard request.params["locked"] == .bool(false), request.params["preserveValue"] == .bool(false) else { return nil }
+            guard ready, state["preferenceApplyError"] == nil || state["preferenceApplyError"] == .null else { return "unconfirmed" }
+            // Release restores the Trainer layer to 100, not the measured
+            // native bonus, which can be non-100.
             let desired = object(object(state["desiredLocks"])["stats"])
             let resident = object(state["residentDesiredLocks"])["statLocks"]
             guard resident != nil, desired[stat] == nil, object(resident)[stat] == nil,

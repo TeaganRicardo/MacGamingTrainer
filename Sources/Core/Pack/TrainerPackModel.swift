@@ -2433,10 +2433,12 @@ final class TrainerPackModel: TrainerHostModel {
                                  reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil,
                                  completion: ((Bool) -> Void)? = nil) {
         guard !Self.sameNumericValue(newestNumeric(id), value) else { completion?(false); return }
+        let edit = reportingCancelledEdit(id, check: canDispatch ?? { true }, failed: failed)
+        let relative = metrics.contains(where: { $0.id == id && $0.relative != nil })
         let request = TrainerDesiredIntents.enqueue(value, in: &pendingNumeric[id], acknowledged: reportedControl(id)?.value)
         send(action, with: binding(id), value: value.foundation, operation: operation,
-             interaction: .queuedEdit, announceSuccess: announceSuccess, receiptExpectation: .value(id, expected: value),
-             canDispatch: canDispatch, started: started, reply: reply, failed: failed, completion: { [weak self] success in
+             interaction: .queuedEdit, announceSuccess: announceSuccess, receiptExpectation: .value(id, expected: value, relative: relative),
+             canDispatch: edit.check, started: started, reply: reply, failed: edit.failed, completion: { [weak self] success in
                  if let self { TrainerDesiredIntents.settle(request, in: &self.pendingNumeric[id]) }
                  completion?(success)
              })

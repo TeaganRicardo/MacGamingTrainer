@@ -107,7 +107,7 @@ struct WorkbenchState: Codable, Equatable {
         case action, observation
         case profile(String)
         case toggle(String, expected: Bool)
-        case value(String, expected: BackendValue)
+        case value(String, expected: BackendValue, relative: Bool = false)
         case resource(String, item: String, expected: BackendValue, lock: Bool)
         case speed(String, requested: Double, singlePrecision: Bool)
 
@@ -156,7 +156,7 @@ struct WorkbenchState: Codable, Equatable {
                     }
                 }
                 return .unconfirmed
-            case let .value(id, expected):
+            case let .value(id, expected, relative):
                 guard let control = controls?[id], Self.matches(control["value"], expected) else { return .unconfirmed }
                 if independent || connected == .bool(false) || awaitingRuntime || declared == .deferred { return .deferred }
                 guard connected == .bool(true) else { return .unconfirmed }
@@ -165,6 +165,13 @@ struct WorkbenchState: Codable, Equatable {
                     case "setting": return .deferred
                     case "configured":
                         guard let actual = readback["value"] else { return .deferred }
+                        if relative {
+                            // A declared relative metric's measurement includes
+                            // native bonuses; only an exact Worker confirmation
+                            // proves the separately reported requested layer.
+                            guard declared == .completed, (try? BackendValue(actual))?.number != nil else { return .unconfirmed }
+                            return .completed
+                        }
                         // Null resets to the native value, not a requested
                         // coefficient. A command-specific proof may confirm it.
                         guard expected == .null ? declared == .completed : Self.matches(actual, expected) else { return .unconfirmed }
