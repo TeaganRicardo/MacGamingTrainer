@@ -30,24 +30,23 @@ package struct TrainerSaveEditorJSONValue: Equatable, Decodable {
     }
     package var jsonText: String { TrainerJSONNumericInput.jsonText(from: anyObject, preserveRealKind: true) }
     /// Text that only the same wire value has: its kind, and its exact bytes or bits.
-    package var exactKey: String {
-        func key(_ value: BackendValue) -> String {
-            switch value {
-            case .null: "n;"
-            case .bool(let flag): flag ? "t;" : "f;"
-            case .integer(let number): "i\(number);"
-            case .unsigned(let number): "u\(number);"
-            case .real(let number): "r\(number.bitPattern);"
-            case .decimal(let number): "d\(number);"
-            case .wide(let digits): "w" + digits + ";"
-            case .string(let text): "s\(text.utf8.count);" + text
-            case .array(let items): "a\(items.count);" + items.map(key).joined()
-            case .object(let fields):
-                "o\(fields.count);" + fields.map { key(.string($0.key)) + key($0.value) }
-                    .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined()
-            }
+    package var exactKey: String { Self.wireKey(wire) }
+
+    static func wireKey(_ value: BackendValue) -> String {
+        switch value {
+        case .null: "n;"
+        case .bool(let flag): flag ? "t;" : "f;"
+        case .integer(let number): "i\(number);"
+        case .unsigned(let number): "u\(number);"
+        case .real(let number): "r\(number.bitPattern);"
+        case .decimal(let number): "d\(number);"
+        case .wide(let digits): "w" + digits + ";"
+        case .string(let text): "s\(text.utf8.count);" + text
+        case .array(let items): "a\(items.count);" + items.map(wireKey).joined()
+        case .object(let fields):
+            "o\(fields.count);" + fields.map { wireKey(.string($0.key)) + wireKey($0.value) }
+                .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }.joined()
         }
-        return key(wire)
     }
     package static func parseJSON(_ text: String) -> Self? {
         guard TrainerJSONNumericInput.jsonObject(from: text) != nil,

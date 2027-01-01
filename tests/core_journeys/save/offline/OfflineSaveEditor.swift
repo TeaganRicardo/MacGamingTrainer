@@ -369,7 +369,8 @@ import Synchronization
         // The same document opened again is another owner of the same choices.
         editor.insertText("choice", replacementRange: NSRange(location: 0, length: 5))
         expectTop("Rarity")
-        let earlier = views(NSPopUpButton.self, in: host).first { $0.identifier?.rawValue == "Rarity" }!.openedItems[0]
+        guard let earlier = views(NSPopUpButton.self, in: host).first(where: { $0.identifier?.rawValue == "Rarity" })?.openedItems.first,
+              let earlierTarget = earlier.target, let earlierAction = earlier.action else { fatalError("Missing original choice action") }
         let opened = model.documentID
         model.openSelection()
         wait("The document opened again") { model.documentID != opened && model.canBrowse && model.search.isEmpty && search.stringValue.isEmpty }
@@ -377,7 +378,7 @@ import Synchronization
         editor.insertText("choice", replacementRange: NSRange(location: 0, length: 0))
         expectTop("Rarity")
         earlier.isEnabled = true
-        NSApp.sendAction(earlier.action!, to: earlier.target, from: earlier)
+        precondition(NSApp.sendAction(earlierAction, to: earlierTarget, from: earlier), "The retained native sender did not reach its original target")
         precondition(!model.busy && model.review.count == 0, "A menu of the earlier document staged a choice")
         // Two values that compare equal as Swift Strings are two choices.
         wait("The choice with the exact value") {
