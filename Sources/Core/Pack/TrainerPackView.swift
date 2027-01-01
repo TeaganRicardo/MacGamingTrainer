@@ -137,7 +137,7 @@ private struct TrainerPackMetric: View {
         let detail: String? = {
             guard let relative = metric.relative, case .percent(let percent)? = metric.edit?.bounds else { return nil }
             let value = model.reportedControl(metric.id)?.readback?.value
-            let measured = value.flatMap(percent.field.reading).map { $0.text + "%" } ?? "—"
+            let measured = value.flatMap(percent.field.readingText).map { $0 + "%" } ?? "—"
             return localization.string(relative.measurement, arguments: [measured])
         }()
         return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil, detail: detail)
@@ -166,7 +166,7 @@ private struct TrainerPackMetric: View {
             let maxText = maxEdit.map { maximumText($0.id) }
             TrainerVitalMetricCard(
                 title: title, icon: icon, tint: tint, current: draft,
-                maximum: maxEdit == nil ? .constant(control?.maximum?.numberText ?? "") : $drafts.binding(maxID, default: maxText ?? ""),
+                maximum: maxEdit == nil ? .constant(control?.maximum?.readingText ?? "") : $drafts.binding(maxID, default: maxText ?? ""),
                 focus: $focused, currentField: metric.id, onCurrentCommit: commit,
                 onMaximumCommit: { input in
                     guard let maxEdit, model.controlGeneration(maxID) == maxGeneration else { return maximumText(maxID) }
@@ -279,7 +279,7 @@ private struct TrainerPackMetric: View {
 
     private func maximumText(_ id: String) -> String {
         if let pending = model.pendingMetricTarget(id) { return BackendValue(number: pending).numberText ?? "" }
-        return model.reading(id)?.numberText ?? ""
+        return model.reading(id)?.readingText ?? ""
     }
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
@@ -293,7 +293,7 @@ private struct TrainerPackMetric: View {
                 return percent.field.editable(staged)
             }
             if let live = model.reading(metric) {
-                return percent.field.reading(live)?.text ?? ""
+                return percent.field.readingText(live) ?? ""
             }
             return ""
         }

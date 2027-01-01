@@ -121,7 +121,7 @@
     "vampireSurvivors.stat.moveSpeed": "移动速度",
     "vampireSurvivors.stat.moveSpeed.help": "本局的角色移动速度。数值已包含金蛋加成，100% 为原始数值。",
     "vampireSurvivors.stat.magnet": "念力",
-    "vampireSurvivors.stat.magnet.help": "本局的拾取范围。数值已包含金蛋加成，100% 为原始数值。",
+    "vampireSurvivors.stat.magnet.help": "本局的拾取范围，与暂停界面显示的数值相同。数值已包含金蛋加成，30 为原始数值。",
     "vampireSurvivors.stat.luck": "运气",
     "vampireSurvivors.stat.luck.help": "本局的幸运几率。数值已包含金蛋加成，100% 为原始数值。",
     "vampireSurvivors.stat.growth": "成长",

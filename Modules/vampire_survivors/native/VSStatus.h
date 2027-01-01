@@ -5,7 +5,7 @@
 /* Readings and the numeric values a player can edit. One table names each
  * value's owner, field and managed type for both directions. */
 
-typedef enum { VS_FROM_CHARACTER, VS_FROM_STATS, VS_FROM_MANAGER, VS_FROM_CONFIG, VS_FROM_MAIN_CONFIG } VSOwner;
+typedef enum { VS_FROM_CHARACTER, VS_FROM_STATS, VS_FROM_MAGNET, VS_FROM_MANAGER, VS_FROM_CONFIG, VS_FROM_MAIN_CONFIG } VSOwner;
 typedef struct { const char *id; VSOwner owner; const char *field, *type; bool readOnly; } VSValueSpec;
 
 #define VS_STAT(id, name) {id, VS_FROM_STATS, "<" name ">k__BackingField", "EggFloat", false}
@@ -24,7 +24,9 @@ static const VSValueSpec kVSRunValues[] = {
     VS_STAT("might", "Power"), VS_STAT("area", "Area"), VS_STAT("projectileSpeed", "Speed"),
     VS_STAT("duration", "Duration"), VS_STAT("amount", "Amount"), VS_STAT("cooldown", "Cooldown"),
     VS_STAT("armor", "Armor"), VS_STAT("recovery", "Regen"), VS_STAT("moveSpeed", "MoveSpeed"),
-    VS_STAT("magnet", "Magnet"), VS_STAT("luck", "Luck"), VS_STAT("growth", "Growth"),
+    /* The stat called Magnet only adds up bonuses. Pickups, and the number on
+     * the pause screen, follow the zone's own radius. */
+    {"magnet", VS_FROM_MAGNET, "Radius", "EggFloat", false}, VS_STAT("luck", "Luck"), VS_STAT("growth", "Growth"),
     VS_STAT("greed", "Greed"), VS_STAT("curse", "Curse"),
     {"charm", VS_FROM_STATS, "<Charm>k__BackingField", "Int32", false},
     {"defang", VS_FROM_STATS, "<Defang>k__BackingField", "Single", false},
@@ -47,6 +49,10 @@ static bool vsFindValue(const VSLive *live, const VSValueSpec *spec, VSValue *va
     switch (spec->owner) {
     case VS_FROM_CHARACTER: owner = live->character; type = vsClass.character; break;
     case VS_FROM_STATS: owner = live->stats; type = vsClass.playerStats; break;
+    case VS_FROM_MAGNET:
+        owner = vsGetObject(live->character, vsField.characterMagnet, vsClass.magnetZone);
+        type = vsClass.magnetZone;
+        break;
     case VS_FROM_MANAGER: owner = live->manager; type = vsClass.gameManager; break;
     case VS_FROM_CONFIG: owner = live->config; type = vsClass.config; break;
     case VS_FROM_MAIN_CONFIG: owner = live->mainConfig; type = vsClass.config; break;

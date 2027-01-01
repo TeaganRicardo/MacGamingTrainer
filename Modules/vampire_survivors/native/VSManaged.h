@@ -101,6 +101,7 @@ static bool vsResolveManagedApi(void *image) {
     X(goldFeverController, game, "VampireSurvivors", "GoldFeverController") \
     X(playerOptions, game, "VampireSurvivors.Objects", "PlayerOptions") \
     X(playerStats, game, "VampireSurvivors.Objects", "PlayerModifierStats") \
+    X(magnetZone, game, "VampireSurvivors.Objects", "MagnetZone") \
     X(stage, game, "VampireSurvivors.Objects", "Stage") \
     X(stageEventManager, game, "VampireSurvivors.Objects", "StageEventManager") \
     X(destructibles, game, "VampireSurvivors.Objects", "DestructibleManager") \
@@ -155,6 +156,7 @@ static bool vsResolveManagedApi(void *image) {
     X(xpFactor, levelUpFactory, "_currentXpFactor", "Single", false) \
     X(mainConfig, playerOptions, "_mainGameConfig", "PlayerOptionsData", false) \
     X(characterStats, character, "_playerStats", "PlayerModifierStats", false) \
+    X(characterMagnet, character, "_magnet", "MagnetZone", false) \
     X(characterWeapons, character, "_weaponsManager", "CharacterWeaponsManager", false) \
     X(characterAccessories, character, "_accessoriesManager", "CharacterAccessoriesManager", false) \
     X(characterHealth, character, "_currentHp", "Single", false) \

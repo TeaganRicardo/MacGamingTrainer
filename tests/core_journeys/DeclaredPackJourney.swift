@@ -427,6 +427,9 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
               zip(short.text, long.text).allSatisfy({ $0.1.height <= $0.0.height + 1.0 }) else {
             fail("Long metric titles, values, separators or suffixes grew vertically")
         }
+        if let cut = long.fields.first(where: { !showsEveryDigit($0) }) {
+            fail("A long value lost digits: \(cut.accessibilityIdentifier()) at \(cut.bounds.width)")
+        }
         let multiplier = long.fields[1]
         let font = multiplier.font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
         guard multiplier.bounds.width >= ceil(("9999.99" as NSString).size(withAttributes: [.font: font]).width) + 8 else {
@@ -464,6 +467,14 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
             }
         }
     }
+    values.long = true
+    wait("a long value and a long maximum share one card") {
+        page.layoutSubtreeIfNeeded()
+        let pair = [".current", ".maximum"].compactMap { field(values.titles[0] + $0) }
+        return pair.count == 2 && pair.allSatisfy { $0.stringValue == values.digits && showsEveryDigit($0) }
+    }
+    values.long = false
+    wait("short values return") { field(values.titles[0] + ".current")?.stringValue == values.digits }
     let controls = nativeAccessibilityControls(page)
     for id in lockIDs {
         guard controls.first(where: { $0.identifier == id })?.press() == true else { fail("Could not press " + id) }

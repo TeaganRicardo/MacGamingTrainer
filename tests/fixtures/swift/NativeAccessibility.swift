@@ -48,6 +48,24 @@ struct NativeAccessibilityControl {
     }
 }
 
+/// Whether each digit of a field's value is drawn. Changing a digit that is cut
+/// off, or left out behind an ellipsis, does not change the picture.
+@MainActor
+func showsEveryDigit(_ field: NSTextField) -> Bool {
+    let value = field.stringValue
+    defer { field.stringValue = value }
+    func picture(_ text: String) -> Data? {
+        field.stringValue = text
+        guard let bitmap = field.bitmapImageRepForCachingDisplay(in: field.bounds) else { return nil }
+        field.cacheDisplay(in: field.bounds, to: bitmap)
+        return bitmap.tiffRepresentation
+    }
+    guard let shown = picture(value) else { return false }
+    return value.indices.filter { value[$0].isNumber }.allSatisfy { index in
+        picture(value.replacingCharacters(in: index...index, with: value[index] == "1" ? "8" : "1")) != shown
+    }
+}
+
 func nativeAccessibilityControls(_ root: Any) -> [NativeAccessibilityControl] {
     var seen = Set<ObjectIdentifier>()
     var controls: [NativeAccessibilityControl] = []

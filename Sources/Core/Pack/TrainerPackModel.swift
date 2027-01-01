@@ -2015,15 +2015,15 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
-    func readingText(_ metric: Metric) -> String? { reading(metric)?.numberText }
+    func readingText(_ metric: Metric) -> String? { reading(metric)?.readingText }
 
     func reading(_ id: String) -> BackendValue? {
         guard let value = reportedControl(id)?.value, value.numberText != nil else { return nil }
         return value
     }
 
-    /// An editor accepts only values that its own text brings back unchanged.
-    /// Any other reading still shows every digit; it is never rounded through Double.
+    /// An editor accepts only values that their exact text brings back unchanged.
+    /// Any other reading still shows every whole digit; it is never rounded through Double.
     private func editReason(_ metric: Metric) -> TrainerTextToken? {
         guard let edit = metric.edit, let value = reading(metric.id) else { return nil }
         switch edit.bounds {

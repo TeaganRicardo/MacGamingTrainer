@@ -265,6 +265,51 @@ static void test_removal(void) {
     assert(list->cells[LIST_SIZE].whole == 1 && list->cells[LIST_ITEMS].object->cells[ARRAY_ITEMS].object == second);
 }
 
+static VSResult setValue(const VSLive *live, const char *field, const char *number, int expected) {
+    char id[16], text[16];
+    VSResult result = {0};
+    snprintf(id, sizeof(id), "%s", field);
+    snprintf(text, sizeof(text), "%s", number);
+    assert(vsRunRunValue(live, (char *[]){id, text}, &result) == expected);
+    return result;
+}
+
+static double readRunValue(const VSLive *live, const char *field) {
+    for (int i = 0; i < VS_RUN_VALUES; ++i) {
+        VSValue value;
+        double shown = 0, eggs = 0;
+        if (strcmp(kVSRunValues[i].id, field)) continue;
+        assert(vsFindValue(live, &kVSRunValues[i], &value) && vsReadValue(&value, &shown, &eggs));
+        return shown;
+    }
+    assert(!"unknown value");
+    return 0;
+}
+
+/* Two ranks and a character bonus took the base of 30 to 93.75, as the game
+ * shows on its pause screen, while the stat reads 1.5. */
+static void test_magnet(void) {
+    VSLive live = startGame();
+    gameWorks = true;
+    game.bonus->cells[0].single = 1.5f;
+    game.radius->cells[0].single = 93.75f;
+    game.radius->cells[1].single = 2;
+    assert(readRunValue(&live, "magnet") == 95.75);
+    VSResult result = setValue(&live, "magnet", "200", VS_DONE);
+    assert(result.started && result.confirmed && readRunValue(&live, "magnet") == 200);
+    /* Pickups come from 200 away, and the Golden Egg share is untouched. */
+    assert(game.reach == 200 && game.radius->cells[0].single == 198 && game.radius->cells[1].single == 2);
+    assert(game.bonus->cells[0].single == 1.5f);
+
+    /* Without the zone there is nothing to change. */
+    game.character->cells[1].object = NULL;
+    assert(!setValue(&live, "magnet", "100", VS_REFUSED).started && game.reach == 200);
+
+    /* Every other stat takes effect where it is kept. */
+    assert(setValue(&live, "might", "2", VS_DONE).confirmed && game.stats->cells[1].object->cells[0].single == 2);
+    assert(game.reach == 200);
+}
+
 static VSResult addEggs(const VSLive *live, float before, const char *amount, int expected) {
     char character[] = "ANTONIO", text[16];
     VSResult result = {0};
@@ -315,6 +360,7 @@ int main(void) {
     test_commands();
     test_action_receipts();
     test_removal();
+    test_magnet();
     test_eggs();
     test_collection();
 #endif

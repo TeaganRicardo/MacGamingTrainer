@@ -102,6 +102,15 @@ final class JSONNumericInputTests: XCTestCase {
                        smallest.bitPattern)
     }
 
+    func testReadingsShowEveryWholeDigitAndAtMostSixSignificantOnes() {
+        for (exact, shown) in [
+            ("184.99997", "185"), ("110.00000238418579", "110"), ("99.99999", "100"), ("0.99999994", "1"),
+            ("93.75", "93.75"), ("1.125", "1.125"), ("33.333333", "33.3333"), ("-0.1000000015", "-0.1"),
+            ("2147483647", "2147483647"), ("9007199254740993", "9007199254740993"), ("123456789.75", "123456790"),
+            ("999999.5", "1000000"), ("0.000012345678", "0.0000123457"), ("0", "0"), ("-0", "-0"), ("invalid", "invalid"),
+        ] { XCTAssertEqual(TrainerJSONNumericInput.readingText(exact), shown, exact) }
+    }
+
     func testWorkbenchWireStateAndBindingDistinguishSignedZero() {
         let plus = WorkbenchState.Control(value: .real(0.0), binding: ["owner": .object(["id": .array([.real(0.0)])])])
         let minusValue = WorkbenchState.Control(value: .real(-0.0), binding: plus.binding)

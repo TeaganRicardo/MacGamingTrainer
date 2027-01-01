@@ -106,6 +106,45 @@ private extension View {
     }
 }
 
+/// Places a current value, a separator and a maximum. The values share the
+/// width equally until one needs more, then by length, so both stay one size.
+private struct TrainerVitalValueLayout: Layout {
+    private static let spacing: CGFloat = 2
+    private static let minimumValueWidth: CGFloat = 54
+    let current: CGFloat
+    let maximum: CGFloat
+
+    init(current: String, maximum: String, font: NSFont) {
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width + 4 }
+        self.current = width(current)
+        self.maximum = width(maximum)
+    }
+
+    private func widths(in total: CGFloat?, _ subviews: Subviews) -> [CGFloat] {
+        let separator = subviews[1].sizeThatFits(.unspecified).width, floor = Self.minimumValueWidth
+        guard let total else { return [max(current, floor), separator, max(maximum, floor)] }
+        let values = max(0, total - separator - 2 * Self.spacing), half = values / 2
+        let first = max(current, maximum) <= half || half <= floor ? half
+            : min(max(values * current / (current + maximum), floor), values - floor)
+        return [first, separator, values - first]
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let widths = widths(in: proposal.width.flatMap { $0.isFinite ? $0 : nil }, subviews)
+        let height = zip(subviews, widths).map { $0.sizeThatFits(.init(width: $1, height: nil)).height }.max() ?? 0
+        return CGSize(width: widths.reduce(2 * Self.spacing, +), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (view, width) in zip(subviews, widths(in: bounds.width, subviews)) {
+            view.place(at: CGPoint(x: x + width / 2, y: bounds.midY), anchor: .center,
+                       proposal: .init(width: width, height: bounds.height))
+            x += width + Self.spacing
+        }
+    }
+}
+
 package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let title: String
     let icon: TrainerSemanticIcon
@@ -164,7 +203,8 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         TrainerMetricCard(title: title, icon: icon, tint: tint) {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
-            HStack(spacing: 2) {
+            let font = TrainerTextField.metricFont(size: 19)
+            TrainerVitalValueLayout(current: current, maximum: maximum, font: font) {
                 TrainerTextField(
                     title: "—",
                     text: $current,
@@ -173,9 +213,8 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                     onCommit: onCurrentCommit,
                     style: .plain,
                     alignment: .center,
-                    font: TrainerTextField.metricFont(size: 19)
+                    font: font
                 )
-                .frame(minWidth: 54, maxWidth: .infinity)
                 .disabled(!editable)
                 Text("/")
                     .foregroundStyle(.secondary)
@@ -190,9 +229,8 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                         onCommit: onMaximumCommit,
                         style: .plain,
                         alignment: .center,
-                        font: TrainerTextField.metricFont(size: 19)
+                        font: font
                     )
-                    .frame(minWidth: 54, maxWidth: .infinity)
                     .disabled(!maximumFieldEnabled)
                     .transformEnvironment(\.trainerDraftGeneration) { if let maximumGeneration { $0 = maximumGeneration } }
                     .transformEnvironment(\.trainerUnavailableFieldHelp) { if maximumGeneration != nil { $0 = maximumIssue } }
@@ -202,9 +240,9 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .allowsTightening(true)
-                        .minimumScaleFactor(0.72)
+                        .minimumScaleFactor(TrainerTextField.minimumScale)
                         .truncationMode(.tail)
-                        .frame(minWidth: 54, maxWidth: .infinity)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }

@@ -405,7 +405,40 @@ package struct TrainerTextField: NSViewRepresentable {
         }
     }
 
+    /// Draws a card's value smaller when it outgrows the field, so no digit is
+    /// cut off. The editor keeps its full size and scrolls.
+    final class FittingCell: NSTextFieldCell {
+        override func drawInterior(withFrame frame: NSRect, in view: NSView) {
+            let natural = cellSize
+            guard !isBezeled, !stringValue.isEmpty, natural.width > frame.width, let font,
+                  (view as? NSTextField)?.currentEditor() == nil else {
+                super.drawInterior(withFrame: frame, in: view)
+                return
+            }
+            // AppKit keeps this much free on either side of the text.
+            let inset: CGFloat = 2
+            let scale = max(TrainerTextField.minimumScale, (frame.width - 2 * inset) / (natural.width - 2 * inset))
+            let style = NSMutableParagraphStyle()
+            style.alignment = alignment
+            style.lineBreakMode = .byTruncatingTail
+            let text = NSAttributedString(string: stringValue, attributes: [
+                .font: NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale) ?? font,
+                .foregroundColor: isEnabled ? textColor ?? .labelColor : .disabledControlTextColor,
+                .paragraphStyle: style,
+            ])
+            let height = ceil(text.size().height)
+            text.draw(with: NSRect(x: frame.minX + inset, y: frame.midY - height / 2,
+                                   width: frame.width - 2 * inset, height: height),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+    }
+
     final class Field: NSTextField {
+        override class var cellClass: AnyClass? {
+            get { FittingCell.self }
+            set {}
+        }
+
         enum Presentation: Equatable { case idle, hovered, focused, invalid, disabled }
         var focusOnAppear = false
         var onFocus: (() -> Void)?
@@ -670,6 +703,9 @@ package struct TrainerTextField: NSViewRepresentable {
             else if focus.wrappedValue == field { focus.wrappedValue = nil }
         }
     }
+
+    /// The smallest a card draws its value. Two 32-bit numbers fit one card at this size.
+    static let minimumScale: CGFloat = 0.5
 
     static func metricFont(size: CGFloat) -> NSFont {
         let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)

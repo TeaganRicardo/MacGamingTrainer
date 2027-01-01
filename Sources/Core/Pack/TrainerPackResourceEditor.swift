@@ -27,7 +27,7 @@ struct TrainerPackResourceEditor: View {
     }
     private func label(_ item: Item) -> TrainerPopupLabel {
         let reading = model.resourceReading(editor, item: item.id)
-        let count = reading?.value?.numberText
+        let count = reading?.value?.readingText
         let locked = reading?.locked == true ? editor.lockedText.map { localization.string($0) } : nil
         return .init(primary: item.names[localization.language.rawValue]!, metadata: [count, locked].compactMap { $0 })
     }
@@ -50,7 +50,7 @@ struct TrainerPackResourceEditor: View {
         let reported = editor.preferReported ? visible.filter { model.resourceReading(editor, item: $0)?.value != nil } : []
         let selected = catalog?.items.first { $0.id == item }
         let observation = model.resourceReading(editor, item: item)
-        let observed = observation?.value?.numberText ?? ""
+        let observed = observation?.value?.readingText ?? ""
         let readings = selected == nil ? [:] : [item: observed]
         let generation = model.resourceGeneration(editor, item: item)
         let lockGeneration = model.resourceLockGeneration(editor, item: item)
@@ -75,9 +75,9 @@ struct TrainerPackResourceEditor: View {
             onEditingChanged: TrainerTextField.editingTracker($focused, equals: item),
             onCommit: { input in
                 guard selection == item, generation == model.resourceGeneration(editor, item: item) else {
-                    return model.resourceReading(editor, item: selection)?.value?.numberText ?? ""
+                    return model.resourceReading(editor, item: selection)?.value?.readingText ?? ""
                 }
-                return input.finished(showing: model.resourceReading(editor, item: item)?.value?.numberText ?? "",
+                return input.finished(showing: model.resourceReading(editor, item: item)?.value?.readingText ?? "",
                     localization: localization, parse: { try editor.count.parse($0) }) {
                     model.setResource(editor, item: item, to: $0, generation: generation)
                 }

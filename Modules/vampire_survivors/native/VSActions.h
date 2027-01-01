@@ -128,7 +128,7 @@ static int vsRunRunValue(const VSLive *live, char **arguments, VSResult *result)
     if (magnet && !vsMethod.updateMagnet) return VS_REFUSED;
     result->started = true;
     result->confirmed = vsWriteValue(&value, target);
-    /* The XP goal and pickup radius are computed once from these values. */
+    /* The XP goal and the pickup circle are set once from these values. */
     if (level) result->confirmed &= vsCall(vsMethod.updateXpFactor, levels, NULL, NULL);
     if (magnet) result->confirmed &= vsCall(vsMethod.updateMagnet, live->character, NULL, NULL);
     return VS_DONE;
