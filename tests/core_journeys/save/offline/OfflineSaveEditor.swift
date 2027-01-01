@@ -366,9 +366,89 @@ import Synchronization
             model.canBrowse && model.failures["query"] == nil && model.rows.isEmpty &&
                 namedNativeControl(host, role: "AXStaticText", name: localization.localized("host.saveEditor.empty")) != nil
         }
+        // The same document opened again is another owner of the same choices.
+        editor.insertText("choice", replacementRange: NSRange(location: 0, length: 5))
+        expectTop("Rarity")
+        guard let earlier = views(NSPopUpButton.self, in: host).first(where: { $0.identifier?.rawValue == "Rarity" })?.openedItems.first,
+              let earlierTarget = earlier.target, let earlierAction = earlier.action else { fatalError("Missing original choice action") }
+        let opened = model.documentID
+        model.openSelection()
+        wait("The document opened again") { model.documentID != opened && model.canBrowse && model.search.isEmpty && search.stringValue.isEmpty }
+        precondition(search.window === window && window.makeFirstResponder(search) && search.currentEditor() === editor)
+        editor.insertText("choice", replacementRange: NSRange(location: 0, length: 0))
+        expectTop("Rarity")
+        @MainActor
+        func assertRetiredChoice(_ item: NSMenuItem, target: AnyObject, action: Selector) {
+            let permission = item.isEnabled
+            item.isEnabled = true
+            let delivered = NSApp.sendAction(action, to: target, from: item)
+            item.isEnabled = permission
+            precondition(delivered, "The retained native sender did not reach its original target")
+            precondition(!model.busy && model.review.count == 0, "A menu of an earlier owner staged a choice")
+        }
+        assertRetiredChoice(earlier, target: earlierTarget, action: earlierAction)
+        // Two values that compare equal as Swift Strings are two choices.
+        wait("The choice with the exact value") {
+            namedNativeControl(host, role: "AXPopUpButton", name: "Accent")?.valueText == "Dot second"
+        }
+        // The choices can come back in another order while their menu is open.
+        guard let popup = views(NSPopUpButton.self, in: host).first(where: { $0.identifier?.rawValue == "Rarity" }),
+              let alpha = popup.openedItems.first(where: { $0.title == "Alpha" }), let menu = popup.menu else { fatalError("Missing choices") }
+        menu.delegate?.menuWillOpen?(menu)
+        let reordered = peer.deletingLastPathComponent().appendingPathComponent("reordered")
+        try Data().write(to: reordered)
+        model.query()
+        wait("Reordered choices") { model.canBrowse && model.rows.first?.choices.map(\.name) == ["Beta", "Alpha"] }
+        precondition(popup.itemArray.contains { $0 === alpha } && alpha.title == "Alpha" && alpha.isEnabled)
+        NSApp.sendAction(alpha.action!, to: alpha.target, from: alpha)
+        menu.delegate?.menuDidClose?(menu)
+        wait("Staging a choice") { !model.busy && model.canBrowse }
+        precondition(model.failures.isEmpty && popup.openedItems.map(\.title) == ["Beta", "Alpha"])
+        // The Worker can preserve domain, entry and choices while replacing the
+        // owning row with canonically equivalent but byte-distinct owner IDs.
+        guard let beta = popup.openedItems.first(where: { $0.title == "Beta" }),
+              let betaTarget = beta.target, let betaAction = beta.action else { fatalError("Missing owner choice") }
+        menu.delegate?.menuWillOpen?(menu)
+        let priorRow = model.rows[0], priorOwner = model.choiceOwner(priorRow)
+        let ownerSpelling = peer.deletingLastPathComponent().appendingPathComponent("choice-owner")
+        try Data().write(to: ownerSpelling)
+        model.query()
+        wait("The replacement choice owner") {
+            model.canBrowse && model.rows.first?.ownerId.utf8.elementsEqual("cafe\u{301}".utf8) == true &&
+                model.rows.first?.choices.map(\.name) == ["Beta", "Alpha"] &&
+                views(NSPopUpButton.self, in: host).contains { $0.identifier?.rawValue == "Rarity" }
+        }
+        precondition(model.documentID == priorOwner.document && model.rows[0].byteID == priorRow.byteID &&
+                     model.rows[0].domain == priorRow.domain && model.rows[0].ownerId == priorRow.ownerId &&
+                     model.choiceOwner(model.rows[0]) != priorOwner)
+        assertRetiredChoice(beta, target: betaTarget, action: betaAction)
+        menu.delegate?.menuDidClose?(menu)
+
+        // Retarget keeps the same workspace/baseline/row, but is a new document
+        // authority. Deliver the actual held native item after this transition.
+        guard let currentPopup = views(NSPopUpButton.self, in: host).first(where: { $0.identifier?.rawValue == "Rarity" }),
+              let currentBeta = currentPopup.openedItems.first(where: { $0.title == "Beta" }),
+              let currentTarget = currentBeta.target, let currentAction = currentBeta.action,
+              let currentMenu = currentPopup.menu else { fatalError("Missing current choice") }
+        currentMenu.delegate?.menuWillOpen?(currentMenu)
+        let previousWorkspace = model.workspaceID, previousBaseline = model.baselineGeneration
+        let previousOwner = model.choiceOwner(model.rows[0])
+        model.selectTarget("main/Slot2.json", baseline: previousBaseline)
+        wait("Choice document retarget") {
+            model.canBrowse && model.selectedTargetID == "main/Slot2.json" &&
+                model.documentID != previousOwner.document
+        }
+        precondition(model.workspaceID == previousWorkspace && model.baselineGeneration == previousBaseline &&
+                     model.choiceOwner(model.rows[0]).entry == previousOwner.entry &&
+                     model.choiceOwner(model.rows[0]).owner == previousOwner.owner)
+        assertRetiredChoice(currentBeta, target: currentTarget, action: currentAction)
+        currentMenu.delegate?.menuDidClose?(currentMenu)
+        // The search field is disabled while the target changes.
+        wait("The search field after the retarget") { search.isEnabled }
+        precondition(search.window === window && window.makeFirstResponder(search) && search.currentEditor() === editor)
         // A field editor keeps the completion captured when editing began.
         // Changing only the label must still validate its draft on focus loss.
-        editor.insertText("scalar", replacementRange: NSRange(location: 0, length: 5))
+        editor.insertText("scalar", replacementRange: NSRange(location: 0, length: 6))
         expectTop("数量")
         let fields = views(NSTextField.self, in: host).filter { $0.isEditable }
         let field = fields.first { $0.stringValue == "42" }!

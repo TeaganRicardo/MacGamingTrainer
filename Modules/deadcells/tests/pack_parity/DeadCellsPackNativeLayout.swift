@@ -64,11 +64,11 @@ enum DeadCellsPackNativeLayout {
         report("grants")
         wait("mixed runes show three choices and a real owned profile") {
             progression.layoutSubtreeIfNeeded()
-            return menu()?.isEnabled == true && menu()?.numberOfItems == 3
+            return menu()?.isEnabled == true && menu()?.openedItems.count == 3
                 && model.state?.controls["unlockRune"]?.binding?["profileGeneration"]?.number == 50
         }
         precondition(abs(progression.fittingSize.height - initialHeight) <= 1)
-        let options = menu()!.itemArray
+        let options = menu()!.openedItems
         precondition(options[0].isEnabled && options[0].title == "Vine Rune")
         for (index, primary, key) in [(1, "Teleportation Rune", "deadcells.feature.unlockRune.owned"),
                                       (2, "Ram Rune", "deadcells.feature.unlockRune.unavailable")] {
@@ -79,7 +79,7 @@ enum DeadCellsPackNativeLayout {
         localization.language = .zhCN
         wait("rune menu muted metadata localizes") {
             progression.layoutSubtreeIfNeeded()
-            return menu()?.itemArray.map(\.title) == ["Vine Rune", "Teleportation Rune · 已拥有", "Ram Rune · 当前局内不可用"]
+            return menu()?.openedItems.map(\.title) == ["Vine Rune", "Teleportation Rune · 已拥有", "Ram Rune · 当前局内不可用"]
         }
         localization.language = .en
 
@@ -95,7 +95,7 @@ enum DeadCellsPackNativeLayout {
         report("equipment")
         wait("mounted equipment subject picker and level reading") {
             gearEditor.layoutSubtreeIfNeeded()
-            return popup(gearEditor, "trainer.input.equippedSlot")?.numberOfItems == 2
+            return popup(gearEditor, "trainer.input.equippedSlot")?.openedItems.count == 2
                 && model.value(of: levelInput, in: gearLevel)?.number == 3
         }
         let projected = model.state

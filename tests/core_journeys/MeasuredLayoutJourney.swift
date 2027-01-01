@@ -275,12 +275,12 @@ private func verifyEmptyPopupSizes() {
           "a different disabled title used the empty placeholder size")
     host.rootView = panel("An actual selected option")
     waitWindow(host, message: "selection takes its native width after attachment") {
-        nativeSizes() && controls[1].isEnabled && controls[1].indexOfSelectedItem == 0
+        nativeSizes() && controls[1].isEnabled && controls[1].openedItems.count == 1 && controls[1].indexOfSelectedItem == 0
             && controls[1].frame.width > dash.width && controls[0].frame.size == dash
     }
     host.rootView = panel(nil)
     waitWindow(host, message: "return to native disabled, empty width") {
-        nativeSizes() && !controls[1].isEnabled && controls[1].numberOfItems == 0 && controls[1].frame.size == dash
+        nativeSizes() && !controls[1].isEnabled && controls[1].openedItems.isEmpty && controls[1].frame.size == dash
     }
 }
 

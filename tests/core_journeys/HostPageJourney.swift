@@ -977,14 +977,20 @@ private func verifyNativeVisibilityOwnership() {
     check(scroll.contentView.bounds.maxY == document.bounds.maxY, "reselection after interruption did not finish")
 }
 
+@MainActor @Observable
+private final class PickerStock {
+    var gold = 1
+    var refused = false
+}
+
 @MainActor
 private func verifyPopupRefresh() {
     var selections: [String] = []
-    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true,
-                 entries: [TrainerPopupMenuEntry] = [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)]) -> some View {
-        TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]), entries: entries,
-            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, onSelect: { selections.append($0) })
-            .disabled(!enabled).frame(width: 200, height: 40)
+    func control(_ help: String, title: String = "Value", id: String = "popup", enabled: Bool = true, owner: Int = 1,
+                 entries: [TrainerPopupMenuEntry] = [.item(id: "one", label: .init(primary: "One"), enabled: true, selected: true)]) -> AnyView {
+        AnyView(TrainerNestedPopupButton(title: .init(primary: title, metadata: ["units"]), entries: entries,
+            menuTitle: "Values", accessibilityIdentifier: id, toolTip: help, selectionIdentity: owner, onSelect: { selections.append($0) })
+            .disabled(!enabled).frame(width: 200, height: 40))
     }
     func popup(in view: NSView) -> TrainerPopupDescriptionButton? {
         if let button = view as? TrainerPopupDescriptionButton { return button }
@@ -1016,7 +1022,7 @@ private func verifyPopupRefresh() {
     }
     host.rootView = control("last", title: "Changed", id: "updated", enabled: false)
     waitWindow(host, message: "disabled popup state reached the button, title and menu") {
-        !button.isEnabled && !cell.isEnabled && cell.menuItem?.isEnabled == false && button.menu?.items.first?.isEnabled == false
+        !button.isEnabled && !cell.isEnabled && cell.menuItem?.isEnabled == false && button.openedItems.first?.isEnabled == false
             && (cell.menuItem?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
                 == .disabledControlTextColor
     }
@@ -1024,12 +1030,12 @@ private func verifyPopupRefresh() {
     let second = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second"), enabled: true, selected: true)
     host.rootView = control("empty", title: "Choose", entries: [first])
     waitWindow(host, message: "unselected popup has no implicit first choice") {
-        button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
+        button.openedItems.first?.state == .off && button.indexOfSelectedItem == -1
     }
     host.rootView = control("nested", entries: [first, .submenu(label: .init(primary: "More"), enabled: true, entries: [second])])
     waitWindow(host, message: "only the selected child carries a checkmark") {
-        button.indexOfSelectedItem == -1 && button.menu?.items.first?.state == .off
-            && button.menu?.items.last?.submenu?.items.first?.state == .on
+        button.openedItems.first?.state == .off && button.indexOfSelectedItem == -1
+            && button.itemArray.last?.submenu?.items.first?.state == .on
     }
     guard let root = button.menu, let top = root.items.first, let submenu = root.items.last?.submenu,
           let child = submenu.items.first, let coordinator = child.target as? TrainerNestedPopupButton.Coordinator
@@ -1037,30 +1043,384 @@ private func verifyPopupRefresh() {
     let selected = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "First"), enabled: true, selected: true)
     let cleared = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second"), enabled: true, selected: false)
     host.rootView = control("moved", entries: [selected, .submenu(label: .init(primary: "More"), enabled: true, entries: [cleared])])
-    waitWindow(host, message: "selected a top-level item instead of the child") { button.indexOfSelectedItem == 0 }
+    waitWindow(host, message: "selected a top-level item instead of the child") {
+        button.openedItems.first?.state == .on && button.indexOfSelectedItem == 0
+    }
     check(button.menu === root && root.items.first === top && submenu.items.first === child
           && top.state == .on && child.state == .off, "moving a checkmark rebuilt or desynchronized the menu")
 
-    // A native menu might still be tracking a click for the old reading.
-    // The visible items stay frozen and their actions must be retired.
+    // While the menu is open, the pointer is on one of its items. They keep
+    // their places and show what is current, and only that can be picked.
+    func settle(_ message: String) {
+        var drained = false
+        DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+        waitWindow(host, message: message) { drained }
+    }
+    func more(_ entries: [TrainerPopupMenuEntry]) -> TrainerPopupMenuEntry { .submenu(label: .init(primary: "More"), enabled: true, entries: entries) }
     root.delegate?.menuWillOpen?(root)
     submenu.delegate?.menuWillOpen?(submenu)
-    host.rootView = control("tracked", entries: [first, .submenu(label: .init(primary: "More"), enabled: true, entries: [second])])
-    waitWindow(host, message: "new menu during submenu tracking") { button.menu !== root }
-    check(child.state == .off && button.menu?.items.last?.submenu?.items.first?.state == .on,
-          "a tracked submenu changed under the pointer")
+    let noted = TrainerPopupMenuEntry.item(id: "second", label: .init(primary: "Second", metadata: ["2"]), enabled: true, selected: true)
+    host.rootView = control("tracked", entries: [first, more([noted])])
+    waitWindow(host, message: "the open submenu shows a new reading") { child.attributedTitle?.string == "Second · 2" }
+    check(root.items.first === top && submenu.items.first === child && top.state == .off && child.state == .on,
+          "a new reading replaced or desynchronized an open menu")
     coordinator.selectItem(child)
+    check(selections == ["second"], "the item under the pointer could not be picked")
+    for allowed in [false, true] {
+        host.rootView = control("submenu", entries: [first, .submenu(label: .init(primary: "More"), enabled: allowed, entries: [noted])])
+        waitWindow(host, message: "a submenu's own permission") { child.isEnabled == allowed && root.items.last?.isEnabled == allowed }
+    }
+    host.rootView = control("shorter", entries: [first])
+    waitWindow(host, message: "an open menu refuses an item that is gone") { !child.isEnabled }
+    check(submenu.items.first === child && top.isEnabled, "an open menu lost its items")
+    check(root.items.last?.isEnabled == false, "an open menu offers a submenu with nothing left in it")
+    // Simulate a retained AppKit sender without leaving a forged native
+    // availability behind for the subsequent presentation checks.
+    func tryRetired(_ item: NSMenuItem) {
+        check(!item.isEnabled, "a retired item still looks available")
+        item.isEnabled = true
+        defer { item.isEnabled = false }
+        coordinator.selectItem(item)
+    }
+    tryRetired(child)
+    check(selections == ["second"], "an item that is gone was picked")
+    // The same opening goes on following: a new reading and a refusal. What was gone waits for the next one.
+    let renamed = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "First", metadata: ["3"]), enabled: false, selected: true)
+    host.rootView = control("renamed", entries: [renamed])
+    waitWindow(host, message: "a second change in one opening") { top.attributedTitle?.string == "First · 3" }
+    check(!top.isEnabled && top.state == .on && child.state == .off, "an open menu stopped at its first change")
+    host.rootView = control("back", entries: [first, more([noted])])
+    waitWindow(host, message: "the item that stayed") { top.isEnabled && top.state == .off }
+    check(root.items.first === top && submenu.items.first === child && child.state == .off, "an open menu lost its items or an old checkmark stayed")
+    tryRetired(child)
+    check(selections == ["second"] && root.items.last?.isEnabled == false, "a retired item came back with its ID")
+    host.rootView = control("another owner", owner: 2, entries: [first, more([noted])])
+    waitWindow(host, message: "another owner of the open menu") { button.descriptionHover?.closedText == "another owner" }
+    check(!child.isEnabled && !top.isEnabled, "an open menu still offers an earlier owner's items")
+    tryRetired(child)
+    tryRetired(top)
     submenu.delegate?.menuDidClose?(submenu)
     root.delegate?.menuDidClose?(root)
+    check(selections == ["second"] && button.openedItems.first !== top && root.items.last?.submenu?.items.first?.isEnabled == true,
+          "an open menu acted for an earlier owner, or the next one did not open")
+    selections = []
+
+    // A closed control follows only its label. Its menu follows what the entries
+    // read, while it is open. AppKit's own tracking delivers both.
+    let stock = PickerStock()
+    var looks = 0
+    func entries() -> [TrainerPopupMenuEntry] {
+        looks += 1
+        return [.item(id: "gold", label: .init(primary: "Gold", metadata: [String(stock.gold)]), enabled: !stock.refused, selected: true)]
+    }
+    host.rootView = AnyView(TrainerNestedPopupButton(title: .init(primary: "Gold"), entries: entries(), menuTitle: "Stock",
+        toolTip: "stock", onSelect: { selections.append($0) }).frame(width: 200, height: 40))
+    waitWindow(host, message: "a picker of live readings") { popup(in: host)?.descriptionHover?.closedText == "stock" }
+    guard let live = popup(in: host) else { fail("no live picker") }
+    stock.gold = 2
+    settle("a reading behind a closed menu")
+    check(looks == 0, "a closed menu read its entries")
+    for refused in [false, true] {
+        var seen: [String] = []
+        let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: live.menu, queue: nil) { _ in
+            MainActor.assumeIsolated {
+                guard let menu = live.menu, let item = menu.items.first else { return }
+                seen.append(item.title)
+                stock.gold += 1
+                stock.refused = refused
+                // Two turns of AppKit's tracking loop: the change, then its effect.
+                let timer = Timer(timeInterval: 0.05, repeats: false) { _ in
+                    MainActor.assumeIsolated {
+                        if menu.items.first === item { seen.append(item.title) }
+                        check(item.isEnabled != refused, "an open menu kept an old permission")
+                        menu.cancelTrackingWithoutAnimation()
+                        menu.performActionForItem(at: 0)
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .eventTracking)
+            }
+        }
+        let before = stock.gold
+        live.performClick(nil)
+        NotificationCenter.default.removeObserver(observer)
+        check(seen == ["Gold · \(before)", "Gold · \(before + 1)"], "an open menu did not show its readings: \(seen)")
+        check(selections == ["gold"], "an open menu picked what it refused, or refused what it offered: \(selections)")
+    }
+    let closed = looks
+    stock.gold += 1
+    settle("a reading after the menu closed")
+    stock.gold += 1
+    settle("another reading after the menu closed")
+    check(looks == closed, "a closed menu went on reading its entries")
+    selections = []
 
     host.rootView = control("flat", entries: [first, second])
     waitWindow(host, message: "top-level selection matches the declared item") {
-        button.indexOfSelectedItem == 1 && button.menu?.items.map(\.state) == [.off, .on]
+        popup(in: host)?.openedItems.map(\.state) == [.off, .on] && popup(in: host)?.indexOfSelectedItem == 1
     }
     host.rootView = control("shared", entries: [selected, second])
-    waitWindow(host, message: "the first of two matching rows is selected") { button.indexOfSelectedItem == 0 }
-    check(button.menu?.items.map(\.state) == [.on, .on], "selecting the first match erased another checkmark")
+    waitWindow(host, message: "the first of two matching rows is selected") {
+        popup(in: host)?.openedItems.map(\.state) == [.on, .on]
+    }
+    check(popup(in: host)?.indexOfSelectedItem == 0, "selecting the first match erased another checkmark")
     check(selections.isEmpty, "refreshing popup state delivered a user selection")
+}
+
+private final class PointedMenu: NSMenu {
+    var pointed: NSMenuItem?
+    override var highlightedItem: NSMenuItem? { pointed }
+}
+
+/// The pointer rests on an item of an open menu while the menu follows its readings.
+@MainActor
+private func verifyPopupHelpOverReadings() {
+    guard let app = NSApp as? TestHostApplication else { fail("the fixture's application is not its own") }
+    app.fakeActive = true
+    defer { app.fakeActive = false }
+    let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 200, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let button = TrainerPopupDescriptionButton(frame: NSRect(x: 0, y: 0, width: 200, height: 30), pullsDown: false)
+    window.contentView?.addSubview(button)
+    window.orderBack(nil)
+    let hover = TrainerPopupDescriptionHover()
+    hover.button = button
+    defer { hover.reset(); window.close() }
+    let menu = PointedMenu(), item = TrainerPopupDescriptionItem(title: "One", action: nil, keyEquivalent: "")
+    menu.addItem(item)
+    menu.setAccessibilityFrame(NSRect(x: 200, y: 200, width: 120, height: 40))
+    item.setAccessibilityFrame(NSRect(x: 200, y: 210, width: 120, height: 20))
+    func help() -> String? {
+        NSApp.windows.first { $0.isVisible && $0.level.rawValue == Int(CGWindowLevelForKey(.helpWindow)) }
+            .flatMap { $0.contentView?.subviews.lazy.compactMap { ($0 as? NSTextView)?.string }.first }
+    }
+    item.descriptionText = "First help"
+    hover.menuWillOpen(menu)
+    menu.pointed = item
+    hover.menu(menu, willHighlight: item)
+    // Readings arrive faster than help is due.
+    let due = Date().addingTimeInterval(2)
+    while help() == nil, Date() < due {
+        hover.itemsChanged()
+        pump(0.05)
+    }
+    check(help() == "First help", "new readings kept the item's help away")
+    hover.itemsChanged()
+    check(help() == "First help", "a reading hid help that did not change")
+    item.descriptionText = "Second help"
+    hover.itemsChanged()
+    check(help() == "Second help", "the item's own help is an old one")
+    // AppKit can drop the highlight of an item that is refused now, without a word.
+    menu.pointed = nil
+    hover.itemsChanged()
+    check(help() == nil, "help outlived its highlight")
+    menu.pointed = item
+    hover.menu(menu, willHighlight: item)
+    let again = Date().addingTimeInterval(2)
+    while help() == nil, Date() < again { pump(0.05) }
+    check(help() == "Second help", "the pointer's return brought no help")
+    hover.closedText = "Help of the selected item"
+    check(help() == "Second help", "another selection hid the help under the pointer")
+    item.descriptionText = nil
+    hover.itemsChanged()
+    check(help() == nil, "help outlived its item's description")
+    hover.menuDidClose(menu)
+}
+
+/// Exercise the actual declared dependent picker, not just a static array
+/// supplied to the native primitive. Its choices may change under the same
+/// owner even though the input's edit revision needs to advance.
+@MainActor
+private func verifyDeclaredPickerOwner() {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"values","title":"stub.values","icon":"chart","groups":[{"kind":"editor","editor":{
+       "id":"options","title":"stub.options","icon":"gift",
+       "inputs":[{"kind":"choice","id":"family","title":"stub.family","param":"family"},
+                 {"kind":"choice","id":"grade","title":"stub.grade","param":"grade","dependsOn":"family"},
+                 {"kind":"choice","id":"quality","title":"stub.grade","param":"quality","dependsOn":"grade"}],
+       "actions":[{"id":"apply","button":"stub.apply","action":{"command":"fixture_edit"},
+                   "inputIDs":["family","grade","quality"],"subject":"grade"}],
+       "layout":{"rows":[["family","grade"],["quality","apply"]]}
+     }},{"kind":"rows","rows":[{"kind":"action","id":"legacy","title":"stub.options","icon":"gift","button":"stub.apply",
+       "inputs":[{"kind":"choice","id":"door","title":"stub.family","param":"door"},
+                 {"kind":"choice","id":"reward","title":"stub.grade","param":"reward"}],
+       "action":{"command":"fixture_edit"},"retainsSelection":true}]},{"kind":"management"}]}]}
+    """#
+    let workbench = try! GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"],
+        prefix: "stub.", texts: ["stub.values", "stub.options", "stub.family", "stub.grade", "stub.apply"])
+    let services = TrainerModuleServices(descriptor: LifecycleStubModule.descriptor, session: .unavailableFixture(),
+        logSink: TrainerLogSink(gameID: "fixture", homeDirectory: FileManager.default.temporaryDirectory),
+        targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
+    let model = TrainerPackModel(workbench: workbench, commands: try! TrainerCommandAdmissionTable(packCommands: []), services: services)
+    let row = workbench.rows.first { $0.id == "apply" }!, family = row.inputs[0], grade = row.inputs[1], quality = row.inputs[2]
+    let legacy = workbench.rows.first { $0.id == "legacy" }!, door = legacy.inputs[0], reward = legacy.inputs[1]
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    func option(_ id: String, name: String) -> [String: Any] {
+        ["id": id, "names": ["en": name, "zh-CN": name]]
+    }
+    func report(_ second: String, extra: Bool = false, first: String = "First", legacyDoor: String = "A", selectedFamily: String = "A",
+                terms: [String]? = nil) {
+        var choices = [option("a", name: first), option("b", name: second)]
+        if let terms {
+            choices[0]["searchTerms"] = terms
+            choices[0]["button"] = ["key": "stub.apply"]
+        }
+        if extra { choices.append(option("c", name: "Third")) }
+        let grouped = ["A", "B"].flatMap { group in
+            [("a", "first"), ("b", "second")].map { id, name -> [String: Any] in
+                var choice = option(id, name: group + " " + name)
+                choice["group"] = group
+                return choice
+            }
+        }
+        let qualityVariant: [String: Any] = ["selected": "low", "choices": [option("low", name: "Low"), option("high", name: "High")]]
+        var qualityVariants = ["a": qualityVariant, "b": qualityVariant]
+        if extra { qualityVariants["c"] = qualityVariant }
+        let controls: [String: Any] = [
+            "family": ["selected": selectedFamily, "choices": [["id": "A"], ["id": "B"]]],
+            "grade": ["variants": [
+                "A": ["selected": "a", "choices": choices],
+                "B": ["selected": "a", "choices": [option("a", name: "Other first"), option("b", name: "Other second")]]
+            ]],
+            "quality": ["variants": qualityVariants],
+            "apply": ["binding": ["owner": "same"]],
+            "legacy": ["binding": ["owner": "legacy"]],
+            "door": ["selected": legacyDoor, "choices": [["id": "A"], ["id": "B"]]],
+            "reward": ["selected": "a", "choices": grouped]
+        ]
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
+        check(model.state != nil, "invalid declared picker report")
+        // A menu that opens now must already have the reported owner.
+        for (row, input) in [(row, grade), (row, quality), (legacy, reward)] {
+            let shown = model.pickerReadout(row, input: input).value
+            check(shown == model.pickerValue(row, input: input), "the closed \(input.id) picker waited for another turn after its report")
+        }
+    }
+    report("Second")
+    let host = NSHostingView(rootView: TrainerPackView(model: model).trainerTheme(.standard).environmentObject(strings))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 760, height: 420),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func popup(_ view: NSView, input: String = "grade") -> NSPopUpButton? {
+        if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == "trainer.input." + input { return button }
+        return view.subviews.lazy.compactMap { popup($0, input: input) }.first
+    }
+    let readout = model.pickerReadout(row, input: grade)
+    waitWindow(host, message: "declared closed dependent picker") {
+        readout.value.choice?.id == "a" && popup(host)?.isEnabled == true
+    }
+    let button = popup(host)!, native = button.menu!
+    guard let original = button.openedItems.first(where: { $0.choiceID == "b" }),
+          let coordinator = original.target as? TrainerNestedPopupButton.Coordinator else { fail("missing actual Pack choice") }
+    let owner = readout.value.owner
+    let revision = model.inputGeneration(grade, in: row)
+    @MainActor final class Probe { var changed = false }
+    let probe = Probe()
+    withObservationTracking { _ = readout.value } onChange: { MainActor.assumeIsolated { probe.changed = true } }
+    report("Renamed", terms: ["Starter"])
+    var drained = false
+    DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+    waitWindow(host, message: "closed projection settled an unrelated label") { drained }
+    check(model.inputGeneration(grade, in: row) != revision && !probe.changed
+          && readout.value.owner == owner && original.title == "Second",
+          "an unselected label, a search term or an action's title invalidated the closed picker or its owner")
+
+    // Opening sees the new label; ordinary membership changes do not retire
+    // the item or its exact group. The menu uses the newest edit revision.
+    check(button.openedItems.first(where: { $0.choiceID == "b" }) === original && original.title == "Renamed",
+          "opening lost a surviving Pack choice")
+    native.delegate?.menuWillOpen?(native)
+    report("Current second", extra: true)
+    waitWindow(host, message: "membership change in the actual open Pack menu") {
+        original.title == "Current second" && original.isEnabled
+    }
+    check(native.items.contains(where: { $0 === original }) && !native.items.contains(where: { $0.choiceID == "c" }),
+          "a membership change replaced the current native list")
+    coordinator.selectItem(original)
+    check(model.value(of: grade, in: row) == .string("b"), "surviving choice did not use the current input revision")
+    report("Current second", extra: true, first: "Changed first")
+    waitWindow(host, message: "the open menu changed another choice") {
+        native.items.first(where: { $0.choiceID == "a" })?.title == "Changed first"
+    }
+    check(model.value(of: grade, in: row) == .string("b"), "changing another option discarded the current local pick")
+    // A different source is a real owner change, including a round trip
+    // before SwiftUI may render. Reusing the same ID cannot revive the item.
+    for source in ["B", "A"] {
+        model.choose(source, for: family, in: row, generation: model.inputGeneration(family, in: row))
+        check(model.value(of: family, in: row) == .string(source), "could not switch the declared owner")
+    }
+    let restored = model.value(of: grade, in: row)
+    coordinator.selectItem(original)
+    check(model.pickerOwner(row, input: grade) != owner && model.value(of: grade, in: row) == restored,
+          "a stale item crossed a real parent-owner round trip")
+    native.delegate?.menuDidClose?(native)
+    report("Current second", extra: true, first: "New first")
+    waitWindow(host, message: "selected display changed") { readout.value.choice?.names?["en"] == "New first" }
+    check(probe.changed, "the closed picker did not follow its selected reading or owner")
+
+    // Hades I/II have source → selected trait/reward → level/rarity.
+    // Keep the direct parent ID identical while the ancestor changes.
+    model.dropDrafts(of: row.id)
+    let qualityReadout = model.pickerReadout(row, input: quality)
+    waitWindow(host, message: "three-level dependent picker") {
+        qualityReadout.value.owner == model.pickerOwner(row, input: quality)
+            && popup(host, input: "quality")?.openedItems.contains { $0.choiceID == "high" && $0.isEnabled } == true
+    }
+    let child = popup(host, input: "quality")!.openedItems.first { $0.choiceID == "high" }!
+    let childOwner = model.pickerOwner(row, input: quality), childTarget = child.target!, childAction = child.action!
+    for source in ["B", "A"] {
+        report("Current second", extra: true, selectedFamily: source)
+        check(model.value(of: family, in: row) == .string(source)
+              && model.value(of: grade, in: row) == .string("a"), "ancestor transition changed its direct child")
+    }
+    check(NSApp.sendAction(childAction, to: childTarget, from: child)
+          && model.pickerOwner(row, input: quality) != childOwner
+          && model.value(of: quality, in: row) == .string("low"),
+          "a stale native item crossed a reported ancestor round trip")
+
+    // Hades exit rewards and Dead Cells mutations instead use a legacy
+    // grouped second picker. Equal IDs must not revive a former owner.
+    let legacyReadout = model.pickerReadout(legacy, input: reward)
+    waitWindow(host, message: "ordinary grouped choice") {
+        legacyReadout.value.choice?.id == "a" && popup(host, input: "reward")?.isEnabled == true
+    }
+    let legacyButton = popup(host, input: "reward")!, legacyMenu = legacyButton.menu!
+    func secondItem() -> NSMenuItem {
+        legacyButton.openedItems.first { $0.choiceID == "b" }!
+    }
+    let oldItem = secondItem(), oldAction = oldItem.action!, oldTarget = oldItem.target!
+    let oldOwner = model.pickerOwner(legacy, input: reward)
+    for source in ["B", "A"] {
+        model.choose(source, for: door, in: legacy, generation: model.inputGeneration(door, in: legacy))
+        check(model.value(of: door, in: legacy) == .string(source), "could not change ordinary group")
+    }
+    check(NSApp.sendAction(oldAction, to: oldTarget, from: oldItem)
+          && model.pickerOwner(legacy, input: reward) != oldOwner
+          && model.value(of: reward, in: legacy) == .string("a"),
+          "a stale native item crossed a local legacy group round trip")
+
+    // The same owner transition can come from a Worker receipt rather than
+    // a local selection. Remove the local parent draft, then capture a fresh
+    // native item, before the two receipts can trigger a SwiftUI update.
+    model.dropDrafts(of: legacy.id)
+    waitWindow(host, message: "legacy owner settled") {
+        legacyReadout.value.owner == model.pickerOwner(legacy, input: reward)
+            && legacyButton.openedItems.contains { $0.choiceID == "b" && $0 !== oldItem && $0.isEnabled }
+    }
+    let current = secondItem(), currentAction = current.action!, currentTarget = current.target!
+    check(current !== oldItem, "the old native item was not retired")
+    let reportedOwner = model.pickerOwner(legacy, input: reward)
+    report("Current second", extra: true, legacyDoor: "B")
+    check(model.value(of: door, in: legacy) == .string("B"), "group report did not reach the ordinary picker")
+    report("Current second", extra: true, legacyDoor: "A")
+    check(NSApp.sendAction(currentAction, to: currentTarget, from: current)
+          && model.pickerOwner(legacy, input: reward) != reportedOwner
+          && model.value(of: reward, in: legacy) == .string("a"),
+          "a stale native item crossed a reported legacy group round trip")
+    legacyMenu.delegate?.menuDidClose?(legacyMenu)
 }
 
 @MainActor
@@ -1072,12 +1432,14 @@ private func verifyPackPickerRefresh() {
     var picked: [String] = []
     func picker(_ options: [Choice], _ name: String, owner: UInt64 = 1, selected: String? = "a",
                 sorted: Bool = true, reason: String? = nil, ownerGroup: String? = nil,
-                onIdentity: ((Choice.Identity) -> Void)? = nil) -> some View {
-        TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
-                          identifier: "rewards", generation: owner, reason: reason, ownerGroup: ownerGroup, onIdentity: onIdentity,
+                onIdentity: ((Choice.Identity) -> Void)? = nil) -> AnyView {
+        AnyView(TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
+                          identifier: "rewards", owner: owner, reason: reason, ownerGroup: ownerGroup,
+                          current: options.named(by: selected.map(BackendValue.string), in: ownerGroup.map { Data($0.utf8) }),
+                          hasChoices: !options.isEmpty, onIdentity: onIdentity,
                           onSelect: { picked.append(name + "." + $0) })
             .environmentObject(strings)
-            .disabled(reason != nil)
+            .disabled(reason != nil))
     }
     func popup(in view: NSView) -> NSPopUpButton? {
         if let popup = view as? NSPopUpButton { return popup }
@@ -1091,7 +1453,7 @@ private func verifyPackPickerRefresh() {
     window.orderBack(nil)
     defer { window.contentView = nil; window.close() }
     waitWindow(host, message: "numeric sorting of localized picker options") {
-        popup(in: host)?.menu?.items.map(\.title) == ["Reward 2", "Reward 10"]
+        popup(in: host)?.openedItems.map(\.title) == ["Reward 2", "Reward 10"]
     }
     guard let button = popup(in: host), let menu = button.menu, let original = menu.items.first,
           let coordinator = original.target as? TrainerNestedPopupButton.Coordinator else { fail("missing picker owner") }
@@ -1100,33 +1462,61 @@ private func verifyPackPickerRefresh() {
     check(button.menu === menu, "unchanged picker lost its menu")
     coordinator.selectItem(original)
     host.rootView = picker(choices, "third", owner: 2)
-    waitWindow(host, message: "replacement picker owner") { button.menu !== menu }
+    waitWindow(host, message: "replacement picker owner") { button.menu?.title == "third" }
     coordinator.selectItem(original)
+    check(picked == ["second.b"] && button.openedItems.first !== original, "a retired item was kept")
+    _ = button.openedItems
     button.menu?.performActionForItem(at: 0)
     check(picked == ["second.b", "third.b"], "reused picker invoked a retired callback")
 
-    let sameOwner = button.menu
+    // One opening of the same picker. Its list grows and shrinks; an ID can come back for another group.
+    var groups: [Choice.Identity] = []
+    func grouped(_ group: String?, _ extra: [Choice], _ name: String) -> AnyView {
+        picker([Choice(id: "a", names: ["en": "Reward 10"], group: group)] + extra, name, owner: 2, sorted: false, onIdentity: { groups.append($0) })
+    }
+    host.rootView = grouped("x", [], "one")
+    waitWindow(host, message: "a picker of one choice") { button.menu?.title == "one" }
+    guard let kept = button.openedItems.first, let opened = button.menu else { fail("missing choice") }
+    opened.delegate?.menuWillOpen?(opened)
+    for (extra, name) in [([choices[1]], "two"), ([], "one again")] {
+        host.rootView = grouped("x", extra, name)
+        waitWindow(host, message: "another list in one opening") { button.menu?.title == name }
+        pump(0.05)
+        check(button.itemArray.first === kept && kept.isEnabled, "a new list retired a choice that is still in it")
+        coordinator.selectItem(kept)
+    }
+    check(groups == Array(repeating: .init(group: "x", id: "a"), count: 2), "a choice that is still there could not be picked: \(groups)")
+    host.rootView = grouped("y", [], "another group")
+    waitWindow(host, message: "the same ID for another group") { !kept.isEnabled }
+    kept.isEnabled = true
+    coordinator.selectItem(kept)
+    check(groups.count == 2, "a choice was picked for another group")
+    opened.delegate?.menuDidClose?(opened)
+    host.rootView = picker(choices, "third", owner: 2)
+    waitWindow(host, message: "the next list") { button.menu?.title == "third" && button.openedItems.count == 2 }
+
+    let sameItem = button.itemArray.first
     host.rootView = picker(choices, "selected", owner: 2, selected: "b")
     waitWindow(host, message: "selection moved without an option change") {
-        button.menu?.items.first?.state == .on && button.menu?.items.last?.state == .off
+        button.openedItems.first?.state == .on && button.openedItems.last?.state == .off
     }
-    check(button.menu === sameOwner && button.indexOfSelectedItem == 0, "selection rebuilt the Pack menu")
+    check(button.itemArray.first === sameItem && button.indexOfSelectedItem == 0, "selection rebuilt the Pack menu")
     host.rootView = picker(choices, "unsorted", selected: "b", sorted: false)
     waitWindow(host, message: "source order and new picker selection") {
-        button.menu?.items.map(\.title) == ["Reward 10", "Reward 2"] && button.menu?.items.last?.state == .on
+        button.openedItems.map(\.title) == ["Reward 10", "Reward 2"] && button.openedItems.last?.state == .on
     }
     host.rootView = picker(choices, "sorted", selected: "b")
-    waitWindow(host, message: "same options sorted again") { button.menu?.items.first?.title == "Reward 2" }
+    waitWindow(host, message: "same options sorted again") { button.openedItems.first?.title == "Reward 2" }
     strings.language = .zhCN
     waitWindow(host, message: "translated options reordered") {
-        button.menu?.items.map(\.title) == ["奖励1", "奖励2"] && button.menu?.items.last?.state == .on
+        button.openedItems.map(\.title) == ["奖励1", "奖励2"] && button.openedItems.last?.state == .on
     }
     var changed = choices
     changed[0].enabled = false
     changed[0].help = ["zh-CN": "暂不可用"]
     host.rootView = picker(changed, "disabled", selected: "b")
     waitWindow(host, message: "same identities with new availability and help") {
-        button.menu?.items.first?.isEnabled == false && button.menu?.items.first?.toolTip == "暂不可用"
+        button.openedItems.first?.isEnabled == false && button.openedItems.first?.toolTip == "暂不可用"
     }
     guard let native = button as? TrainerPopupDescriptionButton else { fail("missing native picker help") }
     let reason = strings.string("host.readback.unavailable")
@@ -1150,13 +1540,13 @@ private func verifyPackPickerRefresh() {
                                    ownerGroup: grouped ? old : nil)
             waitWindow(host, message: "a different ID or group cannot select the replacement") {
                 let title = (native.cell as? NSPopUpButtonCell)?.menuItem?.title
-                return native.menu?.items.first?.state == .off && native.descriptionText == nil
+                return native.openedItems.first?.state == .off && native.descriptionText == nil
                     && title == strings.localized("host.workbench.choose")
             }
             host.rootView = picker([option], "same title", selected: option.id, ownerGroup: option.group)
             waitWindow(host, message: "the current identity restores title, help and checkmark") {
                 let title = (native.cell as? NSPopUpButtonCell)?.menuItem?.title
-                return native.menu?.items.first?.state == .on && native.descriptionText == "说明" && title == "新选项"
+                return native.openedItems.first?.state == .on && native.descriptionText == "说明" && title == "新选项"
             }
         }
     }
@@ -1170,7 +1560,7 @@ private func verifyPackPickerRefresh() {
     ]
     host.rootView = picker(grouped, "nested")
     waitWindow(host, message: "first-seen sections, submenus and separate ungrouped runs") {
-        guard let items = button.menu?.items, items.map(\.title) == ["before", "类型", "middle", "其他"] else { return false }
+        guard let items = Optional(button.openedItems), items.map(\.title) == ["before", "类型", "middle", "其他"] else { return false }
         return items[1].submenu?.items.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "other"]
     }
     var label = "奖励10"
@@ -1178,7 +1568,7 @@ private func verifyPackPickerRefresh() {
     var sections = grouped
     sections[3].title = .init("fixture.other")
     sections.append(Choice(id: "third", names: ["zh-CN": "奖励3"], sectionNames: ["zh-CN": "组二"], menu: ["zh-CN": "类型"]))
-    func submenuItems() -> [NSMenuItem]? { button.menu?.item(withTitle: "类型")?.submenu?.items }
+    func submenuItems() -> [NSMenuItem]? { button.openedItems.first { $0.title == "类型" }?.submenu?.items }
     host.rootView = picker(sections, "two sorted headings")
     waitWindow(host, message: "each heading sorts its own choices") {
         submenuItems()?.map(\.title) == ["组一", "奖励2", "奖励10", "组二", "奖励3", "奖励10"]
@@ -1200,15 +1590,15 @@ private func verifyPackPickerRefresh() {
     label = "奖励10"
     let dynamic = [Choice(id: "a", title: .init("fixture.a")), choices[1]]
     host.rootView = picker(dynamic, "dynamic")
-    waitWindow(host, message: "module-provided option") { button.menu?.items.map(\.title) == ["奖励2", "奖励10"] }
+    waitWindow(host, message: "module-provided option") { button.openedItems.map(\.title) == ["奖励2", "奖励10"] }
     label = "奖励1"
     host.rootView = picker(dynamic, "fresh")
-    waitWindow(host, message: "picker reordered fresh module text") { button.menu?.items.map(\.title) == ["奖励1", "奖励2"] }
+    waitWindow(host, message: "picker reordered fresh module text") { button.openedItems.map(\.title) == ["奖励1", "奖励2"] }
     label = "奖励2"
     host.rootView = picker(Array(dynamic.reversed()), "equal")
     waitWindow(host, message: "equal names break ties by option ID") {
-        button.menu?.items.compactMap { $0.representedObject as? String } == ["a", "b"]
-            && button.menu?.items.map(\.title) == ["奖励2", "奖励2"]
+        button.openedItems.compactMap { $0.representedObject as? String } == ["a", "b"]
+            && button.openedItems.map(\.title) == ["奖励2", "奖励2"]
     }
     var identities: [Choice.Identity] = []
     for group in ["é", "e\u{301}", "é"] {
@@ -1217,6 +1607,7 @@ private func verifyPackPickerRefresh() {
         host.rootView = picker(duplicate, name, selected: nil, sorted: false, onIdentity: { identities.append($0) })
         waitWindow(host, message: "current unselected grouped picker") { button.menu?.title == name }
         let prior = identities.count
+        _ = button.openedItems
         button.menu?.performActionForItem(at: 0)
         check(identities.count == prior + 1 && identities.last?.group?.utf8.elementsEqual(group.utf8) == true
               && identities.last?.id == "same" && picked == ["second.b", "third.b"],
@@ -1226,6 +1617,7 @@ private func verifyPackPickerRefresh() {
         let name = "plain.\(id.utf8.count)"
         host.rootView = picker([Choice(id: id, names: ["zh-CN": "一"])], name, selected: nil)
         waitWindow(host, message: "plain picker with a canonically equivalent ID") { button.menu?.title == name }
+        _ = button.openedItems
         button.menu?.performActionForItem(at: 0)
         check(picked.last?.utf8.elementsEqual((name + "." + id).utf8) == true, "plain picker sent an old ID encoding")
     }
@@ -1238,31 +1630,140 @@ private func verifyPackPickerRefresh() {
     }
     host.rootView = picker(catalog, "all", selected: "item.10")
     waitWindow(host, message: "localized catalog with numeric ordering") {
-        button.numberOfItems == 96 && button.indexOfSelectedItem == 9 && native.descriptionText == "说明10"
+        button.openedItems.count == 96 && button.indexOfSelectedItem == 9 && native.descriptionText == "说明10"
     }
-    guard let all = button.menu, let retired = all.items.first else { fail("missing catalog menu") }
+    guard let retired = button.itemArray.first else { fail("missing catalog menu") }
     host.rootView = picker(catalog, "next", selected: "item.12")
     waitWindow(host, message: "selection moved along with closed help") {
-        button.indexOfSelectedItem == 11 && native.descriptionText == "说明12"
+        button.openedItems.count == 96 && button.indexOfSelectedItem == 11 && native.descriptionText == "说明12"
     }
-    check(button.menu === all && all.items[9].state == .off, "selection discarded the native catalog")
+    check(button.itemArray.first === retired && button.itemArray[9].state == .off, "selection discarded the native catalog")
     var filtered = catalog.filter { $0.id.hasSuffix("2") }
     filtered[0].enabled = false
     filtered[0].help = ["zh-CN": "暂不可用"]
     host.rootView = picker(filtered, "matches", selected: "item.12")
     waitWindow(host, message: "filtered catalog with refreshed reasons") {
-        button.numberOfItems == 10 && button.indexOfSelectedItem == 1 && button.menu?.items.last?.toolTip == "暂不可用"
+        button.openedItems.count == 10 && button.indexOfSelectedItem == 1 && button.openedItems.last?.toolTip == "暂不可用"
     }
     let oldCount = picked.count
     coordinator.selectItem(retired)
-    let title = button.menu?.items.last?.attributedTitle
+    let title = button.openedItems.last?.attributedTitle
     check(picked.count == oldCount && title?.string == "道具🎯92 ×2 · 常见 · 武器"
           && title?.attribute(.foregroundColor, at: "道具🎯92".utf16.count, effectiveRange: nil) as? NSColor == .tertiaryLabelColor,
           "a filtered-out item fired or the disabled note lost its styling")
     host.rootView = picker(catalog, "clear search", selected: "item.92")
     waitWindow(host, message: "restored full menu with current selection") {
-        button.indexOfSelectedItem == 91 && button.menu?.items[91].isEnabled == true && native.descriptionText == "说明92"
+        button.openedItems.count == 96 && button.indexOfSelectedItem == 91 && button.itemArray[91].isEnabled && native.descriptionText == "说明92"
     }
+}
+
+/// The menus of a real pack model, open while its reports change their lists.
+@MainActor
+private func verifyPackMenuOwners() {
+    let declaration = #"""
+    {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+     "sections":[{"id":"common","title":"host.section.common","icon":"chart","groups":[
+       {"kind":"editor","editor":{"id":"options","title":"host.section.values","icon":"gift",
+         "inputs":[{"kind":"choice","id":"family","title":"host.section.values","param":"family"},
+                   {"kind":"choice","id":"grade","title":"host.section.values","param":"grade","dependsOn":"family"}],
+         "actions":[{"id":"apply","button":"host.refresh","action":{"command":"apply"},"inputIDs":["family","grade"],"subject":"family"}],
+         "layout":{"rows":[["family","grade","apply"]]}}},
+       {"kind":"acquisition","row":{"kind":"action","id":"take","title":"host.section.values","icon":"gift","button":"host.refresh",
+         "action":{"command":"apply"},"inputs":[{"kind":"choice","id":"item","title":"host.section.values","param":"item"}]}},
+       {"kind":"resourceEditor","editor":{"id":"materials","title":"host.section.values","icon":"gift",
+         "count":{"minimum":1,"maximum":999},"action":{"command":"apply","valueParam":"value"},"refresh":{"command":"status"}}}
+     ]}]}
+    """#
+    let services = TrainerModuleServices(descriptor: LifecycleStubModule.descriptor, session: .unavailableFixture(),
+        logSink: TrainerLogSink(gameID: "fixture", homeDirectory: FileManager.default.temporaryDirectory),
+        targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0))
+    let model = TrainerPackModel(workbench: try! JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+                                 commands: try! TrainerCommandAdmissionTable(packCommands: []), services: services)
+    func names(_ name: String) -> [String: String] { ["en": name, "zh-CN": name] }
+    func choices(_ list: [(id: String, name: String)]) -> [[String: Any]] { list.map { ["id": $0.id, "names": names($0.name)] } }
+    func report(family: String = "fruit", _ grades: [(id: String, name: String)], binding: String = "one", ore: Int = 1, version: String = "one") {
+        let fixed: [String: Any] = ["choices": choices([("a", "Fixed"), ("b", "Other")]), "selected": "b"]
+        let directory: [String: Any] = ["groups": [["id": "all", "names": names("All")] as [String: Any]], "items": ["ore", "wood"].map {
+            ["id": $0, "group": "all", "names": names($0), "params": ["item": $0]] as [String: Any]
+        }]
+        model.applyBackendPayload(["workbench": ["connected": false, "controls": [
+            "family": ["choices": choices([("fruit", "Fruit"), ("bread", "Bread")]), "selected": family],
+            "grade": ["variants": ["fruit": ["choices": choices(grades), "selected": "b"], "bread": fixed]],
+            "apply": ["binding": ["owner": binding], "allowedSubjects": ["fruit", "bread"]],
+            "item": ["choices": choices([("sword", "Sword"), ("shield", "Shield")]), "selected": "sword"],
+            "take": ["binding": ["owner": "one"]],
+            "materials": ["resource": ["catalogVersion": version, "catalog": directory,
+                                       "items": ["ore": ["value": ore], "wood": ["value": 5]]]],
+        ] as [String: Any]] as [String: Any]])
+        check(model.state?.controls["grade"] != nil, "the report was not read")
+    }
+    let strings = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 900, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    report([("a", "A"), ("b", "B")])
+    let host = NSHostingView(rootView: TrainerPackView(model: model).trainerTheme(.standard).environmentObject(strings))
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func popup(_ id: String, in view: NSView? = nil) -> NSPopUpButton? {
+        let view = view ?? host
+        if let button = view as? NSPopUpButton, button.accessibilityIdentifier() == id { return button }
+        return view.subviews.lazy.compactMap { popup(id, in: $0) }.first
+    }
+    /// The button, its first item and what picks it, in a menu that is open now.
+    func open(_ id: String) -> (button: NSPopUpButton, item: NSMenuItem, pick: () -> Void) {
+        waitWindow(host, message: "the picker \(id)") { popup(id)?.isEnabled == true }
+        guard let button = popup(id), let item = button.openedItems.first(where: { $0.representedObject != nil }),
+              let coordinator = item.target as? TrainerNestedPopupButton.Coordinator else { fail("no items in \(id)") }
+        button.menu?.delegate?.menuWillOpen?(button.menu!)
+        return (button, item, { coordinator.selectItem(item) })
+    }
+    func close(_ button: NSPopUpButton) { button.menu?.delegate?.menuDidClose?(button.menu!) }
+    guard let row = model.workbench.rows.first(where: { $0.id == "apply" }), let take = model.workbench.rows.first(where: { $0.id == "take" }),
+          let grade = row.inputs.last, let item = take.inputs.last else { fail("missing declared rows") }
+
+    // Its own list changes three times. The closed label and the item under the pointer stay the same ones.
+    var grades = open("trainer.input.grade")
+    let label = (grades.button.cell as? NSPopUpButtonCell)?.menuItem
+    for (number, list) in [[("a", "A1"), ("b", "B")], [("a", "A2"), ("b", "B"), ("c", "C")], [("a", "A3"), ("b", "B")]].enumerated() {
+        report(list)
+        waitWindow(host, message: "the open menu shows report \(number + 1)") { grades.item.title == "A\(number + 1)" }
+        check(grades.item.isEnabled && grades.item.menu === grades.button.menu, "an ordinary report retired an open menu")
+    }
+    check(label != nil && (grades.button.cell as? NSPopUpButtonCell)?.menuItem === label, "another list replaced an unchanged label")
+    grades.pick()
+    check(model.value(of: grade, in: row) == .string("a"), "an open menu refused a choice that is still there")
+    close(grades.button)
+
+    // The same ID for another parent, or for another binding of the action, is another choice.
+    for (family, binding) in [("bread", "one"), ("bread", "two")] {
+        grades = open("trainer.input.grade")
+        report(family: family, [("a", "A"), ("b", "B")], binding: binding)
+        waitWindow(host, message: "another owner of the open menu") { !grades.item.isEnabled }
+        check(model.value(of: grade, in: row) == .string("b"), "another owner kept a pick")
+        grades.item.isEnabled = true
+        grades.pick()
+        check(model.value(of: grade, in: row) == .string("b"), "an open menu picked for an earlier owner")
+        close(grades.button)
+    }
+
+    // A search drops the picked item. The panel can still pick another one.
+    model.choose("shield", for: item, in: take, generation: model.inputGeneration(item, in: take))
+    model.search("sword", for: item, names: strings)
+    model.search("", for: item, names: strings)
+    check(model.value(of: item, in: take) == .string("sword"), "the search kept a hidden pick")
+    waitWindow(host, message: "the whole list after the search") { popup("trainer.input.item")?.openedItems.count == 2 }
+    popup("trainer.input.item")?.menu?.performActionForItem(at: 1)
+    check(model.value(of: item, in: take) == .string("shield"), "a search left the panel without a pick")
+
+    // Amounts are readings. Another directory is another owner.
+    let materials = open("trainer.resource.materials.item")
+    report([("a", "A"), ("b", "B")], ore: 7)
+    waitWindow(host, message: "an amount in the open menu") { materials.item.title.contains("7") }
+    check(materials.item.isEnabled, "an amount retired an open menu")
+    report([("a", "A"), ("b", "B")], ore: 7, version: "two")
+    waitWindow(host, message: "another directory behind the open menu") { !materials.item.isEnabled }
+    close(materials.button)
 }
 
 @MainActor
@@ -1487,8 +1988,11 @@ func verifyRetainedHostPages() {
     verifyNativeVisibilityOwnership()
     verifyLargeSearchResults()
     verifyPopupRefresh()
+    verifyPopupHelpOverReadings()
     verifyPopupNaturalSize()
     verifyPackPickerRefresh()
+    verifyPackMenuOwners()
+    verifyDeclaredPickerOwner()
     verifyRetainedSearch()
     verifyRetainedSectionAfterReflow()
     verifyHostTemplateResolution()
@@ -1887,7 +2391,7 @@ func verifyRetainedHostPages() {
     // presentation path without moving the system pointer. Changing pages
     // must close it synchronously, even before the queued native viewport hide.
     guard let hover = secondPopup.descriptionHover,
-          let menu = secondPopup.menu, let child = menu.items.first?.submenu else { fail("Missing nested menu") }
+          let child = secondPopup.openedItems.first?.submenu, let menu = secondPopup.menu else { fail("Missing nested menu") }
     func showDescription() -> NSPanel {
         guard let frame = hover.visibleFrame, let panel = hover.show(.init(key: ObjectIdentifier(secondPopup),
             text: b + ".description", frame: frame, anchor: frame, opened: false)), panel.isVisible

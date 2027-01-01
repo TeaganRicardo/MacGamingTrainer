@@ -964,9 +964,13 @@ private struct DavePackHost {
             descendants(expanded).contains { ($0 as? NSPopUpButton)?.accessibilityIdentifier() == prefix + ".item" }
         }
         let popup = descendants(expanded).compactMap { $0 as? NSPopUpButton }.first { $0.accessibilityIdentifier() == prefix + ".item" }!
-        let ore = popup.itemArray.first { $0.representedObject as? String == "inventory/1015001" }!
+        let ore = popup.openedItems.first { $0.representedObject as? String == "inventory/1015001" }!
         precondition(ore.isEnabled && NSApp.sendAction(ore.action!, to: ore.target, from: ore))
         waitForPack("owned ore count") { field(prefix + ".amount")?.stringValue == "4" && field(prefix + ".amount")?.isEnabled == true }
+        let staleItem = popup.openedItems.first { item in
+            guard let id = item.representedObject as? String else { return false }
+            return id != "inventory/1015001" && item.isEnabled
+        }!
         let itemRequestsBefore = try requestCount(log, "set_item_count", sink: logSink)
         // Returning to the trainer reads the same save again. A typed amount stays, whatever the new count is.
         _ = draft("99", in: prefix + ".amount")
@@ -986,6 +990,25 @@ private struct DavePackHost {
         waitForPack("replacement save owns the item") {
             field(prefix + ".amount")?.stringValue == "9" && field(prefix + ".amount")?.currentEditor() == nil && probe.ready
         }
+        let replacementPopup = descendants(expanded).compactMap { $0 as? NSPopUpButton }.first {
+            $0.accessibilityIdentifier() == prefix + ".item"
+        }!
+        func currentResourceItem() -> NSMenuItem? {
+            replacementPopup.openedItems.first {
+                ($0.representedObject as? String) == (staleItem.representedObject as? String) && $0 !== staleItem && $0.isEnabled
+            }
+        }
+        waitForPack("replacement owner's native resource item") { currentResourceItem() != nil }
+        let currentItem = currentResourceItem()!
+        let selectedAfterReplacement = (replacementPopup.cell as? NSPopUpButtonCell)?.menuItem?.title
+        let currentTarget = currentItem.target!
+        precondition(currentItem !== staleItem && currentItem.isEnabled
+                     && NSApp.sendAction(staleItem.action!, to: currentTarget, from: staleItem),
+                     "could not deliver a retained sender to the current native menu target")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        precondition((replacementPopup.cell as? NSPopUpButtonCell)?.menuItem?.title == selectedAfterReplacement
+                     && field(prefix + ".amount")?.stringValue == "9",
+                     "a native item from the last resource owner changed the selected resource")
         let released = window.makeFirstResponder(nil), held = step(29), written = step(41) - writes
         precondition(released && held == 9 && written == 0, "an item draft of the last save: focus left \(released), \(held) ore, \(written) value edits")
         let itemRequestsAfter = try requestCount(log, "set_item_count", sink: logSink)

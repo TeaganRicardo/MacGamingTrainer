@@ -871,9 +871,17 @@ private struct TrainerSaveEditorFieldRow: View {
         }
     }
 
+    /// By the choice's own value, because an open menu can show an earlier order, and only for the document and
+    /// entry that the menu was made for. Another document can use the same IDs.
+    private func stage(choice id: String, from owner: TrainerSaveEditorModel.ChoiceOwner, workspace: String?) {
+        guard owner == model.choiceOwner(row),
+              let choice = row.choices.first(where: { $0.id.utf8.elementsEqual(id.utf8) }) else { return }
+        model.stage(row, operation: "set", value: choice.value.anyObject, workspace: workspace)
+    }
+
     @ViewBuilder
     private func controls(workspace: String?, editable: Bool) -> some View {
-        let warningHelp = row.warning.flatMap { $0.isEmpty ? nil : $0 }
+        let warningHelp = row.warning.flatMap { $0.isEmpty ? nil : $0 }, owner = model.choiceOwner(row)
         if !row.editable {
             Text(displayValue)
                 .font(.caption.monospacedDigit())
@@ -888,14 +896,13 @@ private struct TrainerSaveEditorFieldRow: View {
         } else if row.choices.contains(where: { $0.descriptions?[localization.language.rawValue] != nil }) {
             TrainerNestedPopupButton(
                 title: .init(primary: displayValue),
-                entries: row.choices.enumerated().map { index, choice in
-                    .item(id: String(index), label: .init(primary: choice.name), enabled: editable,
+                entries: row.choices.map { choice in
+                    .item(id: choice.id, label: .init(primary: choice.name), enabled: editable,
                           selected: choice.value == effectiveValue, toolTip: choice.descriptions?[localization.language.rawValue])
-                }, menuTitle: row.name, toolTip: warningHelp
-            ) { value in
-                guard let index = Int(value), row.choices.indices.contains(index) else { return }
-                model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
-            }
+                }, menuTitle: row.name,
+                toolTip: warningHelp ?? row.choices.first { $0.value == effectiveValue }?.descriptions?[localization.language.rawValue],
+                selectionIdentity: owner
+            ) { stage(choice: $0, from: owner, workspace: workspace) }
             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
         } else if !row.choices.isEmpty {
             Picker(
@@ -903,19 +910,18 @@ private struct TrainerSaveEditorFieldRow: View {
                 selection: Binding(
                     get: {
                         let selected = effectiveValue
-                        return row.choices.firstIndex(where: { $0.value == selected }) ?? -1
+                        return Data((row.choices.first { $0.value == selected }?.id ?? "").utf8)
                     },
-                    set: { index in
-                        guard row.choices.indices.contains(index) else { return }
-                        model.stage(row, operation: "set", value: row.choices[index].value.anyObject, workspace: workspace)
-                    }
+                    set: { stage(choice: String(decoding: $0, as: UTF8.self), from: owner, workspace: workspace) }
                 )
             ) {
-                Text(displayValue).tag(-1)
+                // SwiftUI compares tags, and would take two spellings of one text for the same choice.
+                Text(displayValue).tag(Data())
                 ForEach(row.choices.indices, id: \.self) { index in
-                    Text(row.choices[index].name).tag(index)
+                    Text(row.choices[index].name).tag(Data(row.choices[index].id.utf8))
                 }
             }
+            .id(owner)
             .labelsHidden()
             .trainerPicker(.rowValue, state: editable ? .interactive : .unavailable)
             .help(warningHelp ?? "")

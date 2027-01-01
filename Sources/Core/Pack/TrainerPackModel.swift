@@ -298,6 +298,9 @@ final class TrainerPackModel: TrainerHostModel {
     /// What the player picked or typed for an input and has not sent, by input ID.
     let drafts = TrainerPackFields<String>.inputValues()
     let inputRevisions = TrainerPackFields<UInt64>()
+    /// Native menu lifetime follows the input owner, not the changing choice list.
+    let choiceMenuRevisions = TrainerPackFields<UInt64>()
+    @ObservationIgnored var pickerReadouts: [TrainerPackPickerReadout.Key: TrainerPackPickerReadout] = [:]
     let adjustedInputs = TrainerPackFlags()
     let retainedChoiceValues = TrainerPackFields<String>.inputValues()
     let reviewedAdjustments = TrainerPackFlags()
@@ -408,6 +411,7 @@ final class TrainerPackModel: TrainerHostModel {
         }
         followGame()
         installShortcuts()
+        installPickerReadouts()
     }
 
     isolated deinit {
@@ -1070,6 +1074,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     private func applyBackendPayload(_ payload: [String: Any], currentResourceReadings: Bool,
                                      acceptingMetricGrants: Bool = false) {
+        defer { settlePickers() }
         acceptedWorkbenchReceiptID = nil
         // A successful replacement will publish its final eligibility when
         // validation completes. Never publish a transient loss in between.
@@ -1140,6 +1145,7 @@ final class TrainerPackModel: TrainerHostModel {
             }
             let connectedChanged = next.connected != connected
             let oldScopes = connectedChanged ? [:] : editorInputScopes()
+            let parentOwners = pickerParentOwners(in: declaredRows)
             let retainedSelections = connectedChanged ? [:] : ownerRetainedSelections(in: next)
             var retiredEditors = Set<String>()
             if connectedChanged {
@@ -1252,6 +1258,7 @@ final class TrainerPackModel: TrainerHostModel {
                 findChoices()
                 retireChangedEditorScopes(oldScopes, excluding: retiredEditors)
             }
+            if !connectedChanged { retireChangedPickerParents(parentOwners, in: declaredRows) }
             unreadableState = false
             retireInvalidMetricIntents(awaitingReport: metricGrantReport)
             if let asked = actionQuestion,
@@ -1388,6 +1395,17 @@ final class TrainerPackModel: TrainerHostModel {
 
     func resourceCatalog(_ editor: GamePackWorkbench.ResourceEditor) -> GamePackWorkbench.ResourceCatalog? {
         workbench.catalog(for: editor) ?? liveResourceCatalogs[editor.id]?.catalog
+    }
+
+    /// Which directory the items are from, not what they hold.
+    struct ResourceCatalogIdentity: Hashable {
+        let owner: UInt64
+        let panelGeneration: UInt64
+        let version: Data?
+    }
+
+    func resourceCatalogIdentity(_ editor: GamePackWorkbench.ResourceEditor) -> ResourceCatalogIdentity {
+        .init(owner: resourceOwner, panelGeneration: controlGeneration(editor.id), version: editor.catalog == nil ? liveResourceCatalogs[editor.id]?.version : nil)
     }
 
     /// Search is a local destination. It never refreshes the Worker or authorizes an edit.
@@ -1557,7 +1575,11 @@ final class TrainerPackModel: TrainerHostModel {
 
     private func refreshResource(_ editor: GamePackWorkbench.ResourceEditor, forNewOwner: Bool = false) {
         guard !following.ending, state?.controls[editor.id]?.resource?.refreshNeeded == true, resourceRefreshes[editor.id] == nil,
-              let refresh = editor.refresh, issue(refresh) == nil else { return }
+              let refresh = editor.refresh, issue(refresh) == nil,
+              // A read of the running game has nothing to ask before Connect, whose
+              // reply starts it. Its refusal would only flash in the sidebar.
+              connected || commands.rule(for: refresh.request(connected: false).command)?.requiresTrustedTarget(connected: false) != true
+        else { return }
         let token = UUID(), owner = state?.controls[editor.id]?.binding, target = services.targetObservation
         resourceRefreshes[editor.id] = token
         let request = refresh.request(connected: connected)

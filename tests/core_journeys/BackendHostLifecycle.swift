@@ -735,6 +735,7 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     try checkSubjectApprovals(session, commands: commands, services: services, edits: edits)
     try checkEditorReviews(session, commands: commands, services: services, edits: edits)
     try checkQueuedResources(session, commands: commands, services: services, edits: edits)
+    try checkResourceRefreshes(session, commands: commands, services: services)
 
     model.dropDrafts(of: pick.id)
     report(owner: "same", other: composed)
@@ -1101,6 +1102,53 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
                   let address = edits().last?[original] as? String,
                   address.utf8.elementsEqual((change == .version ? original : alias).utf8) else {
                 fail("resource edit used a stale generation, amount or address after \(change)")
+            }
+        }
+    }
+}
+
+/// A catalogue that only the running game can supply is read once it is connected.
+/// Before that its Worker could only refuse, and the sidebar would show the refusal.
+@MainActor
+private func checkResourceRefreshes(_ session: TrainerBackendSession, commands: TrainerCommandAdmissionTable,
+                                    services: TrainerModuleServices) throws {
+    // "status" needs the running game here, and "read" does not.
+    for (command, reads) in [("status", [false, true]), ("read", [true, true])] {
+        let declaration = #"""
+        {"workbenchVersion":1,"session":{"refresh":{"command":"status"}},
+         "sections":[{"id":"counts","title":"stub.values","icon":"chart","groups":[
+           {"kind":"resourceEditor","editor":{"id":"materials","title":"stub.materials","icon":"gift",
+            "count":{"minimum":1,"maximum":999},"action":{"command":"fixture_edit","valueParam":"value"},
+            "refresh":{"command":"\#(command)"}}}
+         ]}]}
+        """#
+        let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
+                                     commands: commands, services: services)
+        var started = 0
+        let observer = session.observeStatus { previous, current in
+            if current.busy, current.operation.key == "stub.materials", previous.operation.key != "stub.materials" { started += 1 }
+        }
+        defer { session.removeStatusObserver(observer) }
+        for (connected, expected) in zip([false, true], reads) {
+            var arrived = false
+            started = 0
+            // The version is known before its catalogue.
+            let report: [String: Any] = ["workbench": ["connected": connected,
+                "controls": ["materials": ["resource": ["items": [String: Any](), "catalogVersion": "one"]]]]]
+            session.send("fixture_edit", params: ["receipt": ["ok": true, "result": report, "targetScope": ["kind": "independent"]]],
+                         operation: "fixture.report", announceSuccess: false, reply: { reply in
+                _ = model.applyDecodedBackendReply(reply)
+                model.applyBackendPayload(report)
+                // The stub answers the follow-up without a state.
+                arrived = model.state?.connected == connected
+            })
+            guard waitUntil(waitBudget, { arrived }) else {
+                fail("the \(command) catalogue report did not arrive")
+            }
+            // The follow-up is scheduled behind the reply.
+            _ = waitUntil(expected ? waitBudget : 0.1) { started > 0 }
+            guard waitUntil(waitBudget, { session.hasNothingPending }), started == (expected ? 1 : 0) else {
+                fail("\(command) read the catalogue \(started) times while connected=\(connected)")
             }
         }
     }
