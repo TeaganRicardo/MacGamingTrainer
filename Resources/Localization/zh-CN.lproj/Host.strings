@@ -27,6 +27,8 @@
 "host.modules.updating" = "版本 {0} 已就绪。";
 "host.sidebar.expand" = "展开侧边栏";
 "host.sidebar.collapse" = "收起侧边栏";
+"host.sidebar.gameActions" = "游戏操作…";
+"host.sidebar.gameActionsHelp" = "点按以显示游戏操作。";
 "host.sidebar.moveUp" = "上移";
 "host.sidebar.moveDown" = "下移";
 "host.sidebar.resetOrder" = "恢复默认顺序";

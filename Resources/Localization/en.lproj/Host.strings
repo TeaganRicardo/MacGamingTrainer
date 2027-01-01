@@ -27,6 +27,8 @@
 "host.modules.updating" = "Version {0} is ready.";
 "host.sidebar.expand" = "Expand Sidebar";
 "host.sidebar.collapse" = "Collapse Sidebar";
+"host.sidebar.gameActions" = "Game Actions…";
+"host.sidebar.gameActionsHelp" = "Click to show game actions.";
 "host.sidebar.moveUp" = "Move Up";
 "host.sidebar.moveDown" = "Move Down";
 "host.sidebar.resetOrder" = "Restore Default Order";
