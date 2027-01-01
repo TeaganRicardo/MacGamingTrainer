@@ -32,7 +32,7 @@ extension HadesColdConnect.Observation {
         let known = ["house", "courtyard", "run", "loading", "main_menu"].contains(scene)
         let label = known ? "hades.scene." + scene : "hades.scene.unknown"
         var location: [String: Any] = ["id": "currentScene", "name": "hades.diagnostics.check.currentScene",
-                                       "ok": ["house", "courtyard", "run"].contains(scene), "detail": label]
+                                       "ok": known, "detail": label]
         if !known { location["status"] = "unknown" }
         if let room = fields["roomName"] as? String, !room.isEmpty {
             location["detail"] = "hades.diagnostics.detail.sceneWithRoom"

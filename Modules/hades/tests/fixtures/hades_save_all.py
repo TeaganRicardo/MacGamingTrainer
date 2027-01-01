@@ -51,7 +51,7 @@ def check_all(saves, request, run):
              page("direct", parentId=resources), page("assist", parentId=assist, language="zh-CN"),
              page("deep", query=" "), page("hero", query="祝福与效果 #1"), page("slot", query="圣镜天赋行 #1"),
              page("gift", query="新获信物与效果 #1"), page("dialogue", query="冥王圣殿"),
-             page("unlock", query="宝典解锁页 #1"), page("heat", query="热度奖励记录 #0"),
+             page("unlock", query="手稿解锁页 #1"), page("heat", query="悬赏记录 #0"),
              page("history", query="挑战记录 #2"), page("mirror", query="影子袭击"),
              page("combined", language="zh-CN", query="rARE 祝福"), page("missing", query="UnknownFutureField")]
     opened, *replies = run(request("open", "save_editor_open", source=source), *batch)

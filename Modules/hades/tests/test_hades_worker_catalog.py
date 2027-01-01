@@ -18,6 +18,7 @@ sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests"), str(Path(__file__).par
 from fixture_worker_build import build_fixture_worker
 from module_support import load_manifest
 from build_support_fixture import compile_build_tool
+from diagnostics_report_contract import assert_diagnostic_report
 from macos_fixture_policy import FixtureWorker, launch_fixture
 from swift_build import build_probe
 from offline_xctest import run_offline_xctest
@@ -92,6 +93,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
         )
         return json.loads(output.read_text())
 
+    def install_checks(reply):
+        checks = {row["id"]: row for row in assert_diagnostic_report(reply)["checks"]}
+        build = checks["gameBuild"]
+        # An installation that was not found is no failed check.
+        assert checks["install"].get("status") == (None if checks["install"]["ok"] else "unknown"), checks["install"]
+        return checks["install"]["ok"], build["ok"], build.get("status"), build["detail"]
+
+    unread_build = (False, "unknown", "host.diagnostics.detail.unavailable")
+
     declared = json.loads(manifest.source_path.read_bytes())
 
     def stage(directory):
@@ -153,8 +163,10 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     ):
         isolated = root / name
         isolated.mkdir()
-        reply = invoke(isolated, host, [{"id": "observed", "command": "status"}], worker=executable, module=path)["replies"][0]
+        reply, report = invoke(isolated, host, [{"id": "observed", "command": "status"}, {"id": "report", "command": "diagnostics"}],
+                               worker=executable, module=path)["replies"]
         assert reply["ok"] and ("workbench" in reply["result"]) is declared_report, reply
+        assert install_checks(report) == (False, *unread_build), report
     profile = Path(__file__).with_name("hades_worker_profiles.py")
     launch_fixture([sys.executable, "-I", "-S", str(profile), str(host), FixtureWorker(str(binary)), str(fixture)],
                    cwd=root, check=True, journey="hades.worker_catalog", budgets=JOURNEY_BUDGETS)
@@ -185,12 +197,39 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     steam_app_id = metadata["steamAppId"]
     (apps / f"appmanifest_{steam_app_id}.acf").write_text("AppState { buildid \"synthetic\" }")
     (home / "Library/Application Support/Supergiant Games/Hades").mkdir(parents=True)
-    observed, refused = invoke(home, launcher, [
-        {"id": "selected", "command": "status"}, {"id": "attempt", "command": "connect"},
+    observed, advisory, refused = invoke(home, launcher, [
+        {"id": "selected", "command": "status"}, {"id": "report", "command": "diagnostics"},
+        {"id": "attempt", "command": "connect"},
     ])["replies"]
+    assert install_checks(advisory) == (True, False, "warning", "hades.status.releaseMetadataAdvisory"), advisory
     assert observed["result"]["status"] == "disconnected" and observed["result"]["releaseMetadataWarnings"]
     assert refused["error"]["code"] == "operation_failed" and not refused["state"]["connected"]
     assert refused["error"]["presentation"] == "hades.error.directLibraryMissing"
+    # A readable different image is a confirmed mismatch. An unreadable one proves nothing.
+    diagnose = [{"id": "report", "command": "diagnostics"}]
+    other_build = root / "other-build.json"
+    other_build.write_text(json.dumps(dict(
+        metadata, supportedBuild=dict(metadata["supportedBuild"], uuid="00000000-0000-0000-0000-000000000000"))))
+    mismatched, = invoke(home, host, diagnose, module=other_build)["replies"]
+    assert install_checks(mismatched) == (True, False, None, "hades.diagnostics.detail.gameBuildMismatch"), mismatched
+    unreadable = root / "unreadable-install"
+    shutil.copytree(home, unreadable)
+    (unreadable / launcher.relative_to(home)).write_bytes(b"not an executable image")
+    unread, = invoke(unreadable, host, diagnose)["replies"]
+    assert install_checks(unread) == (True, *unread_build), unread
+    # Only an effect that stayed unconfirmed needs no restart. The player never reads a command's raw name.
+    unknown_outcome = "host.backend.error.targetOutcomeUnknown"
+    for outcome, status, detail in (("unconfirmed", "warning", unknown_outcome), ("unknown", None, unknown_outcome),
+                                    ("confirmed", None, "hades.error.commandResultConnectionLost")):
+        earlier = root / ("recovery-" + outcome)
+        marker = earlier / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text(json.dumps(dict(schemaVersion=5, pid=42, identity="fixture-owner", requests=[
+            dict(id="1", method="set_feature", requestId="earlier", outcome=outcome, receipt=None)])))
+        reply, = invoke(earlier, host, diagnose)["replies"]
+        row, = (check for check in assert_diagnostic_report(reply)["checks"] if check["id"] == "recovery")
+        assert (row["ok"], row.get("status"), row["detail"]) == (False, status, detail), row
+        assert "detailArguments" not in row, row
     # The emitted standalone declaration uses the same real Worker and a
     # synthetic, uniquely compatible install; never rely on a real game.
     metric_manifest = renamed.with_name("metric-fixture.json")

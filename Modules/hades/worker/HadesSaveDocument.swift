@@ -1,31 +1,8 @@
 import Compression
 import Foundation
-import zlib
 
 // SGB1 / raw LZ4 / luabins format credit: see data/SAVE_FORMAT_NOTICE.md.
-private func invalidSave(_ reason: String, key: String = "invalidFormat") -> SaveFailure {
-    SaveFailure("save_editor_invalid", "hades.saveEditor.error." + key, reason)
-}
-
-private struct SaveReader {
-    let bytes: Data
-    var position = 0
-    var remaining: Int { bytes.count - position }
-
-    mutating func number<T: FixedWidthInteger>() throws -> T {
-        let length = MemoryLayout<T>.size
-        guard length <= remaining else { throw invalidSave("Truncated number") }
-        defer { position += length }
-        return bytes.withUnsafeBytes { T(littleEndian: $0.loadUnaligned(fromByteOffset: position, as: T.self)) }
-    }
-
-    mutating func sized() throws -> Data {
-        let length = Int(try number() as UInt32)
-        guard length <= remaining else { throw invalidSave("Truncated string or block") }
-        defer { position += length }
-        return bytes.subdata(in: position..<(position + length))
-    }
-
+private extension HadesSaveReader {
     mutating func value(depth: Int) throws -> HadesLuaValue {
         switch try number() as UInt8 {
         case 45: return .none // -
@@ -59,10 +36,6 @@ private extension Data {
         guard let length = UInt32(exactly: field.count) else { throw invalidSave("Oversize field") }
         put(length)
         append(field)
-    }
-
-    var adler: UInt32 {
-        withUnsafeBytes { UInt32(adler32(1, $0.bindMemory(to: Bytef.self).baseAddress, uInt(count))) }
     }
 }
 
@@ -103,21 +76,10 @@ extension HadesLuaValue {
 }
 
 struct HadesSaveDocument {
-    static let version: UInt32 = 16
-    private static let headerLimit = 0x4000
-    private static let blockLimit = 0x2fc000
+    static let version = HadesSaveHeader.version
     fileprivate static let luaLimit = 0x8f4000
 
-    struct Header {
-        var timestamp: UInt64
-        var location: Data
-        var completedRuns, accumulatedMetaPoints, activeShrinePoints: UInt32
-        var easyMode, hardMode: UInt8
-        var notable: [Data]
-        var map, nextMap: Data
-    }
-
-    var header: Header
+    var header: HadesSaveHeader
     var values: [HadesLuaValue]
     private let originalBlock: Data
     private let originalLua: Data
@@ -128,30 +90,14 @@ struct HadesSaveDocument {
     }
 
     init(decoding bytes: Data) throws {
-        guard bytes.count <= Self.headerLimit + Self.blockLimit + 4, bytes.starts(with: "SGB1".utf8)
-        else { throw invalidSave("Invalid Hades container") }
-        var reader = SaveReader(bytes: bytes, position: 4)
-        guard try reader.number() == bytes.dropFirst(8).adler else {
-            throw invalidSave("Checksum mismatch", key: "checksumMismatch")
-        }
-        guard try reader.number() == Self.version else {
-            throw invalidSave("Expected Hades v16", key: "unsupportedVersion")
-        }
-        let timestamp: UInt64 = try reader.number(), location = try reader.sized()
-        let runs: UInt32 = try reader.number(), points: UInt32 = try reader.number(), shrine: UInt32 = try reader.number()
-        let easy: UInt8 = try reader.number(), hard: UInt8 = try reader.number()
-        let count = Int(try reader.number() as UInt32)
-        guard count * 4 <= min(Self.headerLimit, reader.remaining) else { throw invalidSave("Invalid notable count") }
-        let notable = try (0..<count).map { _ in try reader.sized() }
-        header = try Header(timestamp: timestamp, location: location, completedRuns: runs, accumulatedMetaPoints: points,
-                            activeShrinePoints: shrine, easyMode: easy, hardMode: hard,
-                            notable: notable, map: reader.sized(), nextMap: reader.sized())
-        guard reader.position < Self.headerLimit else { throw invalidSave("Oversize header") }
+        let start = try HadesSaveHeader.read(bytes)
+        var reader = start.reader
+        header = start.header
         originalBlock = try reader.sized()
-        guard reader.remaining == 0, (1...Self.blockLimit).contains(originalBlock.count)
+        guard reader.remaining == 0, (1...HadesSaveHeader.blockLimit).contains(originalBlock.count)
         else { throw invalidSave("Invalid compressed length") }
         originalLua = try Self.transform(originalBlock, encode: false)
-        var lua = SaveReader(bytes: originalLua)
+        var lua = HadesSaveReader(bytes: originalLua)
         let roots = Int(try lua.number() as UInt8)
         guard (1...250).contains(roots) else { throw invalidSave("Invalid Lua value count") }
         values = try (0..<roots).map { _ in try lua.value(depth: 0) }
@@ -172,15 +118,15 @@ struct HadesSaveDocument {
         body.put(header.activeShrinePoints)
         body.put(header.easyMode)
         body.put(header.hardMode)
-        guard header.notable.count <= Self.headerLimit / 4 else { throw invalidSave("Invalid notable count") }
+        guard header.notable.count <= HadesSaveHeader.limit / 4 else { throw invalidSave("Invalid notable count") }
         body.put(UInt32(header.notable.count))
         for field in header.notable { try body.putSized(field) }
         try body.putSized(header.map)
         try body.putSized(header.nextMap)
-        guard body.count + 8 < Self.headerLimit else { throw invalidSave("Oversize header") }
+        guard body.count + 8 < HadesSaveHeader.limit else { throw invalidSave("Oversize header") }
         try body.putSized(block)
         var result = Data("SGB1".utf8)
-        result.put(body.adler)
+        result.put(body.hadesAdler)
         result.append(body)
         return result
     }
@@ -188,7 +134,7 @@ struct HadesSaveDocument {
     private static func transform(_ source: Data, encode: Bool) throws -> Data {
         // decode_buffer returns a full destination for truncation; reserve the first
         // forbidden byte so an oversized document can never parse as a shorter one.
-        let capacity = encode ? blockLimit + 1 : luaLimit
+        let capacity = encode ? HadesSaveHeader.blockLimit + 1 : luaLimit
         var output = Data(count: capacity)
         let transform = encode ? compression_encode_buffer : compression_decode_buffer
         let length = output.withUnsafeMutableBytes { destination in

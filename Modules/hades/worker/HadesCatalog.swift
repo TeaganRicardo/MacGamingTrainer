@@ -375,6 +375,8 @@ struct HadesPackTraitCatalog {
                 levelVariant["issue"] = limitation
                 rarityVariant["issue"] = limitation
             } else if !supportsLevel { levelVariant["issue"] = Self.text("hades.error.unsupportedTrait") }
+            subjectActions["setTraitLevel"]![id] = levelVariant["issue"].map { ["issue": $0] }
+            subjectActions["setTraitRarity"]![id] = rarityVariant["issue"].map { ["issue": $0] }
             levels[id] = levelVariant
             rarities[id] = rarityVariant
             if canEdit && supportsLevel { permitted["setTraitLevel"]!.append(id) }
@@ -386,6 +388,7 @@ struct HadesPackTraitCatalog {
             if canExpire && canRemove { permitted["expireTrait"]!.append(id) }
             if canRefresh { permitted["refreshTrait"]!.append(id) }
             var remove: Row = ["destructive": true]
+            if !canRemove { remove["issue"] = limitation }
             if canExpire && trait["blessing"] is String { remove["button"] = Self.text("hades.cancelCurse") }
             else if entry?["kind"] as? String == "temporary" { remove["button"] = Self.text("hades.cancelTemporaryEffect") }
             else if level > 1, let definition {

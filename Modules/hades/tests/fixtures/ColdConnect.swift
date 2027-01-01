@@ -160,6 +160,7 @@ enum ColdConnect {
         let command = "generate_chamber_object"
         let reasons: [HadesColdConnect.Refusal.Reason] = [
             .runtimeNotReady, .chamberObjectExists, .chamberObjectPlacement, .chamberObjectData,
+            .sellDataUnavailable, .sellScreenBusy,
         ]
         let cases = reasons.map { ($0.rawValue, Optional($0)) }
             + [("wrong-nonce", .chamberObjectExists), ("unknown", nil), ("unknown-with-inner-refusal", nil)]
@@ -181,6 +182,8 @@ enum ColdConnect {
                 })
             var sends = 0
             let clean = reason != nil && name != "wrong-nonce"
+            // A game screen that is still open says nothing against the Hero and the room already read.
+            let retained = reason == .sellDataUnavailable || reason == .sellScreenBusy
             do {
                 _ = try connection.perform(command, deadline: until, current: { owner }, validate: { _ in true }) { id in
                     sends += 1
@@ -198,11 +201,12 @@ enum ColdConnect {
                 let key = clean ? "hades.error." + reason!.rawValue : "host.backend.error.targetOutcomeUnknown"
                 precondition(failure.presentation == key, name)
             }
-            precondition(sends == 1 && !connection.ready, name)
+            precondition(sends == 1 && connection.ready == retained, name)
             let marker = try BackendFiles.read(file)
             if clean {
-                precondition(marker == nil && connection.observed?.heroID == "", name)
-                precondition(connection.observed?.scene == "unknown" && connection.observed?.hasLoadedResources == false, name)
+                precondition(marker == nil && connection.observed?.heroID == (retained ? "first" : ""), name)
+                precondition(connection.observed?.scene == (retained ? "house" : "unknown"), name)
+                precondition(connection.observed?.hasLoadedResources == false, name)
             } else {
                 precondition(connection.observed == nil, name)
                 let row = try wireRow(marker!, method: command)
