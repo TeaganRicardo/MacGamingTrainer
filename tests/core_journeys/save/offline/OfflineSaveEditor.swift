@@ -487,17 +487,19 @@ import SwiftUI
         }
         let oldBackup = manager.snapshots[0]
         precondition(manager.canRestore(oldBackup) && manager.canDelete(oldBackup.id))
-        let openManager = nativeAccessibilityControls(root).first {
-            $0.identifier == "trainer.save.openManagement" && $0.enabled
+        func openManager() -> NativeAccessibilityControl? {
+            nativeAccessibilityControls(root).first { $0.identifier == "trainer.save.openManagement" && $0.enabled }
         }
-        precondition(openManager?.press() == true)
+        wait("Save Management link becomes available") { openManager() != nil }
+        precondition(openManager()?.press() == true)
         wait("Editor opens the existing Save Management") {
             managementOpens == 1 && managerWindow.isVisible && manager.revealRequest == nil
         }
-        let backToEditor = nativeAccessibilityControls(managerWindow.contentView!).first {
-            $0.identifier == "trainer.save.openEditor" && $0.enabled
+        func backToEditor() -> NativeAccessibilityControl? {
+            nativeAccessibilityControls(managerWindow.contentView!).first { $0.identifier == "trainer.save.openEditor" && $0.enabled }
         }
-        precondition(backToEditor?.press() == true)
+        wait("Save Editor link becomes available") { backToEditor() != nil }
+        precondition(backToEditor()?.press() == true)
         wait("Save Management returns to the existing Save Editor") {
             window.isVisible && windows.owns(window) && managerWindow.isVisible
         }
