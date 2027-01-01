@@ -55,7 +55,7 @@
     "hades.chaosGate.title": "Chaos Gate",
     "hades.chaosGate.probability": "Chaos Gate Probability",
     "hades.chaosGate.probabilityHelp": "Sets the chance of a Chaos Gate in newly created chambers. Even at 100%, the chamber needs a place for one, and the progress and spacing requirements still apply. At 0%, no new Chaos Gate appears, even with an unused Light of Ixion. Chambers already prepared keep their result.",
-    "hades.chaosGateHelp": "Generates one Chaos Gate in this chamber if it has a place for one and the game’s conditions are met. Entering still costs Life.",
+    "hades.chaosGateHelp": "Generates one Chaos Gate in this chamber if it has a place for one and the game’s conditions are met. The game’s usual Life cost for entering still applies.",
     "hades.chaosGate.unavailable.scene": "Available only in a chamber during a run.",
     "hades.chaosGate.unavailable.native": "A Chaos Gate can’t be generated in the current game state.",
     "hades.chaosGate.unavailable.existing": "A Chaos Gate is already present or was generated in this chamber.",

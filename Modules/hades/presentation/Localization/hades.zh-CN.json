@@ -55,7 +55,7 @@
     "hades.chaosGate.title": "混沌之门",
     "hades.chaosGate.probability": "混沌之门出现概率",
     "hades.chaosGate.probabilityHelp": "设置新生成的房间出现混沌之门的概率。即使设为 100%，房间仍需有可用位置，并满足进度与间隔条件。设为 0% 时不会出现新的混沌之门，即使持有尚未消耗的伊克西翁之光。已准备好的房间保持原有结果。",
-    "hades.chaosGateHelp": "在当前房间生成一个混沌之门；房间需有可用位置并满足游戏条件。进入时仍会损失生命值。",
+    "hades.chaosGateHelp": "在当前房间生成一个混沌之门；房间需有可用位置并满足游戏条件。进入时仍按游戏规则消耗生命值。",
     "hades.chaosGate.unavailable.scene": "只能在本局的房间中使用。",
     "hades.chaosGate.unavailable.native": "当前游戏状态下无法生成混沌之门。",
     "hades.chaosGate.unavailable.existing": "本房间已出现或已生成混沌之门。",
