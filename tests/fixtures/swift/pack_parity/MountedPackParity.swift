@@ -810,10 +810,13 @@ extension MountedPackParity {
                 && clip.bounds.minY > 150 && !field.visibleRect.isEmpty
         }
         require(catalog.query.wrappedValue.isEmpty, "search query remained after navigation")
+        // The original field is hidden again when restoring the disclosure.
+        // Observe the persistent viewport, not a disappearing native field.
+        guard let clip = field(fieldID)?.enclosingScrollView?.contentView else { fail("search viewport disappeared") }
         model.expandedSections = expanded
         context.navigation.navigate(to: section.id)
         wait("section navigation returns after exact-control search") {
-            (self.field(fieldID)?.enclosingScrollView?.contentView.bounds.minY ?? .infinity) < 150
+            clip.bounds.minY < 150
         }
     }
 
