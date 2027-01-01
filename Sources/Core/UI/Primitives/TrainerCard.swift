@@ -20,14 +20,14 @@ struct TrainerMetricHeaderWidth: LayoutValueKey {
     static let spacer: CGFloat = 4
 
     @MainActor final class Measurement {
-        private var last: (title: String, context: Font.Context, compact: Bool, width: CGFloat)?
+        private var last: (titles: [String], context: Font.Context, compact: Bool, width: CGFloat)?
 
         /// A compact page never reduces a caption. Its grid drops a column.
-        func minimum(_ title: String, in context: Font.Context, compact: Bool) -> CGFloat {
-            if let last, last.title == title, last.context == context, last.compact == compact { return last.width }
+        func minimum(_ titles: [String], in context: Font.Context, compact: Bool) -> CGFloat {
+            if let last, last.titles == titles, last.context == context, last.compact == compact { return last.width }
             let resolved = font.resolve(in: context).ctFont as NSFont
             func width(_ font: NSFont) -> CGFloat {
-                (title as NSString).size(withAttributes: [.font: font]).width
+                titles.reduce(0) { max($0, ($1 as NSString).size(withAttributes: [.font: font]).width) }
             }
             // A smaller optical size can have slightly wider glyphs than a
             // proportional reduction of the full caption.
@@ -38,7 +38,7 @@ struct TrainerMetricHeaderWidth: LayoutValueKey {
                 + spacer + 2 * accessorySpacing + TrainerLockSlot.width
             let minimum = compact ? ceil(max(fixed + text, compactContent)) + 2 * compactPadding
                 : ceil(2 * padding + fixed + text)
-            last = (title, context, compact, minimum)
+            last = (titles, context, compact, minimum)
             return minimum
         }
     }
@@ -100,7 +100,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .trainerSurface(.panel, cornerRadius: theme.cardCornerRadius)
-        .layoutValue(key: Header.self, value: measurement.minimum(title, in: fontContext, compact: compact))
+        .layoutValue(key: Header.self, value: measurement.minimum([title], in: fontContext, compact: compact))
     }
 }
 

@@ -137,10 +137,10 @@ enum FixtureSheetGesture {
     /// A complete native click in a fixture-owned window, without foreground
     /// activation or system-wide input. AppKit can synchronously track a down
     /// event until its up event, so queue the release *before* dispatching down.
-    @MainActor static func click(in window: NSWindow) {
+    @MainActor static func click(in window: NSWindow, at point: NSPoint = NSPoint(x: 10, y: 10)) {
         let timestamp = ProcessInfo.processInfo.systemUptime
         @MainActor func event(_ type: NSEvent.EventType, time: TimeInterval, pressure: Float) -> NSEvent {
-            guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: 10, y: 10), modifierFlags: [],
+            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: time, windowNumber: window.windowNumber, context: nil,
                 eventNumber: 1, clickCount: 1, pressure: pressure), event.window === window else {
                 fatalError("Lost fixture click target")
