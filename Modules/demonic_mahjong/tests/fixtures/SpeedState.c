@@ -1,6 +1,9 @@
+#define _GNU_SOURCE 1
+#define _DARWIN_C_SOURCE 1
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
 #include <stdio.h>
+#include <dlfcn.h>
 #include "MahjongSpeed.h"
 #include "MahjongDeferredClaim.h"
 static float engine;
@@ -12,6 +15,49 @@ static void setEngine(float value) {
     ++writes;
     if (!ignoreSet) engine = clamp && value > clamp ? clamp : value;
 }
+// The production slot-pair transaction, using the same compare-and-swap
+// contract without Mach page changes. Fail the second swap deterministically.
+#define MGT_MAILBOX_PATCH_H
+typedef struct { int protection; } MGTPatchPages;
+enum { VM_PROT_READ = 1, VM_PROT_WRITE = 2 };
+static int mgtPatchPages(uintptr_t address, size_t size, MGTPatchPages *pages) {
+    (void)address; (void)size; (void)pages; return 0;
+}
+static int prefixMatches(uintptr_t address, const char *prefix) {
+    (void)address; (void)prefix; return 0;
+}
+static int mgtRdvReadImageUuid(uintptr_t address, uint8_t uuid[16]) {
+    (void)address; (void)uuid; return 0;
+}
+static uintptr_t failSlot;
+static int mgtPatchDataSlot(uintptr_t address, uintptr_t expected, uintptr_t value) {
+    return address == failSlot || !atomic_compare_exchange_strong((_Atomic uintptr_t *)address, &expected, value);
+}
+#include "UnityTimeScaleHook.h"
+
+static float wrappedGet(void) { return -1; }
+static void wrappedSet(float value) { (void)value; }
+
+static void slotPair(void) {
+    _Atomic uintptr_t slots[] = {0, 0};
+    MGTUnitySpeedHook hook = {
+        .speed = {.get = getEngine, .set = setEngine, .points = 100},
+        .hookedGet = wrappedGet, .hookedSet = wrappedSet,
+        .getSlot = &slots[0], .setSlot = &slots[1],
+        .minimum = MAHJONG_SPEED_MIN_POINTS, .maximum = MAHJONG_SPEED_MAX_POINTS
+    };
+    assert(mgtUnitySpeedSlotsCurrent(&hook));
+    failSlot = (uintptr_t)&slots[1];
+    assert(!mgtUnitySpeedInstall(&hook) && !hook.installed);
+    assert(atomic_load(&slots[0]) == (uintptr_t)getEngine && atomic_load(&slots[1]) == 0);
+    failSlot = 0;
+    assert(mgtUnitySpeedInstall(&hook) && hook.installed && mgtUnitySpeedSlotsCurrent(&hook));
+    assert(atomic_load(&slots[0]) == (uintptr_t)wrappedGet && atomic_load(&slots[1]) == (uintptr_t)wrappedSet);
+    atomic_store(&slots[1], (uintptr_t)setEngine);
+    assert(!mgtUnitySpeedInstall(&hook));
+    assert(atomic_load(&slots[0]) == (uintptr_t)wrappedGet && atomic_load(&slots[1]) == (uintptr_t)setEngine);
+}
+
 static MGTMailboxRequest packet(const char *text) {
     return (MGTMailboxRequest){.source = (const unsigned char *)text, .length = strlen(text)};
 }
@@ -82,6 +128,7 @@ int main(void) {
     assert(parseSpeed(&req,&actual) && actual==300);
     const char *bad[]={"speed:0","speed:24","speed:301","speed:2.5","speed:-1","speed: 25","speed:1000","speed:100x"};
     for (size_t i=0;i<sizeof(bad)/sizeof(*bad);++i) {req=packet(bad[i]);assert(!parseSpeed(&req,&actual));}
+    slotPair();
     puts("mahjong_speed_stock_and_release_ok");
     return 0;
 }
