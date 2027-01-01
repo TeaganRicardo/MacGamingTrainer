@@ -2,7 +2,6 @@
   "schemaVersion": 1,
   "entries": {
     "referencePack.section.rewards": "Rewards",
-    "referencePack.resetPower": "Restore {0} to Default",
     "referencePack.gold": "Gold",
     "referencePack.gifts": "Gifts Received",
     "referencePack.enabled": "Sample Switch",
@@ -14,7 +13,6 @@
     "referencePack.arrows": "Arrows",
     "referencePack.power": "Attack Power",
     "referencePack.power.help": "Scales sample damage. Clear the field for 100%.",
-    "referencePack.speed": "Game Speed",
     "referencePack.luck": "Drop Chance",
     "referencePack.luck.help": "Replaces the sample's own drop chance.",
     "referencePack.section.equipment": "Equipment",

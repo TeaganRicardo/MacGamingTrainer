@@ -28,7 +28,14 @@ struct DeadCellsLiveField: Equatable {
     let minimum: DeadCellsLiveBound?
     let maximum: DeadCellsLiveBound?
 
-    var titleKey: String { "deadcells.field.\(id)" }
+    var titleKey: String {
+        switch id {
+        case "lifeLock": "host.control.infiniteHealth"
+        case "damageMultiplier", "gameSpeed", "movementSpeed", "infiniteAmmo":
+            "host.control.\(id)"
+        default: "deadcells.field.\(id)"
+        }
+    }
 
     static func integer(_ category: String, _ id: String, _ maximum: Int, _ minimum: Int = 0) -> Self {
         Self(id: id, category: category, kind: .integer, minimum: .integer(minimum), maximum: .integer(maximum))

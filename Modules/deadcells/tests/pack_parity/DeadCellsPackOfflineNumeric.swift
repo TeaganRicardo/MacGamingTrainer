@@ -12,7 +12,7 @@ enum DeadCellsPackOfflineNumeric {
         let baseline = model.state
         precondition(baseline != nil && !model.connected)
         model.expandedSections.insert("values")
-        let theme = TrainerTheme.standard, width = TrainerTheme.standard.contentMinWidth - 2 * TrainerTheme.standard.pagePadding
+        let theme = TrainerTheme.standard, width = TrainerTheme.standard.contentRegularWidth - 2 * TrainerTheme.standard.pagePadding
         let host = NSHostingView(rootView: TrainerPackView(model: model)
             .frame(width: width).environmentObject(localization).trainerTheme(theme))
         let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: width, height: 1280),
@@ -98,7 +98,8 @@ enum DeadCellsPackOfflineNumeric {
             for (id, input, factor, invalid) in multipliers {
                 let before = starts, mark = notices.count
                 setMetric(id, "", 1)
-                let expectedTitle = localization.string("deadcells.field." + id)
+                let expectedTitle = localization.string(
+                    id == "cellsMultiplier" ? "deadcells.field.cellsMultiplier" : "host.control." + id)
                 let pending = localization.string("deadcells.multiplierReceipt.waiting", arguments: [expectedTitle, "100%"])
                 let saved = localization.string("deadcells.multiplierReceipt.saved", arguments: [expectedTitle, "100%"])
                 let events = Array(notices.dropFirst(mark))

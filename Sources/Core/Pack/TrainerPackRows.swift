@@ -60,7 +60,8 @@ struct TrainerPackRow: View {
                             .foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
                             .accessibilityIdentifier("trainer.subject.\(row.id)")
                     }
-                    ForEach(inputs) { TrainerPackInput(model: model, row: row, input: $0, role: .rowAction) }
+                    // The row's layout sizes a leading picker.
+                    ForEach(inputs) { TrainerPackInput(model: model, row: row, input: $0, role: $0 == inputs.first ? .layoutAllocated : .rowAction) }
                     TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
                     action(intent, enabled: reason == nil, hint: hint)
                 }
@@ -617,7 +618,7 @@ private struct TrainerPackPercentRow: View {
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
             hasOverride: !reading.isEmpty, enabled: reason == nil,
             nativeLabel: value == nil && model.reportedControl(row.id)?.value != .null ? "—" : localization.localized("host.percent.native"),
-            resetLabel: localization.localized("host.percent.restoreNative"),
+            resetLabel: localization.localized("host.control.reset"),
             probabilityHelp: reason ?? row.help.map { localization.string($0) } ?? "",
             onEditingChanged: { active in
                 editing = active
@@ -675,6 +676,7 @@ private struct TrainerPackOptionToggleRow: View {
     let options: [GamePackWorkbench.Row]
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerWorkbenchCompact) private var compact
 
     private func checkbox(_ option: GamePackWorkbench.Row) -> some View {
         let generation = model.controlGeneration(option.id)
@@ -696,24 +698,28 @@ private struct TrainerPackOptionToggleRow: View {
         let pickerTitle = localization.string(picker.title)
         let pickerIssue = model.unavailableReason(picker).map { localization.string($0) }
         let generation = model.controlGeneration(row.id), pickerGeneration = model.controlGeneration(picker.id)
-        TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: state.indicatorColor,
-                                 emphasized: state.isOn, opacity: state.opacity,
-                                 helpText: row.help.map { localization.string($0) } ?? "") {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { ForEach(toggles, content: checkbox) }
-                VStack(alignment: .leading, spacing: 4) { ForEach(toggles, content: checkbox) }
+        let help = row.help.map { localization.string($0) } ?? ""
+        // One set of children, including the AppKit picker, survives a width
+        // change. The layout places the options below the title when compact.
+        TrainerRow(opacity: state.opacity) {
+            TrainerInlineWrapLayout(pinsFirst: true, wrapsTitle: true, lowerLine: compact ? 1..<(1 + toggles.count) : nil,
+                                    spacing: theme.rowContentSpacing) {
+                TrainerIconLabel(title: title, icon: .declared(row.icon), tint: state.indicatorColor, emphasized: state.isOn)
+                    .help(help)
+                ForEach(toggles, content: checkbox)
+                TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
+                                  selected: model.reportedControl(picker.id)?.value,
+                                  identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
+                    model.select(choice, in: picker, generation: pickerGeneration)
+                }
+                .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
+                TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
+                TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
+                                     helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
+                    model.toggle(row, generation: generation)
+                }
             }
-            TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
-                              selected: model.reportedControl(picker.id)?.value,
-                              identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
-                model.select(choice, in: picker, generation: pickerGeneration)
-            }
-            .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
-            TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
-            TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
-                                 helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
-                model.toggle(row, generation: generation)
-            }
+            .padding(.vertical, compact ? theme.inlineRowVerticalPadding : 0)
         }
     }
 }

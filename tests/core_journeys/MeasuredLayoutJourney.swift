@@ -7,6 +7,8 @@ import SwiftUI
 func verifyMeasuredLayoutReflow() {
     verifyInitialPopupStyles()
     verifyEmptyPopupSizes()
+    verifyLongLabeledRow()
+    verifyLongInlineShortcuts()
 
     final class Values: ObservableObject {
         @Published var width: CGFloat = 620
@@ -34,6 +36,7 @@ func verifyMeasuredLayoutReflow() {
                     Text("Title")
                     picker("single")
                     Color.clear.frame(width: values.badge, height: 20)
+                        .layoutValue(key: TrainerShortcutLane.self, value: true)
                     label
                 }
                 TrainerDualInlinePickerLayout(minimumPickerWidth: 120, maximumPickerWidth: 360,
@@ -104,6 +107,21 @@ func verifyMeasuredLayoutReflow() {
         let popup = controls["wrap"]!
         return popup.frame.width > wrap.width && abs(popup.frame.width - popup.intrinsicContentSize.width) <= 1
     }
+    values.badge = 60
+    values.width = 400
+    waitWindow(host, message: "a narrow row continues its picker below the title and action") {
+        let picker = frame("single")
+        return picker.minX == 54 && picker.maxX == 400 && picker.minY > initial[0].maxY
+    }
+    let beforeWrapped = frame("grid.0").minY
+    values.badge = 360
+    waitWindow(host, message: "a long shortcut and action receive additional lines without widening the row") {
+        let picker = frame("single")
+        return picker.minX >= 0 && picker.maxX <= 400 && find("single", in: host) === controls["single"]
+            && frame("grid.0").minY != beforeWrapped
+    }
+    values.width = 620
+    values.badge = 0
     values.header = 240
     waitWindow(host, message: "header requirement alone reduces columns") { frame("grid.0").width == 304 }
     values.width = 320
@@ -118,6 +136,105 @@ func verifyMeasuredLayoutReflow() {
     waitWindow(host, message: "returning to the original content restores every frame") { names.map(frame) == initial }
     check(names.allSatisfy { find($0, in: host) === controls[$0] } && field.currentEditor() === editor
           && editor.string == "007", "reflow replaced controls or the active draft")
+}
+
+/// Natural-width shortcut text must stay whole. A legal long chord can
+/// send the next control to its own line, rather than drawing outside the row.
+@MainActor
+private func verifyLongInlineShortcuts() {
+    let decrease = "⌃⌥" + String(repeating: "界", count: 16)
+    let increase = "⌃⌥" + String(repeating: "界", count: 15) + "二"
+    struct Panel: View {
+        let decrease: String
+        let increase: String
+        var body: some View {
+            TrainerLabeledControlRow(title: "Game Speed", icon: .speedometer, tint: .purple, emphasized: false) {
+                TrainerTextField(title: "Speed", text: .constant("100"), accessibilityIdentifier: "long-shortcut-speed")
+                    .frame(width: 90)
+                TrainerShortcutBadgeSlot(text: decrease)
+                Color.clear.frame(minWidth: 100, idealWidth: 200, maxWidth: 200).frame(height: 24)
+                TrainerShortcutBadgeSlot(text: increase)
+            }
+            .frame(width: 350)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    enableNativeAccessibility()
+    let host = NSHostingView(rootView: Panel(decrease: decrease, increase: increase).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 350, height: 260),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "both complete long shortcuts stay inside the narrow native row") {
+        guard let left = namedNativeControl(host, role: "AXStaticText", name: decrease)?.frame,
+              let right = namedNativeControl(host, role: "AXStaticText", name: increase)?.frame else { return false }
+        let card = window.convertToScreen(host.convert(host.bounds, to: nil))
+        return !left.isEmpty && !right.isEmpty && left.minX >= card.minX && left.maxX <= card.maxX
+            && right.minX >= card.minX && right.maxX <= card.maxX
+            && abs(left.midY - right.midY) >= min(left.height, right.height)
+    }
+}
+
+/// The title in Save Editor rows is supplied by the Worker, not a bounded
+/// localized control label. A long name must wrap without expanding the card.
+@MainActor
+private func verifyLongLabeledRow() {
+    final class Values: ObservableObject {
+        @Published var title = "Field"
+    }
+    struct Panel: View {
+        @ObservedObject var values: Values
+        var body: some View {
+            TrainerLabeledControlRow(title: values.title, icon: .field, tint: .purple, emphasized: false) {
+                let item = TrainerPopupLabel(primary: "A")
+                TrainerNestedPopupButton(title: item,
+                    entries: [.item(id: "a", label: item, enabled: true, selected: true)],
+                    menuTitle: "long-field-editor", onSelect: { _ in }).fixedSize()
+            }
+            .frame(width: 320)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    enableNativeAccessibility()
+    let values = Values()
+    let host = NSHostingView(rootView: Panel(values: values).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 320, height: 300),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    func popup(in view: NSView) -> NSPopUpButton? {
+        if view.identifier?.rawValue == "long-field-editor" { return view as? NSPopUpButton }
+        return view.subviews.lazy.compactMap(popup).first
+    }
+    func title() -> NSRect? {
+        namedNativeControl(host, role: "AXStaticText", name: values.title)?.frame
+    }
+    func frame(_ view: NSView) -> NSRect {
+        window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+    waitWindow(host, message: "natural width title and editor mounted") { popup(in: host) != nil && title() != nil }
+    let control = popup(in: host)!
+    let initialTitle = title()!, initialControl = frame(control)
+    for label in [String(repeating: "A very long Worker field name ", count: 6), String(repeating: "长", count: 90)] {
+        values.title = label
+        waitWindow(host, message: "long Worker title wraps above the editor within the card") {
+            guard let label = title() else { return false }
+            let editor = frame(control), card = frame(host)
+            return label.height > initialTitle.height + 1 && editor.maxY <= label.minY + 1
+                && label.minX >= card.minX && label.maxX <= card.maxX
+                && editor.minX >= card.minX && editor.maxX <= card.maxX
+                && popup(in: host) === control
+        }
+    }
+    values.title = "Field"
+    waitWindow(host, message: "natural title width and native editor restored") {
+        title() == initialTitle && frame(control) == initialControl && popup(in: host) === control
+    }
 }
 
 @MainActor

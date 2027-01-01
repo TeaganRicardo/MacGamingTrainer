@@ -25,15 +25,16 @@ func workbenchNavigation(labelsURL: URL) throws {
         }
     }
     XCTAssertTrue(matches(" INFINITE  GOLD ").contains { $0.id == "infiniteMoney" })
-    assertSearch("hades2.feature.infiniteMoney","infiniteMoney","common")
+    assertSearch("host.control.infiniteGold","infiniteMoney","common")
     assertSearch("hades2.stat.grasp","grasp","values")
-    for id in ["castRadius","castDuration","attackRange","specialRange","dashInterval","manaCost","enemyProjectileSpeed"] {
+    for id in ["castRadius","castDuration","attackRange","specialRange","dashInterval","manaCost"] {
         assertSearch("hades2.stat." + id,id,"values")
     }
+    assertSearch("host.control.enemyProjectileSpeed","enemyProjectileSpeed","values")
     assertSearch("hades2.garden.title","matureGarden","resources")
     assertSearch("hades2.chaosGate.title","chaosGateProbability","rooms")
     assertSearch("hades2.traits.remainingUses","traitUses","boons")
-    assertSearch("hades2.traits.expireNow","expire_trait","boons")
+    assertSearch("host.control.expireNow","expire_trait","boons")
     assertSearch("hades2.traits.chaos.cancelPair","remove_trait","boons")
     assertSearch("hades2.rarity.minimum","boonMinimumRarity","boons")
     assertSearch("hades2.spawn.exactBoons","exactBoons","boons")

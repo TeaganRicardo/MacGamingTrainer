@@ -6,6 +6,11 @@ import SwiftUI
 struct TrainerInlineWrapLayout: Layout {
     /// The first view, a title, stays at the leading edge.
     let pinsFirst: Bool
+    /// A title prefers its natural width, but can occupy and wrap on a line of its own.
+    var wrapsTitle = false
+    /// Option controls may continue as a separate, indented line. Their subviews never move between containers.
+    var lowerLine: Range<Int>? = nil
+    var spacing: CGFloat = TrainerTheme.inlineGroupSpacing
 
     struct Item {
         let index: Int
@@ -19,15 +24,15 @@ struct TrainerInlineWrapLayout: Layout {
         let size: CGSize
     }
 
-    private static let spacing = TrainerTheme.inlineGroupSpacing
     private static let lineSpacing = TrainerTheme.standard.compactControlSpacing
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [Item]) -> CGSize {
         let items = cache
         guard !items.isEmpty else { return .zero }
-        let oneLine = items.reduce(CGFloat.zero) { $0 + $1.minimum } + Self.spacing * CGFloat(items.count - 1)
+        let oneLine = items.reduce(CGFloat.zero) { $0 + (isTitle($1) ? $1.maximum : $1.minimum) }
+            + spacing * CGFloat(items.count - 1)
         let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? oneLine
-        let width = max(proposed, items.map(\.minimum).max() ?? 0)
+        let width = max(proposed, items.filter { !isTitle($0) }.map(\.minimum).max() ?? 0)
         let heights = lines(items, in: width, subviews: subviews).map(height)
         return CGSize(width: width, height: heights.reduce(0, +) + Self.lineSpacing * CGFloat(heights.count - 1))
     }
@@ -53,33 +58,60 @@ struct TrainerInlineWrapLayout: Layout {
     /// height measurements still run at the current width.
     func makeCache(subviews: Subviews) -> [Item] {
         subviews.indices.compactMap { index in
+            // A shortcut is an indivisible label. A badge's flexible frame or
+            // invisible lane sample can report less at a zero-width proposal
+            // than the fixed-size text it actually draws.
+            if subviews[index][TrainerShortcutLane.self] {
+                let width = subviews[index].sizeThatFits(.unspecified).width
+                return width > 0.5 ? Item(index: index, minimum: width, maximum: width) : nil
+            }
             let minimum = subviews[index].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
-            let maximum = subviews[index].sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width
+            let maximum = subviews[index].sizeThatFits(wrapsTitle && index == 0
+                ? .unspecified : ProposedViewSize(width: .infinity, height: nil)).width
             return maximum > 0.5 ? Item(index: index, minimum: minimum, maximum: max(minimum, maximum)) : nil
         }
     }
 
+    private func isTitle(_ item: Item) -> Bool { wrapsTitle && item.index == 0 }
+
     private func height(_ line: [Placement]) -> CGFloat { line.map(\.size.height).max() ?? 0 }
 
     private func lines(_ items: [Item], in width: CGFloat, subviews: Subviews) -> [[Placement]] {
-        var lines: [[Item]] = []
-        var used: CGFloat = 0
-        for item in items {
-            let extended = used + Self.spacing + item.minimum
-            if !lines.isEmpty && extended <= width + 0.5 {
-                lines[lines.count - 1].append(item)
-                used = extended
-            } else {
-                lines.append([item])
-                used = item.minimum
+        func pack(_ items: [Item], width: CGFloat) -> [[Item]] {
+            var lines: [[Item]] = []
+            var used: CGFloat = 0
+            for item in items {
+                let extended = used + spacing + item.minimum
+                if !lines.isEmpty && extended <= width + 0.5 {
+                    lines[lines.count - 1].append(item)
+                    used = extended
+                } else {
+                    lines.append([item])
+                    used = item.minimum
+                }
             }
+            return lines
         }
-        return lines.indices.map { place(lines[$0], in: width, pinned: pinsFirst && $0 == 0, subviews: subviews) }
+        let top = items.filter { lowerLine?.contains($0.index) != true }.map { item in
+            guard isTitle(item) else { return item }
+            let titleWidth = min(width, item.maximum)
+            return Item(index: item.index, minimum: titleWidth, maximum: titleWidth)
+        }
+        let lower = items.filter { lowerLine?.contains($0.index) == true }
+        let upperLines = pack(top, width: width)
+        let indent = min(TrainerTheme.standard.rowIconSize + TrainerTheme.standard.rowIconSpacing,
+                         max(0, width - (lower.map(\.minimum).max() ?? 0)))
+        let lowerWidth = width - indent
+        return upperLines.enumerated().map { place($0.element, in: width, pinned: pinsFirst && $0.offset == 0, subviews: subviews) }
+            + pack(lower, width: lowerWidth).map { line in
+                place(line, in: lowerWidth, pinned: false, leading: true, subviews: subviews)
+                    .map { Placement(index: $0.index, x: $0.x + indent, size: $0.size) }
+            }
     }
 
-    private func place(_ line: [Item], in width: CGFloat, pinned: Bool, subviews: Subviews) -> [Placement] {
+    private func place(_ line: [Item], in width: CGFloat, pinned: Bool, leading: Bool = false, subviews: Subviews) -> [Placement] {
         var widths = line.map(\.minimum)
-        var spare = max(0, width - widths.reduce(0, +) - Self.spacing * CGFloat(line.count - 1))
+        var spare = max(0, width - widths.reduce(0, +) - spacing * CGFloat(line.count - 1))
         // The least flexible view grows first: a search field gets its full width before a picker takes the rest.
         let growth = line.map { $0.maximum - $0.minimum }
         for slot in line.indices.sorted(by: { growth[$0] < growth[$1] }) {
@@ -87,12 +119,12 @@ struct TrainerInlineWrapLayout: Layout {
             widths[slot] += added
             spare -= added
         }
-        var x = pinned ? 0 : spare
+        var x = pinned || leading ? 0 : spare
         var placed: [Placement] = []
         for slot in line.indices {
             let size = subviews[line[slot].index].sizeThatFits(ProposedViewSize(width: widths[slot], height: nil))
             placed.append(Placement(index: line[slot].index, x: x, size: CGSize(width: widths[slot], height: size.height)))
-            x += widths[slot] + Self.spacing + (pinned && slot == 0 ? spare : 0)
+            x += widths[slot] + spacing + (pinned && slot == 0 ? spare : 0)
         }
         return placed
     }

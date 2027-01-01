@@ -14,10 +14,14 @@ package struct TrainerShortcutBadge: View {
         Text(text)
             .font(Self.labelFont)
             .foregroundStyle(.secondary)
+            .fixedSize()
             .padding(.horizontal, 7)
             .padding(.vertical, 6)
             .frame(minWidth: theme.shortcutBadgeMinimumWidth, alignment: .center)
             .background(theme.subtleFill, in: RoundedRectangle(cornerRadius: theme.compactCornerRadius))
+            // The whole badge, not merely its fixed-size Text, owns its
+            // intrinsic width when a parent probes with a zero-width proposal.
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -75,14 +79,17 @@ package struct TrainerShortcutBadgeSlot: View {
     }
 
     package var body: some View {
-        if let widest, widest != text {
-            ZStack(alignment: .leading) {
-                TrainerShortcutBadge(text: widest).hidden()
+        Group {
+            if let widest, widest != text {
+                ZStack(alignment: .leading) {
+                    TrainerShortcutBadge(text: widest).hidden()
+                    badge
+                }
+            } else {
                 badge
             }
-        } else {
-            badge
         }
+        .layoutValue(key: TrainerShortcutLane.self, value: true)
     }
 
     @ViewBuilder

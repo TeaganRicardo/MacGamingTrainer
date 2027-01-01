@@ -85,7 +85,7 @@ struct WorkbenchPreviewHost {
             speedCommands: Set([row.action.live, row.action.offline].compactMap { $0 }.map(\.command)),
             refreshCommand: pack.workbench.session.refresh.live.command)
         let theme = TrainerTheme.standard
-        let width = theme.contentMinWidth - 2 * theme.pagePadding
+        let width = theme.contentRegularWidth - 2 * theme.pagePadding
         // Mount the actual declaration-driven full page at its normal width.
         // Reveal the bottom of its Common Controls section, which owns speed.
         let start = PreviewStartGate()

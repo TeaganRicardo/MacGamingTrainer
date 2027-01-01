@@ -622,7 +622,7 @@ def _run_suite(root: Path, cfg: dict[str, Any]) -> dict[str, Any]:
             assert report["state"]["pid"] == run1.pid and report["state"]["connected"] is True
             assert diag_checks["featureSupport.gameSpeed"]["namePresentation"] == {
                 "key": "hades2.diagnostics.check.featureSupport",
-                "arguments": [{"kind": "localized", "text": "hades2.gameSpeed.title"}],
+                "arguments": [{"kind": "localized", "text": "host.control.gameSpeed"}],
             }
             if (applied := report["state"].get("runtimeDiagnostics", {}).get("gameSpeedAppliedValue")) is not None:
                 if diag_checks["featureSupport.gameSpeed"]["ok"] and not report["state"].get("featureErrorPresentations", {}).get("gameSpeed") and not report["state"].get("preferenceApplyError"):

@@ -206,7 +206,7 @@ private final class MetricGateValues: ObservableObject {
 @MainActor
 private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizationStore) {
     let theme = TrainerTheme.standard
-    let contentWidth = theme.contentMinWidth
+    let contentWidth = theme.contentRegularWidth
     let values = MetricGateValues()
     let percentField = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "scale", percent: 25...10000, step: 1, reset: 100)
     let lockIDs = ["trainer.lock.vitalLock", "trainer.lock.multiplierLock", "trainer.lock.amountFeature"]
@@ -490,7 +490,7 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
           {"id":"power","title":"referencePack.power","help":"referencePack.power.help","icon":"hit","style":"percent",
            "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
                    "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}}},
-          {"id":"relative","title":"referencePack.speed","icon":"speedometer","style":"stat",
+          {"id":"relative","title":"host.control.gameSpeed","icon":"speedometer","style":"stat",
            "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
                    "action":{"command":"set_value","params":{"field":"gameSpeed"},"valueParam":"value"}},
            "relative":{"measurement":"host.readback.settingReported","resetTitle":"host.reset","clearTitle":"host.clear",
@@ -519,7 +519,7 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
         ]
         wait("percent and relative metric help, blocked=\(blocked)") {
             let nodes = nativeAccessibilityControls(host).filter { $0.role == "AXStaticText" }
-            let titles = ["referencePack.power", "referencePack.speed"].map { localization.string($0) }
+            let titles = ["referencePack.power", "host.control.gameSpeed"].map { localization.string($0) }
             return nodes.filter { $0.text == "%" }.compactMap(\.help) == expected
                 && zip(titles, expected).allSatisfy { title, help in
                     nodes.contains { $0.text == title && $0.help == help }
@@ -1065,8 +1065,8 @@ struct DeclaredPackJourney {
         }
         let beforeReset = try valueWrites()
         let title = localization.string("referencePack.power")
-        let resetLabel = localization.string("referencePack.resetPower", arguments: [title])
-        guard resetLabel == "Restore Attack Power to Default" else { fail("Declared reset label did not resolve") }
+        let resetLabel = localization.string("host.control.reset")
+        guard resetLabel == "Reset" else { fail("Declared reset label did not resolve") }
         selectSecondaryMetricReset(in: host, title: title, resetLabel: resetLabel)
         wait("the actual secondary reset receipt") {
             model.number("power") == 1 && power.stringValue == "100" && context.session.hasNothingPending

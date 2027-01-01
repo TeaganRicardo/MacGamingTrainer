@@ -707,6 +707,7 @@ private struct PageHelpLabelProbe: NSViewRepresentable {
 
 private struct PageProbeContent: View {
     let id: String
+    @Environment(\.trainerWorkbenchCompact) private var compact
     @State private var draft = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -720,6 +721,7 @@ private struct PageProbeContent: View {
                 ])
             ], menuTitle: id + ".popup", toolTip: id + ".description", onSelect: { _ in })
                 .frame(width: 200)
+            Text(compact ? "compact" : "regular").accessibilityIdentifier(id + ".widthMode")
             Color.clear.frame(height: 3000)
         }
     }
@@ -1393,13 +1395,21 @@ func verifyRetainedHostPages() {
                                styleMask: [.titled], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     final class Sidebar: ObservableObject {
-        @Published var shown = true
+        @Published var preferred = true
+        @Published var room = TrainerSidebarRoom()
+        @MainActor var shown: Bool {
+            get { preferred && room.available }
+            set { TrainerSidebarRoom.sidebar(Binding(get: { self.preferred }, set: { self.preferred = $0 }),
+                                             in: Binding(get: { self.room }, set: { self.room = $0 })).wrappedValue = newValue }
+        }
     }
     struct Mounted: View {
         let application: TrainerApplicationCoordinator
         @ObservedObject var sidebar: Sidebar
         var body: some View {
-            TrainerGamePages(application: application, sidebarVisible: $sidebar.shown).trainerTheme(.standard)
+            TrainerGamePages(application: application,
+                             sidebarVisible: TrainerSidebarRoom.sidebar($sidebar.preferred, in: $sidebar.room),
+                             room: $sidebar.room).trainerTheme(.standard)
                 .environment(\.trainerUnifiedTopBar, true)
         }
     }
@@ -1555,10 +1565,13 @@ func verifyRetainedHostPages() {
     }
     check(application.selectedGameID == a && application.mountedGameIDs == [a] && field(b, in: host) == nil,
           "collapsing the sidebar visited another game")
-    let contentWidth = TrainerTheme.standard.contentMinWidth + 2 * TrainerTheme.standard.pagePadding
-    let scroller = viewport.bounds.width - viewport.contentView.bounds.width
-    let minimum = contentWidth + scroller + rail + 1
-    waitWindow(host, message: "collapsed workbench minimum excludes sidebar") {
+    // Half of a 1440 pt desktop holds the smallest window, whatever the
+    // scroll bar setting. An open sidebar does not raise that minimum.
+    let scroller = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+    let pageMinimum = TrainerTheme.standard.contentMinWidth + 2 * TrainerTheme.standard.compactPagePadding + scroller
+    let minimum = rail + 1 + pageMinimum, sidebarMinimum = wide + 1 + pageMinimum
+    check(minimum <= 720, "the smallest window does not fit half a laptop desktop")
+    waitWindow(host, message: "one window minimum") {
         window.contentMinSize.height > 0 && window.contentMinSize.width == minimum
     }
     mouse(.leftMouseDragged, (rail + wide) / 2 + 2)
@@ -1581,23 +1594,23 @@ func verifyRetainedHostPages() {
     }
     pump(TrainerMotion.duration(.disclosure))
     orderGames(compact: true)
-    let small = NSSize(width: minimum + 8, height: 430)
-    window.setContentSize(small)
-    waitWindow(host, message: "narrow workbench") {
+    let clip = viewport.contentView
+    /// The page fills what the sidebar or rail leaves, and never scrolls sideways.
+    func fits(after leading: CGFloat, width: CGFloat) -> Bool {
         let frame = viewport.convert(viewport.bounds, to: host)
-        return frame.minX == rail + 1 && frame.maxX == small.width
-            && viewport.contentView.bounds.width == contentWidth + 8
+        return host.bounds.width == width && frame.minX == leading + 1 && frame.maxX == width
+            && !viewport.hasHorizontalScroller && clip.documentRect.width == clip.bounds.width
+            && popup(a, in: host).map(receivesClicks) == true
     }
+    let small = NSSize(width: minimum, height: 430)
+    window.setContentSize(small)
+    waitWindow(host, message: "narrow workbench") { fits(after: rail, width: minimum) }
     mouse(.leftMouseDown, rail)
     mouse(.leftMouseDragged, wide)
     mouse(.leftMouseUp, wide)
-    let expandedMinimum = minimum + wide - rail
-    waitWindow(host, message: "expanded sidebar and narrow workbench fit side by side") {
-        let frame = viewport.convert(viewport.bounds, to: host)
-        return hasSidebar() && window.contentMinSize.width == expandedMinimum
-            && host.bounds.size == NSSize(width: expandedMinimum, height: small.height)
-            && frame.minX == wide + 1 && frame.maxX == expandedMinimum
-            && viewport.contentView.bounds.width == contentWidth && popup(a, in: host).map(receivesClicks) == true
+    waitWindow(host, message: "opening the sidebar widened the window only as needed") {
+        hasSidebar() && fits(after: wide, width: sidebarMinimum) && window.contentMinSize.width == minimum
+            && host.bounds.height == small.height
     }
     pump(TrainerMotion.duration(.disclosure))
     check(sidebar.shown && first.currentEditor() === firstEditor && firstEditor.hasMarkedText(),
@@ -1618,47 +1631,34 @@ func verifyRetainedHostPages() {
     }
     window.setContentSize(small)
     waitWindow(host, message: "window can shrink back to rail width") { host.bounds.size == small }
-    window.widthLimit = small.width
-    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
-    pump()
-    check(shortcut(window), "could not reopen the sidebar at a fixed width")
-    let clip = viewport.contentView
-    waitWindow(host, message: "constrained workbench keeps the visible sidebar beside it") {
-        let frame = viewport.convert(viewport.bounds, to: host)
-        return hasSidebar() && host.bounds.size == small && frame.minX == wide + 1
-            && frame.maxX == small.width && viewport.hasHorizontalScroller
-            && clip.documentRect.width == contentWidth && popup(a, in: host).map(receivesClicks) == true
-    }
-    // The system may change the split several times. A wider allocation
-    // must not become the minimum for subsequent resizes.
-    window.widthLimit = small.width + 64
-    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
-    for width in [small.width + 64, small.width] {
+    check(shortcut(window), "could not reopen the sidebar")
+    waitWindow(host, message: "the command widened the window") { hasSidebar() && fits(after: wide, width: sidebarMinimum) }
+    // Tiling gives the window its width. The icon rail replaces an open
+    // sidebar without changing the player's choice, which returns with room.
+    for width in [sidebarMinimum - 1, minimum, 864] {
         window.setContentSize(NSSize(width: width, height: small.height))
-        waitWindow(host, message: "resizing a constrained workbench in both directions") {
-            host.bounds.width == width && window.contentMinSize.width == minimum
-                && viewport.bounds.width == width - wide - 1 && clip.documentRect.width == contentWidth
+        waitWindow(host, message: "the rail replaced the open sidebar at \(width)") {
+            !hasSidebar() && !sidebar.shown && sidebar.preferred && fits(after: rail, width: width)
         }
     }
-    clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: contentWidth, dy: 0)).origin)
-    viewport.reflectScrolledClipView(clip)
-    check(clip.bounds.maxX == contentWidth && sidebar.shown, "last workbench column was inaccessible")
-    window.widthLimit = .infinity
-    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
-    waitWindow(host, message: "leaving a constrained display restores the same viewport") {
-        host.bounds.width == expandedMinimum && first.enclosingScrollView === viewport
-            && clip.bounds.minX == 0 && clip.bounds.width == contentWidth
+    window.setContentSize(NSSize(width: sidebarMinimum, height: small.height))
+    waitWindow(host, message: "the sidebar returned with its room") {
+        hasSidebar() && sidebar.shown && fits(after: wide, width: sidebarMinimum)
     }
-    window.widthLimit = small.width
-    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
-    waitWindow(host, message: "moving a wide window to a smaller display fits both columns") {
-        hasSidebar() && host.bounds.size == small && viewport.hasHorizontalScroller
-            && clip.documentRect.width == contentWidth
+    window.setContentSize(small)
+    waitWindow(host, message: "narrow again") { !hasSidebar() && sidebar.preferred }
+    // The player can ask for it there too, unless the window cannot grow.
+    window.widthLimit = small.width + 64
+    check(shortcut(window), "the shortcut did not reach a window of limited width")
+    waitWindow(host, message: "a window of limited width keeps its rail") {
+        !hasSidebar() && sidebar.preferred && fits(after: rail, width: small.width + 64)
     }
     window.widthLimit = .infinity
-    NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
-    waitWindow(host, message: "restored normal desktop width") { host.bounds.width == expandedMinimum }
-    check(shortcut(window), "could not close the sidebar after leaving a fixed width")
+    check(shortcut(window), "could not ask for the sidebar again")
+    waitWindow(host, message: "the sidebar opened in a narrow window") {
+        hasSidebar() && first.enclosingScrollView === viewport && fits(after: wide, width: sidebarMinimum)
+    }
+    check(shortcut(window), "could not close the sidebar in a narrow window")
     waitWindow(host, message: "rail restored after width change") { !hasSidebar() }
     window.setContentSize(originalSize)
     waitWindow(host, message: "wide workbench") { viewport.bounds.width == fullWidth }
@@ -1681,6 +1681,19 @@ func verifyRetainedHostPages() {
     waitWindow(host, message: "sidebar returned beside the workbench") { viewport.bounds.width == initialWidth }
     check(first.currentEditor() === firstEditor && firstEditor.hasMarkedText() && firstEditor.string == composing,
           "narrow presentation lost an edit")
+    // An overlay scroll bar consumes no page width; a permanent one does.
+    let regularWidth = wide + 1 + TrainerTheme.standard.contentRegularWidth + 2 * TrainerTheme.standard.pagePadding
+        + (viewport.scrollerStyle == .legacy ? scroller : 0)
+    for width in [regularWidth - 1, regularWidth] {
+        window.setContentSize(NSSize(width: width, height: originalSize.height))
+        waitWindow(host, message: "regular breakpoint uses actual scroller style") {
+            namedNativeControl(host, role: "AXStaticText", name: a + ".widthMode")?.text
+                == (width == regularWidth ? "regular" : "compact")
+        }
+    }
+    window.setContentSize(originalSize)
+    check(first.currentEditor() === firstEditor && firstEditor.hasMarkedText(), "breakpoint change replaced the editor")
+
     firstEditor.unmarkText()
     firstEditor.insertText("draft A", replacementRange: NSRange(location: 0, length: firstEditor.string.utf16.count))
     guard let game = namedNativeControl(host, role: "AXButton", name: "host.game." + b) else {
@@ -1844,8 +1857,10 @@ func verifyRetainedHostPages() {
 @MainActor
 private func verifyLocalizedMetricLayout() {
     final class Values: ObservableObject {
-        @Published var width = TrainerTheme.standard.contentMinWidth
+        @Published var width = TrainerTheme.standard.contentRegularWidth
+        @Published var compact = false
         @Published var columns = 4
+        @Published var cards = 6
         @Published var title = "Bonus Critical Chance (percentage points)"
         @Published var reading = "100"
         @Published var locked = false
@@ -1859,7 +1874,7 @@ private func verifyLocalizedMetricLayout() {
 
         var body: some View {
             TrainerMetricGrid(columns: values.columns, fittingHeaders: true) {
-                ForEach(0..<6, id: \.self) { index in
+                ForEach(0..<values.cards, id: \.self) { index in
                     TrainerStatMetricCard(
                         title: index == 1 ? values.title : "Speed", icon: .gauge,
                         text: index == 2 ? $draft : .constant(values.reading), focus: $focus, focusValue: index,
@@ -1874,6 +1889,7 @@ private func verifyLocalizedMetricLayout() {
                     .help("Metric")
                 }
             }
+            .environment(\.trainerWorkbenchCompact, values.compact)
             .fontWidth(values.expanded ? .expanded : nil)
             .frame(width: values.width)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1894,8 +1910,8 @@ private func verifyLocalizedMetricLayout() {
     defer { window.contentView = nil; window.close() }
     func expectColumns(_ count: Int) {
         waitWindow(host, message: "localized metric grid uses \(count) columns") {
-            let fields = (0..<6).compactMap { field($0, in: host) }
-            guard fields.count == 6, fields[0].stringValue == values.reading else { return false }
+            let fields = (0..<values.cards).compactMap { field($0, in: host) }
+            guard fields.count == values.cards, fields[0].stringValue == values.reading else { return false }
             let frames = fields.map { $0.convert($0.bounds, to: host) }
             return frames.filter { abs($0.midY - frames[0].midY) <= 1 }.count == count
                 && abs(frames[0].midX - frames[count].midX) <= 1
@@ -1910,7 +1926,7 @@ private func verifyLocalizedMetricLayout() {
     expectColumns(3)
     values.width = 1160
     expectColumns(4)
-    values.width = TrainerTheme.standard.contentMinWidth
+    values.width = TrainerTheme.standard.contentRegularWidth
     expectColumns(2)
     values.locked = true
     values.reading = "98765432123456789"
@@ -1918,7 +1934,7 @@ private func verifyLocalizedMetricLayout() {
     values.title = "暴击率加成（百分点）"
     expectColumns(4)
     // This standard-width caption must keep the partial second row aligned
-    // at the minimum supported page width, even with an active lock.
+    // at the regular page width, even with an active lock.
     values.title = "Enemy Animation Speed"
     expectColumns(4)
     values.title = "Gold Reserves Level"
@@ -1928,6 +1944,22 @@ private func verifyLocalizedMetricLayout() {
     values.expanded = false
     expectColumns(4)
     values.title = "Fire"
+    let regular = field(0, in: host)!.bounds.width
+    values.compact = true
+    values.width = TrainerTheme.standard.contentMinWidth
+    // Fewer cards, each with at least the room it had at the regular width.
+    expectColumns(3)
+    check(field(0, in: host)!.bounds.width >= regular, "a compact page squeezed a reading")
+    // Three fit, but a fourth card would be left alone on the second row.
+    values.cards = 4
+    expectColumns(2)
+    values.cards = 6
+    expectColumns(3)
+    values.title = "Bonus Critical Chance (percentage points)"
+    expectColumns(1)
+    values.title = "Fire"
+    values.compact = false
+    values.width = TrainerTheme.standard.contentRegularWidth
     values.columns = 5
     expectColumns(5)
     check(active === field(2, in: host) && active.currentEditor() === editor && editor.string == "0137"

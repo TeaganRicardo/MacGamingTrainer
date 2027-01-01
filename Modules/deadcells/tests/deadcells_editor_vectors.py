@@ -56,7 +56,7 @@ def catalog(language):
                     constraints=None if bounds is None else dict(min=bounds[0], max=bounds[1]),
                     warning=None, hasChildren=False)
 
-    progress = group("progression", "Permanent Progression", "永久进度")
+    progress = group("progression", "Progression", "局外进度")
     blueprint = group("progression.blueprint", "Existing blueprint entries", "已有蓝图条目")
     sword = ("progression.blueprint.0", "FixtureSword")
     forge = group("progression.forge", "Legendary Forge", "传奇铸造所")
@@ -85,14 +85,14 @@ def catalog(language):
         row(rune, "ScoringKey", "Challenger’s Rune", "挑战者符文", False),
         row(rune, "ExploKey", "Explorer’s Rune", "探索者符文", False),
         row(rune, "BackPackKey", "Backpack", "背包", False),
-        row(checkpoint, "life", "Health", "生命", 70, (1, 99999999)),
-        row(checkpoint, "maxLife", "Maximum health", "生命上限", 100, (1, 99999999)),
+        row(checkpoint, "life", "Current Health", "当前生命值", 70, (1, 99999999)),
+        row(checkpoint, "maxLife", "Max Health", "生命值上限", 100, (1, 99999999)),
         row(checkpoint, "money", "Gold", "金币", 875, (0, 99999999)),
         row(checkpoint, "cells", "Cells", "细胞", 11, (0, 99999)),
     ]
     yield [saved, current, options], [
         row(saved, "revealMap", "Reveal the map", "显示全地图", False),
-        dict(row(current, "enemyHealth", "Enemies’ health", "敌人生命", 0.25, (0.2, 1)), displayValue="25%", relativePercentBasis="enemyHealth"),
+        dict(row(current, "enemyHealth", "Enemy Health", "敌人生命值", 0.25, (0.2, 1)), displayValue="25%", relativePercentBasis="enemyHealth"),
         row(options, "showModsUI", "Show the mod selection menu", "显示模组选择菜单", True),
     ]
     yield [custom], [

@@ -93,7 +93,7 @@ assert "TrainerPercentField.gameSpeed.display($0)" in core_diagnostics
 
 # A missing speed reading doesn't tell us whether the game is connected.
 for language, entries in tables["hades"].items():
-    assert entries["hades.diagnostics.speed"] == entries["hades.gameSpeed"], language
+    assert "hades.diagnostics.speed" not in entries and "hades.gameSpeed" not in entries, language
     for suffix, target in (("speedDesired", "1.25×"), ("speedDesiredPercent", "125%")):
         detail = entries["hades.diagnostics.detail." + suffix].format(target.removesuffix("×"))
         assert target in detail and "not attached" not in detail.lower() and "未附加" not in detail, detail

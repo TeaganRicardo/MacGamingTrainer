@@ -435,6 +435,7 @@ extension FixtureContracts {
         XCTAssertEqual(targets.map(\.section), [.init("hades2.occurrence.characters"), .init("hades2.occurrence.shop")])
         XCTAssertEqual(targets[0].warnings, [.init("hades2.occurrence.badge.incompatible")])
         XCTAssertNil(targets[0].detail); XCTAssertNotNil(targets[0].help)
+        XCTAssertEqual(c["applyNextOccurrence"]?.button?.key, "host.cancel")
         let cancel = try XCTUnwrap(c["applyNextOccurrence"]?.binding).mapValues(\.foundation)
             .merging(["target":"npc:Arachne"]) { _, value in value }
         let native = try Hades2PackScenes.parameters("apply_world_occurrence", params: cancel, current: state)
@@ -491,6 +492,7 @@ extension FixtureContracts {
         let two = try XCTUnwrap(choices.first(where:{$0.group=="d2" && $0.selected == true}))
         XCTAssertEqual(one.latched,true)
         XCTAssertEqual(two.latched,false)
+        XCTAssertEqual(two.button?.key, "host.control.apply")
         let binding = try XCTUnwrap(c["applyWorldExit"]?.binding).mapValues(\.foundation)
         let cancel = binding.merging(["doorToken":"d1","selection":one.id]) {_,new in new}
         let admitted = try Hades2PackScenes.parameters("apply_world_exit",params:cancel,current:state)
@@ -540,6 +542,8 @@ extension FixtureContracts {
         let rewards = Hades2PackScenes.project(rewardState)
         XCTAssertEqual(rewards["specialReward"]?.choices?.first(where:{$0.id=="reward"})?.repeatable,true)
         XCTAssertEqual(rewards["specialReward"]?.choices?.first(where:{$0.id=="native-choice:Source"})?.repeatable,false)
+        XCTAssertEqual(rewards["specialReward"]?.choices?.first(where:{$0.id=="reward"})?.button?.key, "host.control.generate")
+        XCTAssertEqual(rewards["specialReward"]?.choices?.first(where:{$0.id=="native-choice:Source"})?.button?.key, "host.control.open")
         let retired = try XCTUnwrap(WorkbenchState(connected:true,controls:rewards).browseChoiceControl("specialReward"))
         XCTAssertEqual(Set(retired.choices!.map(\.id)),["reward","native-choice:Source"])
         XCTAssertTrue(retired.choices!.allSatisfy {$0.repeatable == nil && $0.button == nil && $0.enabled == nil})
@@ -653,7 +657,22 @@ extension FixtureContracts {
         XCTAssertEqual(unknown?.text.key,"hades2.receipt.outcomeUnknown")
         XCTAssertEqual(unknown?.tone,.warning)
         XCTAssertNil(Hades2PackWorkbench.actionNotice(.object(receipt),previous:&previous))
-        state["featureErrorPresentations"] = .object(["gameSpeed":.object(["presentation":.string("hades2.error.runtimeActionFailed"),"arguments":.array([])])])
-        XCTAssertEqual(Hades2PackWorkbench.project(state)?.currentIssues?.first {$0.id=="runtime.gameSpeed"}?.title?.key,"hades2.gameSpeed.title")
+        let sharedTitles = ["gameSpeed": "host.control.gameSpeed", "invincibility": "host.control.invincibility",
+                            "infiniteMoney": "host.control.infiniteGold", "infiniteAmmo": "host.control.infiniteAmmo",
+                            "damageMultiplier": "host.control.damageMultiplier", "moneyMultiplierEnabled": "host.control.goldGainMultiplier"]
+        state["featureErrorPresentations"] = .object(Dictionary(uniqueKeysWithValues:
+            (Array(sharedTitles.keys) + ["unknown"]).map { ($0, .object(["presentation": .string("hades2.error.runtimeActionFailed")])) }))
+        let statTitles = ["moveSpeed": "host.control.movementSpeed", "attackSpeed": "host.control.attackSpeed",
+                          "enemyHealth": "host.control.enemyHealthMultiplier", "enemyProjectileSpeed": "host.control.enemyProjectileSpeed"]
+        state["desiredLocks"] = .object(["stats": .object(statTitles.mapValues { _ in .integer(150) })])
+        let issues = try XCTUnwrap(Hades2PackWorkbench.project(state)?.currentIssues)
+        for (id, title) in sharedTitles {
+            XCTAssertEqual(issues.first { $0.id == "runtime." + id }?.title?.key, title)
+        }
+        XCTAssertNotNil(issues.first { $0.id == "runtime.unknown" })
+        XCTAssertNil(issues.first { $0.id == "runtime.unknown" }?.title)
+        for (id, title) in statTitles {
+            XCTAssertEqual(issues.first { $0.id == "pendingLock.stat." + id }?.title?.key, title)
+        }
     }
 }
