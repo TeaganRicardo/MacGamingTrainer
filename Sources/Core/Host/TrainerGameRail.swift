@@ -78,8 +78,10 @@ private struct TrainerRailIcon: View {
                     }
                 }
                 .scaledToFit()
-                .frame(width: 48, height: 48)
+                .frame(width: 36, height: 36)
                 .clipShape(RoundedRectangle(cornerRadius: theme.controlCornerRadius))
+                // Keep the row pitch, status dot and drag target independent of the artwork.
+                .frame(width: 48, height: 48)
                 .help(help)
                 TrainerGameStatusIndicator(context: game)
                     .frame(width: 12, height: 12)

@@ -359,7 +359,10 @@ func verifyRailConnectionActions(_ context: FixtureGameContext<LifecycleStubModu
             namedNativeControl($0, role: "AXButton", name: localization.localized(key))
         }.first
     }
-    waitWindow(host, message: "selected rail icon") { icon()?.selected == true }
+    waitWindow(host, message: "compact artwork retains a 48-point target and 58-point center spacing") {
+        guard let first = icon(), first.selected, let second = icon(other) else { return false }
+        return first.frame.height == 48 && second.frame.height == 48 && first.frame.midY - second.frame.midY == 58
+    }
     func event(_ kind: NSEvent.EventType, at game: TrainerGameContext, dy: CGFloat = 0) -> NSEvent {
         guard let frame = icon(game)?.frame else { fail("missing game icon") }
         let point = window.convertPoint(fromScreen: .init(x: frame.midX, y: frame.midY + dy))
@@ -367,12 +370,12 @@ func verifyRailConnectionActions(_ context: FixtureGameContext<LifecycleStubModu
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
             eventNumber: 8, clickCount: 1, pressure: 1)!
     }
-    func click(_ game: TrainerGameContext) {
-        window.sendEvent(event(.leftMouseDown, at: game))
-        window.sendEvent(event(.leftMouseUp, at: game))
+    func click(_ game: TrainerGameContext, dy: CGFloat = 0) {
+        window.sendEvent(event(.leftMouseDown, at: game, dy: dy))
+        window.sendEvent(event(.leftMouseUp, at: game, dy: dy))
     }
     let connects = model.manualConnectCount, disconnects = model.manualDisconnectCount, refreshes = model.refreshCount
-    click(context)
+    click(context, dy: 21) // Inside the existing target, just outside the smaller icon.
     waitWindow(host, message: "reselecting a rail icon exposes the current game's controls") {
         action("host.launchGame")?.enabled == true && action("host.refreshStatus")?.enabled == true
     }
