@@ -1,6 +1,9 @@
 import Foundation
 
 struct HadesSaveProvider: SaveProvider {
+    /// The save catalog supplies the game's own region names.
+    let regionName: (_ id: String, _ language: String) -> String?
+
     /// Only .sav members are editor documents. Other declared files stay in the backup.
     static func editorFiles(_ files: [SaveFile]) -> [[String: String]] {
         files.compactMap { editorFile($0.key) }
@@ -30,11 +33,16 @@ struct HadesSaveProvider: SaveProvider {
     }
 
     private func activeSlot(_ file: SaveFile) throws -> String? {
+        Self.activeSlot(try start(of: file, count: 72))
+    }
+
+    /// A backup may hold a file of any size. Never load more of it than its name needs.
+    private func start(of file: SaveFile, count: Int) throws -> Data {
         let directory = try file.directory()
         let source = try directory.openFile(file.url.lastPathComponent)
-        let bytes = try source.read(upToCount: 72) ?? Data()
+        let bytes = try source.read(upToCount: count) ?? Data()
         try directory.verify()
-        return Self.activeSlot(bytes)
+        return bytes
     }
 
     static func activeSlot(_ bytes: Data) -> String? {
@@ -53,12 +61,23 @@ struct HadesSaveProvider: SaveProvider {
               let slot = try? activeSlot(active) else {
             return ["defaultName": NSNull(), "nameDetails": [String]()]
         }
+        // Describe the save that the game would resume, read from the same captured copy.
+        let header = Self.resumeSource(slot: slot, rootID: active.key.rootID, files: files)
+            .flatMap { key in files.first { $0.key == key } }
+            // One byte over the largest save is enough for the reader to refuse it.
+            .flatMap { try? HadesSaveHeader.read(start(of: $0, count: HadesSaveHeader.fileLimit + 1)).header }
         let timestamp = saveDisplayTimestamp(createdAt)
-        func label(_ name: String) -> [String: Any] {
-            ["name": "\(timestamp) · \(name)", "details": [name]]
+        func label(_ language: String) -> [String: Any] {
+            let save = BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", language, [slot])
+            guard let header, let id = header.region, let region = regionName(id, language) else {
+                return ["name": "\(timestamp) · \(save)", "details": [save]]
+            }
+            let escapes = BackendFiles.localizedText("hades.worker.saveProvider.escapes.0", language, [String(header.completedRuns)])
+            let heat = BackendFiles.localizedText("hades.worker.saveProvider.heat.0", language, [String(header.activeShrinePoints)])
+            return ["name": "\(timestamp) · \(escapes) · \(region)", "details": [escapes, region, heat, save]]
         }
-        let primary = label(BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", "en", [String(describing: slot)]))
+        let primary = label("en")
         return ["defaultName": primary["name"]!, "nameDetails": primary["details"]!,
-                "localizedPresentation": ["zh-CN": label(BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", "zh-CN", [String(describing: slot)])), "en": primary]]
+                "localizedPresentation": ["zh-CN": label("zh-CN"), "en": primary]]
     }
 }

@@ -2,6 +2,10 @@
 import Foundation
 let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let names = CommandLine.arguments.dropFirst(4)
+struct Catalog: Decodable { let names: [String: [String: String]] }
+let module = URL(fileURLWithPath: CommandLine.arguments[3]).deletingLastPathComponent()
+let catalog = try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: module.appendingPathComponent("data/save_catalog.json")))
+let saves = HadesSaveProvider { id, language in catalog.names[id]?[language] }
 let cases = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
 var results = [[String: Any]]()
 for path in cases {
@@ -9,7 +13,7 @@ for path in cases {
     let files = names.map {
         SaveFile(key: SaveKey(rootID: "main", relativePath: $0), url: home.appendingPathComponent($0))
     }
-    let provider: any SaveProvider = HadesSaveProvider()
+    let provider: any SaveProvider = saves
     let snapshot = try provider.describeSnapshot(files: files, createdAt: CommandLine.arguments[2])
     results.append(["snapshot": snapshot as Any, "editor": HadesSaveProvider.editorFiles(files),
                     "members": try provider.resolve(roots: ["main": home], declared: files).map(\.relativePath)])
@@ -21,7 +25,7 @@ let home = root.deletingLastPathComponent().appendingPathComponent("home")
 let spec = manifest.saveManagement
 var running = false
 let service = try CoreSaveService(gameID: "hades", spec: spec, dataDirectory: home.appendingPathComponent("trainer"),
-                                  home: home, provider: HadesSaveProvider(), running: { running })
+                                  home: home, provider: saves, running: { running })
 let members = try service.resolve()
 let original = try service.backup()
 let initial = try service.manage(.list).observation!.snapshots

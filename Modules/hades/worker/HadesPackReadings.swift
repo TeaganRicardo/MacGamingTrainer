@@ -75,11 +75,19 @@ enum HadesPackReadings {
     static func shortcutFeedback(_ command: String, params: Fields, receipt: Fields) -> String? {
         guard let connected = receipt["connected"] as? Bool else { return nil }
         switch command {
-        case "apply_world_exit", "cancel_world_exit", "toggle_world_exit", "apply_world_occurrence", "cancel_world_occurrence", "toggle_world_occurrence":
-            return "deferred"
+        case "toggle_world_exit":
+            guard let request = try? exitRequest(params) else { return nil }
+            return shortcutFeedback(request.command, params: request.params, receipt: receipt)
+        case "toggle_world_occurrence":
+            let request = occurrenceRequest(params)
+            return shortcutFeedback(request.command, params: request.params, receipt: receipt)
+        // A chosen room or encounter waits for the next exit. Another reward for the room behind an exit does not.
+        case "apply_world_exit": return replacesReward(params, receipt: receipt) ? "completed" : "deferred"
+        case "apply_world_occurrence": return "deferred"
         // These routes return only after their native action-specific receipt
         // has been verified and acknowledged by HadesWorkerSession.change.
-        case "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits",
+        case "cancel_world_exit", "cancel_world_occurrence",
+             "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits",
              "gain_resource", "add_trait", "update_trait", "remove_trait", "set_trait_level", "set_trait_rarity",
              "set_trait_uses", "expire_trait", "refresh_trait", "add_chaos_pair":
             return "completed"
@@ -121,6 +129,14 @@ enum HadesPackReadings {
         default:
             return nil
         }
+    }
+
+    private static func replacesReward(_ params: Fields, receipt: Fields) -> Bool {
+        guard params["reward"] is String, let room = params["room"] as? String, let token = params["doorToken"] as? String,
+              let door = ((receipt["world"] as? Fields)?["doors"] as? [Fields])?.first(where: {
+                  ($0["doorToken"] as? String)?.utf8.elementsEqual(token.utf8) == true
+              }) else { return false }
+        return room == "current" || room == door["roomKind"] as? String
     }
 
     /// An acknowledged hub edit has the same next-run lifetime warning as
@@ -349,6 +365,9 @@ enum HadesPackReadings {
         let ready = connected && receipt["heroReady"] as? Bool == true
         let features = receipt["features"] as? Fields ?? [:]
         let active = receipt["activeFeatures"] as? [String: Bool] ?? [:]
+        func waits(_ id: String) -> Bool {
+            connected && HadesPreferences.receiptBool((receipt["dormantFeatures"] as? Fields)?[id]) == true
+        }
         var result: [String: Fields] = [:]
 
         for (id, value) in features where !(value is NSNull) {
@@ -362,11 +381,10 @@ enum HadesPackReadings {
                     result[id] = ["value": HadesPreferences.speedCoefficient(desired), "readback": readback]
                 }
             } else if let lock = HadesPreferences.lockControls[id], let enabled = HadesPreferences.receiptBool(value) {
-                let dormant = HadesPreferences.receiptBool((receipt["dormantFeatures"] as? Fields)?[id]) == true
-                let confirmed = ready && enabled && HadesPreferences.receiptBool((receipt["activeFeatures"] as? Fields)?[id]) == true && !dormant
-                result[lock] = ["value": enabled, "active": confirmed, "dormant": connected && enabled && dormant]
+                let confirmed = ready && enabled && HadesPreferences.receiptBool((receipt["activeFeatures"] as? Fields)?[id]) == true && !waits(id)
+                result[lock] = ["value": enabled, "active": confirmed, "dormant": enabled && waits(id)]
             } else if HadesPreferences.toggles.contains(id) {
-                var control: Fields = ["value": value]
+                var control: Fields = ["value": value, "dormant": HadesPreferences.receiptBool(value) == true && waits(id)]
                 if !connected { control["active"] = false }
                 else if ownerReady(id, in: receipt) {
                     control["active"] = HadesPreferences.receiptBool((receipt["activeFeatures"] as? Fields)?[id])
@@ -453,15 +471,19 @@ enum HadesPackReadings {
                 }
             }
         }
+        let world = receipt["world"] as? Fields
         if ownsHero, let target {
-            result["openSellTraits"] = receipt["canOpenSellTraits"] as? Bool == true
-                ? ["binding": ["target": target]]
-                : ["issue": ["key": ["house", "courtyard"].contains(receipt["scene"] as? String ?? "")
+            let scene = receipt["scene"] as? String ?? ""
+            // An open game screen can close without a new receipt. The game checks it when the Pool is opened.
+            if scene == "run", (world?["roomId"] as? String)?.isEmpty == false {
+                result["openSellTraits"] = ["binding": ["target": target]]
+            } else {
+                result["openSellTraits"] = ["issue": ["key": ["house", "courtyard"].contains(scene)
                     ? "hades.purgingPool.requiresChamber" : "hades.purgingPool.unavailable"]]
+            }
         } else {
             result["openSellTraits"] = ["issue": unavailable]
         }
-        let world = receipt["world"] as? Fields
         for (id, flag, reasonKey, prefix, fallback) in [
             ("generateFishing", "canFish", "fishingReason", "hades.fishing.unavailable.", "room"),
             ("generateChaosGate", "canChaos", "chaosReason", "hades.chaosGate.unavailable.", "progression"),
@@ -499,7 +521,7 @@ enum HadesPackReadings {
                 input["value"] = current
                 input["inputEnabled"] = false
                 binding["leaseToken"] = token
-                action["button"] = ["key": "hades.cancel"]
+                action["button"] = ["key": "host.cancel"]
                 action["latched"] = true
             } else if let first = choices.first?["id"] { input["selected"] = first }
             if binding["leaseToken"] == nil && choices.isEmpty {
@@ -545,6 +567,10 @@ enum HadesPackReadings {
                     "active": item.lockedAt.map { Double($0) == item.amount } == true,
                     "binding": ["expectedResourceOwner": resourceOwner]]
         }
+        // A lock outlives the loaded save. Without a reading it is intent only, never an active effect.
+        for id in (receipt["resourceLocks"] as? [String: Int] ?? [:]).keys where resourceItems[id] == nil {
+            resourceItems[id] = ["locked": true, "active": false, "issue": resourceIssue]
+        }
         // Previously observed amounts are display-only and never revive a lock.
         if writable.isEmpty, connected, !["main_menu", "loading"].contains(receipt["scene"] as? String ?? ""),
            let last = (receipt["lastRuntimeObservation"] as? Fields)?["resources"] as? [String: NSNumber] {
@@ -579,6 +605,14 @@ enum HadesPackReadings {
             }
         }
         return result
+    }
+
+    static func recoveryText(_ outcome: String?) -> String {
+        switch outcome {
+        case "unknown", "unconfirmed": return "host.backend.error.targetOutcomeUnknown"
+        case "confirmed": return "hades.error.commandResultConnectionLost"
+        default: return "hades.error.recoveryFailed"
+        }
     }
 
     /// The main menu, a load with nobody there, or a playable scene with its Hero and room. Nil when none is certain.
@@ -640,7 +674,7 @@ enum HadesPackReadings {
             status = receipt["lastRuntimeObservation"] is Fields ? "hades.status.restartRequiredLastObserved" : "host.status.restartRequired"
         case "not_running": status = "host.status.notRunning"
         case "not_installed": status = "host.status.notInstalled"
-        case "incompatible": status = "host.status.incompatible"
+        case "incompatible": status = "hades.error.unsupportedBuild"
         case "backend_stopped": status = "host.status.backendStopped"
         default: status = connected ? "host.connected" : "host.disconnected"
         }
@@ -672,13 +706,7 @@ enum HadesPackReadings {
         if let recovery = receipt["recovery"] as? Fields,
            (receipt["pid"] as? NSNumber)?.intValue == nil || (recovery["pid"] as? NSNumber)?.intValue == nil ||
                (receipt["pid"] as? NSNumber)?.intValue == (recovery["pid"] as? NSNumber)?.intValue {
-            let key: String
-            switch recovery["outcome"] as? String {
-            case "unknown", "unconfirmed": key = "host.backend.error.targetOutcomeUnknown"
-            case "confirmed": key = "hades.error.commandResultConnectionLost"
-            default: key = "hades.error.recoveryFailed"
-            }
-            issues.append(["id": "recovery", "text": ["key": key]])
+            issues.append(["id": "recovery", "text": ["key": recoveryText(recovery["outcome"] as? String)]])
         } else if receipt["status"] as? String == "restart_required" {
             issues.append(["id": "recovery", "text": ["key": status]])
         }

@@ -23,6 +23,48 @@ DOMAIN_TITLES = {
 }
 
 
+# #2466 gave these Save Editor captions and warnings the game's own terms. Only
+# the display text changed, so the frozen receipts are translated, not rewritten.
+RENAMED_CAPTIONS = {
+    "Encounter occurrence count cache": "Encounters started", "遭遇发生次数缓存": "遭遇战发生次数",
+    "Encounter completion count cache": "Encounters completed", "遭遇完成次数缓存": "遭遇战完成次数",
+    "Heat reward records by weapon and boss chamber": "Bounty records by weapon and boss chamber",
+    "各兵器与首领的热度奖励记录": "各武器与首领的悬赏记录",
+    "Heat reward record": "Bounty record", "热度奖励记录": "悬赏记录",
+    "Target Heat threshold": "Target Heat", "挑战目标热度": "目标热度",
+    "Ending Obol": "Ending Charon’s Obol", "结束时金币": "结束时卡戎金币",
+    "宝典解锁页": "手稿解锁页", "冥界宝典记录": "冥界手稿记录", "当前宝典章节": "当前手稿章节",
+    "各章当前宝典条目": "各章当前手稿条目", "宝典累计进度": "手稿累计进度",
+    "兵器形态选择": "武器形态选择", "已解锁兵器": "已解锁武器", "兵器形态等级": "武器形态等级", "兵器": "武器",
+    "已装备兵器": "已装备武器", "兵器记录": "武器记录", "各兵器成功逃脱次数": "各武器成功逃脱次数",
+    "各兵器最快逃脱时间": "各武器最快逃脱时间", "各兵器最高热度": "各武器最高热度",
+    "各兵器与首领的热度纪录": "各武器与首领的热度纪录",
+    "下次装备的伙伴": "下次装备的伴偶", "伙伴解锁": "伴偶解锁", "信物遭遇计数": "信物遭遇战计数",
+    "拳套解锁剧情标志": "双子之拳解锁剧情标志", "坚炮解锁剧情标志": "狮鹫坚炮解锁剧情标志",
+    "房屋修整": "圣殿翻新", "已购房屋修整": "已购圣殿翻新",
+}
+RENAMED_WARNINGS = {
+    "The complete gameplay impact is unknown. This writes the selected type and physical occurrence.":
+        "The full effect on the game is unknown. This changes the selected saved value directly.",
+    "此字段的完整游戏影响尚未确认；将按所选类型和物理位置写入。": "此字段对游戏的完整影响尚未确认；将直接修改所选的存档数值。",
+    "Edits the stored value directly. A later native cache recalculation may replace it.":
+        "Edits the saved value directly. The game may recalculate it later and replace it.",
+    "直接修改保存的数值；游戏之后重新计算缓存时可能覆盖此值。": "直接修改保存的数值；游戏之后可能重新计算并覆盖此值。",
+    "修改下次装备使用的形态记录；当前挑战角色的兵器和效果可在下方单独编辑。":
+        "修改下次装备使用的形态记录；当前挑战角色的武器和效果可在下方单独编辑。",
+}
+
+
+def shipped_caption(text):
+    """Translate every part of an owner path, keeping a part's own key or number suffix."""
+    def part(name):
+        base, mark, number = name.partition(" #")
+        if not mark:
+            base, mark, number = name.partition(" · ")
+        return RENAMED_CAPTIONS.get(base, base) + mark + number
+    return " › ".join(part(name) for name in text.split(" › "))
+
+
 def editor_value(value):
     """Translate historical plain Lua scalars; preserve opaque authored tags verbatim."""
     if isinstance(value, dict) and "encoding" not in value:
@@ -84,6 +126,13 @@ def pack_receipt(recorded, *, domain=None, language="en", row_domain=None):
             for field in ("name", "englishName", "owner"):
                 if result.get(field) in renamed:
                     result[field] = renamed[result[field]]
+        for field in ("name", "englishName", "owner", "group"):
+            if isinstance(result.get(field), str):
+                result[field] = shipped_caption(result[field])
+        if result.get("warning") in RENAMED_WARNINGS:
+            result["warning"] = RENAMED_WARNINGS[result["warning"]]
+        if "effects" in result:
+            result["effects"] = [{**effect, "name": shipped_caption(effect["name"])} for effect in result["effects"]]
         if "typedValue" in result:
             value = editor_value(result.pop("typedValue"))
             if "typedKey" in result:
@@ -117,6 +166,8 @@ def pack_receipt(recorded, *, domain=None, language="en", row_domain=None):
         return result
     if "domains" in result:
         result["domains"] = [{"id": item, "title": DOMAIN_TITLES[language][item]} for item in result["domains"]]
+    if "breadcrumbs" in result:
+        result["breadcrumbs"] = [{**crumb, "name": shipped_caption(crumb["name"])} for crumb in result["breadcrumbs"]]
     if "rows" in result:
         # An advanced query presents the root and navigation in addition to exact
         # physical breadcrumbs, unlike an ordinary semantic owner page.

@@ -3,8 +3,14 @@ import Foundation
 extension WorkerSave where Codec == HadesSaveResources {
     func hades(_ command: String, params: SaveObject) throws -> SaveObject {
         let input: SaveObject
-        do { input = try HadesSavePack.request(command, params) }
-        catch let error as SaveFailure { throw WorkerFailure(error.code, error.presentation, diagnostic: error.description) }
+        do {
+            guard CoreSaveEditor<Codec>.admitsSelection(command, params) else {
+                throw SaveFailure("save_editor_invalid", "hades.saveEditor.error.selectSource", "Ambiguous file selection.")
+            }
+            // Refuse an unsupported contract before looking up the active slot.
+            _ = try editor.versionedParameters(command, params)
+            input = try HadesSavePack.request(command, params)
+        } catch let error as SaveFailure { throw error.workerFailure }
         let reply = try editorReply(command, params: input)
         return HadesSavePack.reply(reply, domain: params["domain"] as? String,
                                    language: params["language"] as? String ?? "en")
@@ -35,14 +41,14 @@ extension WorkerSave where Codec == HadesSaveResources {
         var input = params
         if command == "save_editor_query", input["limit"] == nil { input["limit"] = 100 }
         if command == "save_editor_inventory" || command == "save_editor_open" {
-            if let snapshot = params["snapshotId"], !(snapshot is NSNull || snapshot is String) {
+            if let snapshot = params["snapshotId"], !(snapshot is String) {
                 throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.operationFailed",
                                     diagnostic: "Save Editor snapshot identity must be a string.")
             }
             do {
                 let snapshotID = params["snapshotId"] as? String
                 if command == "save_editor_inventory" { return try inventory(snapshotID: snapshotID) }
-                if params["source"] == nil || params["source"] is NSNull {
+                if params["source"] == nil {
                     guard let selected = try sourceInventory(snapshotID: snapshotID).preferred?.identity else {
                         throw WorkerFailure("save_editor_invalid", "hades.saveEditor.error.selectSource")
                     }
@@ -101,7 +107,7 @@ extension WorkerSave where Codec == HadesSaveResources {
         let (files, preferred, missing) = try sourceInventory(snapshotID: snapshotID)
         let liveFiles = snapshotID == nil ? files : try service.resolve()
         var sources = [[String: String]]()
-        var issues = missing.map { sourceIssue($0, Self.missingSource) }
+        var issues = missing.map { sourceIssue($0, Codec.missingSource) }
         var recoveryTargets = [[String: String]]()
         var readable = Set<SaveKey>()
         for file in files {
@@ -116,7 +122,7 @@ extension WorkerSave where Codec == HadesSaveResources {
                     readable.insert(file.key)
                 }
             } catch POSIXError.ENOENT {
-                issues.append(sourceIssue(file.key, Self.missingSource))
+                issues.append(sourceIssue(file.key, Codec.missingSource))
             } catch {
                 issues.append(sourceIssue(file.key, SaveFailure("save_unreadable",
                     "hades.saveEditor.error.sourceUnreadable", SaveFailure.diagnostic(for: error))))
@@ -134,10 +140,6 @@ extension WorkerSave where Codec == HadesSaveResources {
                 "defaultSource": selected as Any, "sourceIssues": issues, "recoveryTargets": recoveryTargets]
     }
 
-    private static var missingSource: SaveFailure {
-        SaveFailure("save_not_found", "hades.saveEditor.error.sourceMissing", "The selected Hades save file was not found.")
-    }
-
     private func sourceIssue(_ key: SaveKey, _ failure: SaveFailure) -> [String: String] {
         var row = key.identity
         row["code"] = failure.code
@@ -147,6 +149,18 @@ extension WorkerSave where Codec == HadesSaveResources {
 }
 
 extension HadesSaveResources {
+    static var missingSource: SaveFailure {
+        SaveFailure("save_not_found", "hades.saveEditor.error.sourceMissing", "The selected Hades save file was not found.")
+    }
+
+    /// Only a well-formed save slot can have disappeared. Every listed slot stays selectable,
+    /// even a damaged one, so decoding still gives that file's own error.
+    func sourceSelectionFailure(_ key: SaveKey?, file: SaveFile?, in spec: SaveManagement) -> SaveFailure? {
+        guard let key, file == nil, spec.roots.contains(where: { $0.id == key.rootID }),
+              HadesSaveProvider.editorFile(key) != nil else { return nil }
+        return Self.missingSource
+    }
+
     // Refuse any slot declaring an unknown container version, even when its checksum also fails.
     static func recoveryDiagnosis(_ bytes: Data) -> (failure: SaveFailure, recoverable: Bool)? {
         if let version = HadesSaveDocument.declaredVersion(bytes), version != HadesSaveDocument.version {

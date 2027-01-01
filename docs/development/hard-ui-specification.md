@@ -8,7 +8,7 @@ Packs declare the page in `workbench.json`; Workers report state and Core draws 
 
 Every page follows this order:
 
-1. **Values** (`host.section.values`): all editable numbers. Most-used metrics are visible; other metrics are collapsed. Four columns by default, another count when the content needs it.
+1. **Values** (`host.section.values`): all editable numbers. Most-used metrics are visible; other metrics are collapsed. Four columns by default, three on a narrow page; the width alone decides, in every game and language. A long name takes a second line and then ends in "…", with the full name in its help. It never changes a card's height.
 2. **Common Controls** (`host.section.common`): frequent toggles, then `gameSpeed` alone in a separate row group. Choices and actions belong in game sections.
 3. Game sections, with short titles (about 1–3 English words or 2–6 Chinese characters).
 4. **Game Management** (`host.section.management`), last and `separated`.
@@ -54,7 +54,7 @@ These changes affect all games. Check the App in both languages at minimum width
 - Dark only, `NSApp.appearance` at the App root (view color schemes miss AppKit).
 - No page status banner; connection and lasting issues are in the sidebar. One status dot, no header focus ring, purple marker on selected section.
 - The window narrows to 708 pt. Without room for an expanded sidebar beside the page, show the compact sidebar; keep the saved choice and expand again when the window widens. Opening the sidebar there widens the window only as needed. Keep the divider neutral during hover and drag.
-- Never scroll the workbench sideways or shrink text to fit. On a narrow page, rows continue on a second line and metric cards use fewer columns. Expanded cards then follow the visible ones without a gap, in the same columns.
+- Never scroll the workbench sideways or shrink text to fit. On a narrow page, rows continue on a second line and metric cards use three columns. Expanded cards follow the visible ones without a gap.
 - The top bar holds only the window buttons, with either sidebar. In full screen it is the standard title bar, hidden until the pointer reaches the top edge. The compact sidebar shows Current Issues below its icons.
 - In the compact sidebar, the leading bar marks the selected game. Click another icon to select it, or click the selected icon to open the same connection controls as its card. Keep activation separate from drag sorting in both layouts.
 - Verb buttons have no icons; padlocks have no border. Consistent picker/action widths use `TrainerPickerWidthRole`/`TrainerActionWidthRole`.
@@ -83,7 +83,7 @@ Use `TrainerTextField` and `TrainerObservedDrafts`. Send an edit on commit only 
 
 On macOS 26+ SwiftUI Picker has no `NSPopUpButton` to repaint. Use `.trainerPicker(role, state:)`, including popup width. Individual disabled choices, muted notes, submenu and per-choice help need `TrainerNestedPopupButton`; absent help is `nil`. Pass trailing controls as direct children to `TrainerPickerActionLayout`; nested stacks can clip. Align wide shortcuts with `.trainerShortcutBadgeLane`, not fixed width. Apply accent locally; keep AppKit `AccentColor` consistent. Put help on labels, not whole rows, which would override control help.
 
-`TrainerNestedPopupButton` makes its menu when the player opens it. The closed control follows only its title, help and owner (`selectionIdentity`); `entries` is read on opening, while the menu is open and again for a pick, so write it as an expression that reads the model. An open menu updates its items in place until it closes and disables the ones that are gone; new items wait for the next opening. Another owner retires the items for good, so leave the list itself out of `selectionIdentity`. An item's ID must name the same choice in every list; never use its position.
+`TrainerNestedPopupButton` makes its menu when the player opens it. The closed control follows only its title, help and owner (`selectionIdentity`); `entries` is read on opening, while the menu is open and again for a pick, so write it as an expression that reads the model. An open menu updates its items in place until it closes and disables the ones that are gone; new items, also one with an ID that was gone, wait for the next opening. Another owner retires the items for good: pass what the choices are for (document, binding, parent choice, directory) as `selectionIdentity`, never the list or a counter that its changes advance. An item's ID must name the same choice in every list; never use its position.
 
 ### Pages of other games
 
@@ -97,6 +97,8 @@ A view observes only its own semantic projection; authoritative transaction data
 - Each section, control, list item and management action is its own view that reads its own part. Pass the model or source, not values read by the parent. Do not wrap a broad reader in `.equatable()`.
 - `TrainerGameContext.objectWillChange` means that the sidebar shows something else. `lifecycleChanges` means that work settled, for quit, updates, removal and permissions; no view follows it. Only `TrainerManagementGroupSource` resolves the management actions, outside any view; views follow its published list and one permission per action.
 - Search destinations are fixed for a query. Each result row reads its availability, which is resolved again on use.
+- Save windows follow the same rule. A section of the Save Editor observes the document, its own row and draft, the review or the files; a backup's row observes its own backup, selection and rename. A keystroke is not a new review: `closeRevision` only authorizes questions about unsaved work.
+- Observation compares text by canonical equivalence, so "é" and "e" with an accent are equal and do not notify. Publish an ID whose bytes matter by comparing its UTF-8, as `TrainerSaveEditorModel.selectedSourceID` does.
 - Drafts, disclosure, questions and navigation belong to the control, section or page that owns them, not to the report. Mark tokens, counters and caches that are not UI state `@ObservationIgnored`.
 
 Witness a new projection in the existing journeys: the same report again, and a change to a neighbour, must not reach its readers.

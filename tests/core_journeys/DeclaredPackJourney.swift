@@ -424,8 +424,11 @@ private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizatio
         let short = sample()
         values.long = true
         let long = sample()
-        guard zip(short.cards, long.cards).allSatisfy({ abs($0.0.height - $0.1.height) <= 1.5 && abs($0.0.midY - $0.1.midY) <= 1.5 }),
-              zip(short.text, long.text).allSatisfy({ $0.1.height <= $0.0.height + 1.0 }) else {
+        // A title may take a second line, in a card of the same height.
+        guard zip(short.cards, long.cards).allSatisfy({ abs($0.0.height - $0.1.height) < 0.5 && abs($0.0.midY - $0.1.midY) < 0.5 }),
+              zip(short.text, long.text).enumerated().allSatisfy({ index, text in
+                  text.1.height <= (index < values.titles.count ? 2 : 1) * text.0.height + 1
+              }) else {
             fail("Long metric titles, values, separators or suffixes grew vertically")
         }
         if let cut = long.fields.first(where: { !showsEveryDigit($0) }) {
@@ -490,7 +493,8 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
          "sections":[{"id":"values","title":"host.section.values","icon":"chart","groups":[{"kind":"metrics","metrics":[
           {"id":"power","title":"referencePack.power","help":"referencePack.power.help","icon":"hit","style":"percent",
            "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
-                   "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}}},
+                   "action":{"command":"set_value","params":{"field":"power"},"valueParam":"value"}},
+           "lock":{"id":"powerLock","action":{"command":"set_enabled","valueParam":"value"}}},
           {"id":"relative","title":"host.control.gameSpeed","icon":"speedometer","style":"stat",
            "edit":{"percent":{"minimum":25,"maximum":300,"factor":true,"reset":1},
                    "action":{"command":"set_value","params":{"field":"gameSpeed"},"valueParam":"value"}},
@@ -511,7 +515,7 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
         if blocked { control["issue"] = ["key": "host.workbench.precision"] }
         var relative = control
         relative["readback"] = ["kind": "configured", "value": 1.5]
-        let controls = ["power": control, "relative": relative]
+        let controls = ["power": control, "relative": relative, "powerLock": ["value": false]]
         model.applyBackendPayload([WorkbenchState.payloadKey: ["connected": false, "controls": controls]])
         let reason = localization.string("host.workbench.precision")
         let expected = blocked ? [reason, reason] : [
@@ -519,12 +523,21 @@ private func verifyMetricHelp(_ source: TrainerPackModel, _ localization: Traine
             localization.string("host.readback.settingReported", arguments: ["150%"])
         ]
         wait("percent and relative metric help, blocked=\(blocked)") {
-            let nodes = nativeAccessibilityControls(host).filter { $0.role == "AXStaticText" }
+            let controls = nativeAccessibilityControls(host)
+            let nodes = controls.filter { $0.role == "AXStaticText" }
             let titles = ["referencePack.power", "host.control.gameSpeed"].map { localization.string($0) }
+            // A card can cut a long name, so its label help starts with all of it.
+            let expected = zip(titles, expected).map { $0 + "\n" + $1 }
+            let lockHelp = controls.first { $0.role == "AXButton" && $0.identifier == "trainer.lock.powerLock" }?.help
+            let lockHint = localization.localized("host.lock.currentValue")
+            let lockAction = localization.localized("host.lockValue", arguments: [titles[0]])
+            // The native button retains its specific lock hint, never the card's label help.
             return nodes.filter { $0.text == "%" }.compactMap(\.help) == expected
                 && zip(titles, expected).allSatisfy { title, help in
                     nodes.contains { $0.text == title && $0.help == help }
                 }
+                && lockHelp != expected[0]
+                && (lockHelp?.contains(lockHint) == true || lockHelp == lockAction)
         }
     }
 }

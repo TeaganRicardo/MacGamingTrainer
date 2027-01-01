@@ -869,10 +869,10 @@ private struct DavePackHost {
             verifyMetrics(language: language, width: width, rows: standardRows)
         }
         resize(to: narrowWidth)
-        // The longer English duration caption needs three columns at this
-        // narrower width. Chinese retains four; both keep every row aligned.
+        // The longer English duration caption takes a second line here. It
+        // changes neither the columns nor a row's alignment.
         verifyMetrics(language: .zhCN, width: narrowWidth, rows: standardRows)
-        verifyMetrics(language: .en, width: narrowWidth, rows: [6, 3, 3, 3, 3, 3, 3, 3, 2])
+        verifyMetrics(language: .en, width: narrowWidth, rows: standardRows)
         precondition(field(fieldID(.gold))?.stringValue == "100",
                      "Dave's narrowed workbench lost the readable gold value")
         verifyPaint(in: expanded, identifier: "trainer.lock.oxygen", expected: .neutral)

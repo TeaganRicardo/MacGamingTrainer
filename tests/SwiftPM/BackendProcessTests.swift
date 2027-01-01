@@ -44,6 +44,13 @@ final class BackendProcessTests: XCTestCase {
         XCTAssertTrue(saved.jsonText.contains("-0.0"))
         XCTAssertNil(TrainerSaveEditorJSONValue.parseJSON(saved.jsonText)) // unrepresentable authored integer
         XCTAssertNil(TrainerSaveEditorJSONValue(any: [Double.infinity]))
+        // Each of these is a choice of its own in a picker, also where text or numbers compare equal.
+        let wires: [BackendValue] = [.null, .bool(true), .integer(1), .real(1), .real(0), .real(-0.0), .unsigned(.max), .wide("18446744073709551616"),
+                                     .wide("18446744073709551617"), .string("1"), .string("é"), .string("e\u{301}"), .string(""),
+                                     .array([.string("a"), .string("b")]), .array([.string("as1;b")]), .array([.array([]), .null]), .array([.array([.null])]),
+                                     .object(["é": .null]), .object(["e\u{301}": .null]), .object([:])]
+        let keys = try wires.map { Data(try TrainerJSON.decode(TrainerSaveEditorJSONValue.self, exact: $0.foundation(exactIntegers: true)).exactKey.utf8) }
+        XCTAssertEqual(Set(keys).count, wires.count)
         let action = try TrainerJSON.decode(TrainerSaveEditorRow.RowAction.self, exact: ["title": "Set", "operation": "set", "value": NSNull()])
         XCTAssertEqual(action.value, .null)
         let omitted = try TrainerJSON.decode(TrainerSaveEditorRow.RowAction.self, exact: ["title": "Set", "operation": "set"])

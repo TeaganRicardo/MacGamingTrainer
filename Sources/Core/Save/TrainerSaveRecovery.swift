@@ -1,6 +1,7 @@
 import Combine
 import CoreFoundation
 import Foundation
+import Observation
 
 package struct TrainerSaveSourceIssue: Identifiable, Decodable {
     package let rootID: String
@@ -116,8 +117,8 @@ package struct TrainerSaveRecoveryReceipt {
 }
 
 /// One live save set is shared by the live editor and every backup editor.
-@MainActor
-package final class TrainerSaveRecoveryState: ObservableObject {
+@MainActor @Observable
+package final class TrainerSaveRecoveryState {
     private enum Outstanding {
         case confirming(TrainerSaveRecoveryPlan)
         case unconfirmed(TrainerSaveRecoveryPlan)
@@ -128,9 +129,9 @@ package final class TrainerSaveRecoveryState: ObservableObject {
         case verified(editor: ObjectIdentifier, lifecycle: UUID)
     }
 
-    @Published private var outstanding: Outstanding?
-    weak var saveManager: TrainerSaveManagerModel?
-    @Published package private(set) var revision = UUID()
+    private var outstanding: Outstanding?
+    @ObservationIgnored weak var saveManager: TrainerSaveManagerModel?
+    package private(set) var revision = UUID()
     let inventoryChanges = PassthroughSubject<InventoryChange, Never>()
 
     package init() {}
@@ -187,7 +188,7 @@ package struct TrainerSaveRecoveryDraft {
 
 /// A document supplies inventory and pending-edit admission; Core owns the recovery transaction.
 @MainActor
-package protocol TrainerRecoverableSaveDocument: AnyObject, ObservableObject {
+package protocol TrainerRecoverableSaveDocument: AnyObject, Observable {
     var client: TrainerStructuredSaveEditorClient { get }
     var repairState: TrainerSaveRecoveryState { get }
     var recovery: TrainerSaveRecoveryDraft { get set }

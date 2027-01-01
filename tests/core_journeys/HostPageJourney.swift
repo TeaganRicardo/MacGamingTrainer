@@ -246,12 +246,13 @@ private func verifyMetricReflow() {
     check(second.currentEditor() === editor && editor.string == "007", "grid reflow recycled a live native draft")
 }
 
-/// Visible and expanded cards stay two grids, so neither loses an editor. On a
-/// compact page they must still read, and take clicks, as one.
+/// Visible and expanded cards stay two grids, so neither loses an editor. They
+/// must still read, and take clicks, as one.
 @MainActor
 private func verifyContinuedMetrics(visibleCount: Int) {
     final class Values: ObservableObject {
-        @Published var compact = true
+        @Published var columns = 3
+        @Published var hiddenColumns = 3
         @Published var expanded = false
         @Published var tallerCard: Int? = nil
         var lockHits: Set<Int> = []
@@ -260,8 +261,8 @@ private func verifyContinuedMetrics(visibleCount: Int) {
         @ObservedObject var values: Values
         let visibleCount: Int
         @State private var focus: Int?
-        func grid(_ cards: Range<Int>, after preceding: Int, adjoiningRow: TrainerMetricGrid.AdjoiningRow) -> some View {
-            TrainerMetricGrid(columns: values.compact ? 3 : 4, precedingCards: preceding, adjoiningRow: adjoiningRow) {
+        func grid(_ cards: Range<Int>, columns: Int, neighbor: TrainerMetricGrid.Neighbor) -> some View {
+            TrainerMetricGrid(columns: columns, neighbor: neighbor) {
                 ForEach(cards, id: \.self) { card in
                     TrainerStatMetricCard(
                         title: "Value", icon: .gauge, text: .constant("100"), focus: $focus, focusValue: card,
@@ -276,14 +277,14 @@ private func verifyContinuedMetrics(visibleCount: Int) {
             }
         }
         var body: some View {
-            TrainerContinuedMetricLayout(continues: values.compact, spacing: 12) {
-                grid(0..<visibleCount, after: 0, adjoiningRow: .last).zIndex(1)
+            TrainerContinuedMetricLayout(spacing: 12) {
+                grid(0..<visibleCount, columns: values.columns, neighbor: .after(columns: values.hiddenColumns)).zIndex(1)
                 TrainerDisclosure(isExpanded: values.expanded, forwardsHeightProposal: true) {
-                    grid(visibleCount..<9, after: values.compact ? visibleCount : 0, adjoiningRow: .first)
+                    grid(visibleCount..<9, columns: values.hiddenColumns,
+                         neighbor: .before(columns: values.columns, cards: visibleCount))
                 }
             }
             .background { ContinuedBounds(id: "continued.bounds").allowsHitTesting(false) }
-            .environment(\.trainerWorkbenchCompact, values.compact)
             .frame(width: 624)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -317,22 +318,34 @@ private func verifyContinuedMetrics(visibleCount: Int) {
     let cardBounds = (0..<9).map { find("bounds.\($0)", in: host)! }
     func rect(_ view: NSView) -> NSRect { view.convert(view.bounds, to: host) }
     func height() -> CGFloat { rect(find("continued.bounds", in: host)!).height }
-    let baseHeight: CGFloat = 80
+    let baseHeight: CGFloat = 80, tallHeight: CGFloat = 120
     func near(_ lhs: CGFloat, _ rhs: CGFloat) -> Bool { abs(lhs - rhs) <= 1 }
-    /// Every card in the joined row gets its actual tallest member's height,
-    /// even when that member belongs to the other grid.
-    func fills(_ columns: Int, joined: Bool = true, tallerCard: Int? = nil) -> Bool {
-        let origin = rect(cardBounds[0]), width = (624 - CGFloat(columns - 1) * 12) / CGFloat(columns)
-        let hiddenStart = (visibleCount + columns - 1) / columns * columns
-        func slot(_ index: Int) -> Int { joined || index < visibleCount ? index : hiddenStart + index - visibleCount }
-        let tallerRow = tallerCard.map { slot($0) / columns }
-        func rowHeight(_ row: Int) -> CGFloat { row == tallerRow ? 120 : baseHeight }
-        return cardBounds.indices.allSatisfy {
-            let frame = rect(cardBounds[$0]), position = slot($0), row = position / columns
-            let y = (0..<row).reduce(origin.minY) { $0 + rowHeight($1) + 12 }
-            return near(frame.minX, origin.minX + CGFloat(position % columns) * (width + 12))
-                && near(frame.minY, y) && near(frame.height, rowHeight(row))
+    /// Card n is in slot n of one grid, or of a grid below the visible cards
+    /// when the hidden ones use other columns. The tallest card sets its row's
+    /// height, also when it belongs to the other grid.
+    func fills(_ columns: Int, hidden hiddenColumns: Int, tallerCard: Int? = nil) -> Bool {
+        let joined = columns == hiddenColumns
+        let visibleRows = (visibleCount + columns - 1) / columns
+        func place(_ card: Int) -> (row: Int, column: Int, columns: Int) {
+            if joined || card < visibleCount { return (card / columns, card % columns, columns) }
+            let slot = card - visibleCount
+            return (visibleRows + slot / hiddenColumns, slot % hiddenColumns, hiddenColumns)
         }
+        let tallerRow: Int? = tallerCard.map { place($0).row }
+        let origin = rect(cardBounds[0])
+        for card in cardBounds.indices {
+            let frame = rect(cardBounds[card]), (row, column, count) = place(card)
+            let width: CGFloat = (624 - CGFloat(count - 1) * 12) / CGFloat(count)
+            let x: CGFloat = origin.minX + CGFloat(column) * (width + 12)
+            var y: CGFloat = origin.minY + CGFloat(row) * (baseHeight + 12)
+            if let tallerRow, row > tallerRow { y += tallHeight - baseHeight }
+            let height: CGFloat = row == tallerRow ? tallHeight : baseHeight
+            guard near(frame.minX, x), near(frame.minY, y), near(frame.width, width), near(frame.height, height) else { return false }
+        }
+        let rows = place(8).row + 1
+        var total: CGFloat = CGFloat(rows) * (baseHeight + 12) - 12
+        if tallerRow != nil { total += tallHeight - baseHeight }
+        return near(height(), total)
     }
     func receivesClick(_ card: NSView) -> Bool {
         let frame = rect(card)
@@ -348,29 +361,25 @@ private func verifyContinuedMetrics(visibleCount: Int) {
           let editor = edited.currentEditor() as? NSTextView else { fail("cannot edit the last visible card") }
     editor.selectAll(nil)
     editor.insertText("007", replacementRange: editor.selectedRange())
-    values.expanded = true
-    waitWindow(host, message: "expanded cards fill the last visible row first") {
-        fills(3) && near(height(), 3 * row - 12)
+    // The shared row already has its height, so expanding resizes no card.
+    values.tallerCard = visibleCount
+    waitWindow(host, message: "a visible card is as tall as its row will be") {
+        near(rect(cardBounds[visibleCount - 1]).height, tallHeight) && near(height(), 2 * row + tallHeight - baseHeight)
     }
+    values.tallerCard = nil
+    values.expanded = true
+    waitWindow(host, message: "expanded cards fill the last visible row first") { fills(3, hidden: 3) }
     for taller in [visibleCount - 1, visibleCount] {
         values.tallerCard = taller
-        waitWindow(host, message: "joined row takes taller card \(taller) on either side") {
-            fills(3, tallerCard: taller) && near(height(), 3 * row - 12 + 120 - baseHeight)
-        }
+        waitWindow(host, message: "joined row takes taller card \(taller) on either side") { fills(3, hidden: 3, tallerCard: taller) }
         waitWindow(host, message: "all mixed-height cards receive clicks") { cards.allSatisfy(receivesClick) }
     }
     values.tallerCard = nil
-    waitWindow(host, message: "joined row shrinks again") { fills(3) }
-    values.compact = false
-    let visibleRows = (visibleCount + 3) / 4
-    let expandedRows = (cards.count - visibleCount + 3) / 4
-    let regularRowCount = CGFloat(visibleRows + expandedRows)
-    let expectedRegularHeight = regularRowCount * row - 12
-    waitWindow(host, message: "a regular page keeps expanded cards below the visible ones") {
-        fills(4, joined: false) && near(height(), expectedRegularHeight)
+    for (columns, hiddenColumns) in [(4, 4), (3, 2), (5, 4), (3, 3)] {
+        values.columns = columns
+        values.hiddenColumns = hiddenColumns
+        waitWindow(host, message: "\(columns) and \(hiddenColumns) columns join only when equal") { fills(columns, hidden: hiddenColumns) }
     }
-    values.compact = true
-    waitWindow(host, message: "the cards join again") { fills(3) }
     check(cards.indices.allSatisfy { find("card.\($0)", in: host) === cards[$0] }
           && edited.currentEditor() === editor && editor.string == "007", "joining the cards replaced one or lost its draft")
 
@@ -1196,8 +1205,6 @@ private func verifyPopupHelpOverReadings() {
     item.descriptionText = "Second help"
     hover.itemsChanged()
     check(help() == "Second help", "the item's own help is an old one")
-    hover.closedText = "Help of the selected item"
-    check(help() == "Second help", "another selection hid the help under the pointer")
     // AppKit can drop the highlight of an item that is refused now, without a word.
     menu.pointed = nil
     hover.itemsChanged()
@@ -1207,6 +1214,8 @@ private func verifyPopupHelpOverReadings() {
     let again = Date().addingTimeInterval(2)
     while help() == nil, Date() < again { pump(0.05) }
     check(help() == "Second help", "the pointer's return brought no help")
+    hover.closedText = "Help of the selected item"
+    check(help() == "Second help", "another selection hid the help under the pointer")
     item.descriptionText = nil
     hover.itemsChanged()
     check(help() == nil, "help outlived its item's description")
@@ -2306,9 +2315,8 @@ private func verifyLocalizedMetricLayout() {
         @Published var width = TrainerTheme.standard.contentRegularWidth
         @Published var compact = false
         @Published var columns = 4
-        @Published var cards = 6
-        @Published var shared: CGFloat = 0
-        @Published var title = "Bonus Critical Chance (percentage points)"
+        let cards = 6
+        @Published var title = "Speed"
         @Published var reading = "100"
         @Published var locked = false
         @Published var expanded = false
@@ -2320,7 +2328,7 @@ private func verifyLocalizedMetricLayout() {
         @State private var draft = "100"
 
         var body: some View {
-            TrainerMetricGrid(columns: values.columns, fittingHeaders: true, minimumHeaderWidth: values.shared) {
+            TrainerMetricGrid(columns: values.columns, minimumCardWidth: values.compact ? TrainerMetricCardSize.compactMinimum : 0) {
                 ForEach(0..<values.cards, id: \.self) { index in
                     TrainerStatMetricCard(
                         title: index == 1 ? values.title : "Speed", icon: .gauge,
@@ -2355,59 +2363,59 @@ private func verifyLocalizedMetricLayout() {
     window.contentView = host
     window.orderBack(nil)
     defer { window.contentView = nil; window.close() }
+    var rowPitch: CGFloat?
     func expectColumns(_ count: Int) {
-        waitWindow(host, message: "localized metric grid uses \(count) columns") {
+        waitWindow(host, message: "localized metric grid uses \(count) columns at one card height") {
             let fields = (0..<values.cards).compactMap { field($0, in: host) }
             guard fields.count == values.cards, fields[0].stringValue == values.reading else { return false }
             let frames = fields.map { $0.convert($0.bounds, to: host) }
-            return frames.filter { abs($0.midY - frames[0].midY) <= 1 }.count == count
-                && abs(frames[0].midX - frames[count].midX) <= 1
+            let pitch = frames[count].midY - frames[0].midY
+            guard frames.filter({ abs($0.midY - frames[0].midY) <= 1 }).count == count,
+                  abs(frames[0].midX - frames[count].midX) <= 1, abs(pitch - (rowPitch ?? pitch)) < 0.5 else { return false }
+            rowPitch = pitch
+            return true
         }
     }
-    expectColumns(2)
+    func expectName(_ name: String, lines: CGFloat) {
+        values.title = name
+        waitWindow(host, message: "a name takes \(lines) lines: \(name)") {
+            guard let one = namedNativeControl(host, role: "AXStaticText", name: "Speed")?.frame.height,
+                  let shown = namedNativeControl(host, role: "AXStaticText", name: name)?.frame.height else { return false }
+            return one > 0 && abs(shown - lines * one) <= 1
+        }
+    }
+    values.title = "Fire"
+    expectColumns(4)
     guard let active = field(2, in: host), window.makeFirstResponder(active),
           let editor = active.currentEditor() as? NSTextView else { fail("Cannot edit a reflowing metric") }
     editor.selectAll(nil)
     editor.insertText("0137", replacementRange: editor.selectedRange())
-    values.width = 900
-    expectColumns(3)
+    let regular = field(0, in: host)!.bounds.width
+    // The width alone decides the columns. A long name takes a second line,
+    // a longer one is cut there, and neither changes a card's height.
+    let long = "Bonus Critical Chance (percentage points)"
+    func expectNames(columns: Int) {
+        for (name, lines) in [("Fire", 1), ("暴击率加成（百分点）", 1), (long, 2), (long + " " + long, 2)] as [(String, CGFloat)] {
+            expectName(name, lines: lines)
+            expectColumns(columns)
+        }
+    }
+    expectNames(columns: 4)
     values.width = 1160
+    expectName("Enemy Animation Speed", lines: 1)
     expectColumns(4)
     values.width = TrainerTheme.standard.contentRegularWidth
-    expectColumns(2)
     values.locked = true
     values.reading = "98765432123456789"
-    expectColumns(2)
-    values.title = "暴击率加成（百分点）"
-    expectColumns(4)
-    // This standard-width caption must keep the partial second row aligned
-    // at the regular page width, even with an active lock.
-    values.title = "Enemy Animation Speed"
-    expectColumns(4)
-    values.title = "Gold Reserves Level"
-    expectColumns(4)
+    expectNames(columns: 4)
     values.expanded = true
-    expectColumns(3)
-    values.expanded = false
     expectColumns(4)
-    values.title = "Fire"
-    let regular = field(0, in: host)!.bounds.width
+    values.expanded = false
     values.compact = true
     values.width = TrainerTheme.standard.contentMinWidth
     // Fewer cards, each with at least the room it had at the regular width.
-    expectColumns(3)
+    expectNames(columns: 3)
     check(field(0, in: host)!.bounds.width >= regular, "a compact page squeezed a reading")
-    // A short first grid keeps the columns of the cards expanded below it.
-    values.cards = 4
-    expectColumns(3)
-    values.shared = 250
-    expectColumns(2)
-    values.shared = 0
-    values.cards = 6
-    expectColumns(3)
-    values.title = "Bonus Critical Chance (percentage points)"
-    expectColumns(1)
-    values.title = "Fire"
     values.compact = false
     values.width = TrainerTheme.standard.contentRegularWidth
     values.columns = 5

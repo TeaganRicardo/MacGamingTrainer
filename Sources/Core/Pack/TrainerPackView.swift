@@ -61,11 +61,11 @@ private struct TrainerPackSection: View {
         })
     }
 
-    /// Collapsed cards directly below visible ones with the same columns.
-    private func hiddenMetrics(after index: Int) -> [GamePackWorkbench.Metric]? {
-        guard index + 1 < section.groups.count, case .metrics(_, false, let columns) = section.groups[index],
-              case .metrics(let hidden, true, columns) = section.groups[index + 1] else { return nil }
-        return hidden
+    /// Collapsed cards directly below visible ones.
+    private func hiddenMetrics(after index: Int) -> (metrics: [GamePackWorkbench.Metric], columns: Int)? {
+        guard index + 1 < section.groups.count, case .metrics(_, false, _) = section.groups[index],
+              case .metrics(let hidden, true, let columns) = section.groups[index + 1] else { return nil }
+        return (hidden, columns)
     }
 
     var body: some View {
@@ -79,8 +79,8 @@ private struct TrainerPackSection: View {
                 switch section.groups[index] {
                 case .metrics(let metrics, let collapsed, let columns):
                     if let hidden = hiddenMetrics(after: index) {
-                        TrainerPackContinuedMetrics(model: model, visible: metrics, hidden: hidden, columns: columns,
-                                                    isExpanded: expanded.wrappedValue)
+                        TrainerPackContinuedMetrics(model: model, visible: metrics, columns: columns, hidden: hidden.metrics,
+                                                    hiddenColumns: hidden.columns, isExpanded: expanded.wrappedValue)
                     } else if collapsed {
                         if index == 0 || hiddenMetrics(after: index - 1) == nil {
                             TrainerDisclosure(isExpanded: expanded.wrappedValue) {
@@ -120,42 +120,35 @@ private struct TrainerPackMetrics: View {
     let model: TrainerPackModel
     let metrics: [GamePackWorkbench.Metric]
     let columns: Int
-    var minimumHeaderWidth: CGFloat = 0
-    var precedingCards = 0
-    var adjoiningRow: TrainerMetricGrid.AdjoiningRow? = nil
+    var neighbor: TrainerMetricGrid.Neighbor?
+    @Environment(\.trainerWorkbenchCompact) private var compact
 
     var body: some View {
-        TrainerMetricGrid(columns: columns, fittingHeaders: true, minimumHeaderWidth: minimumHeaderWidth,
-                          precedingCards: precedingCards, adjoiningRow: adjoiningRow) {
+        TrainerMetricGrid(columns: columns, minimumCardWidth: compact ? TrainerMetricCardSize.compactMinimum : 0,
+                          neighbor: neighbor) {
             ForEach(metrics) { TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id) }
         }
     }
 }
 
-/// The visible cards and the ones their section expands. On a compact page
-/// they read as one grid: the longest title of either decides the columns of
-/// both, and the first expanded card follows the last visible one.
+/// The visible cards and the ones their section expands, which read as one
+/// grid: the first expanded card follows the last visible one.
 private struct TrainerPackContinuedMetrics: View {
     let model: TrainerPackModel
     let visible: [GamePackWorkbench.Metric]
-    let hidden: [GamePackWorkbench.Metric]
     let columns: Int
+    let hidden: [GamePackWorkbench.Metric]
+    let hiddenColumns: Int
     let isExpanded: Bool
-    @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerWorkbenchCompact) private var compact
-    @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.trainerTheme) private var theme
-    @State private var measurement = TrainerMetricHeaderWidth.Measurement()
 
     var body: some View {
-        let header = compact
-            ? measurement.minimum((visible + hidden).map { localization.string($0.title) }, in: fontContext, compact: true) : 0
-        TrainerContinuedMetricLayout(continues: compact, spacing: theme.sectionSpacing) {
-            TrainerPackMetrics(model: model, metrics: visible, columns: columns, minimumHeaderWidth: header, adjoiningRow: .last)
+        TrainerContinuedMetricLayout(spacing: theme.sectionSpacing) {
+            TrainerPackMetrics(model: model, metrics: visible, columns: columns, neighbor: .after(columns: hiddenColumns))
                 .zIndex(1)
             TrainerDisclosure(isExpanded: isExpanded, forwardsHeightProposal: true) {
-                TrainerPackMetrics(model: model, metrics: hidden, columns: columns, minimumHeaderWidth: header,
-                                   precedingCards: compact ? visible.count : 0, adjoiningRow: .first)
+                TrainerPackMetrics(model: model, metrics: hidden, columns: hiddenColumns,
+                                   neighbor: .before(columns: columns, cards: visible.count))
             }
         }
     }
@@ -200,14 +193,16 @@ private struct TrainerPackMetric: View {
             let measured = value.flatMap(percent.field.readingText).map { $0 + "%" } ?? "—"
             return localization.string(relative.measurement, arguments: [measured])
         }()
-        return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil, detail: detail)
+        let labelHelp = [localization.string(metric.title), reason ?? detail ?? metric.help.map { localization.string($0) }]
+            .compactMap { $0 }.joined(separator: "\n")
+        return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil, detail: detail,
+                    labelHelp: labelHelp)
             .environment(\.trainerDraftGeneration, generation)
             .environment(\.trainerUnavailableFieldHelp, editIssue ?? reason)
-            .help(reason ?? detail ?? metric.help.map { localization.string($0) } ?? "")
     }
 
     @ViewBuilder
-    private func card(_ metric: GamePackWorkbench.Metric, generation: UInt64, editable: Bool, detail: String?) -> some View {
+    private func card(_ metric: GamePackWorkbench.Metric, generation: UInt64, editable: Bool, detail: String?, labelHelp: String) -> some View {
         let control = model.reportedControl(metric.id), observed = model.reading(metric) != nil
         let title = localization.string(metric.title), icon = TrainerSemanticIcon.declared(metric.icon)
         let tint = metric.tint.flatMap(TrainerMetricTint.init(rawValue:)).map(theme.metricTint) ?? theme.accent
@@ -233,7 +228,7 @@ private struct TrainerPackMetric: View {
             let maxIssue = maxEdit.flatMap(model.maximumIssue)
             let maxText = maxEdit.map { maximumText($0.id) }
             TrainerVitalMetricCard(
-                title: title, icon: icon, tint: tint, current: draft,
+                title: title, icon: icon, tint: tint, labelHelp: labelHelp, current: draft,
                 maximum: maxEdit == nil ? .constant(control?.maximum?.readingText ?? "") : $drafts.binding(maxID, default: maxText ?? ""),
                 focus: $focused, currentField: metric.id, onCurrentCommit: commit,
                 onMaximumCommit: { input in
@@ -251,7 +246,7 @@ private struct TrainerPackMetric: View {
             if case .percent(let percent)? = metric.edit?.bounds {
                 let help = metric.help.map { localization.string($0) }
                 TrainerStatMetricCard(
-                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
                     unit: .percent(percent.field), accessibilityIdentifier: "trainer.metric." + metric.id,
                     supported: true, available: true, editable: editable,
                     placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
@@ -268,7 +263,7 @@ private struct TrainerPackMetric: View {
                 }
             }()
             let stat = TrainerStatMetricCard(
-                title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
                 unit: unit, accessibilityIdentifier: "trainer.metric." + metric.id, supported: true, available: observed,
                 editable: editable, accessory: cardAccessory, resetAction: resetAction, onCommit: commit
             )
@@ -290,13 +285,13 @@ private struct TrainerPackMetric: View {
         case .count:
             if let capacity = control?.capacity {
                 TrainerStatMetricCard(
-                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
                     unit: .capacity(capacity), supported: true, available: observed, editable: editable,
                     accessory: cardAccessory, onCommit: commit
                 )
             } else {
                 TrainerCounterMetricCard(
-                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
                     accessory: cardAccessory, detail: lockedDetail, onCommit: commit, editable: editable
                 )
             }

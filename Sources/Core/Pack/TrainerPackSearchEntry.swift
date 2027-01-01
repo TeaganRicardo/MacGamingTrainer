@@ -21,6 +21,8 @@ struct TrainerPackSearchEntry {
     let fallbackID: String?
     let icon: String
     let keys: [String]
+    /// The verb of an action whose title does not name it.
+    let button: String?
     let source: Source
     var relevance = 2
 
@@ -53,24 +55,26 @@ struct TrainerPackSearchEntry {
     static func matches(_ input: String, workbench: GamePackWorkbench, index: TrainerPackSearchIndex = .init(),
                         resolving: (String) -> [String]) -> [Self] {
         func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?,
-                   _ terms: [String], _ icon: String, _ source: Source, qualifiers: [String] = [],
-                   context: [String] = [], targetID: String? = nil, fallbackID: String? = nil) -> Self {
+                   _ terms: [String], _ icon: String, _ source: Source, button: String? = nil,
+                   qualifiers: [String] = [], context: [String] = [], targetID: String? = nil, fallbackID: String? = nil) -> Self {
             .init(section: section, id: id, title: title, qualifiers: qualifiers, context: [section.title] + context,
                   targetID: targetID ?? id, fallbackID: fallbackID, icon: icon,
-                  keys: [title, section.title] + qualifiers + context + (help.map { [$0] } ?? []) + terms, source: source)
+                  keys: [title, section.title] + qualifiers + context + (help.map { [$0] } ?? []) + terms, button: button, source: source)
         }
         func row(_ section: GamePackWorkbench.Section, _ row: GamePackWorkbench.Row, qualifiers: [String] = [],
                  context: [String] = [], targetID: String? = nil, fallbackID: String? = nil) -> Self {
             var terms = row.searchTerms
+            var button: String?
             switch row.kind {
             case .speed:
                 terms += ["host.hotkeys.decreaseGameSpeed", "host.hotkeys.increaseGameSpeed"]
-            case .action(let button, _) where button != row.title:
-                terms.append(button)
+            case .action(let verb, _) where verb != row.title:
+                terms.append(verb)
+                button = verb
             default:
                 break
             }
-            return entry(section, row.id, row.title, row.help, terms, row.icon, .row(row), qualifiers: qualifiers,
+            return entry(section, row.id, row.title, row.help, terms, row.icon, .row(row), button: button, qualifiers: qualifiers,
                          context: context, targetID: targetID, fallbackID: fallbackID)
         }
         var entries: [Self] = []
@@ -92,7 +96,7 @@ struct TrainerPackSearchEntry {
                             entries.append(entry(section,multiplier.id,title,multiplier.help,multiplier.searchTerms,item.icon,.multiplier(multiplier), targetID: item.id))
                         }
                         if let paired = item.pairedAction {
-                            entries.append(entry(section,paired.id,paired.shortcutTitle ?? item.title,paired.help,[paired.button],item.icon,.paired(paired), targetID: item.id))
+                            entries.append(entry(section,paired.id,paired.shortcutTitle ?? item.title,paired.help,[paired.button],item.icon,.paired(paired), button: paired.button, targetID: item.id))
                         }
                     }
                 case .acquisition(let item): entries.append(row(section,item))
@@ -122,12 +126,18 @@ struct TrainerPackSearchEntry {
         }
         let query = TrainerWorkbenchSearch.Query(catalog: input)
         if query.matchesAll { return entries }
-        return entries.filter { query.matches(index.text(for: $0.id, terms: $0.keys.flatMap(resolving))) }
-            .map { entry in
-                var ranked = entry
-                ranked.relevance = TrainerWorkbenchSearch.relevance(input, titles: ([entry.title] + entry.qualifiers).flatMap(resolving))
-                return ranked
-            }.sorted { $0.relevance < $1.relevance }
+        return entries.filter { entry in
+            var terms = entry.keys.flatMap(resolving)
+            if let button = entry.button {
+                // Chinese writes a button and its title as one word, so neither alone contains the whole phrase.
+                terms += zip(resolving(button), resolving(entry.title)).map { $0 + $1 }
+            }
+            return query.matches(index.text(for: entry.id, terms: terms))
+        }.map { entry in
+            var ranked = entry
+            ranked.relevance = TrainerWorkbenchSearch.relevance(input, titles: ([entry.title] + entry.qualifiers).flatMap(resolving))
+            return ranked
+        }.sorted { $0.relevance < $1.relevance }
     }
 }
 

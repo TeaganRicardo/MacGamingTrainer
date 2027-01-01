@@ -1,9 +1,11 @@
 import AppKit
-import Combine
 import Foundation
+import Observation
 
-@MainActor
-final class TrainerSaveManagerModel: ObservableObject {
+/// Each part of the Manager window follows its own property here, and a backup's
+/// row only its own backup.
+@MainActor @Observable
+final class TrainerSaveManagerModel {
     struct UnconfirmedWrite: Identifiable {
         let id: UUID
         let operation: String
@@ -16,44 +18,51 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     /// Navigation only: it does not select a backup or authorize a write.
-    @Published private(set) var revealRequest: RevealRequest?
+    private(set) var revealRequest: RevealRequest?
 
     func requestReveal(snapshotID: String?) {
         revealRequest = snapshotID.map { RevealRequest(snapshotID: $0) }
     }
 
-    @Published private(set) var snapshots: [TrainerSaveSnapshot] = []
-    @Published private(set) var pendingRestore: TrainerPendingRestore?
-    @Published private(set) var pendingReviewID: UUID?
-    @Published private(set) var pendingRestoreSnapshotIDs: Set<String> = []
-    @Published private(set) var recoveryPaths: [String] = []
-    @Published private(set) var leftovers: [TrainerSaveLeftover] = []
-    @Published private(set) var retention: TrainerSaveRetention?
-    @Published private(set) var storageUsage: TrainerSaveStorageUsage?
-    @Published private(set) var busy = false
-    @Published private(set) var error = ""
-    @Published private(set) var errorArguments: [String] = []
-    @Published private(set) var notice = ""
-    @Published private(set) var noticeArguments: [String] = []
-    @Published private(set) var observationWarning = ""
-    @Published private(set) var unconfirmedWrites: [UnconfirmedWrite] = []
+    private(set) var snapshots: [TrainerSaveSnapshot] = []
+    private(set) var pendingRestore: TrainerPendingRestore?
+    private(set) var pendingReviewID: UUID?
+    private(set) var pendingRestoreSnapshotIDs: Set<String> = []
+    private(set) var recoveryPaths: [String] = []
+    private(set) var leftovers: [TrainerSaveLeftover] = []
+    private(set) var retention: TrainerSaveRetention?
+    private(set) var storageUsage: TrainerSaveStorageUsage?
+    private(set) var busy = false
+    private(set) var error = ""
+    private(set) var errorArguments: [String] = []
+    private(set) var notice = ""
+    private(set) var noticeArguments: [String] = []
+    private(set) var observationWarning = ""
+    private(set) var unconfirmedWrites: [UnconfirmedWrite] = [] {
+        didSet {
+            let pending = !unconfirmedWrites.isEmpty
+            if hasUnconfirmedWrites != pending { hasUnconfirmedWrites = pending }
+        }
+    }
+    /// Host changes are blocked by the existence of a receipt, not its count.
+    private(set) var hasUnconfirmedWrites = false
 
     // A stale observation may remain visible while a listing fails. Only
     // unique, supported rows from a current listing can authorize backup changes.
-    private var reviewableSnapshots: [String: TrainerSaveSnapshot] = [:]
-    private var reviewableLeftovers: [String: UUID] = [:]
+    private let reviewableSnapshots = TrainerKeyedFields<String, TrainerSaveSnapshot>()
+    private let reviewableLeftovers = TrainerKeyedFields<String, UUID>()
     private enum QueueReview: Equatable {
         case observed(String)
         case legacy(Data)
     }
-    private var queueReview: QueueReview?
-    private var requiresQueueObservation = false
+    @ObservationIgnored private var queueReview: QueueReview?
+    @ObservationIgnored private var requiresQueueObservation = false
     private let session: TrainerBackendSession
-    private var activeRequestTokens: Set<UUID> = []
-    private var acknowledgementCallbacks: [UUID: () -> Void] = [:]
+    @ObservationIgnored private var activeRequestTokens: Set<UUID> = []
+    @ObservationIgnored private var acknowledgementCallbacks: [UUID: () -> Void] = [:]
     private let requests = TrainerSaveEditorReplyCoordinator()
-    private var lifecycleObserver: UUID?
-    private var inventoryWindow: UUID?
+    @ObservationIgnored private var lifecycleObserver: UUID?
+    @ObservationIgnored private var inventoryWindow: UUID?
 
     init(session: TrainerBackendSession) {
         self.session = session
@@ -553,7 +562,8 @@ final class TrainerSaveManagerModel: ObservableObject {
     }
 
     private func installSnapshots(_ rows: [BackendFields], canReview: Bool) -> Bool {
-        reviewableSnapshots.removeAll(keepingCapacity: true)
+        var reviewable: [String: TrainerSaveSnapshot] = [:]
+        defer { reviewableSnapshots.replace(with: reviewable) }
         let observationID = UUID()
         var seen = Set<String>()
         var complete = true
@@ -563,7 +573,7 @@ final class TrainerSaveManagerModel: ObservableObject {
             // Detect duplicate identities before projecting optional row
             // details. An invalid twin must not make the other row unique.
             guard seen.insert(id).inserted else {
-                reviewableSnapshots[id] = nil
+                reviewable[id] = nil
                 complete = false
                 continue
             }
@@ -576,14 +586,15 @@ final class TrainerSaveManagerModel: ObservableObject {
                 guard case .string(let value) = version, !value.isEmpty else { complete = false; continue }
                 continue
             }
-            if canReview { reviewableSnapshots[id] = snapshot }
+            if canReview { reviewable[id] = snapshot }
         }
         snapshots = visible
         return complete
     }
 
     private func installLeftovers(_ rows: [BackendFields]) -> Bool {
-        reviewableLeftovers.removeAll(keepingCapacity: true)
+        var reviewable: [String: UUID] = [:]
+        defer { reviewableLeftovers.replace(with: reviewable) }
         var seen = Set<String>()
         var complete = true
         var visible: [TrainerSaveLeftover] = []
@@ -592,7 +603,7 @@ final class TrainerSaveManagerModel: ObservableObject {
             // Include malformed and canonically equivalent twins in the
             // uniqueness check before filtering for supported row kinds.
             guard seen.insert(name).inserted else {
-                reviewableLeftovers[name] = nil
+                reviewable[name] = nil
                 complete = false
                 continue
             }
@@ -602,7 +613,7 @@ final class TrainerSaveManagerModel: ObservableObject {
                 continue
             }
             visible.append(item)
-            reviewableLeftovers[name] = item.id
+            reviewable[name] = item.id
         }
         leftovers = visible
         return complete
