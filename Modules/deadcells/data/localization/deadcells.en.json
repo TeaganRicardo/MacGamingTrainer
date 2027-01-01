@@ -61,7 +61,7 @@
     "deadcells.metric.ammo.primary": "Primary Ammo",
     "deadcells.metric.ammo.secondary": "Secondary Ammo",
     "deadcells.field.scrollFragments": "Scroll Fragments",
-    "deadcells.metric.levelTime": "Run time (seconds)",
+    "deadcells.metric.levelTime": "Run Time",
     "deadcells.field.activeBossCells": "Active Boss Cells",
     "deadcells.metric.bossStemCells": "Boss Stem Cells",
     "deadcells.metric.recyclingLevel": "Recycling Level",
