@@ -168,20 +168,6 @@ extension CoreSaveService {
         let now = Date()
         let created = saveTime(now)
         let id = "snap-" + saveTime(now, format: "yyyyMMdd-HHmmss") + "-" + String(saveNonce().prefix(8))
-        let stamp = SaveSnapshot.displayTimestamp(for: created)
-        var label = stamp, warning = "", details = [String](), localized = SaveObject()
-        do {
-            if let names = try provider.describeSnapshot(files: current, createdAt: created) {
-                if let value = names["defaultName"], !(value is NSNull) { label = try SaveSnapshot.displayName(value) }
-                details = try SaveSnapshot.details(names["nameDetails"])
-                localized = try SaveSnapshot.localized(names["localizedPresentation"])
-            }
-        } catch {
-            label = stamp
-            details = []
-            localized = [:]
-            warning = "provider_invalid"
-        }
         _ = try ensureStorage(create: true)
         _ = try saveDirectory(snapshots, create: true)
         let stage = snapshots.appendingPathComponent(".snapshot-" + saveNonce(), isDirectory: true)
@@ -195,6 +181,21 @@ extension CoreSaveService {
             }
         }
         let capture = try SaveCapture(at: stage, files: current, refresh: resolve)
+        // Name the copies being published: the game may already have replaced the live files.
+        let stamp = SaveSnapshot.displayTimestamp(for: created)
+        var label = stamp, warning = "", details = [String](), localized = SaveObject()
+        do {
+            if let names = try provider.describeSnapshot(files: capture.files, createdAt: created) {
+                if let value = names["defaultName"], !(value is NSNull) { label = try SaveSnapshot.displayName(value) }
+                details = try SaveSnapshot.details(names["nameDetails"])
+                localized = try SaveSnapshot.localized(names["localizedPresentation"])
+            }
+        } catch {
+            label = stamp
+            details = []
+            localized = [:]
+            warning = "provider_invalid"
+        }
         let entries = try capture.files.map { file -> SaveObject in
             guard let info = try saveStat(file.url) else { throw SaveFailure.invalid("Snapshot member disappeared.") }
             var row: SaveObject = file.key.identity

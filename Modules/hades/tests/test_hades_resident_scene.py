@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, CFFI
 
         location, hero_check = row["checks"]
         scene_key = f"hades.scene.{scene}"
-        assert location["id"] == "currentScene" and location["ok"] is (hub or scene == "run")
+        assert location["id"] == "currentScene" and location["ok"] is True and "status" not in location
         if room is not None:
             assert location["detail"] == "hades.diagnostics.detail.sceneWithRoom"
             assert location["detailArguments"] == [scene_key, room]

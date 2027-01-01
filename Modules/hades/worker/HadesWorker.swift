@@ -257,7 +257,7 @@ final class HadesWorker: WorkerAdapter {
         }
         // This must precede profile persistence as well as live dispatch.
         if action != .disableAll, let failure = lease.lockPersistenceFailure { throw failure }
-        var shortcuts: Any?
+        var loaded: HadesPreferences.Fields?
         var desired: HadesPreferences.Fields?
         if action == .loadProfile {
             let profile = try ProfileCommands.translate(action: .load, params: params, errors: Self.profileErrors) {
@@ -270,8 +270,8 @@ final class HadesWorker: WorkerAdapter {
             try HadesPreferences.save(features, to: preferenceStore)
             loadedPreferences = features
             desired = features
-            shortcuts = profile["shortcuts"]
-            committedShortcuts = shortcuts
+            loaded = profile
+            committedShortcuts = profile["shortcuts"]
         } else if action == .disableAll {
             desired = HadesPreferences.defaults
         } else if action.supportsOfflineIntent {
@@ -288,26 +288,31 @@ final class HadesWorker: WorkerAdapter {
         reload()
         let reply = try lease.reply(last, desiredSpeed: desiredSpeed, clock: clock, deadline: deadline)
         committedShortcuts = nil
-        guard let shortcuts else { return reply }
+        return loaded.map { Self.acknowledging($0, in: reply) } ?? reply
+    }
+
+    /// Core compares the name that was actually read with the one it requested.
+    private static func acknowledging(_ profile: HadesPreferences.Fields, in reply: WorkerReply) -> WorkerReply {
         var state = reply.payload
-        state["shortcuts"] = shortcuts
+        state["loadedProfile"] = profile["name"]
+        state["shortcuts"] = profile["shortcuts"]
         return WorkerReply(state, target: reply.target)
     }
 
+    private static let damagedProfile = WorkerFailure("profile_read_failed", "hades.error.profileCorrupt")
     private static let profileErrors = ProfileCommandErrorMap(
         invalidName: { _, _ in WorkerFailure("profile_invalid", "hades.error.profileInvalid") },
-        invalidShortcuts: WorkerFailure("invalid_value", "hades.error.invalidValue"),
-        notFound: { action, _ in
-            action == .delete
-                ? WorkerFailure("profile_write_failed", "hades.error.profileWriteFailed")
-                : WorkerFailure("profile_read_failed", "hades.error.profileReadFailed")
-        },
+        invalidShortcuts: WorkerFailure("invalid_value", "hades.error.profileShortcutsInvalid"),
+        notFound: { _, _ in WorkerFailure("profile_not_found", "hades.error.profileNotFound") },
         unsupportedSchema: { version, oversized in
-            guard oversized || version.map({ $0 > HadesPreferences.versions.upperBound }) == true else { return nil }
+            // Format 1 was the first one, so a lower number is damage, not an older file.
+            guard oversized || version.map({ $0 > HadesPreferences.versions.upperBound }) == true else {
+                return HadesWorker.damagedProfile
+            }
             return WorkerFailure("profile_unsupported_schema", "hades.error.profileNewerFormat")
         },
-        malformed: WorkerFailure("profile_read_failed", "hades.error.profileReadFailed"),
-        invalidPayload: WorkerFailure("profile_read_failed", "hades.error.profileReadFailed"),
+        malformed: damagedProfile,
+        invalidPayload: damagedProfile,
         fallback: { error, writing in
             WorkerFailure(writing ? "profile_write_failed" : "profile_read_failed",
                           writing ? "hades.error.profileWriteFailed" : "hades.error.profileReadFailed",
@@ -445,17 +450,15 @@ final class HadesWorker: WorkerAdapter {
         return target
     }
 
-    private func commitDetached(_ features: HadesPreferences.Fields, shortcuts: Any? = nil, reset: Bool = false) throws -> WorkerReply {
+    private func commitDetached(_ features: HadesPreferences.Fields, profile: HadesPreferences.Fields? = nil,
+                                reset: Bool = false) throws -> WorkerReply {
         let current = try presence.observe()
         if !reset, let owner = current.lifetime, let failure = lockRecovery.failure(for: owner) { throw failure }
         try HadesPreferences.save(features, to: preferenceStore)
         loadedPreferences = features
         last = current
         let reply = last.reply(preferences: features, recovery: describeRecovery(observing: current.lifetime))
-        guard let shortcuts else { return reply }
-        var state = reply.payload
-        state["shortcuts"] = shortcuts
-        return WorkerReply(state, target: reply.target)
+        return profile.map { Self.acknowledging($0, in: reply) } ?? reply
     }
 
     private func profileCommand(_ action: SelectedWorkerCommand, _ params: [String: Any]) throws -> WorkerReply {
@@ -487,7 +490,7 @@ final class HadesWorker: WorkerAdapter {
             }
         )
         if let record = loaded {
-            return try commitDetached(record["features"] as! HadesPreferences.Fields, shortcuts: record["shortcuts"])
+            return try commitDetached(record["features"] as! HadesPreferences.Fields, profile: record)
         }
         return WorkerReply(payload)
     }
@@ -544,8 +547,11 @@ final class HadesWorker: WorkerAdapter {
         return try recovery.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try HadesWorkerRuntime.direct(target, game: game).recoveryLease()
         }, mayReleaseUnconfirmed: { row, receipt in
-            guard receipt.status == 0 else { return false }
-            // Require the exact resident envelope, never an arbitrary Lua
+            // A command that changed nothing leaves the route usable.
+            guard receipt.status == 0 else {
+                return HadesColdConnect.Refusal.reason(String(decoding: receipt.bytes, as: UTF8.self), method: row.method) != nil
+            }
+            // Otherwise require the exact resident envelope, never an arbitrary Lua
             // diagnostic or another command's response.
             return (try? HadesColdConnect.Observation(receipt.bytes, id: requestID,
                 read: .command(row.method), pid: target.lifetime.pid)) != nil

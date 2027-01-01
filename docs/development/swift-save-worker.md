@@ -6,7 +6,7 @@
 
 Declare files in `module.json:saveManagement`. Start one [WorkerSave](../../Sources/Backend/WorkerSave.swift) with the data directory, codec and optional provider. Route `core.save.*` and `save_editor_*` to it; close the editor on shutdown. Backup/restore alone needs only `CoreSaveService`. See the [Reference pack](../../ContractFixtures/reference_pack/worker/ReferencePackWorker.swift).
 
-`SaveProvider` supplies file keys, never paths. Override grouping, `restoreBusy` and `describeSnapshot` when the manifest default does not suffice.
+`SaveProvider` supplies file keys, never paths. Override grouping, `restoreBusy` and `describeSnapshot` when the manifest default does not suffice. `describeSnapshot` receives the backup's own copies, with their original modification times.
 
 `SaveEditorCodec` decodes and encodes one file, lists rows and applies edits:
 

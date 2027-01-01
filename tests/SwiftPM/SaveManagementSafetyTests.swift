@@ -18,6 +18,25 @@ final class SaveManagementSafetyTests: XCTestCase {
 
     private var home = URL(fileURLWithPath: "/")
 
+    func testBackupIsNamedFromItsOwnCopies() throws {
+        final class Naming: SaveProvider {
+            var beforeNaming: (() throws -> Void)?
+            func describeSnapshot(files: [SaveFile], createdAt: String) throws -> SaveObject? {
+                try beforeNaming?()
+                let bytes = try files[0].data()
+                return ["defaultName": String(decoding: bytes, as: UTF8.self)]
+            }
+        }
+        let naming = Naming()
+        let f = try Fixture(home, "captured-name", hot: true, provider: naming)
+        // The running game saves again once the copies are complete.
+        naming.beforeNaming = { try f.value(9).write(to: f.service.live(f.key).url) }
+        let backup = try f.service.backup()
+        XCTAssertEqual(try f.service.read(f.key, snapshotID: backup.id), f.value(1))
+        XCTAssertEqual(backup.row["name"] as? String, String(decoding: f.value(1), as: UTF8.self))
+        XCTAssertEqual(try f.service.live(f.key).data(), f.value(9))
+    }
+
     override func setUpWithError() throws {
         home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

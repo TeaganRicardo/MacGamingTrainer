@@ -9,7 +9,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hades_save import Entries, RawNumber, build_save, check_edited_save, container, root_state, roots, sized
 
-NAMES = ["Profile1.sav", "Profile23_Temp.sav", "Profile1.v.sav", "Profile1.v2.sav", "Profile4__.sav",
+NAMES = ["Profile1.sav", "Profile1_Temp.sav", "Profile23_Temp.sav", "Profile1.v.sav", "Profile1.v2.sav", "Profile4__.sav",
          "Profile1.sjson", "Profile1.ctrls", "Profile1_.sav", "Profile2.old.bak.sav", "Profile６.sav", "activeProfile"]
 CREATED = "2026-12-13T03:45:12Z"
 MARKER_NAMES = [b"Profile23", b"Profile007", b"Profile", b"Profile2.v", b"Xprofile1", b"Profile\x00", b"Profile" + b"4" * 58]
@@ -83,15 +83,56 @@ def cases():
     ]
 
 
-def snapshot(slot):
+def snapshot(slot, region=None):
     if slot is None:
         return {"defaultName": None, "nameDetails": []}
-    zh, en = f"存档 {slot}", f"Save Slot {slot}"
-    return {"defaultName": f"2026-12-13 03:45 · {en}", "nameDetails": [en],
-            "localizedPresentation": {
-                "zh-CN": {"name": f"2026-12-13 03:45 · {zh}", "details": [zh]},
-                "en": {"name": f"2026-12-13 03:45 · {en}", "details": [en]},
-            }}
+
+    def label(save, escapes, heat, place):
+        title, details = (f"{escapes} · {place}", [escapes, place, heat, save]) if place else (save, [save])
+        return {"name": f"2026-12-13 03:45 · {title}", "details": details}
+
+    en_region, zh_region = region or (None, None)
+    en = label(f"Save Slot {slot}", "Escapes Attempted: 2", "Heat 3", en_region)
+    zh = label(f"存档 {slot}", "逃脱行动次数：2", "热度 3", zh_region)
+    return {"defaultName": en["name"], "nameDetails": en["details"],
+            "localizedPresentation": {"zh-CN": zh, "en": en}}
+
+
+def provider_cases():
+    """Files, the validation marker's time after the main save, and the expected backup name."""
+    for marker, slot in zip(MARKERS, SLOTS, strict=True):
+        yield {} if marker is None else {"activeProfile": marker}, 0, snapshot(slot)
+
+    def save(location, *rooms, **fields):
+        # Names read the header only, so this compressed block need not decode.
+        return container(b"", location=location, rooms=rooms, compressed=b"opaque", **fields)
+
+    def case(main, region=None, temp=None, delta=-1):
+        files = {"activeProfile": b"SGB1" + sized(b"Profile1"), "Profile1.v.sav": b""}
+        files.update({name: data for name, data in (("Profile1.sav", main), ("Profile1_Temp.sav", temp)) if data is not None})
+        return files, delta, snapshot("1", region)
+
+    house, asphodel = ("House of Hades", "冥王圣殿"), ("Asphodel", "水仙花平原")
+    home = save(b"Location_Home", "DeathArea", "")
+    run = save(b"Location_Asphodel", "A_PostBoss01", "B_Intro")
+    yield case(home, house)
+    yield case(home, asphodel, temp=run, delta=1)
+    # The copy of a finished run stays on disk, but the game no longer resumes it.
+    yield case(home, house, temp=run, delta=0)
+    # Without a known location, both rooms have to lie in one region.
+    yield case(save(b"", "C_Combat01", "C_PreBoss01"), ("Elysium", "至福乐土"))
+    yield case(save(b"", "RoomPreRun", ""), house)
+    yield case(save(b"Location_Unknown", "RoomPreRun", "RoomOpening"))
+    yield case(save(b"", "D_Hub", "D_Boss01"))
+    yield case(save(b"", "", ""))
+    # A save that cannot be read keeps the slot; an unreadable checkpoint never borrows the main save.
+    yield case(save(b"Location_Home", "DeathArea", "", version=17))
+    yield case(home[:4] + bytes([home[4] ^ 1]) + home[5:])
+    yield case(home[:40])
+    # Larger than any Hades save, although its header and checksum are sound.
+    yield case(container(b"", location=b"Location_Home", rooms=("DeathArea", ""), compressed=bytes(0x300000)))
+    yield case(None)
+    yield case(home, temp=run[:-1], delta=1)
 
 
 def seed_backup(root, manifest):
@@ -131,15 +172,15 @@ def check_provider(root, output):
     expected_editor = [
         {"rootId": "main", "relativePath": path, "profile": profile, "variant": suffix}
         for path, profile, suffix in [
-            ("Profile1.sav", "Profile1", ""), ("Profile23_Temp.sav", "Profile23", "_Temp"),
+            ("Profile1.sav", "Profile1", ""), ("Profile1_Temp.sav", "Profile1", "_Temp"), ("Profile23_Temp.sav", "Profile23", "_Temp"),
             ("Profile1.v2.sav", "Profile1", ".v2"), ("Profile4__.sav", "Profile4", "__"),
         ]
     ]
     assert output["markers"] == [
-        {"editor": expected_editor, "members": NAMES, "snapshot": snapshot(slot)} for slot in SLOTS
+        {"editor": expected_editor, "members": NAMES, "snapshot": expected} for _, _, expected in provider_cases()
     ], output
     check_backup(root, output["backup"])
-    print(f"Hades independent Save provider: {len(SLOTS)} markers and verified hot backup/restore")
+    print(f"Hades independent Save provider: {len(output['markers'])} backup names and verified hot backup/restore")
 
 
 def check_codec(root, statuses):
