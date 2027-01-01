@@ -77,8 +77,16 @@ enum HadesPackReadings {
         switch command {
         case "apply_world_exit", "cancel_world_exit", "toggle_world_exit", "apply_world_occurrence", "cancel_world_occurrence", "toggle_world_occurrence":
             return "deferred"
-        case "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits":
+        // These routes return only after their native action-specific receipt
+        // has been verified and acknowledged by HadesWorkerSession.change.
+        case "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits",
+             "gain_resource", "add_trait", "update_trait", "remove_trait", "set_trait_level", "set_trait_rarity",
+             "set_trait_uses", "expire_trait", "refresh_trait", "add_chaos_pair":
             return "completed"
+        case "load_profile":
+            // The successful profile route committed the selected file's
+            // preferences; its native effects may still await a ready scene.
+            return connected && receipt["status"] as? String == "ready" ? "completed" : "deferred"
         case "disable_all":
             guard connected else { return "deferred" }
             guard HadesPreferences.residentEffectsCleared(receipt),
@@ -379,7 +387,7 @@ enum HadesPackReadings {
         for id in ["fishingChance", "chaosGateChance"] {
             // The Worker explicitly reports null for the native probability.
             // Zero is an override, not the absence of one.
-            if let chance = receipt[id] { result[id] = ["value": chance] }
+            if let chance = receipt[id] { result[id] = ["value": chance, "readback": ["kind": "setting"]] }
         }
 
         let target = receipt["target"] as? [String: String]
@@ -433,7 +441,7 @@ enum HadesPackReadings {
            let legendary = receipt["boonForceLegendary"] as? Bool,
            let duo = receipt["boonForceDuo"] as? Bool {
             result["boonRarityTarget"] = [
-                "value": target, "choices": ["Common", "Rare", "Epic", "Heroic"].map {
+                "value": target, "readback": ["kind": "setting"], "choices": ["Common", "Rare", "Epic", "Heroic"].map {
                     ["id": $0, "title": ["key": "hades.rarity." + $0]] as Fields
                 },
             ]
@@ -534,6 +542,7 @@ enum HadesPackReadings {
         var resourceItems: [String: Fields] = writable.mapValues { item in
             guard let resourceOwner else { return ["value": item.amount, "issue": resourceIssue] }
             return ["value": item.amount, "locked": item.lockedAt != nil,
+                    "active": item.lockedAt.map { Double($0) == item.amount } == true,
                     "binding": ["expectedResourceOwner": resourceOwner]]
         }
         // Previously observed amounts are display-only and never revive a lock.

@@ -613,10 +613,12 @@ private struct TrainerPackPercentRow: View {
         let paired = row.pairedAction
         let actionGeneration = paired.map { model.controlGeneration($0.id) }
         let actionIssue = paired.flatMap(model.pairedIssue)
+        let newest = model.newestNumeric(row.id)
+        let hasOverride = newest.map { $0 != .null && (percent.reset == nil || $0.number != percent.reset) } ?? false
         TrainerPercentageSettingRow(
             title: localization.string(row.title), identifier: "trainer.percent.\(row.id)", icon: .declared(row.icon),
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
-            hasOverride: !reading.isEmpty, enabled: reason == nil,
+            hasOverride: hasOverride, enabled: reason == nil,
             nativeLabel: value == nil && model.reportedControl(row.id)?.value != .null ? "—" : localization.localized("host.percent.native"),
             resetLabel: localization.localized("host.control.reset"),
             probabilityHelp: reason ?? row.help.map { localization.string($0) } ?? "",
@@ -748,7 +750,7 @@ private struct TrainerPackMultiplierRow: View {
             valueID: multiplier.id, toggleID: row.id,
             percentPreset: multiplier.percent.field.editable(multiplier.preset),
             reset: multiplier.resetTitle.flatMap { label in multiplier.percent.reset.map { reset in
-                (localization.string(label, arguments: [localization.string(row.title)]), !editing && model.number(multiplier.id) != reset, {
+                (localization.string(label, arguments: [localization.string(row.title)]), !editing && model.newestNumeric(multiplier.id)?.number != reset, {
                     model.setMultiplier(multiplier, to: reset, title: row.title, generation: generation)
                     draft = nil
                 })

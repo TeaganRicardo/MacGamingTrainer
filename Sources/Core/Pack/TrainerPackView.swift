@@ -157,6 +157,14 @@ private struct TrainerPackMetric: View {
             control?.detail.map { localization.string($0.token) }
         } else { nil }
         let commit = { commit($0, metric, generation: generation) }
+        let resetTarget = model.pendingMetricTarget(metric.id) ?? model.newestNumeric(metric.id)?.number
+        let resetAction: TrainerMetricResetAction? = {
+            guard let label = metric.resetTitle, case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset else { return nil }
+            return TrainerMetricResetAction(label: localization.string(label, arguments: [title]),
+                enabled: editable && focused != metric.id && resetTarget != reset) {
+                    model.set(metric, to: reset, generation: generation)
+                }
+        }()
         switch metric.style {
         case .vital:
             let maxEdit = metric.maximumEdit
@@ -182,17 +190,6 @@ private struct TrainerPackMetric: View {
         case .percent:
             if case .percent(let percent)? = metric.edit?.bounds {
                 let help = metric.help.map { localization.string($0) }
-                let currentNumber = model.number(metric.id) ?? model.pendingMetricTarget(metric.id)
-                let resetAction = metric.resetTitle.flatMap { label in
-                    percent.reset.map { reset in
-                        TrainerMetricResetAction(
-                            label: localization.string(label, arguments: [title]),
-                            enabled: editable && focused != metric.id && currentNumber != reset
-                        ) {
-                            model.set(metric, to: reset, generation: generation)
-                        }
-                    }
-                }
                 TrainerStatMetricCard(
                     title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
                     unit: .percent(percent.field), accessibilityIdentifier: "trainer.metric." + metric.id,
@@ -213,7 +210,7 @@ private struct TrainerPackMetric: View {
             let stat = TrainerStatMetricCard(
                 title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
                 unit: unit, accessibilityIdentifier: "trainer.metric." + metric.id, supported: true, available: observed,
-                editable: editable, accessory: cardAccessory, onCommit: commit
+                editable: editable, accessory: cardAccessory, resetAction: resetAction, onCommit: commit
             )
             if let relative = metric.relative, let detail, case .percent(let percent)? = metric.edit?.bounds, let reset = percent.reset {
                 let clearGeneration = model.controlGeneration(relative.clear.id)
@@ -222,7 +219,7 @@ private struct TrainerPackMetric: View {
                     Divider()
                     Button(localization.string(relative.resetTitle)) {
                         model.set(metric, to: reset, generation: generation)
-                    }.disabled(!editable || (model.number(metric.id) ?? model.pendingMetricTarget(metric.id)) == reset)
+                    }.disabled(!editable || focused == metric.id || resetTarget == reset)
                     Button(localization.string(relative.clearTitle)) {
                         model.clear(relative, title: metric.title, generation: clearGeneration)
                     }.disabled(model.clearIssue(relative) != nil)
@@ -260,7 +257,7 @@ private struct TrainerPackMetric: View {
         if let lock = metric.lock {
             let generation = model.controlGeneration(lock.id)
             return TrainerMetricFeatureLock(title: localization.string(metric.title), state: model.lockPresentation(lock),
-                                           help: "", accessibilityIdentifier: "trainer.lock." + lock.id) {
+                                           help: localization.localized("host.lock.currentValue"), accessibilityIdentifier: "trainer.lock." + lock.id) {
                 guard model.controlGeneration(metric.id) == metricGeneration, model.reportedControl(metric.id)?.lockVisible != false else { return }
                 model.toggle(lock, title: metric.title, generation: generation)
             }

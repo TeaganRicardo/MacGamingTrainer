@@ -103,8 +103,9 @@ enum Hades2PackWorkbench {
         for id in ["damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed"] {
             let issue: Text? = id == "gameSpeed" && connected && support[id] != .bool(true)
                 ? (support[id] == .bool(false) ? .init("hades2.workbench.unsupported") : unavailable) : nil
-            let readback: WorkbenchState.Readback? = id == "gameSpeed" ? (live ? .init(kind: .configured,
-                value: number(object(state["runtimeDiagnostics"])["gameSpeedAppliedValue"])) : .init(kind: .setting)) : nil
+            let actual = id == "gameSpeed" ? number(object(state["runtimeDiagnostics"])["gameSpeedAppliedValue"])
+                : number(object(state["metricApplied"])[id])
+            let readback: WorkbenchState.Readback = live ? .init(kind: .configured, value: actual) : .init(kind: .setting)
             controls[id] = .init(value: number(state[id]), issue: issue, readback: readback)
         }
         let damageLocked = locks["damageMultiplier"] == .bool(true)
@@ -267,7 +268,8 @@ enum Hades2PackWorkbench {
         controls.merge(acquisition.controls) { _, value in value }
         let rarity = object(state["boonRarity"]), raritySupported = support["boonRarityEnabled"] != .bool(false), rarityEnabled = desired["boonRarityEnabled"] == .bool(true)
         controls["boonMinimumRarity"] = .init(value: rarity["target"], issue: raritySupported && rarity["target"] != nil ? nil : unavailable,
-            choices: ["Common", "Rare", "Epic", "Heroic"].map { .init(id: $0, title: .init("hades2.rarity." + $0)) })
+            choices: ["Common", "Rare", "Epic", "Heroic"].map { .init(id: $0, title: .init("hades2.rarity." + $0)) },
+            readback: .init(kind: .setting))
         for key in ["forceLegendary", "forceDuo"] {
             controls["boon" + key.prefix(1).uppercased() + key.dropFirst()] = .init(value: rarity[key], active: live && active["boonRarityEnabled"] == .bool(true) && rarity[key] == .bool(true),
                 issue: raritySupported && rarityEnabled && rarity[key] != nil ? nil : unavailable)
@@ -371,7 +373,7 @@ enum Hades2PackWorkbench {
         for (id, raw) in object(locks["resources"]).sorted(by: { $0.key < $1.key }) {
             guard let value = render(raw) else { continue }
             if id == "Money" { pending("resource.Money", control: "moneyLock", title: .init("hades2.vital.runGold"), target: value) }
-            else if materials?.items[id]?.locked != true || materials?.items[id]?.value?.number != raw.number {
+            else if materials?.items[id]?.active != true {
                 append("pendingLock.resource." + id, .init("hades2.lock.pendingValue", arguments: [value]),
                        title: .init("hades2.lock.resource", arguments: [id]))
             }
@@ -386,7 +388,7 @@ enum Hades2PackWorkbench {
     }
 
     private static let reportKeys: Set<String> = ["connected", "status", "scene", "version", "pid", "hasCurrentRuntimeObservations", "catalogGeneration", "catalogRevision", "warnings", "warningArguments", "recovery", "runtimeOutcomeUnknown", "localCleanup", "runtimeImageRequired",
-        "workbenchCatalogBrowsableOnly", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "workbenchMetricScope", "metricOwnerScope",
+        "workbenchCatalogBrowsableOnly", "desiredFeatures", "activeFeatures", "featureSupport", "capabilities", "desiredLocks", "residentDesiredLocks", "boonRarity", "damageMultiplier", "moneyMultiplier", "resourceMultiplier", "gameSpeed", "runtimeDiagnostics", "metricApplied", "workbenchMetricScope", "metricOwnerScope",
         "health", "maxHealth", "healthLocked", "mana", "maxMana", "availableMana", "manaLocked", "armor", "armorLocked", "money", "moneyLocked", "rerolls", "rerollsLocked", "spellCharge", "spellChargeCost", "biomeTime", "biomeTimeLocked",
         "gardenScopeToken", "stats", "statAvailable", "statSupport", "elements", "gatheringProbabilities", "gatheringTargets", "chaosGateProbability", "chaosGateTarget", "facilityChoices", "facilityOptions", "facilityReason",
         "worldActions", "occurrenceTargets", "rewards", "boons", "nativeRarityOrder", "catalogIssue", "currentRunTraits", "resources", "profiles", "shortcuts", "loadedProfile", "operation", "lastAction", "requestId", "actionOutcome", "featureErrors", "featureErrorPresentations", "dormantFeatures", "preferenceApplyError"]
@@ -458,10 +460,14 @@ enum Hades2PackWorkbench {
 
     /// Runtime receipts can transition from accepted to opened on a later
     /// status. The Worker forwards each newly observed result once.
-    static func actionNotice(_ receipt: BackendValue?, previous: inout BackendValue?) -> WorkbenchState.ReceiptNotice? {
+    static func actionNotice(_ receipt: BackendValue?, previous: inout BackendValue?,
+                             currentRequestID: String? = nil) -> WorkbenchState.ReceiptNotice? {
         let action = object(receipt)
         guard let requestID = string(action["requestId"]), let command = string(action["command"]),
               let outcome = string(action["outcome"]) else { return nil }
+        // A passive report may announce an earlier async action. A new
+        // mutation must never borrow that notice as its own effect proof.
+        if let currentRequestID, !currentRequestID.utf8.elementsEqual(requestID.utf8) { return nil }
         let identity = BackendValue.object(["requestId": .string(requestID), "command": .string(command),
                                            "outcome": .string(outcome), "error": action["error"] ?? .null])
         guard identity != previous else { return nil }
@@ -521,13 +527,38 @@ enum Hades2PackWorkbench {
             if enabled && object(state["dormantFeatures"])[feature] == .bool(true) { return "deferred" }
             if object(state["activeFeatures"])[feature] == requested { return enabled ? "enabled" : "disabled" }
             return "unconfirmed"
+        case "set_stat":
+            guard let stat = string(request.params["stat"]), ["moveSpeed", "sprintSpeed", "dashSpeed", "attackSpeed", "castRadius"].contains(stat) else { return nil }
+            let row = object(object(state["stats"])[stat])
+            // The relative control's value is the Trainer layer; the
+            // measured coefficient also includes the game's own bonuses.
+            if let requested = number(request.params["value"])?.number {
+                guard ready, number(row["value"])?.number == requested,
+                      number(row["observedPercent"]) != nil,
+                      object(state["featureErrorPresentations"])["stat:" + stat] == nil,
+                      state["preferenceApplyError"] == nil || state["preferenceApplyError"] == .null else { return "unconfirmed" }
+                return "completed"
+            }
+            guard request.params["locked"] == .bool(false), request.params["preserveValue"] == .bool(false) else { return nil }
+            guard ready, state["preferenceApplyError"] == nil || state["preferenceApplyError"] == .null else { return "unconfirmed" }
+            // Release restores the Trainer layer to 100, not the measured
+            // native bonus, which can be non-100.
+            let desired = object(object(state["desiredLocks"])["stats"])
+            let resident = object(state["residentDesiredLocks"])["statLocks"]
+            guard resident != nil, desired[stat] == nil, object(resident)[stat] == nil,
+                  row["locked"] == .bool(false), row["target"] == nil || row["target"] == .null,
+                  number(row["value"])?.number == 100 else { return "unconfirmed" }
+            return "completed"
+        case "prepare", "restore": return state["operation"] == nil ? "unconfirmed" : "completed"
         case "reset_desired": return connected ? "unconfirmed" : "deferred"
         case "disable_all":
             if !ready { return "deferred" }
             let active = object(state["activeFeatures"])
             return !active.isEmpty && active.values.allSatisfy { $0 == .bool(false) } ? "disabled" : "unconfirmed"
         case "apply_world_exit", "apply_world_occurrence", "generate_gathering", "generate_chamber_facility", "generate_chaos_gate",
-             "mature_garden", "spawn_reward", "open_sell_traits":
+             "mature_garden", "spawn_reward", "open_sell_traits", "acquire_chaos_pair",
+             "set_trait_level", "set_trait_rarity", "set_trait_remaining_uses", "expire_trait",
+             "remove_trait", "advance_trait_lifecycle":
             let action = object(state["lastAction"])
             let ownAction = string(action["requestId"]).map { $0.utf8.elementsEqual(request.id.utf8) } == true
             let ownResult = string(state["requestId"]).map { $0.utf8.elementsEqual(request.id.utf8) } == true

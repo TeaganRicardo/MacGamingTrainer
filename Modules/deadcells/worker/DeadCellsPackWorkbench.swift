@@ -200,11 +200,15 @@ struct DeadCellsPackWorkbench {
             var reading = ready ? observed[setting.field] : desired[setting.desired]
             // Release restores stock in the game and preserves the saved edit.
             // A missing live reading must never be filled from preferences.
-            if ready, metricLocks?[setting.field] == 0, desired[setting.field + "Locked"] as? Bool == false,
-               (reading as? NSNumber)?.doubleValue == 1 { reading = desired[setting.desired] }
+            let released = ready && metricLocks?[setting.field] == 0
+                && desired[setting.field + "Locked"] as? Bool == false
+                && (reading as? NSNumber)?.doubleValue == 1
+            if released { reading = desired[setting.desired] }
             var result = control(value: reading, binding: ready ? runOwner : nil, issue: reading == nil ? unavailable : nil)
-            if setting.id == "gameSpeed" {
-                result["readback"] = ["kind": reading == nil ? "unavailable" : ready ? "coefficient" : "setting"]
+            if setting.id == "gameSpeed" || DeadCellsMetricLocks.factors.contains(setting.field) {
+                var readback: Fields = ["kind": reading == nil ? "unavailable" : ready && !released ? "coefficient" : "setting"]
+                if ready && !released { readback["value"] = observed[setting.field] }
+                result["readback"] = readback
             }
             if setting.toggle, let value = reading as? Bool {
                 let equipped = gear.contains { item in

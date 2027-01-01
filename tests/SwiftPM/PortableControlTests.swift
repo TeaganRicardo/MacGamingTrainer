@@ -178,6 +178,8 @@ final class PortableControlTests: XCTestCase {
         }
         XCTAssertTrue(effective())
         XCTAssertTrue(effective(["kind":"coefficient"]))
+        XCTAssertTrue(effective(["kind":"coefficient","value":float]))
+        XCTAssertFalse(effective(["kind":"coefficient","value":0.5]))
         XCTAssertTrue(effective(["kind":"configured","value":float]))
         XCTAssertFalse(effective(["kind":"configured","value":0.5]))
         XCTAssertFalse(effective(["kind":"configured"]))
@@ -190,15 +192,83 @@ final class PortableControlTests: XCTestCase {
         XCTAssertFalse(effective(requested:0.7))
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"]), .enabled)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "completed"], independent: true), .completed)
-        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"], controlID: "flag", expectedToggle: true, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "enabled"], controlID: "flag", expectedToggle: true, independent: true), .unconfirmed)
         let disabled: [String: Any] = ["shortcutFeedback": "disabled", "controls": ["flag": ["value": false]]]
         XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: false, independent: true), .disabled)
-        XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: true, independent: true), .deferred)
-        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "disabled"], controlID: "flag", expectedToggle: false, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(disabled, controlID: "flag", expectedToggle: true, independent: true), .unconfirmed)
+        XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "disabled"], controlID: "flag", expectedToggle: false, independent: true), .unconfirmed)
         let unconfirmedOff: [String: Any] = ["shortcutFeedback": "disabled", "controls": ["flag": ["value": true]]]
-        XCTAssertEqual(Feedback.confirm(unconfirmedOff, controlID: "flag", expectedToggle: false, independent: true), .deferred)
+        XCTAssertEqual(Feedback.confirm(unconfirmedOff, controlID: "flag", expectedToggle: false, independent: true), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(["shortcutFeedback": "not_known"]), .unconfirmed)
         XCTAssertEqual(Feedback.confirm(["connected": false]), .deferred)
+    }
+
+    func testOperationFeedbackRequiresItsOwnEffectEvidence() {
+        typealias Expectation = WorkbenchState.ReceiptExpectation
+        let value = Expectation.value("factor", expected: .init(number: 1.5))
+        func reading(_ readback: [String: Any]? = nil, connected: Bool = true,
+                     tag: String? = nil, actual: Any = 1.5) -> [String: Any] {
+            var control: [String: Any] = ["value": actual]
+            control["readback"] = readback
+            var report: [String: Any] = ["connected": connected, "controls": ["factor": control]]
+            report["shortcutFeedback"] = tag
+            return report
+        }
+        func confirm(_ report: [String: Any], independent: Bool = false, awaiting: Bool = false) -> WorkbenchState.ShortcutFeedback {
+            value.confirm(report, independent: independent, awaitingRuntime: awaiting)
+        }
+        XCTAssertEqual(confirm(reading()), .completed)
+        XCTAssertEqual(confirm(reading(tag: "completed", actual: 1.25)), .unconfirmed)
+        XCTAssertEqual(confirm(reading(tag: "unconfirmed")), .unconfirmed)
+        XCTAssertEqual(confirm(reading(["kind": "setting"], connected: false)), .deferred)
+        XCTAssertEqual(confirm(reading(["kind": "setting"])), .deferred)
+        XCTAssertEqual(confirm(reading(["kind": "configured"])), .deferred)
+        XCTAssertEqual(confirm(reading(["kind": "configured", "value": 1.25])), .unconfirmed)
+        XCTAssertEqual(confirm(reading(["kind": "configured", "value": 1.5])), .completed)
+        XCTAssertEqual(confirm(reading(["kind": "coefficient", "value": 1.25])), .unconfirmed)
+        XCTAssertEqual(confirm(reading(["kind": "coefficient", "value": 1.5])), .completed)
+        let relative = Expectation.value("factor", expected: .init(number: 130), relative: true)
+        let composite = reading(["kind":"configured","value":150], tag:"completed", actual:130)
+        XCTAssertEqual(relative.confirm(composite, independent:false, awaitingRuntime:false), .completed)
+        XCTAssertEqual(Expectation.value("factor", expected:.init(number:130)).confirm(composite, independent:false, awaitingRuntime:false), .unconfirmed)
+        XCTAssertEqual(relative.confirm(reading(["kind":"configured","value":150], tag:"completed", actual:120), independent:false, awaitingRuntime:false), .unconfirmed)
+        XCTAssertEqual(relative.confirm(reading(["kind":"configured","value":150], actual:130), independent:false, awaitingRuntime:false), .unconfirmed)
+        XCTAssertEqual(confirm(reading(["kind": "previous"])), .unconfirmed)
+        XCTAssertEqual(confirm(reading(["kind": "unavailable"])), .unconfirmed)
+        XCTAssertEqual(confirm(reading(), independent: true), .deferred)
+        XCTAssertEqual(confirm(reading(), awaiting: true), .deferred)
+        XCTAssertEqual(confirm(reading(tag: "deferred")), .deferred)
+        let reset = Expectation.value("factor", expected: .null)
+        XCTAssertEqual(reset.confirm(reading(connected: false, actual: NSNull()), independent: true, awaitingRuntime: false), .deferred)
+        XCTAssertEqual(reset.confirm(reading(actual: 0), independent: false, awaitingRuntime: false), .unconfirmed)
+        let resource = Expectation.resource("resources", item: "gold", expected: .bool(true), lock: true)
+        func lockReading(_ locked: Bool, active: Bool?) -> [String: Any] {
+            var item: [String: Any] = ["locked": locked]
+            item["active"] = active
+            return ["connected": true, "controls": ["resources": ["resource": ["items": ["gold": item]]]]]
+        }
+        let resources = lockReading(true, active: true)
+        XCTAssertEqual(resource.confirm(resources, independent: false, awaitingRuntime: false), .completed)
+        XCTAssertEqual(resource.confirm(lockReading(true, active: false), independent: false, awaitingRuntime: false), .deferred)
+        XCTAssertEqual(resource.confirm(lockReading(true, active: nil), independent: false, awaitingRuntime: false), .deferred)
+        let release = Expectation.resource("resources", item: "gold", expected: .bool(false), lock: true)
+        XCTAssertEqual(release.confirm(lockReading(false, active: true), independent: false, awaitingRuntime: false), .unconfirmed)
+        XCTAssertEqual(release.confirm(lockReading(false, active: nil), independent: false, awaitingRuntime: false), .unconfirmed)
+        XCTAssertEqual(release.confirm(lockReading(false, active: false), independent: false, awaitingRuntime: false), .completed)
+        XCTAssertEqual(resource.confirm(resources, independent: true, awaitingRuntime: false), .deferred)
+        XCTAssertEqual(Expectation.resource("resources", item: "other", expected: .bool(true), lock: true)
+            .confirm(resources, independent: false, awaitingRuntime: false), .unconfirmed)
+        XCTAssertEqual(Expectation.action.confirm(["connected": true], independent: false, awaitingRuntime: false), .unconfirmed)
+        XCTAssertEqual(Expectation.action.confirm(["connected": false], independent: true, awaitingRuntime: false), .unconfirmed)
+        XCTAssertEqual(Expectation.action.confirm(["shortcutFeedback": "completed"], independent: true, awaitingRuntime: false), .completed)
+        XCTAssertEqual(Expectation.action.confirm(["shortcutFeedback": "completed"], independent: false, awaitingRuntime: true), .unconfirmed)
+        XCTAssertEqual(Expectation.action.confirm(["notice": ["tone": "information"]], independent: false, awaitingRuntime: false), .deferred)
+        XCTAssertEqual(Expectation.action.confirm(["notice": ["tone": "warning"]], independent: false, awaitingRuntime: false), .unconfirmed)
+        let profile = Expectation.profile("Selected")
+        XCTAssertEqual(profile.confirm(["connected":false,"settings":["factor":2]], independent:true, awaitingRuntime:false), .deferred)
+        XCTAssertEqual(profile.confirm(["connected":true], independent:false, awaitingRuntime:false, profileResult:["loadedProfile":"Selected"]), .completed)
+        XCTAssertEqual(profile.confirm(["connected":true], independent:false, awaitingRuntime:false, profileResult:["loadedProfile":"Other"]), .unconfirmed)
+        XCTAssertEqual(profile.confirm(["connected":true], independent:false, awaitingRuntime:false), .unconfirmed)
     }
 
     func testCountInputUsesExactBoundedNumericValues() {

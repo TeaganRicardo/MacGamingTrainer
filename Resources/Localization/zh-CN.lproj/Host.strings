@@ -116,6 +116,8 @@
 "host.backend.notice.restarted" = "后端已重启";
 "host.backend.notice.recovered" = "后端已自动恢复";
 "host.backend.notice.completed" = "操作完成";
+"host.backend.notice.deferred" = "已接受，将在条件满足后生效";
+"host.backend.notice.unconfirmed" = "无法确认操作已生效";
 "host.save.openFolder" = "打开存档目录";
 "host.refresh" = "刷新";
 "host.save.createBackup" = "创建备份";
@@ -234,6 +236,7 @@
 "host.hotkeys.captureUnavailable" = "无法开始捕获快捷键，请重新打开快捷键设置后重试。";
 "host.hotkeys.listenerFailed" = "快捷键监听初始化失败（{0}）。";
 "host.hotkeys.registrationFailed" = "部分快捷键注册失败，可能已被系统或其他应用占用：{0}";
+"host.lock.currentValue" = "锁定生效时维持此数值。";
 "host.feature.phase.waiting" = "此设置会保持开启，满足条件后自动生效。";
 "host.feature.phase.detached" = "已保留开启状态；重新连接后自动恢复。";
 "host.feature.phase.mismatch" = "已请求开启此功能，但尚未确认它已在游戏中生效。";
@@ -377,6 +380,7 @@
 "host.profile.picker" = "配置";
 "host.profile.save" = "保存当前状态";
 "host.profile.load" = "载入";
+"host.profile.notice.loaded" = "配置已加载";
 "host.profile.empty" = "暂无自定义配置。保存后会出现在这里。";
 "host.diagnostics.title" = "运行自检";
 "host.diagnostics.rerun" = "重新自检";
