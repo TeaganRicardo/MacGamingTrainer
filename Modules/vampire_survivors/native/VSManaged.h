@@ -13,71 +13,22 @@
  * Every field and method is bound by its exact managed type. A binding that
  * does not match stays NULL and only the operation that needs it is refused. */
 
-typedef struct Il2CppClass Class;
-typedef struct Il2CppDomain Domain;
-typedef struct Il2CppAssembly Assembly;
-typedef struct Il2CppImage Image;
-typedef struct Il2CppType Type;
-typedef struct MethodInfo Method;
-typedef struct FieldInfo Field;
-typedef struct Il2CppObject Object;
-typedef struct Il2CppException Exception;
+#include "ManagedApi.h"
 
 enum { VS_FIELD_STATIC = 0x10, VS_FIELD_LITERAL = 0x40, VS_LIST_LIMIT = 8192 };
 
-static struct {
-    Domain *(*domain_get)(void);
-    const Assembly **(*domain_get_assemblies)(Domain *, size_t *);
-    const Image *(*assembly_get_image)(const Assembly *);
-    const char *(*image_get_name)(const Image *);
-    void *(*thread_current)(void);
-    Class *(*class_from_name)(const Image *, const char *, const char *);
-    Class *(*class_from_type)(const Type *);
-    const Type *(*class_get_type)(Class *);
-    const char *(*class_get_name)(Class *);
-    bool (*class_is_inited)(Class *);
-    bool (*class_is_assignable_from)(Class *, Class *);
-    int (*class_get_rank)(Class *);
-    Class *(*class_get_element_class)(Class *);
-    const Method *(*class_get_methods)(Class *, void **);
-    Field *(*class_get_fields)(Class *, void **);
-    Field *(*class_get_field_from_name)(Class *, const char *);
-    Object *(*type_get_object)(const Type *);
-    bool (*type_is_byref)(const Type *);
-    const char *(*method_get_name)(const Method *);
-    uint32_t (*method_get_flags)(const Method *, uint32_t *);
-    bool (*method_is_generic)(const Method *);
-    uint32_t (*method_get_param_count)(const Method *);
-    const Type *(*method_get_param)(const Method *, uint32_t);
-    const Type *(*method_get_return_type)(const Method *);
-    const char *(*field_get_name)(Field *);
-    const Type *(*field_get_type)(Field *);
-    uint32_t (*field_get_flags)(Field *);
-    void (*field_get_value)(Object *, Field *, void *);
-    void (*field_set_value)(Object *, Field *, void *);
-    void (*field_static_get_value)(Field *, void *);
-    Object *(*runtime_invoke)(const Method *, void *, void **, Exception **);
-    Object *(*object_new)(Class *);
-    Class *(*object_get_class)(Object *);
-    void *(*object_unbox)(Object *);
-    const Method *(*object_get_virtual_method)(Object *, const Method *);
-    uint32_t (*array_length)(Object *);
-    int (*array_element_size)(Class *);
-    uint32_t (*array_object_header_size)(void);
-} vsManaged;
+static MGTManagedApi vsManaged;
 
 static bool vsResolveManagedApi(void *image) {
-#define BIND(name) if (!(vsManaged.name = dlsym(image, "il2cpp_" #name))) return false
-    BIND(domain_get); BIND(domain_get_assemblies); BIND(assembly_get_image); BIND(image_get_name);
-    BIND(thread_current); BIND(class_from_name); BIND(class_from_type); BIND(class_get_type);
-    BIND(class_get_name); BIND(class_is_inited); BIND(class_is_assignable_from); BIND(class_get_rank);
-    BIND(class_get_element_class); BIND(class_get_methods); BIND(class_get_fields);
-    BIND(class_get_field_from_name); BIND(type_get_object); BIND(type_is_byref);
-    BIND(method_get_name); BIND(method_get_flags); BIND(method_is_generic);
-    BIND(method_get_param_count); BIND(method_get_param); BIND(method_get_return_type);
-    BIND(field_get_name); BIND(field_get_type); BIND(field_get_flags); BIND(field_get_value);
-    BIND(field_set_value); BIND(field_static_get_value); BIND(runtime_invoke); BIND(object_new);
-    BIND(object_get_class); BIND(object_unbox); BIND(object_get_virtual_method);
+    if (!mgtManagedResolveCommon(&vsManaged, image)) return false;
+#define BIND(name) MGT_MANAGED_BIND(&vsManaged, image, name)
+    BIND(class_get_type);
+    BIND(class_get_name); BIND(class_is_inited); BIND(class_get_rank);
+    BIND(class_get_element_class); BIND(class_get_fields);
+    BIND(type_get_object); BIND(type_is_byref);
+    BIND(field_get_name); BIND(field_get_flags); BIND(field_get_value);
+    BIND(field_set_value); BIND(object_new);
+    BIND(object_get_virtual_method);
     BIND(array_length); BIND(array_element_size); BIND(array_object_header_size);
 #undef BIND
     return true;
@@ -295,25 +246,20 @@ static const Method *vsFindMethod(Class *owner, const char *name, const char *si
 }
 
 static bool vsIsObject(Object *value, Class *type) {
-    return value && type && vsManaged.class_is_assignable_from(type, vsManaged.object_get_class(value));
+    return mgtManagedIsObject(&vsManaged, value, type);
 }
 
 /* Returns false when the method is unbound or threw. */
 static bool vsCall(const Method *method, Object *owner, void **arguments, Object **result) {
     if (!method) return false;
-    Exception *thrown = NULL;
-    Object *value = vsManaged.runtime_invoke(method, owner, arguments, &thrown);
-    if (result) *result = thrown ? NULL : value;
-    return !thrown;
+    Object *value;
+    bool ok = mgtManagedInvoke(&vsManaged, method, owner, arguments, &value);
+    if (result) *result = ok ? value : NULL;
+    return ok;
 }
 
 static bool vsCallValue(const Method *method, Object *owner, void **arguments, void *out, size_t size) {
-    Object *boxed = NULL;
-    if (!vsCall(method, owner, arguments, &boxed) || !boxed) return false;
-    const void *raw = vsManaged.object_unbox(boxed);
-    if (!raw) return false;
-    memcpy(out, raw, size);
-    return true;
+    return mgtManagedCallValue(&vsManaged, method, owner, arguments, out, size);
 }
 
 static bool vsGet(Object *owner, Field *field, void *out) {
@@ -404,17 +350,9 @@ static bool vsBindManaged(void) {
     Domain *domain = vsManaged.domain_get();
     if (!domain || !vsManaged.thread_current()) return false;
     const Image *unity = NULL, *game = NULL, *zenject = NULL, *phaser = NULL;
-    size_t count = 0;
-    const Assembly **assemblies = vsManaged.domain_get_assemblies(domain, &count);
-    for (size_t i = 0; assemblies && i < count; ++i) {
-        const Image *image = vsManaged.assembly_get_image(assemblies[i]);
-        const char *name = image ? vsManaged.image_get_name(image) : NULL;
-        if (!name) continue;
-        if (!strcmp(name, "UnityEngine.CoreModule.dll")) unity = image;
-        else if (!strcmp(name, "VampireSurvivors.Runtime.dll")) game = image;
-        else if (!strcmp(name, "Zenject.dll")) zenject = image;
-        else if (!strcmp(name, "PhaserPort.dll")) phaser = image;
-    }
+    const Image *images[4] = {0};
+    mgtManagedImages(&vsManaged, domain, (const char *[]){"UnityEngine.CoreModule.dll", "VampireSurvivors.Runtime.dll", "Zenject.dll", "PhaserPort.dll"}, images, 4);
+    unity = images[0]; game = images[1]; zenject = images[2]; phaser = images[3];
     if (!unity || !game || !zenject) return false;
     vsGameImage = game;
 #define X(member, image, space, name) vsClass.member = image ? vsManaged.class_from_name(image, space, name) : NULL;

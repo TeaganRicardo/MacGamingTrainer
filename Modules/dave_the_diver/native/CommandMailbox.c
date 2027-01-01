@@ -17,27 +17,19 @@
 EXPORT void MGTDaveUpdate(void);
 
 #include "MailboxLeaseEvents.h"
+#include "MailboxMainQueueDemand.h"
 
 static void dave_request_update(void);
 static MGTLeaseWatch dave_watch = {.enqueue = dave_request_update};
 static MGTLeaseProducer dave_queued_producer;
-static atomic_bool dave_wake_queued, dave_unity_started;
-
-static void dave_drain_async(void *context) {
-    (void)context;
-    atomic_store_explicit(&dave_wake_queued, false, memory_order_release);
-    MGTDaveUpdate();
-}
+static MGTMainQueueDemand dave_demand = {.update = MGTDaveUpdate};
 
 static void dave_request_update(void) {
-    if (!atomic_load_explicit(&dave_unity_started, memory_order_acquire)) return;
-    if (!atomic_exchange_explicit(&dave_wake_queued, true, memory_order_acq_rel))
-        dispatch_async_f(dispatch_get_main_queue(), NULL, dave_drain_async);
+    mgtMainQueueDemandRequest(&dave_demand);
 }
 
 static void dave_rendezvous_queued(uint32_t peer_pid) {
     dave_queued_producer = mgtLeaseProducer(peer_pid);
-    // Only enqueue; never inline-drain the rendezvous work mutex.
     dave_request_update();
 }
 
@@ -53,6 +45,7 @@ typedef struct {
     uint64_t hi, lo;
 } MailboxLease;
 #include "MailboxConsumer.h"
+#include "MailboxWatchedInstall.h"
 
 #include "DaveControls.h"
 
@@ -77,25 +70,12 @@ static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *requ
 
 static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64_t lo,
                                           uint32_t owner, char *output, size_t size) {
-    int rc = mgtMailboxBeginInstall(output, size);
-    if (rc) {
-        close(fd);
-        if (wake >= 0) close(wake);
-        return rc;
-    }
-    MGTMailboxSlot *slot = NULL;
-    rc = mgtMailboxMapSlotFd(fd, hi, lo, owner, &slot, output, size);
-    if (rc) {
-        if (wake >= 0) close(wake);
-        return rc;
-    }
-    installing = 1;
-    MailboxLease candidate = {slot, hi, lo};
+    MailboxLease candidate;
     MGTLeaseProducer owner_identity = dave_queued_producer;
     MGTLeaseEvents watch = {0};
-    if (owner_identity.pid != owner || !mgtLeasePrepare(&dave_watch, wake, owner_identity, &watch))
-        return mgtMailboxFinishRendezvousInstall(&candidate, wake,
-            failure(output, size, INSTALL_FAILURE, "Cannot watch the authenticated mailbox producer lifetime"), owner);
+    int rc = mgtMailboxPrepareWatchedInstall(fd, wake, hi, lo, owner, output, size,
+        &dave_watch, owner_identity, &candidate, &watch, "Cannot watch the authenticated mailbox producer lifetime");
+    if (rc) return rc;
     if (!resetForWorker(mgtMailboxRetirableObservation(&active_lease))) {
         process_tainted = 1;
         mgtLeaseRetire(&dave_watch);
@@ -105,7 +85,7 @@ static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64
     int installed = mgtMailboxFinishRendezvousInstall(&candidate, wake, 0, owner);
     if (installed == 0) {
         if (!mgtLeaseActivate(&dave_watch, watch, owner_identity))
-            (void)mgt_mailbox_close(slot, hi, lo);
+            (void)mgt_mailbox_close(candidate.slot, hi, lo);
     } else mgtLeaseDiscard(watch, true);
     return installed;
 }
@@ -160,11 +140,11 @@ EXPORT int MGTDaveStart(const char *path, DaveRuntime api, char *diagnostic, siz
     if (mgtVerifyMainExecutable(diagnostic, size)) return INSTALL_FAILURE;
     runtime = api;
     // Arm the main-queue demand before the rendezvous listener can publish work.
-    atomic_store_explicit(&dave_unity_started, true, memory_order_release);
+    atomic_store_explicit(&dave_demand.started, true, memory_order_release);
     int rc = mgtRdvStart(path, diagnostic, size);
     if (rc) {
         runtime = (DaveRuntime){0};
-        atomic_store_explicit(&dave_unity_started, false, memory_order_release);
+        atomic_store_explicit(&dave_demand.started, false, memory_order_release);
     } else {
         unityStarted = true;
         daveSyncMaintenanceTimer();

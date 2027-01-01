@@ -99,7 +99,7 @@ static bool classAssignable(Class *base, Class *type) {
     while (type && type != base) type = type->parent;
     return type != NULL;
 }
-static int classRank(Class *type) { return type->stride ? 1 : 0; }
+static uint32_t classRank(const Class *type) { return type->stride ? 1 : 0; }
 static Class *classElement(Class *type) { return type->element; }
 static Field *nextField(Class *type, void **cursor) {
     Field *field = type->fields ? type->fields + (uintptr_t)*cursor : NULL;
@@ -146,7 +146,7 @@ static Object *invoke(const Method *method, void *owner, void **arguments, Excep
 static void *unbox(Object *object) { return object->cells; }
 static uint32_t arrayLength(Object *array) { return (uint32_t)array->cells[ARRAY_LENGTH].whole; }
 static uint32_t arrayHeader(void) { return offsetof(Object, cells[ARRAY_ITEMS]); }
-static int arrayStride(Class *type) { return type->stride; }
+static int32_t arrayStride(const Class *type) { return type->stride; }
 static Class *classNamed(const Image *image, const char *space, const char *name) {
     (void)image; (void)space;
     Class *const known[] = {&prizeEnum, &weaponEnum, &itemEnum};

@@ -8,38 +8,18 @@
 #include "DaveManaged.h"
 
 static bool resolve(void *image) {
-#define BIND(name) if (!(engine.name = dlsym(image, "il2cpp_" #name))) return false
-    BIND(domain_get);
-    BIND(domain_get_assemblies);
-    BIND(assembly_get_image);
-    BIND(image_get_name);
+    if (!mgtManagedResolveCommon(&engine, image)) return false;
+#define BIND(name) MGT_MANAGED_BIND(&engine, image, name)
     BIND(get_corlib);
-    BIND(class_from_name);
     engine.class_get_nested_types = dlsym(image, "il2cpp_class_get_nested_types");
     engine.class_get_name = dlsym(image, "il2cpp_class_get_name");
-    BIND(class_get_methods);
     BIND(class_get_type);
-    BIND(class_from_type);
     engine.type_is_byref = dlsym(image, "il2cpp_type_is_byref");
-    BIND(method_get_name);
-    BIND(method_get_flags);
-    BIND(method_is_generic);
-    BIND(method_get_param_count);
-    BIND(method_get_param);
-    BIND(method_get_return_type);
     BIND(type_get_object);
-    BIND(runtime_invoke);
-    BIND(object_unbox);
-    BIND(class_get_field_from_name);
     engine.field_get_offset = dlsym(image, "il2cpp_field_get_offset");
-    BIND(field_get_type);
-    BIND(field_static_get_value);
     BIND(class_get_parent);
     BIND(field_get_value_object);
     engine.field_set_value = dlsym(image, "il2cpp_field_set_value");
-    BIND(object_get_class);
-    BIND(class_is_assignable_from);
-    BIND(thread_current);
 #undef BIND
     return true;
 }
@@ -56,15 +36,9 @@ static bool bindDive(char *error, size_t size) {
     if (!domain) return false;
     const Image *core = engine.get_corlib(), *unity = NULL, *game = NULL;
     if (!core || !engine.thread_current()) return false;
-    size_t count = 0;
-    const Assembly **assemblies = engine.domain_get_assemblies(domain, &count);
-    for (size_t i = 0; assemblies && i < count; i++) {
-        const Image *image = engine.assembly_get_image(assemblies[i]);
-        const char *name = image ? engine.image_get_name(image) : NULL;
-        if (!name) continue;
-        if (!strcmp(name, "UnityEngine.CoreModule.dll")) unity = image;
-        if (!strcmp(name, "Assembly-CSharp.dll")) game = image;
-    }
+    const Image *images[2] = {0};
+    mgtManagedImages(&engine, domain, (const char *[]){"UnityEngine.CoreModule.dll", "Assembly-CSharp.dll"}, images, 2);
+    unity = images[0]; game = images[1];
     if (!unity || !game) return false;
     Class *object = engine.class_from_name(unity, "UnityEngine", "Object");
     Class *behaviour = engine.class_from_name(unity, "UnityEngine", "Behaviour");

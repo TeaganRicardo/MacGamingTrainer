@@ -26,7 +26,7 @@ static MailboxLease active_lease;
 static _Atomic int process_tainted;
 static int in_pump;
 static struct { atomic_uint_fast64_t activeEpoch; } mahjong_watch;
-static atomic_bool mahjong_unity_started;
+static struct { atomic_bool started; } mahjong_demand;
 extern void mahjong_request_update(void);
 extern int pthread_main_np(void);
 extern bool mgtLeaseLost(void*);

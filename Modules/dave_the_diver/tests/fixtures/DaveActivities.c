@@ -205,7 +205,7 @@ static Object *dispatch(const Method *m, void *instance, void **args, Exception 
 }
 
 static void prepare(void) {
-    engine = (Engine){.runtime_invoke = dispatch, .object_unbox = unbox,
+    engine = (MGTManagedApi){.runtime_invoke = dispatch, .object_unbox = unbox,
         .object_get_class = objectClass, .class_from_type = classFromType, .class_get_type = typeOf,
         .type_get_object = boxedType, .class_get_methods = methods, .class_get_parent = parent,
         .method_get_param = parameter, .method_get_return_type = result, .method_get_param_count = arity,
