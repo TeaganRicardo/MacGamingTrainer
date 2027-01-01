@@ -133,7 +133,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
 
         /// A number the editor can show and write back. Anything else stays as it is.
         func numeric(_ record: SaveObject, _ key: String) -> Int? {
-            guard let slot = record[key] as? Int, let n = storage[slot], CFGetTypeID(n) != CFBooleanGetTypeID(),
+            guard let slot = record[key] as? Int, let n = storage[slot], saveBool(n) == nil,
                   let value = Self.whole(n), value >= 0 else { return nil }
             return slot
         }
