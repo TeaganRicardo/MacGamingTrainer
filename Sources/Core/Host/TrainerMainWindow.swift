@@ -73,17 +73,11 @@ private struct TrainerCompactGameTitle: View {
     let game: TrainerGameContext
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(game.descriptor.displayName)
-                .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(game.descriptor.displayName)
-            TrainerHostSidebarSectionStack(feedback: game.feedback, diagnostics: game.services.diagnostics) {
-                EmptyView()
-            }
-            .environment(\.trainerGamePageVisibility, game.pageVisibility)
-        }
-        .padding(.leading, 20)
+        Text(game.descriptor.displayName)
+            .font(.headline)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(game.descriptor.displayName)
+            .padding(.leading, 20)
     }
 }
