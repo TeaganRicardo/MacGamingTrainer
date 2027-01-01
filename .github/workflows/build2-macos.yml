@@ -48,15 +48,15 @@ jobs:
           echo "Experiment source $(git rev-parse HEAD) tree $(git show -s --format=%T HEAD)"
           tool="$(bash Tools/BuildSupport/run.sh --tool-path)"
           echo "MGT_BUILD_TOOL=$tool" >> "$GITHUB_ENV"
-      - name: Compare flattened and static storage Worker builds
+      - name: Compare seven flattened and partitioned Workers
         run: |
           set -euo pipefail
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           "$MGT_BUILD_TOOL" experiment-worker-storage "$work/trials" 2>&1 | tee "$RUNNER_TEMP/worker-storage-experiment.log"
           grep '^MGT_STORAGE_SDK_BUILD_TOTAL ' "$RUNNER_TEMP/worker-storage-experiment.log" | tee -a "$GITHUB_STEP_SUMMARY"
-          test "$(grep -c '^MGT_STORAGE_SDK_BUILD_TOTAL ' "$RUNNER_TEMP/worker-storage-experiment.log")" = 4
-          test "$(grep -c '^MGT_STORAGE_SDK_SHARED ' "$RUNNER_TEMP/worker-storage-experiment.log")" = 2
+          test "$(grep -c '^MGT_STORAGE_SDK_BUILD_TOTAL ' "$RUNNER_TEMP/worker-storage-experiment.log")" = 2
+          test "$(grep -c '^MGT_STORAGE_SDK_SHARED ' "$RUNNER_TEMP/worker-storage-experiment.log")" = 1
   scope:
     if: ${{ !(github.event_name == 'workflow_dispatch' && github.ref_name == 'dot/2440-worker-sdk-experiment') && (github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
     runs-on: ubuntu-latest

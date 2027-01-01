@@ -54,8 +54,14 @@ enum DirectWorkers {
 
         static func build(root: URL, directory: URL, compiler: String, target: String, sdk: String) throws -> StorageSDK {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-            let sources = [MGTProductInputPaths.storageJSON, MGTProductInputPaths.storageFiles]
-                .map { root.appendingPathComponent($0) }
+            let sources = [
+                MGTProductInputPaths.storageJSON, MGTProductInputPaths.storageFiles,
+                "Sources/Backend/State/BackendLogTail.swift",
+                "Sources/Backend/State/SteamBundleInstall.swift",
+                "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+                "Sources/Backend/Mailbox/LuaLiteral.swift",
+                "Sources/Backend/State/AtomicFilePublication.swift",
+            ].map { root.appendingPathComponent($0) }
             let result = StorageSDK(directory: directory, compiler: compiler, target: target, sdk: sdk, sources: Set(sources))
             let module = directory.appendingPathComponent("TrainerBackendCore.swiftmodule")
             let flags = [
@@ -64,7 +70,7 @@ enum DirectWorkers {
                 "-O", "-whole-module-optimization", "-emit-library", "-static", "-emit-module",
                 "-emit-module-path", module.path, "-o", result.archive.path,
             ]
-            FileHandle.standardError.write(Data("MGT_STORAGE_SDK_COMPILER phase=shared\n".utf8))
+            FileHandle.standardError.write(Data("MGT_STORAGE_SDK_COMPILER phase=shared sources=\(sources.count)\n".utf8))
             try BuildIO.run(["/usr/bin/time", "-lp", compiler] + flags + sources.map(\.path),
                             env: compilerEnvironment(sdk: sdk))
             return result
@@ -154,7 +160,17 @@ enum DirectWorkers {
                     throw BuildToolError("Storage SDK experiment requires the exact shared source and optimized compiler variant")
                 }
                 sources.removeAll { storageSDK.sources.contains($0) }
-                binding += workerStorageAliases
+                binding += workerStorageAliases + """
+
+                typealias BackendLogTail<Event: Sendable> = TrainerBackendCore.BackendLogTail<Event>
+                typealias SteamBundleInstall = TrainerBackendCore.SteamBundleInstall
+                typealias RegularFileIdentity = TrainerBackendCore.RegularFileIdentity
+                typealias ExecutableUUIDProof = TrainerBackendCore.ExecutableUUIDProof
+                typealias TrainerTargetExecutable = TrainerBackendCore.TrainerTargetExecutable
+                typealias LuaLiteral = TrainerBackendCore.LuaLiteral
+                typealias AtomicFilePublication = TrainerBackendCore.AtomicFilePublication
+
+                """
             }
             let generated = directory.appendingPathComponent("WorkerBinding.swift")
             try Data(binding.utf8).write(to: generated)

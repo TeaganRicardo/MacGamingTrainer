@@ -15,7 +15,9 @@ enum WorkerStorageExperiment {
         let root = BuildIO.root
         let output = URL(fileURLWithPath: path).standardizedFileURL
         let selected = Array(arguments.dropFirst())
-        let ids = selected.isEmpty ? ["dave_the_diver", "vampire_survivors"] : selected
+        let ids = selected.isEmpty
+            ? ["dave_the_diver", "vampire_survivors", "deadcells", "lies_of_p", "demonic_mahjong", "hades", "hades2"]
+            : selected
         guard Set(ids).count == ids.count, ids.count >= 2 else {
             throw BuildToolError("Select at least two distinct modules")
         }
@@ -44,47 +46,43 @@ enum WorkerStorageExperiment {
         }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
 
-        for round in 1...2 {
-            let order = round == 1 ? ids : Array(ids.reversed())
-            let variants = round == 1 ? ["baseline", "partitioned"] : ["partitioned", "baseline"]
-            for variant in variants {
-                let directory = output.appendingPathComponent("round-\(round)-\(variant)")
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-                log("MGT_STORAGE_SDK_TRIAL round=\(round) variant=\(variant) modules=\(order.joined(separator: ","))")
-                let start = ProcessInfo.processInfo.systemUptime
-                let storage: DirectWorkers.StorageSDK?
-                if variant == "partitioned" {
-                    let started = ProcessInfo.processInfo.systemUptime
-                    storage = try .build(root: root, directory: directory.appendingPathComponent("storage-sdk"),
-                                         compiler: compiler, target: target, sdk: sdk)
-                    log("MGT_STORAGE_SDK_SHARED round=\(round) seconds=\(ProcessInfo.processInfo.systemUptime - started)")
-                } else {
-                    storage = nil
-                }
-                for id in order {
-                    let module = root.appendingPathComponent("Modules/\(id)")
-                    let pack = directory.appendingPathComponent("\(id).pack")
-                    log("MGT_STORAGE_SDK_PACK round=\(round) variant=\(variant) id=\(id)")
-                    let started = ProcessInfo.processInfo.systemUptime
-                    _ = try BuildPackBuilder.buildPack(
-                        moduleDirectory: module, outputDirectory: pack, compiler: compiler,
-                        requestedArchitectures: [architecture], clang: nil, sdk: sdk,
-                        requestedMinimumMacOS: minimum, skipSign: false, storageSDK: storage, measureWorker: true
-                    )
-                    log("MGT_STORAGE_SDK_PACK_BUILD round=\(round) variant=\(variant) id=\(id) seconds=\(ProcessInfo.processInfo.systemUptime - started)")
-                }
-                let elapsed = ProcessInfo.processInfo.systemUptime - start
-                log("MGT_STORAGE_SDK_BUILD_TOTAL round=\(round) variant=\(variant) seconds=\(elapsed)")
-                // Keep verification outside compilation totals; both graphs
-                // must produce a source-verified signed Pack and hello peer.
-                for id in order {
-                    let module = root.appendingPathComponent("Modules/\(id)")
-                    let pack = directory.appendingPathComponent("\(id).pack")
-                    let archive = directory.appendingPathComponent("\(id).zip")
-                    try BuildPackArtifact.verify([pack.path, "--module-dir", module.path,
-                                                  "--archive", archive.path, "--linked-sdk", sdkVersion,
-                                                  "--minimum-macos", minimum, "--probe-local-worker"])
-                }
+        for variant in ["baseline", "partitioned"] {
+            let directory = output.appendingPathComponent("round-1-\(variant)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            log("MGT_STORAGE_SDK_TRIAL round=1 variant=\(variant) modules=\(ids.joined(separator: ","))")
+            let start = ProcessInfo.processInfo.systemUptime
+            let storage: DirectWorkers.StorageSDK?
+            if variant == "partitioned" {
+                let started = ProcessInfo.processInfo.systemUptime
+                storage = try .build(root: root, directory: directory.appendingPathComponent("storage-sdk"),
+                                     compiler: compiler, target: target, sdk: sdk)
+                log("MGT_STORAGE_SDK_SHARED round=1 seconds=\(ProcessInfo.processInfo.systemUptime - started)")
+            } else {
+                storage = nil
+            }
+            for id in ids {
+                let module = root.appendingPathComponent("Modules/\(id)")
+                let pack = directory.appendingPathComponent("\(id).pack")
+                log("MGT_STORAGE_SDK_PACK round=1 variant=\(variant) id=\(id)")
+                let started = ProcessInfo.processInfo.systemUptime
+                _ = try BuildPackBuilder.buildPack(
+                    moduleDirectory: module, outputDirectory: pack, compiler: compiler,
+                    requestedArchitectures: [architecture], clang: nil, sdk: sdk,
+                    requestedMinimumMacOS: minimum, skipSign: false, storageSDK: storage, measureWorker: true
+                )
+                log("MGT_STORAGE_SDK_PACK_BUILD round=1 variant=\(variant) id=\(id) seconds=\(ProcessInfo.processInfo.systemUptime - started)")
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            log("MGT_STORAGE_SDK_BUILD_TOTAL round=1 variant=\(variant) seconds=\(elapsed)")
+            // Keep verification outside compilation totals; both graphs
+            // must produce a source-verified signed Pack and hello peer.
+            for id in ids {
+                let module = root.appendingPathComponent("Modules/\(id)")
+                let pack = directory.appendingPathComponent("\(id).pack")
+                let archive = directory.appendingPathComponent("\(id).zip")
+                try BuildPackArtifact.verify([pack.path, "--module-dir", module.path,
+                                              "--archive", archive.path, "--linked-sdk", sdkVersion,
+                                              "--minimum-macos", minimum, "--probe-local-worker"])
             }
         }
     }

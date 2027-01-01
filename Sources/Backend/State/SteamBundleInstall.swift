@@ -8,27 +8,27 @@ import MachO.dyld.utils
 /// An explicit process selection wins. Otherwise prefer the library advertising
 /// this app, then the first complete bundle. A fallback path is not proof that
 /// the game is installed; the adapter inspects the selected build.
-struct SteamBundleInstall {
-    let bundle: URL
-    let executable: URL
-    let manifest: URL
+package struct SteamBundleInstall {
+    package let bundle: URL
+    package let executable: URL
+    package let manifest: URL
     /// True only for an opted-in discovery of exactly one complete installed
     /// bundle. An explicit process selection or a fallback path is not this
     /// proof; callers still verify their supported image before using it.
-    private(set) var uniqueInstallation = false
+    package private(set) var uniqueInstallation = false
 
-    init(bundle: URL, executable: URL, manifest: URL) {
+    package init(bundle: URL, executable: URL, manifest: URL) {
         self.bundle = bundle
         self.executable = executable
         self.manifest = manifest
     }
 
-    static func metadata(at url: URL) -> [String: Any] {
+    package static func metadata(at url: URL) -> [String: Any] {
         let parsed = SteamKeyValues.read(url)
         return (parsed["appstate"]?.section ?? parsed).dictionary
     }
 
-    static func resolve(
+    package static func resolve(
         home: URL, appID: String, directory: String, appName: String, executableName: String,
         bundleID: String? = nil, selectedBundle: URL? = nil, selectedExecutable: URL? = nil,
         verifyUniqueness: Bool = false
@@ -122,7 +122,7 @@ struct SteamBundleInstall {
 
     /// A file in the folder of a game that ships no application bundle, from the
     /// first library that holds it. Without one, its place in the default library.
-    static func file(_ name: String, home: URL, appID: String, directory: String) -> URL {
+    package static func file(_ name: String, home: URL, appID: String, directory: String) -> URL {
         let root = steamRoot(home)
         for (folder, _) in gameFolders(manifests(root: root, appID: appID), directory: directory) {
             let candidate = folder.appendingPathComponent(name)
@@ -134,7 +134,7 @@ struct SteamBundleInstall {
     /// The same Steam candidate folders, but for a stopped standalone game
     /// that may be wrapped in an app as allowed by TrainerTargetExecutable.
     /// Do not return a conventional fallback, or choose between launches.
-    static func uniqueExecutable(_ name: String, home: URL, appID: String, directory: String) -> URL? {
+    package static func uniqueExecutable(_ name: String, home: URL, appID: String, directory: String) -> URL? {
         var found: URL?
         var identity: FileIdentity?
         var parent: FileIdentity?
@@ -223,7 +223,7 @@ struct SteamBundleInstall {
         (try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
     }
 
-    func matches(executableName: String, bundleID: String?) -> Bool {
+    package func matches(executableName: String, bundleID: String?) -> Bool {
         let plist = bundle.appendingPathComponent("Contents/Info.plist")
         guard (try? bundle.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
               (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
@@ -265,9 +265,9 @@ struct SteamBundleInstall {
 #if canImport(MachO)
 /// The legacy on-disk stamp is a contract. Keep its field order and units;
 /// current in-memory comparisons additionally distinguish changes in mode.
-struct RegularFileIdentity: Equatable {
-    let persistedStamp: String
-    let size: off_t
+package struct RegularFileIdentity: Equatable {
+    package let persistedStamp: String
+    package let size: off_t
     private let mode: mode_t
 
     private init?(_ info: stat) {
@@ -280,12 +280,12 @@ struct RegularFileIdentity: Equatable {
                           String(info.st_mtimespec.tv_sec), String(info.st_mtimespec.tv_nsec)].joined(separator: ":")
     }
 
-    static func at(_ url: URL) -> Self? {
+    package static func at(_ url: URL) -> Self? {
         var info = stat()
         return lstat(url.path, &info) == 0 ? Self(info) : nil
     }
 
-    static func of(_ fd: Int32) -> Self? {
+    package static func of(_ fd: Int32) -> Self? {
         var info = stat()
         return fstat(fd, &info) == 0 ? Self(info) : nil
     }
@@ -293,19 +293,19 @@ struct RegularFileIdentity: Equatable {
 
 /// The UUID is evidence about one regular file, not an identity for every copy.
 /// Read only the requested Mach-O executable slice, through the observed fd.
-struct ExecutableUUIDProof: Equatable {
-    let url: URL
-    let uuid: UUID
+package struct ExecutableUUIDProof: Equatable {
+    package let url: URL
+    package let uuid: UUID
     private let cpu: cpu_type_t
     private let identity: RegularFileIdentity
 
     private static func canonical(_ url: URL) -> URL { url.resolvingSymlinksInPath().standardizedFileURL }
 
-    func isCurrent(at requested: URL) -> Bool {
+    package func isCurrent(at requested: URL) -> Bool {
         Self.canonical(requested) == url && RegularFileIdentity.at(url) == identity
     }
 
-    static func read(_ requested: URL, cpu: cpu_type_t, reusing previous: Self? = nil) -> Self? {
+    package static func read(_ requested: URL, cpu: cpu_type_t, reusing previous: Self? = nil) -> Self? {
         let url = canonical(requested)
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
@@ -351,7 +351,7 @@ struct ExecutableUUIDProof: Equatable {
 }
 
 extension SteamBundleInstall {
-    func sliceUUID(cpu: cpu_type_t) -> String? {
+    package func sliceUUID(cpu: cpu_type_t) -> String? {
         ExecutableUUIDProof.read(executable, cpu: cpu)?.uuid.uuidString
     }
 }
