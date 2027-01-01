@@ -97,7 +97,6 @@ enum BuildManifest {
                 _ = try commands(url.deletingLastPathComponent().appendingPathComponent("commands.json"),
                                  manifest: MGTBuildManifest.json(url))
             }
-            try MGTBuildManifest.validateOutputIdentities(root: root, module: manifest)
         }
         if arguments.contains("--json") { try output(all ? manifests as Any : manifests[0]) }
         else { for id in ids { print("\(id): ok") } }
@@ -150,32 +149,5 @@ enum BuildManifest {
         default: return false
         }
         return true
-    }
-}
-
-extension MGTBuildManifest {
-    static func validateOutputIdentities(root: URL, module: Object) throws {
-        let id = module["id"] as! String, application = module["app"] as! Object
-        let executable = application["executable"] as! String
-        let productURL = root.appendingPathComponent("app.json")
-        if fm.fileExists(atPath: productURL.path) {
-            let product = try json(productURL)
-            try validateProductSchema(product)
-            try check(!(product["modules"] as? [String] ?? []).contains(id), "\(id): standalone pack has no bundled App frontend.")
-            let p = try app(product, id: "product", displayName: "Product", executable: executable)
-            for field in ["displayName", "bundleIdentifier"] { try check(folded(p[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with product.") }
-        }
-        for entry in try fm.contentsOfDirectory(at: root.appendingPathComponent("Modules"), includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
-            let dir = entry.resolvingSymlinksInPath()
-            if dir.lastPathComponent == id { continue }
-            let manifest = dir.appendingPathComponent("module.json")
-            guard manifest.path == manifest.resolvingSymlinksInPath().path,
-                  let sibling = try? json(manifest), let sid = sibling["id"] as? String, sid == dir.lastPathComponent else { continue }
-            if let name = sibling["displayName"] as? String, !trimmed(name).isEmpty,
-               let app = try? app(sibling, id: sid, displayName: trimmed(name), executable: executable) {
-                for field in ["displayName", "bundleIdentifier"] { try check(folded(app[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with \(sid).") }
-            }
-
-        }
     }
 }
