@@ -98,7 +98,8 @@ offline_eligible() {
     Modules/hades2/tests/test_hades2_worker_reads.py|\
     Modules/hades2/tests/test_hades2_worker_save_selection.py|\
     Modules/hades2/tests/test_hades2_worker_settings_oracle.py|\
-    Modules/lies_of_p/tests/test_lies_of_p_save.py)
+    Modules/lies_of_p/tests/test_lies_of_p_save.py|\
+    Modules/vampire_survivors/tests/test_vampire_survivors_offline_saves.py)
       # A required numeric journey always stays in the foreground.
       contract="$(native_contract "$1")" || exit 2
       [ -z "$contract" ] ;;

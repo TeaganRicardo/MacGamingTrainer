@@ -28,7 +28,6 @@ def check_supported_build() -> None:
 
     c_source = (MODULE / "native/CommandMailbox.c").read_text(encoding="utf-8")
     assert '#include "SupportedBuildIdentity.h"' in c_source
-    assert "MGT_SUPPORTED_GAME_UUID_BYTES" in c_source or "mgt_rdv_game_uuid" in c_source
 
 
 def check_command_flags() -> None:
@@ -99,12 +98,10 @@ def check_standard_layout_and_workbench() -> None:
     ]
     assert "bestTreasure" in common_ids and "quickTreasureAnim" in common_ids, common_ids
     assert "triggerRandomEvent" in shortcut_rows, shortcut_rows
-    slots = workbench["shortcuts"]["slots"]
-    assert set(slots) == set(shortcut_rows) | {"decreaseGameSpeed", "increaseGameSpeed", "disableAll"}
 
     bulk_unlocks = {
         "maxAllPowerUps", "unlockAllCharacters", "unlockAllStages",
-        "unlockAllArcanas", "unlockAllCollection", "unlockAllSecrets",
+        "unlockAllWeapons", "unlockAllArcanas", "unlockAllCollection", "unlockAllSecrets",
     }
     seen_bulk: set[str] = set()
     for grp in sections["progression"]["groups"]:

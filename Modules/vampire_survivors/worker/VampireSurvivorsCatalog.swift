@@ -1,8 +1,7 @@
 import Foundation
 
-/// Game-owned catalog extracted from installed Vampire Survivors 1.17.129
-/// resources (`resources.assets` + `I2Languages`). Supplies authentic official
-/// EN and zh-CN names, descriptions, and max ranks without duplicating texts.
+/// The game's own names, descriptions and limits in English and Chinese, from
+/// the installed 1.17.129 resources.
 struct VampireSurvivorsCatalog: Decodable {
     struct Entry: Decodable {
         let en: String
@@ -12,8 +11,6 @@ struct VampireSurvivorsCatalog: Decodable {
         let kind: String?
         let maxLevel: Int?
         let maxRank: Int?
-        let special: Bool?
-        let darkana: Bool?
 
         func name(for language: String) -> String {
             language == "zh-CN" ? (zhCN.isEmpty ? en : zhCN) : (en.isEmpty ? zhCN : en)
@@ -48,8 +45,36 @@ struct VampireSurvivorsCatalog: Decodable {
         return try JSONDecoder().decode(Self.self, from: Data(contentsOf: url))
     }
 
-    func powerUpMaxRank(_ id: String) -> Int {
-        powerups[id]?.maxRank ?? 5
+    func powerUpMaxRank(_ id: String) -> Int { powerups[id]?.maxRank ?? 0 }
+
+    /// The most levels any weapon or passive has.
+    var highestLevel: Int { weapons.values.compactMap(\.maxLevel).max() ?? 1 }
+
+    static let unlockCategories = ["characters", "stages", "weapons", "arcanas", "secrets", "collection"]
+
+    func unlockable(_ category: String) -> [String: Entry]? {
+        switch category {
+        case "characters": characters
+        case "stages": stages
+        case "weapons", "collection": weapons
+        case "arcanas": arcanas
+        case "secrets": secrets
+        default: nil
+        }
+    }
+
+    /// Every list the page shares between its pickers.
+    var lists: [String: [WorkbenchState.Choice]] {
+        func plain(_ entries: [String: Entry]) -> [WorkbenchState.Choice] {
+            entries.keys.sorted().map { .init(id: $0, names: entries[$0]?.names, help: entries[$0]?.help) }
+        }
+        return [
+            "equipment": weapons.keys.sorted().map(weaponChoice),
+            "arcanas": arcanas.keys.sorted { (Int($0) ?? 0, $0) < (Int($1) ?? 0, $1) }.map(arcanaChoice),
+            "characters": plain(characters), "stages": plain(stages), "secrets": plain(secrets),
+            "powerUps": plain(powerups),
+            "pickups": Self.curatedPickupIDs.map(pickupChoice), "events": Self.curatedEventIDs.map(eventChoice),
+        ]
     }
 
     func powerUpName(_ id: String, language: String) -> String {
@@ -64,7 +89,7 @@ struct VampireSurvivorsCatalog: Decodable {
         weapons[id]?.names ?? ["en": id, "zh-CN": id]
     }
 
-    func weaponChoice(_ id: String, detail: [WorkbenchState.Text]? = nil) -> WorkbenchState.Choice {
+    func weaponChoice(_ id: String) -> WorkbenchState.Choice {
         let entry = weapons[id]
         let section: WorkbenchState.Text
         switch entry?.kind {
@@ -73,21 +98,14 @@ struct VampireSurvivorsCatalog: Decodable {
         default: section = .init("vampireSurvivors.section.weapons")
         }
         return .init(id: id, names: entry?.names ?? ["en": id, "zh-CN": id],
-                     detail: detail, help: entry?.help, section: section)
+                     help: entry?.help, section: section)
     }
 
-    func arcanaChoice(_ id: String, detail: [WorkbenchState.Text]? = nil) -> WorkbenchState.Choice {
+    func arcanaChoice(_ id: String) -> WorkbenchState.Choice {
         let entry = arcanas[id]
-        let sectionKey: String
-        if entry?.kind == "darkana" || entry?.darkana == true {
-            sectionKey = "vampireSurvivors.section.darkanas"
-        } else if entry?.kind == "survarot" {
-            sectionKey = "vampireSurvivors.section.survarots"
-        } else {
-            sectionKey = "vampireSurvivors.section.arcanas"
-        }
+        let sectionKey = "vampireSurvivors.section." + (entry?.kind == "darkana" ? "darkanas" : "arcanas")
         return .init(id: id, names: entry?.names ?? ["en": id, "zh-CN": id],
-                     detail: detail, help: entry?.help, section: .init(sectionKey))
+                     help: entry?.help, section: .init(sectionKey))
     }
 
     func pickupChoice(_ id: String) -> WorkbenchState.Choice {

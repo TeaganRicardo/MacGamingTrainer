@@ -1,10 +1,8 @@
 #ifndef MGT_VS_SPEED_H
 #define MGT_VS_SPEED_H
-#include "MailboxProtocol.h"
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 
 /* Composes the trainer's Game Speed coefficient (10%..500%) over Unity's
  * Time.timeScale while preserving native SpeedupManager and pause (0.0f). */
@@ -139,21 +137,6 @@ static inline VSSpeedOutcome vsChangeSpeed(VSSpeed *speed, int32_t points, int32
     vsGameSpeedSet(speed, stock);
     *hasActual = vsActualSpeed(speed, actual);
     return *hasActual && *actual == points ? VS_SPEED_CONFIRMED : VS_SPEED_UNCONFIRMED;
-}
-
-static inline bool vsParseSpeedPacket(const unsigned char *source, size_t length, int32_t *points) {
-    const char prefix[] = "speed:";
-    size_t offset = sizeof(prefix) - 1;
-    if (length < offset + 2 || length > offset + 3 || memcmp(source, prefix, offset)) return false;
-    int32_t value = 0;
-    for (size_t i = offset; i < length; ++i) {
-        unsigned char c = source[i];
-        if (c < '0' || c > '9') return false;
-        value = value * 10 + (c - '0');
-    }
-    if (value < VS_SPEED_MIN_POINTS || value > VS_SPEED_MAX_POINTS) return false;
-    *points = value;
-    return true;
 }
 
 #endif

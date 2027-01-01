@@ -29,8 +29,7 @@ hashes are recorded in [installed_source_hashes.json](installed_source_hashes.js
 - Checksum verified read-only against the live `SaveData` file:
   `SaveUtils::ComputeHash` / `SaveUtils::GenerateChecksum` (`0x79867d8`, `0x7986864`)
   computes lowercase hex `SHA-256` over the UTF-8 JSON text with the `checksum`
-  value replaced by `""`. Confirmed bit-for-bit match against the installed
-  `SaveData` checksum (`7b82c6ca0cf89f2f5123cdace0319c5dc61fa16f7b0ac2eefe29ba07be86d2a4`).
+  value replaced by `""`. It matches the checksum of an installed `SaveData`.
 
 This record identifies installed files and static metadata only. No game launch,
 process attachment, code injection, or save write has been performed.

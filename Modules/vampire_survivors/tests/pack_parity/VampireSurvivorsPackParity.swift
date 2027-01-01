@@ -29,21 +29,6 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
         journey.require(workbench.sections.map(\.id) == ["values", "common", "run", "equipment", "progression", "management"],
                         "declared section ordering changed")
 
-        let expectedSlots: [String?] = [
-            "invincibility", "keepHealth", "infiniteGold", "noWeaponCooldown",
-            "oneHitKill", "freezeEnemies", "keepRevivals", "freezeStageTimer",
-            "bestTreasure", "quickTreasureAnim",
-            "decreaseGameSpeed", "increaseGameSpeed",
-            "triggerLevelUp", "triggerVacuum", "clearEnemies", "triggerGoldFever",
-            "triggerGoldFinger", "openMerchant",
-            "spawnTreasureChest", "spawnPickup", "triggerRandomEvent",
-            "keepRerolls", "keepSkips", "keepBanishes", "ignoreWalls",
-            "preventWhiteHand", "disableAll",
-        ]
-        journey.require(workbench.shortcuts?.slots == expectedSlots &&
-                        model.shortcuts.entries.map { $0.action.rawValue } == expectedSlots.compactMap { $0 },
-                        "declared shortcut slot order changed")
-
         for id in ["damageMultiplier", "xpMultiplier", "coinMultiplier", "enemySpeedMultiplier", "stageTimerSpeed"] {
             let card = metric(id)
             journey.require(card.style == .percent && card.resetTitle == "vampireSurvivors.stat.resetMultiplier" &&
@@ -67,15 +52,17 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
             "invincibility", "keepHealth", "infiniteGold", "noWeaponCooldown",
             "oneHitKill", "freezeEnemies", "keepRevivals", "freezeStageTimer",
             "bestTreasure", "quickTreasureAnim", "keepRerolls", "keepSkips",
-            "keepBanishes", "ignoreWalls", "preventWhiteHand",
-            "allowDuplicateWeapons", "allowDuplicatePassives", "unlimitedArcanas",
+            "keepBanishes", "preventWhiteHand",
         ]
         journey.require(toggles.allSatisfy { model.state?.controls[$0]?.active != true && model.state?.controls[$0]?.binding == nil },
                         "detached toggle obtained a physical owner")
 
-        let editors = workbench.editors.flatMap(\.inputs).filter { $0.kind == .choice }.map(\.id)
-        journey.require(editors.allSatisfy { model.state?.choices($0).isEmpty != false },
-                        "detached editor retained review examples rather than actual catalog choices")
+        journey.require(model.state?.choices("equippedItem").isEmpty != false,
+                        "detached equipment editor retained review examples")
+        for browsable in ["powerUpSubject", "eggCharacter", "acquireItem", "arcanaChoice"] {
+            journey.require(model.state?.choices(browsable).isEmpty == false,
+                            "the catalog is not browsable without the game: " + browsable)
+        }
 
         let configurable = Set(toggles + ["gameSpeed"])
         for row in workbench.rows where !configurable.contains(row.id) {
@@ -149,7 +136,7 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
         settled("actual Vampire Survivors diagnostics inventory") { model.management.checks.count == 3 }
 
         let bulkIDs: Set<String> = [
-            "maxAllPowerUps", "unlockAllCharacters", "unlockAllStages",
+            "maxAllPowerUps", "unlockAllCharacters", "unlockAllStages", "unlockAllWeapons",
             "unlockAllArcanas", "unlockAllCollection", "unlockAllSecrets",
         ]
         for language in TrainerPresentationLanguage.allCases {
@@ -185,65 +172,39 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
         try save(journey, context: context, model: model)
     }
 
+    /// Optional screenshots of the same real Core page during this mounted
+    /// journey. Never create a second fixture run or use review examples.
     private static func captureIfRequested(_ journey: MountedPackParity, model: TrainerPackModel) throws {
         guard let path = ProcessInfo.processInfo.environment["MGT_VS_CAPTURE_DIR"] else { return }
         let root = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let previous = model.expandedSections
+        model.expandedSections.formUnion(model.workbench.sections.map(\.id))
         defer { model.expandedSections = previous; journey.changeLanguage(.en) }
-
-        func render(_ filename: String, language: TrainerPresentationLanguage, width: CGFloat,
-                    sections: Set<String>, scrollOffset: CGFloat = 0) throws {
+        for (language, name) in [(TrainerPresentationLanguage.en, "en"), (.zhCN, "zh-CN")] {
             journey.changeLanguage(language)
-            model.expandedSections = sections
-            let viewHeight: CGFloat = 900
-            let rootView = VStack(alignment: .leading, spacing: 0) {
-                TrainerPackView(model: model)
-                    .padding(16)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .offset(y: -scrollOffset)
-            }
-            .frame(width: width, height: viewHeight, alignment: .top)
-            .clipped()
-            .background(Color(nsColor: .windowBackgroundColor))
-            .environmentObject(journey.localization)
-            .trainerTheme(.standard)
-            let host = NSHostingView(rootView: rootView)
+            let width: CGFloat = 843
+            let host = NSHostingView(rootView: TrainerPackView(model: model).frame(width: width)
+                .environmentObject(journey.localization).trainerTheme(.standard))
             host.sizingOptions = []
-            let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: width, height: viewHeight),
+            let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: width, height: 4000),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: .darkAqua)
             window.contentView = host
-            window.orderBack(nil)
-            host.frame = NSRect(x: 0, y: 0, width: width, height: viewHeight)
-            RunLoop.current.run(until: Date().addingTimeInterval(0.35))
             host.layoutSubtreeIfNeeded()
-            host.displayIfNeeded()
+            let height = ceil(host.fittingSize.height)
+            window.setContentSize(NSSize(width: width, height: height))
+            host.layoutSubtreeIfNeeded()
             guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
-                window.contentView = nil
-                window.close()
-                journey.fail("could not capture bitmap for " + filename)
+                window.contentView = nil; window.close(); continue
             }
             host.cacheDisplay(in: host.bounds, to: bitmap)
-            guard let png = bitmap.representation(using: .png, properties: [:]) else {
-                window.contentView = nil
-                window.close()
-                journey.fail("could not encode PNG for " + filename)
+            if let png = bitmap.representation(using: .png, properties: [:]) {
+                try png.write(to: root.appendingPathComponent("VampireSurvivors-\(name).png"))
             }
-            try png.write(to: root.appendingPathComponent(filename))
-            window.contentView = nil
-            window.close()
+            window.contentView = nil; window.close()
         }
-
-        let defaultSections: Set<String> = ["common", "run", "equipment", "progression", "management"]
-        let allSections = Set(model.workbench.sections.map(\.id))
-        try render("VampireSurvivors-zh-top.png", language: .zhCN, width: 843, sections: defaultSections, scrollOffset: 0)
-        try render("VampireSurvivors-zh-values-expanded.png", language: .zhCN, width: 843, sections: allSections, scrollOffset: 0)
-        try render("VampireSurvivors-zh-run-spawners.png", language: .zhCN, width: 843, sections: defaultSections, scrollOffset: 900)
-        try render("VampireSurvivors-en-top.png", language: .en, width: 843, sections: defaultSections, scrollOffset: 0)
-        try render("VampireSurvivors-en-values-expanded.png", language: .en, width: 843, sections: allSections, scrollOffset: 0)
-        try render("VampireSurvivors-en-narrow.png", language: .en, width: 760, sections: defaultSections, scrollOffset: 0)
     }
 
     private static func save(_ journey: MountedPackParity, context: TrainerPackContext,

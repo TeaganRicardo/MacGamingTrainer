@@ -41,6 +41,12 @@ LIVE_STAT_PERCENT_BOUNDS = {
     "defang": (0, 100, "absoluteProbability", None),
 }
 
+NEUTRAL_SETTINGS = {row[3]: 100 for row in REUSABLE_PERCENT_CONTROLS} | dict.fromkeys((
+    "invincibility", "keepHealth", "infiniteGold", "noWeaponCooldown", "oneHitKill", "freezeEnemies",
+    "keepRevivals", "freezeStageTimer", "bestTreasure", "quickTreasureAnim", "keepRerolls", "keepSkips",
+    "keepBanishes", "preventWhiteHand",
+), False)
+
 EXPECTED_COUNTS = {
     "acquireLevel", "adventureStars", "amount", "armor", "banishes", "charm",
     "coins", "eggAddCount", "equippedLevel", "health", "level", "maxHealth",
@@ -192,8 +198,9 @@ def check_launch_and_session_receipt(root: Path, binary: Path, pack_manifest: Pa
         {"id": "profileSave", "command": "save_profile", "params": {"name": "Fixture Preset", "shortcuts": shortcuts}},
         {"id": "profileList", "command": "list_profiles"},
         {"id": "speedDetach", "command": "local_disconnect"},
-        {"id": "speedRestored", "command": "restore_settings", "params": {"speedPoints": 125}},
-        {"id": "invalidRestore", "command": "restore_settings", "params": {"speedPoints": 501}},
+        {"id": "speedRestored", "command": "restore_settings", "params": {**NEUTRAL_SETTINGS, "speedPoints": 125}},
+        {"id": "invalidRestore", "command": "restore_settings", "params": {**NEUTRAL_SETTINGS, "speedPoints": 501}},
+        {"id": "partialRestore", "command": "restore_settings", "params": {"speedPoints": 125}},
         {"id": "localDisable", "command": "local_disable_all"},
         {"id": "disableAllOffline", "command": "disable_all"},
         {"id": "speedAfter", "command": "status"},
@@ -209,7 +216,7 @@ def check_launch_and_session_receipt(root: Path, binary: Path, pack_manifest: Pa
 
     assert results["rejected"]["error"]["code"] == "invalid_request", results["rejected"]
     diag = assert_diagnostic_report(results["diagnostics"])
-    assert [row["id"] for row in diag["checks"]] == ["build", "signature", "profiles"], diag["checks"]
+    assert [row["id"] for row in diag["checks"]] == ["game", "profiles", "saves"], diag["checks"]
 
     before = results["before"]["result"]["workbench"]
     assert before["connected"] is False
@@ -269,7 +276,8 @@ def check_launch_and_session_receipt(root: Path, binary: Path, pack_manifest: Pa
         assert results[step]["result"]["workbench"]["shortcutFeedback"] == "deferred", step
     assert results["invOff"]["result"]["workbench"]["shortcutFeedback"] == "disabled"
     assert results["localDisable"]["result"]["workbench"]["shortcutFeedback"] == "unconfirmed"
-    assert results["invalidRestore"]["error"]["code"] == "invalid_request"
+    for step in ("invalidRestore", "partialRestore"):
+        assert results[step]["error"]["code"] == "invalid_request", step
 
     loaded = results["profileLoad"]["result"]
     assert loaded["shortcuts"] == shortcuts
@@ -305,19 +313,19 @@ def check_worker_numeric_roundtrip(root: Path, binary: Path, pack_manifest: Path
         {"id": "live:coins", "command": "set_profile_value", "params": {"field": "coins", "value": 500}},
         {"id": "live:stars", "command": "set_profile_value", "params": {"field": "adventureStars", "value": 10}},
         {"id": "live:health", "command": "set_run_value", "params": {"field": "health", "value": 500}},
-        {"id": "live:might", "command": "set_player_stat", "params": {"stat": "might", "value": 2}},
+        {"id": "live:might", "command": "set_run_value", "params": {"field": "might", "value": 2}},
         {"id": "live:action", "command": "run_action", "params": {"action": "triggerLevelUp"}},
         {"id": "live:chest", "command": "spawn_treasure", "params": {"chest": "normal"}},
         {"id": "live:pickup", "command": "spawn_pickup", "params": {"pickup": "ROAST"}},
         {"id": "live:event", "command": "trigger_random_event", "params": {"event": "CANDYBOX"}},
-        {"id": "live:force", "command": "force_level_up", "params": {"item": "WHIP"}},
         {"id": "live:acquire", "command": "acquire_equipment", "params": {"item": "WHIP", "level": 1}},
         {"id": "live:arcana", "command": "grant_arcana", "params": {"arcana": "4"}},
         {"id": "live:powerup", "command": "set_powerup_rank", "params": {"powerup": "POWER", "rank": 5}},
+        {"id": "live:allpu", "command": "max_all_powerups"},
         {"id": "live:maxpu", "command": "max_powerup_rank", "params": {"powerup": "POWER"}},
         {"id": "live:eggs", "command": "add_golden_eggs", "params": {"character": "ANTONIO", "amount": 100}},
         {"id": "live:unlock", "command": "unlock_single", "params": {"category": "characters", "target": "ANTONIO"}},
-        {"id": "live:bulk", "command": "bulk_progression", "params": {"operation": "maxAllPowerUps"}},
+        {"id": "live:bulk", "command": "bulk_progression", "params": {"category": "characters"}},
         {"id": "live:stale_owner", "command": "set_profile_value",
          "params": {"profileOwner": fake_owner, "field": "coins", "value": 500}},
     ])
@@ -363,7 +371,7 @@ def check_worker_numeric_roundtrip(root: Path, binary: Path, pack_manifest: Path
 
     for live_id in (
         "live:coins", "live:stars", "live:health", "live:might", "live:action",
-        "live:chest", "live:pickup", "live:event", "live:force", "live:acquire",
+        "live:chest", "live:pickup", "live:event", "live:allpu", "live:acquire",
         "live:arcana", "live:powerup", "live:maxpu", "live:eggs", "live:unlock", "live:bulk",
     ):
         reply = replies[live_id]

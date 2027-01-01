@@ -240,11 +240,38 @@ def main() -> None:
             assert send("close2", "save_editor_close", {"workspaceId": r_open2["result"]["workspaceId"]})["ok"]
 
             # Corrupted checksum save is refused cleanly without mutating disk!
+            unsigned = re.sub(rb'"checksum":"[0-9a-f]{64}"', b'"checksum":""', original1)
             corrupt = original1.replace(b'"Coins":1234.0', b'"Coins":9999.0')
             save1.write_bytes(corrupt)
             r_corrupt = send("o_bad", "save_editor_open", {"contract": 1, "source": key1, "language": "en"})
             assert not r_corrupt["ok"], r_corrupt
             assert save1.read_bytes() == corrupt
+
+            # So is one with no checksum at all.
+            save1.write_bytes(unsigned)
+            assert not send("o_none", "save_editor_open", {"contract": 1, "source": key1, "language": "en"})["ok"]
+            assert save1.read_bytes() == unsigned
+
+            # What the editor cannot represent stays exactly as it is.
+            unusual = with_valid_checksum(unsigned.decode().replace('"TotalCoins":5000.0', '"TotalCoins":1e300')
+                                          .replace('["POWER","POWER","ARMOR"]', '["POWER",7]')
+                                          .replace('"total":5.0', '"total":-1e300'))
+            save1.write_bytes(unusual)
+            r_odd = send("o_odd", "save_editor_open", {"contract": 1, "source": key1, "language": "en"})
+            assert r_odd["ok"], r_odd
+            odd = {"workspaceId": r_odd["result"]["workspaceId"], "baselineGeneration": r_odd["result"]["baselineGeneration"]}
+            assert send("t_odd", "save_editor_target", {**odd, "target": key1})["ok"]
+            rows = send("q_odd", "save_editor_query", {"workspaceId": odd["workspaceId"], "language": "en"})
+            assert rows["ok"], rows
+            shown = {row["id"] for row in rows["result"]["rows"]}
+            assert "coins" in shown and not shown & {"totalCoins", "egg:ANTONIO", "powerup:POWER"}, shown
+            assert send("s_odd", "save_editor_stage", {**odd, "entryId": "coins", "operation": "set", "value": 1})["ok"]
+            r_odd = send("a_odd", "save_editor_apply", {**odd, "expectedTarget": key1})
+            assert r_odd["ok"], r_odd
+            changed = save1.read_bytes()
+            verify_checksum(changed)
+            for kept in (b'"TotalCoins":1e300', b'"BoughtPowerups":["POWER",7]', b'"ANTONIO":{"total":-1e300}'):
+                assert kept in changed, kept
         finally:
             if proc.stdin:
                 proc.stdin.close()

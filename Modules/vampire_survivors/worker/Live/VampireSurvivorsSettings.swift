@@ -1,14 +1,14 @@
 import Foundation
 
-/// Reusable Vampire Survivors preferences (toggles, multipliers, and Game Speed).
-/// Never stores save-specific values, run owners, equipped items, or one-shot actions.
+/// Reusable switches, multipliers and Game Speed. Values and actions that
+/// belong to one run or save are never kept here.
 struct VampireSurvivorsSettings: Equatable {
     enum Key: String, CaseIterable, Codable {
         case speedPoints
         case invincibility, keepHealth, infiniteGold, noWeaponCooldown
         case oneHitKill, freezeEnemies, keepRevivals, freezeStageTimer
         case bestTreasure, quickTreasureAnim, keepRerolls, keepSkips, keepBanishes
-        case ignoreWalls, preventWhiteHand, allowDuplicateWeapons, allowDuplicatePassives, unlimitedArcanas
+        case preventWhiteHand
         case damageMultiplierPoints, xpMultiplierPoints, coinMultiplierPoints
         case enemySpeedMultiplierPoints, stageTimerSpeedPoints
 
@@ -36,8 +36,6 @@ struct VampireSurvivorsSettings: Equatable {
             }
         }
 
-        var nativeKey: String { controlID }
-
         var bounds: ClosedRange<Int> {
             switch self {
             case .speedPoints: 10...500
@@ -50,27 +48,24 @@ struct VampireSurvivorsSettings: Equatable {
 
         func valid(_ value: Int) -> Bool { bounds.contains(value) }
 
+        /// What the game library holds, whether or not it can act now.
         func observedPoints(_ status: VampireSurvivorsNativeStatus) -> Int? {
             if self == .speedPoints {
-                guard let speed = status.speed, speed.isFinite,
-                      let pts = Int(exactly: (speed * 100).rounded()),
-                      valid(pts), abs(Double(pts) / 100.0 - speed) < 1e-6 else { return nil }
-                return pts
+                guard let speed = status.speed, let points = Int(exactly: (speed * 100).rounded()),
+                      valid(points) else { return nil }
+                return points
             }
-            if boolean {
-                return status.toggles?[nativeKey].map { $0 ? 1 : 0 }
-            }
-            return status.multipliers?[nativeKey]
+            return boolean ? status.toggles[controlID].map { $0 ? 1 : 0 } : status.multipliers[controlID]
         }
 
-        func observedActive(_ status: VampireSurvivorsNativeStatus) -> Bool? {
-            if self == .speedPoints {
-                return status.speedAvailable == true ? status.speed.map { abs($0 - 1.0) > 1e-6 } : nil
-            }
-            if boolean {
-                return status.toggles?[nativeKey]
-            }
-            return status.multipliers?[nativeKey].map { $0 != 100 }
+        /// What the game runs with. Held effects rest during online play.
+        func effectivePoints(_ status: VampireSurvivorsNativeStatus) -> Int? {
+            self == .speedPoints || status.offlinePlay ? observedPoints(status) : neutral
+        }
+
+        func admits(_ points: Int, _ status: VampireSurvivorsNativeStatus) -> Bool {
+            status.runtimeReady && (points == neutral || status.offlinePlay)
+                && (self != .speedPoints || status.speedAvailable)
         }
     }
 
@@ -87,6 +82,9 @@ struct VampireSurvivorsSettings: Equatable {
 
     func value(_ key: Key) -> Int { values[key] ?? key.neutral }
 
+    /// Every setting by its stable name, as a request keeps it.
+    var points: [String: Int] { Dictionary(uniqueKeysWithValues: Key.allCases.map { ($0.rawValue, value($0)) }) }
+
     var fields: BackendFields {
         Dictionary(uniqueKeysWithValues: Key.allCases.map {
             ($0.rawValue, $0.boolean ? .bool(value($0) == 1) : .integer(Int64(value($0))))
@@ -94,12 +92,10 @@ struct VampireSurvivorsSettings: Equatable {
     }
 
     init(fields: BackendFields) throws {
-        let keys = Set(fields.keys)
-        let expected = Set(Key.allCases.map(\.rawValue))
-        guard keys == ["speedPoints"] || keys == expected else {
+        guard Set(fields.keys) == Set(Key.allCases.map(\.rawValue)) else {
             throw WorkerFailure.invalid("Invalid restored Vampire Survivors settings.")
         }
-        for key in Key.allCases where fields[key.rawValue] != nil {
+        for key in Key.allCases {
             let pts: Int?
             if key.boolean {
                 if case .bool(let flag) = fields[key.rawValue] { pts = flag ? 1 : 0 } else { pts = nil }
@@ -162,117 +158,44 @@ struct VampireSurvivorsSettings: Equatable {
         }
     }
 
-    static func nativeMutation(for delta: Delta) throws -> VampireSurvivorsMutation {
-        let key = delta.key, pts = delta.points
-        let packet: String
-        let method: String
-        if key == .speedPoints {
-            method = "set_game_speed"
-            packet = "speed:\(pts)"
-        } else if key.boolean {
-            method = "set_toggle"
-            packet = "toggle:\(key.nativeKey):\(pts)"
-        } else {
-            method = "set_multiplier"
-            packet = "multiplier:\(key.nativeKey):\(pts)"
-        }
-        let context = try JSONEncoder().encode(delta)
-        return VampireSurvivorsMutation(
-            method: method,
-            packet: Data(packet.utf8),
-            proofContext: context,
-            definiteRefusals: [
-                -20: WorkerFailure("not_ready", key == .speedPoints
-                    ? "vampireSurvivors.issue.speedUnavailable"
-                    : "host.backend.error.operationFailed"),
-            ],
-            admits: { status in
-                guard status.runtimeReady, status.isOnline != true else { return false }
-                if key == .speedPoints {
-                    return status.speedAvailable == true && (pts == 100 || status.speed != nil)
-                }
-                return true
-            },
-            decode: { data in
-                guard let receipt = try? JSONDecoder().decode(VampireSurvivorsNativeReceipt.self, from: data),
-                      receipt.confirmed, let status = receipt.status, status.consistent, status.runtimeReady,
-                      key.observedPoints(status) == pts else { return nil }
-                return .init(status: status, proof: [
-                    "method": method, "control": key.controlID, "points": pts,
-                ])
-            },
-            persistentSpeedTarget: key == .speedPoints ? pts : nil
-        )
-    }
-
-    static func recoveryMutation(method: String, context: Data) -> VampireSurvivorsMutation? {
-        guard ["set_game_speed", "set_toggle", "set_multiplier"].contains(method),
-              let delta = try? JSONDecoder().decode(Delta.self, from: context),
-              delta.key.valid(delta.points) else { return nil }
-        return try? nativeMutation(for: delta)
-    }
-
     private func satisfied(_ key: Key, status: VampireSurvivorsNativeStatus) -> Bool {
-        let desired = value(key)
-        guard let actual = key.observedPoints(status) else { return desired == key.neutral }
-        return actual == desired
+        guard let actual = key.observedPoints(status) else { return value(key) == key.neutral }
+        return actual == value(key)
     }
 
     func isSatisfied(status: VampireSurvivorsNativeStatus) -> Bool {
         Key.allCases.allSatisfy { satisfied($0, status: status) }
     }
 
-    func restorationPlan(status: VampireSurvivorsNativeStatus) throws -> [(Delta, VampireSurvivorsMutation)] {
-        guard status.runtimeReady, status.isOnline != true else { return [] }
-        return try Key.allCases.compactMap { key in
-            guard !satisfied(key, status: status) else { return nil }
-            let delta = Delta(key: key, points: value(key))
-            let mutation = try Self.nativeMutation(for: delta)
-            return mutation.admits(status) ? (delta, mutation) : nil
-        }
+    /// The settings that differ from the game and can be applied to it now.
+    func restorationPlan(status: VampireSurvivorsNativeStatus) -> [Delta] {
+        Key.allCases.filter { !satisfied($0, status: status) && $0.admits(value($0), status) }
+            .map { Delta(key: $0, points: value($0)) }
     }
 
-    func project(_ state: inout WorkbenchState, status: VampireSurvivorsNativeStatus?, writable: Bool) {
-        let onlineBlocked = status?.isOnline == true
+    /// A setting stays editable whatever the game is doing. The reading beside
+    /// it tells whether the game runs with it.
+    func project(_ state: inout WorkbenchState, status: VampireSurvivorsNativeStatus?) {
         for key in Key.allCases {
             let desired = value(key)
-            let id = key.controlID
-            var control = state.controls[id] ?? .init()
-            control.value = key.boolean ? .bool(desired == 1) : BackendValue(number: Double(desired) / 100.0)
-            if onlineBlocked {
-                control.issue = .init("vampireSurvivors.issue.onlineDisabled")
-                control.active = false
-            } else if key.boolean {
-                if state.connected, let status {
-                    let live = key.observedActive(status) == true
-                    control.active = (desired == 1 && live) ? true : (desired == 0 && !live ? false : nil)
-                    control.dormant = desired == 1 && !live
+            let live = state.connected ? status.flatMap { key.effectivePoints($0) } : nil
+            var control = WorkbenchState.Control()
+            if key.boolean {
+                control.value = .bool(desired == 1)
+                control.active = live == desired ? desired == 1 : nil
+                control.dormant = desired == 1 && live != 1
+            } else {
+                control.value = BackendValue(number: Double(desired) / 100)
+                let reading = live.map { BackendValue(number: Double($0) / 100) }
+                if !state.connected {
+                    control.readback = .init(kind: .setting)
+                } else if key == .speedPoints, live == nil || live == desired {
+                    control.readback = .init(kind: live == nil ? .unavailable : .coefficient)
                 } else {
-                    control.active = nil
-                    control.dormant = desired == 1
-                }
-                control.issue = (state.connected && !writable) ? .init("host.backend.error.operationFailed") : nil
-            } else if !state.connected {
-                control.readback = .init(kind: .setting)
-                control.issue = nil
-            } else if let status {
-                if key == .speedPoints {
-                    let liveSpeed = status.speed.flatMap { $0.isFinite ? BackendValue(number: $0) : nil }
-                    if status.speedAvailable == true, let liveSpeed {
-                        let same = abs((liveSpeed.number ?? 0) - Double(desired) / 100.0) < 1e-6
-                        control.readback = same ? .init(kind: .coefficient) : .init(kind: .configured, value: liveSpeed)
-                        control.issue = writable ? nil : .init("vampireSurvivors.issue.speedUnavailable")
-                    } else {
-                        control.readback = .init(kind: .unavailable)
-                        control.issue = .init("vampireSurvivors.issue.speedUnavailable")
-                    }
-                } else {
-                    let liveVal = key.observedPoints(status).map { BackendValue(number: Double($0) / 100.0) }
-                    control.readback = .init(kind: .configured, value: liveVal)
-                    control.issue = writable ? nil : .init("host.backend.error.operationFailed")
+                    control.readback = .init(kind: .configured, value: reading)
                 }
             }
-            state.controls[id] = control
+            state.controls[key.controlID] = control
         }
     }
 }

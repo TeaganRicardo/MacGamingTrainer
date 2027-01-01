@@ -1,5 +1,9 @@
+#if defined(__APPLE__) && defined(__arm64__)
+#include "CommandMailbox.c"
+#else
 #include "VSSpeed.h"
 #include "VSState.h"
+#endif
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -71,109 +75,140 @@ static void test_speed_state_machine(void) {
     assert(vsChangeSpeed(&sp, 100, &actual, &hasActual) == VS_SPEED_CONFIRMED && actual == 100);
     assert(approx(g_mock_time_scale, 2.0f));
     assert(!sp.owned);
-
-    /* Packet parser bounds. */
-    int32_t parsed = 0;
-    assert(vsParseSpeedPacket((const unsigned char *)"speed:10", 8, &parsed) && parsed == 10);
-    assert(vsParseSpeedPacket((const unsigned char *)"speed:500", 9, &parsed) && parsed == 500);
-    assert(!vsParseSpeedPacket((const unsigned char *)"speed:9", 7, &parsed));
-    assert(!vsParseSpeedPacket((const unsigned char *)"speed:501", 9, &parsed));
-    assert(!vsParseSpeedPacket((const unsigned char *)"speed:abc", 9, &parsed));
 }
 
-static void test_keep_guards_and_combat_semantics(void) {
-    VSEffectState st;
-    vsResetEffects(&st);
+static void test_effects(void) {
+    VSEffects effects;
+    vsResetEffects(&effects);
 
-    /* Keep counters (Revivals, Rerolls, Skips, Banishes):
-     * - When ON and before > 0 and spend decrements -> restores before.
-     * - When ON and before == 0 -> NEVER refills from 0.
-     * - When ON and positive gain occurs -> keeps the higher value.
-     * - When OFF or lease lost -> spend consumes normally. */
-    assert(approx(vsRestoreKeptCounter(3.0f, 2.0f, true, true), 3.0f));
-    assert(approx(vsRestoreKeptCounter(0.0f, 0.0f, true, true), 0.0f));
-    assert(approx(vsRestoreKeptCounter(0.0f, -1.0f, true, true), -1.0f));
-    assert(approx(vsRestoreKeptCounter(3.0f, 5.0f, true, true), 5.0f));
-    assert(approx(vsRestoreKeptCounter(3.0f, 2.0f, false, true), 2.0f));
-    assert(approx(vsRestoreKeptCounter(3.0f, 2.0f, true, false), 2.0f));
+    /* Neutral effects leave every value of the game's alone. */
+    assert(approx(vsEnemyDamage(&effects, 10.0f, 500.0f), 10.0f));
+    assert(approx(vsEnemySpeed(&effects, 4.0f), 4.0f));
+    assert(approx(vsWeaponInterval(&effects, 1800.0f), 1800.0f));
+    assert(vsStageTicks(&effects) == 1);
 
-    /* Invincibility & Keep Health & Infinite Gold obey lease. */
-    st.toggles[VS_TOGGLE_INVINCIBILITY] = true;
-    assert(vsShouldBlockPlayerHit(&st, true));
-    assert(vsShouldBlockHealthLoss(&st, true));
-    assert(!vsShouldBlockPlayerHit(&st, false));
-    assert(!vsShouldBlockHealthLoss(&st, false));
+    vsSetPoints(&effects, VS_DAMAGE, 250);
+    assert(approx(vsEnemyDamage(&effects, 10.0f, 500.0f), 25.0f));
+    effects.toggles[VS_ONE_HIT_KILL] = true;
+    assert(vsEnemyDamage(&effects, 10.0f, 500.0f) >= 1000.0f);
+    assert(approx(vsEnemyDamage(&effects, 0.0f, 500.0f), 0.0f));
 
-    st.toggles[VS_TOGGLE_INVINCIBILITY] = false;
-    st.toggles[VS_TOGGLE_KEEP_HEALTH] = true;
-    assert(!vsShouldBlockPlayerHit(&st, true));
-    assert(vsShouldBlockHealthLoss(&st, true));
-    st.toggles[VS_TOGGLE_KEEP_HEALTH] = false;
-    assert(!vsShouldBlockHealthLoss(&st, true));
+    vsSetPoints(&effects, VS_ENEMY_SPEED, 50);
+    assert(approx(vsEnemySpeed(&effects, 4.0f), 2.0f));
+    effects.toggles[VS_FREEZE_ENEMIES] = true;
+    assert(approx(vsEnemySpeed(&effects, 4.0f), 0.0f));
 
-    st.toggles[VS_TOGGLE_INFINITE_GOLD] = true;
-    assert(vsShouldBlockCoinSpend(&st, true));
-    assert(!vsShouldBlockCoinSpend(&st, false));
-    st.toggles[VS_TOGGLE_INFINITE_GOLD] = false;
-    assert(!vsShouldBlockCoinSpend(&st, true));
+    /* The interval is in milliseconds, and a faster weapon keeps its own. */
+    effects.toggles[VS_NO_WEAPON_COOLDOWN] = true;
+    assert(approx(vsWeaponInterval(&effects, 1800.0f), 50.0f));
+    assert(approx(vsWeaponInterval(&effects, 20.0f), 20.0f));
 
-    /* Damage multiplier & One-Hit Kill: skips invulnerable enemies & obeys lease. */
-    st.multipliers[VS_MUL_DAMAGE] = 250;
-    assert(approx(vsComputeEnemyDamage(&st, true, 10.0f, 500.0f, false), 25.0f));
-    assert(approx(vsComputeEnemyDamage(&st, false, 10.0f, 500.0f, false), 10.0f));
-    st.toggles[VS_TOGGLE_ONE_HIT_KILL] = true;
-    assert(vsComputeEnemyDamage(&st, true, 10.0f, 500.0f, false) >= 2000.0f);
-    /* Invulnerable enemy is NOT bypassed by One-Hit Kill; falls back to damage multiplier. */
-    assert(approx(vsComputeEnemyDamage(&st, true, 10.0f, 500.0f, true), 25.0f));
-    /* Lease loss restores stock damage. */
-    assert(approx(vsComputeEnemyDamage(&st, false, 10.0f, 500.0f, false), 10.0f));
+    /* Gains scale; losses and zero do not. */
+    assert(approx(vsScaleGain(100.0f, 300), 300.0f));
+    assert(approx(vsScaleGain(-50.0f, 300), -50.0f));
 
-    /* Enemy speed multiplier & Freeze Enemies. */
-    st.multipliers[VS_MUL_ENEMY_SPEED] = 50;
-    assert(approx(vsComputeEnemySpeed(&st, true, 4.0f), 2.0f));
-    st.toggles[VS_TOGGLE_FREEZE_ENEMIES] = true;
-    assert(approx(vsComputeEnemySpeed(&st, true, 4.0f), 0.0f));
-    assert(approx(vsComputeEnemySpeed(&st, false, 4.0f), 4.0f));
-
-    /* Stage timer speed & Freeze Stage Timer (independent of Game Speed). */
-    st.multipliers[VS_MUL_STAGE_TIMER] = 200;
-    assert(approx(vsComputeTimerTickDelta(&st, true, 1.0f), 2.0f));
-    st.multipliers[VS_MUL_STAGE_TIMER] = 0;
-    assert(approx(vsComputeTimerTickDelta(&st, true, 1.0f), 0.0f));
-    st.multipliers[VS_MUL_STAGE_TIMER] = 100;
-    st.toggles[VS_TOGGLE_FREEZE_STAGE_TIMER] = true;
-    assert(approx(vsComputeTimerTickDelta(&st, true, 1.0f), 0.0f));
-    assert(approx(vsComputeTimerTickDelta(&st, false, 1.0f), 1.0f));
-
-    /* No Weapon Cooldown & Best Treasure. */
-    st.toggles[VS_TOGGLE_NO_WEAPON_COOLDOWN] = true;
-    assert(approx(vsComputeWeaponInterval(&st, true, 1.8f), 0.05f));
-    assert(approx(vsComputeWeaponInterval(&st, false, 1.8f), 1.8f));
-
-    st.toggles[VS_TOGGLE_BEST_TREASURE] = true;
-    assert(vsComputeTreasureLevel(&st, true, 1) == 3);
-    assert(vsComputeTreasureLevel(&st, false, 1) == 1);
-
-    /* Positive gain scaling never amplifies negative or zero values. */
-    assert(approx(vsScalePositiveGain(100.0f, 300, true), 300.0f));
-    assert(approx(vsScalePositiveGain(-50.0f, 300, true), -50.0f));
-    assert(approx(vsScalePositiveGain(0.0f, 300, true), 0.0f));
-    assert(approx(vsScalePositiveGain(100.0f, 300, false), 100.0f));
-
-    /* Reset clears all 18 toggles and restores all 5 multipliers to 100. */
-    vsResetEffects(&st);
-    for (int i = 0; i < VS_TOGGLE_COUNT; ++i) assert(!st.toggles[i]);
-    for (int i = 0; i < VS_MUL_COUNT; ++i) assert(st.multipliers[i] == 100);
-    assert(vsFindToggle("preventWhiteHand") == VS_TOGGLE_PREVENT_WHITE_HAND);
-    assert(vsFindToggle("unknownToggle") == -1);
-    assert(vsFindMultiplier("stageTimerSpeed") == VS_MUL_STAGE_TIMER);
-    assert(vsValidMultiplierPoints(VS_MUL_ENEMY_SPEED, 0));
-    assert(!vsValidMultiplierPoints(VS_MUL_DAMAGE, 0));
+    vsResetEffects(&effects);
+    for (int i = 0; i < VS_TOGGLE_COUNT; ++i) assert(!effects.toggles[i] && vsFindToggle(kVSToggleNames[i]) == i);
+    for (int i = 0; i < VS_MULTIPLIER_COUNT; ++i)
+        assert(effects.points[i] == 100 && vsFindMultiplier(kVSMultipliers[i].name) == i && vsValidPoints(i, 100));
+    assert(vsFindToggle("unknown") < 0 && vsFindMultiplier("unknown") < 0);
+    assert(vsValidPoints(VS_ENEMY_SPEED, 0) && !vsValidPoints(VS_DAMAGE, 0) && !vsValidPoints(-1, 100));
 }
+
+/* The stage clock runs whole game seconds, so no minute event is skipped or
+ * run twice, and a fraction carries to the next second. */
+static void test_stage_clock(void) {
+    VSEffects effects;
+    vsResetEffects(&effects);
+    const struct { int32_t points; int seconds, expected; } cases[] = {
+        {25, 8, 2}, {150, 4, 6}, {1000, 3, 30}, {0, 5, 0}, {33, 100, 33},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        int ticks = 0;
+        vsSetPoints(&effects, VS_STAGE_TIMER, cases[i].points);
+        for (int second = 0; second < cases[i].seconds; ++second) ticks += vsStageTicks(&effects);
+        assert(ticks == cases[i].expected);
+    }
+    vsSetPoints(&effects, VS_STAGE_TIMER, 90);
+    assert(vsStageTicks(&effects) == 0);
+    vsSetPoints(&effects, VS_STAGE_TIMER, 100);
+    assert(vsStageTicks(&effects) == 1 && effects.tickCarry == 0);
+    effects.toggles[VS_FREEZE_STAGE_TIMER] = true;
+    assert(vsStageTicks(&effects) == 0);
+}
+
+#if defined(__APPLE__) && defined(__arm64__)
+static int run(const char *packet, bool *started) {
+    char text[512], receipt[4096];
+    snprintf(text, sizeof(text), "%s", packet);
+    return vsExecute(text, receipt, sizeof(receipt), started);
+}
+
+static int restore(VSOnline online, const char *list, VSResult *result) {
+    VSLive live = {.online = online};
+    char text[512];
+    snprintf(text, sizeof(text), "%s", list);
+    memset(result, 0, sizeof(*result));
+    return vsRunRestore(&live, (char *[]){text}, result);
+}
+
+/* There is no game here, so no hook can be installed. */
+static void test_commands(void) {
+    bool started = true;
+    assert(run("unknown", &started) == VS_INVALID && !started);
+    assert(run("set_effect:gameSpeed", &started) == VS_INVALID && !started);
+    assert(run("run_value:owner:health:5:extra", &started) == VS_INVALID && !started);
+    assert(run("run_value:owner:health:5", &started) == VS_REFUSED && !started);
+
+    VSResult result;
+    /* An effect that cannot start does not hold back the others. */
+    assert(restore(VS_ONLINE_NO, "invincibility=1,keepHealth=0", &result) == VS_DONE);
+    assert(result.started && result.confirmed && !vsEffects.toggles[VS_INVINCIBILITY]);
+    assert(!strcmp(result.entries, "\"invincibility\":\"not_started\",\"keepHealth\":\"confirmed\""));
+    assert(restore(VS_ONLINE_NO, "invincibility=1", &result) == VS_REFUSED && !result.started);
+
+    /* One bad entry refuses the whole list before anything changes. */
+    vsEffects.toggles[VS_KEEP_HEALTH] = true;
+    assert(restore(VS_ONLINE_NO, "keepHealth=0,gameSpeed=501", &result) == VS_INVALID && vsEffects.toggles[VS_KEEP_HEALTH]);
+    assert(restore(VS_ONLINE_NO, "keepHealth=0,keepHealth=0", &result) == VS_INVALID);
+    assert(restore(VS_ONLINE_NO, "keepHealth=2", &result) == VS_INVALID);
+    assert(restore(VS_ONLINE_NO, "damageMultiplier=9", &result) == VS_INVALID);
+
+    /* Online play refuses effects but never holds one on. */
+    assert(restore(VS_ONLINE_YES, "xpMultiplier=200", &result) == VS_REFUSED);
+    assert(restore(VS_ONLINE_UNKNOWN, "gameSpeed=150", &result) == VS_REFUSED);
+    assert(restore(VS_ONLINE_YES, "keepHealth=0", &result) == VS_DONE && !vsEffects.toggles[VS_KEEP_HEALTH]);
+
+    /* Without the game's own names, no list of ranks or Arcana is accepted. */
+    const VSLive live = {.online = VS_ONLINE_NO};
+    char ranks[] = "POWER=5,ARMOR", arcana[] = "44", card[] = "4x";
+    assert(vsRunPowerUps(&live, (char *[]){ranks}, &result) == VS_INVALID);
+    assert(vsRunArcana(&live, (char *[]){arcana}, &result) == VS_INVALID);
+    assert(vsRunArcana(&live, (char *[]){card}, &result) == VS_INVALID);
+
+    /* Every effect at its longest still fits one packet. */
+    size_t longest = strlen("restore_preferences:gameSpeed=500");
+    for (int i = 0; i < VS_TOGGLE_COUNT; ++i) longest += strlen(kVSToggleNames[i]) + 3;
+    for (int i = 0; i < VS_MULTIPLIER_COUNT; ++i) longest += strlen(kVSMultipliers[i].name) + 7;
+    assert(longest < 512);
+
+    /* Output that does not fit is a failure, never a cut-off reading. */
+    char small[8];
+    VSText text = {.text = small, .capacity = sizeof(small)};
+    vsPut(&text, "%s", "1234567");
+    assert(!text.failed);
+    vsPut(&text, "8");
+    assert(text.failed && !strcmp(small, "1234567"));
+}
+#endif
 
 int main(void) {
     test_speed_state_machine();
-    test_keep_guards_and_combat_semantics();
+    test_effects();
+    test_stage_clock();
+#if defined(__APPLE__) && defined(__arm64__)
+    test_commands();
+#endif
     puts("vampire_survivors_native_runtime_ok");
     return 0;
 }

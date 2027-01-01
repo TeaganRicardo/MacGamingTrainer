@@ -5,22 +5,33 @@
 #include "VSManaged.h"
 #include "MailboxPinnedEntry.h"
 
-/* Verified GameAssembly.dylib (arm64) hooks for Vampire Survivors 1.17.129
- * (Steam build 27500607, UUID 28A8C66B-AC0A-3C80-A3CF-02D163A9A851) and
- * UnityPlayer.dylib (UUID 3A61919F-A994-3A1D-B4DC-B1628BDE658F).
+/* Hooks for GameAssembly.dylib 1.17.129 (Steam build 27500607, UUID
+ * 28A8C66B-AC0A-3C80-A3CF-02D163A9A851) and UnityPlayer.dylib (UUID
+ * 3A61919F-A994-3A1D-B4DC-B1628BDE658F).
  *
- * Every hook is installed lazily on demand via safe thread-suspended 16-byte
- * entry patching (or data-slot swap for UnityEngine.Time), verified against
- * exact stock bytes, and passes straight through whenever disabled or when
- * the authenticated producer lease is lost. */
+ * A hook is installed the first time an effect needs it, over exact stock
+ * bytes, and runs the game's own code whenever its effect is off, the lease is
+ * gone, or the player is in an online session. */
 
 static bool vsEffectLeaseCurrent(void);
 static int mgtRdvReadImageUuid(uintptr_t base, uint8_t out_uuid[16]);
 
 static uintptr_t vsAssemblyBase;
-static VSEffectState vsEffects = {
-    .multipliers = {100, 100, 100, 100, 100}
-};
+static VSEffects vsEffects = {.points = {100, 100, 100, 100, 100}};
+
+/* Asks the game about online play at most four times a second. */
+static bool vsEffectsActive(void) {
+    static uint64_t checkedAt;
+    static bool offline;
+    if (!pthread_main_np() || !vsEffectLeaseCurrent()) return false;
+    const uint64_t now = mgt_mailbox_monotonic_ns();
+    if (!checkedAt || now - checkedAt > UINT64_C(250000000)) {
+        int32_t id = 0;
+        offline = vsReadOnline(vsManager(&id)) == VS_ONLINE_NO;
+        checkedAt = now;
+    }
+    return offline;
+}
 
 /* ---------- Game Speed (icall data-slot swap, zero code patch) ---------- */
 static VSSpeed vsSpeedState = {.points = 100};
@@ -34,7 +45,7 @@ static float vsHookedSpeedGet(void) {
 static void vsHookedSpeedSet(float stock) {
     if (pthread_main_np()) {
         bool neutral = (vsSpeedState.points == 100 && !vsSpeedState.owned && !vsSpeedState.resetPending);
-        vsGameSpeedSetForLease(&vsSpeedState, stock, neutral || vsEffectLeaseCurrent());
+        vsGameSpeedSetForLease(&vsSpeedState, stock, neutral || vsEffectsActive());
     } else {
         vsSpeedState.set(stock);
     }
@@ -124,477 +135,272 @@ static void vsFormatSpeed(bool *available, char value[24]) {
     }
 }
 
-/* ---------- Verified ARM64 Pinned-Entry Trampolines ---------- */
+/* ---------- Pinned arm64 entries ---------- */
 
-#if defined(__arm64__) || defined(__aarch64__)
+typedef struct {
+    uintptr_t address;
+    const uint32_t *stock;
+    void (*wrapper)(void);
+    uintptr_t *resume;
+    bool installed;
+} VSHook;
 
-#define VS_DEFINE_TRAMPOLINE(name, ret, params, w0, w1, w2, w3) \
+#define VS_RESUME(name) \
+    "adrp x16,_vs_resume_" #name "@PAGE\n" \
+    "ldr x16,[x16,_vs_resume_" #name "@PAGEOFF]\n" \
+    "br x16\n"
+
+/* Runs the replaced entry words, then the rest of the game's function. */
+#define VS_STOCK(name, result, params, w0, w1, w2, w3, code) \
     __attribute__((used)) static uintptr_t vs_resume_##name; \
-    static bool vs_installed_##name; \
-    static const uint32_t vs_orig_words_##name[4] = { w0, w1, w2, w3 }; \
-    __attribute__((used, naked, noinline)) static ret vs_orig_##name params { \
-        __asm__ volatile( \
-            ".long " #w0 "\n.long " #w1 "\n.long " #w2 "\n.long " #w3 "\n" \
-            "adrp x16,_vs_resume_" #name "@PAGE\n" \
-            "ldr x16,[x16,_vs_resume_" #name "@PAGEOFF]\n" \
-            "br x16\n" \
-        ); \
-    }
+    static const uint32_t vs_words_##name[4] = {w0, w1, w2, w3}; \
+    __attribute__((used, naked, noinline)) static result vs_stock_##name params { __asm__ volatile(code); }
 
-static bool vsEnsureHook(uintptr_t rva, const uint32_t origWords[4], uintptr_t wrapper,
-                         uintptr_t *resume, bool *installed) {
-    if (!vsAssemblyBase) return false;
-    if (*installed) return true;
-    uint8_t orig[16];
-    memcpy(orig, origWords, 16);
-    uint64_t now = mgt_mailbox_monotonic_ns();
-    if (!now) return false;
-    if (mgtInstallPinnedArm64Entry(vsAssemblyBase + rva, orig, wrapper, resume,
-                                   now + UINT64_C(1000000000)) != 0) {
-        return false;
+#define VS_ENTRY(name, result, params, w0, w1, w2, w3) \
+    VS_STOCK(name, result, params, w0, w1, w2, w3, \
+        ".long " #w0 "\n.long " #w1 "\n.long " #w2 "\n.long " #w3 "\n" VS_RESUME(name))
+
+/* CharacterController.GetDamaged(float): whether the hit landed. */
+VS_ENTRY(get_damaged, bool, (Object *self, float damage, const Method *method),
+         0xd10183ff, 0x6d0223e9, 0xa90357f6, 0xa9044ff4)
+static bool vs_hook_get_damaged(Object *self, float damage, const Method *method) {
+    if (vsEffectsActive() && vsEffects.toggles[VS_INVINCIBILITY]) return false;
+    return vs_stock_get_damaged(self, damage, method);
+}
+
+/* CharacterController.TakeDamage(float) */
+VS_ENTRY(take_damage, void, (Object *self, float damage, const Method *method),
+         0xd10143ff, 0x6d0123e9, 0xa90257f6, 0xa9034ff4)
+static void vs_hook_take_damage(Object *self, float damage, const Method *method) {
+    if (vsEffectsActive() && (vsEffects.toggles[VS_KEEP_HEALTH] || vsEffects.toggles[VS_INVINCIBILITY])) return;
+    vs_stock_take_damage(self, damage, method);
+}
+
+/* CharacterController.AddXp(float, XPMultiplierMode) */
+VS_ENTRY(add_xp, void, (Object *self, float amount, int32_t mode, const Method *method),
+         0x6dbc23e9, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
+static void vs_hook_add_xp(Object *self, float amount, int32_t mode, const Method *method) {
+    if (vsEffectsActive()) amount = vsScaleGain(amount, vsEffects.points[VS_XP]);
+    vs_stock_add_xp(self, amount, mode, method);
+}
+
+/* EnemyController.DealDamage(float, WeaponType). Its first four words are two
+ * early returns, so the stock copy carries its own return. */
+VS_STOCK(deal_damage, void, (Object *self, float damage, int32_t weapon, const Method *method),
+         0x39468008, 0x37000168, 0x394b6008, 0x37000128,
+         ".long 0x39468008\ntbnz w8,#0,1f\n.long 0x394b6008\ntbnz w8,#0,1f\n"
+         VS_RESUME(deal_damage) "1:\nret\n")
+static void vs_hook_deal_damage(Object *self, float damage, int32_t weapon, const Method *method) {
+    float health = 0.0f;
+    if (vsEffectsActive() && vsGet(self, vsField.enemyHealth, &health))
+        damage = vsEnemyDamage(&vsEffects, damage, health);
+    vs_stock_deal_damage(self, damage, weapon, method);
+}
+
+/* static GameManager.get_EnemySpeed(). The fourth word is an adrp, so the stock
+ * copy loads the page it names from a value set at installation. */
+__attribute__((used)) static uintptr_t vs_enemy_speed_page;
+VS_STOCK(enemy_speed, float, (const Method *method),
+         0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0x900161f4,
+         ".long 0xa9be4ff4\n.long 0xa9017bfd\n.long 0x910043fd\n"
+         "adrp x20,_vs_enemy_speed_page@PAGE\n"
+         "ldr x20,[x20,_vs_enemy_speed_page@PAGEOFF]\n" VS_RESUME(enemy_speed))
+static float vs_hook_enemy_speed(const Method *method) {
+    const float speed = vs_stock_enemy_speed(method);
+    return vsEffectsActive() ? vsEnemySpeed(&vsEffects, speed) : speed;
+}
+
+/* Weapon.PIntervalCore(): milliseconds. */
+VS_ENTRY(weapon_interval, float, (Object *self, const Method *method),
+         0x6dbd23e9, 0xa9014ff4, 0xa9027bfd, 0x910083fd)
+static float vs_hook_weapon_interval(Object *self, const Method *method) {
+    const float interval = vs_stock_weapon_interval(self, method);
+    return vsEffectsActive() ? vsWeaponInterval(&vsEffects, interval) : interval;
+}
+
+/* PlayerOptions.AddCoins(float, CharacterController, bool): coins added. */
+VS_ENTRY(add_coins, float, (Object *self, float amount, Object *player, bool flag, const Method *method),
+         0x6dbb23e9, 0xa9015ff8, 0xa90257f6, 0xa9034ff4)
+static float vs_hook_add_coins(Object *self, float amount, Object *player, bool flag, const Method *method) {
+    if (vsEffectsActive()) amount = vsScaleGain(amount, vsEffects.points[VS_COINS]);
+    return vs_stock_add_coins(self, amount, player, flag, method);
+}
+
+static bool vsKeepsCoins(void) { return vsEffectsActive() && vsEffects.toggles[VS_INFINITE_GOLD]; }
+
+/* PlayerOptions.RemoveCoins, its three forms. */
+VS_ENTRY(remove_coins_config, void, (Object *self, int32_t amount, bool lifetime, Object *config, const Method *method),
+         0xa9bc5ff8, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
+static void vs_hook_remove_coins_config(Object *self, int32_t amount, bool lifetime, Object *config,
+                                        const Method *method) {
+    if (!vsKeepsCoins()) vs_stock_remove_coins_config(self, amount, lifetime, config, method);
+}
+VS_ENTRY(remove_coins_int, void, (Object *self, int32_t amount, bool lifetime, const Method *method),
+         0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd)
+static void vs_hook_remove_coins_int(Object *self, int32_t amount, bool lifetime, const Method *method) {
+    if (!vsKeepsCoins()) vs_stock_remove_coins_int(self, amount, lifetime, method);
+}
+VS_ENTRY(remove_coins_float, void, (Object *self, float amount, bool lifetime, const Method *method),
+         0x6dbc23e9, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
+static void vs_hook_remove_coins_float(Object *self, float amount, bool lifetime, const Method *method) {
+    if (!vsKeepsCoins()) vs_stock_remove_coins_float(self, amount, lifetime, method);
+}
+
+/* PlayerOptions.RemoveCoinsFlat(float, bool): coins taken. A purchase is told it
+ * was paid; a drain is told nothing was left to take. */
+VS_ENTRY(remove_coins_flat, float, (Object *self, float amount, bool spending, const Method *method),
+         0x6dbc23e9, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
+static float vs_hook_remove_coins_flat(Object *self, float amount, bool spending, const Method *method) {
+    if (vsKeepsCoins()) return spending ? amount : 0.0f;
+    return vs_stock_remove_coins_flat(self, amount, spending, method);
+}
+
+/* Stage.RollTreasureLevel(Treasure): 0 to 3, also stored on the treasure. */
+VS_ENTRY(roll_treasure, int32_t, (Object *self, Object *treasure, const Method *method),
+         0x6dbb2beb, 0x6d0123e9, 0xa90257f6, 0xa9034ff4)
+static int32_t vs_hook_roll_treasure(Object *self, Object *treasure, const Method *method) {
+    int32_t level = vs_stock_roll_treasure(self, treasure, method), best = 3;
+    if (!vsEffectsActive() || !vsEffects.toggles[VS_BEST_TREASURE]) return level;
+    return vsSet(treasure, vsField.treasureLevel, &best) ? best : level;
+}
+
+/* GameManager.CanPlayQuickTreasureAnim(List) */
+VS_ENTRY(quick_treasure, bool, (Object *self, Object *prizes, const Method *method),
+         0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xaa0003f4)
+static bool vs_hook_quick_treasure(Object *self, Object *prizes, const Method *method) {
+    if (vsEffectsActive() && vsEffects.toggles[VS_QUICK_TREASURE]) return true;
+    return vs_stock_quick_treasure(self, prizes, method);
+}
+
+/* GameManager.OnTickerCallback(): one stage second, with its minute events. */
+VS_ENTRY(stage_tick, void, (Object *self, const Method *method),
+         0xd10183ff, 0x6d0323e9, 0xa9044ff4, 0xa9057bfd)
+static void vs_hook_stage_tick(Object *self, const Method *method) {
+    for (int ticks = vsEffectsActive() ? vsStageTicks(&vsEffects) : 1; ticks > 0; --ticks)
+        vs_stock_stage_tick(self, method);
+}
+
+/* WhiteHandManager.OnUpdate() */
+VS_ENTRY(white_hand, void, (Object *self, const Method *method),
+         0xd10143ff, 0xa9034ff4, 0xa9047bfd, 0x910103fd)
+static void vs_hook_white_hand(Object *self, const Method *method) {
+    if (vsEffectsActive() && vsEffects.toggles[VS_PREVENT_WHITE_HAND]) return;
+    vs_stock_white_hand(self, method);
+}
+
+/* The game spends every reroll, skip, banish and revival through the operators
+ * below, on the counter object that a player's stats hold. */
+static bool vsKeepsCounter(Object *counter) {
+    const struct { VSToggle toggle; Field *field; } counters[] = {
+        {VS_KEEP_REROLLS, vsField.statRerolls}, {VS_KEEP_SKIPS, vsField.statSkips},
+        {VS_KEEP_BANISHES, vsField.statBanishes}, {VS_KEEP_REVIVALS, vsField.statRevivals},
+    };
+    int32_t id = 0;
+    VSList players;
+    if (!counter || !vsEffectsActive() ||
+        !vsOpenList(vsManager(&id), vsField.gmCharacters, vsClass.character, sizeof(Object *), &players)) return false;
+    for (int32_t i = 0; i < players.count; ++i) {
+        Object *stats = vsGetObject(vsListObject(&players, i), vsField.characterStats, vsClass.playerStats);
+        for (size_t j = 0; stats && j < sizeof(counters) / sizeof(*counters); ++j) {
+            Object *held = NULL;
+            if (vsEffects.toggles[counters[j].toggle] && vsGet(stats, counters[j].field, &held) && held == counter)
+                return true;
+        }
     }
-    *installed = true;
+    return false;
+}
+
+/* EggFloat and EggDouble operator --. Both open with a null check that leaves
+ * the replaced words, so the stock copy keeps that branch. */
+VS_STOCK(float_decrement, Object *, (Object *value, const Method *method),
+         0xb4000200, 0xbd401000, 0x1e3e1001, 0x1e212800,
+         "cbz x0,1f\n.long 0xbd401000\n.long 0x1e3e1001\n.long 0x1e212800\n" VS_RESUME(float_decrement)
+         "1:\nadrp x16,_vs_resume_float_decrement@PAGE\n"
+         "ldr x16,[x16,_vs_resume_float_decrement@PAGEOFF]\nadd x16,x16,#0x30\nbr x16\n")
+static Object *vs_hook_float_decrement(Object *value, const Method *method) {
+    return vsKeepsCounter(value) ? value : vs_stock_float_decrement(value, method);
+}
+VS_STOCK(double_decrement, Object *, (Object *value, const Method *method),
+         0xb40002c0, 0xfd400800, 0x1e7e1001, 0x1e612800,
+         "cbz x0,1f\n.long 0xfd400800\n.long 0x1e7e1001\n.long 0x1e612800\n" VS_RESUME(double_decrement)
+         "1:\nadrp x16,_vs_resume_double_decrement@PAGE\n"
+         "ldr x16,[x16,_vs_resume_double_decrement@PAGEOFF]\nadd x16,x16,#0x48\nbr x16\n")
+static Object *vs_hook_double_decrement(Object *value, const Method *method) {
+    return vsKeepsCounter(value) ? value : vs_stock_double_decrement(value, method);
+}
+/* EggDouble operator -(EggDouble, double) */
+VS_ENTRY(double_subtract, Object *, (Object *value, double amount, const Method *method),
+         0xd10103ff, 0x6d0123e9, 0xa9024ff4, 0xa9037bfd)
+static Object *vs_hook_double_subtract(Object *value, double amount, const Method *method) {
+    return vsKeepsCounter(value) ? value : vs_stock_double_subtract(value, amount, method);
+}
+
+/* X(name, address in GameAssembly) */
+#define VS_HOOKS(X) \
+    X(get_damaged, 0x82cf028) X(take_damage, 0x82cf55c) X(add_xp, 0x82ca7a0) \
+    X(deal_damage, 0x738c8a0) X(enemy_speed, 0x749947c) X(weapon_interval, 0x829bc40) \
+    X(add_coins, 0x7c388c8) X(remove_coins_config, 0x7c38d60) X(remove_coins_int, 0x7c38f84) \
+    X(remove_coins_float, 0x7c3925c) X(remove_coins_flat, 0x7c18150) X(roll_treasure, 0x7c4f448) \
+    X(quick_treasure, 0x74bf1fc) X(stage_tick, 0x749d1f4) X(white_hand, 0x7516954) \
+    X(float_decrement, 0x79d10c8) X(double_decrement, 0x79d09b8) X(double_subtract, 0x79d08e8)
+
+enum {
+#define X(name, address) VS_HOOK_##name,
+    VS_HOOKS(X)
+#undef X
+    VS_HOOK_COUNT
+};
+
+static VSHook vsHooks[VS_HOOK_COUNT] = {
+#define X(name, address) \
+    [VS_HOOK_##name] = {address, vs_words_##name, (void (*)(void))vs_hook_##name, &vs_resume_##name, false},
+    VS_HOOKS(X)
+#undef X
+};
+
+#define VS_BIT(name) (UINT32_C(1) << VS_HOOK_##name)
+static const uint32_t kVSToggleHooks[VS_TOGGLE_COUNT] = {
+    [VS_INVINCIBILITY] = VS_BIT(get_damaged) | VS_BIT(take_damage),
+    [VS_KEEP_HEALTH] = VS_BIT(take_damage),
+    [VS_INFINITE_GOLD] = VS_BIT(remove_coins_config) | VS_BIT(remove_coins_int) |
+                         VS_BIT(remove_coins_float) | VS_BIT(remove_coins_flat),
+    [VS_NO_WEAPON_COOLDOWN] = VS_BIT(weapon_interval),
+    [VS_ONE_HIT_KILL] = VS_BIT(deal_damage),
+    [VS_FREEZE_ENEMIES] = VS_BIT(enemy_speed),
+    [VS_KEEP_REVIVALS] = VS_BIT(double_decrement) | VS_BIT(double_subtract),
+    [VS_FREEZE_STAGE_TIMER] = VS_BIT(stage_tick),
+    [VS_BEST_TREASURE] = VS_BIT(roll_treasure),
+    [VS_QUICK_TREASURE] = VS_BIT(quick_treasure),
+    [VS_KEEP_REROLLS] = VS_BIT(float_decrement),
+    [VS_KEEP_SKIPS] = VS_BIT(float_decrement),
+    [VS_KEEP_BANISHES] = VS_BIT(float_decrement),
+    [VS_PREVENT_WHITE_HAND] = VS_BIT(white_hand),
+};
+static const uint32_t kVSMultiplierHooks[VS_MULTIPLIER_COUNT] = {
+    [VS_DAMAGE] = VS_BIT(deal_damage), [VS_XP] = VS_BIT(add_xp), [VS_COINS] = VS_BIT(add_coins),
+    [VS_ENEMY_SPEED] = VS_BIT(enemy_speed), [VS_STAGE_TIMER] = VS_BIT(stage_tick),
+};
+#undef VS_BIT
+
+static bool vsInstallHooks(uint32_t needed) {
+    for (int i = 0; i < VS_HOOK_COUNT; ++i) {
+        VSHook *hook = &vsHooks[i];
+        if (!(needed & (UINT32_C(1) << i)) || hook->installed) continue;
+        const uint64_t now = mgt_mailbox_monotonic_ns();
+        uint8_t stock[16];
+        memcpy(stock, hook->stock, sizeof(stock));
+        if (!vsAssemblyBase || !now) return false;
+        if (i == VS_HOOK_enemy_speed) vs_enemy_speed_page = vsAssemblyBase + 0xa0d5000;
+        if (mgtInstallPinnedArm64Entry(vsAssemblyBase + hook->address, stock, (uintptr_t)hook->wrapper,
+                                       hook->resume, now + UINT64_C(1000000000))) return false;
+        hook->installed = true;
+    }
     return true;
 }
 
-/* 1. CharacterController::GetDamaged(float) @ 0x82cf028 */
-VS_DEFINE_TRAMPOLINE(char_get_damaged, void, (Object *self, float dmg, const Method *m),
-    0xd10183ff, 0x6d0223e9, 0xa90357f6, 0xa9044ff4)
-__attribute__((used, noinline)) static void vs_hook_char_get_damaged(Object *self, float dmg, const Method *m) {
-    if (pthread_main_np() && vsShouldBlockPlayerHit(&vsEffects, vsEffectLeaseCurrent())) return;
-    vs_orig_char_get_damaged(self, dmg, m);
-}
-
-/* 2. CharacterController::TakeDamage(float) @ 0x82cf55c */
-VS_DEFINE_TRAMPOLINE(char_take_damage, void, (Object *self, float dmg, const Method *m),
-    0xd10143ff, 0x6d0123e9, 0xa90257f6, 0xa9034ff4)
-__attribute__((used, noinline)) static void vs_hook_char_take_damage(Object *self, float dmg, const Method *m) {
-    if (pthread_main_np() && vsShouldBlockHealthLoss(&vsEffects, vsEffectLeaseCurrent())) return;
-    vs_orig_char_take_damage(self, dmg, m);
-}
-
-/* 3. CharacterController::Revive(float, bool) @ 0x82c9928 */
-VS_DEFINE_TRAMPOLINE(char_revive, void, (Object *self, float pct, uint8_t instant, const Method *m),
-    0x6dbc23e9, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
-__attribute__((used, noinline)) static void vs_hook_char_revive(Object *self, float pct, uint8_t instant, const Method *m) {
-    bool keep = pthread_main_np() && vsEffects.toggles[VS_TOGGLE_KEEP_REVIVALS] && vsEffectLeaseCurrent();
-    Object *stats = NULL;
-    float before = 0.0f;
-    bool had = keep && self && vsObjectField(self, vsApi.ccPlayerStats, vsApi.playerModifierStats, &stats) &&
-               stats && vsReadEggFloat(stats, vsApi.statRevivals, &before, NULL);
-    vs_orig_char_revive(self, pct, instant, m);
-    if (had) {
-        float after = 0.0f;
-        if (vsReadEggFloat(stats, vsApi.statRevivals, &after, NULL)) {
-            float restored = vsRestoreKeptCounter(before, after, true, true);
-            if (restored != after) (void)vsWriteEggFloatVal(stats, vsApi.statRevivals, restored);
-        }
-    }
-}
-
-/* 4. CharacterController::AddXp(float, int) @ 0x82ca7a0 */
-VS_DEFINE_TRAMPOLINE(char_add_xp, void, (Object *self, float value, int32_t mode, const Method *m),
-    0x6dbc23e9, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
-__attribute__((used, noinline)) static void vs_hook_char_add_xp(Object *self, float value, int32_t mode, const Method *m) {
-    if (pthread_main_np()) {
-        value = vsScalePositiveGain(value, vsEffects.multipliers[VS_MUL_XP], vsEffectLeaseCurrent());
-    }
-    vs_orig_char_add_xp(self, value, mode, m);
-}
-
-/* 5. EnemyController::GetDamaged(float, bool, float, int, bool) @ 0x738a210 */
-VS_DEFINE_TRAMPOLINE(enemy_get_damaged, void,
-    (Object *self, float value, uint8_t showVfx, float kb, int32_t dmgType, uint8_t hasKb, const Method *m),
-    0x6db933ed, 0x6d012beb, 0x6d0223e9, 0xa9035ff8)
-__attribute__((used, noinline)) static void vs_hook_enemy_get_damaged(
-    Object *self, float value, uint8_t showVfx, float kb, int32_t dmgType, uint8_t hasKb, const Method *m) {
-    if (pthread_main_np() && self && vsEffectLeaseCurrent()) {
-        float hp = 0.0f;
-        Field *hpField = vsField(vsApi.enemyController, "_hp");
-        Field *immuneField = vsField(vsApi.enemyController, "_isImmuneToModification");
-        uint8_t immune = 0;
-        if (hpField) vsManaged.field_get_value(self, hpField, &hp);
-        if (immuneField) vsManaged.field_get_value(self, immuneField, &immune);
-        value = vsComputeEnemyDamage(&vsEffects, true, value, hp, immune != 0);
-    }
-    vs_orig_enemy_get_damaged(self, value, showVfx, kb, dmgType, hasKb, m);
-}
-
-/* 6. EnemyController::SetVelocityFromRotation(float, float) @ 0x738ece0 */
-VS_DEFINE_TRAMPOLINE(enemy_set_vel, void, (Object *self, float rot, float speed, const Method *m),
-    0x6dbd23e9, 0xa9014ff4, 0xa9027bfd, 0x910083fd)
-__attribute__((used, noinline)) static void vs_hook_enemy_set_vel(Object *self, float rot, float speed, const Method *m) {
-    if (pthread_main_np()) {
-        speed = vsComputeEnemySpeed(&vsEffects, vsEffectLeaseCurrent(), speed);
-    }
-    vs_orig_enemy_set_vel(self, rot, speed, m);
-}
-
-/* 7. Weapon::PIntervalCore() @ 0x829bc40 */
-VS_DEFINE_TRAMPOLINE(weapon_interval, float, (Object *self, const Method *m),
-    0x6dbd23e9, 0xa9014ff4, 0xa9027bfd, 0x910083fd)
-__attribute__((used, noinline)) static float vs_hook_weapon_interval(Object *self, const Method *m) {
-    float stock = vs_orig_weapon_interval(self, m);
-    if (pthread_main_np()) {
-        return vsComputeWeaponInterval(&vsEffects, vsEffectLeaseCurrent(), stock);
-    }
-    return stock;
-}
-
-/* 8. PlayerOptions::AddCoins(float, CharacterController*, bool) @ 0x7c388c8 */
-VS_DEFINE_TRAMPOLINE(po_add_coins, void, (Object *self, float value, Object *player, uint8_t ignoreHalt, const Method *m),
-    0x6dbb23e9, 0xa9015ff8, 0xa90257f6, 0xa9034ff4)
-__attribute__((used, noinline)) static void vs_hook_po_add_coins(Object *self, float value, Object *player, uint8_t ignoreHalt, const Method *m) {
-    if (pthread_main_np()) {
-        value = vsScalePositiveGain(value, vsEffects.multipliers[VS_MUL_COIN], vsEffectLeaseCurrent());
-    }
-    vs_orig_po_add_coins(self, value, player, ignoreHalt, m);
-}
-
-/* 9-12. PlayerOptions::RemoveCoins* (3 overloads) + RemoveCoinsFlat */
-VS_DEFINE_TRAMPOLINE(po_remove_coins3, void, (Object *self, int32_t value, uint8_t remLife, Object *cfg, const Method *m),
-    0xa9bc5ff8, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
-__attribute__((used, noinline)) static void vs_hook_po_remove_coins3(Object *self, int32_t value, uint8_t remLife, Object *cfg, const Method *m) {
-    if (pthread_main_np() && vsShouldBlockCoinSpend(&vsEffects, vsEffectLeaseCurrent())) return;
-    vs_orig_po_remove_coins3(self, value, remLife, cfg, m);
-}
-
-VS_DEFINE_TRAMPOLINE(po_remove_coins2a, void, (Object *self, int32_t value, uint8_t remLife, const Method *m),
-    0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd)
-__attribute__((used, noinline)) static void vs_hook_po_remove_coins2a(Object *self, int32_t value, uint8_t remLife, const Method *m) {
-    if (pthread_main_np() && vsShouldBlockCoinSpend(&vsEffects, vsEffectLeaseCurrent())) return;
-    vs_orig_po_remove_coins2a(self, value, remLife, m);
-}
-
-VS_DEFINE_TRAMPOLINE(po_remove_coins2b, void, (Object *self, float value, uint8_t remLife, const Method *m),
-    0x6dbc23e9, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
-__attribute__((used, noinline)) static void vs_hook_po_remove_coins2b(Object *self, float value, uint8_t remLife, const Method *m) {
-    if (pthread_main_np() && vsShouldBlockCoinSpend(&vsEffects, vsEffectLeaseCurrent())) return;
-    vs_orig_po_remove_coins2b(self, value, remLife, m);
-}
-
-VS_DEFINE_TRAMPOLINE(po_remove_coins_flat, void, (Object *self, float value, uint8_t isSpend, const Method *m),
-    0x6dbc23e9, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
-__attribute__((used, noinline)) static void vs_hook_po_remove_coins_flat(Object *self, float value, uint8_t isSpend, const Method *m) {
-    if (pthread_main_np() && vsShouldBlockCoinSpend(&vsEffects, vsEffectLeaseCurrent())) return;
-    vs_orig_po_remove_coins_flat(self, value, isSpend, m);
-}
-
-/* 13. Stage::RollTreasureLevel(Treasure*) @ 0x7c4f448 */
-VS_DEFINE_TRAMPOLINE(stage_roll_treasure, int32_t, (Object *self, Object *treasure, const Method *m),
-    0x6dbb2beb, 0x6d0123e9, 0xa90257f6, 0xa9034ff4)
-__attribute__((used, noinline)) static int32_t vs_hook_stage_roll_treasure(Object *self, Object *treasure, const Method *m) {
-    int32_t rolled = vs_orig_stage_roll_treasure(self, treasure, m);
-    if (pthread_main_np()) {
-        int32_t out = vsComputeTreasureLevel(&vsEffects, vsEffectLeaseCurrent(), rolled);
-        if (out != rolled && treasure) {
-            *(int32_t *)((uint8_t *)treasure + 0x18) = out;
-        }
-        return out;
-    }
-    return rolled;
-}
-
-/* 14. GameManager::CanPlayQuickTreasureAnim(Object*) @ 0x74bf1fc */
-VS_DEFINE_TRAMPOLINE(gm_quick_treasure, uint8_t, (Object *self, Object *prizes, const Method *m),
-    0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xaa0003f4)
-__attribute__((used, noinline)) static uint8_t vs_hook_gm_quick_treasure(Object *self, Object *prizes, const Method *m) {
-    if (pthread_main_np() && vsEffects.toggles[VS_TOGGLE_QUICK_TREASURE_ANIM] && vsEffectLeaseCurrent()) {
-        return 1;
-    }
-    return vs_orig_gm_quick_treasure(self, prizes, m);
-}
-
-/* 15. GameManager::AddTickToTimer() @ 0x749ca28 */
-VS_DEFINE_TRAMPOLINE(gm_add_tick, void, (Object *self, const Method *m),
-    0xbd41bc00, 0xbd41c401, 0x1e212800, 0xbd01bc00)
-__attribute__((used, noinline)) static void vs_hook_gm_add_tick(Object *self, const Method *m) {
-    if (pthread_main_np() && self && vsEffectLeaseCurrent()) {
-        if (vsEffects.toggles[VS_TOGGLE_FREEZE_STAGE_TIMER] ||
-            vsEffects.multipliers[VS_MUL_STAGE_TIMER] != 100) {
-            float cur = *(float *)((uint8_t *)self + 0x1bc);
-            float step = *(float *)((uint8_t *)self + 0x1c4);
-            float delta = vsComputeTimerTickDelta(&vsEffects, true, step);
-            *(float *)((uint8_t *)self + 0x1bc) = cur + delta;
-            return;
-        }
-    }
-    vs_orig_gm_add_tick(self, m);
-}
-
-/* Helper to guard Reroll/Skip/Banish counter deduction without refilling 0. */
-static bool vsSnapshotStatCounter(Field *statField, Object **outStats, float *outBefore) {
-    VSLiveContext ctx;
-    if (!vsObserveLiveContext(&ctx) || !ctx.inRun || !ctx.stats) return false;
-    *outStats = ctx.stats;
-    return vsReadEggFloat(ctx.stats, statField, outBefore, NULL);
-}
-
-static void vsRestoreStatCounter(Object *stats, Field *statField, float before) {
-    float after = 0.0f;
-    if (stats && vsReadEggFloat(stats, statField, &after, NULL)) {
-        float next = vsRestoreKeptCounter(before, after, true, true);
-        if (next != after) (void)vsWriteEggFloatVal(stats, statField, next);
-    }
-}
-
-/* 16-18. Reroll spenders */
-VS_DEFINE_TRAMPOLINE(gm_reroll, void, (Object *self, const Method *m),
-    0xd10103ff, 0xa90157f6, 0xa9024ff4, 0xa9037bfd)
-__attribute__((used, noinline)) static void vs_hook_gm_reroll(Object *self, const Method *m) {
-    Object *stats = NULL; float before = 0.0f;
-    bool guard = pthread_main_np() && vsEffects.toggles[VS_TOGGLE_KEEP_REROLLS] && vsEffectLeaseCurrent() &&
-                 vsSnapshotStatCounter(vsApi.statReRolls, &stats, &before);
-    vs_orig_gm_reroll(self, m);
-    if (guard) vsRestoreStatCounter(stats, vsApi.statReRolls, before);
-}
-
-VS_DEFINE_TRAMPOLINE(arcana_reroll, void, (Object *self, const Method *m),
-    0xd10443ff, 0x6d0a23e9, 0xa90b6ffc, 0xa90c67fa)
-__attribute__((used, noinline)) static void vs_hook_arcana_reroll(Object *self, const Method *m) {
-    Object *stats = NULL; float before = 0.0f;
-    bool guard = pthread_main_np() && vsEffects.toggles[VS_TOGGLE_KEEP_REROLLS] && vsEffectLeaseCurrent() &&
-                 vsSnapshotStatCounter(vsApi.statReRolls, &stats, &before);
-    vs_orig_arcana_reroll(self, m);
-    if (guard) vsRestoreStatCounter(stats, vsApi.statReRolls, before);
-}
-
-VS_DEFINE_TRAMPOLINE(survarot_reroll, void, (Object *self, const Method *m),
-    0xd10383ff, 0x6d062beb, 0x6d0723e9, 0xa9086ffc)
-__attribute__((used, noinline)) static void vs_hook_survarot_reroll(Object *self, const Method *m) {
-    Object *stats = NULL; float before = 0.0f;
-    bool guard = pthread_main_np() && vsEffects.toggles[VS_TOGGLE_KEEP_REROLLS] && vsEffectLeaseCurrent() &&
-                 vsSnapshotStatCounter(vsApi.statReRolls, &stats, &before);
-    vs_orig_survarot_reroll(self, m);
-    if (guard) vsRestoreStatCounter(stats, vsApi.statReRolls, before);
-}
-
-/* 19-20. Skip spenders */
-VS_DEFINE_TRAMPOLINE(levelup_skip, void, (Object *self, const Method *m),
-    0xd10143ff, 0xa9015ff8, 0xa90257f6, 0xa9034ff4)
-__attribute__((used, noinline)) static void vs_hook_levelup_skip(Object *self, const Method *m) {
-    Object *stats = NULL; float before = 0.0f;
-    bool guard = pthread_main_np() && vsEffects.toggles[VS_TOGGLE_KEEP_SKIPS] && vsEffectLeaseCurrent() &&
-                 vsSnapshotStatCounter(vsApi.statSkips, &stats, &before);
-    vs_orig_levelup_skip(self, m);
-    if (guard) vsRestoreStatCounter(stats, vsApi.statSkips, before);
-}
-
-VS_DEFINE_TRAMPOLINE(survarot_skip, void, (Object *self, const Method *m),
-    0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd)
-__attribute__((used, noinline)) static void vs_hook_survarot_skip(Object *self, const Method *m) {
-    Object *stats = NULL; float before = 0.0f;
-    bool guard = pthread_main_np() && vsEffects.toggles[VS_TOGGLE_KEEP_SKIPS] && vsEffectLeaseCurrent() &&
-                 vsSnapshotStatCounter(vsApi.statSkips, &stats, &before);
-    vs_orig_survarot_skip(self, m);
-    if (guard) vsRestoreStatCounter(stats, vsApi.statSkips, before);
-}
-
-/* 21. GameManager::OnLevelUpBanish() @ 0x74aea1c */
-VS_DEFINE_TRAMPOLINE(gm_banish, void, (Object *self, const Method *m),
-    0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xf9407008)
-__attribute__((used, noinline)) static void vs_hook_gm_banish(Object *self, const Method *m) {
-    Object *stats = NULL; float before = 0.0f;
-    bool guard = pthread_main_np() && vsEffects.toggles[VS_TOGGLE_KEEP_BANISHES] && vsEffectLeaseCurrent() &&
-                 vsSnapshotStatCounter(vsApi.statBanish, &stats, &before);
-    vs_orig_gm_banish(self, m);
-    if (guard) vsRestoreStatCounter(stats, vsApi.statBanish, before);
-}
-
-/* 22. WhiteHandManager::OnUpdate() @ 0x7516954 */
-VS_DEFINE_TRAMPOLINE(white_hand_update, void, (Object *self, const Method *m),
-    0xd10143ff, 0xa9034ff4, 0xa9047bfd, 0x910103fd)
-__attribute__((used, noinline)) static void vs_hook_white_hand_update(Object *self, const Method *m) {
-    if (pthread_main_np() && vsEffects.toggles[VS_TOGGLE_PREVENT_WHITE_HAND] && vsEffectLeaseCurrent()) return;
-    vs_orig_white_hand_update(self, m);
-}
-
-/* 23. LevelUpFactory::IsAvailableAsLevelUpOption(WeaponType) @ 0x74d9244 */
-VS_DEFINE_TRAMPOLINE(luf_available, uint8_t, (Object *self, int32_t weaponType, const Method *m),
-    0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd)
-__attribute__((used, noinline)) static uint8_t vs_hook_luf_available(Object *self, int32_t weaponType, const Method *m) {
-    if (pthread_main_np() && vsEffectLeaseCurrent() &&
-        (vsEffects.toggles[VS_TOGGLE_ALLOW_DUPLICATE_WEAPONS] ||
-         vsEffects.toggles[VS_TOGGLE_ALLOW_DUPLICATE_PASSIVES])) {
-        return 1;
-    }
-    return vs_orig_luf_available(self, weaponType, m);
-}
-
-/* 24. LevelUpFactory::GetLevelUpOptions() @ 0x74d4010 */
-VS_DEFINE_TRAMPOLINE(luf_get_options, Object *, (Object *self, const Method *m),
-    0x6dbd23e9, 0xa9014ff4, 0xa9027bfd, 0x910083fd)
-__attribute__((used, noinline)) static Object *vs_hook_luf_get_options(Object *self, const Method *m) {
-    Object *list = vs_orig_luf_get_options(self, m);
-    if (pthread_main_np() && list && vsEffects.forcedLevelUpItem[0] && vsEffectLeaseCurrent()) {
-        Field *enumField = vsManaged.class_get_field_from_name(vsApi.weaponTypeEnum, vsEffects.forcedLevelUpItem);
-        if (enumField) {
-            int32_t wt = 0;
-            vsManaged.field_static_get_value(enumField, &wt);
-            Class *listCls = vsManaged.object_get_class(list);
-            Field *itemsF = vsField(listCls, "_items");
-            Field *sizeF = vsField(listCls, "_size");
-            if (itemsF && sizeF) {
-                int32_t sz = 0;
-                vsManaged.field_get_value(list, sizeF, &sz);
-                Object *arr = NULL;
-                vsManaged.field_get_value(list, itemsF, &arr);
-                if (sz > 0 && arr && vsManaged.array_length(arr) > 0) {
-                    int32_t *elems = (int32_t *)((uint8_t *)arr + 32);
-                    elems[0] = wt;
-                    vsEffects.forcedLevelUpItem[0] = 0;
-                    vsEffects.forcedLevelUpOwner[0] = 0;
-                }
-            }
-        }
-    }
-    return list;
-}
-
-static bool vsInstallForceLevelUpHook(void) {
-    return vsEnsureHook(0x74d4010, vs_orig_words_luf_get_options, (uintptr_t)vs_hook_luf_get_options,
-                        &vs_resume_luf_get_options, &vs_installed_luf_get_options);
-}
-
-static bool vsInstallHooksForToggle(VSToggleKind kind) {
-    switch (kind) {
-    case VS_TOGGLE_INVINCIBILITY:
-        return vsEnsureHook(0x82cf028, vs_orig_words_char_get_damaged, (uintptr_t)vs_hook_char_get_damaged,
-                            &vs_resume_char_get_damaged, &vs_installed_char_get_damaged);
-    case VS_TOGGLE_KEEP_HEALTH:
-        return vsEnsureHook(0x82cf55c, vs_orig_words_char_take_damage, (uintptr_t)vs_hook_char_take_damage,
-                            &vs_resume_char_take_damage, &vs_installed_char_take_damage);
-    case VS_TOGGLE_INFINITE_GOLD:
-        return vsEnsureHook(0x7c38d60, vs_orig_words_po_remove_coins3, (uintptr_t)vs_hook_po_remove_coins3,
-                            &vs_resume_po_remove_coins3, &vs_installed_po_remove_coins3) &&
-               vsEnsureHook(0x7c38f84, vs_orig_words_po_remove_coins2a, (uintptr_t)vs_hook_po_remove_coins2a,
-                            &vs_resume_po_remove_coins2a, &vs_installed_po_remove_coins2a) &&
-               vsEnsureHook(0x7c3925c, vs_orig_words_po_remove_coins2b, (uintptr_t)vs_hook_po_remove_coins2b,
-                            &vs_resume_po_remove_coins2b, &vs_installed_po_remove_coins2b) &&
-               vsEnsureHook(0x7c18150, vs_orig_words_po_remove_coins_flat, (uintptr_t)vs_hook_po_remove_coins_flat,
-                            &vs_resume_po_remove_coins_flat, &vs_installed_po_remove_coins_flat);
-    case VS_TOGGLE_NO_WEAPON_COOLDOWN:
-        return vsEnsureHook(0x829bc40, vs_orig_words_weapon_interval, (uintptr_t)vs_hook_weapon_interval,
-                            &vs_resume_weapon_interval, &vs_installed_weapon_interval);
-    case VS_TOGGLE_ONE_HIT_KILL:
-        return vsEnsureHook(0x738a210, vs_orig_words_enemy_get_damaged, (uintptr_t)vs_hook_enemy_get_damaged,
-                            &vs_resume_enemy_get_damaged, &vs_installed_enemy_get_damaged);
-    case VS_TOGGLE_FREEZE_ENEMIES:
-        return vsEnsureHook(0x738ece0, vs_orig_words_enemy_set_vel, (uintptr_t)vs_hook_enemy_set_vel,
-                            &vs_resume_enemy_set_vel, &vs_installed_enemy_set_vel);
-    case VS_TOGGLE_KEEP_REVIVALS:
-        return vsEnsureHook(0x82c9928, vs_orig_words_char_revive, (uintptr_t)vs_hook_char_revive,
-                            &vs_resume_char_revive, &vs_installed_char_revive);
-    case VS_TOGGLE_FREEZE_STAGE_TIMER:
-        return vsEnsureHook(0x749ca28, vs_orig_words_gm_add_tick, (uintptr_t)vs_hook_gm_add_tick,
-                            &vs_resume_gm_add_tick, &vs_installed_gm_add_tick);
-    case VS_TOGGLE_BEST_TREASURE:
-        return vsEnsureHook(0x7c4f448, vs_orig_words_stage_roll_treasure, (uintptr_t)vs_hook_stage_roll_treasure,
-                            &vs_resume_stage_roll_treasure, &vs_installed_stage_roll_treasure);
-    case VS_TOGGLE_QUICK_TREASURE_ANIM:
-        return vsEnsureHook(0x74bf1fc, vs_orig_words_gm_quick_treasure, (uintptr_t)vs_hook_gm_quick_treasure,
-                            &vs_resume_gm_quick_treasure, &vs_installed_gm_quick_treasure);
-    case VS_TOGGLE_KEEP_REROLLS:
-        return vsEnsureHook(0x74ae8c4, vs_orig_words_gm_reroll, (uintptr_t)vs_hook_gm_reroll,
-                            &vs_resume_gm_reroll, &vs_installed_gm_reroll) &&
-               vsEnsureHook(0x7509cc0, vs_orig_words_arcana_reroll, (uintptr_t)vs_hook_arcana_reroll,
-                            &vs_resume_arcana_reroll, &vs_installed_arcana_reroll) &&
-               vsEnsureHook(0x7bd8e08, vs_orig_words_survarot_reroll, (uintptr_t)vs_hook_survarot_reroll,
-                            &vs_resume_survarot_reroll, &vs_installed_survarot_reroll);
-    case VS_TOGGLE_KEEP_SKIPS:
-        return vsEnsureHook(0x7b0dd24, vs_orig_words_levelup_skip, (uintptr_t)vs_hook_levelup_skip,
-                            &vs_resume_levelup_skip, &vs_installed_levelup_skip) &&
-               vsEnsureHook(0x7bd7414, vs_orig_words_survarot_skip, (uintptr_t)vs_hook_survarot_skip,
-                            &vs_resume_survarot_skip, &vs_installed_survarot_skip);
-    case VS_TOGGLE_KEEP_BANISHES:
-        return vsEnsureHook(0x74aea1c, vs_orig_words_gm_banish, (uintptr_t)vs_hook_gm_banish,
-                            &vs_resume_gm_banish, &vs_installed_gm_banish);
-    case VS_TOGGLE_PREVENT_WHITE_HAND:
-        return vsEnsureHook(0x7516954, vs_orig_words_white_hand_update, (uintptr_t)vs_hook_white_hand_update,
-                            &vs_resume_white_hand_update, &vs_installed_white_hand_update);
-    case VS_TOGGLE_ALLOW_DUPLICATE_WEAPONS:
-    case VS_TOGGLE_ALLOW_DUPLICATE_PASSIVES:
-        return vsEnsureHook(0x74d9244, vs_orig_words_luf_available, (uintptr_t)vs_hook_luf_available,
-                            &vs_resume_luf_available, &vs_installed_luf_available);
-    case VS_TOGGLE_IGNORE_WALLS:
-    case VS_TOGGLE_UNLIMITED_ARCANAS:
-        return true; /* Managed field updates synced directly on the main thread. */
-    default:
-        return false;
-    }
-}
-
-static bool vsInstallHooksForMultiplier(VSMultiplierKind kind) {
-    switch (kind) {
-    case VS_MUL_DAMAGE:
-        return vsEnsureHook(0x738a210, vs_orig_words_enemy_get_damaged, (uintptr_t)vs_hook_enemy_get_damaged,
-                            &vs_resume_enemy_get_damaged, &vs_installed_enemy_get_damaged);
-    case VS_MUL_XP:
-        return vsEnsureHook(0x82ca7a0, vs_orig_words_char_add_xp, (uintptr_t)vs_hook_char_add_xp,
-                            &vs_resume_char_add_xp, &vs_installed_char_add_xp);
-    case VS_MUL_COIN:
-        return vsEnsureHook(0x7c388c8, vs_orig_words_po_add_coins, (uintptr_t)vs_hook_po_add_coins,
-                            &vs_resume_po_add_coins, &vs_installed_po_add_coins);
-    case VS_MUL_ENEMY_SPEED:
-        return vsEnsureHook(0x738ece0, vs_orig_words_enemy_set_vel, (uintptr_t)vs_hook_enemy_set_vel,
-                            &vs_resume_enemy_set_vel, &vs_installed_enemy_set_vel);
-    case VS_MUL_STAGE_TIMER:
-        return vsEnsureHook(0x749ca28, vs_orig_words_gm_add_tick, (uintptr_t)vs_hook_gm_add_tick,
-                            &vs_resume_gm_add_tick, &vs_installed_gm_add_tick);
-    default:
-        return false;
-    }
-}
-
-#endif
-
-static void vsApplyDirectFieldToggles(const VSLiveContext *ctx) {
-    if (!ctx || !ctx->inRun) return;
-    if (ctx->character && vsApi.ccIgnoreWalls) {
-        if (vsEffects.toggles[VS_TOGGLE_IGNORE_WALLS]) {
-            if (!vsEffects.hasSavedIgnoreWalls) {
-                uint8_t orig = 0;
-                vsManaged.field_get_value(ctx->character, vsApi.ccIgnoreWalls, &orig);
-                vsEffects.savedIgnoreWalls = orig != 0;
-                vsEffects.hasSavedIgnoreWalls = true;
-            }
-            uint8_t on = 1;
-            vsManaged.field_set_value(ctx->character, vsApi.ccIgnoreWalls, &on);
-            if (vsApi.ccUpdateBoxCollider) (void)vsCallChecked(vsApi.ccUpdateBoxCollider, ctx->character, NULL, NULL);
-        } else if (vsEffects.hasSavedIgnoreWalls) {
-            uint8_t orig = vsEffects.savedIgnoreWalls ? 1 : 0;
-            vsManaged.field_set_value(ctx->character, vsApi.ccIgnoreWalls, &orig);
-            vsEffects.hasSavedIgnoreWalls = false;
-            if (vsApi.ccUpdateBoxCollider) (void)vsCallChecked(vsApi.ccUpdateBoxCollider, ctx->character, NULL, NULL);
-        }
-    }
-    if (ctx->gameManager && vsApi.gmArcanaManager && vsApi.arcanaMaxPerRun) {
-        Object *am = NULL;
-        if (vsObjectField(ctx->gameManager, vsApi.gmArcanaManager, vsApi.arcanaManager, &am) && am) {
-            if (vsEffects.toggles[VS_TOGGLE_UNLIMITED_ARCANAS]) {
-                if (!vsEffects.hasSavedMaxArcanas) {
-                    int32_t orig = 3;
-                    vsManaged.field_get_value(am, vsApi.arcanaMaxPerRun, &orig);
-                    vsEffects.savedMaxArcanas = orig;
-                    vsEffects.hasSavedMaxArcanas = true;
-                }
-                int32_t high = 999;
-                vsManaged.field_set_value(am, vsApi.arcanaMaxPerRun, &high);
-            } else if (vsEffects.hasSavedMaxArcanas) {
-                int32_t orig = vsEffects.savedMaxArcanas;
-                vsManaged.field_set_value(am, vsApi.arcanaMaxPerRun, &orig);
-                vsEffects.hasSavedMaxArcanas = false;
-            }
-        }
-    }
-}
-
-static void vsClearAllEffects(void) {
-    VSLiveContext ctx;
-    bool hasCtx = vsObserveLiveContext(&ctx);
+static bool vsClearAllEffects(void) {
     vsResetEffects(&vsEffects);
-    if (hasCtx) vsApplyDirectFieldToggles(&ctx);
-    (void)vsClearSpeed();
+    return vsClearSpeed();
 }
 
 #endif

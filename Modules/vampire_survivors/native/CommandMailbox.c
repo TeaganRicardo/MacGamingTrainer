@@ -11,7 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <unistd.h>
 #include "SupportedBuildIdentity.h"
 #include "MailboxExports.h"
@@ -71,44 +70,32 @@ static int mgtMailboxIsReady(void) {
 }
 
 static int mgtMailboxStatusProvesUnevaluated(int32_t status) {
-    return status == -10 || status == -20;
+    return status == VS_INVALID || status == VS_REFUSED;
 }
 
 static void mgtMailboxExecute(MailboxLease *lease, const MGTMailboxRequest *request, uint64_t started) {
-    if (!request || !request->source || request->length == 0 || request->length >= 512) {
-        const char err[] = "invalid_request";
-        finishRequest(lease, request, MGT_MAILBOX_ERROR, -10, err, sizeof(err) - 1, started);
+    static char reply[MGT_MAILBOX_RESULT_CAPACITY];
+    char packet[512];
+    if (!request || !request->source || !request->length || request->length >= sizeof(packet) ||
+        memchr(request->source, 0, request->length)) {
+        finishRequest(lease, request, MGT_MAILBOX_ERROR, VS_INVALID, "invalid_request", 15, started);
         return;
     }
-    char packet[512];
     memcpy(packet, request->source, request->length);
     packet[request->length] = 0;
-
     if (!strcmp(packet, "status")) {
-        static char reply[MGT_MAILBOX_RESULT_CAPACITY];
-        int length = vsFormatStatus(reply, sizeof(reply));
-        if (length > 0 && (size_t)length < sizeof(reply)) {
-            finishObservation(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, (size_t)length, started);
-        } else {
-            const char err[] = "observation_unavailable";
-            finishObservation(lease, request, MGT_MAILBOX_ERROR, -20, err, sizeof(err) - 1, started);
-        }
+        VSText status = {.text = reply, .capacity = sizeof(reply)};
+        vsPutStatus(&status);
+        if (status.failed)
+            finishObservation(lease, request, MGT_MAILBOX_ERROR, VS_REFUSED, "observation_unavailable", 23, started);
+        else finishObservation(lease, request, MGT_MAILBOX_SUCCESS, 0, reply, status.length, started);
         return;
     }
-
-    static char receipt[MGT_MAILBOX_RESULT_CAPACITY];
-    bool startedMutation = false;
-    int rc = vsExecuteMutationPacket(packet, receipt, sizeof(receipt), &startedMutation);
-    if (!startedMutation) {
-        const char err[] = "refused";
-        finishRequest(lease, request, MGT_MAILBOX_ERROR, rc == -10 ? -10 : -20, err, sizeof(err) - 1, started);
-        return;
-    }
-    if (rc == 0) {
-        finishRequest(lease, request, MGT_MAILBOX_SUCCESS, 0, receipt, strlen(receipt), started);
-    } else {
-        finishRequest(lease, request, MGT_MAILBOX_ERROR, -21, receipt, strlen(receipt), started);
-    }
+    bool began = false;
+    const int rc = vsExecute(packet, reply, sizeof(reply), &began);
+    if (!began) finishRequest(lease, request, MGT_MAILBOX_ERROR, rc, "refused", 7, started);
+    else finishRequest(lease, request, rc == VS_DONE ? MGT_MAILBOX_SUCCESS : MGT_MAILBOX_ERROR, rc,
+                       reply, strlen(reply), started);
 }
 
 static int mgtMailboxRendezvousInstallSlot(int fd, int wake, uint64_t hi, uint64_t lo,
@@ -153,18 +140,7 @@ static int mgtMailboxRendezvousControl(uint32_t subop, uint32_t flags, const uin
 }
 
 #include "MailboxRendezvous.h"
-
-static int verifyGame(char *diagnostic, size_t size) {
-    uint32_t count = _dyld_image_count();
-    for (uint32_t i = 0; i < count; ++i) {
-        const struct mach_header *header = _dyld_get_image_header(i);
-        if (header && header->filetype == MH_EXECUTE) {
-            return mgtMailboxVerifyImage((uintptr_t)header, CPU_TYPE_ARM64, 0, mgt_rdv_game_uuid,
-                                         MGT_SUPPORTED_GAME_DESCRIPTION, diagnostic, size);
-        }
-    }
-    return failure(diagnostic, size, INSTALL_FAILURE, "Cannot identify Vampire Survivors executable");
-}
+#include "MailboxMainQueueStart.h"
 
 static bool resolveGameAssembly(void) {
     static const uint8_t expected[16] = {
@@ -196,14 +172,12 @@ static bool resolveGameAssembly(void) {
     return ok;
 }
 
-static int vsUnityStart(const char *path, char *diagnostic, size_t size) {
-    if (!pthread_main_np() || mgtMailboxIsReady()) {
+static int mgtMainQueueStart(const char *path, char *diagnostic, size_t size) {
+    if (!pthread_main_np() || mgtMailboxIsReady())
         return failure(diagnostic, size, INSTALL_FAILURE, "Invalid or duplicate Vampire Survivors startup");
-    }
-    if (verifyGame(diagnostic, size)) return INSTALL_FAILURE;
-    if (!resolveGameAssembly() || !vsBindManaged()) {
+    if (mgtVerifyMainExecutable(diagnostic, size)) return INSTALL_FAILURE;
+    if (!resolveGameAssembly() || !vsBindManaged())
         return failure(diagnostic, size, INSTALL_NOT_READY, "Vampire Survivors IL2CPP runtime not ready");
-    }
     atomic_store_explicit(&vs_unity_started, true, memory_order_release);
     int rc = mgtRdvStart(path, diagnostic, size);
     if (rc) atomic_store_explicit(&vs_unity_started, false, memory_order_release);
@@ -225,139 +199,4 @@ static void vsUpdate(void) {
     if (!active_lease.slot && atomic_load_explicit(&vs_watch.activeEpoch, memory_order_acquire)) {
         mgtLeaseRetire(&vs_watch);
     }
-}
-
-typedef struct {
-    MGTArm64BootstrapHeader header;
-    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
-    char output[MGT_ARM64_BOOTSTRAP_OUTPUT_CAPACITY];
-} MGTDirectBootstrapArgs;
-
-_Static_assert(offsetof(MGTDirectBootstrapArgs, socket_path) == 48, "socket_path offset mismatch");
-_Static_assert(offsetof(MGTDirectBootstrapArgs, output) == 304, "output offset mismatch");
-_Static_assert(sizeof(MGTDirectBootstrapArgs) == 4400, "MGTDirectBootstrapArgs size mismatch");
-
-typedef struct {
-    pthread_mutex_t lock;
-    pthread_cond_t cond;
-    int state;
-    bool abandoned;
-    int status;
-    char socket_path[MGT_ARM64_BOOTSTRAP_SOCKET_CAPACITY];
-    char diag[512];
-} VSDirectStartRequest;
-
-static void destroyDirectStart(VSDirectStartRequest *req) {
-    pthread_cond_destroy(&req->cond);
-    pthread_mutex_destroy(&req->lock);
-    free(req);
-}
-
-static void runDirectStart(void *context) {
-    VSDirectStartRequest *req = (VSDirectStartRequest *)context;
-    pthread_mutex_lock(&req->lock);
-    if (req->state == 3) {
-        pthread_mutex_unlock(&req->lock);
-        destroyDirectStart(req);
-        return;
-    }
-    req->state = 1;
-    pthread_mutex_unlock(&req->lock);
-
-    int status;
-    if (mgtMailboxIsReady()) {
-        if (mgt_rdv_socket_path[0] != 0 && strcmp(mgt_rdv_socket_path, req->socket_path) == 0) {
-            status = 0;
-        } else {
-            status = failure(req->diag, sizeof(req->diag), INSTALL_FAILURE,
-                             "Vampire Survivors runtime is already active on another socket");
-        }
-    } else {
-        status = vsUnityStart(req->socket_path, req->diag, sizeof(req->diag));
-    }
-
-    pthread_mutex_lock(&req->lock);
-    req->status = status;
-    req->state = 2;
-    bool free_here = req->abandoned;
-    pthread_cond_signal(&req->cond);
-    pthread_mutex_unlock(&req->lock);
-    if (free_here) destroyDirectStart(req);
-}
-
-static pthread_mutex_t vs_bootstrap_lock = PTHREAD_MUTEX_INITIALIZER;
-static void unlockVSBootstrap(int *locked) {
-    if (*locked) pthread_mutex_unlock(&vs_bootstrap_lock);
-}
-
-static int directBootstrap(MGTDirectBootstrapArgs *args, char *output, size_t capacity) {
-    int locked __attribute__((cleanup(unlockVSBootstrap))) =
-        pthread_mutex_trylock(&vs_bootstrap_lock) == 0;
-    if (!locked) return failure(output, capacity, INSTALL_NOT_READY, "Another mailbox operation is running");
-    if (atomic_load_explicit(&process_tainted, memory_order_acquire))
-        return failure(output, capacity, INSTALL_RESTART_REQUIRED, "The game's previous command outcome is unknown");
-    if (args->socket_path[0] != '/' || memchr(args->socket_path, 0, sizeof(args->socket_path)) == NULL)
-        return failure(output, capacity, INSTALL_FAILURE, "Direct bootstrap arguments are invalid");
-    if (!mgtRdvEnsureUuids() ||
-        memcmp(mgt_rdv_self_uuid, args->header.expected_mailbox_uuid, sizeof(mgt_rdv_self_uuid)) != 0)
-        return failure(output, capacity, INSTALL_FAILURE, "Loaded mailbox library UUID does not match the package");
-    int verified = mgtMailboxVerifyImage((uintptr_t)args->header.image_base, CPU_TYPE_ARM64, 0, mgt_rdv_game_uuid,
-                                         MGT_SUPPORTED_GAME_DESCRIPTION, output, capacity);
-    if (verified != 0) return verified;
-
-    VSDirectStartRequest *req = calloc(1, sizeof(*req));
-    if (!req) return failure(output, capacity, INSTALL_FAILURE, "Out of memory starting Vampire Survivors runtime");
-    if (pthread_mutex_init(&req->lock, NULL) != 0) {
-        free(req);
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot initialize direct start mutex");
-    }
-    if (pthread_cond_init(&req->cond, NULL) != 0) {
-        pthread_mutex_destroy(&req->lock);
-        free(req);
-        return failure(output, capacity, INSTALL_FAILURE, "Cannot initialize direct start condition");
-    }
-    memcpy(req->socket_path, args->socket_path, sizeof(req->socket_path));
-    req->status = INSTALL_NOT_READY;
-
-    dispatch_async_f(dispatch_get_main_queue(), req, runDirectStart);
-
-    pthread_mutex_lock(&req->lock);
-    while (req->state != 2) {
-        uint64_t now = mgt_mailbox_monotonic_ns();
-        if (now >= args->header.deadline_ns) break;
-        uint64_t wait_ns = args->header.deadline_ns - now;
-        if (wait_ns > 25000000ULL) wait_ns = 25000000ULL;
-        struct timeval tv;
-        gettimeofday(&tv, NULL);
-        struct timespec ts;
-        uint64_t nsec = (uint64_t)tv.tv_usec * 1000ULL + wait_ns;
-        ts.tv_sec = tv.tv_sec + (time_t)(nsec / 1000000000ULL);
-        ts.tv_nsec = (long)(nsec % 1000000000ULL);
-        (void)pthread_cond_timedwait(&req->cond, &req->lock, &ts);
-    }
-    if (req->state == 2) {
-        int status = req->status;
-        if (status != 0 && req->diag[0] != 0) failure(output, capacity, status, req->diag);
-        pthread_mutex_unlock(&req->lock);
-        destroyDirectStart(req);
-        return status;
-    }
-    if (req->state == 0) {
-        req->state = 3;
-        pthread_mutex_unlock(&req->lock);
-        return failure(output, capacity, INSTALL_NOT_READY, "Timed out waiting for Unity main queue");
-    }
-    req->abandoned = true;
-    pthread_mutex_unlock(&req->lock);
-    return failure(output, capacity, INSTALL_FAILURE, "Timed out while initializing Vampire Survivors runtime");
-}
-
-EXPORT void *MGTCommandMailboxDirectEntry(void *raw_arg) {
-    MGTDirectBootstrapArgs *args = (MGTDirectBootstrapArgs *)raw_arg;
-    (void)pthread_detach(pthread_self());
-    if (args == NULL) return NULL;
-    args->header.status = args->header.version == MGT_ARM64_BOOTSTRAP_VERSION
-        ? directBootstrap(args, args->output, sizeof(args->output)) : INSTALL_FAILURE;
-    atomic_store_explicit(&args->header.done, 1u, memory_order_release);
-    return NULL;
 }

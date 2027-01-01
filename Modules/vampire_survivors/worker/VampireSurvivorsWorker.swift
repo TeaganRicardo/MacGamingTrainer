@@ -23,7 +23,7 @@ final class VampireSurvivorsWorker: WorkerAdapter {
     }
 
     static func helper(_ mode: String) -> Int32 {
-        mode == VampireSurvivorsDirectBootstrap.mode ? VampireSurvivorsDirectBootstrap.serve() : 64
+        VampireSurvivorsSession.bootstrap.serve(mode)
     }
 
     func configureSessionIdentity(_ identity: BackendProtocolExpectation) {
@@ -97,7 +97,7 @@ final class VampireSurvivorsWorker: WorkerAdapter {
         observed.sessionIssues = issues.isEmpty ? nil : issues
 
         VampireSurvivorsProjection.project(&observed, status: native, writable: session.mutationReady, catalog: catalog)
-        session.desiredSettings.project(&observed, status: native, writable: session.mutationReady)
+        session.desiredSettings.project(&observed, status: native)
         observed.settings = session.desiredSettings.fields
         if observed.connected && session.hasRestorableSettings(native) {
             observed.waiting = true
@@ -159,18 +159,13 @@ final class VampireSurvivorsWorker: WorkerAdapter {
 
         if let delta = try VampireSurvivorsSettings.delta(command: command.rawValue, fields: request.params) {
             let deadline = request.replyDeadline(timeout: command.timeout)
-            let observation = try session.setPreference(delta, requestID: request.id, until: deadline)
-            let feedback: WorkbenchState.ShortcutFeedback?
-            if observation.1?.runtimeReady == true {
-                if delta.key.boolean {
-                    let active = delta.key.observedActive(observation.1!)
-                    feedback = delta.points == 1 ? (active == true ? .enabled : .deferred)
-                        : (active == true ? .unconfirmed : .disabled)
-                } else {
-                    feedback = nil
-                }
+            let observation = try session.setPreference(delta, method: command.rawValue, requestID: request.id, until: deadline)
+            let live = observation.1.flatMap { $0.runtimeReady ? delta.key.effectivePoints($0) : nil }
+            let feedback: WorkbenchState.ShortcutFeedback? = if delta.key.boolean {
+                if delta.points == 0 { live == 1 ? .unconfirmed : .disabled }
+                else { live == 1 ? .enabled : .deferred }
             } else {
-                feedback = delta.key.boolean && delta.points == 0 ? .disabled : .deferred
+                live == delta.points ? nil : .deferred
             }
             return reply(observation, shortcutFeedback: feedback)
         }
@@ -206,10 +201,9 @@ final class VampireSurvivorsWorker: WorkerAdapter {
                 ? (session.desiredSettings.isSatisfied(status: obs.1!) ? .disabled : .unconfirmed) : .deferred
             return reply(obs, shortcutFeedback: fb)
         default:
-            let mutation = try VampireSurvivorsProjection.mutation(for: command, params: request.params, catalog: catalog)
-            let obs = try session.mutate(mutation, requestID: request.id,
-                until: request.replyDeadline(timeout: command.timeout))
-            return reply(obs)
+            let edit = try VampireSurvivorsRequest(command, params: request.params, catalog: catalog)
+            return reply(try session.mutate(edit, requestID: request.id,
+                                            until: request.replyDeadline(timeout: command.timeout)))
         }
     }
 
@@ -229,42 +223,31 @@ final class VampireSurvivorsWorker: WorkerAdapter {
             return WorkerReply(result).wireResponse
         }
         let deadline = request.replyDeadline(timeout: command.timeout)
-        let obs = try session.applyLoadedProfile(loaded, requestID: request.id, until: deadline)
+        let obs = try session.loadPreferences(loaded, requestID: request.id, until: deadline)
         let profilesVal = try result["profiles"].map(BackendValue.init)
         let shortcutsVal = try result["shortcuts"].map(BackendValue.init)
         return reply(obs, profilesPayload: profilesVal, shortcutsPayload: shortcutsVal)
     }
 
     private func diagnose() -> any WorkerResponse {
-        let sigState = target.preparationState()
-        let sigOK = sigState == "prepared" || sigState == "stock"
-        let profileCount = (try? profiles.count()) ?? 0
-        let checks: [[String: Any]] = [
-            [
-                "id": "build",
-                "name": "vampireSurvivors.diagnostics.build",
-                "ok": true,
-                "detail": "vampireSurvivors.diagnostics.build.detail",
-                "detailArguments": [target.version, target.steamBuild],
-            ],
-            [
-                "id": "signature",
-                "name": "vampireSurvivors.diagnostics.signature",
-                "ok": sigOK,
-                "detail": "vampireSurvivors.diagnostics.signature.detail",
-                "detailArguments": [sigState],
-            ],
-            [
-                "id": "profiles",
-                "name": "vampireSurvivors.diagnostics.profiles",
-                "ok": true,
-                "detail": "vampireSurvivors.diagnostics.profiles.detail",
-                "detailArguments": [String(profileCount)],
-            ],
-        ]
+        let (state, native, scope) = session.passiveObservation()
+        let connected = native?.runtimeReady == true
+        var checks: [[String: Any]] = [[
+            "id": "game", "name": "vampireSurvivors.diagnostics.game",
+            "ok": connected || state == .verified || state == .absent,
+            "detail": "vampireSurvivors.status." + (connected ? "connected" : state.rawValue),
+        ]]
+        for (name, count) in [("profiles", try? profiles.count()), ("saves", try? saves.service.resolve().count)] {
+            let key = "vampireSurvivors.diagnostics." + name
+            checks.append(["id": name, "name": key, "ok": count != nil,
+                           "detail": count == nil ? "vampireSurvivors.diagnostics.unreadable" : key + ".count",
+                           "detailArguments": count.map { [String($0)] } ?? []])
+        }
         return WorkerReply(["diagnostics": diagnostics.make(checks: checks, state: [
-            "signatureState": sigState,
-            "profileCount": profileCount,
-        ])]).wireResponse
+            "runtime": connected ? "connected" : state.rawValue,
+            "connected": connected,
+            "preparation": target.preparationState(),
+            "settings": session.desiredSettings.fields.mapValues(\.foundation),
+        ])], scope: scope).wireResponse
     }
 }

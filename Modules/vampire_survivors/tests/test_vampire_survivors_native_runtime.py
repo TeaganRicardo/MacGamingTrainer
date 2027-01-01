@@ -1,5 +1,5 @@
 # mgt-test: both
-"""Stand-in C runtime tests for Vampire Survivors speed composition and effect state."""
+"""Native effect, stage-clock and command tests that need no game."""
 
 import os
 from pathlib import Path

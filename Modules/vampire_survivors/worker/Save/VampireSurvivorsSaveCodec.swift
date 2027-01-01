@@ -1,8 +1,7 @@
 import Foundation
 
-/// Stopped-only Steam Save Editor codec for Vampire Survivors (`SaveData`,
-/// `SaveData2`, ...). Preserves all unknown fields and formatting byte-for-byte
-/// for untouched saves and recalculates the verified SHA-256 `checksum` on edits.
+/// Edits one stopped Steam save (`SaveData`, `SaveData2`, ...). Everything it
+/// does not edit keeps its exact bytes, and the game's checksum is renewed.
 struct VampireSurvivorsSaveCodec: SaveEditorCodec {
     let requiresVersionedOpen = true
     let permitsRunningEdits = false
@@ -106,8 +105,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
         var modified: Bool
     }
 
-    /// Computes Vampire Survivors's verified SHA-256 save checksum:
-    /// lowercase hex SHA-256 of UTF-8 JSON with the top-level `"checksum"` value emptied (`""`).
+    /// The game's checksum: SHA-256 of the file with the checksum itself empty.
     static func computeChecksum(for jsonBytes: Data) -> (digest: String, valueRange: Range<Int>)? {
         guard let range = findTopLevelStringValueRange(in: jsonBytes, key: "checksum") else { return nil }
         var stripped = Data()
@@ -126,18 +124,18 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
               let computed = Self.computeChecksum(for: bytes) else {
             throw SaveFailure.value("Missing Vampire Survivors save checksum.")
         }
-        // Reject corrupted checksums only if non-empty and mismatched (allow empty checksum on synthetic fixtures if explicitly empty).
-        if !checksum.isEmpty && checksum.lowercased() != computed.digest {
+        guard checksum.lowercased() == computed.digest else {
             throw SaveFailure.value("Save file checksum does not match its contents.")
         }
         guard root["Coins"] != nil, root["BoughtPowerups"] is [Any] else {
             throw SaveFailure.value("Not a recognized Vampire Survivors save profile.")
         }
 
-        func numeric(_ record: SaveObject, _ key: String) -> (Int, Double)? {
-            guard let slot = record[key] as? Int, let n = storage[slot],
-                  CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite else { return nil }
-            return (slot, n.doubleValue)
+        /// A number the editor can show and write back. Anything else stays as it is.
+        func numeric(_ record: SaveObject, _ key: String) -> Int? {
+            guard let slot = record[key] as? Int, let n = storage[slot], CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  let value = Self.whole(n), value >= 0 else { return nil }
+            return slot
         }
         func boolean(_ record: SaveObject, _ key: String) -> Int? {
             guard let slot = record[key] as? Int, saveBool(storage[slot]) != nil else { return nil }
@@ -152,12 +150,12 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
             ("adventureStars", "AdventureStars", 0...999_999),
         ]
         for (id, key, bounds) in currencySpecs {
-            if let (slot, val) = numeric(root, key), val >= 0 {
+            if let slot = numeric(root, key) {
                 scalars.append(.init(id: id, key: key, domain: "currencies", slot: slot,
                                      isFloat: true, isBool: false, bounds: bounds, warningKey: "warning.currency"))
             }
         }
-        if let (slot, _) = numeric(root, "SelectedMaxWeapons") {
+        if let slot = numeric(root, "SelectedMaxWeapons") {
             scalars.append(.init(id: "selectedMaxWeapons", key: "SelectedMaxWeapons", domain: "options",
                                  slot: slot, isFloat: false, isBool: false, bounds: 1...20, warningKey: "warning.option"))
         }
@@ -170,30 +168,19 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
                                  slot: slot, isFloat: false, isBool: true, bounds: nil, warningKey: "warning.option"))
         }
 
-        let rawBought = (root["BoughtPowerups"] as? [Any])?.compactMap { $0 as? String } ?? []
-        var rankCounts = [String: Int]()
-        for item in rawBought { rankCounts[item, default: 0] += 1 }
-        let knownPowerUps: [String]
-        if let catalog {
-            knownPowerUps = catalog.powerups.keys.sorted()
-        } else {
-            knownPowerUps = Array(Set(rankCounts.keys).union([
-                "POWER", "ARMOR", "MAXHEALTH", "REGEN", "COOLDOWN", "AREA", "SPEED",
-                "DURATION", "AMOUNT", "MOVESPEED", "MAGNET", "LUCK", "GROWTH", "GREED",
-                "CURSE", "REVIVAL", "REROLL", "SKIP", "BANISH", "CHARM", "DEFANG", "OMNI",
-            ])).sorted()
-        }
-        var seenPU = Set(knownPowerUps)
-        let extraPU = rankCounts.keys.filter { seenPU.insert($0).inserted }.sorted()
-        let powerUps = (knownPowerUps + extraPU).map { id -> PowerUpEntry in
-            let maxRank = max(catalog?.powerUpMaxRank(id) ?? 5, rankCounts[id] ?? 0)
-            return PowerUpEntry(id: id, maxRank: maxRank, rank: rankCounts[id] ?? 0)
+        // One name per rank. A list with anything else in it is left alone.
+        let bought = root["BoughtPowerups"] as? [String]
+        let ranks = (bought ?? []).reduce(into: [String: Int]()) { $0[$1, default: 0] += 1 }
+        let known = bought == nil ? [] : (catalog?.powerups.keys.sorted() ?? [])
+        let extra = Set(ranks.keys).subtracting(known).sorted()
+        let powerUps = (known + extra).map { id in
+            PowerUpEntry(id: id, maxRank: max(catalog?.powerUpMaxRank(id) ?? 0, ranks[id] ?? 0), rank: ranks[id] ?? 0)
         }
 
         var eggs = [EggEntry]()
         if let eggDict = root["EggData"] as? SaveObject {
             for key in eggDict.keys.sorted() {
-                if let entry = eggDict[key] as? SaveObject, let (slot, val) = numeric(entry, "total"), val >= 0 {
+                if let entry = eggDict[key] as? SaveObject, let slot = numeric(entry, "total") {
                     eggs.append(EggEntry(characterID: key, totalSlot: slot))
                 }
             }
@@ -220,7 +207,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
             storage: storage,
             scalars: scalars,
             powerUps: powerUps,
-            originalBoughtPowerups: rawBought,
+            originalBoughtPowerups: bought ?? [],
             powerUpsModified: false,
             eggs: eggs,
             counts: counts,
@@ -278,7 +265,8 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
     }
 
     func domains(_ document: Document, language: String) -> [SaveObject] {
-        var ids = ["currencies", "powerups"]
+        var ids = ["currencies"]
+        if !document.powerUps.isEmpty { ids.append("powerups") }
         if !document.eggs.isEmpty { ids.append("eggs") }
         if !document.counts.isEmpty { ids.append("progression") }
         if document.scalars.contains(where: { $0.domain == "options" }) { ids.append("options") }
@@ -301,8 +289,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
                     "constraints": SaveObject(), "warning": label(field.warningKey, language), "hasChildren": false,
                 ])
             } else {
-                let raw = document.storage[field.slot]!.doubleValue
-                let value = Int64(raw.rounded(.towardZero))
+                let value = Self.whole(document.storage[field.slot]!)!
                 let bounds = field.bounds!
                 out.append([
                     "id": field.id, "name": label(field.id, language), "englishName": label(field.id, "en"),
@@ -331,8 +318,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
         }
         let eggGroup = label("eggs", language)
         for egg in document.eggs {
-            let raw = document.storage[egg.totalSlot]!.doubleValue
-            let total = Int64(raw.rounded(.towardZero))
+            let total = Self.whole(document.storage[egg.totalSlot]!)!
             let ownerEn = catalog?.characterName(egg.characterID, language: "en") ?? egg.characterID
             let ownerLoc = catalog?.characterName(egg.characterID, language: language) ?? egg.characterID
             out.append([
@@ -374,7 +360,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
             guard let bounds = field.bounds, let amount = BackendFiles.integer(value).map(Int64.init), bounds.contains(amount) else {
                 throw SaveFailure.value("Value is outside allowed range.")
             }
-            let current = Int64(draft.storage[field.slot]!.doubleValue.rounded(.towardZero))
+            let current = Self.whole(draft.storage[field.slot]!)!
             if current != amount {
                 let boxed = field.isFloat ? NSNumber(value: Double(amount)) : NSNumber(value: amount)
                 draft.storage.replace(field.slot, with: boxed)
@@ -401,7 +387,7 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
                   let amount = BackendFiles.integer(value).map(Int64.init), (0...999_999_999).contains(amount) else {
                 throw SaveFailure.value("Golden Egg count is outside allowed range.")
             }
-            let current = Int64(draft.storage[egg.totalSlot]!.doubleValue.rounded(.towardZero))
+            let current = Self.whole(draft.storage[egg.totalSlot]!)!
             if current != amount {
                 draft.storage.replace(egg.totalSlot, with: NSNumber(value: Double(amount)))
                 draft.modified = true
@@ -409,6 +395,10 @@ struct VampireSurvivorsSaveCodec: SaveEditorCodec {
             return
         }
         throw SaveFailure.value("Unknown or read-only save entry.")
+    }
+
+    private static func whole(_ number: NSNumber) -> Int64? {
+        Int64(exactly: number.doubleValue.rounded(.towardZero))
     }
 
     private func label(_ name: String, _ language: String, _ arguments: [String] = []) -> String {
