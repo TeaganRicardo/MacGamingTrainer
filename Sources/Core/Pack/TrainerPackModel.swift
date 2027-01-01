@@ -920,9 +920,17 @@ final class TrainerPackModel: TrainerHostModel {
 
     private func presentOperationFeedback(_ reply: BackendReply, expecting expectation: WorkbenchState.ReceiptExpectation,
                                           announceSuccess: Bool) {
-        // The receipt's own localized business notice is already visible.
-        guard !acceptsWorkbenchReceipt(reply) || state?.notice == nil else { return }
         let outcome = receiptFeedback(reply, expecting: expectation)
+        if acceptsWorkbenchReceipt(reply), let notice = state?.notice {
+            // Keep specific warnings and action/observation notices. A
+            // positive notice cannot turn a contradictory typed receipt into
+            // success (a compatible older Pack may report another action).
+            if outcome != .unconfirmed || notice.tone == .warning { return }
+            switch expectation {
+            case .action, .observation: return
+            case .value, .resource, .toggle, .speed, .profile: break
+            }
+        }
         if !announceSuccess {
             // The speed field and a custom metric notice may present their
             // own confirmed value. An unconfirmed edit still needs a warning.

@@ -1093,6 +1093,18 @@ struct DeclaredPackJourney {
         }
         guard try valueWrites() == beforeReset + 1 else { fail("Secondary reset did not send exactly one value command") }
 
+        // A successful transport and a localized positive action notice
+        // cannot vouch for a contradictory typed value receipt. Exercise the
+        // same Host send path with an actual Reference Worker report.
+        model.send("add_gold", params: ["amount": 25, "expectedGold": 150], operation: "receipt fixture",
+                   receiptExpectation: .value("gold", expected: .integer(999)))
+        wait("the contradictory value receipt and its real action report") {
+            shows(gold: "175", gifts: "3") && context.session.hasNothingPending
+        }
+        guard model.state?.notice?.text.key == "referencePack.addGold.receipt",
+              model.services.feedback.notice?.text.key == "host.backend.notice.unconfirmed",
+              model.services.feedback.notice?.tone == .warning else { fail("A positive business notice masked a contradictory value receipt") }
+
         try verifyEditorLines(model, localization)
         try verifyMetricHelp(model, localization)
         verifyUnselectedEditor(model, localization)
