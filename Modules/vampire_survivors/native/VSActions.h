@@ -42,10 +42,10 @@ static int vsApplyEffect(const VSLive *live, const char *name, const char *text,
         if (points != 100 && live->online != VS_ONLINE_NO) return VS_REFUSED;
         int32_t actual = 0;
         bool hasActual = false;
-        const VSSpeedOutcome outcome = vsExecuteSpeed(points, &actual, &hasActual);
-        if (outcome == VS_SPEED_NOT_STARTED) return VS_REFUSED;
+        const MGTUnitySpeedOutcome outcome = mgtUnitySpeedExecute(&vsSpeedHook, points, &actual, &hasActual);
+        if (outcome == MGT_UNITY_SPEED_NOT_STARTED) return VS_REFUSED;
         result->started = true;
-        result->confirmed = outcome == VS_SPEED_CONFIRMED && hasActual && actual == points;
+        result->confirmed = outcome == MGT_UNITY_SPEED_CONFIRMED && hasActual && actual == points;
         return VS_DONE;
     }
     const int toggle = vsFindToggle(name), multiplier = vsFindMultiplier(name);

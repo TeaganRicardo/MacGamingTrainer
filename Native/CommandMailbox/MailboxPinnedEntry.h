@@ -1,10 +1,13 @@
-#ifndef MGT_VS_MAILBOX_PINNED_ENTRY_H
-#define MGT_VS_MAILBOX_PINNED_ENTRY_H
+#ifndef MGT_MAILBOX_PINNED_ENTRY_H
+#define MGT_MAILBOX_PINNED_ENTRY_H
+// Native modules provide the exact original entry and a signed static
+// trampoline. The shared SDK owns the finite suspended safe-point commit.
+// Include after MailboxConsumer.h.
 #include "MailboxPatch.h"
 #if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__)) && !defined(MGT_MAILBOX_RUNTIME_TEST)
 #include <mach/arm/thread_status.h>
 static inline int mgtInstallPinnedArm64Entry(uintptr_t entry, const uint8_t original[16],
-                                             uintptr_t wrapper, uintptr_t *resume, uint64_t deadline) {
+                                          uintptr_t wrapper, uintptr_t *resume, uint64_t deadline) {
     MGTPatchPages pages;
     uint8_t observed[16], patch[16];
     if (!resume || !original || !wrapper || !entry || (entry & 3u) ||
@@ -13,6 +16,8 @@ static inline int mgtInstallPinnedArm64Entry(uintptr_t entry, const uint8_t orig
         pages.protection != (VM_PROT_READ | VM_PROT_EXECUTE)) return INSTALL_FAILURE;
     if (memcmp(observed, original, sizeof observed)) return INSTALL_RESTART_REQUIRED;
     mgtArm64AbsoluteJump(patch, wrapper);
+    // Ready original continuation even if the patch is installed before
+    // application-level effect admission. The wrapper defaults to pass-through.
     *resume = entry + sizeof observed;
     uint64_t now = mgt_mailbox_monotonic_ns();
     if (!now) return INSTALL_FAILURE;
@@ -22,6 +27,9 @@ static inline int mgtInstallPinnedArm64Entry(uintptr_t entry, const uint8_t orig
         thread_act_t suspended[512];
         mach_msg_type_number_t count = 0;
         bool complete = false, overflow = false;
+        // Re-enumerate until a whole pass consists only of the caller and
+        // suspended peers. A newly observed/exiting peer must be resolved
+        // before any target page permission is changed.
         for (unsigned pass = 0; pass < 8 && !complete && !overflow; ++pass) {
             thread_act_array_t list = NULL;
             mach_msg_type_number_t size = 0;
@@ -54,6 +62,10 @@ static inline int mgtInstallPinnedArm64Entry(uintptr_t entry, const uint8_t orig
         }
         int result = INSTALL_NOT_READY;
         if (safe) {
+            // Reverify using the same already-resolved kernel read, within
+            // the bounded actual suspended interval. Shared patch restores
+            // original bytes on protection failure; no allocation/dyld/stdio
+            // while paused (same prebound native path as Hades II).
             uint64_t at_commit = mgt_mailbox_monotonic_ns();
             if (!at_commit || at_commit >= deadline) result = INSTALL_NOT_READY;
             else if (!readSelf(entry, observed, sizeof observed) || memcmp(observed, original, sizeof observed))
@@ -72,7 +84,7 @@ static inline int mgtInstallPinnedArm64Entry(uintptr_t entry, const uint8_t orig
         if (overflow) return INSTALL_FAILURE;
         if (safe) return result;
         struct timespec pause = {0, 500000};
-        nanosleep(&pause, NULL);
+        nanosleep(&pause,NULL);
     }
     return INSTALL_NOT_READY;
 }
