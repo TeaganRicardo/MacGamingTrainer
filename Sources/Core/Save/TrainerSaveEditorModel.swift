@@ -187,7 +187,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package private(set) var rows: [TrainerSaveEditorRow] {
         get { access(keyPath: \.rows); return page }
         set {
-            guard newValue != page || newValue.map(\.byteID) != page.map(\.byteID) else { return }
+            guard !newValue.elementsEqual(page, by: { $0.samePageRow(as: $1) }) else { return }
             withMutation(keyPath: \.rows) { page = newValue }
         }
     }
@@ -211,8 +211,8 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     private var retainsDrafts = false
     @ObservationIgnored private var draftOwners: [Data: UUID] = [:]
     package private(set) var hasUnsavedDrafts = false
-    /// Counts every change that a close or another read would lose. It authorizes
-    /// those questions only: a keystroke is no new review.
+    /// Counts every change that a close, read or review disposal could lose.
+    /// Local-draft authority is independent of the visible review identity.
     private func draftsChanged() {
         closeRevision &+= 1
         hasUnsavedDrafts = review.count > 0 || hasTextDrafts || !retiredDrafts.isEmpty || sheetDraftDirty
@@ -772,7 +772,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     }
 
     func isCurrentRow(_ row: TrainerSaveEditorRow, workspace: String?) -> Bool {
-        displayedRow(row, workspace: workspace) == row
+        displayedRow(row, workspace: workspace)?.samePageRow(as: row) == true
     }
 
     // A text field keeps its original binding and completion while focused.
@@ -1126,6 +1126,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
     package func unstage(
         _ id: String,
         baseline: String,
+        discardingDraftsAt revision: UInt64? = nil,
         accepted: @escaping (Bool) -> Void = { _ in }
     ) {
         guard reviewMatchesSelection, ownsMutation(workspaceID, baseline) else {
@@ -1134,6 +1135,7 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
         }
         let entry = Data(id.utf8)
         let requestedLanguage = language
+        let discardRevision = revision ?? closeRevision
         perform(
             "unstage",
             params: ["entryId": id, "language": language.rawValue],
@@ -1145,21 +1147,26 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             onFailed: { accepted(false) }
         ) { [weak self] result in
             guard let self else { return }
+            let mayDiscardDrafts = self.closeRevision == discardRevision
             guard self.applyReview(result, scope: .entry(entry), language: requestedLanguage) else {
                 accepted(false)
                 return
             }
-            self.failedDrafts.remove(self.draftKey(id, baseline))
-            self.textDrafts.removeValue(forKey: entry)
-            self.draftOwners.removeValue(forKey: entry)
+            // A review removes a staged edit; it does not own newer local text.
+            if mayDiscardDrafts {
+                self.failedDrafts.remove(self.draftKey(id, baseline))
+                self.textDrafts.removeValue(forKey: entry)
+                self.draftOwners.removeValue(forKey: entry)
+            }
             self.query(offset: self.offset)
             accepted(true)
         }
     }
 
-    package func cancel(baseline: String?) {
+    package func cancel(baseline: String?, discardingDraftsAt revision: UInt64? = nil) {
         guard !busy, reviewMatchesSelection, ownsMutation(workspaceID, baseline) else { return }
         let requestedLanguage = language
+        let discardRevision = revision ?? closeRevision
         perform(
             "cancel",
             params: ["language": language.rawValue],
@@ -1168,10 +1175,14 @@ package final class TrainerSaveEditorModel: TrainerRecoverableSaveDocument {
             explicitBaseline: baseline,
             invalidatesReview: true
         ) { [weak self] result in
-            guard let self, self.applyReview(result, scope: "cancel", language: requestedLanguage) else { return }
-            self.failedDrafts = []
-            self.textDrafts = [:]
-            self.draftOwners = [:]
+            guard let self else { return }
+            let mayDiscardDrafts = self.closeRevision == discardRevision
+            guard self.applyReview(result, scope: "cancel", language: requestedLanguage) else { return }
+            if mayDiscardDrafts {
+                self.failedDrafts = []
+                self.textDrafts = [:]
+                self.draftOwners = [:]
+            }
             self.query(offset: self.offset)
         }
     }

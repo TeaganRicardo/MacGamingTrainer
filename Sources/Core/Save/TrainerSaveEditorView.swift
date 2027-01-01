@@ -539,12 +539,15 @@ private struct TrainerSaveEditorPaging: View {
 private struct TrainerSaveEditorReviewOwner {
     let model: TrainerSaveEditorModel
     let identity: TrainerSaveEditorModel.ReviewIdentity
+    /// Local text is not part of the review identity or its observation.
+    let draftRevision: UInt64
     let language: TrainerPresentationLanguage
     @Binding var showingRecovery: Bool
 
     init(_ model: TrainerSaveEditorModel, language: TrainerPresentationLanguage, showingRecovery: Binding<Bool>) {
         self.model = model
         identity = model.reviewIdentity
+        draftRevision = model.closeRevision
         self.language = language
         _showingRecovery = showingRecovery
     }
@@ -607,7 +610,7 @@ private struct TrainerSaveEditorReviewCommands: View {
             applyEnabled: owner.accepts && model.canApply,
             onDiscard: {
                 guard owner.accepts else { return }
-                model.cancel(baseline: baseline)
+                model.cancel(baseline: baseline, discardingDraftsAt: owner.draftRevision)
             },
             onApply: {
                 guard owner.accepts else { return }
@@ -635,7 +638,7 @@ private struct TrainerSaveEditorStagedEdit: View {
                     Spacer()
                     Button {
                         guard owner.accepts else { return }
-                        model.unstage(action.id, baseline: baseline)
+                        model.unstage(action.id, baseline: baseline, discardingDraftsAt: owner.draftRevision)
                     } label: {
                         TrainerGlyph(.trash)
                     }
@@ -725,6 +728,11 @@ private struct TrainerSaveEditorField: Identifiable, Equatable {
     let row: TrainerSaveEditorRow
     let showsDivider: Bool
     let showsHeading: Bool
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.row.samePageRow(as: rhs.row)
+            && lhs.showsDivider == rhs.showsDivider && lhs.showsHeading == rhs.showsHeading
+    }
 }
 
 private struct TrainerSaveEditorOwnerRows: View {
