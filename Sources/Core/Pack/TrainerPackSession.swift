@@ -15,8 +15,8 @@ struct TrainerPackFollowing {
     /// The player's own Refresh is independent of a transient native readiness signal. It leaves
     /// as soon as nothing is under way, because Disconnect is held back until then.
     var manualRefreshWaits = false
-    /// The player's own Refresh left as a connect that is still queued. It becomes a read if that is not needed any more.
-    var clickedConnectWaits = false
+    /// The player's own Refresh is in the queue, as a read or as a connect, and has not left yet.
+    var clickIsQueued = false
     var hasQuestion: Bool { signalled || manualRefreshWaits }
     var asking = false
     /// The last report that did not come from `session.connect` was the first to say `waiting`.
@@ -30,7 +30,7 @@ struct TrainerPackFollowing {
     var processWatch: (pid: pid_t, source: DispatchSourceProcess)?
 
     /// One question answers every signal so far. It keeps showing a click that it also answers.
-    /// A click that left as a connect is not part of it: that request still has its own answer.
+    /// A click that is already in the queue is not part of it: that request has its own answer.
     mutating func takeQuestion() -> TrainerRequestActivity {
         defer { (signalled, manualRefreshWaits) = (false, false) }
         return manualRefreshWaits ? .connection : .ordinary
@@ -44,7 +44,7 @@ struct TrainerPackFollowing {
     /// A click is about the process and the Worker of its time. Neither a new one nor its first report owes an answer.
     mutating func retireClick() {
         manualRefreshWaits = false
-        clickedConnectWaits = false
+        clickIsQueued = false
     }
 
     struct Disconnected: Equatable {
@@ -211,21 +211,29 @@ extension TrainerPackModel {
     }
 
     /// False if the player disconnected, the game is not there yet or the command is not admitted.
-    /// `clicked` is the player's own Refresh. If the connect is not needed any more when it leaves, that still reads.
     @discardableResult
     func connectAgain(applying settings: Bool = false, clicked: Bool = false) -> Bool {
         guard status.connectionActivity == nil, let connect = followUpConnect(applying: settings) else { return false }
-        following.clickedConnectWaits = clicked
-        send(connect, operation: "host.refreshStatus", interaction: .observation, activity: .connection, announceSuccess: false,
-             canDispatch: { [weak self] in self?.followUpConnect(applying: settings) == connect },
-             started: { [weak self] in self?.following.clickedConnectWaits = false }, completion: { [weak self] _ in
-                 guard let self, following.clickedConnectWaits else { return }
-                 following.clickedConnectWaits = false
-                 guard !following.ending, status.backendAvailable else { return }
+        sendRefresh(connect, activity: .connection, clicked: clicked,
+                    canDispatch: { [weak self] in self?.followUpConnect(applying: settings) == connect })
+        return true
+    }
+
+    /// `clicked` is the player's own Refresh. It is still owed if the queue drops it, because its scene ended or its
+    /// connect is not needed any more. A refusal is its answer.
+    func sendRefresh(_ action: Action, activity: TrainerRequestActivity, clicked: Bool,
+                     canDispatch: (() -> Bool)? = nil, completion: ((Bool) -> Void)? = nil) {
+        if clicked { following.clickIsQueued = true }
+        send(action, operation: "host.refreshStatus", interaction: .observation, activity: activity, announceSuccess: false,
+             canDispatch: canDispatch, started: { [weak self] in
+                 if clicked { self?.following.clickIsQueued = false }
+             }, failed: { [weak self] failure in
+                 guard clicked, let self, following.clickIsQueued else { return }
+                 following.clickIsQueued = false
+                 guard failure.code == "backend_cancelled", !following.ending, status.backendAvailable else { return }
                  following.manualRefreshWaits = true
                  askAfterSignal()
-             })
-        return true
+             }, completion: completion)
     }
 
     private func followUpConnect(applying settings: Bool) -> Action? {

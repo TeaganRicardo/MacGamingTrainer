@@ -87,7 +87,8 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
      ]}]}]}
     """#
     let commands = try TrainerCommandAdmissionTable(packCommands: ["status", "read", "fixture_edit"].map { name in
-        TrainerCommandRule(name: name, timeoutSeconds: requestTimeout, requiresTrustedTarget: false,
+        // Some games read through the live route, so that a new scene also drops a queued read.
+        TrainerCommandRule(name: name, timeoutSeconds: requestTimeout, requiresTrustedTarget: name == "status",
                            requiresTargetOwnership: false, supportsOfflineIntent: false, pureObservation: name != "fixture_edit")
     })
     let model = TrainerPackModel(workbench: try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8)),
@@ -365,6 +366,19 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
             reads.append(status.connectionActivity)
         }
     }
+    // The queue drops a Refresh that it already holds with the scene. It is still owed, once.
+    session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
+    model.refreshFromHost()
+    guard model.waitingConnectionActivity == nil, session.currentStatus.connectionActivity != nil else {
+        fail("a Refresh behind other work was not queued")
+    }
+    lifecycle.onEvent?(.roomTransitionStarted)
+    guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.hasQuestion && !model.following.asking }),
+          reads == [.init(key: "host.refreshStatus")], model.waitingConnectionActivity == nil, model.hostActionsEnabled else {
+        fail("a queued Refresh was lost or repeated with its scene: \(reads)")
+    }
+    reads = []
+    report(connected: true)
     session.send("read", operation: "fixture.read", interaction: .observation, announceSuccess: false)
     lifecycle.onEvent?(.roomTransitionStarted)
     lifecycle.onEvent?(.roomLoaded)

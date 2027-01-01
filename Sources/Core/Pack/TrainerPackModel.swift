@@ -638,9 +638,10 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Waits behind the requests already sent.
     func refresh(_ activity: TrainerRequestActivity = .ordinary) {
-        guard !following.ending, !connectAgain(clicked: activity == .connection) else { return }
+        let clicked = activity == .connection
+        guard !following.ending, !connectAgain(clicked: clicked) else { return }
         if let reason = sessionIssue(.refresh) {
-            if activity == .connection { services.feedback.present(reason, tone: .warning) }
+            if clicked { services.feedback.present(reason, tone: .warning) }
             return
         }
         if following.runtimeReadiness == .readyToRead {
@@ -648,12 +649,12 @@ final class TrainerPackModel: TrainerHostModel {
             // Do not invalidate its admission just because readiness arrived.
             guard !status.busy else {
                 following.signalled = true
-                if activity == .connection { following.manualRefreshWaits = true }
+                if clicked { following.manualRefreshWaits = true }
                 return
             }
             following.runtimeReadiness = .reading
         }
-        send(refreshAction, operation: "host.refreshStatus", interaction: .observation, activity: activity, announceSuccess: false, completion: { [weak self] _ in
+        sendRefresh(refreshAction, activity: activity, clicked: clicked, completion: { [weak self] _ in
             if self?.following.runtimeReadiness == .reading { self?.following.runtimeReadiness = .readyToRead }
         })
     }
