@@ -251,6 +251,7 @@ package struct TrainerManagementGroups: View {
                                          action: action.perform)
                 .environment(\.trainerActionPause, action.actionPause)
                 .accessibilityIdentifier("trainer.management.\(action.id)")
+                .trainerControlTarget("management." + action.id)
         }
     }
 
@@ -275,6 +276,7 @@ package struct TrainerManagementGroups: View {
                         }
                     }
                 }
+                .trainerControlTarget("management.group." + group.id)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

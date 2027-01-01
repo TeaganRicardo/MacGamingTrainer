@@ -15,9 +15,14 @@ struct TrainerPackSearchEntry {
     let section: GamePackWorkbench.Section
     let id: String
     let title: String
+    let qualifiers: [String]
+    let context: [String]
+    let targetID: String
+    let fallbackID: String?
     let icon: String
     let keys: [String]
     let source: Source
+    var relevance = 2
 
     struct ResourceMatch {
         let section: GamePackWorkbench.Section
@@ -35,9 +40,11 @@ struct TrainerPackSearchEntry {
         return workbench.sections.flatMap { section in
             section.groups.flatMap { group -> [ResourceMatch] in
                 guard case .resourceEditor(let editor) = group else { return [] }
-                let items = index.items(matching: query, editorID: editor.id, catalog: catalog(editor)) {
-                    resolving(editor.title) + resolving(section.title)
-                }
+                let aliases = query.matchesAll ? [] : resolving(editor.title) + resolving(section.title)
+                // The editor already has its own result. Its title alone does
+                // not ask to enumerate the entire item catalogue.
+                guard query.matchesAll || !query.excludingMatches(in: aliases).matchesAll else { return [] }
+                let items = index.items(matching: query, editorID: editor.id, catalog: catalog(editor)) { aliases }
                 return items.map { .init(section: section, editor: editor, item: $0) }
             }
         }
@@ -46,10 +53,14 @@ struct TrainerPackSearchEntry {
     static func matches(_ input: String, workbench: GamePackWorkbench, index: TrainerPackSearchIndex = .init(),
                         resolving: (String) -> [String]) -> [Self] {
         func entry(_ section: GamePackWorkbench.Section, _ id: String, _ title: String, _ help: String?,
-                   _ terms: [String], _ icon: String, _ source: Source) -> Self {
-            .init(section:section,id:id,title:title,icon:icon,keys:[title,section.title] + (help.map{[$0]} ?? []) + terms,source:source)
+                   _ terms: [String], _ icon: String, _ source: Source, qualifiers: [String] = [],
+                   context: [String] = [], targetID: String? = nil, fallbackID: String? = nil) -> Self {
+            .init(section: section, id: id, title: title, qualifiers: qualifiers, context: [section.title] + context,
+                  targetID: targetID ?? id, fallbackID: fallbackID, icon: icon,
+                  keys: [title, section.title] + qualifiers + context + (help.map { [$0] } ?? []) + terms, source: source)
         }
-        func row(_ section: GamePackWorkbench.Section, _ row: GamePackWorkbench.Row) -> Self {
+        func row(_ section: GamePackWorkbench.Section, _ row: GamePackWorkbench.Row, qualifiers: [String] = [],
+                 context: [String] = [], targetID: String? = nil, fallbackID: String? = nil) -> Self {
             var terms = row.searchTerms
             switch row.kind {
             case .speed:
@@ -59,7 +70,8 @@ struct TrainerPackSearchEntry {
             default:
                 break
             }
-            return entry(section, row.id, row.title, row.help, terms, row.icon, .row(row))
+            return entry(section, row.id, row.title, row.help, terms, row.icon, .row(row), qualifiers: qualifiers,
+                         context: context, targetID: targetID, fallbackID: fallbackID)
         }
         var entries: [Self] = []
         for section in workbench.sections {
@@ -69,27 +81,41 @@ struct TrainerPackSearchEntry {
                     for metric in metrics {
                         entries.append(entry(section,metric.id,metric.title,metric.help,metric.searchTerms,metric.icon,.metric(metric)))
                         if let maximum = metric.maximumEdit, let title = maximum.title {
-                            entries.append(entry(section,maximum.id,title,maximum.help,maximum.searchTerms,metric.icon,.maximum(maximum)))
+                            entries.append(entry(section,maximum.id,title,maximum.help,maximum.searchTerms,metric.icon,.maximum(maximum), targetID: metric.id))
                         }
                     }
                 case .rows(let rows):
                     for item in rows {
                         entries.append(row(section,item))
-                        entries += (item.options ?? []).map { row(section,$0) }
+                        entries += (item.options ?? []).map { row(section, $0, targetID: item.id) }
                         if let multiplier = item.multiplier, let title = multiplier.title {
-                            entries.append(entry(section,multiplier.id,title,multiplier.help,multiplier.searchTerms,item.icon,.multiplier(multiplier)))
+                            entries.append(entry(section,multiplier.id,title,multiplier.help,multiplier.searchTerms,item.icon,.multiplier(multiplier), targetID: item.id))
                         }
                         if let paired = item.pairedAction {
-                            entries.append(entry(section,paired.id,paired.shortcutTitle ?? item.title,paired.help,[paired.button],item.icon,.paired(paired)))
+                            entries.append(entry(section,paired.id,paired.shortcutTitle ?? item.title,paired.help,[paired.button],item.icon,.paired(paired), targetID: item.id))
                         }
                     }
                 case .acquisition(let item): entries.append(row(section,item))
                 case .resourceEditor(let editor):
                     entries.append(entry(section,editor.id,editor.title,nil,[],editor.icon,.resource(editor)))
                 case .editor(let editor):
-                    entries.append(entry(section,editor.id,editor.title,nil,editor.searchTerms,editor.icon,.navigation))
-                    entries += editor.inputs.map { entry(section,$0.id,$0.title,nil,[],editor.icon,.navigation) }
-                    entries += editor.rows.map { row(section,$0) }
+                    entries.append(entry(section, editor.id, editor.title, nil, editor.searchTerms, editor.icon, .navigation))
+                    entries += editor.inputs.map {
+                        entry(section, $0.id, $0.title, nil, [], editor.icon, .navigation,
+                              context: [editor.title], fallbackID: editor.id)
+                    }
+                    let rows = editor.rows
+                    for action in rows {
+                        // Apply/Acquire alone cannot identify an operation.
+                        // The declared changed field (or subject for repeated
+                        // buttons) supplies meaning without another string table.
+                        let changed = action.changedInputs ?? []
+                        let repeated = rows.filter { $0.title == action.title }.count > 1
+                        let labels = (changed.isEmpty && repeated ? [action.subjectInput].compactMap { $0 } : changed)
+                            .compactMap { id in editor.inputs.first { $0.id == id }?.title }
+                        entries.append(row(section, action, qualifiers: labels,
+                                           context: [editor.title], fallbackID: editor.id))
+                    }
                 case .management: break
                 }
             }
@@ -97,6 +123,11 @@ struct TrainerPackSearchEntry {
         let query = TrainerWorkbenchSearch.Query(catalog: input)
         if query.matchesAll { return entries }
         return entries.filter { query.matches(index.text(for: $0.id, terms: $0.keys.flatMap(resolving))) }
+            .map { entry in
+                var ranked = entry
+                ranked.relevance = TrainerWorkbenchSearch.relevance(input, titles: ([entry.title] + entry.qualifiers).flatMap(resolving))
+                return ranked
+            }.sorted { $0.relevance < $1.relevance }
     }
 }
 

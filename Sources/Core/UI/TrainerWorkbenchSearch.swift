@@ -73,6 +73,16 @@ package enum TrainerWorkbenchSearch {
         }
     }
 
+    /// Titles outrank incidental descriptions without reordering equal matches.
+    static func relevance(_ query: String, titles: [String]) -> Int {
+        let text = normalized(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !text.isEmpty else { return 2 }
+        let names = titles.map(normalized)
+        if names.contains(text) { return 0 }
+        if names.contains(where: { $0.hasPrefix(text) }) { return 1 }
+        return 2
+    }
+
     private static func normalized(_ value: String) -> String {
         value.folding(options: [.caseInsensitive, .diacriticInsensitive],
                       locale: Locale(identifier: "en_US_POSIX"))

@@ -519,6 +519,7 @@ struct TrainerPackChoiceEditor: View {
         if case .input(let input, let reader, _) = part {
             if input.id == editor.searchInput {
                 TrainerPackInput(model: model, row: reader, input: input, role: .expanding)
+                    .trainerControlTarget(input.id)
             } else {
                 adjustment(input, reader: reader, actions: [])
             }
@@ -541,6 +542,7 @@ struct TrainerPackChoiceEditor: View {
                             }.fixedSize(horizontal: true, vertical: false)
                         } else { caption(input) }
                         TrainerPackInput(model: model, row: reader, input: input, role: .layoutAllocated)
+                            .trainerControlTarget(input.id)
                     case .action(let row): button(row, width: .compactRow)
                     }
                 }
@@ -567,6 +569,7 @@ struct TrainerPackChoiceEditor: View {
         return HStack(spacing: TrainerTheme.inlinePairSpacing) {
             caption(input)
             TrainerPackInput(model: model, row: reader, input: input, role: .compactValue, placeholderOnly: placeholderOnly)
+                .trainerControlTarget(input.id, active: !placeholderOnly)
             ForEach(actions) { button($0, width: .compactRow) }
         }
         .frame(minWidth: actions.isEmpty ? 0 : column, alignment: .trailing)
@@ -591,6 +594,7 @@ struct TrainerPackChoiceEditor: View {
             model.perform(row, intent: intent, generation: generation, keepingInputs: true)
         }
         .accessibilityIdentifier("trainer.action." + row.id)
+        .trainerControlTarget(row.id)
     }
 }
 

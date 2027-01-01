@@ -1422,7 +1422,7 @@ struct Runner {
             let search = { query in catalog.search(query, localization) }
             var destinations: [String] = []
             let navigate = { (result: TrainerWorkbenchSearchCatalog.Result) in
-                catalog.reveal(result) { destinations.append($0) }
+                catalog.reveal(result) { section, _, _ in destinations.append(section) }
             }
             let presentation = TrainerWorkbenchSearchPresentation<String>()
             func present(_ query: String) {

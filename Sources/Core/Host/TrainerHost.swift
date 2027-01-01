@@ -121,12 +121,16 @@ extension TrainerWorkbenchSearchCatalog {
         return Self(query: query, placeholderKey: placeholderKey, emptyLabelKey: emptyLabelKey) { query, localization in
             let detail = localization.string(management.titleKey)
             var seen: Set<String> = []
-            let actions = source.groups.flatMap(\.actions).compactMap { action -> (result: Result, keys: [String])? in
+            let actions = source.groups.flatMap { group in group.actions.map { (group.id, $0) } }
+                .compactMap { groupID, action -> (result: Result, keys: [String])? in
                 let id = management.resultID(for: action.id)
                 guard seen.insert(id).inserted else { return nil }
                 let isAvailable = action.isEnabled
                 let result = Result(id: id, title: action.title, detail: detail, icon: action.icon,
-                    sectionID: management.sectionID, isAvailable: isAvailable, canNavigate: true,
+                    sectionID: management.sectionID, targetID: id, fallbackID: "management.group." + groupID,
+                    relevance: TrainerWorkbenchSearch.relevance(query, titles: [action.title] +
+                        (action.searchTitleKey.map { key in TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) } } ?? [])),
+                    isAvailable: isAvailable, canNavigate: true,
                     unavailableReason: isAvailable ? nil : action.searchUnavailableReason.map { localization.string($0) },
                     onNavigate: {})
                 return (result, [management.titleKey] + (action.searchTitleKey.map { [$0] } ?? []) + action.searchAliasKeys
@@ -139,7 +143,7 @@ extension TrainerWorkbenchSearchCatalog {
                         TrainerPresentationLanguage.allCases.map { localization.string(key, language: $0) }
                     }
                 }
-            return moduleResults + matching.map(\.result)
+            return (moduleResults + matching.map(\.result)).sorted { $0.relevance < $1.relevance }
         }
     }
 
@@ -150,7 +154,8 @@ extension TrainerWorkbenchSearchCatalog {
             search(query, localization).map { result in
                 guard let select = sections.first(where: { $0.id == result.sectionID })?.onSelect else { return result }
                 return Result(id: result.id, title: result.title, detail: result.detail, icon: result.icon,
-                    sectionID: result.sectionID, isAvailable: result.isAvailable, canNavigate: result.canNavigate,
+                    sectionID: result.sectionID, targetID: result.targetID, fallbackID: result.fallbackID,
+                    relevance: result.relevance, isAvailable: result.isAvailable, canNavigate: result.canNavigate,
                     unavailableReason: result.unavailableReason, onNavigate: {
                         result.onNavigate()
                         select()
@@ -171,16 +176,16 @@ extension TrainerWorkbenchSearchCatalog {
 
     /// The search presentation has already resolved the current navigable result.
     /// Keep module-specific reveal work, then clear the shared search before navigation.
-    @MainActor func reveal(_ result: Result, navigate: (String) -> Void) {
+    @MainActor func reveal(_ result: Result, navigate: (String, String?, String?) -> Void) {
         result.onNavigate()
         clearQuery()
-        navigate(result.sectionID)
+        navigate(result.sectionID, result.targetID, result.fallbackID)
     }
 }
 
 package struct TrainerHostWorkbenchSearch: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
-    @Environment(\.trainerNavigateToSection) private var navigate
+    @Environment(\.trainerNavigateToSearchTarget) private var navigate
     let catalog: TrainerWorkbenchSearchCatalog
 
     package init(catalog: TrainerWorkbenchSearchCatalog) {
