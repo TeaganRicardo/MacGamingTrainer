@@ -12,7 +12,8 @@ struct TrainerPackFollowing {
     var ending = false
     /// The Worker sent a lifecycle signal, and nothing has asked for a report since.
     var signalled = false
-    /// The player's own Refresh is independent of a transient native readiness signal.
+    /// The player's own Refresh is independent of a transient native readiness signal. It leaves
+    /// as soon as nothing is under way, because Disconnect is held back until then.
     var manualRefreshWaits = false
     var hasQuestion: Bool { signalled || manualRefreshWaits }
     var asking = false
@@ -170,7 +171,7 @@ extension TrainerPackModel {
             // All already-delivered lifecycle messages and the current
             // business receipt settle before a new native attachment.
             if consumeDeferredLaunchConnect() { return }
-            guard following.runtimeReadiness != .awaiting, following.hasQuestion else { return }
+            guard following.manualRefreshWaits || following.runtimeReadiness != .awaiting && following.signalled else { return }
             let activity = following.takeQuestion()
             // A signal can also have cancelled the question for the first report. The player's own is always asked.
             if activity == .connection || waiting || connected || state == nil || workbench.session.observedReadiness { refresh(activity) }
@@ -201,11 +202,18 @@ extension TrainerPackModel {
     }
 
     /// False if the player disconnected, the game is not there yet or the command is not admitted.
+    /// `clicked` is the player's own Refresh. If the connect is not needed any more when it leaves, that still reads.
     @discardableResult
-    func connectAgain(applying settings: Bool = false) -> Bool {
+    func connectAgain(applying settings: Bool = false, clicked: Bool = false) -> Bool {
         guard status.connectionActivity == nil, let connect = followUpConnect(applying: settings) else { return false }
+        var sent = false
         send(connect, operation: "host.refreshStatus", interaction: .observation, activity: .connection, announceSuccess: false,
-             canDispatch: { [weak self] in self?.followUpConnect(applying: settings) == connect })
+             canDispatch: { [weak self] in self?.followUpConnect(applying: settings) == connect },
+             started: { sent = true }, completion: { [weak self] _ in
+                 guard let self, clicked, !sent, !following.ending, status.backendAvailable else { return }
+                 following.manualRefreshWaits = true
+                 askAfterSignal()
+             })
         return true
     }
 

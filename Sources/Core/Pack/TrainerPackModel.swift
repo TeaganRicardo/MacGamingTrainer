@@ -638,7 +638,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     /// Waits behind the requests already sent.
     func refresh(_ activity: TrainerRequestActivity = .ordinary) {
-        guard !following.ending, !connectAgain() else { return }
+        guard !following.ending, !connectAgain(clicked: activity == .connection) else { return }
         if let reason = sessionIssue(.refresh) {
             if activity == .connection { services.feedback.present(reason, tone: .warning) }
             return

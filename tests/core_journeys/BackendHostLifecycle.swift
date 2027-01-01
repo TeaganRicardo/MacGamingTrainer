@@ -252,6 +252,27 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
           model.connected, session.currentStatus.connectionActivity == nil else {
         fail("an automatic Connect outlived the waiting report that admitted it")
     }
+
+    // The player's Refresh of a waiting page is that Connect. It is still answered
+    // by one read if the report ahead of it makes the Connect unnecessary.
+    for attached in [false, true] {
+        report(waiting: true)
+        model.following.connects = false
+        let before = edits().count
+        var clicked = 0
+        let observer = session.observeStatus { previous, status in
+            if status.busy, status.operation.key == "host.refreshStatus", status.connectionActivity != nil,
+               !previous.busy || previous.operation != status.operation { clicked += 1 }
+        }
+        model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
+                   reply: { _ in report(connected: attached, waiting: !attached) })
+        model.refreshFromHost()
+        guard waitUntil(waitBudget, { clicked > 0 && session.hasNothingPending && !model.following.hasQuestion }), clicked == 1,
+              edits().count == before + (attached ? 0 : 1), model.waitingConnectionActivity == nil else {
+            fail("a Refresh of a waiting page was answered \(clicked) times, attached \(attached)")
+        }
+        session.removeStatusObserver(observer)
+    }
     services.targetObservation = absentTarget
     model.following.target = absentTarget
 
@@ -287,8 +308,9 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
         }
     }
     // The real room-event handler may invalidate a just-announced scene while
-    // a manual refresh awaits another request. Keep the player's read, but
-    // never send it before the next scene is ready.
+    // a manual refresh awaits another request. Keep the player's read and send
+    // it once that work ends: the next scene may never come, and until then
+    // the player could not disconnect. The next scene still gets its own read.
     let previousTarget = services.targetObservation
     let target = TrainerTargetObservation(isRunning: true, launchGeneration: 1, processIdentifier: 42)
     services.targetObservation = target
@@ -314,15 +336,19 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
           !model.hostActionsEnabled, !model.canRefreshFromHost else {
         fail("a same-process room transition dropped the player's pending Refresh")
     }
-    guard waitUntil(waitBudget, { session.hasNothingPending }), reads.isEmpty,
-          model.waitingConnectionActivity?.key == "host.refreshStatus" else {
-        fail("a manual Refresh was lost or sent before the new room was ready")
-    }
-    lifecycle.onEvent?(.roomLoaded)
     guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.hasQuestion }),
           reads == [.init(key: "host.refreshStatus")], model.waitingConnectionActivity == nil,
+          model.hostActionsEnabled else {
+        fail("a manual Refresh was lost, repeated or held the sidebar until the next room: \(reads)")
+    }
+    // This fixture's status has no report. A real one leaves the page between rooms.
+    report(connected: true)
+    lifecycle.onEvent?(.roomTransitionStarted)
+    lifecycle.onEvent?(.roomLoaded)
+    guard waitUntil(waitBudget, { session.hasNothingPending && !model.following.hasQuestion }),
+          reads == [.init(key: "host.refreshStatus"), nil], model.waitingConnectionActivity == nil,
           services.targetObservation == target else {
-        fail("the manual Refresh did not settle once for the same process")
+        fail("the next room was not read once, or its read was shown as the player's")
     }
     session.removeStatusObserver(observer)
 
