@@ -443,6 +443,8 @@ import Synchronization
                      model.choiceOwner(model.rows[0]).owner == previousOwner.owner)
         assertRetiredChoice(currentBeta, target: currentTarget, action: currentAction)
         currentMenu.delegate?.menuDidClose?(currentMenu)
+        // The search field is disabled while the target changes.
+        precondition(search.window === window && window.makeFirstResponder(search) && search.currentEditor() === editor)
         // A field editor keeps the completion captured when editing began.
         // Changing only the label must still validate its draft on focus loss.
         editor.insertText("scalar", replacementRange: NSRange(location: 0, length: 6))

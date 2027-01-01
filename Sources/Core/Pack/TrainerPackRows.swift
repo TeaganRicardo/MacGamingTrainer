@@ -102,7 +102,10 @@ struct TrainerPackPicker: View {
     let choices: @MainActor () -> [WorkbenchState.Choice]
     let sorted: Bool
     private let selected: @MainActor () -> BackendValue?
-    private let closed: TrainerPackPickerReadout.Value?
+    /// What the closed control shows. SwiftUI compares text that a closure
+    /// captured by canonical equivalence; a choice compares its exact bytes.
+    private let current: WorkbenchState.Choice?
+    private let hasChoices: Bool
     let identifier: String
     let owner: AnyHashable
     let empty: String
@@ -117,12 +120,13 @@ struct TrainerPackPicker: View {
     init(title: String, choices: @autoclosure @escaping @MainActor () -> [WorkbenchState.Choice], sorted: Bool,
          selected: @autoclosure @escaping @MainActor () -> BackendValue?, identifier: String,
          owner: AnyHashable, empty: String = "—", reason: String? = nil, ownerGroup: String? = nil,
-         closed: TrainerPackPickerReadout.Value? = nil,
+         current: WorkbenchState.Choice?, hasChoices: Bool,
          onIdentity: ((WorkbenchState.Choice.Identity) -> Void)? = nil, onSelect: @escaping (String) -> Void) {
         self.title = title
         self.choices = choices
         self.selected = selected
-        self.closed = closed
+        self.current = current
+        self.hasChoices = hasChoices
         self.sorted = sorted
         self.identifier = identifier
         self.owner = owner
@@ -177,7 +181,7 @@ struct TrainerPackPicker: View {
         @MainActor
         func projection(_ picker: TrainerPackPicker) -> [TrainerPopupMenuEntry] {
             let choices = picker.choices()
-            let choice = picker.selectedChoice(in: choices)
+            let choice = choices.named(by: picker.selected(), in: picker.ownerGroup)
             let key = Key(language: picker.localization.language, sorted: picker.sorted, ownerGroup: picker.ownerGroup, choices: choices)
             let selected = choice.map { Data(picker.menuID($0).utf8) }
             if var last, key == last.key {
@@ -243,21 +247,7 @@ struct TrainerPackPicker: View {
         let ownerGroup: Data?
     }
 
-    private func selectedChoice(in choices: [WorkbenchState.Choice]) -> WorkbenchState.Choice? {
-        guard case .string(let id)? = selected() else { return nil }
-        return choices.first {
-            $0.id.utf8.elementsEqual(id.utf8) && (ownerGroup == nil || $0.group == nil || $0.group.map { Data($0.utf8) } == ownerGroup)
-        }
-    }
-
-    private func closedPresentation() -> (WorkbenchState.Choice?, Bool) {
-        if let closed { return (closed.choice, closed.hasChoices) }
-        let offered = choices()
-        return (selectedChoice(in: offered), !offered.isEmpty)
-    }
-
     var body: some View {
-        let (current, hasChoices) = closedPresentation()
         let description = current?.help?[localization.language.rawValue] ?? ""
         TrainerNestedPopupButton(
             title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: hasChoices ? localization.localized("host.workbench.choose") : empty),
@@ -381,7 +371,8 @@ private struct TrainerPackBoundPicker: View, Equatable {
                           selected: placeholderOnly ? nil : model.pickerSelected(row, input: input),
                           identifier: identifier, owner: owner, empty: empty,
                           reason: current.reason.map { localization.string($0) },
-                          ownerGroup: owner.group.flatMap { String(data: $0, encoding: .utf8) }, closed: current,
+                          ownerGroup: owner.group.flatMap { String(data: $0, encoding: .utf8) },
+                          current: current.choice, hasChoices: current.hasChoices,
                           onIdentity: { identity in
                               model.pickMenuChoice(identity, row: row, input: input, owner: owner)
                           }) { _ in }

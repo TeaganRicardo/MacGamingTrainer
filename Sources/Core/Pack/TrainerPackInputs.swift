@@ -8,6 +8,16 @@ private func editorEntry<Value>(_ values: [String: Value]?, for id: String) -> V
     return values[index].value
 }
 
+extension [WorkbenchState.Choice] {
+    /// The choice that a value names, byte for byte, in its owner's group if the choice has one.
+    func named(by value: BackendValue?, in group: Data?) -> Element? {
+        guard case .string(let id)? = value else { return nil }
+        return first {
+            $0.id.utf8.elementsEqual(id.utf8) && (group == nil || $0.group == nil || $0.group.map { Data($0.utf8) } == group)
+        }
+    }
+}
+
 /// A closed picker displays one selected item, availability and an owner.
 /// Resolve these facts separately from the native menu's full projection.
 /// Resolve these derived facts outside SwiftUI's observation scope. A change
@@ -191,12 +201,11 @@ extension TrainerPackModel {
         let owner = pickerOwner(row, input: input)
         let choices = pickerChoices(row, input: input)
         let selected = pickerSelected(row, input: input)
-        let current: Choice?
-        if case .string(let id)? = selected {
-            current = choices.first {
-                $0.id.utf8.elementsEqual(id.utf8) && (owner.group == nil || $0.group == nil || $0.group.map { Data($0.utf8) } == owner.group)
-            }
-        } else { current = nil }
+        var current = choices.named(by: selected, in: owner.group)
+        // Only the menu and its search use these.
+        current?.searchTerms = nil
+        current?.section = nil
+        current?.sectionNames = nil
         let reason = unavailableReason(row)
         return .init(owner: owner, choice: current, hasChoices: !choices.isEmpty,
                      canChoose: input.map { canChoose($0, in: row) } ?? (reason == nil), reason: reason)

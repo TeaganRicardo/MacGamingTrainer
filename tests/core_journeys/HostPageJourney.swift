@@ -1244,7 +1244,7 @@ private func verifyDeclaredPickerOwner() {
      }},{"kind":"rows","rows":[{"kind":"action","id":"legacy","title":"stub.options","icon":"gift","button":"stub.apply",
        "inputs":[{"kind":"choice","id":"door","title":"stub.family","param":"door"},
                  {"kind":"choice","id":"reward","title":"stub.grade","param":"reward"}],
-       "action":{"command":"fixture_edit"},"retainsSelection":true}]}]}]}
+       "action":{"command":"fixture_edit"},"retainsSelection":true}]},{"kind":"management"}]}]}
     """#
     let workbench = try! GamePackWorkbench.validated(Data(declaration.utf8), commands: ["status", "fixture_edit"],
         prefix: "stub.", texts: ["stub.values", "stub.options", "stub.family", "stub.grade", "stub.apply"])
@@ -1258,8 +1258,10 @@ private func verifyDeclaredPickerOwner() {
     func option(_ id: String, name: String) -> [String: Any] {
         ["id": id, "names": ["en": name, "zh-CN": name]]
     }
-    func report(_ second: String, extra: Bool = false, first: String = "First", legacyDoor: String = "A", selectedFamily: String = "A") {
+    func report(_ second: String, extra: Bool = false, first: String = "First", legacyDoor: String = "A", selectedFamily: String = "A",
+                terms: [String]? = nil) {
         var choices = [option("a", name: first), option("b", name: second)]
+        if let terms { choices[0]["searchTerms"] = terms }
         if extra { choices.append(option("c", name: "Third")) }
         let grouped = ["A", "B"].flatMap { group in
             [("a", "first"), ("b", "second")].map { id, name -> [String: Any] in
@@ -1310,13 +1312,13 @@ private func verifyDeclaredPickerOwner() {
     @MainActor final class Probe { var changed = false }
     let probe = Probe()
     withObservationTracking { _ = readout.value } onChange: { MainActor.assumeIsolated { probe.changed = true } }
-    report("Renamed")
+    report("Renamed", terms: ["Starter"])
     var drained = false
     DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
     waitWindow(host, message: "closed projection settled an unrelated label") { drained }
     check(model.inputGeneration(grade, in: row) != revision && !probe.changed
           && readout.value.owner == owner && original.title == "Second",
-          "unselected label invalidated the closed picker or its owner")
+          "an unselected label or a search term invalidated the closed picker or its owner")
 
     // Opening sees the new label; ordinary membership changes do not retire
     // the item or its exact group. The menu uses the newest edit revision.
@@ -1424,7 +1426,9 @@ private func verifyPackPickerRefresh() {
                 sorted: Bool = true, reason: String? = nil, ownerGroup: String? = nil,
                 onIdentity: ((Choice.Identity) -> Void)? = nil) -> AnyView {
         AnyView(TrainerPackPicker(title: name, choices: options, sorted: sorted, selected: selected.map(BackendValue.string),
-                          identifier: "rewards", owner: owner, reason: reason, ownerGroup: ownerGroup, onIdentity: onIdentity,
+                          identifier: "rewards", owner: owner, reason: reason, ownerGroup: ownerGroup,
+                          current: options.named(by: selected.map(BackendValue.string), in: ownerGroup.map { Data($0.utf8) }),
+                          hasChoices: !options.isEmpty, onIdentity: onIdentity,
                           onSelect: { picked.append(name + "." + $0) })
             .environmentObject(strings)
             .disabled(reason != nil))
