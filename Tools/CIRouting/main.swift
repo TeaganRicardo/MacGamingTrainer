@@ -244,7 +244,7 @@ final class Router {
     }
 
     func portableNativeFixtureInput(_ path: String) -> Bool {
-        path == "Native/Package.swift" || path.hasPrefix("Native/LinuxWorker/")
+        path.hasPrefix("Native/LinuxWorker/")
     }
 
     static func coreTest(_ path: String) -> Bool {
