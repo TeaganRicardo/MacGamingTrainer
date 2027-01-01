@@ -113,6 +113,7 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
                 } else {
                     TrainerPrimaryActionButton(title: localization.localized("host.done"),
                                                enabled: !model.busy, widthRole: .sheet, action: close)
+                        .keyboardShortcut(.defaultAction)
                 }
                 if let pending = model.unconfirmedRepair {
                     TrainerSecondaryActionButton(title: text("acknowledgeReview"),
@@ -151,9 +152,7 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
             }
         }
         .interactiveDismissDisabled(model.busy)
-        .trainerSheetKeyboard(enabled: !model.busy,
-                              onReturn: model.repairReceipt != nil ? close : nil,
-                              onEscape: close)
+        .trainerSheetEscape(enabled: !model.busy, perform: close)
     }
 
     private func picker(_ role: String, options: [TrainerSaveRecoveryFile], selection: Binding<String>) -> some View {

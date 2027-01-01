@@ -264,11 +264,11 @@ struct TrainerSaveManagerView: View {
                     widthRole: .sheet,
                     action: closeSheet
                 )
+                .keyboardShortcut(.defaultAction)
             }
         }
         .interactiveDismissDisabled(model.busy || rename != nil)
-        .trainerSheetKeyboard(enabled: !model.busy && rename == nil && !reviewing,
-                              onReturn: closeSheet, onEscape: closeSheet)
+        .trainerSheetEscape(enabled: !model.busy && rename == nil && !reviewing, perform: closeSheet)
         .sheet(item: $review) { current in
             // A retired accessibility action must not close or authorize a
             // new review, even if the user reopens the exact same backup.
@@ -653,6 +653,6 @@ private struct TrainerSaveRestoreConfirmationView: View {
                     .help(restoreHelp)
             }
         }
-        .trainerSheetKeyboard(onEscape: onCancel)
+        .trainerSheetEscape(perform: onCancel)
     }
 }

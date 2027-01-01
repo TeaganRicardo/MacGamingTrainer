@@ -1010,9 +1010,10 @@ private struct TrainerSaveEvidenceSheet: View {
             HStack {
                 Spacer()
                 TrainerPrimaryActionButton(title: localization.localized("host.done"), enabled: true, widthRole: .sheet, action: dismiss)
+                    .keyboardShortcut(.defaultAction)
             }
         }
-        .trainerSheetKeyboard(onReturn: dismiss, onEscape: dismiss)
+        .trainerSheetEscape(perform: dismiss)
     }
 }
 
@@ -1149,7 +1150,7 @@ private struct TrainerSaveJSONSheet: View {
         }
         .trainerDismissTextEditingOnClickAway()
         .interactiveDismissDisabled(model.busy || staging)
-        .trainerSheetKeyboard(enabled: !model.busy && !staging, onEscape: cancelSheet)
+        .trainerSheetEscape(enabled: !model.busy && !staging, perform: cancelSheet)
         .onDisappear {
             editing = false
             if model.detailID == detailID { model.editingChanged(row.id, baseline: row.baselineGeneration, active: false) }

@@ -105,31 +105,22 @@ private struct TrainerSheetHeaderLayout: Layout {
     }
 }
 
-/// Sheet commands have distinct meanings. AppKit editors keep their native
-/// Return, Escape and IME handling; only commands outside an editor reach the
-/// sheet. AppKit owns clicks on the blocked parent or another window.
+/// A sheet cancellation belongs to its current window. Native default
+/// buttons own Return, AppKit owns parent clicks, and a text editor or IME
+/// consumes Escape before the sheet can cancel.
 extension View {
-    package func trainerSheetKeyboard(
-        enabled: Bool = true,
-        onReturn: (() -> Void)? = nil,
-        onEscape: (() -> Void)? = nil
-    ) -> some View {
-        background(
-            TrainerSheetKeyboardMonitor(enabled: enabled, onReturn: onReturn, onEscape: onEscape)
-                .allowsHitTesting(false)
-        )
+    package func trainerSheetEscape(enabled: Bool = true, perform action: @escaping () -> Void) -> some View {
+        background(TrainerSheetEscapeMonitor(enabled: enabled, action: action).allowsHitTesting(false))
     }
 }
 
-private struct TrainerSheetKeyboardMonitor: NSViewRepresentable {
+private struct TrainerSheetEscapeMonitor: NSViewRepresentable {
     let enabled: Bool
-    let onReturn: (() -> Void)?
-    let onEscape: (() -> Void)?
+    let action: () -> Void
 
     final class HostView: NSView {
         var enabled = true
-        var onReturn: (() -> Void)?
-        var onEscape: (() -> Void)?
+        var action: (() -> Void)?
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -139,14 +130,12 @@ private struct TrainerSheetKeyboardMonitor: NSViewRepresentable {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, self.enabled, let window = self.window,
                       window.isVisible, window.attachedSheet == nil, event.window === window,
-                      !event.isARepeat, [36, 53, 76].contains(Int(event.keyCode)),
+                      !event.isARepeat, event.keyCode == 53,
                       event.modifierFlags.intersection([.command, .option, .control, .shift, .function]).isEmpty
                 else { return event }
                 if let editor = window.firstResponder as? NSTextView,
                    editor.isEditable || editor.hasMarkedText() { return event }
-                let action = event.keyCode == 53 ? self.onEscape : self.onReturn
-                guard let action else { return event }
-                action()
+                self.action?()
                 return nil
             }
         }
@@ -167,8 +156,7 @@ private struct TrainerSheetKeyboardMonitor: NSViewRepresentable {
 
     func updateNSView(_ view: HostView, context: Context) {
         view.enabled = enabled
-        view.onReturn = onReturn
-        view.onEscape = onEscape
+        view.action = action
     }
 
     static func dismantleNSView(_ view: HostView, coordinator: ()) {
