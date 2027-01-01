@@ -1,37 +1,42 @@
 """Portable data views of the native module metadata contract."""
 
+from __future__ import annotations
+
 import json
-import re
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Optional, Tuple, Union
 
-# Host protocol covers only the JSONL envelope and request semantics. Each game
-# module has its own independent protocol/schema version exposed alongside it.
-# Keep this test/maintenance tooling portable: read the literal declaration
-# from Core's shared Swift contract without compiling a tool or defining a
-# second version. The BuildSupport path is a symlink to the Core source.
-_contract_text = (Path(__file__).resolve().parent / "BuildSupport/ModuleManifestContract.swift").read_text(
-    encoding="utf-8"
-)
-(_host_protocol_version,) = re.findall(
-    r"(?m)^    static let hostProtocolVersion = ([1-9][0-9]*)$",
-    _contract_text,
-)
-HOST_PROTOCOL_VERSION = int(_host_protocol_version)
-(_minimum_host_protocol_version,) = re.findall(
-    r"(?m)^    static let minimumHostProtocolVersion = ([1-9][0-9]*|hostProtocolVersion)$",
-    _contract_text,
-)
-MINIMUM_HOST_PROTOCOL_VERSION = (
-    HOST_PROTOCOL_VERSION
-    if _minimum_host_protocol_version == "hostProtocolVersion"
-    else int(_minimum_host_protocol_version)
-)
+if __package__:
+    from .native_build_tool import ROOT, native_run
+else:
+    from native_build_tool import ROOT, native_run
+
+
+@cache
+def host_protocol() -> dict[str, int]:
+    """Read the compiled protocol owner only when a fixture needs it."""
+    return json.loads(native_query("host-protocol"))
+
+
+def __getattr__(name: str) -> int:
+    if name == "HOST_PROTOCOL_VERSION":
+        return host_protocol()["maximum"]
+    if name == "MINIMUM_HOST_PROTOCOL_VERSION":
+        return host_protocol()["minimum"]
+    raise AttributeError(name)
 
 
 class ManifestError(ValueError):
     pass
+
+
+def native_query(*arguments: str | Path, payload: Optional[dict] = None) -> str:
+    result = native_run(ROOT, *arguments, check=False, input=json.dumps(payload) if payload is not None else None)
+    if result.returncode:
+        raise ManifestError(result.stderr.strip())
+    return result.stdout
 
 
 @dataclass(frozen=True)
@@ -41,20 +46,7 @@ class AppResource:
 
 
 def resolved_resource_source(value: str, build: Optional[dict]) -> str:
-    if not value.startswith("@supportedBuild/"):
-        return value
-    if build is None:
-        raise ManifestError("appResources references supportedBuild without a declaration")
-    reference = Path(build["referenceDirectory"])
-    relative = Path(value.removeprefix("@supportedBuild/"))
-    if (
-        not relative.parts
-        or reference.is_absolute()
-        or relative.is_absolute()
-        or ".." in (*reference.parts, *relative.parts)
-    ):
-        raise ManifestError("appResources supportedBuild reference must be contained")
-    return (reference / relative).as_posix()
+    return json.loads(native_query("resource-source", payload={"source": value, "supportedBuild": build}))["source"]
 
 
 @dataclass(frozen=True)
@@ -87,16 +79,8 @@ class GameModuleManifest:
 
     @classmethod
     def load(cls, path: Union[str, Path]) -> "GameModuleManifest":
-        if __package__:
-            from .native_build_tool import ROOT, native_run
-        else:
-            from native_build_tool import ROOT, native_run
-
         source = Path(path).resolve()
-        result = native_run(ROOT, "module-metadata", source, check=False)
-        if result.returncode:
-            raise ManifestError(result.stderr.strip())
-        record = json.loads(result.stdout)
+        record = json.loads(native_query("module-metadata", source))
         metadata = record["metadata"]
         caps = record.get("hostCapabilities")
         return cls(

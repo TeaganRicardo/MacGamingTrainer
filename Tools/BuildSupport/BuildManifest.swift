@@ -117,6 +117,33 @@ enum BuildManifest {
                 i += 1
             }
             try output(MGTBuildManifest.normalizedSelection(root: root(), selection: selection, swiftWorker: worker))
+        case "host-protocol":
+            try MGTBuildManifest.check(args.isEmpty, "host-protocol takes no arguments.")
+            try output(["minimum": MGTBuildManifest.minimumHostProtocolVersion,
+                        "maximum": MGTBuildManifest.hostProtocolVersion])
+        case "supported-build":
+            try MGTBuildManifest.check(args.count == 1 || (args.count == 2 && args[1] == "--allow-stale-header"),
+                                       "supported-build requires module.json and optional --allow-stale-header.")
+            let path = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath()
+            let raw = try MGTBuildManifest.json(path)
+            try MGTBuildManifest.validateSupportedBuild(raw, module: path.deletingLastPathComponent(), verifyGenerated: args.count == 1)
+            try output(["supportedBuild": raw["supportedBuild"] ?? NSNull()])
+        case "supported-reference-directory":
+            try MGTBuildManifest.check(args.count == 1, "supported-reference-directory requires module.json.")
+            let path = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath()
+            let raw = try MGTBuildManifest.json(path)
+            let build = try MGTBuildManifest.object(raw["supportedBuild"], "supportedBuild")
+            try output(["path": MGTBuildManifest.supportedReferenceDirectory(build, module: path.deletingLastPathComponent()).path])
+        case "supported-build-header", "resource-source":
+            try MGTBuildManifest.check(args.isEmpty, "\(command) takes a JSON object on stdin.")
+            let input = try MGTBuildManifest.object(MGTBuildManifest.decodeJSON(FileHandle.standardInput.readDataToEndOfFile()), "input")
+            if command == "supported-build-header" {
+                let build = try MGTBuildManifest.object(input["supportedBuild"], "supportedBuild")
+                let header = try MGTBuildManifest.supportedBuildHeader(build, game: MGTBuildManifest.string(input["displayName"], "displayName"))
+                FileHandle.standardOutput.write(Data(header.utf8))
+            } else {
+                try output(["source": MGTBuildManifest.resourceSource(input["source"], build: input["supportedBuild"] as? MGTBuildManifest.Object)])
+            }
         case "module-metadata":
             // Portable test/developer adapters use the actual native contract.
             try MGTBuildManifest.check(args.count == 1, "module-metadata requires module.json.")
