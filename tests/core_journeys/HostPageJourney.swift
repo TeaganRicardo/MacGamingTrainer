@@ -391,11 +391,7 @@ private func verifyContinuedMetrics(visibleCount: Int) {
             fail("missing lock in the joined row")
         }
         let point = window.convertPoint(fromScreen: .init(x: lock.frame.midX, y: lock.frame.midY))
-        for kind: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 8, clickCount: 1, pressure: 1)!)
-        }
+        FixtureSheetGesture.click(in: window, at: point)
         waitWindow(host, message: "joined lock \(card) received its pointer click") { values.lockHits.contains(card) }
     }
 }
