@@ -27,6 +27,8 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
     let lock: TrainerMetricFeatureLock?
     let itemLabel: (Item) -> String
     let identifierPrefix: String?
+    /// Another directory retires the items of an open menu. What they hold does not.
+    let catalogIdentity: AnyHashable?
     let itemDescription: ((Item) -> String?)?
     let popupItemLabel: ((Item) -> TrainerPopupLabel)?
     let onCommit: (TrainerTextField.Completion) -> String
@@ -43,6 +45,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         preserveDisabledDraft: Bool = false,
         lock: TrainerMetricFeatureLock?,
         identifierPrefix: String? = nil,
+        catalogIdentity: AnyHashable? = nil,
         itemLabel: @escaping (Item) -> String,
         popupItemLabel: ((Item) -> TrainerPopupLabel)? = nil,
         itemDescription: ((Item) -> String?)? = nil,
@@ -59,6 +62,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
         self.preserveDisabledDraft = preserveDisabledDraft
         self.lock = lock
         self.identifierPrefix = identifierPrefix
+        self.catalogIdentity = catalogIdentity
         self.itemLabel = itemLabel
         self.popupItemLabel = popupItemLabel
         self.itemDescription = itemDescription
@@ -85,7 +89,7 @@ package struct TrainerResourceEditor<Item: Identifiable>: View where Item.ID == 
                     }
                 },
                 menuTitle: title, accessibilityIdentifier: identifierPrefix.map { $0 + ".item" },
-                toolTip: selected.flatMap { itemDescription?($0) }
+                toolTip: selected.flatMap { itemDescription?($0) }, selectionIdentity: catalogIdentity
             ) { selection = $0 }
             .trainerPicker(.expanding, state: (popupItemLabel != nil || enabled) && hasOptions ? .interactive : .unavailable)
         } else {

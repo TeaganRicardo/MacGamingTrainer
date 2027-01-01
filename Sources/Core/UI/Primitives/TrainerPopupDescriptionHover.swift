@@ -222,12 +222,10 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
 
     var closedText: String? {
         didSet {
-            if closedText != oldValue {
-                cancelAndHide()
-                if closedHovered, trackedMenus.isEmpty, let closedText, !closedText.isEmpty {
-                    scheduleDwell(for: .closed)
-                }
-            }
+            // While the menu is open, the help belongs to an item.
+            guard closedText != oldValue, trackedMenus.isEmpty else { return }
+            cancelAndHide()
+            if closedHovered, let closedText, !closedText.isEmpty { scheduleDwell(for: .closed) }
         }
     }
     private var closedHovered = false
@@ -513,6 +511,9 @@ final class TrainerPopupDescriptionHover: NSObject, NSMenuDelegate {
     /// The pointer can rest on an item while an open menu follows its readings. Help that is
     /// shown or due stays; only the highlighted item's own help can change it.
     func itemsChanged() {
+        // AppKit can drop the highlight of an item that was disabled without a word.
+        if let menu = pending?.menu ?? presentedMenu,
+           menu.highlightedItem.map(ObjectIdentifier.init) != pending?.key ?? presented { cancelAndHide() }
         guard let menu = trackedMenus.last(where: { $0.highlightedItem != nil }) else { return }
         self.menu(menu, willHighlight: menu.highlightedItem)
     }

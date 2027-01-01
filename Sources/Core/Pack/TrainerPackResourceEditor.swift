@@ -73,7 +73,7 @@ struct TrainerPackResourceEditor: View {
                     model.toggleResourceLock(editor, item: item, locked: locked, generation: lockGeneration)
                 }
             },
-            identifierPrefix: "trainer.resource." + editor.id,
+            identifierPrefix: "trainer.resource." + editor.id, catalogIdentity: model.resourceCatalogIdentity(editor),
             itemLabel: { $0.names[localization.language.rawValue]! }, popupItemLabel: label,
             itemDescription: { $0.descriptions?[localization.language.rawValue] },
             onEditingChanged: TrainerTextField.editingTracker($focused, equals: item),

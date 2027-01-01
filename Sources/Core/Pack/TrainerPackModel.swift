@@ -1390,6 +1390,16 @@ final class TrainerPackModel: TrainerHostModel {
         workbench.catalog(for: editor) ?? liveResourceCatalogs[editor.id]?.catalog
     }
 
+    /// Which directory the items are from, not what they hold.
+    struct ResourceCatalogIdentity: Hashable {
+        let owner: UInt64
+        let version: Data?
+    }
+
+    func resourceCatalogIdentity(_ editor: GamePackWorkbench.ResourceEditor) -> ResourceCatalogIdentity {
+        .init(owner: resourceOwner, version: editor.catalog == nil ? liveResourceCatalogs[editor.id]?.version : nil)
+    }
+
     /// Search is a local destination. It never refreshes the Worker or authorizes an edit.
     func revealResource(_ editor: GamePackWorkbench.ResourceEditor, item: String) {
         guard resourceCatalog(editor)?.items.contains(where: { $0.id == item }) == true else { return }

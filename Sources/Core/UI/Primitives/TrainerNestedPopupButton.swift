@@ -265,23 +265,31 @@ package struct TrainerNestedPopupButton: NSViewRepresentable {
             }
         }
 
-        /// An item that is gone keeps its words. A submenu has no ID: it is the one that its items are in now.
+        /// An item that is gone keeps its words, disabled. It stays retired if its ID comes back: that one is
+        /// another choice, for the next opening. A submenu has no ID: it is the one that its items are in now.
         private func follow(_ latest: [Data: (item: Look, submenu: Look?)], in menu: NSMenu) {
             func found(_ item: NSMenuItem) -> (item: Look, submenu: Look?)? {
                 (item.representedObject as? String).flatMap { latest[Data($0.utf8)] }
             }
             for item in menu.items {
-                guard var look = looks[ObjectIdentifier(item)] else { continue }
+                let key = ObjectIdentifier(item)
+                guard var look = looks[key] else { continue }
+                var stays = false
                 if let child = item.submenu {
                     follow(latest, in: child)
-                    if let submenu = child.items.lazy.compactMap({ found($0)?.submenu }).first { look = submenu }
+                    let left = child.items.filter { looks[ObjectIdentifier($0)] != nil }
+                    stays = !left.isEmpty
+                    look = left.lazy.compactMap { found($0)?.submenu }.first ?? look
                 } else if let now = found(item) {
+                    stays = true
                     look = now.item
-                } else {
+                }
+                if !stays {
                     look.enabled = false
                     look.selected = false
                 }
                 show(look, on: item)
+                if !stays { looks[key] = nil }
             }
         }
 

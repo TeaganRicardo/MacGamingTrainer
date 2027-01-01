@@ -30,7 +30,7 @@ struct TrainerPackRow: View {
             TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: tint, emphasized: false, helpText: reason ?? help) {
                 TrainerPackPicker(title: title, choices: model.choices(row.id), sorted: row.sorted,
                                   selected: model.reportedControl(row.id)?.value,
-                                  identifier: "trainer.select.\(row.id)", generation: generation, reason: reason) {
+                                  identifier: "trainer.select.\(row.id)", owner: generation, reason: reason) {
                     model.select($0, in: row, generation: generation)
                 }
                 .trainerPicker(.rowValue, state: reason == nil ? .interactive : .unavailable)
@@ -108,7 +108,8 @@ struct TrainerPackPicker: View {
     let sorted: Bool
     private let selected: WorkbenchState.Choice.Identity?
     let identifier: String
-    let generation: UInt64
+    /// Whom the choices are for. Another list for the same owner keeps an open menu.
+    let owner: AnyHashable
     let empty: String
     /// Shown on the closed control when no option brings its own description.
     let reason: String?
@@ -119,13 +120,13 @@ struct TrainerPackPicker: View {
     @State private var menuCache = MenuCache()
 
     init(title: String, choices: [WorkbenchState.Choice], sorted: Bool, selected: BackendValue?, identifier: String,
-         generation: UInt64, empty: String = "—", reason: String? = nil, ownerGroup: String? = nil,
+         owner: AnyHashable, empty: String = "—", reason: String? = nil, ownerGroup: String? = nil,
          onIdentity: ((WorkbenchState.Choice.Identity) -> Void)? = nil, onSelect: @escaping (String) -> Void) {
         self.title = title
         self.choices = choices
         self.sorted = sorted
         self.identifier = identifier
-        self.generation = generation
+        self.owner = owner
         self.empty = empty
         self.reason = reason
         self.onIdentity = onIdentity
@@ -237,12 +238,6 @@ struct TrainerPackPicker: View {
         }
     }
 
-    /// What the choices are for. An open menu follows the choices themselves by their exact `menuID`.
-    private struct MenuIdentity: Hashable {
-        let generation: UInt64
-        let ownerGroup: Data?
-    }
-
     private var selectedChoice: WorkbenchState.Choice? {
         guard let selected else { return nil }
         if selected.group != nil { return choices.first { $0.identity == selected } }
@@ -256,7 +251,7 @@ struct TrainerPackPicker: View {
             title: current.map { localization.label(of: $0) } ?? TrainerPopupLabel(primary: choices.isEmpty ? empty : localization.localized("host.workbench.choose")),
             entries: menuCache.entries(self, current: current),
             menuTitle: title, accessibilityIdentifier: identifier, toolTip: description.isEmpty ? reason : description,
-            selectionIdentity: MenuIdentity(generation: generation, ownerGroup: ownerGroup),
+            selectionIdentity: owner,
             onSelect: { id in
                 guard let choice = choices.first(where: { menuID($0).utf8.elementsEqual(id.utf8) }), choice.isEnabled else { return }
                 if let onIdentity { onIdentity(choice.identity) }
@@ -362,11 +357,11 @@ private struct TrainerPackInput: View {
         let generation = model.inputGeneration(input, in: row)
         switch input.kind {
         case .choice:
-            let choices = placeholderOnly ? [] : model.displayedChoices(input, in: row)
-            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: placeholderOnly ? nil : model.value(of: input, in: row), identifier: identifier, generation: generation,
+            let choices = placeholderOnly ? [] : model.displayedChoices(input, in: row), owner = model.menuOwner(input, in: row)
+            TrainerPackPicker(title: title, choices: choices, sorted: input.sorted, selected: placeholderOnly ? nil : model.value(of: input, in: row), identifier: identifier, owner: owner,
                               reason: model.unavailableReason(row).map { localization.string($0) },
                               ownerGroup: model.inputOwner(input, in: row), onIdentity: {
-                                  model.chooseDisplayed($0, for: input, in: row, generation: generation)
+                                  model.chooseDisplayed($0, for: input, in: row, owner: owner)
                               }) { _ in }
             .trainerPicker(role, state: !placeholderOnly && model.canChoose(input, in: row) ? .interactive : .unavailable)
         case .number(let count):
@@ -710,7 +705,7 @@ private struct TrainerPackOptionToggleRow: View {
                 ForEach(toggles, content: checkbox)
                 TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
                                   selected: model.reportedControl(picker.id)?.value,
-                                  identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
+                                  identifier: "trainer.select.\(picker.id)", owner: pickerGeneration, reason: pickerIssue) { choice in
                     model.select(choice, in: picker, generation: pickerGeneration)
                 }
                 .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
@@ -778,7 +773,7 @@ struct TrainerPackAcquisition: View {
             let reason = model.unavailableReason(row).map { localization.string($0) }
             let choices = model.choices(item, in: row)
             let search = Binding(get: { model.searches[item.id]?.text ?? "" }, set: { model.search($0, for: item, names: localization) })
-            let generation = model.controlGeneration(row.id), intent = model.actionIntent(row)
+            let generation = model.controlGeneration(row.id), intent = model.actionIntent(row), owner = model.menuOwner(item, in: row)
             TrainerAcquisitionPanel(
                 title: localization.string(row.title), icon: .declared(row.icon), search: search,
                 searchPlaceholder: localization.localized("host.workbench.searchChoices"), clearLabel: localization.localized("host.search.clear"),
@@ -797,13 +792,9 @@ struct TrainerPackAcquisition: View {
                 HStack(spacing: theme.rowContentSpacing) {
                     TrainerPackPicker(
                         title: localization.string(item.title), choices: choices, sorted: item.sorted, selected: model.value(of: item, in: row),
-                        identifier: "trainer.input.\(item.id)", generation: generation, empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
-                        reason: reason
-                    ) { id in
-                        if let choice = choices.first(where: { $0.id == id }) {
-                            model.choose(choice.identity, for: item, in: row, generation: generation)
-                        }
-                    }
+                        identifier: "trainer.input.\(item.id)", owner: owner, empty: search.wrappedValue.isEmpty ? "—" : localization.localized("host.resource.noMatches"),
+                        reason: reason, onIdentity: { model.chooseDisplayed($0, for: item, in: row, owner: owner) }
+                    ) { _ in }
                     .trainerPicker(.expanding, state: model.canChoose(item, in: row) ? .interactive : .unavailable)
                     let title = localization.string(intent.button)
                     TrainerSecondaryActionButton(title: title, enabled: reason == nil, latched: intent.latched,

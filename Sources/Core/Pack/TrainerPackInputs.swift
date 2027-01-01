@@ -112,6 +112,24 @@ extension TrainerPackModel {
         controlGeneration(row.id) &+ (inputRevisions[input.id] ?? 0)
     }
 
+    /// Whom an input's menu belongs to: its control, and the choices that it depends on.
+    /// Another list, name or availability for the same ones is not another owner.
+    struct MenuOwner: Hashable {
+        let row: String
+        let input: String
+        let generation: UInt64
+        let parents: [Data?]
+    }
+
+    func menuOwner(_ input: Input, in row: Row) -> MenuOwner {
+        var parents: [Data?] = [], child = input
+        while let parent = child.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }) {
+            parents.append(inputOwner(child, in: row).map { Data($0.utf8) })
+            child = leader
+        }
+        return .init(row: row.id, input: input.id, generation: controlGeneration(row.id), parents: parents)
+    }
+
     func inputOwner(_ input: Input, in row: Row) -> String? {
         guard let parent = input.dependsOn,
               let leader = row.inputs.first(where: { $0.id == parent }),
@@ -150,8 +168,9 @@ extension TrainerPackModel {
         return editorSearchCatalog(input, in: row).filter { found.contains($0.identity) }
     }
 
-    func chooseDisplayed(_ choice: Choice.Identity, for input: Input, in row: Row, generation: UInt64) {
-        guard generation == inputGeneration(input, in: row),
+    /// A menu can be open for a while. Its owner has to be the same, and what it offers is asked again.
+    func chooseDisplayed(_ choice: Choice.Identity, for input: Input, in row: Row, owner: MenuOwner) {
+        guard owner == menuOwner(input, in: row),
               displayedChoices(input, in: row).contains(where: { $0.identity == choice && $0.isEnabled }) else { return }
         if workbench.editors.contains(where: { $0.searchInput == input.id }),
            let parent = input.dependsOn, let leader = row.inputs.first(where: { $0.id == parent }),
