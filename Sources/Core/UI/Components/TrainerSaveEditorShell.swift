@@ -671,8 +671,9 @@ package struct TrainerSaveEditorDiscardSheet: NSViewRepresentable {
             let alert = NSAlert()
             alert.messageText = title
             alert.informativeText = message
-            alert.addButton(withTitle: keep)
+            alert.addButton(withTitle: keep).keyEquivalent = "\u{1b}"
             alert.addButton(withTitle: discard).hasDestructiveAction = true
+            alert.window.defaultButtonCell = nil
             alert.beginSheetModal(for: window) { [weak view, weak field, weak window, weak textView] result in
                 if result == .alertSecondButtonReturn {
                     view?.presenting = false

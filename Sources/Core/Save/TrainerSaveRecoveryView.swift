@@ -86,11 +86,14 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
             }
         } footer: {
             HStack {
-                TrainerSecondaryActionButton(
-                    title: localization.localized(model.recovery.receipt == nil ? "host.cancel" : "host.done"),
-                    enabled: !model.busy, widthRole: .sheet, action: close
-                )
                 Spacer()
+                if model.recovery.receipt == nil {
+                    TrainerSecondaryActionButton(title: localization.localized("host.cancel"),
+                                                 enabled: !model.busy, widthRole: .sheet, role: .cancel, action: close)
+                } else {
+                    TrainerPrimaryActionButton(title: localization.localized("host.done"),
+                                               enabled: !model.busy, widthRole: .sheet, action: close)
+                }
                 if let pending = model.unconfirmedRepair {
                     TrainerSecondaryActionButton(title: text("acknowledgeReview"),
                                                  enabled: !model.busy && !model.recoveryUnresolved,
@@ -128,7 +131,9 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
             }
         }
         .interactiveDismissDisabled(model.busy)
-        .trainerSheetDoneGestures(enabled: !model.busy, perform: close)
+        .trainerSheetKeyboard(enabled: !model.busy,
+                              onReturn: model.repairReceipt != nil ? close : nil,
+                              onEscape: close)
     }
 
     private func picker(_ role: String, options: [TrainerSaveRecoveryFile], selection: Binding<String>) -> some View {

@@ -105,85 +105,50 @@ private struct TrainerSheetHeaderLayout: Layout {
     }
 }
 
-/// Shared completion gesture owner for modal sheets and transient tool panels.
-/// The footer's Done button and these entry points must call the same callback.
-/// The native editor gets the first opportunity to finish an IME composition;
-/// multiline NSTextView uses Shift-Return for newline; marked text remains native.
+/// Sheet commands have distinct meanings. AppKit editors keep their native
+/// Return, Escape and IME handling; only commands outside an editor reach the
+/// sheet. AppKit owns clicks on the blocked parent or another window.
 extension View {
-    package func trainerSheetDoneGestures(
+    package func trainerSheetKeyboard(
         enabled: Bool = true,
-        outsideWindowClicks: Bool = false,
-        perform action: @escaping () -> Void
+        onReturn: (() -> Void)? = nil,
+        onEscape: (() -> Void)? = nil
     ) -> some View {
         background(
-            TrainerSheetDoneMonitor(enabled: enabled, outsideWindowClicks: outsideWindowClicks, action: action)
+            TrainerSheetKeyboardMonitor(enabled: enabled, onReturn: onReturn, onEscape: onEscape)
                 .allowsHitTesting(false)
         )
     }
-
 }
 
-private struct TrainerSheetDoneMonitor: NSViewRepresentable {
+private struct TrainerSheetKeyboardMonitor: NSViewRepresentable {
     let enabled: Bool
-    let outsideWindowClicks: Bool
-    let action: () -> Void
+    let onReturn: (() -> Void)?
+    let onEscape: (() -> Void)?
 
     final class HostView: NSView {
         var enabled = true
-        var outsideWindowClicks = false
-        var action: (() -> Void)?
+        var onReturn: (() -> Void)?
+        var onEscape: (() -> Void)?
         private var monitor: Any?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             stop()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(
-                matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]
-            ) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, self.enabled, let window = self.window,
-                      window.isVisible, window.attachedSheet == nil else { return event }
-
-                if event.type == .keyDown {
-                    guard event.window === window, !event.isARepeat,
-                          [36, 53, 76].contains(Int(event.keyCode)),
-                          event.modifierFlags.intersection([.command, .option, .control, .shift, .function]).isEmpty
-                    else { return event }
-                    return self.finish(event, in: window)
-                }
-
-                guard let clickedWindow = event.window, clickedWindow !== window else { return event }
-                let parentSheetClick = window.sheetParent.map { $0 === clickedWindow } ?? false
-                let otherToolWindowClick = self.outsideWindowClicks && window.sheetParent == nil
-                    && window.isKeyWindow && clickedWindow.styleMask.contains(.titled)
-                    && clickedWindow.level == .normal
-                guard parentSheetClick || otherToolWindowClick else { return event }
-                return self.finish(event, in: window)
+                      window.isVisible, window.attachedSheet == nil, event.window === window,
+                      !event.isARepeat, [36, 53, 76].contains(Int(event.keyCode)),
+                      event.modifierFlags.intersection([.command, .option, .control, .shift, .function]).isEmpty
+                else { return event }
+                if let editor = window.firstResponder as? NSTextView,
+                   editor.isEditable || editor.hasMarkedText() { return event }
+                let action = event.keyCode == 53 ? self.onEscape : self.onReturn
+                guard let action else { return event }
+                action()
+                return nil
             }
-        }
-
-        private func finish(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
-            if let editor = window.firstResponder as? NSTextView {
-                if editor.hasMarkedText() { return event }
-                if !editor.isFieldEditor {
-                    // Both keys and outside clicks are Done. Shift-Return is
-                    // still available for a newline in a multiline JSON draft.
-                    action?()
-                    return nil
-                }
-                // Commit ordinary TextField editing before invoking Done. A
-                // rejecting field editor keeps its sheet and draft intact.
-                guard window.makeFirstResponder(nil) else { return event }
-                DispatchQueue.main.async { [weak self, weak window] in
-                    guard let self, self.enabled, let window,
-                          self.window === window, window.attachedSheet == nil else { return }
-                    self.action?()
-                }
-            } else {
-                action?()
-            }
-            // A click on the blocked parent must never also activate its controls.
-            return nil
         }
 
         func stop() {
@@ -196,16 +161,14 @@ private struct TrainerSheetDoneMonitor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> HostView {
         let view = HostView()
-        view.enabled = enabled
-        view.outsideWindowClicks = outsideWindowClicks
-        view.action = action
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: HostView, context: Context) {
         view.enabled = enabled
-        view.outsideWindowClicks = outsideWindowClicks
-        view.action = action
+        view.onReturn = onReturn
+        view.onEscape = onEscape
     }
 
     static func dismantleNSView(_ view: HostView, coordinator: ()) {

@@ -997,9 +997,9 @@ private struct TrainerSaveEvidenceSheet: View {
             HStack {
                 Spacer()
                 TrainerPrimaryActionButton(title: localization.localized("host.done"), enabled: true, widthRole: .sheet, action: dismiss)
-                    .keyboardShortcut(.defaultAction)
             }
         }
+        .trainerSheetKeyboard(onReturn: dismiss, onEscape: dismiss)
     }
 }
 
@@ -1019,7 +1019,6 @@ private struct TrainerSaveJSONSheet: View {
     @State private var initialAppending = false
     @State private var editingKey = false
     @State private var staging = false
-    @State private var closeAfterStage = false
     @State private var discarding = false
     @State private var editing = false
 
@@ -1069,7 +1068,7 @@ private struct TrainerSaveJSONSheet: View {
                 if appending {
                     Text(text("host.saveEditor.appendKey")).font(.caption.weight(.semibold))
                     TrainerSaveJSONEditorView(title: text("host.saveEditor.appendKey"), text: draftBinding($appendKey),
-                                              focused: $editingKey, helpText: editorHelp, onCancel: finishSheet)
+                                              focused: $editingKey, helpText: editorHelp, onCancel: cancelSheet)
                         .frame(minHeight: 90, maxHeight: 130)
                         .disabled(staging)
                     Text(text("host.saveEditor.appendValue")).font(.caption.weight(.semibold))
@@ -1079,15 +1078,14 @@ private struct TrainerSaveJSONSheet: View {
                     text: draftBinding($json),
                     focused: $editing,
                     helpText: editorHelp,
-                    onCancel: finishSheet
+                    onCancel: cancelSheet
                 )
                 .frame(minHeight: 280)
                 .overlay(RoundedRectangle(cornerRadius: theme.compactCornerRadius).stroke(theme.accent.opacity(0.35)))
                 .disabled(staging)
                 .help(editorHelp)
-                .onChange(of: editing) { old, current in
+                .onChange(of: editing) { _, current in
                     guard ownsDetail else { return }
-                    if old && !current && !discarding && !model.confirmingClose && !row.operations.contains("append") { commit() }
                     model.editingChanged(row.id, baseline: row.baselineGeneration, active: current)
                 }
                 // The Worker's own reason, or Core's if the text is not JSON.
@@ -1107,7 +1105,7 @@ private struct TrainerSaveJSONSheet: View {
                     title: text("host.cancel"),
                     enabled: !model.busy && !staging,
                     widthRole: .sheet,
-                    action: cancelSheet
+                    role: .cancel, action: cancelSheet
                 )
                 if action != nil {
                     TrainerSecondaryActionButton(
@@ -1134,15 +1132,11 @@ private struct TrainerSaveJSONSheet: View {
                 ) {
                     finishSheet()
                 }
-                .keyboardShortcut(.defaultAction)
             }
         }
         .trainerDismissTextEditingOnClickAway()
         .interactiveDismissDisabled(model.busy || staging)
-        .trainerSheetDoneGestures(
-            enabled: !model.busy && !staging && model.canEdit(row),
-            perform: finishSheet
-        )
+        .trainerSheetKeyboard(enabled: !model.busy && !staging, onEscape: cancelSheet)
         .onDisappear {
             editing = false
             if model.detailID == detailID { model.editingChanged(row.id, baseline: row.baselineGeneration, active: false) }
@@ -1164,7 +1158,7 @@ private struct TrainerSaveJSONSheet: View {
 
     private func finishSheet() {
         guard ownsDetail, !model.busy && !staging && model.canEdit(row) else { return }
-        commit(closeWhenAccepted: true)
+        commit()
         editing = false
     }
 
@@ -1175,11 +1169,10 @@ private struct TrainerSaveJSONSheet: View {
         model.discardDraft(row, workspace: workspace)
     }
 
-    private func commit(closeWhenAccepted: Bool = false) {
-        if closeWhenAccepted { closeAfterStage = true }
+    private func commit() {
         guard ownsDetail, !staging else { return }
         guard draftChanged else {
-            if closeAfterStage { model.discardDraft(row, workspace: workspace) }
+            model.discardDraft(row, workspace: workspace)
             return
         }
         let submittedJSON = json, submittedKey = appendKey, submittedAppend = appending
@@ -1187,25 +1180,18 @@ private struct TrainerSaveJSONSheet: View {
         let enqueued = model.commitSheet(row, text: submittedJSON, appendKey: submittedAppend ? submittedKey : nil, workspace: workspace) { accepted in
             staging = false
             guard ownsDetail else { return }
-            guard accepted else {
-                closeAfterStage = false
-                return
-            }
+            guard accepted else { return }
             initial = submittedJSON
             initialKey = submittedKey
             initialAppending = submittedAppend
             retainDraft()
-            if closeAfterStage && json.utf8.elementsEqual(submittedJSON.utf8) && appendKey.utf8.elementsEqual(submittedKey.utf8) && appending == submittedAppend {
+            if json.utf8.elementsEqual(submittedJSON.utf8) && appendKey.utf8.elementsEqual(submittedKey.utf8) && appending == submittedAppend {
                 discarding = true
                 editing = false
                 model.editingChanged(row.id, baseline: row.baselineGeneration, active: false)
                 model.dismissDetail()
             }
-            closeAfterStage = false
         }
-        if !enqueued {
-            staging = false
-            closeAfterStage = false
-        }
+        if !enqueued { staging = false }
     }
 }
