@@ -167,6 +167,58 @@ private func waitForPin(_ pid: pid_t) throws {
     throw RegistrationFailure("worker group handoff did not finish")
 }
 
+private func waitForRegistration(_ request: URL, owner: URL, marker name: String, end: Double,
+                                 fileExists: (URL) -> Bool = exists) throws {
+    let marker = suffix(request, name)
+    while true {
+        // The pin may publish .closed immediately after the owner publishes
+        // .run. Read the terminal condition before the awaited marker, so an
+        // acknowledged handoff that closes between reads cannot be refused.
+        let pinClosed = fileExists(suffix(request, "closed"))
+        let waiting = !pinClosed && pending(end)
+        if fileExists(marker), name == "run" || !pinClosed { break }
+        let failed = suffix(request, "failed")
+        if fileExists(failed) { throw RegistrationFailure(try String(contentsOf: failed, encoding: .utf8)) }
+        guard fileExists(owner), waiting else {
+            throw RegistrationFailure("fixture owner closed before worker launch")
+        }
+        pauseRegistration()
+    }
+    guard fileExists(owner) else { throw RegistrationFailure("fixture owner closed before worker launch") }
+}
+
+// Drive the exact launch predicate with a deterministic marker publication
+// between reads, without relying on a scheduler race or a longer timeout.
+private func verifyRegistrationOrdering() throws {
+    let owner = URL(fileURLWithPath: "/test/open")
+    let request = URL(fileURLWithPath: "/test/group.request")
+    let run = suffix(request, "run"), closed = suffix(request, "closed")
+    var acknowledged = false
+    try waitForRegistration(request, owner: owner, marker: "run", end: deadline(), fileExists: { path in
+        if path == run {
+            defer { acknowledged = true } // registrar publishes .run, then pin closes
+            return acknowledged
+        }
+        return path == owner || (path == closed && acknowledged)
+    })
+
+    let unadmitted: [(String, Set<URL>, Double)] = [
+        ("run", [owner, closed], deadline()),
+        ("run", [run, closed], deadline()),
+        ("pinned", [owner, suffix(request, "pinned"), closed], deadline()),
+        ("run", [owner], 0),
+    ]
+    for (marker, existing, end) in unadmitted {
+        do {
+            try waitForRegistration(request, owner: owner, marker: marker, end: end, fileExists: existing.contains)
+        } catch let error as RegistrationFailure {
+            guard error.description == "fixture owner closed before worker launch" else { throw error }
+            continue
+        }
+        throw RegistrationFailure("registration accepted a genuinely closed owner or unacknowledged pin")
+    }
+}
+
 private func launch(_ launcher: String, directory: URL, executable: String, arguments: [String]) throws {
     let group = getpgrp()
     guard group == getpid() else { throw RegistrationFailure("fixture worker requires its native private group") }
@@ -177,15 +229,7 @@ private func launch(_ launcher: String, directory: URL, executable: String, argu
     do {
         let end = deadline()
         for name in ["pinned", "run"] {
-            while !exists(suffix(request, name)) {
-                let failed = suffix(request, "failed")
-                if exists(failed) { throw RegistrationFailure(try String(contentsOf: failed, encoding: .utf8)) }
-                guard exists(owner), !exists(suffix(request, "closed")), pending(end) else {
-                    throw RegistrationFailure("fixture owner closed before worker launch")
-                }
-                pauseRegistration()
-            }
-            guard exists(owner) else { throw RegistrationFailure("fixture owner closed before worker launch") }
+            try waitForRegistration(request, owner: owner, marker: name, end: end)
             if name == "pinned" {
                 let pending = suffix(request, "pending")
                 try Data(String(group).utf8).write(to: pending)
@@ -211,7 +255,9 @@ private func launch(_ launcher: String, directory: URL, executable: String, argu
 
 let args = CommandLine.arguments
 do {
-    if args.count == 3 && args[1] == "--pin" {
+    if args.count == 2 && args[1] == "--verify-registration-ordering" {
+        try verifyRegistrationOrdering()
+    } else if args.count == 3 && args[1] == "--pin" {
         try pinGroup(URL(fileURLWithPath: args[2]))
     } else if args.count == 4 && args[1] == "--anchor", let group = pid_t(args[2]), group > 0 {
         try anchorGroup(group, URL(fileURLWithPath: args[3]))

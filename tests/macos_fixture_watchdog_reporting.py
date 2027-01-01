@@ -373,6 +373,7 @@ def check_pin_closes_unrelated_pipe():
         root = Path(temporary)
         boot = root / "worker-launcher"
         policy._install_worker_launcher(boot)
+        subprocess.run([str(boot), "--verify-registration-ordering"], check=True, timeout=5)
         (root / "open").touch()
         reader, writer = os.pipe()
         try:
