@@ -762,6 +762,7 @@ import SwiftUI
                          "IME \(gesture) staged or discarded an Advanced draft")
             if validDraft.hasMarkedText() { validDraft.unmarkText() }
         }
+        precondition(editableSheet.makeFirstResponder(validDraft))
         enterDraft(validDraft)
         FixtureSheetGesture.returnKey.send(toSheetOf: window)
         wait("Return did not insert a multiline newline") {
