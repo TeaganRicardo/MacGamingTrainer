@@ -206,7 +206,7 @@ private final class MetricGateValues: ObservableObject {
 @MainActor
 private func verifyMetricCardGeometryAndLocks(_ localization: TrainerLocalizationStore) {
     let theme = TrainerTheme.standard
-    let contentWidth = theme.contentMinWidth
+    let contentWidth = theme.contentRegularWidth
     let values = MetricGateValues()
     let percentField = TrainerPercentField(.relativeScale, encodedAs: .factor, basis: "scale", percent: 25...10000, step: 1, reset: 100)
     let lockIDs = ["trainer.lock.vitalLock", "trainer.lock.multiplierLock", "trainer.lock.amountFeature"]

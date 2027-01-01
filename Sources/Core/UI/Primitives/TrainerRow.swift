@@ -5,6 +5,7 @@ import SwiftUI
 /// disabled/pending opacity stay host-wide.
 package struct TrainerRow<Content: View>: View {
     @Environment(\.trainerTheme) private var theme
+    @Environment(\.trainerWorkbenchCompact) private var compact
     let minimumHeight: CGFloat?
     let opacity: Double
     let content: Content
@@ -23,7 +24,7 @@ package struct TrainerRow<Content: View>: View {
         content
             .environment(\.trainerActionWidth, theme.compactActionWidth)
             .frame(maxWidth: .infinity, minHeight: minimumHeight ?? theme.rowMinimumHeight, alignment: .leading)
-            .padding(.horizontal, theme.rowHorizontalPadding)
+            .padding(.horizontal, compact ? theme.compactRowPadding : theme.rowHorizontalPadding)
             .background(theme.panel)
             .opacity(opacity)
     }
@@ -96,7 +97,7 @@ package struct TrainerLabeledControlRow<Controls: View>: View {
                 // distributes the remaining lane and docks the action edge.
                 TrainerPickerActionLayout(
                     labelWidth: theme.pickerActionLabelWidth,
-                    minimumPickerWidth: theme.pickerStandardWidth,
+                    minimumPickerWidth: theme.pickerCompactWidth,
                     maximumPickerWidth: theme.pickerActionMaxWidth,
                     minimumIntermediateWidth: theme.shortcutBadgeMinimumWidth,
                     minimumActionWidth: theme.compactActionWidth
@@ -109,8 +110,10 @@ package struct TrainerLabeledControlRow<Controls: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(spacing: theme.rowContentSpacing) {
+                    // Flexible controls give way before the title wraps.
                     TrainerIconLabel(title: title, icon: icon, tint: tint, emphasized: emphasized)
                         .help(helpText)
+                        .layoutPriority(1)
                     Spacer(minLength: 8)
                     controls
                 }

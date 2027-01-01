@@ -43,7 +43,8 @@ package struct TrainerSidebarCommands: Commands {
 /// leaves the selected game, its native editor and the Worker's lifetime alone.
 package struct TrainerMainWindow: View {
     private let application: TrainerApplicationCoordinator
-    @AppStorage("sidebarVisible") private var sidebarVisible = true
+    @AppStorage("sidebarVisible") private var sidebarPreferred = true
+    @State private var room = TrainerSidebarRoom()
 
     package init(application: TrainerApplicationCoordinator) {
         self.application = application
@@ -51,11 +52,12 @@ package struct TrainerMainWindow: View {
 
     package var body: some View {
         let available = !application.terminationRequested && !application.contexts.isEmpty
-        TrainerGamePages(application: application, sidebarVisible: $sidebarVisible)
-            .focusedSceneValue(\.trainerSidebar, available ? $sidebarVisible : nil)
+        let sidebar = TrainerSidebarRoom.sidebar($sidebarPreferred, in: $room)
+        TrainerGamePages(application: application, sidebarVisible: sidebar, room: $room)
+            .focusedSceneValue(\.trainerSidebar, available ? sidebar : nil)
             .toolbar {
                 ToolbarItem(placement: .navigation) {
-                    if !sidebarVisible, let game = application.context(id: application.selectedGameID) {
+                    if !sidebar.wrappedValue, let game = application.context(id: application.selectedGameID) {
                         TrainerCompactGameTitle(game: game)
                             .id(ObjectIdentifier(game))
                             .disabled(!available)

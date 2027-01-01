@@ -34,6 +34,7 @@ func verifyMeasuredLayoutReflow() {
                     Text("Title")
                     picker("single")
                     Color.clear.frame(width: values.badge, height: 20)
+                        .layoutValue(key: TrainerShortcutLane.self, value: true)
                     label
                 }
                 TrainerDualInlinePickerLayout(minimumPickerWidth: 120, maximumPickerWidth: 360,
@@ -104,6 +105,14 @@ func verifyMeasuredLayoutReflow() {
         let popup = controls["wrap"]!
         return popup.frame.width > wrap.width && abs(popup.frame.width - popup.intrinsicContentSize.width) <= 1
     }
+    values.badge = 60
+    values.width = 400
+    waitWindow(host, message: "a narrow row continues its picker below the title and action") {
+        let picker = frame("single")
+        return picker.minX == 54 && picker.maxX == 400 && picker.minY > initial[0].maxY
+    }
+    values.width = 620
+    values.badge = 0
     values.header = 240
     waitWindow(host, message: "header requirement alone reduces columns") { frame("grid.0").width == 304 }
     values.width = 320

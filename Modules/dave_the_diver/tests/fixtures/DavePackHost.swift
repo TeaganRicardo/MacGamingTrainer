@@ -755,7 +755,7 @@ private struct DavePackHost {
         }
 
         let theme = TrainerTheme.standard
-        let width = theme.contentMinWidth - 2 * theme.pagePadding
+        let width = theme.contentRegularWidth - 2 * theme.pagePadding
         let view = TrainerPackGame.makeContent(model: model).frame(width: width)
             .trainerTheme(theme).environmentObject(strings)
             .environment(\.trainerGamePageVisibility, probe.context.pageVisibility)

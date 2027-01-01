@@ -53,7 +53,8 @@ These changes affect all games. Check the App in both languages at minimum width
 
 - Dark only, `NSApp.appearance` at the App root (view color schemes miss AppKit).
 - No page status banner; connection and lasting issues are in the sidebar. One status dot, no header focus ring, purple marker on selected section.
-- Keep the sidebar docked when expanded. Widen a narrow window only as needed, and allow horizontal workbench scrolling when the display limits its width. Keep the divider neutral during hover and drag.
+- The window narrows to 708 pt. Without room for an expanded sidebar beside the page, show the compact sidebar; keep the saved choice and expand again when the window widens. Opening the sidebar there widens the window only as needed. Keep the divider neutral during hover and drag.
+- Never scroll the workbench sideways or shrink text to fit. On a narrow page, rows continue on a second line and metric cards use fewer columns.
 - In full screen, the top bar stays hidden until the pointer reaches the top edge, as in other Mac apps. Keep nothing there that must stay visible: the compact sidebar shows Current Issues below its icons.
 - In the compact sidebar, the leading bar marks the selected game. Click another icon to select it, or click the selected icon to open the same connection controls as its card. Keep activation separate from drag sorting in both layouts.
 - Verb buttons have no icons; padlocks have no border. Consistent picker/action widths use `TrainerPickerWidthRole`/`TrainerActionWidthRole`.

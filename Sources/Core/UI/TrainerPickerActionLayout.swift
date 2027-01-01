@@ -1,16 +1,38 @@
 import SwiftUI
 
-/// Shared layout for a label, native Picker, and zero or more trailing controls.
-/// Each trailing control contributes its own measured width. A nested HStack's
-/// aggregate size is not a reliable source for the native popup allocation.
+/// Marks a shortcut, which stays beside its action when a row wraps.
+struct TrainerShortcutLane: LayoutValueKey {
+    static let defaultValue = false
+}
+
+/// Shared layout for a label, one or two native Pickers in a common lane, and
+/// zero or more trailing controls. Each trailing control contributes its own
+/// measured width. A nested HStack's aggregate size is not a reliable source
+/// for the native popup allocation.
+///
+/// When the row is too narrow for its smallest lane, the Pickers and any value
+/// beside them continue below the label. The action and its shortcut stay on
+/// the first line.
 struct TrainerPickerActionLayout: Layout {
     let labelWidth: CGFloat
     let minimumPickerWidth: CGFloat
     let maximumPickerWidth: CGFloat
     let minimumIntermediateWidth: CGFloat
     let minimumActionWidth: CGFloat
-    let spacing: CGFloat = 16
-    let minimumLabelGap: CGFloat = 8
+    var pickers = 1
+    private let spacing: CGFloat = 16
+    private let pickerSpacing: CGFloat = 8
+    private let minimumLabelGap: CGFloat = 8
+    private let lineSpacing = TrainerTheme.standard.compactControlSpacing
+    private let verticalPadding = TrainerTheme.standard.inlineRowVerticalPadding
+    /// The second line starts no further left than the label's text.
+    private let indent = TrainerTheme.standard.rowIconSize + TrainerTheme.standard.rowIconSpacing
+
+    private struct Placement {
+        let index: Int
+        let x: CGFloat
+        let width: CGFloat
+    }
 
     /// Only the unconstrained measurements survive width changes. SwiftUI
     /// rebuilds the cache when the subviews change.
@@ -25,7 +47,7 @@ struct TrainerPickerActionLayout: Layout {
         // that lane when there is a following action. A genuinely empty slot
         // must continue to occupy zero space, and numeric editors keep their
         // own larger measured width.
-        let visibleTrailing = sizes.indices.filter { $0 >= 2 && sizes[$0].width > 0.5 }
+        let visibleTrailing = trailingIndices(in: sizes)
         for index in visibleTrailing.dropLast() {
             sizes[index].width = max(sizes[index].width, minimumIntermediateWidth)
         }
@@ -39,68 +61,100 @@ struct TrainerPickerActionLayout: Layout {
     }
 
     private func trailingIndices(in sizes: [CGSize]) -> [Int] {
-        sizes.indices.filter { $0 >= 2 && sizes[$0].width > 0.5 }
+        sizes.indices.filter { $0 > pickers && sizes[$0].width > 0.5 }
     }
 
-    private func allocation(for width: CGFloat, sizes: [CGSize]) -> (picker: CGFloat, occupied: CGFloat) {
-        let trailing = trailingIndices(in: sizes)
-        let trailingWidths = trailing.map { sizes[$0].width }
-        let pickerWidth = TrainerPickerActionSizing.width(
-            rowWidth: width, labelWidth: labelWidth,
-            trailingWidths: trailingWidths,
-            minimumWidth: minimumPickerWidth,
-            maximumWidth: maximumPickerWidth,
-            spacing: spacing, minimumLabelGap: minimumLabelGap
-        )
-        let occupied = labelWidth + minimumLabelGap
-            + CGFloat(trailing.count + 1) * spacing
-            + pickerWidth + trailingWidths.reduce(CGFloat.zero, +)
-        return (pickerWidth, occupied)
+    /// The action with its shortcut, and the values that belong to a Picker.
+    private func split(_ trailing: [Int], _ subviews: Subviews) -> (ends: [Int], values: [Int]) {
+        let ends = trailing.filter { $0 == trailing.last || subviews[$0][TrainerShortcutLane.self] }
+        return (ends, trailing.filter { !ends.contains($0) })
+    }
+
+    /// Trailing controls with the gap before each.
+    private func occupied(_ trailing: [Int], sizes: [CGSize]) -> CGFloat {
+        trailing.reduce(CGFloat.zero) { $0 + spacing + sizes[$1].width }
+    }
+
+    private func place(_ trailing: [Int], from start: CGFloat, sizes: [CGSize]) -> [Placement] {
+        var x = start
+        return trailing.map { index in
+            x += spacing
+            defer { x += sizes[index].width }
+            return Placement(index: index, x: x, width: sizes[index].width)
+        }
+    }
+
+    private func lane(from start: CGFloat, width: CGFloat) -> [Placement] {
+        let each = max(0, (width - CGFloat(pickers - 1) * pickerSpacing) / CGFloat(pickers))
+        return (0..<pickers).map {
+            Placement(index: $0 + 1, x: start + CGFloat($0) * (each + pickerSpacing), width: each)
+        }
+    }
+
+    /// The smallest width on one line, and on two.
+    private func minimums(_ sizes: [CGSize], _ subviews: Subviews) -> (line: CGFloat, stacked: CGFloat) {
+        let trailing = trailingIndices(in: sizes), (ends, values) = split(trailing, subviews)
+        return (labelWidth + minimumLabelGap + spacing + minimumPickerWidth + occupied(trailing, sizes: sizes),
+                max(labelWidth + minimumLabelGap + occupied(ends, sizes: sizes),
+                    indent + minimumPickerWidth + occupied(values, sizes: sizes)))
+    }
+
+    private func lines(in width: CGFloat, sizes: [CGSize], subviews: Subviews) -> [[Placement]] {
+        let trailing = trailingIndices(in: sizes), label = Placement(index: 0, x: 0, width: labelWidth)
+        // Always preserve the label column; surplus belongs before the Picker.
+        if width + 0.5 >= minimums(sizes, subviews).line {
+            let picker = TrainerPickerActionSizing.width(
+                rowWidth: width, labelWidth: labelWidth, trailingWidths: trailing.map { sizes[$0].width },
+                minimumWidth: minimumPickerWidth, maximumWidth: maximumPickerWidth,
+                spacing: spacing, minimumLabelGap: minimumLabelGap
+            )
+            let end = width - occupied(trailing, sizes: sizes)
+            return [[label] + lane(from: end - picker, width: picker) + place(trailing, from: end, sizes: sizes)]
+        }
+        let (ends, values) = split(trailing, subviews)
+        let end = width - occupied(values, sizes: sizes)
+        let picker = max(minimumPickerWidth, min(maximumPickerWidth, end - indent))
+        return [[label] + place(ends, from: width - occupied(ends, sizes: sizes), sizes: sizes),
+                lane(from: end - picker, width: picker) + place(values, from: end, sizes: sizes)]
+    }
+
+    private func height(of line: [Placement], sizes: [CGSize], subviews: Subviews) -> CGFloat {
+        line.map { placed in
+            guard (1...pickers).contains(placed.index) else { return sizes[placed.index].height }
+            let fitted = subviews[placed.index].sizeThatFits(ProposedViewSize(width: placed.width, height: nil)).height
+            return max(fitted, sizes[placed.index].height)
+        }.max() ?? 0
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
-        guard subviews.count >= 2 else { return .zero }
-        let sizes = laneSizes(cache)
-        let minimum = allocation(for: 0, sizes: sizes).occupied
-        let proposedWidth = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? minimum
-        let finalWidth = max(minimum, proposedWidth)
-        let pickerWidth = allocation(for: finalWidth, sizes: sizes).picker
-        let pickerHeight = subviews[1].sizeThatFits(
-            ProposedViewSize(width: pickerWidth, height: nil)
-        ).height
-        let rowHeight = max(pickerHeight, sizes.map(\.height).max() ?? 0)
-        return CGSize(width: finalWidth, height: rowHeight)
+        guard subviews.count > pickers else { return .zero }
+        let sizes = laneSizes(cache), minimums = minimums(sizes, subviews)
+        let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimums.line
+        let width = max(proposed, min(minimums.line, minimums.stacked))
+        let heights = lines(in: width, sizes: sizes, subviews: subviews).map { height(of: $0, sizes: sizes, subviews: subviews) }
+        // One line is centered in the row's own minimum height.
+        let wrapped = heights.count > 1 ? lineSpacing + 2 * verticalPadding : 0
+        return CGSize(width: width, height: heights.reduce(0, +) + wrapped)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize,
                        subviews: Subviews, cache: inout [CGSize]) {
-        guard subviews.count >= 2 else { return }
-        let sizes = laneSizes(cache)
-        let trailing = trailingIndices(in: sizes)
-        let allocated = allocation(for: bounds.width, sizes: sizes)
-        let leadingExtra = max(0, bounds.width - allocated.occupied)
-        // Always preserve the header column; surplus belongs before Picker.
-        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY),
-                          anchor: .leading,
-                          proposal: ProposedViewSize(width: labelWidth, height: nil))
-        var x = bounds.minX + labelWidth + spacing + minimumLabelGap + leadingExtra
-        subviews[1].place(at: CGPoint(x: x, y: bounds.midY),
-                          anchor: .leading,
-                          proposal: ProposedViewSize(width: allocated.picker, height: nil))
-        x += allocated.picker
-        for index in sizes.indices where index >= 2 {
-            // A nil shortcut slot occupies no width or phantom 16pt gap.
-            if trailing.contains(index) {
-                x += spacing
-                subviews[index].place(at: CGPoint(x: x, y: bounds.midY),
-                                      anchor: .leading,
-                                      proposal: ProposedViewSize(width: sizes[index].width, height: nil))
-                x += sizes[index].width
-            } else {
-                subviews[index].place(at: CGPoint(x: x, y: bounds.midY),
-                                      anchor: .leading,
-                                      proposal: .zero)
+        guard subviews.count > pickers else { return }
+        let sizes = laneSizes(cache), trailing = trailingIndices(in: sizes)
+        // A nil shortcut slot occupies no width or phantom 16pt gap.
+        for index in sizes.indices where index > pickers && !trailing.contains(index) {
+            subviews[index].place(at: bounds.origin, proposal: .zero)
+        }
+        let lines = lines(in: bounds.width, sizes: sizes, subviews: subviews)
+        let heights = lines.map { height(of: $0, sizes: sizes, subviews: subviews) }
+        let content = heights.reduce(0, +) + lineSpacing * CGFloat(heights.count - 1)
+        var y = bounds.midY - content / 2
+        for (line, height) in zip(lines, heights) {
+            for placed in line {
+                subviews[placed.index].place(at: CGPoint(x: bounds.minX + placed.x, y: y + height / 2), anchor: .leading,
+                                             proposal: ProposedViewSize(width: placed.width, height: nil))
             }
+            y += height + lineSpacing
         }
     }
 }

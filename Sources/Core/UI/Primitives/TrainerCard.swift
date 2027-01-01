@@ -9,6 +9,10 @@ struct TrainerMetricHeaderWidth: LayoutValueKey {
     static let font = Font.caption.weight(.medium)
     static let minimumScale: CGFloat = 0.82
     static let padding: CGFloat = 12
+    static let compactPadding: CGFloat = 8
+    /// What one of four cards holds at the regular width. A compact page
+    /// drops a column instead of giving a reading less room.
+    static let compactContent = (TrainerTheme.standard.contentRegularWidth - 3 * TrainerMetricGrid.spacing) / 4 - 2 * padding
     static let iconSpacing: CGFloat = 6
     // A flexible spacer has a gap on both sides. Keep the combined
     // minimum at 12 points so ordinary long captions still fit four cards.
@@ -16,10 +20,11 @@ struct TrainerMetricHeaderWidth: LayoutValueKey {
     static let spacer: CGFloat = 4
 
     @MainActor final class Measurement {
-        private var last: (title: String, context: Font.Context, width: CGFloat)?
+        private var last: (title: String, context: Font.Context, compact: Bool, width: CGFloat)?
 
-        func minimum(_ title: String, in context: Font.Context) -> CGFloat {
-            if let last, last.title == title, last.context == context { return last.width }
+        /// A compact page never reduces a caption. Its grid drops a column.
+        func minimum(_ title: String, in context: Font.Context, compact: Bool) -> CGFloat {
+            if let last, last.title == title, last.context == context, last.compact == compact { return last.width }
             let resolved = font.resolve(in: context).ctFont as NSFont
             func width(_ font: NSFont) -> CGFloat {
                 (title as NSString).size(withAttributes: [.font: font]).width
@@ -28,11 +33,12 @@ struct TrainerMetricHeaderWidth: LayoutValueKey {
             // proportional reduction of the full caption.
             let proportional = width(resolved) * minimumScale
             let reduced = NSFont(descriptor: resolved.fontDescriptor, size: resolved.pointSize * minimumScale)
-            let text = max(proportional, reduced.map(width) ?? proportional)
-            let fixed = 2 * padding + CGFloat(TrainerGlyph.Size.metric.rawValue) + iconSpacing
+            let text = compact ? width(resolved) : max(proportional, reduced.map(width) ?? proportional)
+            let fixed = CGFloat(TrainerGlyph.Size.metric.rawValue) + iconSpacing
                 + spacer + 2 * accessorySpacing + TrainerLockSlot.width
-            let minimum = ceil(fixed + text)
-            last = (title, context, minimum)
+            let minimum = compact ? ceil(max(fixed + text, compactContent)) + 2 * compactPadding
+                : ceil(2 * padding + fixed + text)
+            last = (title, context, compact, minimum)
             return minimum
         }
     }
@@ -41,6 +47,7 @@ struct TrainerMetricHeaderWidth: LayoutValueKey {
 struct TrainerMetricCard<Content: View, Accessory: View>: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.trainerWorkbenchCompact) private var compact
     private typealias Header = TrainerMetricHeaderWidth
     @State private var measurement = Header.Measurement()
 
@@ -74,7 +81,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .allowsTightening(true)
-                        .minimumScaleFactor(Header.minimumScale)
+                        .minimumScaleFactor(compact ? 1 : Header.minimumScale)
                         .truncationMode(.tail)
                 }
                 .font(Header.font)
@@ -88,12 +95,12 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
         // Let the header/value pair determine the card height.  A previous
         // minHeight centered the padded stack inside extra vertical space,
         // which showed up as a conspicuous empty strip above the title row.
-        .padding(.horizontal, Header.padding)
+        .padding(.horizontal, compact ? Header.compactPadding : Header.padding)
         .padding(.top, 6)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .trainerSurface(.panel, cornerRadius: theme.cardCornerRadius)
-        .layoutValue(key: Header.self, value: measurement.minimum(title, in: fontContext))
+        .layoutValue(key: Header.self, value: measurement.minimum(title, in: fontContext, compact: compact))
     }
 }
 
