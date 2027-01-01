@@ -91,13 +91,12 @@ extension MGTModuleManifestContract {
                               architectures: try arches(requirements["architectures"], "buildRequirements.architectures"))
     }
 
-    static func app(_ raw: Object, id: String, displayName: String, executable: String) throws -> Object {
+    static func app(_ raw: Object, executable: String) throws -> Object {
         let a = try object(raw["app"] ?? Object(), "app")
         try check(a["executable"] == nil, "app.executable is owned by Info.plist CFBundleExecutable.")
-        let bundle = try string(a["bundleIdentifier"] ?? "com.gao.macgamingtrainer.\(id.replacingOccurrences(of: "_", with: "-"))", "app.bundleIdentifier")
+        let bundle = try string(a["bundleIdentifier"] ?? "com.gao.macgamingtrainer.product", "app.bundleIdentifier")
         try check(matches(bundle, "[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+"), "app.bundleIdentifier must be a reverse-DNS identifier.")
-        let cleaned = trimmed(String(displayName.unicodeScalars.map { "/:".unicodeScalars.contains($0) || $0.value < 32 ? "-" : String($0) }.joined().prefix(80)))
-        let name = try string(a["displayName"] ?? "Mac Gaming Trainer - \(cleaned.isEmpty ? id : cleaned)", "app.displayName")
+        let name = try string(a["displayName"] ?? "Mac Gaming Trainer - Product", "app.displayName")
         try safeFilename(name, "app.displayName")
         return ["bundleIdentifier": bundle, "displayName": trimmed(name), "executable": executable]
     }
@@ -175,11 +174,9 @@ extension MGTModuleManifestContract {
         let raw = try json(path)
         var result = try publicMetadata(raw: raw)
         try check(result["id"] as? String == id, "Module id must match its directory.")
-        let executable = try appExecutable(root)
         let platform = try workerPlatform(raw)
         try check(try hostCapabilities(raw: raw) != nil && raw["commandContract"] != nil,
                   "A standalone Pack must declare hostCapabilities and commandContract.")
-        result["app"] = try app(raw, id: id, displayName: result["displayName"] as! String, executable: executable)
         let req = try object(raw["buildRequirements"], "buildRequirements")
         try check(try bool(req["swiftWorker"], false, "swiftWorker"), "buildRequirements.swiftWorker must be true.")
         try check(req["lldbPython"] == nil, "buildRequirements.lldbPython is no longer supported.")
@@ -351,7 +348,7 @@ extension MGTModuleManifestContract {
         try validateSwiftOwnership(layout, root: root)
         return [
             "id": "core-only", "moduleIDs": [String](), "swiftWorkerIDs": [String](), "modules": [Object](),
-            "app": try app(raw, id: "product", displayName: "Product", executable: appExecutable(root)),
+            "app": try app(raw, executable: appExecutable(root)),
             "frontend": ["architectures": try arches(raw["architectures"], "app.json architectures", nonempty: true),
                          "minimumMacOS": try version(raw["minimumMacOS"], "app.json minimumMacOS"),
                          "swift": ["packageName": "MacGamingTrainer", "modules": layout]],

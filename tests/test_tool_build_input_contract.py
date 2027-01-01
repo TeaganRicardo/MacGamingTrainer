@@ -692,7 +692,8 @@ def test_native_direct_inputs_and_worker_routes():
             assert not rejected_lists.exists(), change
         first = discover_module_ids(ROOT)[0]
         call(ROOT, "product-selection", ":core", "--swift-worker", first, success=False)
-        # The real standalone Worker has no bundled frontend.
+        # The standalone Worker also needs no Core App Info.plist.
+        (exported / "Info.plist").unlink()
         index_project(exported)
 
         # A real direct-worker CLI invocation uses an isolated fake compiler to
@@ -783,15 +784,16 @@ done
             assert actual.returncode == 2, actual.stderr
 
         value = source_manifest(pure)
-        assert "frontend" not in value
+        assert "frontend" not in value and "app" not in value
         assert value["buildRequirements"]["minimumMacOS"] == minimum
         assert value["buildRequirements"]["architectures"] == ["arm64"]
         # A standalone source pack must never masquerade as a bundled App.
         call(exported, "product-selection", MODULE_ID, success=False)
         exported_config.write_text(json.dumps({**config, "modules": [MODULE_ID]}))
         try:
+            # Core rejects its invalid declaration; Pack validation does not depend on it.
             call(exported, "product-selection", "all", success=False)
-            source_manifest(pure, success=False)
+            assert source_manifest(pure) == value
         finally:
             exported_config.unlink()
         for change in ({"minimumMacOS": "invalid"}, {"architectures": ["arm64", "arm64"]}, {"architectures": ["i386"]}):
