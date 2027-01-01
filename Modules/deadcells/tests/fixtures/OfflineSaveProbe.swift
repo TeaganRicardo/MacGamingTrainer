@@ -153,8 +153,8 @@ private func checkProvider() throws {
 
                     let language = factor == 0.75 ? "zh-CN" : "en"
                     let fieldNames = language == "en"
-                        ? ["trapDamage": "Trap damage", "enemyHealth": "Enemies’ health", "enemyDamage": "Enemies’ damage"]
-                        : ["trapDamage": "陷阱伤害", "enemyHealth": "敌人生命", "enemyDamage": "敌人伤害"]
+                        ? ["trapDamage": "Trap damage", "enemyHealth": "Enemy Health", "enemyDamage": "Enemy Damage"]
+                        : ["trapDamage": "陷阱伤害", "enemyHealth": "敌人生命值", "enemyDamage": "敌人伤害"]
                     let groupName = domain == "assist"
                         ? (language == "en" ? "Saved Assist Mode" : "已保存的辅助模式")
                         : (language == "en" ? "Current Assist Mode" : "当前辅助模式")
@@ -189,8 +189,8 @@ private func checkProvider() throws {
         let mixedReceipt = try run("apply", mixed)
         precondition(mixedReceipt["changeCount"] as? Int == 3)
         precondition(mixedReceipt["displayChanges"] as? [[String:String]] == [
-            ["id": "assistCurrent.enemyHealth", "name": "Current Assist Mode · Enemies’ health", "displayValue": "75%"],
-            ["id": "assist.enemyHealth", "name": "Saved Assist Mode · Enemies’ health", "displayValue": "20%"],
+            ["id": "assistCurrent.enemyHealth", "name": "Current Assist Mode · Enemy Health", "displayValue": "75%"],
+            ["id": "assist.enemyHealth", "name": "Saved Assist Mode · Enemy Health", "displayValue": "20%"],
         ])
 
         let precise = Data(#"{"savedAssistMode":{"trapDamage":0.234567890123456700000001,"enemyHealth":0.35,"revealMap":true,"curseHitOnePercent":true,"opaque":33},"assistMode":{"trapDamage":0.85}}"#.utf8)

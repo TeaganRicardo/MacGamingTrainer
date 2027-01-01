@@ -76,7 +76,7 @@ enum DeadCellsPackAssertions {
         model.runDiagnostics()
         wait("real diagnostic checks") { model.management.checks.count == 3 && !context.session.currentStatus.busy }
         localization.language = .zhCN
-        wait("the bilingual module title") { text(localization.string("deadcells.vital.health")) }
+        wait("the bilingual module title") { text(localization.string("host.control.health")) }
         localization.language = .en
 
         // Open a real typed Dead Cells editor through Core, preserve an offline

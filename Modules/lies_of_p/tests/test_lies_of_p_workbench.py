@@ -1841,7 +1841,7 @@ class Workbench(unittest.TestCase):
                          {"ergoGainMultiplier","damageMultiplier","defenseMultiplier","movementSpeedMultiplier","perfectGuardMultiplier","attackSpeedMultiplier","enemyAnimationMultiplier"})
         for metric in metrics.values():
             if metric.get("style")=="percent":
-                self.assertEqual(metric["resetTitle"],"liesOfP.stat.resetMultiplier")
+                self.assertEqual(metric["resetTitle"],"host.control.reset")
                 self.assertNotIn(metric["id"],rows)
         weight = rows["removeWeightPenalty"]
         self.assertEqual(weight["kind"], "toggle")

@@ -57,7 +57,7 @@ enum LiesOfPPackLayout {
                 }
 
                 let first = ["health", "stamina", "fable", "legion"].map {
-                    journey.localization.string("liesOfP.vital." + $0) + ".current"
+                    journey.localization.string($0 == "health" ? "host.control.health" : "liesOfP.vital." + $0) + ".current"
                 }
                 let stamp = "\(language.rawValue)-\(Int(width))"
                 journey.wait("four first-screen readings in one row at " + stamp) {
