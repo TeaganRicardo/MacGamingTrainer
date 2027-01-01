@@ -67,7 +67,7 @@ Metrics require `id`, `title`, `icon`; without `edit` they are read-only.
 
 ### Rows
 
-Required `kind`, `id`, `title`, `icon`, `action`; optional `help`, `searchTerms`.
+Required `kind`, `id`, `title`, `icon`, `action`; optional `help`, `searchTerms`. Search already finds `button` and `title` typed together, also without a space (打开净化之池).
 
 | `kind` | Fields |
 | --- | --- |
