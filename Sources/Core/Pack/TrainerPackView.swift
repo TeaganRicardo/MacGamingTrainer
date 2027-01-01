@@ -49,11 +49,11 @@ private struct TrainerPackSection: View {
         })
     }
 
-    /// Collapsed cards directly below visible ones with the same columns.
-    private func hiddenMetrics(after index: Int) -> [GamePackWorkbench.Metric]? {
-        guard index + 1 < section.groups.count, case .metrics(_, false, let columns) = section.groups[index],
-              case .metrics(let hidden, true, columns) = section.groups[index + 1] else { return nil }
-        return hidden
+    /// Collapsed cards directly below visible ones.
+    private func hiddenMetrics(after index: Int) -> (metrics: [GamePackWorkbench.Metric], columns: Int)? {
+        guard index + 1 < section.groups.count, case .metrics(_, false, _) = section.groups[index],
+              case .metrics(let hidden, true, let columns) = section.groups[index + 1] else { return nil }
+        return (hidden, columns)
     }
 
     var body: some View {
@@ -67,8 +67,8 @@ private struct TrainerPackSection: View {
                 switch section.groups[index] {
                 case .metrics(let metrics, let collapsed, let columns):
                     if let hidden = hiddenMetrics(after: index) {
-                        TrainerPackContinuedMetrics(model: model, visible: metrics, hidden: hidden, columns: columns,
-                                                    isExpanded: expanded.wrappedValue)
+                        TrainerPackContinuedMetrics(model: model, visible: metrics, columns: columns, hidden: hidden.metrics,
+                                                    hiddenColumns: hidden.columns, isExpanded: expanded.wrappedValue)
                     } else if collapsed {
                         if index == 0 || hiddenMetrics(after: index - 1) == nil {
                             TrainerDisclosure(isExpanded: expanded.wrappedValue) {
@@ -108,13 +108,12 @@ private struct TrainerPackMetrics: View {
     let model: TrainerPackModel
     let metrics: [GamePackWorkbench.Metric]
     let columns: Int
-    var precedingCards = 0
-    var openRowHeight: CGFloat = 0
+    var neighbor: TrainerMetricGrid.Neighbor?
     @Environment(\.trainerWorkbenchCompact) private var compact
 
     var body: some View {
         TrainerMetricGrid(columns: columns, minimumCardWidth: compact ? TrainerMetricCardSize.compactMinimum : 0,
-                          precedingCards: precedingCards, openRowHeight: openRowHeight) {
+                          neighbor: neighbor) {
             ForEach(metrics) { TrainerPackMetric(model: model, metric: $0).trainerControlTarget($0.id) }
         }
     }
@@ -125,19 +124,19 @@ private struct TrainerPackMetrics: View {
 private struct TrainerPackContinuedMetrics: View {
     let model: TrainerPackModel
     let visible: [GamePackWorkbench.Metric]
-    let hidden: [GamePackWorkbench.Metric]
     let columns: Int
+    let hidden: [GamePackWorkbench.Metric]
+    let hiddenColumns: Int
     let isExpanded: Bool
     @Environment(\.trainerTheme) private var theme
 
     var body: some View {
-        let height = TrainerMetricCardSize.height
         TrainerContinuedMetricLayout(spacing: theme.sectionSpacing) {
-            TrainerPackMetrics(model: model, metrics: visible, columns: columns, openRowHeight: height)
+            TrainerPackMetrics(model: model, metrics: visible, columns: columns, neighbor: .after(columns: hiddenColumns))
                 .zIndex(1)
-            TrainerDisclosure(isExpanded: isExpanded) {
-                TrainerPackMetrics(model: model, metrics: hidden, columns: columns, precedingCards: visible.count,
-                                   openRowHeight: height)
+            TrainerDisclosure(isExpanded: isExpanded, forwardsHeightProposal: true) {
+                TrainerPackMetrics(model: model, metrics: hidden, columns: hiddenColumns,
+                                   neighbor: .before(columns: columns, cards: visible.count))
             }
         }
     }

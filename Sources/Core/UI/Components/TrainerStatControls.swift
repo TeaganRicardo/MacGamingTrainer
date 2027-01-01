@@ -300,7 +300,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
                 onCommit: onCommit,
                 style: .plain,
                 alignment: .center,
-                font: TrainerTextField.metricFont(size: TrainerMetricCardSize.valuePointSize), roundNumericReading: true
+                font: TrainerTextField.metricFont(size: 20), roundNumericReading: true
             )
             .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(!editable)
@@ -441,7 +441,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
                 onCommit: onCommit,
                 style: .plain,
                 alignment: .center,
-                font: TrainerTextField.metricFont(size: TrainerMetricCardSize.valuePointSize), roundNumericReading: true
+                font: TrainerTextField.metricFont(size: 20), roundNumericReading: true
             )
             .frame(
                 minWidth: suffix == "%" ? theme.resourceFieldWidth : max(theme.compactFieldWidth, 72),
