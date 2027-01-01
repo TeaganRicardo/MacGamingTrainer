@@ -279,23 +279,22 @@ package struct TrainerManagementGroups: View {
 
     private func buttons(_ group: TrainerManagementGroup) -> some View {
         let logs = group.groupedLogs
-        return ForEach(group.pageActions) { action in
-            if logs.count > 1 && logs.contains(where: { $0.id == action.id }) {
-                if action.id == logs[0].id {
-                    Menu {
-                        ForEach(logs) { item in
-                            Button(action: item.perform) { Label(item.title, trainerIcon: item.icon) }
-                                .disabled(!item.isEnabled)
-                        }
-                    } label: {
-                        Label(localization.localized("host.manage.logs"), trainerIcon: action.icon)
+        let groupedIDs = logs.count > 1 ? Set(logs.dropFirst().map(\.id)) : []
+        return ForEach(group.pageActions.filter { !groupedIDs.contains($0.id) }) { action in
+            if logs.count > 1 && action.id == logs[0].id {
+                Menu {
+                    ForEach(logs) { item in
+                        Button(action: item.perform) { Label(item.title, trainerIcon: item.icon) }
+                            .disabled(!item.isEnabled)
                     }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .disabled(!logs.contains(where: \.isEnabled))
-                    .accessibilityIdentifier("trainer.management.\(action.id)")
-                    .trainerControlTarget(group.pageTargetID(for: action.id))
+                } label: {
+                    Label(localization.localized("host.manage.logs"), trainerIcon: action.icon)
                 }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(!logs.contains(where: \.isEnabled))
+                .accessibilityIdentifier("trainer.management.\(action.id)")
+                .trainerControlTarget(group.pageTargetID(for: action.id))
             } else {
                 button(action)
             }
