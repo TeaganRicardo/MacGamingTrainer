@@ -82,6 +82,7 @@ private struct TrainerOrderableGame: ViewModifier {
         let moves = TrainerSidebarMoves(application: application, game: game, names: names, pressed: feedback == .pressed)
         content
             .environment(\.sidebarMoves, moves)
+            .opacity(feedback == .source ? 0.5 : 1)
             .overlayPreferenceValue(TrainerGameHeader.self) { header in
                 GeometryReader { geometry in
                     // The open card's action rows must stay independently clickable.
@@ -92,17 +93,11 @@ private struct TrainerOrderableGame: ViewModifier {
                 }
             }
             .overlay {
-                if let feedback, feedback != .pressed {
-                    if feedback == .source {
-                        RoundedRectangle(cornerRadius: theme.cardCornerRadius)
-                            .fill(theme.accent.opacity(0.12))
-                            .allowsHitTesting(false)
-                    } else {
-                        Capsule().fill(theme.accent).frame(height: 2)
-                            .padding(.horizontal, theme.sidebarPadding)
-                            .frame(maxHeight: .infinity, alignment: feedback == .before ? .top : .bottom)
-                            .allowsHitTesting(false)
-                    }
+                if feedback == .before || feedback == .after {
+                    Capsule().fill(theme.accent).frame(height: 2)
+                        .padding(.horizontal, theme.sidebarPadding)
+                        .frame(maxHeight: .infinity, alignment: feedback == .before ? .top : .bottom)
+                        .allowsHitTesting(false)
                 }
             }
     }
