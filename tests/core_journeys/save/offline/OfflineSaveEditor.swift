@@ -758,6 +758,18 @@ import SwiftUI
             validDraft.setMarkedText("输入", selectedRange: NSRange(location: 1, length: 0),
                                      replacementRange: validDraft.selectedRange())
             precondition(validDraft.hasMarkedText(), "missing native Advanced marked text")
+            if gesture == .escape {
+                // A Cancel command can also arrive directly via AppKit's
+                // responder chain after the input context declines the key.
+                let marked = validDraft.markedRange(), selection = validDraft.selectedRange()
+                let draft = validDraft.string
+                validDraft.cancelOperation(nil)
+                precondition(validDraft.hasMarkedText() && validDraft.markedRange() == marked
+                    && validDraft.selectedRange() == selection && validDraft.string == draft
+                    && window.attachedSheet === editableSheet && model.review == reviewBeforeCancel
+                    && model.hasUnsavedDrafts && !model.busy,
+                    "Native cancel command changed an Advanced composition")
+            }
             gesture.send(toSheetOf: window)
             RunLoop.current.run(until: Date().addingTimeInterval(0.08))
             precondition(window.attachedSheet === editableSheet && model.editingRow?.id == "payload"

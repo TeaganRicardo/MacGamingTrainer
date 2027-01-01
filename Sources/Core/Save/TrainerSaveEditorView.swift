@@ -882,11 +882,11 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
             return accepted
         }
         override func cancelOperation(_ sender: Any?) {
-            if !hasMarkedText(), let onCancel {
-                onCancel()
-                return
-            }
-            super.cancelOperation(sender)
+            // The input context sees the key before AppKit dispatches a text
+            // command. If composition remains, consume the fallback without
+            // committing its marked text or cancelling the enclosing sheet.
+            guard !hasMarkedText() else { return }
+            onCancel?()
         }
     }
 
@@ -901,13 +901,9 @@ package struct TrainerSaveJSONEditorView: NSViewRepresentable {
             parent.text = view.string
         }
         package func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)),
-               !textView.hasMarkedText(),
-               let cancel = parent.onCancel {
-                cancel()
-                return true
-            }
-            return false
+            guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
+            textView.cancelOperation(nil)
+            return true
         }
     }
 
