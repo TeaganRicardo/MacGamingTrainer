@@ -631,17 +631,22 @@ extension MountedPackParity {
 
         var profile = originalProfile
         let editable = model.shortcuts.entries.filter { !model.shortcuts.isFixed($0) }
-        let longLabel = String(repeating: "界", count: 16)
-        for entry in editable {
-            var chord = model.shortcuts.store.chord(entry.action).payload
-            chord["keyLabel"] = longLabel
-            require(HotkeyChord(payload: chord) != nil, "test shortcut is not a legal saved chord")
-            profile[entry.action.rawValue] = chord
+        var shortcutOwners: [String: String] = [:]
+        for (index, entry) in editable.enumerated() {
+            // Each real badge identifies its owner in geometry errors.
+            let longLabel = String(repeating: "界", count: 15) + String(UnicodeScalar(0x4e00 + index)!)
+            var values = model.shortcuts.store.chord(entry.action).payload
+            values["keyLabel"] = longLabel
+            guard let chord = HotkeyChord(payload: values) else { fail("test shortcut is not a legal saved chord") }
+            profile[entry.action.rawValue] = chord.payload
+            shortcutOwners[chord.displayText] = entry.action.rawValue
         }
         require(!editable.isEmpty && model.shortcuts.applyProfile(profile) == .applied, "cannot load legal long shortcuts")
         model.shortcutsChanged()
-        require(editable.allSatisfy { model.shortcutText($0.action.rawValue)?.hasSuffix(longLabel) == true },
-                "saved shortcuts did not reach the real workbench")
+        require(editable.allSatisfy {
+            guard let text = model.shortcutText($0.action.rawValue) else { return false }
+            return shortcutOwners[text] == $0.action.rawValue
+        }, "saved shortcuts did not reach the real workbench")
 
         func receivesClicks(_ control: NSView) -> Bool {
             let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: host.superview)
@@ -679,10 +684,11 @@ extension MountedPackParity {
             wait("narrow speed editor receives clicks") { receivesClicks(speed) }
 
             var overflow: [(String, NSRect)] = [], nativeCount = 0, badgeCount = 0, accessibilityCount = 0
+            var screen = NSRect.zero
             wait("real narrow controls in " + language.rawValue, details: {
-                "native controls: \(nativeCount), accessibility nodes: \(accessibilityCount), visible long badges: \(badgeCount), overflow: \(overflow)"
+                "screen clip: \(screen), native controls: \(nativeCount), accessibility nodes: \(accessibilityCount), visible long badges: \(badgeCount), overflow: \(overflow)"
             }) {
-                let screen = self.window.convertToScreen(clip.convert(clip.bounds, to: nil))
+                screen = self.window.convertToScreen(clip.convert(clip.bounds, to: nil))
                 let document = viewport.documentView!
                 let controls = self.descendants(NSControl.self, in: document) {
                     $0 is NSPopUpButton || $0 is NSTextField
@@ -700,12 +706,12 @@ extension MountedPackParity {
                 // same root used by our other native Pack journeys.
                 let accessibility = nativeAccessibilityControls(self.host)
                 accessibilityCount = accessibility.count
-                let badges = accessibility.filter { $0.role == "AXStaticText" && $0.text?.hasSuffix(longLabel) == true }
+                let badges = accessibility.filter { $0.role == "AXStaticText" && shortcutOwners[$0.text ?? ""] != nil }
                 badgeCount = badges.filter { !$0.frame.isEmpty && $0.frame.intersects(screen) }.count
                 overflow += accessibility.compactMap {
                     let frame = $0.frame
-                    if $0.role == "AXStaticText" && $0.text?.hasSuffix(longLabel) == true {
-                        return outside(frame) ? ($0.text!, frame) : nil
+                    if $0.role == "AXStaticText", let owner = shortcutOwners[$0.text ?? ""] {
+                        return outside(frame) ? ("shortcut " + owner, frame) : nil
                     }
                     guard let id = $0.identifier, id.hasPrefix("trainer.action.") || id.hasPrefix("trainer.toggle.")
                         || id.hasPrefix("trainer.option.") || id.hasPrefix("trainer.lock.") || id.hasSuffix(".slider") else { return nil }

@@ -8,6 +8,7 @@ func verifyMeasuredLayoutReflow() {
     verifyInitialPopupStyles()
     verifyEmptyPopupSizes()
     verifyLongLabeledRow()
+    verifyLongInlineShortcuts()
 
     final class Values: ObservableObject {
         @Published var width: CGFloat = 620
@@ -135,6 +136,45 @@ func verifyMeasuredLayoutReflow() {
     waitWindow(host, message: "returning to the original content restores every frame") { names.map(frame) == initial }
     check(names.allSatisfy { find($0, in: host) === controls[$0] } && field.currentEditor() === editor
           && editor.string == "007", "reflow replaced controls or the active draft")
+}
+
+/// Natural-width shortcut text must stay whole. A legal long chord can
+/// send the next control to its own line, rather than drawing outside the row.
+@MainActor
+private func verifyLongInlineShortcuts() {
+    let decrease = "⌃⌥" + String(repeating: "界", count: 16)
+    let increase = "⌃⌥" + String(repeating: "界", count: 15) + "二"
+    struct Panel: View {
+        let decrease: String
+        let increase: String
+        var body: some View {
+            TrainerLabeledControlRow(title: "Game Speed", icon: .speedometer, tint: .purple, emphasized: false) {
+                TrainerTextField(title: "Speed", text: .constant("100"), accessibilityIdentifier: "long-shortcut-speed")
+                    .frame(width: 90)
+                TrainerShortcutBadgeSlot(text: decrease)
+                Color.clear.frame(minWidth: 100, idealWidth: 200, maxWidth: 200).frame(height: 24)
+                TrainerShortcutBadgeSlot(text: increase)
+            }
+            .frame(width: 350)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+    enableNativeAccessibility()
+    let host = NSHostingView(rootView: Panel(decrease: decrease, increase: increase).trainerTheme(.standard))
+    let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 350, height: 260),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = host
+    window.orderBack(nil)
+    defer { window.contentView = nil; window.close() }
+    waitWindow(host, message: "both complete long shortcuts stay inside the narrow native row") {
+        guard let left = namedNativeControl(host, role: "AXStaticText", name: decrease)?.frame,
+              let right = namedNativeControl(host, role: "AXStaticText", name: increase)?.frame else { return false }
+        let card = window.convertToScreen(host.convert(host.bounds, to: nil))
+        return !left.isEmpty && !right.isEmpty && left.minX >= card.minX && left.maxX <= card.maxX
+            && right.minX >= card.minX && right.maxX <= card.maxX
+            && abs(left.midY - right.midY) >= min(left.height, right.height)
+    }
 }
 
 /// The title in Save Editor rows is supplied by the Worker, not a bounded

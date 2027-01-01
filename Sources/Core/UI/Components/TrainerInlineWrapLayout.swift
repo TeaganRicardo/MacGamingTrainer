@@ -58,6 +58,13 @@ struct TrainerInlineWrapLayout: Layout {
     /// height measurements still run at the current width.
     func makeCache(subviews: Subviews) -> [Item] {
         subviews.indices.compactMap { index in
+            // A shortcut is an indivisible label. A badge's flexible frame or
+            // invisible lane sample can report less at a zero-width proposal
+            // than the fixed-size text it actually draws.
+            if subviews[index][TrainerShortcutLane.self] {
+                let width = subviews[index].sizeThatFits(.unspecified).width
+                return width > 0.5 ? Item(index: index, minimum: width, maximum: width) : nil
+            }
             let minimum = subviews[index].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
             let maximum = subviews[index].sizeThatFits(wrapsTitle && index == 0
                 ? .unspecified : ProposedViewSize(width: .infinity, height: nil)).width

@@ -19,6 +19,9 @@ package struct TrainerShortcutBadge: View {
             .padding(.vertical, 6)
             .frame(minWidth: theme.shortcutBadgeMinimumWidth, alignment: .center)
             .background(theme.subtleFill, in: RoundedRectangle(cornerRadius: theme.compactCornerRadius))
+            // The whole badge, not merely its fixed-size Text, owns its
+            // intrinsic width when a parent probes with a zero-width proposal.
+            .fixedSize(horizontal: true, vertical: false)
     }
 }
 
