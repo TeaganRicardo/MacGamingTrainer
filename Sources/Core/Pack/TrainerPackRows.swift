@@ -702,10 +702,9 @@ private struct TrainerPackOptionToggleRow: View {
         // One set of children, including the AppKit picker, survives a width
         // change. The layout places the options below the title when compact.
         TrainerRow(opacity: state.opacity) {
-            TrainerInlineWrapLayout(pinsFirst: true, lowerLine: compact ? 1..<(1 + toggles.count) : nil,
+            TrainerInlineWrapLayout(pinsFirst: true, wrapsTitle: true, lowerLine: compact ? 1..<(1 + toggles.count) : nil,
                                     spacing: theme.rowContentSpacing) {
                 TrainerIconLabel(title: title, icon: .declared(row.icon), tint: state.indicatorColor, emphasized: state.isOn)
-                    .fixedSize(horizontal: true, vertical: false)
                     .help(help)
                 ForEach(toggles, content: checkbox)
                 TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,

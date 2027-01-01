@@ -109,9 +109,8 @@ package struct TrainerLabeledControlRow<Controls: View>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                TrainerInlineWrapLayout(pinsFirst: true, spacing: theme.rowContentSpacing) {
+                TrainerInlineWrapLayout(pinsFirst: true, wrapsTitle: true, spacing: theme.rowContentSpacing) {
                     TrainerIconLabel(title: title, icon: icon, tint: tint, emphasized: emphasized)
-                        .fixedSize(horizontal: true, vertical: false)
                         .help(helpText)
                     controls
                 }

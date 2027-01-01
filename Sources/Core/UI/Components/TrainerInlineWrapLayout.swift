@@ -6,6 +6,8 @@ import SwiftUI
 struct TrainerInlineWrapLayout: Layout {
     /// The first view, a title, stays at the leading edge.
     let pinsFirst: Bool
+    /// A title prefers its natural width, but can occupy and wrap on a line of its own.
+    var wrapsTitle = false
     /// Option controls may continue as a separate, indented line. Their subviews never move between containers.
     var lowerLine: Range<Int>? = nil
     var spacing: CGFloat = TrainerTheme.inlineGroupSpacing
@@ -27,9 +29,10 @@ struct TrainerInlineWrapLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [Item]) -> CGSize {
         let items = cache
         guard !items.isEmpty else { return .zero }
-        let oneLine = items.reduce(CGFloat.zero) { $0 + $1.minimum } + spacing * CGFloat(items.count - 1)
+        let oneLine = items.reduce(CGFloat.zero) { $0 + (isTitle($1) ? $1.maximum : $1.minimum) }
+            + spacing * CGFloat(items.count - 1)
         let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? oneLine
-        let width = max(proposed, items.map(\.minimum).max() ?? 0)
+        let width = max(proposed, items.filter { !isTitle($0) }.map(\.minimum).max() ?? 0)
         let heights = lines(items, in: width, subviews: subviews).map(height)
         return CGSize(width: width, height: heights.reduce(0, +) + Self.lineSpacing * CGFloat(heights.count - 1))
     }
@@ -56,10 +59,13 @@ struct TrainerInlineWrapLayout: Layout {
     func makeCache(subviews: Subviews) -> [Item] {
         subviews.indices.compactMap { index in
             let minimum = subviews[index].sizeThatFits(ProposedViewSize(width: 0, height: nil)).width
-            let maximum = subviews[index].sizeThatFits(ProposedViewSize(width: .infinity, height: nil)).width
+            let maximum = subviews[index].sizeThatFits(wrapsTitle && index == 0
+                ? .unspecified : ProposedViewSize(width: .infinity, height: nil)).width
             return maximum > 0.5 ? Item(index: index, minimum: minimum, maximum: max(minimum, maximum)) : nil
         }
     }
+
+    private func isTitle(_ item: Item) -> Bool { wrapsTitle && item.index == 0 }
 
     private func height(_ line: [Placement]) -> CGFloat { line.map(\.size.height).max() ?? 0 }
 
@@ -79,7 +85,11 @@ struct TrainerInlineWrapLayout: Layout {
             }
             return lines
         }
-        let top = items.filter { lowerLine?.contains($0.index) != true }
+        let top = items.filter { lowerLine?.contains($0.index) != true }.map { item in
+            guard isTitle(item) else { return item }
+            let titleWidth = min(width, item.maximum)
+            return Item(index: item.index, minimum: titleWidth, maximum: titleWidth)
+        }
         let lower = items.filter { lowerLine?.contains($0.index) == true }
         let upperLines = pack(top, width: width)
         let indent = min(TrainerTheme.standard.rowIconSize + TrainerTheme.standard.rowIconSpacing,
