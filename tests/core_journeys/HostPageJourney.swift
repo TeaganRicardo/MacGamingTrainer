@@ -1120,6 +1120,20 @@ private func verifyPopupRefresh() {
     stock.gold = 2
     settle("a reading behind a closed menu")
     check(looks == 0, "a closed menu read its entries")
+
+    // A read can become stale between AppKit preparing and opening its menu.
+    guard let prepared = live.openedItems.first, let preparedMenu = live.menu else { fail("no prepared item") }
+    let preparedTitle = prepared.title
+    stock.gold += 1
+    var drained = false
+    RunLoop.main.perform(inModes: [.default]) { MainActor.assumeIsolated { drained = true } }
+    waitWindow(host, message: "the prepared menu's change") { drained }
+    check(prepared.title == preparedTitle, "a closed menu changed its item")
+    preparedMenu.delegate?.menuWillOpen?(preparedMenu)
+    check(preparedMenu.items.first === prepared && prepared.title == "Gold · \(stock.gold)",
+          "a prepared menu lost a change before tracking")
+    preparedMenu.delegate?.menuDidClose?(preparedMenu)
+
     for refused in [false, true] {
         var seen: [String] = []
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: live.menu, queue: nil) { _ in
@@ -1128,12 +1142,18 @@ private func verifyPopupRefresh() {
                 seen.append(item.title)
                 stock.gold += 1
                 stock.refused = refused
-                // Two turns of AppKit's tracking loop: the change, then its effect.
-                let timer = Timer(timeInterval: 0.05, repeats: false) { _ in
+                // Observe the same actual item in AppKit's tracking loop, rather than
+                // assuming its new permission and title arrive within a fixed delay.
+                let expected = "Gold · \(stock.gold)"
+                let deadline = Date().addingTimeInterval(2)
+                let timer = Timer(timeInterval: 0.01, repeats: true) { timer in
                     MainActor.assumeIsolated {
-                        if menu.items.first === item { seen.append(item.title) }
-                        check(item.isEnabled != refused, "an open menu kept an old permission")
+                        let current = menu.items.first === item && item.title == expected && item.isEnabled != refused
+                        guard current || Date() >= deadline else { return }
+                        timer.invalidate()
                         menu.cancelTrackingWithoutAnimation()
+                        check(current, "an open menu kept an old reading or permission: \(item.title), enabled=\(item.isEnabled)")
+                        seen.append(item.title)
                         menu.performActionForItem(at: 0)
                     }
                 }
