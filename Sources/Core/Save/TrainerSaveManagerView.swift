@@ -268,11 +268,7 @@ struct TrainerSaveManagerView: View {
             }
         }
         .interactiveDismissDisabled(model.busy || rename != nil)
-        .trainerSheetDoneGestures(
-            enabled: !model.busy && rename == nil && !reviewing,
-            outsideWindowClicks: true,
-            perform: closeSheet
-        )
+        .trainerSheetEscape(enabled: !model.busy && rename == nil && !reviewing, perform: closeSheet)
         .sheet(item: $review) { current in
             // A retired accessibility action must not close or authorize a
             // new review, even if the user reopens the exact same backup.
@@ -650,13 +646,13 @@ private struct TrainerSaveRestoreConfirmationView: View {
         } footer: {
             HStack {
                 Spacer()
-                Button(localization.localized("host.cancel"), action: onCancel)
-                    .keyboardShortcut(.defaultAction)
+                TrainerSecondaryActionButton(title: localization.localized("host.cancel"), widthRole: .sheet,
+                                             role: .cancel, action: onCancel)
                 TrainerPrimaryActionButton(title: localization.localized("host.restore"), enabled: restoreEnabled,
                                            widthRole: .sheet, action: onRestore)
                     .help(restoreHelp)
             }
         }
-        .trainerSheetDoneGestures(perform: onCancel)
+        .trainerSheetEscape(perform: onCancel)
     }
 }

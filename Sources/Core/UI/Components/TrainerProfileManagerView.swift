@@ -239,14 +239,11 @@ package struct TrainerProfileManagerView: View {
         } footer: {
             HStack {
                 Spacer()
-                Button(localization.localized("host.done")) {
-                    dismiss(presentationID)
-                }
-                .disabled(busy || selection.saving)
-                .keyboardShortcut(.defaultAction)
+                TrainerPrimaryActionButton(title: localization.localized("host.done"), enabled: !busy && !selection.saving,
+                                           widthRole: .sheet) { dismiss(presentationID) }
             }
         }
-        .trainerSheetDoneGestures(enabled: lifetime.accepts(presentationID) && !busy && !selection.saving) {
+        .trainerSheetEscape(enabled: lifetime.accepts(presentationID) && !busy && !selection.saving) {
             dismiss(presentationID)
         }
         .onChange(of: entries, initial: true) { _, _ in reconcileSelection() }
