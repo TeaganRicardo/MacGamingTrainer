@@ -314,7 +314,7 @@
     "deadcells.metric.forgeInvestedPlus": "Legendary Forge +",
     "deadcells.metric.forgeInvestedPlusPlus": "Legendary Forge ++",
     "deadcells.metric.forgeInvestedS": "Legendary Forge S",
-    "deadcells.feature.oneHitKills.help": "Damage from you or your summons kills ordinary enemies in one hit, including slams, deployables, and damage over time. Bosses, traps, and capped enemies keep their normal rules.",
+    "deadcells.feature.oneHitKills.help": "Valid damage from you or your summons defeats enemies or advances a boss to its next phase in one hit. Native invulnerability, full shields and scripted transitions still apply.",
     "deadcells.feature.invisible.help": "Uses native invisibility and resumes after the game’s normal reveal cooldown.",
     "deadcells.feature.reforge.help": "Reroll the selected eligible equipment’s modifiers without spending gold or changing quality.",
     "deadcells.feature.rapidFire.help": "Speeds up wind-up, charge, repeated shots and recovery for equipped ranged weapons. Ammo costs and active skill cooldowns stay unchanged.",

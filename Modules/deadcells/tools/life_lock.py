@@ -27,7 +27,7 @@ def install_life_lock_guard(code, encode, enabled_global):
     if code.ints[1].value != 0 or code.ints[13].value != 1:
         raise ValueError("The pinned Dead Cells integer constants 0/1 changed.")
 
-    # install_one_hit_guard splices at index 200 before us; shift Site B by that delta.
+    # install_one_hit_guard splices before the cap at index 133 before us; shift Site B by that delta.
     delta = len(function.ops) - 227
     site_b = _NORMAL_SUB + delta
 
