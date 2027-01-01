@@ -172,7 +172,8 @@
                   "command": "lock_rerolls",
                   "valueParam": "locked"
                 }
-              }
+              },
+              "tint": "chance"
             },
             {
               "id": "godGauge",
@@ -191,7 +192,8 @@
                   "valueParam": "value"
                 }
               },
-              "feature": "fullGodGauge"
+              "feature": "fullGodGauge",
+              "tint": "charge"
             }
           ]
         },
@@ -229,73 +231,41 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "tint": "impact"
             },
             {
-              "id": "incomingDamageMultiplier",
-              "title": "hades.incomingDamageMultiplier",
-              "icon": "inwardShield",
+              "id": "criticalBonus",
+              "title": "hades.criticalBonus",
+              "icon": "sharpStar",
               "style": "percent",
               "edit": {
                 "percent": {
-                  "minimum": 10,
-                  "maximum": 10000,
-                  "factor": true,
-                  "reset": 1,
-                  "step": null
+                  "minimum": 0,
+                  "maximum": 100,
+                  "factor": false,
+                  "step": null,
+                  "meaning": "addedPoints"
                 },
                 "action": {
                   "command": "set_feature",
                   "params": {
-                    "feature": "incomingDamageMultiplier"
+                    "feature": "criticalBonus"
                   },
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "host.control.reset",
               "lock": {
-                "id": "incomingDamageMultiplierLock",
+                "id": "criticalBonusLock",
                 "action": {
                   "command": "set_feature",
                   "params": {
-                    "feature": "incomingDamageMultiplierLocked"
-                  },
-                  "valueParam": "value"
-                }
-              }
-            },
-            {
-              "id": "moveSpeedMultiplier",
-              "title": "host.control.movementSpeed",
-              "icon": "shoe",
-              "style": "percent",
-              "edit": {
-                "percent": {
-                  "minimum": 10,
-                  "maximum": 10000,
-                  "factor": true,
-                  "reset": 1,
-                  "step": null
-                },
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "moveSpeedMultiplier"
+                    "feature": "criticalBonusLocked"
                   },
                   "valueParam": "value"
                 }
               },
-              "resetTitle": "host.control.reset",
-              "lock": {
-                "id": "moveSpeedMultiplierLock",
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "moveSpeedMultiplierLocked"
-                  },
-                  "valueParam": "value"
-                }
-              }
+              "tint": "precision"
             },
             {
               "id": "attackSpeedMultiplier",
@@ -328,198 +298,8 @@
                   },
                   "valueParam": "value"
                 }
-              }
-            },
-            {
-              "id": "dashBonus",
-              "title": "hades.dashBonus",
-              "icon": "dash",
-              "edit": {
-                "count": {
-                  "minimum": 0,
-                  "maximum": 20
-                },
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "dashBonus"
-                  },
-                  "valueParam": "value"
-                }
               },
-              "lock": {
-                "id": "dashBonusLock",
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "dashBonusLocked"
-                  },
-                  "valueParam": "value"
-                }
-              }
-            },
-            {
-              "id": "dodgeBonus",
-              "title": "hades.dodgeBonus",
-              "icon": "dodge",
-              "style": "percent",
-              "edit": {
-                "percent": {
-                  "minimum": 0,
-                  "maximum": 100,
-                  "factor": false,
-                  "step": null,
-                  "meaning": "addedPoints"
-                },
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "dodgeBonus"
-                  },
-                  "valueParam": "value"
-                }
-              },
-              "lock": {
-                "id": "dodgeBonusLock",
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "dodgeBonusLocked"
-                  },
-                  "valueParam": "value"
-                }
-              }
-            },
-            {
-              "id": "dashIntervalMultiplier",
-              "title": "hades.dashIntervalMultiplier",
-              "icon": "dash",
-              "style": "percent",
-              "edit": {
-                "percent": {
-                  "minimum": 10,
-                  "maximum": 10000,
-                  "factor": true,
-                  "reset": 1,
-                  "step": null
-                },
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "dashIntervalMultiplier"
-                  },
-                  "valueParam": "value"
-                }
-              },
-              "resetTitle": "host.control.reset",
-              "lock": {
-                "id": "dashIntervalMultiplierLock",
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "dashIntervalMultiplierLocked"
-                  },
-                  "valueParam": "value"
-                }
-              }
-            },
-            {
-              "id": "criticalBonus",
-              "title": "hades.criticalBonus",
-              "icon": "sharpStar",
-              "style": "percent",
-              "edit": {
-                "percent": {
-                  "minimum": 0,
-                  "maximum": 100,
-                  "factor": false,
-                  "step": null,
-                  "meaning": "addedPoints"
-                },
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "criticalBonus"
-                  },
-                  "valueParam": "value"
-                }
-              },
-              "lock": {
-                "id": "criticalBonusLock",
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "criticalBonusLocked"
-                  },
-                  "valueParam": "value"
-                }
-              }
-            },
-            {
-              "id": "enemyProjectileSpeedMultiplier",
-              "title": "host.control.enemyProjectileSpeed",
-              "icon": "comet",
-              "style": "percent",
-              "edit": {
-                "percent": {
-                  "minimum": 10,
-                  "maximum": 10000,
-                  "factor": true,
-                  "reset": 1,
-                  "step": null
-                },
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "enemyProjectileSpeedMultiplier"
-                  },
-                  "valueParam": "value"
-                }
-              },
-              "resetTitle": "host.control.reset",
-              "lock": {
-                "id": "enemyProjectileSpeedMultiplierLock",
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "enemyProjectileSpeedMultiplierLocked"
-                  },
-                  "valueParam": "value"
-                }
-              }
-            },
-            {
-              "id": "enemyHealthMultiplier",
-              "title": "host.control.enemyHealthMultiplier",
-              "icon": "enemyHeart",
-              "style": "percent",
-              "edit": {
-                "percent": {
-                  "minimum": 10,
-                  "maximum": 10000,
-                  "factor": true,
-                  "reset": 1,
-                  "step": null
-                },
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "enemyHealthMultiplier"
-                  },
-                  "valueParam": "value"
-                }
-              },
-              "resetTitle": "host.control.reset",
-              "lock": {
-                "id": "enemyHealthMultiplierLock",
-                "action": {
-                  "command": "set_feature",
-                  "params": {
-                    "feature": "enemyHealthMultiplierLocked"
-                  },
-                  "valueParam": "value"
-                }
-              }
+              "tint": "tempo"
             },
             {
               "id": "attackHitboxMultiplier",
@@ -553,12 +333,13 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "tint": "reach"
             },
             {
               "id": "specialHitboxMultiplier",
               "title": "hades.specialHitboxMultiplier",
-              "icon": "wideField",
+              "icon": "waves",
               "help": "hades.specialHitboxMultiplier.help",
               "style": "percent",
               "edit": {
@@ -587,12 +368,13 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "tint": "reach"
             },
             {
               "id": "castDurationMultiplier",
               "title": "hades.castDurationMultiplier",
-              "icon": "timer",
+              "icon": "hourglass",
               "help": "hades.castDurationMultiplier.help",
               "style": "percent",
               "edit": {
@@ -621,7 +403,240 @@
                   },
                   "valueParam": "value"
                 }
-              }
+              },
+              "tint": "duration"
+            },
+            {
+              "id": "moveSpeedMultiplier",
+              "title": "host.control.movementSpeed",
+              "icon": "shoe",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "moveSpeedMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "host.control.reset",
+              "lock": {
+                "id": "moveSpeedMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "moveSpeedMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "mobility"
+            },
+            {
+              "id": "dashBonus",
+              "title": "hades.dashBonus",
+              "icon": "charges",
+              "edit": {
+                "count": {
+                  "minimum": 0,
+                  "maximum": 20
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashBonus"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "dashBonusLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashBonusLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "mobility"
+            },
+            {
+              "id": "dashIntervalMultiplier",
+              "title": "hades.dashIntervalMultiplier",
+              "icon": "dash",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashIntervalMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "host.control.reset",
+              "lock": {
+                "id": "dashIntervalMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dashIntervalMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "duration"
+            },
+            {
+              "id": "dodgeBonus",
+              "title": "hades.dodgeBonus",
+              "icon": "dodge",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 0,
+                  "maximum": 100,
+                  "factor": false,
+                  "step": null,
+                  "meaning": "addedPoints"
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dodgeBonus"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "lock": {
+                "id": "dodgeBonusLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "dodgeBonusLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "evasion"
+            },
+            {
+              "id": "enemyProjectileSpeedMultiplier",
+              "title": "host.control.enemyProjectileSpeed",
+              "icon": "comet",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "enemyProjectileSpeedMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "host.control.reset",
+              "lock": {
+                "id": "enemyProjectileSpeedMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "enemyProjectileSpeedMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "tempo"
+            },
+            {
+              "id": "incomingDamageMultiplier",
+              "title": "hades.incomingDamageMultiplier",
+              "icon": "enemyBurst",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "incomingDamageMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "host.control.reset",
+              "lock": {
+                "id": "incomingDamageMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "incomingDamageMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "impact"
+            },
+            {
+              "id": "enemyHealthMultiplier",
+              "title": "host.control.enemyHealthMultiplier",
+              "icon": "enemyHeart",
+              "style": "percent",
+              "edit": {
+                "percent": {
+                  "minimum": 10,
+                  "maximum": 10000,
+                  "factor": true,
+                  "reset": 1,
+                  "step": null
+                },
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "enemyHealthMultiplier"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "resetTitle": "host.control.reset",
+              "lock": {
+                "id": "enemyHealthMultiplierLock",
+                "action": {
+                  "command": "set_feature",
+                  "params": {
+                    "feature": "enemyHealthMultiplierLocked"
+                  },
+                  "valueParam": "value"
+                }
+              },
+              "tint": "resistance"
             }
           ],
           "collapsed": true
@@ -698,6 +713,21 @@
             },
             {
               "kind": "toggle",
+              "id": "forceEnableRerolls",
+              "title": "hades.forceEnableRerolls",
+              "icon": "unlock",
+              "help": "hades.forceEnableRerollsHelp",
+              "shortcut": true,
+              "action": {
+                "command": "set_feature",
+                "params": {
+                  "feature": "forceEnableRerolls"
+                },
+                "valueParam": "value"
+              }
+            },
+            {
+              "kind": "toggle",
               "id": "fullGodGauge",
               "title": "hades.fullGodGauge",
               "icon": "fullGauge",
@@ -722,21 +752,6 @@
                 "command": "set_feature",
                 "params": {
                   "feature": "infiniteAmmo"
-                },
-                "valueParam": "value"
-              }
-            },
-            {
-              "kind": "toggle",
-              "id": "forceEnableRerolls",
-              "title": "hades.forceEnableRerolls",
-              "icon": "unlock",
-              "help": "hades.forceEnableRerollsHelp",
-              "shortcut": true,
-              "action": {
-                "command": "set_feature",
-                "params": {
-                  "feature": "forceEnableRerolls"
                 },
                 "valueParam": "value"
               }
@@ -855,8 +870,156 @@
                   }
                 }
               ]
+            },
+            {
+              "kind": "action",
+              "id": "openSellTraits",
+              "title": "hades.purgingPool",
+              "icon": "pool",
+              "button": "host.control.open",
+              "action": {
+                "command": "open_sell_traits"
+              },
+              "shortcut": true
             }
           ]
+        },
+        {
+          "kind": "editor",
+          "editor": {
+            "id": "exactAcquisition",
+            "title": "hades.catalog",
+            "icon": "twinStars",
+            "inputs": [
+              {
+                "kind": "choice",
+                "id": "exactSource",
+                "title": "hades.exactSource",
+                "param": "source"
+              },
+              {
+                "kind": "choice",
+                "id": "exactTrait",
+                "title": "hades.selectTrait",
+                "param": "trait",
+                "dependsOn": "exactSource"
+              },
+              {
+                "kind": "choice",
+                "id": "exactRarity",
+                "title": "host.control.rarity",
+                "param": "rarity",
+                "dependsOn": "exactTrait",
+                "retainChoice": true,
+                "preference": "acquisitionRarity"
+              },
+              {
+                "kind": "number",
+                "id": "exactLevel",
+                "title": "host.control.level",
+                "param": "level",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                },
+                "dependsOn": "exactTrait"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosBlessing",
+                "title": "hades.chaosBlessing",
+                "param": "blessing"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosCurse",
+                "title": "hades.chaosCurse",
+                "param": "curse"
+              },
+              {
+                "kind": "choice",
+                "id": "chaosRarity",
+                "title": "host.control.rarity",
+                "param": "rarity",
+                "dependsOn": "chaosBlessing",
+                "retainChoice": true,
+                "preference": "acquisitionRarity"
+              },
+              {
+                "kind": "number",
+                "id": "chaosEncounters",
+                "title": "hades.chaosEncounters",
+                "param": "encounters",
+                "count": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "whole": true
+                }
+              }
+            ],
+            "actions": [
+              {
+                "id": "acquireExact",
+                "repeatable": true,
+                "button": "host.control.acquire",
+                "action": {
+                  "command": "add_trait"
+                },
+                "inputIDs": [
+                  "exactSource",
+                  "exactTrait",
+                  "exactRarity",
+                  "exactLevel"
+                ],
+                "subject": "exactTrait",
+                "confirmAdjustment": "hades.acquisition.confirmAdjusted"
+              },
+              {
+                "id": "acquireChaos",
+                "button": "host.control.acquire",
+                "action": {
+                  "command": "add_chaos_pair"
+                },
+                "inputIDs": [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "chaosRarity",
+                  "chaosEncounters"
+                ],
+                "subject": "chaosBlessing",
+                "confirmAdjustment": "hades.acquisition.confirmAdjusted",
+                "searchTerms": [
+                  "hades.chaosPair"
+                ]
+              }
+            ],
+            "searchInput": "exactTrait",
+            "layout": {
+              "header": [
+                "exactLevel",
+                "exactRarity",
+                "chaosRarity"
+              ],
+              "rows": [
+                [
+                  "chaosBlessing",
+                  "chaosCurse",
+                  "acquireChaos"
+                ],
+                [
+                  "chaosEncounters"
+                ],
+                [
+                  "exactSource",
+                  "exactTrait",
+                  "acquireExact"
+                ]
+              ],
+              "settingsSubject": "exactTrait",
+              "confirmSettingsChange": true
+            }
+          }
         },
         {
           "kind": "editor",
@@ -870,7 +1033,8 @@
                 "id": "currentTrait",
                 "retainChoice": true,
                 "title": "hades.currentTraits",
-                "param": "instanceId"
+                "param": "instanceId",
+                "sorted": true
               },
               {
                 "kind": "number",
@@ -1008,159 +1172,6 @@
               ]
             }
           }
-        },
-        {
-          "kind": "editor",
-          "editor": {
-            "id": "exactAcquisition",
-            "title": "hades.catalog",
-            "icon": "focus",
-            "inputs": [
-              {
-                "kind": "choice",
-                "id": "exactSource",
-                "title": "hades.exactSource",
-                "param": "source"
-              },
-              {
-                "kind": "choice",
-                "id": "exactTrait",
-                "title": "hades.selectTrait",
-                "param": "trait",
-                "dependsOn": "exactSource"
-              },
-              {
-                "kind": "choice",
-                "id": "exactRarity",
-                "title": "host.control.rarity",
-                "param": "rarity",
-                "dependsOn": "exactTrait",
-                "retainChoice": true,
-                "preference": "acquisitionRarity"
-              },
-              {
-                "kind": "number",
-                "id": "exactLevel",
-                "title": "host.control.level",
-                "param": "level",
-                "count": {
-                  "minimum": 1,
-                  "maximum": 100,
-                  "whole": true
-                },
-                "dependsOn": "exactTrait"
-              },
-              {
-                "kind": "choice",
-                "id": "chaosBlessing",
-                "title": "hades.chaosBlessing",
-                "param": "blessing"
-              },
-              {
-                "kind": "choice",
-                "id": "chaosCurse",
-                "title": "hades.chaosCurse",
-                "param": "curse"
-              },
-              {
-                "kind": "choice",
-                "id": "chaosRarity",
-                "title": "host.control.rarity",
-                "param": "rarity",
-                "dependsOn": "chaosBlessing",
-                "retainChoice": true,
-                "preference": "acquisitionRarity"
-              },
-              {
-                "kind": "number",
-                "id": "chaosEncounters",
-                "title": "hades.chaosEncounters",
-                "param": "encounters",
-                "count": {
-                  "minimum": 1,
-                  "maximum": 100,
-                  "whole": true
-                }
-              }
-            ],
-            "actions": [
-              {
-                "id": "acquireExact",
-                "repeatable": true,
-                "button": "host.control.acquire",
-                "action": {
-                  "command": "add_trait"
-                },
-                "inputIDs": [
-                  "exactSource",
-                  "exactTrait",
-                  "exactRarity",
-                  "exactLevel"
-                ],
-                "subject": "exactTrait",
-                "confirmAdjustment": "hades.acquisition.confirmAdjusted"
-              },
-              {
-                "id": "acquireChaos",
-                "button": "host.control.acquire",
-                "action": {
-                  "command": "add_chaos_pair"
-                },
-                "inputIDs": [
-                  "chaosBlessing",
-                  "chaosCurse",
-                  "chaosRarity",
-                  "chaosEncounters"
-                ],
-                "subject": "chaosBlessing",
-                "confirmAdjustment": "hades.acquisition.confirmAdjusted",
-                "searchTerms": [
-                  "hades.chaosPair"
-                ]
-              }
-            ],
-            "searchInput": "exactTrait",
-            "layout": {
-              "header": [
-                "exactLevel",
-                "exactRarity",
-                "chaosRarity"
-              ],
-              "rows": [
-                [
-                  "chaosBlessing",
-                  "chaosCurse",
-                  "acquireChaos"
-                ],
-                [
-                  "chaosEncounters"
-                ],
-                [
-                  "exactSource",
-                  "exactTrait",
-                  "acquireExact"
-                ]
-              ],
-              "settingsSubject": "exactTrait",
-              "confirmSettingsChange": true
-            }
-          }
-        },
-        {
-          "kind": "rows",
-          "rows": [
-            {
-              "kind": "action",
-              "id": "openSellTraits",
-              "title": "hades.purgingPool",
-              "icon": "coin",
-              "button": "host.control.open",
-              "action": {
-                "command": "open_sell_traits"
-              },
-              "shortcut": true
-            }
-          ]
         }
       ]
     },
@@ -1362,7 +1373,7 @@
                 {
                   "kind": "choice",
                   "id": "exitTargetChoice",
-                  "title": "hades.worldActions.modifyExit",
+                  "title": "hades.worldActions.rewards",
                   "param": "choice"
                 }
               ],
@@ -1374,7 +1385,7 @@
               "kind": "action",
               "id": "applyWorldOccurrence",
               "title": "hades.occurrence.title",
-              "icon": "walk",
+              "icon": "people",
               "button": "host.control.apply",
               "shortcut": true,
               "retainsSelection": true,
@@ -1425,7 +1436,7 @@
               "kind": "percent",
               "id": "chaosGateChance",
               "title": "hades.chaosGate.title",
-              "icon": "exit",
+              "icon": "portal",
               "help": "hades.chaosGate.probabilityHelp",
               "percent": {
                 "minimum": 0,
@@ -1463,7 +1474,7 @@
               "id": "spawnOlympian",
               "repeatable": true,
               "title": "hades.shortcut.spawnOlympian",
-              "icon": "gift",
+              "icon": "starBase",
               "button": "host.control.generate",
               "shortcut": true,
               "inputs": [
@@ -1487,7 +1498,7 @@
               "id": "spawnPickup",
               "repeatable": true,
               "title": "hades.shortcut.spawnPickup",
-              "icon": "dropCrystal",
+              "icon": "crystal",
               "button": "host.control.generate",
               "shortcut": true,
               "inputs": [
