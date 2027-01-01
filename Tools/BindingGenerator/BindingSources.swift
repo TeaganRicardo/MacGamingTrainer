@@ -213,7 +213,12 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
 
     """
     guard case .swiftPM = layout else { return configuration }
-    return configuration + """
+    return configuration + workerStorageAliases
+}
+
+// The already-existing private storage compile boundary, shared by the
+// static SDK experiment and the Reference SwiftPM fixture.
+let workerStorageAliases = """
 
     import TrainerBackendCore
     typealias BackendFiles = TrainerBackendCore.BackendFiles
@@ -223,7 +228,6 @@ func workerBinding(manifest: [String: Any], module: URL, layout: WorkerBindingLa
     typealias BackendDiagnostic = TrainerBackendCore.BackendDiagnostic
 
     """
-}
 
 func generate(root: URL, target: URL, localizationInputs: [String]?) throws -> [String: Data] {
     guard target.lastPathComponent == "worker" else {

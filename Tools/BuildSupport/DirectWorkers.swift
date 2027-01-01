@@ -40,6 +40,37 @@ enum DirectWorkers {
         return Inputs(sources: sources, binding: try workerBinding(manifest: raw, module: module, layout: .flattened))
     }
 
+    /// One disposable static SDK, produced inside an explicit experiment run.
+    /// Reuse the existing Reference SwiftPM storage boundary without widening
+    /// any declarations or changing the normal compiler graph.
+    struct StorageSDK {
+        let directory: URL
+        let compiler: String
+        let target: String
+        let sdk: String
+        let sources: Set<URL>
+
+        var archive: URL { directory.appendingPathComponent("libTrainerBackendCore.a") }
+
+        static func build(root: URL, directory: URL, compiler: String, target: String, sdk: String) throws -> StorageSDK {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            let sources = [MGTProductInputPaths.storageJSON, MGTProductInputPaths.storageFiles]
+                .map { root.appendingPathComponent($0) }
+            let result = StorageSDK(directory: directory, compiler: compiler, target: target, sdk: sdk, sources: Set(sources))
+            let module = directory.appendingPathComponent("TrainerBackendCore.swiftmodule")
+            let flags = [
+                "-package-name", "MacGamingTrainer", "-parse-as-library", "-module-name", "TrainerBackendCore",
+                "-strict-concurrency=targeted", "-warnings-as-errors", "-target", target, "-sdk", sdk,
+                "-O", "-whole-module-optimization", "-emit-library", "-static", "-emit-module",
+                "-emit-module-path", module.path, "-o", result.archive.path,
+            ]
+            FileHandle.standardError.write(Data("MGT_STORAGE_SDK_COMPILER phase=shared\n".utf8))
+            try BuildIO.run(["/usr/bin/time", "-lp", compiler] + flags + sources.map(\.path),
+                            env: compilerEnvironment(sdk: sdk))
+            return result
+        }
+    }
+
     static func nativeHeaders(root: URL) -> URL {
         #if os(Linux)
         root.appendingPathComponent(MGTProductInputPaths.linuxWorkerHeaders)
@@ -73,12 +104,14 @@ enum DirectWorkers {
 
     static func build(root: URL, moduleDirectory: URL, output: URL, compiler: String, target: String? = nil,
                       sdk: String? = nil, typecheck: Bool = false, optimize: Bool = true,
-                      sourceOverrides: [String: URL] = [:]) throws {
+                      sourceOverrides: [String: URL] = [:], storageSDK: StorageSDK? = nil,
+                      measureCompiler: Bool = false) throws {
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         let inputs = try inputs(root: root, moduleDirectory: moduleDirectory)
         try compileWorker(
             root: root, inputs: inputs, output: output, compiler: compiler,
-            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides
+            target: target, sdk: sdk, typecheck: typecheck, optimize: optimize, sourceOverrides: sourceOverrides,
+            storageSDK: storageSDK, measureCompiler: measureCompiler
         )
     }
 
@@ -107,12 +140,24 @@ enum DirectWorkers {
         sdk: String?,
         typecheck: Bool,
         optimize: Bool,
-        sourceOverrides: [String: URL]
+        sourceOverrides: [String: URL],
+        storageSDK: StorageSDK? = nil,
+        measureCompiler: Bool = false
     ) throws {
         try withTemporaryDirectory { directory in
             var sources = inputs.sources
+            var binding = inputs.binding
+            if let storageSDK {
+                guard !typecheck, optimize, sourceOverrides.isEmpty, compiler == storageSDK.compiler,
+                      target == storageSDK.target, sdk == storageSDK.sdk,
+                      storageSDK.sources.isSubset(of: sources) else {
+                    throw BuildToolError("Storage SDK experiment requires the exact shared source and optimized compiler variant")
+                }
+                sources.removeAll { storageSDK.sources.contains($0) }
+                binding += workerStorageAliases
+            }
             let generated = directory.appendingPathComponent("WorkerBinding.swift")
-            try Data(inputs.binding.utf8).write(to: generated)
+            try Data(binding.utf8).write(to: generated)
             for (name, replacement) in sourceOverrides.sorted(by: { $0.key < $1.key }) {
                 let indices = sources.indices.filter { sources[$0].lastPathComponent == name }
                 guard indices.count == 1 else {
@@ -133,7 +178,15 @@ enum DirectWorkers {
                 flags += optimize ? ["-O", "-whole-module-optimization"] : ["-whole-module-optimization", "-num-threads", "4"]
                 flags += ["-o", output.path]
             }
-            try BuildIO.run([compiler] + flags + sources.map(\.path) + [generated.path],
+            if let storageSDK {
+                flags += ["-I", storageSDK.directory.path,
+                          "-Xlinker", "-force_load", "-Xlinker", storageSDK.archive.path]
+            }
+            if measureCompiler {
+                FileHandle.standardError.write(Data("MGT_STORAGE_SDK_COMPILER phase=worker variant=\(storageSDK == nil ? "baseline" : "partitioned") sources=\(sources.count + 1)\n".utf8))
+            }
+            let command = measureCompiler ? ["/usr/bin/time", "-lp", compiler] : [compiler]
+            try BuildIO.run(command + flags + sources.map(\.path) + [generated.path],
                             env: compilerEnvironment(sdk: sdk))
         }
     }

@@ -14,7 +14,9 @@ enum BuildPackBuilder {
         clang: String?,
         sdk: String?,
         requestedMinimumMacOS: String?,
-        skipSign: Bool
+        skipSign: Bool,
+        storageSDK: DirectWorkers.StorageSDK? = nil,
+        measureWorker: Bool = false
     ) throws -> GamePackManifest {
         let resolvedCompiler: String
         if let compiler, !compiler.isEmpty {
@@ -207,7 +209,9 @@ enum BuildPackBuilder {
                 output: slice,
                 compiler: resolvedCompiler,
                 target: "\(arch)-apple-macosx\(minimumMacOS)",
-                sdk: resolvedSDK
+                sdk: resolvedSDK,
+                storageSDK: storageSDK,
+                measureCompiler: measureWorker
             )
             slices.append(slice)
         }
@@ -312,6 +316,12 @@ enum BuildPackBuilder {
     }
 
     static func run(_ command: String, _ arguments: [String]) throws -> Bool {
+        #if os(macOS)
+        if command == "experiment-worker-storage" {
+            try WorkerStorageExperiment.run(arguments)
+            return true
+        }
+        #endif
         guard command == "build-pack" else { return false }
         let usage = "Usage: build-pack --module-dir <dir> --output <pack-dir> [--compiler <swiftc>] [--arch <arch>...] [--clang <clang>] [--sdk <sdk>] [--minimum-macos <ver>] [--skip-sign]"
         var moduleDirPath: String?
