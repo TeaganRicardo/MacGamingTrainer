@@ -30,8 +30,9 @@ struct TrainerPackFollowing {
     var processWatch: (pid: pid_t, source: DispatchSourceProcess)?
 
     /// One question answers every signal so far. It keeps showing a click that it also answers.
+    /// A click that left as a connect is not part of it: that request still has its own answer.
     mutating func takeQuestion() -> TrainerRequestActivity {
-        defer { cancelQuestion() }
+        defer { (signalled, manualRefreshWaits) = (false, false) }
         return manualRefreshWaits ? .connection : .ordinary
     }
 

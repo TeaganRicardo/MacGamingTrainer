@@ -254,8 +254,9 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
     }
 
     // The player's Refresh of a waiting page is that Connect. It is still answered
-    // by one read if the report ahead of it makes the Connect unnecessary.
-    for attached in [false, true] {
+    // by one read if the report ahead of it makes the Connect unnecessary, also
+    // when that report was stale and made the page ask again by itself.
+    for (attached, stale) in [(false, false), (true, false), (true, true)] {
         report(waiting: true)
         model.following.connects = false
         let before = edits().count
@@ -265,11 +266,17 @@ private func checkQueuedPackControls(_ session: TrainerBackendSession, descripto
                !previous.busy || previous.operation != status.operation { clicked += 1 }
         }
         model.send("read", params: [:], operation: "fixture.read", interaction: .observation, announceSuccess: false,
-                   reply: { _ in report(connected: attached, waiting: !attached) })
+                   reply: { _ in
+                       report(connected: attached, waiting: !attached)
+                       guard stale else { return }
+                       model.following.signalled = true
+                       model.applyStaleBackendPayload(["workbench": ["connected": true, "controls": [:]]])
+                       if model.following.signalled { fail("the stale report did not ask again") }
+                   })
         model.refreshFromHost()
         guard waitUntil(waitBudget, { clicked > 0 && session.hasNothingPending && !model.following.hasQuestion }), clicked == 1,
               edits().count == before + (attached ? 0 : 1), model.waitingConnectionActivity == nil else {
-            fail("a Refresh of a waiting page was answered \(clicked) times, attached \(attached)")
+            fail("a Refresh of a waiting page was answered \(clicked) times, attached \(attached), after a stale report \(stale)")
         }
         session.removeStatusObserver(observer)
     }
