@@ -795,7 +795,7 @@ extension MountedPackParity {
                 let fields = self.descendants(NSTextField.self, in: host) { _ in true }
                 missing = expected.compactMap { id, text in
                     let matches = fields.filter { $0.accessibilityIdentifier() == id }
-                    return matches.contains { $0.stringValue == text && showsEveryDigit($0) } ? nil
+                    return matches.contains { showsEveryDigit($0, showing: text) } ? nil
                         : "\(id): \(text) not in full, shows \(matches.map { "\($0.stringValue) at \(Int($0.bounds.width))" })"
                 }
                 return missing.isEmpty

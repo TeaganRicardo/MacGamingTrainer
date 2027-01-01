@@ -1027,6 +1027,32 @@ struct DeclaredPackJourney {
             field("trainer.metric.power", in: host)?.isEnabled == true
         }
         let power = field("trainer.metric.power", in: host)!
+        // Store a real fractional value through this Pack's command, then edit
+        // the actual native field. Idle presentation may be rounded, but that
+        // rounded text must not replace the edit's exact starting value.
+        let exactPower = 1.8499999
+        context.session.send(commandName: "set_value", connected: false,
+                             params: ["field": "power", "value": exactPower], operation: "precision fixture")
+        wait("the exact power reading") {
+            model.number("power") == exactPower && power.stringValue == "184.99999" && context.session.hasNothingPending
+        }
+        guard showsEveryDigit(power, showing: "185") else { fail("The rounded power reading was not drawn") }
+        let beforePrecision = try valueWrites()
+        power.scrollToVisible(power.bounds)
+        guard window.makeFirstResponder(power), let unchanged = power.currentEditor() as? NSTextView,
+              unchanged.string == "184.99999", window.makeFirstResponder(nil) else {
+            fail("Focus lost the exact decimal reading")
+        }
+        guard try valueWrites() == beforePrecision else { fail("An unchanged exact draft submitted a value") }
+        guard window.makeFirstResponder(power), let exact = power.currentEditor() as? NSTextView else {
+            fail("Could not reopen the exact power field")
+        }
+        exact.insertText("185", replacementRange: NSRange(location: 0, length: exact.string.utf16.count))
+        guard window.makeFirstResponder(nil) else { fail("Could not commit the explicit rounded target") }
+        wait("explicitly entering the displayed value sends a real change") {
+            model.number("power") == 1.85 && power.stringValue == "185" && context.session.hasNothingPending
+        }
+        guard try valueWrites() == beforePrecision + 1 else { fail("The explicit decimal change did not send exactly once") }
         power.scrollToVisible(power.bounds)
         guard window.makeFirstResponder(power), let editing = power.currentEditor() as? NSTextView else {
             fail("Could not edit the declared power metric")

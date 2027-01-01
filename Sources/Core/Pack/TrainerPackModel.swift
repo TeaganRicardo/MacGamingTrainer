@@ -2015,7 +2015,6 @@ final class TrainerPackModel: TrainerHostModel {
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
-    func readingText(_ metric: Metric) -> String? { reading(metric)?.readingText }
 
     func reading(_ id: String) -> BackendValue? {
         guard let value = reportedControl(id)?.value, value.numberText != nil else { return nil }

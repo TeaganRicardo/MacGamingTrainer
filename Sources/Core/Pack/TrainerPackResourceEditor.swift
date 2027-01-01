@@ -50,7 +50,7 @@ struct TrainerPackResourceEditor: View {
         let reported = editor.preferReported ? visible.filter { model.resourceReading(editor, item: $0)?.value != nil } : []
         let selected = catalog?.items.first { $0.id == item }
         let observation = model.resourceReading(editor, item: item)
-        let observed = observation?.value?.readingText ?? ""
+        let observed = observation?.value?.numberText ?? ""
         let readings = selected == nil ? [:] : [item: observed]
         let generation = model.resourceGeneration(editor, item: item)
         let lockGeneration = model.resourceLockGeneration(editor, item: item)
@@ -75,9 +75,9 @@ struct TrainerPackResourceEditor: View {
             onEditingChanged: TrainerTextField.editingTracker($focused, equals: item),
             onCommit: { input in
                 guard selection == item, generation == model.resourceGeneration(editor, item: item) else {
-                    return model.resourceReading(editor, item: selection)?.value?.readingText ?? ""
+                    return model.resourceReading(editor, item: selection)?.value?.numberText ?? ""
                 }
-                return input.finished(showing: model.resourceReading(editor, item: item)?.value?.readingText ?? "",
+                return input.finished(showing: model.resourceReading(editor, item: item)?.value?.numberText ?? "",
                     localization: localization, parse: { try editor.count.parse($0) }) {
                     model.setResource(editor, item: item, to: $0, generation: generation)
                 }

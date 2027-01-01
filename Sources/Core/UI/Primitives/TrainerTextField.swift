@@ -134,8 +134,9 @@ package struct TrainerTextField: NSViewRepresentable {
     var style: Style = .rounded
     var alignment: NSTextAlignment = .left
     var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
+    var roundNumericReading = false
 
-    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)) {
+    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize), roundNumericReading: Bool = false) {
         self.title = title
         self._text = text
 
@@ -148,6 +149,7 @@ package struct TrainerTextField: NSViewRepresentable {
         self.style = style
         self.alignment = alignment
         self.font = font
+        self.roundNumericReading = roundNumericReading
     }
 
     package final class Coordinator: NSObject, NSTextFieldDelegate {
@@ -408,27 +410,38 @@ package struct TrainerTextField: NSViewRepresentable {
     /// Draws a card's value smaller when it outgrows the field, so no digit is
     /// cut off. The editor keeps its full size and scrolls.
     final class FittingCell: NSTextFieldCell {
+        var roundNumericReading = false
+
         override func drawInterior(withFrame frame: NSRect, in view: NSView) {
-            let natural = cellSize
-            guard !isBezeled, !stringValue.isEmpty, natural.width > frame.width, let font,
+            guard !isBezeled, !stringValue.isEmpty, let font,
                   (view as? NSTextField)?.currentEditor() == nil else {
                 super.drawInterior(withFrame: frame, in: view)
                 return
             }
             // AppKit keeps this much free on either side of the text.
             let inset: CGFloat = 2
-            let scale = max(TrainerTextField.minimumScale, (frame.width - 2 * inset) / (natural.width - 2 * inset))
+            // Only the unfocused presentation is rounded. AppKit's value and
+            // field editor retain the exact text, including the edit baseline.
+            let rounds = roundNumericReading && (view as? Field)?.validationMessage == nil
+            let shown = rounds ? TrainerJSONNumericInput.readingText(stringValue) : stringValue
+            let width = (shown as NSString).size(withAttributes: [.font: font]).width
+            if !rounds && cellSize.width <= frame.width {
+                super.drawInterior(withFrame: frame, in: view)
+                return
+            }
+            let available = max(0, frame.width - 2 * inset)
+            let scale = min(1, max(TrainerTextField.minimumScale, available / max(1, width)))
             let style = NSMutableParagraphStyle()
             style.alignment = alignment
             style.lineBreakMode = .byTruncatingTail
-            let text = NSAttributedString(string: stringValue, attributes: [
+            let text = NSAttributedString(string: shown, attributes: [
                 .font: NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale) ?? font,
                 .foregroundColor: isEnabled ? textColor ?? .labelColor : .disabledControlTextColor,
                 .paragraphStyle: style,
             ])
             let height = ceil(text.size().height)
             text.draw(with: NSRect(x: frame.minX + inset, y: frame.midY - height / 2,
-                                   width: frame.width - 2 * inset, height: height),
+                                   width: available, height: height),
                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
@@ -667,6 +680,10 @@ package struct TrainerTextField: NSViewRepresentable {
         }
         if field.font != font {
             field.font = font
+        }
+        if let cell = field.cell as? FittingCell, cell.roundNumericReading != roundNumericReading {
+            cell.roundNumericReading = roundNumericReading
+            field.needsDisplay = true
         }
         if field.alignment != alignment {
             field.alignment = alignment

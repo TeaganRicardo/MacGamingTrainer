@@ -204,7 +204,9 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
             let font = TrainerTextField.metricFont(size: 19)
-            TrainerVitalValueLayout(current: current, maximum: maximum, font: font) {
+            TrainerVitalValueLayout(
+                current: focus.wrappedValue == currentField ? current : TrainerJSONNumericInput.readingText(current),
+                maximum: focus.wrappedValue == maximumField ? maximum : TrainerJSONNumericInput.readingText(maximum), font: font) {
                 TrainerTextField(
                     title: "—",
                     text: $current,
@@ -213,7 +215,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                     onCommit: onCurrentCommit,
                     style: .plain,
                     alignment: .center,
-                    font: font
+                    font: font, roundNumericReading: true
                 )
                 .disabled(!editable)
                 Text("/")
@@ -229,7 +231,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
                         onCommit: onMaximumCommit,
                         style: .plain,
                         alignment: .center,
-                        font: font
+                        font: font, roundNumericReading: true
                     )
                     .disabled(!maximumFieldEnabled)
                     .transformEnvironment(\.trainerDraftGeneration) { if let maximumGeneration { $0 = maximumGeneration } }
@@ -298,7 +300,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
                 onCommit: onCommit,
                 style: .plain,
                 alignment: .center,
-                font: TrainerTextField.metricFont(size: 20)
+                font: TrainerTextField.metricFont(size: 20), roundNumericReading: true
             )
             .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(!editable)
@@ -439,7 +441,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
                 onCommit: onCommit,
                 style: .plain,
                 alignment: .center,
-                font: TrainerTextField.metricFont(size: 20)
+                font: TrainerTextField.metricFont(size: 20), roundNumericReading: true
             )
             .frame(
                 minWidth: suffix == "%" ? theme.resourceFieldWidth : max(theme.compactFieldWidth, 72),

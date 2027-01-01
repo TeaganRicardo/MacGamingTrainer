@@ -279,7 +279,7 @@ private struct TrainerPackMetric: View {
 
     private func maximumText(_ id: String) -> String {
         if let pending = model.pendingMetricTarget(id) { return BackendValue(number: pending).numberText ?? "" }
-        return model.reading(id)?.readingText ?? ""
+        return model.reading(id)?.numberText ?? ""
     }
 
     private func text(_ metric: GamePackWorkbench.Metric) -> String {
@@ -293,14 +293,14 @@ private struct TrainerPackMetric: View {
                 return percent.field.editable(staged)
             }
             if let live = model.reading(metric) {
-                return percent.field.readingText(live) ?? ""
+                return percent.field.reading(live)?.text ?? ""
             }
             return ""
         }
         if let staged = model.pendingMetricTarget(metric.id) {
             return BackendValue(number: staged).numberText ?? ""
         }
-        return model.readingText(metric) ?? ""
+        return model.reading(metric)?.numberText ?? ""
     }
 
     private func commit(_ input: TrainerTextField.Completion, _ metric: GamePackWorkbench.Metric, generation: UInt64) -> String {
