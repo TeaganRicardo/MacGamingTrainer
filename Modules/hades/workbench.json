@@ -473,6 +473,7 @@
               "id": "dashIntervalMultiplier",
               "title": "hades.dashIntervalMultiplier",
               "icon": "dash",
+              "help": "hades.dashIntervalMultiplier.help",
               "style": "percent",
               "edit": {
                 "percent": {
@@ -744,7 +745,7 @@
             {
               "kind": "toggle",
               "id": "infiniteAmmo",
-              "title": "hades.infiniteAmmo",
+              "title": "host.control.infiniteAmmo",
               "icon": "charges",
               "help": "hades.infiniteAmmoHelp",
               "shortcut": true,
@@ -880,7 +881,10 @@
               "action": {
                 "command": "open_sell_traits"
               },
-              "shortcut": true
+              "shortcut": true,
+              "searchTerms": [
+                "hades.purgingPool.search"
+              ]
             }
           ]
         },
@@ -1473,7 +1477,7 @@
               "kind": "action",
               "id": "spawnOlympian",
               "repeatable": true,
-              "title": "hades.shortcut.spawnOlympian",
+              "title": "hades.spawn.olympianBoons",
               "icon": "starBase",
               "button": "host.control.generate",
               "shortcut": true,
@@ -1490,14 +1494,14 @@
               },
               "retainsSelection": true,
               "searchTerms": [
-                "hades.spawn.olympianBoons"
+                "hades.shortcut.spawnOlympian"
               ]
             },
             {
               "kind": "action",
               "id": "spawnPickup",
               "repeatable": true,
-              "title": "hades.shortcut.spawnPickup",
+              "title": "hades.spawn.pickupRewards",
               "icon": "crystal",
               "button": "host.control.generate",
               "shortcut": true,
@@ -1514,14 +1518,14 @@
               },
               "retainsSelection": true,
               "searchTerms": [
-                "hades.spawn.pickupRewards"
+                "hades.shortcut.spawnPickup"
               ]
             },
             {
               "kind": "action",
               "id": "spawnSpecial",
               "repeatable": true,
-              "title": "hades.shortcut.spawnSpecial",
+              "title": "hades.spawn.characterRewards",
               "icon": "person",
               "button": "host.control.generate",
               "shortcut": true,
@@ -1538,7 +1542,7 @@
               },
               "retainsSelection": true,
               "searchTerms": [
-                "hades.spawn.characterRewards"
+                "hades.shortcut.spawnSpecial"
               ]
             }
           ]

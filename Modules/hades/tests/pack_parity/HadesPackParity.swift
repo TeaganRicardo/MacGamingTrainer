@@ -160,7 +160,7 @@ enum HadesPackParity: MountedPackParityOwner {
                         model.state?.choices("currentTrait").isEmpty == true,
                         "detached Chaos/current-effect choices changed")
         let search = TrainerPackGame.workbenchSearch(model: model)!
-        for phrase in ["open pool of purging", "打开净化之池"] {
+        for phrase in ["open pool of purging", "打开净化池", "打开净化之池"] {
             journey.require(search.search(phrase, journey.localization).first?.id == "control.openSellTraits",
                             "the whole phrase does not find its button: " + phrase)
         }

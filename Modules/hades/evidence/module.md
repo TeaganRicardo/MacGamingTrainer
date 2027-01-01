@@ -6,7 +6,7 @@ The module targets the exact Intel Steam image declared in `Modules/hades/module
 
 ## Workbench presentation
 
-Hades I follows Hades II's ordered workbench navigation: compact and expandable Run Data, Common toggles, unified Boons & Effects (selected current-group editing and exact acquisition), Resources & Gathering, Rooms & Rewards, and Management. Resources & Gathering includes Obol/resource gain multipliers, a searchable grouped permanent-resource editor with per-resource locking, a separate native gain action, and fishing-point generation. Rooms & Rewards contains native reward generation, ready-exit reward and route selection, a scheduled eligible Thanatos encounter, Chaos Gate and eligible chamber-object generation. [The room/resource capability map](38284-10929685/rooms_resources.md) owns native entrypoints, lifecycle and acceptance boundaries. Whole-workbench bilingual search resolves actions, native resource/facility identities and destinations. The visible-order registry drives shortcuts and their settings.
+Hades I follows Hades II's ordered workbench navigation: compact and expandable Values, Common toggles, Boons & Active Effects (rarity control and the Pool of Purging, exact acquisition, then management of the current effects), Resources & Gathering, Rooms & Rewards, and Management. Resources & Gathering includes Obol/resource gain multipliers, a searchable grouped permanent-resource editor with per-resource locking, a separate native gain action, and fishing-point generation. Rooms & Rewards contains native reward generation, ready-exit reward and route selection, a scheduled eligible Thanatos encounter, Chaos Gate and eligible chamber-object generation. [The room/resource capability map](38284-10929685/rooms_resources.md) owns native entrypoints, lifecycle and acceptance boundaries. Whole-workbench bilingual search resolves actions, native resource/facility identities and destinations. The visible-order registry drives shortcuts and their settings.
 
 Hades-native owners determine each capability. [Combat and boon effects](38284-10929685/combat_effects.md), [rooms/resources](38284-10929685/rooms_resources.md), [management](management-parity.md) and the [Save Editor](38284-10929685/save_editor.md) have separate source-backed maps.
 
@@ -14,7 +14,7 @@ Hades-native owners determine each capability. [Combat and boon effects](38284-1
 
 | Domain | Behavior |
 | --- | --- |
-| Combat | Invincibility, full life, unlimited Cast/gun ammunition, native reroll permissions, non-consuming Obols/rerolls, full God Gauge while an Aid is available, outgoing/incoming damage and movement/attack-speed multipliers, additional dashes |
+| Combat | Invincibility, infinite life, unlimited Adamant Rail ammunition, native reroll permissions, non-consuming Obols/rerolls, full God Gauge while an Aid is available, outgoing/incoming damage and movement/attack-speed multipliers, additional dashes |
 | Game speed | Engine-global time multiplier 0–10× via `sgg::App::TimeScale`, separate from resident feature preferences and composing with native `World::SimulationSpeed` (`SimSpeedChanges`) |
 | Boon rarity | On/off selectable Common/Rare/Epic/Heroic minimum for future normal Olympian/Hermes offers and rerolls; preserves higher native/Legendary odds and does not alter eligibility, fixed rarity, existing offers, Chaos, Hammer or Pom selection |
 | Hero values | Set health, maximum health, Obols, rerolls and inactive God Gauge; fixed Health current/max, Obol and reroll locks use the shared Hades II lock affordance |

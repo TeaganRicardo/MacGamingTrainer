@@ -499,7 +499,7 @@ enum HadesPackReadings {
                 input["value"] = current
                 input["inputEnabled"] = false
                 binding["leaseToken"] = token
-                action["button"] = ["key": "hades.cancel"]
+                action["button"] = ["key": "host.cancel"]
                 action["latched"] = true
             } else if let first = choices.first?["id"] { input["selected"] = first }
             if binding["leaseToken"] == nil && choices.isEmpty {

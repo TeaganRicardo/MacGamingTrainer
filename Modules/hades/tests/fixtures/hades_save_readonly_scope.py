@@ -10,7 +10,7 @@ import shutil
 import tempfile
 
 from hades_save import Entries, build_save, root_state
-from hades_save_evidence import check_receipt
+from hades_save_evidence import check_receipt, shipped_caption
 from hades_save_page_samples import (
     balances_save, duplicate_equipment_state, narrative_save, relationship_index_save, relationships_save, runs_save,
 )
@@ -238,7 +238,10 @@ def default_owner_pages(exchange):
 
 def verify_page_case(exchange, name, original, case):
     assert case["queries"].keys() == case["results"].keys()
-    envelope = exchange(original, case["queries"])
+    requests = {label: {**item, "params": {**item["params"], **(
+        {"query": shipped_caption(item["params"]["query"])} if "query" in item["params"] else {})}}
+        for label, item in case["queries"].items()}
+    envelope = exchange(original, requests)
     generation, workspace = envelope["baselineGeneration"], envelope["workspaceId"]
     for label, answer in envelope["answers"].items():
         assert answer.keys() == {"result"}, (name, label, answer)

@@ -41,7 +41,7 @@ def check_narrative(saves, snapshots, request, run):
         query("tail", offset=9, limit=3), query("missing", offset=123),
         query("dialogue", query="冥王圣殿"), query("speaker", language="zh-CN", query="Storyteller"),
         query("chapter", parentId=book + "/1"), query("entry", parentId=entry, language="zh-CN"),
-        query("slot", parentId=entry + "/3"), query("search", query="宝典解锁页 #1"),
+        query("slot", parentId=entry + "/3"), query("search", query="手稿解锁页 #1"),
         query("child", query="Hades UNLOCKED", language="zh-CN"), query("flag", query="地狱模式"),
         edit("detail", "detail", entryId=scene + "/3", language="zh-CN"), edit("table", "detail", entryId=entry),
         stage("same", flags + "/3", True), stage("shadow", flags + "/1", False), stage("effective", flags + "/3", False),

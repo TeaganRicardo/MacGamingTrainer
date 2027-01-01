@@ -403,7 +403,7 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(first.filter { $0["selected"] as? Bool == true }.map { $0["id"] as! String }, ["current>AresUpgrade"])
         let chosen = try XCTUnwrap(first.first { $0["id"] as? String == "current>AresUpgrade" })
         XCTAssertEqual(chosen["names"] as? [String: String], ["en": "Ares", "zh-CN": "阿瑞斯"])
-        XCTAssertEqual(chosen["menu"] as? [String: String], ["en": "This Room", "zh-CN": "当前房间"])
+        XCTAssertEqual(chosen["menu"] as? [String: String], ["en": "This Chamber", "zh-CN": "当前房间"])
         XCTAssertEqual(chosen["help"] as? [String: String], ["en": "War", "zh-CN": "战争"])
         // One submenu for each room type: any reward, the gods, then the others. A refused room or one without rewards is a single entry.
         XCTAssertEqual(first.map { $0["id"] as! String }, [
