@@ -174,6 +174,15 @@ with tempfile.TemporaryDirectory(prefix="mgt-passive-validation-") as temporary:
         subprocess.run([
             "bash", checkout / "Tools/compile_binding_tool.sh", "--compile", alternate, "MGTModuleValidator",
         ], check=True, timeout=90)
+        # The Python protocol view must follow the changed compiled owner too,
+        # using only the exported tooling and no live checkout imports.
+        protocol = subprocess.check_output([
+            sys.executable, "-I", "-S", "-c",
+            "import json, sys; sys.path.insert(0, sys.argv[1]); "
+            "from manifest_contract import host_protocol; print(json.dumps(host_protocol()))",
+            str(checkout / "Tools"),
+        ], text=True, timeout=180)
+        assert json.loads(protocol) == {"minimum": new_version, "maximum": new_version}
         id_ = next(iter(declarations))
         prior = json.loads(native_validate(id_, "--json").stdout)
         migrated = subprocess.check_output([alternate, "--validate-source", checkout, id_, "--json"], text=True)

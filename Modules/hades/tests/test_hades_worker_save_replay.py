@@ -23,7 +23,7 @@ from hades_worker_save_codec import exercise as codec
 from hades_worker_save_progress import exercise as progress
 from hades_worker_save_reward import exercise as reward
 from macos_fixture_policy import FixtureWorker, launch_fixture
-from manifest_contract import GameModuleManifest, HOST_PROTOCOL_VERSION
+from manifest_contract import GameModuleManifest, host_protocol
 from swift_build import build_probe
 
 
@@ -44,13 +44,7 @@ def stage_module(root):
         )),
     ):
         shutil.copy2(src / "tests/fixtures" / name, copies / name)
-    for name in ("headless_worker.py", "manifest_contract.py"):
-        shutil.copy2(ROOT / "Tools" / name, copies / name)
-    # The isolated -I -S Python client reads the same version owner, not a
-    # symlink back into the real checkout.
-    contract = copies / "BuildSupport/ModuleManifestContract.swift"
-    contract.parent.mkdir()
-    shutil.copy2(ROOT / "Sources/Core/Runtime/ModuleManifestContract.swift", contract)
+    shutil.copy2(ROOT / "Tools/headless_worker.py", copies / "headless_worker.py")
     (module / "tools").mkdir()
     for name in ("generate_hades_catalog.py", "generate_hades_save_catalog.py"):
         shutil.copy2(src / "tools" / name, module / "tools" / name)
@@ -68,8 +62,10 @@ def stage_module(root):
     declaration.write_text(json.dumps(raw))
     stage_worker_localizations(declaration, module)
     selected = GameModuleManifest.load(declaration)
+    protocol = host_protocol()
     (module / "fixture-hello.json").write_text(json.dumps({
-        "hostVersion": HOST_PROTOCOL_VERSION, "moduleVersion": selected.module_protocol_version,
+        "hostProtocolRange": protocol,
+        "moduleVersion": selected.module_protocol_version,
         "gameJSON": json.dumps(selected.public_metadata()),
     }))
     return module
