@@ -195,9 +195,24 @@ class FixtureWorkerBuildTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
         (self.project / "Sources/Backend").mkdir()
+        # A minimal cache-mechanics fixture; the actual Reference worker
+        # exercises the real SDK sources separately.
+        sdk_stubs = {
+            "Sources/Core/Runtime/TrainerJSON.swift": "package enum TrainerJSON {}; package struct LosslessJSONScalars {}; package enum BackendDiagnostic {}",
+            "Sources/Core/Runtime/TrainerTargetExecutable.swift": "package struct TrainerTargetExecutable {}",
+            "Sources/Backend/State/BackendFiles.swift": "package enum BackendFiles { package static let offset = 0 }; package enum BackendStorageError: Error {}",
+            "Sources/Backend/State/BackendLogTail.swift": "package class BackendLogTail<Event: Sendable> {}",
+            "Sources/Backend/State/SteamBundleInstall.swift": "package struct SteamBundleInstall {}; package struct RegularFileIdentity {}; package struct ExecutableUUIDProof {}",
+            "Sources/Backend/Mailbox/LuaLiteral.swift": "package enum LuaLiteral {}",
+            "Sources/Backend/State/AtomicFilePublication.swift": "package enum AtomicFilePublication {}",
+        }
+        for relative, source in sdk_stubs.items():
+            path = self.project / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source + "\n")
         self.declaration = module / "module.json"
         self.configure_name("ordinary")
-        (self.worker / "main.swift").write_text(HARNESS)
+        (self.worker / "main.swift").write_text(HARNESS.replace("swiftValue, CACHE_NATIVE_VALUE", "swiftValue + BackendFiles.offset, CACHE_NATIVE_VALUE"))
         self.source = self.worker / "Value.swift"
         self.source.write_text("let swiftValue = 1\n")
         native = self.project / ("Native/CommandMailbox/SwiftClient" if sys.platform == "darwin" else "Native/LinuxWorker")
@@ -217,7 +232,7 @@ class FixtureWorkerBuildTests(unittest.TestCase):
             with self.readback_header.open("a") as file:
                 file.write("\n#define MGT_FIXTURE_READBACK_CHANGED 0\n")
         self.write_header(1)
-        env = mock.patch.dict(os.environ, {WORKER_SCRATCH_ENV: str(self.root / "scratch")})
+        env = mock.patch.dict(os.environ, {WORKER_SCRATCH_ENV: str(self.root / "scratch"), "MGT_WORKER_SDK_CACHE_DIR": ""})
         env.start()
         self.addCleanup(env.stop)
 
@@ -314,16 +329,17 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         self.assertEqual(self.read(output), "debug ordinary 1 2")
         invocations = [json.loads(row) for row in log.read_text().splitlines()]
         compiles = [(args, sdk) for args, sdk in invocations if "-c" in args]
-        links = [(args, sdk) for args, sdk in invocations if "-o" in args and "-c" not in args]
-        # Each request runs the incremental driver; only the two cold builds link.
-        self.assertEqual((len(compiles), len(links)), (4, 2))
+        sdk_compiles = [(args, sdk) for args, sdk in invocations if "-emit-library" in args]
+        links = [(args, sdk) for args, sdk in invocations if "-o" in args and "-c" not in args and "-emit-library" not in args]
+        # Four driver requests, two actual cold Worker and SDK builds.
+        self.assertEqual((len(compiles), len(links), len(sdk_compiles)), (4, 2, 2))
         for args, _ in compiles:
             with self.subTest(phase="compile"):
                 cache = Path(args[args.index("-module-cache-path") + 1])
                 self.assertEqual(cache, Path(report["cache"]) / "objects/ModuleCache")
                 self.assertTrue({"-g", "-Onone", "-DDEBUG"} <= set(args))
         if sys.platform == "darwin":
-            for args, sdk in compiles + links:
+            for args, sdk in compiles + links + sdk_compiles:
                 with self.subTest(phase="target", compile="-c" in args):
                     self.assertEqual(args[args.index("-target") + 1], f"{platform.machine()}-apple-macosx14.6")
                     self.assertEqual(args[args.index("-sdk") + 1], sdk)
@@ -336,14 +352,14 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         declaration["buildRequirements"]["minimumMacOS"] = "25.8"
         self.declaration.write_text(json.dumps(declaration))
         compiler = self.root / "argv-swiftc"
-        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\nprintf "%s" "$SDKROOT" > "$ARGV_LOG.sdk"\n')
+        compiler.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGV_LOG"\nprintf "%s" "$SDKROOT" > "$ARGV_LOG.sdk"\nwhile [ "$#" -gt 0 ]; do if [ "$1" = -emit-module-path ]; then shift; printf module > "$1"; fi; shift; done\n')
         compiler.chmod(0o755)
         log, sdk = self.root / "argv", str(self.root / "Standalone.sdk")
 
         def flags(*options, sdk_root=sdk):
             subprocess.run([self.tool, "build-swift-worker", self.project, GAME, self.worker / "output",
                             "--compiler", compiler, "--typecheck", *options], check=True,
-                           env=dict(os.environ, ARGV_LOG=str(log), SDKROOT=sdk_root))
+                           env=dict(os.environ, ARGV_LOG=str(log), SDKROOT=sdk_root, MGT_WORKER_SDK_CACHE_DIR=""))
             return log.read_text().splitlines()
 
         default = flags()
@@ -502,6 +518,34 @@ os.execv(compiler, [compiler, *sys.argv[1:]])
         recovered = run_build(restored_out)
         self.assertEqual(self.read(restored_out), "debug ordinary 1 1")
         self.assertEqual(recovered["action"], "cold")
+
+        sdk_override = self.root / "sdk-override.swift"
+        sdk_source = self.project / "Sources/Backend/State/BackendFiles.swift"
+        original = sdk_source.read_text()
+        sdk_override.write_text(original.replace("offset = 0", "offset = 8"))
+        sdk_worker = self.root / "sdk-worker"
+        sdk_build = run_build(sdk_worker, "--source-override", "BackendFiles.swift", str(sdk_override))
+        self.assertEqual(len(sdk_build["sdk_compiled"]), 7)
+        self.assertEqual(self.read(sdk_worker), "debug ordinary 9 1")
+        reused = run_build(sdk_worker, "--source-override", "BackendFiles.swift", str(sdk_override))
+        self.assertEqual(reused["sdk_compiled"], [])
+        self.assertEqual(reused["action"], "no-op")
+        self.assertEqual(run_build(restored_out)["sdk_compiled"], [])
+        self.assertEqual(self.read(restored_out), "debug ordinary 1 1")
+        self.assertEqual(sdk_source.read_text(), original)
+
+    def test_shared_sdk_ignores_pack_binding_and_reuses_across_worker_scratch(self):
+        cache = self.root / "shared-sdk"
+        def build(output, scratch):
+            return json.loads(subprocess.check_output(
+                [self.tool, "build-fixture-worker", self.project, GAME, output, "debug", scratch],
+                text=True, env=dict(os.environ, MGT_WORKER_SDK_CACHE_DIR=str(cache))))
+        first, second = self.root / "sdk-first", self.root / "sdk-second"
+        self.assertEqual(len(build(first, self.root / "first-scratch")["sdk_compiled"]), 7)
+        self.configure_name("alternate")
+        self.assertEqual(build(second, self.root / "second-scratch")["sdk_compiled"], [])
+        self.assertEqual(self.read(first), "debug ordinary 1 1")
+        self.assertEqual(self.read(second), "debug alternate 1 1")
 
     def check_relink_and_failed_publish(self, output, native_value):
         previous = output.read_bytes()

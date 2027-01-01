@@ -12,7 +12,7 @@ import Darwin
 enum BuildFixtureWorkers {
     private static let fm = FileManager.default
 
-    private struct Input: Codable, Equatable {
+    struct Input: Codable, Equatable {
         let path: String
         let hash: String
     }
@@ -25,31 +25,31 @@ enum BuildFixtureWorkers {
 
     private static func clock() -> Double { ProcessInfo.processInfo.systemUptime }
 
-    private static func json(_ value: Any) throws -> Data {
+    static func json(_ value: Any) throws -> Data {
         try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
     }
 
-    private static func hashes(_ files: [URL]) throws -> [Input] {
-        try files.map { file in
-            #if os(Linux)
-            // The portable fixture compiler uses this same OpenSSL digest.
-            // Avoid spawning a process for each graph/hash on the warm loop.
-            let data = try Data(contentsOf: file, options: .mappedIfSafe)
-            var bytes = [UInt8](repeating: 0, count: 32)
-            var length: UInt32 = 0
-            let status = data.withUnsafeBytes {
-                EVP_Digest($0.baseAddress, $0.count, &bytes, &length, EVP_sha256(), nil)
-            }
-            guard status == 1, length == 32 else { throw BuildToolError("Cannot digest Worker input: \(file.path)") }
-            let digest = bytes.map { String(format: "%02x", $0) }.joined()
-            #else
-            let digest = try BuildAssets.fileHash(file)
-            #endif
-            return Input(path: file.path, hash: digest)
+    static func digest(_ data: Data) throws -> String {
+        #if os(Linux)
+        var bytes = [UInt8](repeating: 0, count: 32)
+        var length: UInt32 = 0
+        let status = data.withUnsafeBytes {
+            EVP_Digest($0.baseAddress, $0.count, &bytes, &length, EVP_sha256(), nil)
         }
+        guard status == 1, length == 32 else { throw BuildToolError("Cannot digest Worker input") }
+        return bytes.map { String(format: "%02x", $0) }.joined()
+        #else
+        return BuildAssets.sha(data)
+        #endif
     }
 
-    static func hash(_ path: URL) throws -> String { try hashes([path])[0].hash }
+    static func hashes(_ files: [URL]) throws -> [Input] {
+        try files.map { Input(path: $0.path, hash: try hash($0)) }
+    }
+
+    static func hash(_ path: URL) throws -> String {
+        try digest(Data(contentsOf: path, options: .mappedIfSafe))
+    }
 
     private static func writeChanged(_ data: Data, to path: URL) throws {
         if (try? Data(contentsOf: path)) != data { try data.write(to: path, options: .atomic) }
@@ -63,25 +63,26 @@ enum BuildFixtureWorkers {
                 "size": attributes[.size]!, "modified": (attributes[.modificationDate] as! Date).timeIntervalSinceReferenceDate]
     }
 
-    private static func configuration(root: URL, flags: [String], declarations: [URL]) throws -> Data {
-        let env = ProcessInfo.processInfo.environment
-        guard let compiler = (env["PATH"] ?? "").split(separator: ":", omittingEmptySubsequences: false)
-            .map({ URL(fileURLWithPath: $0.isEmpty ? "." : String($0)).appendingPathComponent("swiftc") })
-            .first(where: { fm.isExecutableFile(atPath: $0.path) }) else {
-            throw BuildToolError("swiftc required")
+    static func compilerConfiguration(root: URL, command: String, sdk: String?) throws -> [String: Any] {
+        let env = DirectWorkers.compilerEnvironment(sdk: sdk)
+        let candidates = command.contains("/") ? [URL(fileURLWithPath: command)] :
+            (env["PATH"] ?? "").split(separator: ":", omittingEmptySubsequences: false)
+                .map { URL(fileURLWithPath: $0.isEmpty ? "." : String($0)).appendingPathComponent(command) }
+        guard let compiler = candidates.first(where: { fm.isExecutableFile(atPath: $0.path) }) else {
+            throw BuildToolError("swiftc required: \(command)")
         }
         let frontend = compiler.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("swift-frontend")
         var identity = try [compilerIdentity(compiler), compilerIdentity(frontend)]
         if let override = env["SWIFT_DRIVER_SWIFT_FRONTEND_EXEC"], !override.isEmpty {
             identity.append(try compilerIdentity(URL(fileURLWithPath: override)))
         }
-        let target = try JSONSerialization.jsonObject(with: Data(BuildIO.run(["swiftc", "-print-target-info"], capture: true).utf8))
+        let target = try JSONSerialization.jsonObject(with: Data(BuildIO.run([compiler.path, "-print-target-info"], env: env, capture: true).utf8))
         #if os(macOS)
-        let sdk: Any = try BuildIO.run(["xcrun", "--show-sdk-build-version"], capture: true)
+        let sdkBuild: Any = try BuildIO.run(["xcrun", "--sdk", sdk ?? "macosx", "--show-sdk-build-version"], env: env, capture: true)
         identity.append(try compilerIdentity(URL(fileURLWithPath: BuildIO.run(["xcrun", "--find", "swiftc"], capture: true)
             .trimmingCharacters(in: .whitespacesAndNewlines))))
         #else
-        let sdk: Any = NSNull()
+        let sdkBuild: Any = NSNull()
         #endif
         let headers = DirectWorkers.nativeHeaders(root: root)
         #if os(Linux)
@@ -101,16 +102,33 @@ enum BuildFixtureWorkers {
             "DEVELOPER_DIR", "TOOLCHAINS", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "SWIFT_DRIVER_SWIFT_FRONTEND_EXEC",
             "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH",
         ].reduce(into: [String: Any]()) { $0[$1] = env[$1] as Any? ?? NSNull() }
-        return try json([
-            "compiler": compiler.path, "compilerIdentity": identity, "target": target, "sdk": sdk, "flags": flags,
-            "declarations": try hashes(declarations.filter { fm.fileExists(atPath: $0.path) }).map { [$0.path, $0.hash] },
+        return [
+            "compiler": compiler.path, "compilerIdentity": identity, "target": target, "sdk": sdkBuild,
             "native": Dictionary(uniqueKeysWithValues: nativeHashes.map { ($0.path, $0.hash) }), "environment": environment,
+        ]
+    }
+
+    private static func configuration(_ compiler: [String: Any], flags: [String], declarations: [URL]) throws -> Data {
+        try json([
+            "compiler": compiler, "flags": flags,
+            "declarations": hashes(declarations.filter { fm.fileExists(atPath: $0.path) }).map { [$0.path, $0.hash] },
         ])
+    }
+
+    static func acquireLock(_ url: URL) throws -> Int32 {
+        let descriptor = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o666)
+        guard descriptor >= 0 else { throw BuildToolError("Cannot open Worker build lock") }
+        while flock(descriptor, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            close(descriptor)
+            throw BuildToolError("Cannot acquire Worker build lock")
+        }
+        return descriptor
     }
 
     // CI cancels the lane process group. Foundation Process starts a new
     // group, so spawn the compiler and linker directly into the caller's.
-    private static func swiftc(_ arguments: [String], sdk: String?, captureErrors: Bool = false) throws -> (Int32, Data) {
+    static func swiftc(_ arguments: [String], sdk: String?, captureErrors: Bool = false, compiler: String = "swiftc") throws -> (Int32, Data) {
         #if os(Linux)
         var actions = posix_spawn_file_actions_t()
         #else
@@ -130,7 +148,7 @@ enum BuildFixtureWorkers {
             try check(posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO))
             for fd in fds { try check(posix_spawn_file_actions_addclose(&actions, fd)) }
         }
-        var argv = (["swiftc"] + arguments).map { strdup($0) }
+        var argv = ([compiler] + arguments).map { strdup($0) }
         var envp = DirectWorkers.compilerEnvironment(sdk: sdk).map { strdup("\($0.key)=\($0.value)") }
         defer { for value in argv + envp { free(value) } }
         guard argv.allSatisfy({ $0 != nil }), envp.allSatisfy({ $0 != nil }) else {
@@ -138,7 +156,7 @@ enum BuildFixtureWorkers {
         }
         argv.append(nil); envp.append(nil)
         var pid: pid_t = 0
-        try check(posix_spawnp(&pid, "swiftc", &actions, nil, &argv, &envp))
+        try check(posix_spawnp(&pid, compiler, &actions, nil, &argv, &envp))
         var messages = Data()
         if captureErrors {
             close(fds[1]); fds[1] = -1
@@ -184,10 +202,10 @@ enum BuildFixtureWorkers {
         if fm.fileExists(atPath: path.path) { try fm.removeItem(at: path) }
     }
 
-    private static func resolveEffectiveSources(_ sources: [URL], overrides: [String: URL]) throws -> [URL] {
+    static func resolveEffectiveSources(_ sources: [URL], overrides: [String: URL]) throws -> [URL] {
         var effective = sources
         for (name, replacement) in overrides.sorted(by: { $0.key < $1.key }) {
-            let indices = effective.indices.filter { effective[$0].lastPathComponent == name }
+            let indices = sources.indices.filter { sources[$0].lastPathComponent == name }
             guard indices.count == 1 else {
                 throw BuildToolError("Expected one worker source named '\(name)', found \(indices.count)")
             }
@@ -220,20 +238,17 @@ enum BuildFixtureWorkers {
         }
 
         try fm.createDirectory(at: cache, withIntermediateDirectories: true)
-        let descriptor = open(cache.appendingPathComponent("lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o666)
-        guard descriptor >= 0 else { throw BuildToolError("Cannot open incremental Worker lock") }
+        let descriptor = try acquireLock(cache.appendingPathComponent("lock"))
         defer { close(descriptor) }
-        while flock(descriptor, LOCK_EX) != 0 {
-            if errno != EINTR { throw BuildToolError("Cannot acquire incremental Worker lock") }
-        }
         let source = try DirectWorkers.inputs(root: root, id: id)
         let effective = try resolveEffectiveSources(source.sources, overrides: sourceOverrides)
-        let stagedData = try effective.map { try Data(contentsOf: $0) }
+        let partition = try WorkerSDK.partition(root: root, sources: source.sources, effective: effective)
+        let stagedData = try partition.worker.map { try Data(contentsOf: $0.source) }
         // Stage sources at stable cache-local paths so debug --source-override
         // variants reuse the validated incremental object graph and only
         // recompile the overridden file(s) and their compiler-tracked dependents.
         let stagedRoot = cache.appendingPathComponent("sources")
-        let stagedFiles = source.sources.map { stagedRoot.appendingPathComponent(stagedRelativePath(for: $0, under: root)) }
+        let stagedFiles = partition.worker.map { stagedRoot.appendingPathComponent(stagedRelativePath(for: $0.owner, under: root)) }
         guard Set(stagedFiles).count == stagedFiles.count else { throw BuildToolError("Worker staged filenames collide") }
         let generated = cache.appendingPathComponent("WorkerBinding.swift")
         let files = stagedFiles + [generated]
@@ -245,14 +260,19 @@ enum BuildFixtureWorkers {
         #if os(macOS)
         let minimum = try MGTBuildManifest.workerPlatform(manifest).minimumMacOS
         let sdk = try DirectWorkers.macOSSDK()
-        let linkFlags = ["-target", "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)", "-sdk", sdk]
+        let linkFlags = ["-sdk", sdk, "-target", "\(BuildIO.hostArchitecture)-apple-macosx\(minimum)"]
         #else
         let sdk: String? = nil
         let linkFlags: [String] = []
         #endif
-        let flags = DirectWorkers.baseFlags(root: root) + optimization + moduleCache + linkFlags
+        let context = try compilerConfiguration(root: root, command: "swiftc", sdk: sdk)
+        let sdkProduct = try WorkerSDK.build(
+            root: root, partition: partition, cache: WorkerSDK.sharedCache ?? scratch.appendingPathComponent("sdk"),
+            compiler: "swiftc", sdk: sdk, context: context, platform: linkFlags, optimization: optimization
+        )
+        let flags = DirectWorkers.baseFlags(root: root) + optimization + moduleCache + linkFlags + sdkProduct.imports
             + ["-incremental", "-enable-batch-mode", "-j", "4", "-c"]
-        let config = try configuration(root: root, flags: flags, declarations: declarations)
+        let config = try configuration(context, flags: flags, declarations: declarations)
         let record = cache.appendingPathComponent("build.json")
         // Old or interrupted records are cache misses, never trusted artifacts.
         let previous = (try? JSONDecoder().decode(Record.self, from: Data(contentsOf: record)))
@@ -265,7 +285,7 @@ enum BuildFixtureWorkers {
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try writeChanged(data, to: target)
         }
-        try writeChanged(Data(source.binding.utf8), to: generated)
+        try writeChanged(Data((source.binding + workerSDKImports).utf8), to: generated)
         let inputs = try hashes(files)
         let oldHashes = Dictionary(uniqueKeysWithValues: (previous?.inputs ?? []).map { ($0.path, $0.hash) })
         let changed = Set(inputs.filter { oldHashes[$0.path] != $0.hash }.map(\.path))
@@ -296,16 +316,19 @@ enum BuildFixtureWorkers {
         var linkTime = 0.0
         if linked {
             let start = clock()
-            let (status, _) = try swiftc(linkFlags + paths.map(\.path) + ["-o", candidate.path], sdk: sdk)
+            let (status, _) = try swiftc(linkFlags + paths.map(\.path) + sdkProduct.link + ["-o", candidate.path], sdk: sdk)
             guard status == 0 else { throw BuildToolError("Swift Worker link failed (\(status))") }
             linkTime = clock() - start
         }
         let binary = try hash(linked ? candidate : output)
         let current = try DirectWorkers.inputs(root: root, id: id)
         let currentEffective = try resolveEffectiveSources(current.sources, overrides: sourceOverrides)
+        let currentPartition = try WorkerSDK.partition(root: root, sources: current.sources, effective: currentEffective)
+        let currentContext = try compilerConfiguration(root: root, command: "swiftc", sdk: sdk)
         guard current.sources == source.sources, current.binding == source.binding,
-              try configuration(root: root, flags: flags, declarations: declarations) == config,
-              try hashes(currentEffective).map(\.hash) == inputs.dropLast().map(\.hash),
+              try configuration(currentContext, flags: flags, declarations: declarations) == config,
+              try hashes(currentPartition.sdk.map(\.source)).map(\.hash) == sdkProduct.inputHashes,
+              try hashes(currentPartition.worker.map(\.source)).map(\.hash) == inputs.dropLast().map(\.hash),
               try hashes(files) == inputs else {
             throw BuildToolError("Worker inputs changed during the build; run it again.")
         }
@@ -328,7 +351,7 @@ enum BuildFixtureWorkers {
         try BuildIO.publishWorkerFile(replica, requested)
         print(String(decoding: try json([
             "worker": output.path, "cache": cache.path, "action": cold ? "cold" : !compiled.isEmpty ? "incremental" : linked ? "relink" : "no-op",
-            "compiled": compiled, "linked": linked, "compile_seconds": compileTime,
+            "compiled": compiled, "sdk_compiled": sdkProduct.compiled, "linked": linked, "compile_seconds": compileTime,
             "link_seconds": linkTime, "runnable_seconds": clock() - start,
         ]), as: UTF8.self))
     }

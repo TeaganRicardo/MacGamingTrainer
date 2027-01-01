@@ -17,6 +17,14 @@ enum MGTProductInputPaths {
         "Sources/Core/Save/TrainerSaveRequest.swift",
     ]
     static let backendSources = "Sources/Backend"
+    static let workerSDKSources = [
+        storageJSON, storageFiles,
+        "Sources/Backend/State/BackendLogTail.swift",
+        "Sources/Backend/State/SteamBundleInstall.swift",
+        "Sources/Core/Runtime/TrainerTargetExecutable.swift",
+        "Sources/Backend/Mailbox/LuaLiteral.swift",
+        "Sources/Backend/State/AtomicFilePublication.swift",
+    ]
 
     /// Match the installed top-level filename. Pack paths can contain
     /// redundant slashes or dot components, and sources can be aliases.
@@ -88,7 +96,7 @@ enum MGTProductInputPaths {
     }
 
     /// SwiftPM must declare precisely the files the generator will copy.
-    /// The private storage module compiles its two sources directly.
+    /// The shared Worker SDK compiles its sources directly.
     static func swiftPMWorkerSources(_ rawRoot: URL) throws -> [URL] {
         let root = rawRoot.standardizedFileURL.resolvingSymlinksInPath()
         let backend = try sourceFiles(root: root, directory: root.appendingPathComponent(backendSources)) { args in
@@ -96,7 +104,7 @@ enum MGTProductInputPaths {
             guard status == 0 else { throw BuildToolError("Cannot list indexed backend sources") }
             return output
         }
-        let storage = [storageJSON, storageFiles].map { root.appendingPathComponent($0) }
+        let sdk = Set(workerSDKSources.map { root.appendingPathComponent($0) })
         let core = workerCoreSources.map { root.appendingPathComponent($0) }
         var names = Set(["WorkerBinding.swift"])
         return try (core + backend).filter { url in
@@ -104,7 +112,7 @@ enum MGTProductInputPaths {
             guard names.insert(url.lastPathComponent).inserted else {
                 throw BuildToolError("Duplicate Swift worker filename: \(url.lastPathComponent)")
             }
-            return !storage.contains(url)
+            return !sdk.contains(url)
         }
     }
 }

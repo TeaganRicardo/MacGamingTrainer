@@ -5,7 +5,7 @@ import Foundation
 
 /// Shared event-driven `O_EVTONLY` directory/file log tailer for observing
 /// target lifecycle events without process polling.
-final class BackendLogTail<Event: Sendable> {
+package final class BackendLogTail<Event: Sendable> {
     private struct FileMetadata {
         let identity: UInt64?
         let size: UInt64
@@ -54,7 +54,7 @@ final class BackendLogTail<Event: Sendable> {
     private var cursorHasher = SHA256()
     private var lineBuffer = Data()
 
-    init(
+    package init(
         queueLabel: String,
         directoryURL: URL,
         logFileName: String,
@@ -85,14 +85,14 @@ final class BackendLogTail<Event: Sendable> {
         }
     }
 
-    var canObserveLifecycle: Bool {
+    package var canObserveLifecycle: Bool {
         queue.sync {
             if targetRunning == true { return directorySource != nil || fileSource != nil }
             return FileManager.default.fileExists(atPath: directoryURL.path)
         }
     }
 
-    func start() {
+    package func start() {
         let epoch = deliveryEpoch
         queue.async { [weak self] in
             guard let self else { return }
@@ -101,14 +101,14 @@ final class BackendLogTail<Event: Sendable> {
         }
     }
 
-    func stop() {
+    package func stop() {
         deliveryEpoch = UUID()
         queue.async { [weak self] in self?.stopLocked() }
     }
 
     /// Host process replacement retires queued delivery before a new cursor is installed.
     @discardableResult
-    func targetLifetimeChanged(running: Bool, seedCurrentPID: Int32? = nil,
+    package func targetLifetimeChanged(running: Bool, seedCurrentPID: Int32? = nil,
                                seedFinalEvents: (() -> [Event])? = nil) -> [Event] {
         deliveryEpoch = UUID()
         let epoch = deliveryEpoch
@@ -459,7 +459,7 @@ final class BackendLogTail<Event: Sendable> {
 
     /// Inspect complete historical lines newest-first for a conservative
     /// startup scene. All log file IO remains in the reusable backend tailer.
-    static func newestCompleteLines(url: URL, visit: (String) -> Bool) {
+    package static func newestCompleteLines(url: URL, visit: (String) -> Bool) {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
               var end = data.lastIndex(of: 10) else { return }
         let lower = max(data.startIndex, end - 2 * 1024 * 1024)
@@ -524,7 +524,7 @@ final class BackendLogTail<Event: Sendable> {
         return LifetimeSnapshot(identity: identity, data: data)
     }
 
-    static func currentLifetimeLines(url: URL, pid: Int32?) -> [String]? {
+    package static func currentLifetimeLines(url: URL, pid: Int32?) -> [String]? {
         guard let pid, let data = currentLifetimeSnapshot(url: url, pid: pid)?.data,
               let end = data.lastIndex(of: 10) else { return nil }
         return String(decoding: data[...end], as: UTF8.self).split(separator: "\n").map(String.init)
