@@ -1791,32 +1791,36 @@ struct Runner {
                     rootView: TrainerManagementGroups(
                         groups: TrainerManagementGroupSource(changes: ObservableObjectPublisher()) { catalog.groups })
                         .trainerTheme(.standard)
+                        .environmentObject(localization)
                 )
                 mgmtWindow.contentView = mgmtHost
                 mgmtWindow.orderBack(nil)
 
                 let allActions = catalog.groups.flatMap(\.actions)
-                waitWindow(mgmtHost, message: "management group buttons rendered") {
-                    allActions.allSatisfy { action in
-                        nativeAccessibilityControls(mgmtHost).contains {
-                            $0.role == "AXButton" && $0.identifier == "trainer.management.\(action.id)"
-                        }
+                let logIDs = ["log", "logHistory", "clearLogs"]
+                let maintenance = catalog.groups.first { $0.id == "maintenance" }!
+                check(maintenance.actions.filter { logIDs.contains($0.id) }.map(\.id) == logIDs
+                      && logIDs.allSatisfy { maintenance.pageTargetID(for: $0) == "management.log" },
+                      "log menu retired commands or lost their shared page target")
+                let pageActions = allActions.filter { !logIDs.contains($0.id) }
+                func node(_ id: String) -> NativeAccessibilityControl? {
+                    nativeAccessibilityControls(mgmtHost).first {
+                        $0.identifier == "trainer.management.\(id)"
+                            && ($0.role == "AXButton" || $0.role == "AXMenuButton")
                     }
                 }
-                for action in allActions {
-                    let ctrl = nativeAccessibilityControls(mgmtHost).first {
-                        $0.role == "AXButton" && $0.identifier == "trainer.management.\(action.id)"
-                    }!
+                waitWindow(mgmtHost, message: "management group buttons and compact log menu rendered") {
+                    pageActions.allSatisfy { node($0.id) != nil } && node("log")?.role == "AXMenuButton"
+                }
+                for action in pageActions {
+                    let ctrl = node(action.id)!
                     check(ctrl.label == action.title && ctrl.enabled == action.isEnabled,
                           "rendered management action \(action.id) label/enabled mismatch: label=\(String(describing: ctrl.label)) expected=\(action.title)")
                 }
-                let maintenanceIDs = ["log", "diagnostics", "logHistory", "clearLogs", "prepareSigning", "restoreSigning"]
-                func maintenanceFrames() -> [NSRect] {
-                    let nodes = nativeAccessibilityControls(mgmtHost)
-                    return maintenanceIDs.compactMap { id in
-                        nodes.first { $0.role == "AXButton" && $0.identifier == "trainer.management.\(id)" }?.frame
-                    }
-                }
+                check(node("logHistory") == nil && node("clearLogs") == nil,
+                      "low-frequency log actions are still separate page buttons")
+                let maintenanceIDs = ["log", "diagnostics", "prepareSigning", "restoreSigning"]
+                func maintenanceFrames() -> [NSRect] { maintenanceIDs.compactMap { node($0)?.frame } }
                 func sameRow(_ first: NSRect, _ second: NSRect) -> Bool {
                     abs(first.midY - second.midY) < 2
                 }
@@ -1832,12 +1836,44 @@ struct Runner {
                 let narrow = maintenanceFrames()
                 check(sameRow(narrow[0], narrow[1]),
                       "narrow maintenance stacked actions that still fit together in \(language): \(narrow)")
+                check(sameRow(node("refreshStatus")!.frame, node("disableAll")!.frame),
+                      "frequent connection and Disable All controls no longer share the first row")
                 check(zip(wide, narrow).allSatisfy { abs($0.width - $1.width) < 2 },
                       "narrow maintenance compressed button labels in \(language): \(narrow)")
                 for (first, second) in zip(narrow, narrow.dropFirst()) {
                     check(sameRow(first, second) ? first.maxX <= second.minX : first.minY >= second.maxY,
                           "maintenance controls overlapped or changed order in \(language): \(narrow)")
                 }
+
+                // Exercise the actual merged native menu, not replacement model handlers.
+                func popup(_ view: NSView) -> NSPopUpButton? {
+                    if let popup = view as? NSPopUpButton { return popup }
+                    return view.subviews.lazy.compactMap(popup).first
+                }
+                mgmtWindow.makeKeyAndOrderFront(nil)
+                guard let logs = popup(mgmtHost), let menu = logs.menu else { fail("missing native Logs menu") }
+                for kind in [TrainerManagementAction.Common.log, .logHistory, .clearLogs] {
+                    let itemTitle = localization.localized(kind.titleKey)
+                    var used = false
+                    let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: menu, queue: .main) { notification in
+                        MainActor.assumeIsolated {
+                            guard let tracking = notification.object as? NSMenu else { return }
+                            RunLoop.main.perform(inModes: [.eventTracking]) {
+                                MainActor.assumeIsolated {
+                                    defer { tracking.cancelTrackingWithoutAnimation() }
+                                    guard let index = tracking.items.firstIndex(where: { $0.title == itemTitle }) else { return }
+                                    tracking.performActionForItem(at: index)
+                                    used = true
+                                }
+                            }
+                        }
+                    }
+                    logs.performClick(nil)
+                    NotificationCenter.default.removeObserver(observer)
+                    check(used, "could not invoke native log menu action")
+                }
+                check(fired == logIDs, "log menu action routing changed: \(fired)")
+                fired.removeAll()
 
                 let mgmtSaveBtn = nativeAccessibilityControls(mgmtHost).first {
                     $0.role == "AXButton" && $0.identifier == "trainer.management.saveManagement"

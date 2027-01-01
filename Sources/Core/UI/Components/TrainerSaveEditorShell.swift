@@ -35,9 +35,15 @@ package struct TrainerSaveEditorWindowHeader: View {
     let doneTitle: String
     let doneEnabled: Bool
     let onRefresh: (() -> Void)?
+    let backupTitle: String?
+    let backupEnabled: Bool
+    let onBackups: (() -> Void)?
     let onDone: () -> Void
 
-    package init(title: String, subtitle: String? = nil, busy: Bool, refreshTitle: String?, refreshEnabled: Bool, doneTitle: String, doneEnabled: Bool, onRefresh: (() -> Void)?, onDone: @escaping () -> Void) {
+    package init(title: String, subtitle: String? = nil, busy: Bool, refreshTitle: String?, refreshEnabled: Bool,
+                 doneTitle: String, doneEnabled: Bool, onRefresh: (() -> Void)?,
+                 backupTitle: String? = nil, backupEnabled: Bool = false, onBackups: (() -> Void)? = nil,
+                 onDone: @escaping () -> Void) {
         self.title = title
         self.subtitle = subtitle
         self.busy = busy
@@ -46,6 +52,9 @@ package struct TrainerSaveEditorWindowHeader: View {
         self.doneTitle = doneTitle
         self.doneEnabled = doneEnabled
         self.onRefresh = onRefresh
+        self.backupTitle = backupTitle
+        self.backupEnabled = backupEnabled
+        self.onBackups = onBackups
         self.onDone = onDone
     }
 
@@ -64,6 +73,14 @@ package struct TrainerSaveEditorWindowHeader: View {
                 TrainerLoadingIndicator()
             }
             Spacer()
+            if let backupTitle, let onBackups {
+                Button(action: onBackups) {
+                    Label(backupTitle, trainerIcon: TrainerSemanticIcon.Tool.saveManagement)
+                }
+                .disabled(!backupEnabled)
+                .accessibilityIdentifier("trainer.save.openManagement")
+                .trainerTextEditingCancelRegion(protectsDrafts)
+            }
             if let refreshTitle, let onRefresh {
                 Button(action: onRefresh) {
                     TrainerGlyph(.refresh)

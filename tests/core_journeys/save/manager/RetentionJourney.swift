@@ -636,6 +636,29 @@ enum RetentionJourney {
             wait("inventory observation did not complete") { !model.busy }
             host.layoutSubtreeIfNeeded()
         }
+        // External editor navigation is non-destructive, byte-exact and
+        // scrolls the existing history to a real, previously offscreen row.
+        let revealID = "backup-caf\u{e9}"
+        let history = (0..<20).map { ["id": "nav-\($0)", "name": "History \($0)", "valid": true] as [String: Any] }
+        observe(["snapshots": history + [["id": revealID, "name": "Requested backup", "valid": true]]])
+        let beforeRevealWrites = requests("core.save.restore", log: log).count + requests("core.save.delete", log: log).count
+        let beforeRevealReads = requests("core.save.list", log: log).count
+        model.requestReveal(snapshotID: revealID.decomposedStringWithCanonicalMapping)
+        wait("wrong Unicode spelling reported as missing") {
+            hasText(host, localization.localized("host.save.backupNotFound", arguments: [revealID.decomposedStringWithCanonicalMapping]))
+        }
+        model.requestReveal(snapshotID: revealID)
+        wait("requested history row did not scroll into view") {
+            guard let row = nativeAccessibilityControls(host).first(where: { $0.identifier == selectionPrefix + revealID }) else { return false }
+            return host.bounds.intersects(hostRect(row, in: host, window: window))
+                && !row.selected && !hasText(host, localization.localized("host.selectedCount", arguments: ["1"]))
+        }
+        check(model.revealRequest?.byteID == Data(revealID.utf8) && window.attachedSheet == nil
+                && requests("core.save.restore", log: log).count + requests("core.save.delete", log: log).count == beforeRevealWrites
+                && requests("core.save.list", log: log).count == beforeRevealReads,
+              "navigating to a backup selected/restored it or sent an unnecessary command")
+        model.requestReveal(snapshotID: nil)
+
         // A backup can disappear and reappear with the same displayed
         // metadata while a native Restore or Delete confirmation is open.
         let returned: [String: Any] = ["snapshots": [["id": "snap-returned", "name": "Returned", "valid": true]]]
@@ -873,6 +896,16 @@ enum RetentionJourney {
         }
         let manager = NSApp.windows.first { $0.title == saveMgmtTitle && supportedContext.toolWindows.owns($0) }!
         let content = manager.contentView!
+        let ownerAction = supportedContext.toolWindows.actions(localization: localization, theme: .standard).saveManagement
+        check(ownerAction?.canOpen() == true, "Save Editor cannot reach its own game's manager")
+        let expectedBackup = supportedContext.saveManager.snapshots[0]
+        ownerAction?.open(expectedBackup.id)
+        wait("owner navigation did not reuse its Save Management window") {
+            supportedContext.saveManager.revealRequest?.byteID == expectedBackup.byteID
+                && manager.isVisible && supportedContext.toolWindows.owns(manager)
+        }
+        check(requests("core.save.list", log: log).count == listsBeforeOpen + 1 && manager.attachedSheet == nil,
+              "context navigation reopened or altered the existing manager")
         let size = NSSize(width: 780, height: 740)
         manager.setContentSize(size)
         let selectionControl = nativeAccessibilityControls(content).first { $0.identifier?.hasPrefix(selectionPrefix) == true }

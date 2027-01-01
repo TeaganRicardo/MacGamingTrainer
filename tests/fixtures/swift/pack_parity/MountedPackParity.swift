@@ -653,7 +653,10 @@ extension MountedPackParity {
             precondition(search.search(localization.string(action.searchTitleKey!, language: alternate), localization)
                 .contains { $0.id == result.id })
             search.query.wrappedValue = result.title
-            search.reveal(result, navigate: { section, target, _ in precondition(section == "management" && target == result.id) })
+            let group = context.managementGroups(localization: localization).first { $0.actions.contains(where: { $0.id == action.id }) }!
+            let expectedTarget = group.pageTargetID(for: action.id)
+            precondition(result.targetID == expectedTarget)
+            search.reveal(result, navigate: { section, target, _ in precondition(section == "management" && target == expectedTarget) })
             precondition(search.query.wrappedValue.isEmpty && context.model.state == baseline && !context.session.currentStatus.busy)
         }
     }
