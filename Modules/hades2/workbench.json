@@ -2283,7 +2283,7 @@
                 {
                   "kind": "choice",
                   "id": "olympianReward",
-                  "title": "hades2.spawn.rewardChoice",
+                  "title": "hades2.spawn.exactTarget",
                   "param": "selection"
                 }
               ],
@@ -2310,7 +2310,7 @@
                 {
                   "kind": "choice",
                   "id": "pickupReward",
-                  "title": "hades2.spawn.rewardChoice",
+                  "title": "hades2.spawn.exactTarget",
                   "param": "selection"
                 }
               ],
@@ -2337,7 +2337,7 @@
                 {
                   "kind": "choice",
                   "id": "specialReward",
-                  "title": "hades2.spawn.rewardChoice",
+                  "title": "hades2.spawn.exactTarget",
                   "param": "selection"
                 }
               ],
