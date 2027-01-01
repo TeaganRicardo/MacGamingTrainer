@@ -25,8 +25,8 @@ extension [WorkbenchState.Choice] {
 @MainActor @Observable
 final class TrainerPackPickerReadout {
     struct Key: Hashable {
-        let row: String
-        let input: String?
+        let row: GamePackWorkbench.Row
+        let input: GamePackWorkbench.Input?
     }
 
     struct Owner: Hashable {
@@ -48,6 +48,7 @@ final class TrainerPackPickerReadout {
 
     private(set) var value: Value
     @ObservationIgnored private let read: @MainActor () -> Value
+    @ObservationIgnored private var isStale = false
 
     init(read: @escaping @MainActor () -> Value) {
         self.read = read
@@ -55,11 +56,19 @@ final class TrainerPackPickerReadout {
         refresh()
     }
 
+    /// Resolves what changed since the last reading, if anything did.
+    func settle() {
+        if isStale { refresh() }
+    }
+
     private func refresh() {
+        isStale = false
         let next = withObservationTracking(read) { [weak self] in
-            // Observation callbacks precede the mutation. Resolve the final
-            // model state after the receipt or local selection has settled.
-            DispatchQueue.main.async { self?.refresh() }
+            // Observation callbacks precede the mutation. The model settles its
+            // readouts at the end of a report or a local pick, so that a menu
+            // never waits for its new owner. Other changes settle on the next turn.
+            MainActor.assumeIsolated { self?.isStale = true }
+            DispatchQueue.main.async { self?.settle() }
         }
         if value != next { value = next }
     }
@@ -175,7 +184,7 @@ extension TrainerPackModel {
         for row in rows {
             for input in row.inputs where input.kind == .choice {
                 let parents = pickerParents(input, in: row)
-                if !parents.isEmpty { owners[.init(row: row.id, input: input.id)] = parents }
+                if !parents.isEmpty { owners[.init(row: row, input: input)] = parents }
             }
         }
         return owners
@@ -184,7 +193,7 @@ extension TrainerPackModel {
     func retireChangedPickerParents(_ previous: [TrainerPackPickerReadout.Key: [Data?]], in rows: [Row]) {
         let current = pickerParentOwners(in: rows)
         for key in Set(previous.keys).union(current.keys) where previous[key] != current[key] {
-            choiceMenuRevisions.advance(key.input!)
+            choiceMenuRevisions.advance(key.input!.id)
         }
     }
 
@@ -216,18 +225,24 @@ extension TrainerPackModel {
             let inputs: [Input?]
             if row.kind == .select { inputs = [nil] }
             else { inputs = row.inputs.filter { $0.kind == .choice }.map(Optional.some) }
-            for input in inputs {
-                let key = TrainerPackPickerReadout.Key(row: row.id, input: input?.id)
-                pickerReadouts[key] = TrainerPackPickerReadout { [weak self] in
-                    self?.pickerValue(row, input: input)
-                        ?? .init(owner: .init(row: row.id, input: input?.id, generation: 0, parents: []), choice: nil, hasChoices: false, canChoose: false, reason: nil)
-                }
-            }
+            for input in inputs { _ = pickerReadout(row, input: input) }
         }
     }
 
+    /// Every declared picker has one from the start. A view can also draw a row that the pack doesn't declare.
     func pickerReadout(_ row: Row, input: Input?) -> TrainerPackPickerReadout {
-        pickerReadouts[.init(row: row.id, input: input?.id)]!
+        let key = TrainerPackPickerReadout.Key(row: row, input: input)
+        if let known = pickerReadouts[key] { return known }
+        let readout = TrainerPackPickerReadout { [weak self] in
+            self?.pickerValue(row, input: input)
+                ?? .init(owner: .init(row: row.id, input: input?.id, generation: 0, parents: []), choice: nil, hasChoices: false, canChoose: false, reason: nil)
+        }
+        pickerReadouts[key] = readout
+        return readout
+    }
+
+    func settlePickers() {
+        for readout in pickerReadouts.values { readout.settle() }
     }
 
     /// A closed projection can lag a receipt by one main-queue turn. Validate
@@ -562,7 +577,10 @@ extension TrainerPackModel {
         guard generation == inputGeneration(input, in: row), canChoose(input, in: row),
               choices(input, in: row).contains(where: { $0.identity == identity && $0.isEnabled }) else { return }
         let parentOwners = pickerParentOwners(in: declaredRows)
-        defer { retireChangedPickerParents(parentOwners, in: declaredRows) }
+        defer {
+            retireChangedPickerParents(parentOwners, in: declaredRows)
+            settlePickers()
+        }
         activateSettings(for: row)
         let choice = identity.id
         let editor = workbench.editors.first { $0.inputs.contains(where: { $0.id == input.id }) }
@@ -638,6 +656,7 @@ extension TrainerPackModel {
         findChoices()
         retireChangedEditorScopes(scopes)
         retireChangedPickerParents(parentOwners, in: declaredRows)
+        settlePickers()
     }
 
     /// The Worker's list or the search changed.

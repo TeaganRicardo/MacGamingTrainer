@@ -1287,6 +1287,11 @@ private func verifyDeclaredPickerOwner() {
         ]
         model.applyBackendPayload(["workbench": ["connected": false, "controls": controls]])
         check(model.state != nil, "invalid declared picker report")
+        // A menu that opens now must already have the reported owner.
+        for (row, input) in [(row, grade), (row, quality), (legacy, reward)] {
+            let shown = model.pickerReadout(row, input: input).value
+            check(shown == model.pickerValue(row, input: input), "the closed \(input.id) picker waited for another turn after its report")
+        }
     }
     report("Second")
     let host = NSHostingView(rootView: TrainerPackView(model: model).trainerTheme(.standard).environmentObject(strings))

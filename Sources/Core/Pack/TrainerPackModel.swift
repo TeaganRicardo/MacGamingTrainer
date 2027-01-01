@@ -1074,6 +1074,7 @@ final class TrainerPackModel: TrainerHostModel {
 
     private func applyBackendPayload(_ payload: [String: Any], currentResourceReadings: Bool,
                                      acceptingMetricGrants: Bool = false) {
+        defer { settlePickers() }
         acceptedWorkbenchReceiptID = nil
         // A successful replacement will publish its final eligibility when
         // validation completes. Never publish a transient loss in between.
