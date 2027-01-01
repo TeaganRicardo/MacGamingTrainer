@@ -4,6 +4,7 @@ import AppKit
 import Foundation
 import Combine
 import SwiftUI
+import Synchronization
 import TrainerCore
 
 private func fail(_ message: String) -> Never {
@@ -716,8 +717,41 @@ enum LifecycleJourney {
             if receiptSession.currentStatus.backendAvailable || !context.canOpenSaveManagementFromHost {
                 fail("a lost worker hid the unconfirmed write")
             }
+            // With the Worker stopped, only the first and last unknown writes
+            // change the Host hold or its management permission. The manager
+            // itself must keep all individual receipts.
+            let localization = TrainerLocalizationStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+            let management = context.managementSource(localization: localization)
+            guard waitUntil(1, { management.allows(.saveManagement) }) else {
+                fail("the published Save Management permission lost the outstanding write")
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            var lifecycleNotifications = 0
+            let lifecycleWitness = context.lifecycleChanges.sink { lifecycleNotifications += 1 }
+            defer { lifecycleWitness.cancel() }
+            let permissionChanged = Mutex(false)
+            withObservationTracking {
+                _ = context.canOpenSaveManagementFromHost
+            } onChange: {
+                permissionChanged.withLock { $0 = true }
+            }
+            let extra = UUID()
+            receipts.recordUnconfirmedWrite(id: extra, operation: "host.save.operation.create")
+            guard receipts.unconfirmedWrites.count == 2, receipts.hasUnconfirmedWrites else {
+                fail("a second unknown receipt was not retained")
+            }
+            receipts.acknowledgeUnconfirmedWrite(id: extra)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            guard lifecycleNotifications == 0, !permissionChanged.withLock({ $0 }),
+                  management.allows(.saveManagement), receipts.unconfirmedWrites.count == 1 else {
+                fail("an interior receipt change reached the Host or hid its management action")
+            }
             receipts.acknowledgeUnconfirmedWrite(id: receipts.unconfirmedWrites[0].id)
-            if context.canOpenSaveManagementFromHost { fail("Save Management opened without a worker or a warning") }
+            guard !context.canOpenSaveManagementFromHost, !receipts.hasUnconfirmedWrites,
+                  waitUntil(1, { lifecycleNotifications > 0 && !management.allows(.saveManagement) }),
+                  permissionChanged.withLock({ $0 }) else {
+                fail("the last receipt did not retire the published Save Management permission")
+            }
         }
 
         model.backup()

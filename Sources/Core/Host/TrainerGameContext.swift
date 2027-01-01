@@ -431,7 +431,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         // An unconfirmed write can be cleared without the Worker. Otherwise one that
         // no longer starts could never give way to its update.
         let status = backendStatus
-        if !terminationRequested, !status.busy, !saveManager.unconfirmedWrites.isEmpty { return nil }
+        if !terminationRequested, !status.busy, saveManager.hasUnconfirmedWrites { return nil }
         if !status.backendAvailable { return .init(key: "host.backend.error.unavailable") }
         if !status.protocolCompatible { return .init(key: "host.backend.error.protocolMismatch") }
         if terminationRequested || !hostModel.canAcceptManagementActionsFromHost {
@@ -594,7 +594,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     /// change of the game for the player to clear the last unconfirmed write.
     private func trackSaveManager() {
         withObservationTracking {
-            _ = (saveManager.busy, saveManager.unconfirmedWrites)
+            _ = (saveManager.busy, saveManager.hasUnconfirmedWrites)
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
@@ -984,7 +984,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
         guard let game = contexts.first(where: { $0.id == id }) else { return nil }
         if game.runningTargetNeedsRestart { return .targetRestartRequired }
         if game.hostModel.connected { return .connected }
-        if !game.saveManager.unconfirmedWrites.isEmpty { return .saveUnconfirmed }
+        if game.saveManager.hasUnconfirmedWrites { return .saveUnconfirmed }
         if game.toolWindows.hasOpenWindows { return .toolWindow }
         if !game.canTerminate || game.services.launch.isPending { return .busy }
         // The Host window and its sheets show the selected game's page. A tool
@@ -1038,7 +1038,7 @@ package final class TrainerApplicationCoordinator: @MainActor ObservableObject {
             if old.hostModel.connected { return .connected }
             // The next version would not know that the game is about to appear, and could open it again.
             // Nor would it know of a save write that the player still has to check.
-            return old.canTerminate && !old.services.launch.isPending && old.saveManager.unconfirmedWrites.isEmpty ? nil : .busy
+            return old.canTerminate && !old.services.launch.isPending && !old.saveManager.hasUnconfirmedWrites ? nil : .busy
         }
         if let refusal = stopRefusal() { completion(refusal); return }
         changingGames = true

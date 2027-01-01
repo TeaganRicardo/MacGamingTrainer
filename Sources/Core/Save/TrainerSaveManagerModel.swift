@@ -38,7 +38,14 @@ final class TrainerSaveManagerModel {
     private(set) var notice = ""
     private(set) var noticeArguments: [String] = []
     private(set) var observationWarning = ""
-    private(set) var unconfirmedWrites: [UnconfirmedWrite] = []
+    private(set) var unconfirmedWrites: [UnconfirmedWrite] = [] {
+        didSet {
+            let pending = !unconfirmedWrites.isEmpty
+            if hasUnconfirmedWrites != pending { hasUnconfirmedWrites = pending }
+        }
+    }
+    /// Host changes are blocked by the existence of a receipt, not its count.
+    private(set) var hasUnconfirmedWrites = false
 
     // A stale observation may remain visible while a listing fails. Only
     // unique, supported rows from a current listing can authorize backup changes.
