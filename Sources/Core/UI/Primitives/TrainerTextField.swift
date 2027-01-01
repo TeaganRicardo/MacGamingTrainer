@@ -424,25 +424,49 @@ package struct TrainerTextField: NSViewRepresentable {
             // field editor retain the exact text, including the edit baseline.
             let rounds = roundNumericReading && (view as? Field)?.validationMessage == nil
             let shown = rounds ? TrainerJSONNumericInput.readingText(stringValue) : stringValue
-            let width = (shown as NSString).size(withAttributes: [.font: font]).width
             if !rounds && cellSize.width <= frame.width {
                 super.drawInterior(withFrame: frame, in: view)
                 return
             }
-            let available = max(0, frame.width - 2 * inset)
-            let scale = min(1, max(TrainerTextField.minimumScale, available / max(1, width)))
-            let style = NSMutableParagraphStyle()
-            style.alignment = alignment
-            style.lineBreakMode = .byTruncatingTail
-            let text = NSAttributedString(string: shown, attributes: [
-                .font: NSFont(descriptor: font.fontDescriptor, size: font.pointSize * scale) ?? font,
-                .foregroundColor: isEnabled ? textColor ?? .labelColor : .disabledControlTextColor,
-                .paragraphStyle: style,
-            ])
-            let height = ceil(text.size().height)
-            text.draw(with: NSRect(x: frame.minX + inset, y: frame.midY - height / 2,
-                                   width: available, height: height),
-                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            // A scaled font can have different glyph advances from its source
+            // (optical sizing). Measure the actual run at each size, with one
+            // physical pixel to spare. Do not send a fitted line through a
+            // second layout engine that may round its width and truncate it.
+            let available = max(0, frame.width - 2 * inset - 1 / (view.window?.backingScaleFactor ?? 1))
+            let minimum = font.pointSize * TrainerTextField.minimumScale
+            let color = isEnabled ? textColor ?? .labelColor : .disabledControlTextColor
+            func line(_ value: String, size: CGFloat) -> NSAttributedString {
+                NSAttributedString(string: value, attributes: [
+                    .font: NSFont(descriptor: font.fontDescriptor, size: size) ?? font,
+                    .foregroundColor: color,
+                ])
+            }
+            var size = font.pointSize
+            var text = line(shown, size: size)
+            let width = text.size().width
+            if width > available {
+                size = max(minimum, size * available / width)
+                text = line(shown, size: size)
+                while text.size().width > available && size > minimum {
+                    size = max(minimum, size - 0.25)
+                    text = line(shown, size: size)
+                }
+            }
+            if text.size().width > available {
+                var shortened = shown[...]
+                repeat {
+                    shortened = shortened.dropLast()
+                    text = line(String(shortened) + "…", size: size)
+                } while text.size().width > available && !shortened.isEmpty
+                guard text.size().width <= available else { return }
+            }
+            let dimensions = text.size()
+            let x: CGFloat = switch alignment {
+                case .right: frame.maxX - inset - dimensions.width
+                case .center: frame.midX - dimensions.width / 2
+                default: frame.minX + inset
+            }
+            text.draw(at: NSPoint(x: x, y: frame.midY - dimensions.height / 2))
         }
     }
 
