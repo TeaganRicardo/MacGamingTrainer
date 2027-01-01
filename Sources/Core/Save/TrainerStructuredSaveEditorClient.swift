@@ -1,11 +1,12 @@
 import Combine
 import Foundation
+import Observation
 
 /// Owns the structured Save Editor workspace lifetime, reply validation,
 /// concurrency locks, abandoned open cleanup, and recovery/unknown-outcome state
 /// around `TrainerBackendSession`.
-@MainActor
-package final class TrainerStructuredSaveEditorClient: ObservableObject {
+@MainActor @Observable
+package final class TrainerStructuredSaveEditorClient {
     package enum LockKind: Equatable {
         case none
         case workspace
@@ -22,26 +23,45 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         package let outcomeUnknown: Bool
     }
 
-    @Published package private(set) var workspaceID: String?
-    @Published package private(set) var baselineGeneration: String?
-    @Published package private(set) var recoveryPath: String?
-    @Published package private(set) var recoveryUnresolved = false
-    @Published package private(set) var activeLocks: [UUID: RequestLock] = [:]
+    package private(set) var workspaceID: String?
+    package private(set) var baselineGeneration: String?
+    package private(set) var recoveryPath: String?
+    package private(set) var recoveryUnresolved = false
+
+    /// Every request changes this. Views read only the parts below.
+    @ObservationIgnored private var activeLocks: [UUID: RequestLock] = [:] {
+        didSet {
+            busy = !activeLocks.isEmpty
+            hasWorkspaceLock = activeLocks.values.contains(.workspace)
+            publishEntryLocks()
+            if activeLocks.isEmpty { settled.send() }
+        }
+    }
+    package private(set) var busy = false
+    package private(set) var hasWorkspaceLock = false
+    private var hasRetiredEntryLock = false
+    private let lockedEntries = TrainerKeyedFields<Data, Bool>()
+    /// No request of this editor is outstanding any more.
+    let settled = PassthroughSubject<Void, Never>()
 
     package let session: TrainerBackendSession
     package let requests = TrainerSaveEditorReplyCoordinator()
     private let connected: () -> Bool
-    private var lifecycleObserver: UUID?
+    @ObservationIgnored private var lifecycleObserver: UUID?
 
-    package var onLifecycleExpired: (() -> Void)?
+    @ObservationIgnored package var onLifecycleExpired: (() -> Void)?
 
-    package var busy: Bool { !activeLocks.isEmpty }
-
-    package var hasWorkspaceLock: Bool {
-        activeLocks.values.contains {
-            if case .workspace = $0 { return true }
-            return false
+    /// An older workspace's completion cannot grant an exemption to fields
+    /// in a replacement document, even if IDs repeat.
+    private func publishEntryLocks() {
+        var entries: [Data: Bool] = [:]
+        var retired = false
+        for case let .entry(id, workspace, baseline) in activeLocks.values {
+            if workspace == workspaceID, baseline == baselineGeneration { entries[Data(id.utf8)] = true }
+            else { retired = true }
         }
+        hasRetiredEntryLock = retired
+        lockedEntries.replace(with: entries)
     }
 
     package var documentCurrent: Bool {
@@ -49,7 +69,12 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     }
 
     package var documentBackendGeneration: UUID? { requests.documentBackendGeneration }
-    package var backendLifecycleID: UUID { session.lifecycleID }
+    package var backendLifecycleID: UUID {
+        // The session is not observed. Recovery can show a file list without
+        // an open document, and its controls depend on the Worker's lifetime.
+        _ = requests.backendGeneration
+        return session.lifecycleID
+    }
 
     package init(
         session: TrainerBackendSession,
@@ -60,12 +85,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         requests.observeBackendGeneration(session.lifecycleID)
         lifecycleObserver = session.observeLifecycle { [weak self] generation in
             guard let self else { return }
-            guard self.requests.observeBackendGeneration(generation) else {
-                // Recovery can show a file list without an open document.
-                // Its controls also depend on the current Worker lifetime.
-                self.objectWillChange.send()
-                return
-            }
+            guard self.requests.observeBackendGeneration(generation) else { return }
             self.activeLocks.removeAll()
             self.onLifecycleExpired?()
         }
@@ -85,19 +105,8 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
     }
 
     package func canEditEntry(_ entryID: String, baseline: String) -> Bool {
-        guard owns(baseline: baseline) else { return false }
-        return activeLocks.values.allSatisfy { lock in
-            switch lock {
-            case .workspace:
-                return false
-            case .entry(let identifier, let lockedWorkspace, let lockedBaseline):
-                // An older workspace's completion cannot grant an exemption
-                // to fields in a replacement document, even if IDs repeat.
-                return lockedWorkspace == workspaceID
-                    && lockedBaseline == baselineGeneration
-                    && !identifier.utf8.elementsEqual(entryID.utf8)
-            }
-        }
+        owns(baseline: baseline) && !hasWorkspaceLock && !hasRetiredEntryLock
+            && !lockedEntries.contains(Data(entryID.utf8))
     }
 
     @discardableResult
@@ -105,6 +114,7 @@ package final class TrainerStructuredSaveEditorClient: ObservableObject {
         let retiredQuery = requests.bind(workspaceID: workspaceID, baselineGeneration: baselineGeneration)
         self.workspaceID = workspaceID
         self.baselineGeneration = baselineGeneration
+        publishEntryLocks()
         return retiredQuery
     }
 

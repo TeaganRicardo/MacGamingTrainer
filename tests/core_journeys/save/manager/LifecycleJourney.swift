@@ -21,6 +21,32 @@ private func waitUntil(_ seconds: TimeInterval, _ predicate: @escaping () -> Boo
     return predicate()
 }
 
+/// Every change of `busy` as it happens. Observation tells before the change,
+/// and only about another value, so the next value is the other one.
+@MainActor
+private final class BusyWitness {
+    private let model: TrainerSaveManagerModel
+    private var changed: ((Bool) -> Void)?
+
+    init(_ model: TrainerSaveManagerModel, _ changed: @escaping (Bool) -> Void) {
+        self.model = model
+        self.changed = changed
+        follow()
+    }
+
+    private func follow() {
+        withObservationTracking { _ = model.busy } onChange: {
+            MainActor.assumeIsolated {
+                guard let changed = self.changed else { return }
+                changed(!self.model.busy)
+                self.follow()
+            }
+        }
+    }
+
+    func cancel() { changed = nil }
+}
+
 private final class StubHostModel: ObservableObject, TrainerHostModel {
     let connected = false
     let connectionStatus: TrainerConnectionStatus = .disconnected
@@ -175,7 +201,7 @@ enum LifecycleJourney {
         // Observe every published transition, including a transient idle
         // between replies that a timed sample of a cold Worker could miss.
         var idleBeforeBackup = false
-        let initialActivity = model.$busy.sink { busy in
+        let initialActivity = BusyWitness(model) { busy in
             if !busy && model.notice != "host.save.notice.created" { idleBeforeBackup = true }
         }
         guard waitUntil(8.0, { !model.busy }) else {
@@ -305,7 +331,7 @@ enum LifecycleJourney {
         var prematureIdle = false
         var trackingQueuedRequest = false
         var idleWhileQueued = false
-        let observation = model.$busy.sink { value in
+        let observation = BusyWitness(model) { value in
             if trackingDeleteChain && !value { prematureIdle = true }
             if trackingQueuedRequest && !value { idleWhileQueued = true }
         }

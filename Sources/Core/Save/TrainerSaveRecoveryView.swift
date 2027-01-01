@@ -1,7 +1,7 @@
 import SwiftUI
 
 package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: View {
-    @ObservedObject private var model: Model
+    private let model: Model
     @Binding private var showingRecovery: Bool
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme
@@ -183,7 +183,7 @@ package struct TrainerSaveRecoveryView<Model: TrainerRecoverableSaveDocument>: V
 }
 
 package struct TrainerSaveRecoveryBar<Model: TrainerRecoverableSaveDocument>: View {
-    @ObservedObject private var model: Model
+    private let model: Model
     @Binding private var showingRecovery: Bool
     @EnvironmentObject private var localization: TrainerLocalizationStore
     @Environment(\.trainerTheme) private var theme

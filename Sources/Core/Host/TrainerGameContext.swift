@@ -185,7 +185,10 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         previousConnected = model.connected
         if descriptor.supportsSaveManagement {
             toolWindows.makeSaveManagementAction = { [weak self] localization, theme in
-                .init(canOpen: { [weak self] in self?.canOpenSaveManagementFromHost == true },
+                // A view follows the published permission; `openSaveManagement` checks the live one.
+                .init(canOpen: { [weak self] in
+                          self?.managementSource(localization: localization).allows(.saveManagement) == true
+                      },
                       open: { [weak self] snapshotID in
                           self?.openSaveManagement(localization: localization, theme: theme, snapshotID: snapshotID)
                       })
@@ -228,15 +231,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
             guard self?.terminationRequested == false else { return }
             self?.connectionPolicy.targetActivated()
         }.store(in: &subscriptions)
-        // Save Manager data belongs to its tool window. Only its busy state
-        // affects Host termination and needs to update the Host.
-        saveManager.$busy.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.publishChanges()
-        }.store(in: &subscriptions)
-        // A change of the game can wait for the player to clear the last unconfirmed write.
-        saveManager.$unconfirmedWrites.map(\.isEmpty).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
-            self?.publishChanges()
-        }.store(in: &subscriptions)
+        trackSaveManager()
         // A change of the game can wait for its last tool window to close.
         toolWindows.$hasOpenWindows.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.publishChanges()
@@ -591,6 +586,20 @@ package class TrainerGameContext: ObservableObject, Identifiable {
                 self.trackHostState()
                 self.feedback.syncCurrentIssues()
                 self.modelChanged()
+            }
+        }
+    }
+
+    /// Save Manager data belongs to its tool window. Quit waits for its busy state, and a
+    /// change of the game for the player to clear the last unconfirmed write.
+    private func trackSaveManager() {
+        withObservationTracking {
+            _ = (saveManager.busy, saveManager.unconfirmedWrites)
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.trackSaveManager()
+                self.publishChanges()
             }
         }
     }

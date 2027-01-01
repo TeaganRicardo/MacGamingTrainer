@@ -2,6 +2,7 @@
 
 import AppKit
 import SwiftUI
+import Synchronization
 
 @MainActor
 @main struct OfflineEditor {
@@ -658,7 +659,7 @@ import SwiftUI
         let previous = model.fileMenuIdentity
         model.requestRead()
         opened(slot1)
-        precondition(previous.document != model.fileMenuIdentity.document && previous.review != model.fileMenuIdentity.review)
+        precondition(previous.document != model.fileMenuIdentity.document)
         beforeReopen()
         precondition(model.selectedSourceID == slot1 && !model.busy)
         fileMenu(root, readSource, localization.localized("host.saveEditor.chooseSource"))
@@ -699,6 +700,39 @@ import SwiftUI
 
         func editorControl(_ view: NSView, _ key: String) -> NativeAccessibilityControl? {
             namedNativeControl(view, role: "AXButton", name: localization.localized(key))
+        }
+        // A keystroke is its own row's. It leaves the other rows, the file
+        // menus, the review and the place of everything alone.
+        do {
+            func menus(_ view: NSView) -> [NSPopUpButton] {
+                ((view as? NSPopUpButton).map { [$0] } ?? []) + view.subviews.flatMap(menus)
+            }
+            func track(_ read: () -> Void) -> () -> Bool {
+                let told = Mutex(false)
+                withObservationTracking(read) { told.withLock { $0 = true } }
+                return { told.withLock { $0 } }
+            }
+            guard let amount = field(root), window.makeFirstResponder(amount), let typing = amount.currentEditor() as? NSTextView,
+                  let edited = model.rows.first(where: { $0.id == "amount" }),
+                  let neighbour = model.rows.first(where: { $0.id == "payload" }) else { fatalError("missing rows") }
+            typing.setSelectedRange(NSRange(location: 1, length: 0))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            let popups = menus(root), frames = popups.map { $0.convert($0.bounds, to: nil) } + [amount.convert(amount.bounds, to: nil)]
+            let others = track {
+                _ = (model.documentID, model.canEdit(neighbour), model.textDraft(neighbour), model.stagedEdit(neighbour), model.rows)
+                _ = (model.fileMenuIdentity, model.selectedSourceID, model.selectedTargetID, model.review, model.reviewIdentity)
+            }
+            let own = track { _ = model.textDraft(edited) }
+            typing.insertText("5", replacementRange: typing.selectedRange())
+            wait("The keystroke is not a draft") { model.textDraft(edited) == "152" && model.hasUnsavedDrafts }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            precondition(own() && !others(), "A keystroke reached another row, a file menu or the review")
+            precondition(amount.currentEditor() === typing && typing.string == "152" && typing.selectedRange().location == 2
+                         && zip(menus(root), popups).allSatisfy { $0 === $1 } && menus(root).count == popups.count
+                         && frames == popups.map { $0.convert($0.bounds, to: nil) } + [amount.convert(amount.bounds, to: nil)],
+                         "A keystroke replaced or moved a native control")
+            typing.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            wait("Escape kept the draft") { !model.hasUnsavedDrafts && amount.stringValue == "12" }
         }
         let note = editorControl(root, "host.saveEditor.detail")!
         let editPayload = editorControl(root, "host.saveEditor.editJson")!

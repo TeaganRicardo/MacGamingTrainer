@@ -2,6 +2,8 @@
 
 import AppKit
 import Foundation
+import SwiftUI
+import Synchronization
 import TrainerCore
 
 private func fail(_ message: String) -> Never {
@@ -251,6 +253,78 @@ enum BatchDeleteJourney {
             fail("invalid optional inventory erased a confirmed operation or permitted another deletion")
         }
         try checkQueue(model, respond: respond, list: list, log: log)
+        try list(["snapshots": (0..<12).map { backup("row\($0)") }])
+        checkOwnRows(model)
+    }
+
+    /// Typing a name, choosing another row and a new notice each stay where they belong.
+    @MainActor
+    private static func checkOwnRows(_ model: TrainerSaveManagerModel) {
+        let localization = TrainerLocalizationStore(defaults: InMemoryDefaults()), desk = TrainerSaveManagerDesk()
+        localization.language = .en
+        var closes = 0
+        let host = NSHostingView(rootView: TrainerSaveManagerView(model: model, desk: desk)
+            .environment(\.trainerCloseToolWindow, { closes += 1 })
+            .environmentObject(localization).trainerTheme(.standard))
+        let window = NSWindow(contentRect: NSRect(x: -12000, y: -12000, width: 830, height: 900),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.contentView = nil; window.close() }
+        func all<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+            ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
+        }
+        func track(_ row: TrainerSaveSnapshot) -> () -> Bool {
+            let told = Mutex(false)
+            withObservationTracking {
+                _ = (desk.isSelected(row.id), desk.rename(of: row), desk.name(of: row, language: .en),
+                     model.isCurrent(row), model.canRestore(row), model.canDelete(row.id), model.revealRequest)
+            } onChange: { told.withLock { $0 = true } }
+            return { told.withLock { $0 } }
+        }
+        let renamed = model.snapshots[1], chosen = model.snapshots[2], neighbour = model.snapshots[3]
+        desk.beginRename(renamed, in: model, language: .en)
+        // The editor takes the focus itself.
+        guard waitUntil(2, { all(NSTextField.self, in: host).contains { $0.isEditable && $0.currentEditor() != nil } }),
+              let field = all(NSTextField.self, in: host).first(where: \.isEditable),
+              let editor = field.currentEditor() as? NSTextView,
+              let history = all(NSScrollView.self, in: host).max(by: { ($0.documentView?.bounds.height ?? 0) < ($1.documentView?.bounds.height ?? 0) })
+        else { fail("the history did not open a name editor") }
+        history.contentView.scroll(to: NSPoint(x: 0, y: 30))
+        history.reflectScrolledClipView(history.contentView)
+        _ = waitUntil(0.1) { false }
+        let menus = all(NSPopUpButton.self, in: host), frame = field.convert(field.bounds, to: nil), top = history.contentView.bounds.minY
+        func settle(_ step: String, others quiet: () -> Bool) {
+            _ = waitUntil(0.1) { false }
+            // The lazy list may have loaded more rows. Those that it had stay.
+            let now = all(NSPopUpButton.self, in: host), kept = menus.allSatisfy { menu in now.contains { $0 === menu } }
+            guard !quiet(), kept, field.window === window, field.currentEditor() === editor, editor.string == "Bacxkup",
+                  editor.selectedRange() == NSRange(location: 4, length: 0), desk.rename?.text == "Bacxkup",
+                  history.contentView.bounds.minY == top else {
+                fail("\(step) reached another row: told \(quiet()), menus kept \(kept), text \(editor.string) at \(editor.selectedRange()), "
+                     + "editor kept \(field.currentEditor() === editor), place \(top) → \(history.contentView.bounds.minY)")
+            }
+        }
+        let typed = track(neighbour)
+        editor.setSelectedRange(NSRange(location: 3, length: 0))
+        editor.insertText("x", replacementRange: editor.selectedRange())
+        settle("typing a name", others: typed)
+        guard field.convert(field.bounds, to: nil) == frame else { fail("typing a name moved its field") }
+
+        let other = track(neighbour), own = track(chosen)
+        desk.select([chosen.id])
+        model.recordUnconfirmedWrite(id: UUID(), operation: "host.save.operation.rename")
+        guard waitUntil(2, { nativeAccessibilityControls(host).contains { $0.text == localization.localized("host.save.error.writeUnconfirmed") } }), own()
+        else { fail("the new notice or the chosen row is missing") }
+        settle("choosing a row or a notice", others: other)
+        func done() -> NativeAccessibilityControl? { namedNativeControl(host, role: "AXButton", name: localization.localized("host.done")) }
+        _ = done()?.press()
+        guard done()?.enabled == false, closes == 0 else { fail("Done closed the window over a name being typed") }
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        guard waitUntil(2, { desk.rename == nil && !desk.isRenaming }), !other(), closes == 0 else { fail("Escape did not end the rename alone") }
+        guard waitUntil(2, { done()?.enabled == true }), done()?.press() == true, waitUntil(2, { closes == 1 }) else { fail("Done did not close the window") }
+        model.acknowledgeUnconfirmedWrite(id: model.unconfirmedWrites[0].id)
     }
 
     @MainActor

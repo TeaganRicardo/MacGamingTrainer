@@ -95,6 +95,8 @@ A view observes only its own semantic projection; authoritative transaction data
 - Each section, control, list item and management action is its own view that reads its own part. Pass the model or source, not values read by the parent. Do not wrap a broad reader in `.equatable()`.
 - `TrainerGameContext.objectWillChange` means that the sidebar shows something else. `lifecycleChanges` means that work settled, for quit, updates, removal and permissions; no view follows it. Only `TrainerManagementGroupSource` resolves the management actions, outside any view; views follow its published list and one permission per action.
 - Search destinations are fixed for a query. Each result row reads its availability, which is resolved again on use.
+- Save windows follow the same rule. A section of the Save Editor observes the document, its own row and draft, the review or the files; a backup's row observes its own backup, selection and rename. A keystroke is not a new review: `closeRevision` only authorizes questions about unsaved work.
+- Observation compares text by canonical equivalence, so "é" and "e" with an accent are equal and do not notify. Publish an ID whose bytes matter by comparing its UTF-8, as `TrainerSaveEditorModel.selectedSourceID` does.
 - Drafts, disclosure, questions and navigation belong to the control, section or page that owns them, not to the report. Mark tokens, counters and caches that are not UI state `@ObservationIgnored`.
 
 Witness a new projection in the existing journeys: the same report again, and a change to a neighbour, must not reach its readers.
