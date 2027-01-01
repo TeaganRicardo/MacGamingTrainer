@@ -101,7 +101,7 @@ private struct TrainerDisclosureClipLayout: Layout {
 
     func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
                            subviews: Subviews, cache: inout ()) -> CGFloat? {
-        guard guide == .trainerContinuationHeight else { return nil }
+        guard guide == .trainerSharedRowHeight else { return nil }
         return subviews[0].dimensions(in: .init(width: bounds.width, height: nil))[explicit: guide]
     }
 }
