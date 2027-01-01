@@ -61,14 +61,14 @@ package struct TrainerPacksView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                TrainerPrimaryActionButton(title: localization.localized("host.done"), action: done)
+                TrainerPrimaryActionButton(title: localization.localized("host.done"), widthRole: .sheet, action: done)
             }
         }
         // Size short lists to their rows. On a laptop, let only the list
         // shrink so the warning, retry and dismissal stay on screen.
         .frame(maxHeight: 650)
         .fixedSize(horizontal: false, vertical: true)
-        .trainerSheetDoneGestures(perform: done)
+        .trainerSheetKeyboard(onReturn: done, onEscape: done)
         .dropDestination(for: URL.self) { urls, _ in
             guard active, !urls.isEmpty else { return false }
             library.install(urls)

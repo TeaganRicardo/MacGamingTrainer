@@ -104,10 +104,12 @@ struct TrainerFeedbackDetails: View {
             }
             .frame(maxHeight: 320)
             HStack {
-                Button(localization.localized("host.viewLog"), action: onOpenLog)
+                TrainerSecondaryActionButton(title: localization.localized("host.viewLog"), widthRole: .sheet,
+                                             action: onOpenLog)
                 Spacer()
-                Button(localization.localized("host.feedback.closeDetails"), action: onClose)
-                     .keyboardShortcut(.defaultAction)
+                TrainerPrimaryActionButton(title: localization.localized("host.feedback.closeDetails"), widthRole: .sheet,
+                                           action: onClose)
+                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(theme.panelPadding)

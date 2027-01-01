@@ -113,14 +113,14 @@ package struct TrainerShortcutSettingsView: View {
         } footer: {
             HStack {
                 Spacer()
-                Button(localization.localized("host.done"), action: finishSheet)
-                    .disabled(capture.capturingActionID != nil)
-                    .keyboardShortcut(.defaultAction)
+                TrainerPrimaryActionButton(title: localization.localized("host.done"),
+                                           enabled: capture.capturingActionID == nil,
+                                           widthRole: .sheet, action: finishSheet)
             }
         }
-        .trainerSheetDoneGestures(
+        .trainerSheetKeyboard(
             enabled: lifetime.accepts(presentationID) && isPresented && capture.capturingActionID == nil,
-            perform: finishSheet
+            onReturn: finishSheet, onEscape: finishSheet
         )
         .onAppear { lifetime.appear() }
         .onDisappear { lifetime.invalidate(); capture.cancel() }

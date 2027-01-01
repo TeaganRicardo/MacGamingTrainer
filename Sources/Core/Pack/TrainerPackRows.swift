@@ -83,7 +83,9 @@ struct TrainerPackRow: View {
         // SwiftUI may dismiss the native sheet before its button callback.
         .alert(row.confirmation.map { localization.string($0.title) } ?? "",
                isPresented: .constant(question != nil), presenting: question) { asked in
-            Button(localization.string(asked.intent.button)) { model.answerActionQuestion(asked.id, approved: true) }
+            Button(localization.string(asked.intent.button), role: asked.intent.role) {
+                model.answerActionQuestion(asked.id, approved: true)
+            }
             Button(localization.string("host.cancel"), role: .cancel) { model.answerActionQuestion(asked.id, approved: false) }
         } message: { _ in
             Text(row.confirmation.map { localization.string($0.message) } ?? "")
