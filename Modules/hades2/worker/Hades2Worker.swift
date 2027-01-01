@@ -355,7 +355,11 @@ final class Hades2Worker: WorkerAdapter {
         if let key = Hades2PackWorkbench.string(input["localCleanup"]) {
             notice = .init(text: .init(key), tone: .warning)
         } else {
-            let observation = SelectedWorkerCommand(rawValue: request.command)?.pureObservation == true
+            let command = SelectedWorkerCommand(rawValue: request.command)
+            // Explicit refreshes may reconcile preferences, so they are not
+            // pure observations for admission. They still observe earlier
+            // asynchronous action receipts rather than own those actions.
+            let observation = command == .status || command == .resourceStatus || command?.pureObservation == true
             notice = Hades2PackWorkbench.actionNotice(input["lastAction"], previous: &workbenchLastNotice,
                                                       currentRequestID: observation ? nil : request.id)
         }

@@ -11,6 +11,7 @@ private func pump(_ seconds: TimeInterval = 0.08) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 private func wait(_ description: String, _ condition: () -> Bool) {
+    recordPhase("retention.wait: \(description)")
     let deadline = Date().addingTimeInterval(8)
     while !condition() {
         check(Date() < deadline, description)
@@ -138,6 +139,7 @@ private struct HostSupportedSaveModule: FixtureWorkbench {
 enum RetentionJourney {
     @MainActor
     static func run(_ args: [String]) throws {
+        recordPhase("retention.start")
         check(args.count == 3, "expected Swift worker and module manifest")
         _ = NSApplication.shared
         prepareNativeFixture()
@@ -191,6 +193,7 @@ enum RetentionJourney {
         let saveTitle = localization.localized("host.save.retention.save")
         let observed = model.retention
         for gesture in [FixtureSheetGesture.returnKey, .escape, .parentClick] {
+            recordPhase("retention.policy.\(gesture)")
             let draft = openPolicy()
             let sheet = window.attachedSheet!
             check(sheet.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
@@ -199,6 +202,7 @@ enum RetentionJourney {
             let original = count.stringValue
             edit(count, in: sheet, text: "3", submit: false)
             check(count.currentEditor() != nil, "missing active policy editor")
+            recordPhase("retention.policy.\(gesture).send")
             gesture.send(toSheetOf: window)
             switch gesture {
             case .returnKey:

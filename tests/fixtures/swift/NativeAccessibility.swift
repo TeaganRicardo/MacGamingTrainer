@@ -97,6 +97,13 @@ func prepareNativeFixture() {
     NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
 }
 
+// Shared native journey watchdog uses the existing per-process marker file.
+func recordPhase(_ stage: String) {
+    guard let path = ProcessInfo.processInfo.environment["MGT_FIXTURE_PHASE_FILE"], !path.isEmpty else { return }
+    let line = "\(Date().timeIntervalSince1970) \(stage)\n"
+    try? line.write(to: URL(fileURLWithPath: path), atomically: true, encoding: .utf8)
+}
+
 /// Dispatch only to the fixture's attached AppKit sheet or its blocked
 /// parent. No foreground activation or system-wide input is needed.
 enum FixtureSheetGesture {
@@ -109,6 +116,7 @@ enum FixtureSheetGesture {
         let event: NSEvent?
         switch self {
         case .returnKey, .escape:
+            recordPhase("sheet.\(self).focus")
             // Let AppKit route a genuine default/cancel key to its own
             // sheet even when the fixture lives behind an inactive window.
             if !sheet.isKeyWindow { sheet.makeKey() }
@@ -121,16 +129,42 @@ enum FixtureSheetGesture {
             return
         }
         guard let event, event.window === target else { fatalError("Lost fixture input target") }
+        recordPhase("sheet.\(self).dispatch")
         NSApp.sendEvent(event)
+        recordPhase("sheet.\(self).returned")
     }
 
-    /// A native mouse-down in a separate fixture-owned window, never a
-    /// foreground/system click. The caller verifies the actual window remains.
+    /// A complete native click in a fixture-owned window, without foreground
+    /// activation or system-wide input. AppKit can synchronously track a down
+    /// event until its up event, so queue the release *before* dispatching down.
     @MainActor static func click(in window: NSWindow) {
-        guard let event = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 10, y: 10), modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-            eventNumber: 1, clickCount: 1, pressure: 1), event.window === window else { fatalError("Lost fixture click target") }
-        NSApp.sendEvent(event)
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        @MainActor func event(_ type: NSEvent.EventType, time: TimeInterval, pressure: Float) -> NSEvent {
+            guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: 10, y: 10), modifierFlags: [],
+                timestamp: time, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 1, clickCount: 1, pressure: pressure), event.window === window else {
+                fatalError("Lost fixture click target")
+            }
+            return event
+        }
+        let down = event(.leftMouseDown, time: timestamp, pressure: 1)
+        let up = event(.leftMouseUp, time: timestamp + 0.001, pressure: 0)
+        NSApp.postEvent(up, atStart: true)
+        recordPhase("click.down.dispatch window=\(window.windowNumber)")
+        NSApp.sendEvent(down)
+        recordPhase("click.down.returned window=\(window.windowNumber)")
+        // A blocked parent may never start tracking. In that case dispatch the
+        // remaining release normally, without consuming anyone else's input.
+        if let queued = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false),
+           queued.windowNumber == up.windowNumber, queued.eventNumber == up.eventNumber,
+           abs(queued.timestamp - up.timestamp) < 0.000001 {
+            guard let release = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true),
+                  release.windowNumber == up.windowNumber, release.eventNumber == up.eventNumber,
+                  abs(release.timestamp - up.timestamp) < 0.000001 else { fatalError("Lost fixture click release") }
+            recordPhase("click.up.dispatch window=\(window.windowNumber)")
+            NSApp.sendEvent(release)
+        }
+        recordPhase("click.complete window=\(window.windowNumber)")
     }
 }
 

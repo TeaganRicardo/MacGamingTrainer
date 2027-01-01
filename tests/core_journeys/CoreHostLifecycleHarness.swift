@@ -18,12 +18,6 @@ func pump(_ seconds: TimeInterval = 0.05) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
-func recordPhase(_ stage: String) {
-    guard let path = ProcessInfo.processInfo.environment["MGT_FIXTURE_PHASE_FILE"], !path.isEmpty else { return }
-    let line = "\(Date().timeIntervalSince1970) \(stage)\n"
-    try? line.write(to: URL(fileURLWithPath: path), atomically: true, encoding: .utf8)
-}
-
 func waitUntil(_ timeout: TimeInterval = 3.0, message: String, _ condition: () -> Bool) {
     recordPhase("wait: \(message)")
     let deadline = Date().addingTimeInterval(timeout)
@@ -1878,10 +1872,15 @@ struct Runner {
                 let maintenanceIDs = ["log", "diagnostics", "prepareSigning", "restoreSigning"]
                 func maintenanceFrames() -> [NSRect] { maintenanceIDs.compactMap { node($0)?.frame } }
                 func sameRow(_ first: NSRect, _ second: NSRect) -> Bool {
-                    abs(first.midY - second.midY) < 2
+                    // The native Menu exposes its text's AX rect, not the
+                    // entire control. Its vertical span must still overlap
+                    // most of the shorter rect; separate rows are disjoint.
+                    let overlap = min(first.maxY, second.maxY) - max(first.minY, second.minY)
+                    return overlap > min(first.height, second.height) / 2
                 }
                 let wide = maintenanceFrames()
-                check(wide.count == maintenanceIDs.count && wide.allSatisfy { sameRow($0, wide[0]) },
+                check(wide.count == maintenanceIDs.count && wide.allSatisfy { sameRow($0, wide[0]) }
+                      && zip(wide, wide.dropFirst()).allSatisfy { $0.maxX <= $1.minX },
                       "maintenance has forced rows despite ample space in \(language): \(wide)")
 
                 mgmtWindow.setContentSize(NSSize(width: 355, height: 420))

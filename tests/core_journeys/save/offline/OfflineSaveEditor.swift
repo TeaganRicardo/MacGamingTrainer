@@ -442,6 +442,7 @@ import SwiftUI
             print("core_save_editor_browsing_ok")
             return
         }
+        recordPhase("offline.open-tool-windows")
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
         let recoveryState = TrainerSaveRecoveryState()
@@ -474,6 +475,7 @@ import SwiftUI
         }
         let root = window.contentView!
         func wait(_ message: String, until ready: () -> Bool) {
+            recordPhase("offline.wait: \(message)")
             let deadline = Date().addingTimeInterval(6)
             repeat {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
@@ -497,6 +499,7 @@ import SwiftUI
         }
         // Leave the manager as the key tool window, then interact with its
         // sibling Editor. Native tool windows must not implicitly close.
+        recordPhase("offline.sibling-window-click")
         managerWindow.makeKeyAndOrderFront(nil)
         FixtureSheetGesture.click(in: window)
         RunLoop.current.run(until: Date().addingTimeInterval(0.08))
