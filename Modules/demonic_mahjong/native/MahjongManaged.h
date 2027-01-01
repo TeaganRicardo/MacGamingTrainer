@@ -6,71 +6,8 @@
 
 // Metadata remains valid for this loaded IL2CPP image; scene objects are
 // resolved anew on the main thread, never cached across commands.
-typedef struct Il2CppClass Class;
-typedef struct Il2CppDomain Domain;
-typedef struct Il2CppAssembly Assembly;
-typedef struct Il2CppImage Image;
-typedef struct Il2CppType Type;
-typedef struct MethodInfo Method;
-typedef struct FieldInfo Field;
-typedef struct Il2CppObject Object;
-typedef struct Il2CppException Exception;
-static struct {
-    Domain *(*domain_get)(void);
-    const Assembly **(*domain_get_assemblies)(Domain *, size_t *);
-    const Image *(*assembly_get_image)(const Assembly *);
-    const char *(*image_get_name)(const Image *);
-    const Image *(*get_corlib)(void);
-    Class *(*class_from_name)(const Image *, const char *, const char *);
-    Class *(*class_get_element_class)(Class *);
-    uint32_t (*class_get_rank)(const Class *);
-    const char *(*class_get_name)(Class *);
-    const char *(*class_get_namespace)(Class *);
-    int32_t (*string_length)(Object *);
-    const uint16_t *(*string_chars)(Object *);
-    Object *(*array_new)(Class *, uintptr_t);
-    void (*gc_wbarrier_set_field)(Object *, void **, void *);
-    uint32_t (*array_length)(Object *);
-    uint32_t (*array_get_byte_length)(Object *);
-    int32_t (*array_element_size)(const Class *);
-    uint32_t (*array_object_header_size)(void);
-    const Method *(*class_get_methods)(Class *, void **);
-    Class *(*class_get_interfaces)(Class *, void **);
-    Class *(*class_from_type)(const Type *);
-    bool (*type_is_byref)(const Type *);
-    bool (*class_is_inited)(Class *);
-    bool (*class_is_valuetype)(Class *);
-    int32_t (*class_value_size)(Class *, uint32_t *);
-    bool (*class_is_enum)(Class *);
-    const Type *(*class_enum_basetype)(Class *);
-    const char *(*method_get_name)(const Method *);
-    uint32_t (*method_get_flags)(const Method *, uint32_t *);
-    bool (*method_is_generic)(const Method *);
-    uint32_t (*method_get_param_count)(const Method *);
-    const Type *(*method_get_param)(const Method *, uint32_t);
-    const Type *(*method_get_return_type)(const Method *);
-    Object *(*runtime_invoke)(const Method *, void *, void **, Exception **);
-    void *(*object_unbox)(Object *);
-    Object *(*object_new)(Class *);
-    Object *(*string_new)(const char *);
-    Object *(*value_box)(Class *, void *);
-    Field *(*class_get_field_from_name)(Class *, const char *);
-    const Type *(*field_get_type)(Field *);
-    void (*field_get_value)(Object *, Field *, void *);
-    void (*field_set_value)(Object *, Field *, void *);
-    size_t (*field_get_offset)(Field *);
-    Object *(*field_get_value_object)(Field *, Object *);
-    uint32_t (*field_get_flags)(Field *);
-    void (*field_static_get_value)(Field *, void *);
-    Class *(*object_get_class)(Object *);
-    const Method *(*object_get_virtual_method)(Object *, const Method *);
-    bool (*class_is_assignable_from)(Class *, Class *);
-    void *(*thread_current)(void);
-    // Unity 6 on this build uses a pointer-width opaque GC handle.
-    uintptr_t (*gchandle_new_weakref)(Object *, bool);
-    Object *(*gchandle_get_target)(uintptr_t);
-    void (*gchandle_free)(uintptr_t);
-} managed;
+#include "ManagedApi.h"
+static MGTManagedApi managed;
 
 static const Image *gameImage, *coreImage;
 static const char *currencyNames[] = {
@@ -84,17 +21,16 @@ static struct {
           *saverAccount, *accountCurrency, *currencies[CURRENCY_COUNT];
 } api;
 static bool resolveManaged(void *image) {
-#define BIND(name) if (!(managed.name = dlsym(image, "il2cpp_" #name))) return false
-    BIND(domain_get); BIND(domain_get_assemblies); BIND(assembly_get_image); BIND(image_get_name);
-    BIND(get_corlib); BIND(class_from_name); BIND(class_get_methods); BIND(class_get_interfaces); BIND(class_from_type);
+    if (!mgtManagedResolveCommon(&managed, image)) return false;
+#define BIND(name) MGT_MANAGED_BIND(&managed, image, name)
+    BIND(get_corlib); BIND(class_get_interfaces);
     BIND(class_get_element_class); BIND(class_get_rank); BIND(class_get_name); BIND(class_get_namespace);
     BIND(string_length); BIND(string_chars);
     BIND(array_new); BIND(gc_wbarrier_set_field); BIND(array_length); BIND(array_get_byte_length); BIND(array_element_size); BIND(array_object_header_size);
-    BIND(type_is_byref); BIND(class_is_inited); BIND(class_is_valuetype); BIND(class_value_size); BIND(method_get_name); BIND(method_get_flags); BIND(method_is_generic);
-    BIND(method_get_param_count); BIND(method_get_param); BIND(method_get_return_type);
-    BIND(runtime_invoke); BIND(object_unbox); BIND(object_new); BIND(string_new); BIND(value_box); BIND(class_get_field_from_name); BIND(field_get_type);
-    BIND(field_get_value); BIND(field_set_value); BIND(field_get_offset); BIND(field_get_flags); BIND(field_static_get_value); BIND(object_get_class); BIND(object_get_virtual_method); BIND(class_is_assignable_from);
-    BIND(thread_current); BIND(field_get_value_object); BIND(class_is_enum); BIND(class_enum_basetype);
+    BIND(type_is_byref); BIND(class_is_inited); BIND(class_is_valuetype); BIND(class_value_size);
+    BIND(object_new); BIND(string_new); BIND(value_box);
+    BIND(field_get_value); BIND(field_set_value); BIND(field_get_offset); BIND(field_get_flags); BIND(object_get_virtual_method);
+    BIND(field_get_value_object); BIND(class_is_enum); BIND(class_enum_basetype);
     BIND(gchandle_new_weakref); BIND(gchandle_get_target); BIND(gchandle_free);
 #undef BIND
     return true;
@@ -134,13 +70,10 @@ static Field *typedField(Class *owner, const char *name, Class *expected, bool i
         isStatic == ((managed.field_get_flags(field) & staticAttribute) != 0) ? field : NULL;
 }
 static bool isObject(Object *value, Class *type) {
-    return value && type && managed.class_is_assignable_from(type, managed.object_get_class(value));
+    return mgtManagedIsObject(&managed, value, type);
 }
 static bool callChecked(const Method *method, Object *object, void **args, Object **result) {
-    if (!method) return false;
-    Exception *exception = NULL;
-    *result = managed.runtime_invoke(method, object, args, &exception);
-    return exception == NULL;
+    return mgtManagedInvoke(&managed, method, object, args, result);
 }
 static bool readInt(const Method *method, Object *object, int32_t *out) {
     Object *box;
@@ -186,15 +119,9 @@ static bool bindManaged(void) {
     Domain *domain = managed.domain_get();
     const Image *core = managed.get_corlib(), *unity = NULL, *game = NULL;
     if (!domain || !core || !managed.thread_current()) return false;
-    size_t count = 0;
-    const Assembly **assemblies = managed.domain_get_assemblies(domain, &count);
-    for (size_t i = 0; assemblies && i < count; ++i) {
-        const Image *image = managed.assembly_get_image(assemblies[i]);
-        const char *name = image ? managed.image_get_name(image) : NULL;
-        if (!name) continue;
-        if (!strcmp(name, "UnityEngine.CoreModule.dll")) unity = image;
-        if (!strcmp(name, "MaJiang.dll")) game = image;
-    }
+    const Image *images[2] = {0};
+    mgtManagedImages(&managed, domain, (const char *[]){"UnityEngine.CoreModule.dll", "MaJiang.dll"}, images, 2);
+    unity = images[0]; game = images[1];
     if (!unity || !game) return false;
     gameImage = game; coreImage = core;
     api.unityObject = managed.class_from_name(unity, "UnityEngine", "Object");
