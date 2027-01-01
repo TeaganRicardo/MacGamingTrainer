@@ -198,6 +198,12 @@ final class HadesPreferenceTests: XCTestCase {
             XCTAssertNil(rows["one"]?["issue"])
             XCTAssertEqual((rows["two"]?["issue"] as? [String: Any])?["key"] as? String, "hades.limitation.duplicateName")
         }
+        // A button that this effect disables says why. A usable one has nothing to explain.
+        for id in ["setTraitLevel", "setTraitRarity", "removeTrait"] {
+            let actions = try XCTUnwrap(live[id]?["subjectActions"] as? [String: [String: Any]])
+            XCTAssertNil(actions["one"]?["issue"], id)
+            XCTAssertEqual((actions["two"]?["issue"] as? [String: Any])?["key"] as? String, "hades.limitation.duplicateName", id)
+        }
         let current = try XCTUnwrap(live["currentUses"]?["variants"] as? [String: [String: Any]])
         XCTAssertEqual(current["one"]?["value"] as? Int, 4)
         XCTAssertEqual(current["two"]?["omitted"] as? Bool, true)
@@ -267,6 +273,10 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(connectedWaiting["waiting"] as? Bool, false)
         XCTAssertEqual((connectedWaiting["status"] as? [String: Any])?["key"] as? String, "host.status.awaitingScene")
         receipt["connected"] = false
+        receipt["status"] = "incompatible"
+        // Connect always refuses another build of this game, so the page must not suggest that it may work.
+        let incompatible = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
+        XCTAssertEqual((incompatible["status"] as? [String: Any])?["key"] as? String, "hades.error.unsupportedBuild")
         receipt["status"] = "not_running"
         let stopped = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
         XCTAssertEqual(stopped["waiting"] as? Bool, false)
@@ -329,6 +339,21 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(controls["gainResource"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "one"]])
         XCTAssertEqual((controls["generateFishing"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
         XCTAssertEqual((controls["generateChaosGate"]?["issue"] as? [String: String])?["key"], "hades.chaosGate.unavailable.occupied")
+        // The last receipt still says that a game screen was open. Only the next attempt can tell whether it is.
+        XCTAssertEqual(receipt["canOpenSellTraits"] as? Bool, false)
+        XCTAssertEqual(controls["openSellTraits"]?["binding"] as? [String: [String: String]], ["target": ["heroId": "one"]])
+        func poolIssue(_ changes: [String: Any?]) -> String? {
+            var other = receipt
+            for (key, value) in changes { other[key] = value }
+            let control = HadesPackReadings.controls(other)["openSellTraits"]
+            XCTAssertNil(control?["binding"])
+            return (control?["issue"] as? [String: Any])?["key"] as? String
+        }
+        XCTAssertEqual(poolIssue(["scene": "house", "world": nil]), "hades.purgingPool.requiresChamber")
+        XCTAssertEqual(poolIssue(["scene": "courtyard", "world": nil]), "hades.purgingPool.requiresChamber")
+        XCTAssertEqual(poolIssue(["world": nil]), "hades.purgingPool.unavailable")
+        XCTAssertEqual(poolIssue(["scene": "loading"]), "hades.purgingPool.unavailable")
+        XCTAssertEqual(poolIssue(["heroReady": false]), "hades.error.heroNotReady")
         XCTAssertEqual(controls["rewardOlympian"]?["selected"] as? String, "ZeusUpgrade")
         XCTAssertEqual((controls["spawnOlympian"]?["binding"] as? [String: Any])?["roomId"] as? String, "room-A")
         XCTAssertNotNil(controls["spawnPickup"]?["issue"])
@@ -440,6 +465,18 @@ final class HadesPreferenceTests: XCTestCase {
         let apply = try HadesPackReadings.exitRequest(["doorToken": "old-door", "choice": "current>AresUpgrade"])
         XCTAssertEqual(apply.command, "apply_world_exit")
         XCTAssertEqual(apply.params["reward"] as? String, "AresUpgrade")
+        let receipt: [String: Any] = ["connected": true, "world": room]
+        func feedback(_ choice: String, _ door: String = "old-door") -> String? {
+            HadesPackReadings.shortcutFeedback("toggle_world_exit", params: ["doorToken": door, "choice": choice], receipt: receipt)
+        }
+        // Undo and another reward for the same room act at once. Another room waits until the player leaves.
+        XCTAssertEqual(feedback("cancel:exit:verified", "installed-door"), "completed")
+        XCTAssertEqual(feedback("current>AresUpgrade"), "completed")
+        XCTAssertEqual(feedback("combat>AresUpgrade"), "completed")
+        XCTAssertEqual(feedback("miniboss>AresUpgrade"), "deferred")
+        XCTAssertEqual(feedback("combat"), "deferred")
+        XCTAssertEqual(feedback("current>AresUpgrade", "another-door"), "deferred")
+        XCTAssertNil(feedback("cancel:"))
     }
 
     func testPackOccurrenceRetainsAndCancelsTheExactReportedLease() throws {
@@ -468,6 +505,8 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(cancel.params["leaseToken"] as? String, "lease-A")
         XCTAssertEqual(cancel.params["roomId"] as? String, "room-A")
         XCTAssertEqual(HadesPackReadings.occurrenceRequest(["targetID": "npc:Sisyphus"]).command, "apply_world_occurrence")
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("toggle_world_occurrence", params: binding, receipt: receipt), "completed")
+        XCTAssertEqual(HadesPackReadings.shortcutFeedback("toggle_world_occurrence", params: ["targetID": "npc:Sisyphus"], receipt: receipt), "deferred")
         receipt["heroReady"] = false
         XCTAssertNil(HadesPackReadings.controls(receipt)["applyWorldOccurrence"]?["binding"])
     }
@@ -543,8 +582,14 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertNil(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["active"])
         receipt["resourcesReady"] = true
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "unconfirmed")
+        // An effect that is off without waiting for anything is a mismatch, not a wait.
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["dormant"] as? Bool, false)
         receipt["dormantFeatures"] = ["resourceMultiplierEnabled": true]
         XCTAssertEqual(HadesPackReadings.shortcutFeedback("set_feature", params: request, receipt: receipt), "deferred")
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["dormant"] as? Bool, true)
+        receipt["connected"] = false
+        XCTAssertEqual(HadesPackReadings.controls(receipt)["resourceMultiplierEnabled"]?["dormant"] as? Bool, false)
+        receipt["connected"] = true
         var disabled = HadesPreferences.detached(HadesPreferences.defaults)
         let disable: [String: Any] = ["feature": "resourceMultiplierEnabled", "value": false]
         func offFeedback(_ source: [String: Any], independent: Bool = false) -> WorkbenchState.ShortcutFeedback {
@@ -558,6 +603,7 @@ final class HadesPreferenceTests: XCTestCase {
         disabled["connected"] = true
         disabled["dormantFeatures"] = ["resourceMultiplierEnabled": true]
         XCTAssertNil(HadesPackReadings.controls(disabled)["resourceMultiplierEnabled"]?["active"])
+        XCTAssertEqual(HadesPackReadings.controls(disabled)["resourceMultiplierEnabled"]?["dormant"] as? Bool, false)
         XCTAssertEqual(offFeedback(disabled), .deferred)
         disabled["resourcesReady"] = true
         disabled["activeFeatures"] = ["resourceMultiplierEnabled": true]
@@ -635,6 +681,17 @@ final class HadesPreferenceTests: XCTestCase {
         XCTAssertEqual(pending?["Gems"]?["locked"] as? Bool, true)
         XCTAssertEqual(pending?["Gems"]?["active"] as? Bool, false)
         receipt["resourcesReady"] = false
+        receipt["scene"] = "main_menu"
+        let menu = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]
+        XCTAssertEqual(Set((menu ?? [:]).keys), ["Gems", "SuperGems"])
+        for item in (menu ?? [:]).values {
+            XCTAssertEqual(item["locked"] as? Bool, true)
+            XCTAssertEqual(item["active"] as? Bool, false)
+            XCTAssertNil(item["value"])
+            XCTAssertNil(item["binding"])
+            XCTAssertEqual((item["issue"] as? [String: String])?["key"], "hades.error.resourcesNotReady")
+        }
+        receipt["scene"] = "unknown"
         receipt["lastRuntimeObservation"] = ["resources": ["Gems": 0]]
         XCTAssertTrue(HadesPackReadings.permanentResources(receipt).isEmpty)
         let previous = (HadesPackReadings.controls(receipt)["permanentResources"]?["resource"] as? [String: Any])?["items"] as? [String: [String: Any]]

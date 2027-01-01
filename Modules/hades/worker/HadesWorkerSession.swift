@@ -176,6 +176,8 @@ final class HadesWorkerSession {
         let reply = observed.sceneReply()
         var state = reply.payload
         var features = state["features"] as? HadesPreferences.Fields ?? [:]
+        // Saved locks are restored with the first ready Hero. Until a save is loaded, show what will be restored.
+        if !observed.hasLoadedResources, let locks = pendingPreferences?["resourceLocks"] { state["resourceLocks"] = locks }
         var speed = HadesPreferences.unobservedSpeed(desiredSpeed)
         // Only reuse evidence after the owner, observation and journal checks.
         if !connection.ready { lastClock = .unobserved }

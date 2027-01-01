@@ -153,6 +153,18 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
         assert json.loads(stored.read_bytes())["features"]["resourceLocks"] == {"Gems": 3}
         assert (other / "trace").read_text().splitlines().count("lock_resource") == 2
 
+    # A connection made before a save is loaded still shows the lock that will be restored, as intent only.
+    if metric_manifest is not None:
+        waiting = root / "saved-lock/metric-preentry"
+        seeded = waiting / stored.relative_to(other)
+        seeded.parent.mkdir(parents=True)
+        shutil.copy2(stored, seeded)
+        (waiting / "received").touch()
+        row, = invoke(waiting, launcher, [dict(id="join", command="connect")], worker=worker, module=metric_manifest)["replies"]
+        assert row["ok"] and row["result"]["connected"] and not row["result"]["heroReady"], row
+        assert row["result"]["workbench"]["controls"]["permanentResources"]["resource"]["items"] == {
+            "Gems": {"locked": True, "active": False, "issue": {"key": "hades.error.resourcesNotReady"}}}, row
+
     # A profile supplies speed intent, never an observed clock. Check the
     # first waiting reply, ready state, warm rejoin and both error paths.
     other = root / "profile-speed"
