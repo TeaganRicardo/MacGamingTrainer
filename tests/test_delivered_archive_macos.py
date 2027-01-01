@@ -320,10 +320,11 @@ def test_unchanged_game_libraries_keep_their_identity():
             stage, output = root / name / "stage", root / name / "output"
             stage.mkdir(parents=True)
             helper = output / "core/libMGTTimeWarp.dylib"
-            options = ["--clang", clang, "--sdk", sdk_path, "--minimum-macos", "14.0", "--architectures", "arm64"]
+            options = ["--clang", clang, "--sdk", sdk_path, "--minimum-macos", "14.0"]
             for source, extra in (
                 (ROOT / "Native/ProcessTimeWarp", ["--process-time-warp", "--output-dir", helper.parent]),
-                (native.parent, ["--output-dir", output / "game", "--process-time-warp-helper", helper]),
+                (native.parent, ["--output-dir", output / "game", "--process-time-warp-helper", helper,
+                                 "--architectures", "arm64"]),
             ):
                 subprocess.run([build_tool, "build-native", manifest, source, stage, *extra, *options],
                                cwd=ROOT, check=True, capture_output=True)
