@@ -36,6 +36,12 @@ struct HadesSaveCatalog: Decodable {
     }
 }
 
+extension HadesSaveProvider {
+    init() {
+        regionName = { id, language in (try? HadesSaveCatalog.shared.get())?.names[id]?[language] }
+    }
+}
+
 struct HadesSaveAspects {
     let file: HadesSaveDocument
     let catalog: HadesCatalog

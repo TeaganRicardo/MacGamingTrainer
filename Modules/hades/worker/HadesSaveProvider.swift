@@ -1,6 +1,9 @@
 import Foundation
 
 struct HadesSaveProvider: SaveProvider {
+    /// The save catalog supplies the game's own region names.
+    let regionName: (_ id: String, _ language: String) -> String?
+
     /// Only .sav members are editor documents. Other declared files stay in the backup.
     static func editorFiles(_ files: [SaveFile]) -> [[String: String]] {
         files.compactMap { editorFile($0.key) }
@@ -53,12 +56,22 @@ struct HadesSaveProvider: SaveProvider {
               let slot = try? activeSlot(active) else {
             return ["defaultName": NSNull(), "nameDetails": [String]()]
         }
+        // Describe the save that the game would resume, read from the same captured copy.
+        let header = Self.resumeSource(slot: slot, rootID: active.key.rootID, files: files)
+            .flatMap { key in files.first { $0.key == key } }
+            .flatMap { try? HadesSaveHeader.read($0.data()).header }
         let timestamp = saveDisplayTimestamp(createdAt)
-        func label(_ name: String) -> [String: Any] {
-            ["name": "\(timestamp) · \(name)", "details": [name]]
+        func label(_ language: String) -> [String: Any] {
+            let save = BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", language, [slot])
+            guard let header, let id = header.region, let region = regionName(id, language) else {
+                return ["name": "\(timestamp) · \(save)", "details": [save]]
+            }
+            let escapes = BackendFiles.localizedText("hades.worker.saveProvider.escapes.0", language, [String(header.completedRuns)])
+            let heat = BackendFiles.localizedText("hades.worker.saveProvider.heat.0", language, [String(header.activeShrinePoints)])
+            return ["name": "\(timestamp) · \(escapes) · \(region)", "details": [escapes, region, heat, save]]
         }
-        let primary = label(BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", "en", [String(describing: slot)]))
+        let primary = label("en")
         return ["defaultName": primary["name"]!, "nameDetails": primary["details"]!,
-                "localizedPresentation": ["zh-CN": label(BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", "zh-CN", [String(describing: slot)])), "en": primary]]
+                "localizedPresentation": ["zh-CN": label("zh-CN"), "en": primary]]
     }
 }

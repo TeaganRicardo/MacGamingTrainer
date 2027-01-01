@@ -349,6 +349,8 @@
     "hades.worker.saveProgress.updates.the.saved.quest.record.only.does.not.grant.a.reward.or.e": "Updates the saved quest record only. Does not grant a reward or evaluate eligibility.",
     "hades.worker.saveProgress.updates.whether.this.boon.has.been.collected.does.not.equip.it.o": "Updates whether this boon has been collected; does not equip it or modify the current run.",
     "hades.worker.saveProvider.save.slot.0": "Save Slot {0}",
+    "hades.worker.saveProvider.escapes.0": "Escapes Attempted: {0}",
+    "hades.worker.saveProvider.heat.0": "Heat {0}",
     "hades.worker.saveRecords.held": "Held",
     "hades.worker.saveRecords.lifetime.catches": "Lifetime catches",
     "hades.worker.saveRecords.caught.this.run": "Caught this run",
