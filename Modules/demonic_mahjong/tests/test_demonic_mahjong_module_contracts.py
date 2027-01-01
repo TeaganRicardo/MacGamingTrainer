@@ -59,7 +59,7 @@ def check_standard_layout_and_workbench() -> None:
     for group in sections["values"]["groups"]:
         for metric in group["metrics"]:
             if metric.get("style") == "percent":
-                assert metric.get("resetTitle") == "demonicMahjong.stat.resetMultiplier", metric["id"]
+                assert metric.get("resetTitle") == "host.control.reset", metric["id"]
 
     for sec in workbench["sections"]:
         for grp in sec["groups"]:

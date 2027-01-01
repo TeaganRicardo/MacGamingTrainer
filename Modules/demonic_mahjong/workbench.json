@@ -129,7 +129,7 @@
             },
             {
               "id": "coins",
-              "title": "demonicMahjong.control.coins",
+              "title": "host.control.gold",
               "help": "demonicMahjong.control.coins.help",
               "icon": "coin",
               "tint": "currency",
@@ -348,7 +348,7 @@
               "help": "demonicMahjong.control.scoreMultiplier.help",
               "icon": "percent",
               "style": "percent",
-              "resetTitle": "demonicMahjong.stat.resetMultiplier",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_score_preference",
@@ -377,7 +377,7 @@
               "help": "demonicMahjong.control.independentMultiplier.help",
               "icon": "spark",
               "style": "percent",
-              "resetTitle": "demonicMahjong.stat.resetMultiplier",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_score_preference",
@@ -406,7 +406,7 @@
               "help": "demonicMahjong.control.finalScoreMultiplier.help",
               "icon": "hit",
               "style": "percent",
-              "resetTitle": "demonicMahjong.stat.resetMultiplier",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_score_preference",
@@ -431,11 +431,11 @@
             },
             {
               "id": "coinMultiplier",
-              "title": "demonicMahjong.control.coinMultiplier",
+              "title": "host.control.goldGainMultiplier",
               "help": "demonicMahjong.control.coinMultiplier.help",
               "icon": "coinStacks",
               "style": "percent",
-              "resetTitle": "demonicMahjong.stat.resetMultiplier",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "gold_multiplier",
@@ -626,7 +626,7 @@
             {
               "kind": "toggle",
               "id": "infiniteGold",
-              "title": "demonicMahjong.control.infiniteGold",
+              "title": "host.control.infiniteGold",
               "help": "demonicMahjong.control.infiniteGold.help",
               "icon": "coin",
               "action": {
@@ -715,7 +715,7 @@
             {
               "kind": "speed",
               "id": "gameSpeed",
-              "title": "demonicMahjong.control.gameSpeed",
+              "title": "host.control.gameSpeed",
               "help": "demonicMahjong.control.gameSpeed.help",
               "icon": "speedometer",
               "action": {
@@ -759,7 +759,7 @@
               "title": "demonicMahjong.control.clearCorpsePoison",
               "help": "demonicMahjong.control.clearCorpsePoison.help",
               "icon": "clean",
-              "button": "demonicMahjong.button.clearCorpsePoison",
+              "button": "host.control.clear",
               "action": {
                 "command": "clear_corpse_poison"
               },
@@ -815,10 +815,10 @@
             {
               "kind": "action",
               "id": "refreshShop",
-              "title": "demonicMahjong.control.refreshShop",
+              "title": "host.control.refreshShop",
               "help": "demonicMahjong.control.refreshShop.help",
               "icon": "refresh",
-              "button": "demonicMahjong.button.refreshShop",
+              "button": "host.refresh",
               "action": {
                 "command": "refresh_shop"
               },
@@ -907,7 +907,7 @@
               {
                 "kind": "choice",
                 "id": "acquireItemCategory",
-                "title": "demonicMahjong.input.acquireItemCategory",
+                "title": "host.control.category",
                 "param": "category",
                 "retainChoice": true
               },
@@ -923,7 +923,7 @@
             "actions": [
               {
                 "id": "acquireInventoryItem",
-                "button": "demonicMahjong.button.acquireInventoryItem",
+                "button": "host.control.acquire",
                 "help": "demonicMahjong.control.acquireInventoryItem.help",
                 "action": {
                   "command": "acquire_map_item"
@@ -956,7 +956,7 @@
           "kind": "editor",
           "editor": {
             "id": "inventoryManageEditor",
-            "title": "demonicMahjong.editor.inventoryManageEditor",
+            "title": "host.control.ownedItems",
             "icon": "box",
             "searchInput": "ownedItem",
             "searchTerms": [
@@ -1026,7 +1026,7 @@
               },
               {
                 "id": "removeInventoryItem",
-                "button": "demonicMahjong.button.removeInventoryItem",
+                "button": "host.control.remove",
                 "help": "demonicMahjong.control.removeInventoryItem.help",
                 "action": {
                   "command": "remove_inventory_item"
@@ -1039,7 +1039,7 @@
               },
               {
                 "id": "setSpiritGrowth",
-                "button": "demonicMahjong.button.setSpiritGrowth",
+                "button": "host.control.apply",
                 "help": "demonicMahjong.control.setSpiritGrowth.help",
                 "action": {
                   "command": "spirit_growth"
@@ -1055,7 +1055,7 @@
               },
               {
                 "id": "setSpiritCharge",
-                "button": "demonicMahjong.button.setSpiritCharge",
+                "button": "host.control.apply",
                 "help": "demonicMahjong.control.setSpiritCharge.help",
                 "action": {
                   "command": "spirit_charge"
@@ -1233,7 +1233,7 @@
               },
               {
                 "id": "setHandTileSpirit",
-                "button": "demonicMahjong.button.setHandTileSpirit",
+                "button": "host.control.apply",
                 "help": "demonicMahjong.control.setHandTileSpirit.help",
                 "action": {
                   "command": "set_hand_tile_spirit"
@@ -1249,7 +1249,7 @@
               },
               {
                 "id": "setHandTileVariant",
-                "button": "demonicMahjong.button.setHandTileVariant",
+                "button": "host.control.apply",
                 "help": "demonicMahjong.control.setHandTileVariant.help",
                 "action": {
                   "command": "set_hand_tile_variant"
@@ -1265,7 +1265,7 @@
               },
               {
                 "id": "removeHandTile",
-                "button": "demonicMahjong.button.removeHandTile",
+                "button": "host.control.remove",
                 "help": "demonicMahjong.control.removeHandTile.help",
                 "action": {
                   "command": "remove_hand_tile"
@@ -1342,7 +1342,7 @@
               },
               {
                 "id": "removeDeckTile",
-                "button": "demonicMahjong.button.removeDeckTile",
+                "button": "host.control.remove",
                 "help": "demonicMahjong.control.removeDeckTile.help",
                 "action": {
                   "command": "remove_deck_tile"
@@ -1372,7 +1372,7 @@
     },
     {
       "id": "progression",
-      "title": "demonicMahjong.section.progression",
+      "title": "host.control.progression",
       "icon": "level",
       "groups": [
         {
@@ -1399,7 +1399,7 @@
               "title": "demonicMahjong.control.unlockDifficulty",
               "help": "demonicMahjong.control.unlockDifficulty.help",
               "icon": "flag",
-              "button": "demonicMahjong.button.unlockDifficulty",
+              "button": "host.control.unlock",
               "inputs": [
                 {
                   "kind": "choice",
@@ -1433,7 +1433,7 @@
               {
                 "kind": "choice",
                 "id": "characterLevelSubject",
-                "title": "demonicMahjong.input.characterLevelSubject",
+                "title": "host.control.character",
                 "param": "character",
                 "sorted": true,
                 "retainChoice": true
@@ -1441,7 +1441,7 @@
               {
                 "kind": "number",
                 "id": "characterLevel",
-                "title": "demonicMahjong.input.characterLevel",
+                "title": "host.control.level",
                 "param": "level",
                 "dependsOn": "characterLevelSubject",
                 "optional": true,
@@ -1481,7 +1481,7 @@
             "actions": [
               {
                 "id": "unlockCharacter",
-                "button": "demonicMahjong.button.unlockCharacter",
+                "button": "host.control.unlock",
                 "help": "demonicMahjong.control.unlockCharacter.help",
                 "action": {
                   "command": "unlock_character"
@@ -1496,7 +1496,7 @@
               },
               {
                 "id": "setCharacterLevel",
-                "button": "demonicMahjong.button.setCharacterLevel",
+                "button": "host.control.apply",
                 "help": "demonicMahjong.control.setCharacterLevel.help",
                 "action": {
                   "command": "raise_character_level"
@@ -1512,7 +1512,7 @@
               },
               {
                 "id": "setActiveSkillLevel",
-                "button": "demonicMahjong.button.setActiveSkillLevel",
+                "button": "host.control.apply",
                 "help": "demonicMahjong.control.setActiveSkillLevel.help",
                 "action": {
                   "command": "set_active_skill_level"
@@ -1528,7 +1528,7 @@
               },
               {
                 "id": "setPassiveSkillLevel",
-                "button": "demonicMahjong.button.setPassiveSkillLevel",
+                "button": "host.control.apply",
                 "help": "demonicMahjong.control.setPassiveSkillLevel.help",
                 "action": {
                   "command": "set_passive_skill_level"
@@ -1584,7 +1584,7 @@
               {
                 "kind": "number",
                 "id": "talentLevel",
-                "title": "demonicMahjong.input.talentLevel",
+                "title": "host.control.level",
                 "param": "level",
                 "dependsOn": "talentSubject",
                 "optional": true,
@@ -1598,7 +1598,7 @@
             "actions": [
               {
                 "id": "unlockTalent",
-                "button": "demonicMahjong.button.unlockTalent",
+                "button": "host.control.unlock",
                 "help": "demonicMahjong.control.unlockTalent.help",
                 "action": {
                   "command": "unlock_talent"
@@ -1610,7 +1610,7 @@
               },
               {
                 "id": "setTalentLevel",
-                "button": "demonicMahjong.button.setTalentLevel",
+                "button": "host.control.apply",
                 "help": "demonicMahjong.control.setTalentLevel.help",
                 "action": {
                   "command": "set_talent_level"
@@ -1657,14 +1657,14 @@
               {
                 "kind": "choice",
                 "id": "collectionCategory",
-                "title": "demonicMahjong.input.collectionCategory",
+                "title": "host.control.category",
                 "param": "category",
                 "retainChoice": true
               },
               {
                 "kind": "choice",
                 "id": "collectionEntry",
-                "title": "demonicMahjong.input.collectionEntry",
+                "title": "host.control.entry",
                 "param": "id",
                 "dependsOn": "collectionCategory",
                 "sorted": true
@@ -1673,7 +1673,7 @@
             "actions": [
               {
                 "id": "unlockCollectionEntry",
-                "button": "demonicMahjong.button.unlockCollectionEntry",
+                "button": "host.control.discover",
                 "help": "demonicMahjong.control.unlockCollectionEntry.help",
                 "action": {
                   "command": "discover_collection_entry"
@@ -1724,10 +1724,10 @@
             {
               "kind": "action",
               "id": "unlockAllCharacters",
-              "title": "demonicMahjong.control.unlockAllCharacters",
+              "title": "host.control.unlockAllCharacters",
               "help": "demonicMahjong.control.unlockAllCharacters.help",
               "icon": "people",
-              "button": "demonicMahjong.button.unlockAllCharacters",
+              "button": "host.control.unlock",
               "action": {
                 "command": "unlock_all_characters"
               },
@@ -1736,7 +1736,7 @@
                 "demonicMahjong.search.character"
               ],
               "confirmation": {
-                "title": "demonicMahjong.control.unlockAllCharacters",
+                "title": "host.control.unlockAllCharacters",
                 "message": "demonicMahjong.confirm.unlockAllCharacters"
               }
             },
@@ -1765,7 +1765,7 @@
               "title": "demonicMahjong.control.unlockAllCollections",
               "help": "demonicMahjong.control.unlockAllCollections.help",
               "icon": "checklist",
-              "button": "demonicMahjong.button.unlockAllCollections",
+              "button": "host.control.discover",
               "action": {
                 "command": "discover_all_collections"
               },
@@ -1803,7 +1803,7 @@
               "title": "demonicMahjong.control.unlockAllPatterns",
               "help": "demonicMahjong.control.unlockAllPatterns.help",
               "icon": "pattern",
-              "button": "demonicMahjong.button.unlockAllPatterns",
+              "button": "host.control.discover",
               "action": {
                 "command": "unlock_all_patterns"
               },
@@ -1847,7 +1847,7 @@
     "maintenance": [
       {
         "id": "prepare",
-        "title": "demonicMahjong.manage.prepare",
+        "title": "host.control.prepareDebugSignature",
         "icon": "hammer",
         "action": {
           "command": "prepare"
@@ -1856,7 +1856,7 @@
       },
       {
         "id": "restore",
-        "title": "demonicMahjong.manage.restore",
+        "title": "host.control.restoreOriginalSignature",
         "icon": "undo",
         "action": {
           "command": "restore"

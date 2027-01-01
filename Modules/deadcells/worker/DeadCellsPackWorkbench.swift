@@ -333,7 +333,7 @@ struct DeadCellsPackWorkbench {
                 if count > 1 { entry["count"] = count }
                 if !activeIDs.contains(id) { entry["detail"] = [Self.text("deadcells.feature.equipment.inactiveModifier")] }
                 entry["enabled"] = row.category != "traits"
-                entry["button"] = Self.text("deadcells.feature.equipment.removeModifier")
+                entry["button"] = Self.text("host.control.remove")
                 entry["destructive"] = true
                 entry["section"] = Self.text("deadcells.feature.equipment.currentModifiers")
                 return entry

@@ -73,6 +73,17 @@ def pack_receipt(recorded, *, domain=None, language="en", row_domain=None):
     editing_row = "id" in recorded and "editable" in recorded and "operations" in recorded
     action = "id" in recorded and "operation" in recorded
     if editing_row or action:
+        # #2445 renamed the localized MaxHealth caption, not the physical
+        # Save field. Translate those exact historical display labels (including
+        # its advanced key/owner captions), never raw values or game descriptions.
+        if recorded["id"].startswith("p:"):
+            renamed = {
+                "Maximum life": "Max Life", "生命上限": "生命值上限",
+                "生命上限 · 键": "生命值上限 · 键", "生命上限 · 3": "生命值上限 · 3",
+            }
+            for field in ("name", "englishName", "owner"):
+                if result.get(field) in renamed:
+                    result[field] = renamed[result[field]]
         if "typedValue" in result:
             value = editor_value(result.pop("typedValue"))
             if "typedKey" in result:

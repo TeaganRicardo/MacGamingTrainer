@@ -76,7 +76,7 @@ def check_standard_layout_and_workbench() -> None:
     for mul_id in ("damageMultiplier", "xpMultiplier", "coinMultiplier", "enemySpeedMultiplier", "stageTimerSpeed"):
         metric = all_value_metrics[mul_id]
         assert metric.get("style") == "percent", mul_id
-        assert metric.get("resetTitle") == "vampireSurvivors.stat.resetMultiplier", mul_id
+        assert metric.get("resetTitle") == "host.control.reset", mul_id
         assert metric["edit"]["percent"]["reset"] == 1, mul_id
     defang = all_value_metrics["defang"]
     assert defang["edit"]["percent"]["meaning"] == "absoluteProbability"

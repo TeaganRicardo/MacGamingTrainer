@@ -38,7 +38,7 @@
     "maintenance": [
       {
         "id": "prepare",
-        "title": "daveTheDiver.manage.prepare",
+        "title": "host.control.prepareDebugSignature",
         "icon": "hammer",
         "action": {
           "command": "prepare"
@@ -47,7 +47,7 @@
       },
       {
         "id": "restore",
-        "title": "daveTheDiver.manage.restore",
+        "title": "host.control.restoreOriginalSignature",
         "icon": "undo",
         "action": {
           "command": "restore"
@@ -180,7 +180,7 @@
             },
             {
               "id": "gold",
-              "title": "daveTheDiver.metric.gold",
+              "title": "host.control.gold",
               "help": "daveTheDiver.metric.gold.help",
               "icon": "coin",
               "tint": "currency",
@@ -698,7 +698,7 @@
             },
             {
               "id": "damageMultiplier",
-              "title": "daveTheDiver.metric.damageMultiplier",
+              "title": "host.control.damageMultiplier",
               "help": "daveTheDiver.metric.damageMultiplier.help",
               "icon": "hit",
               "tint": "impact",
@@ -979,7 +979,7 @@
             {
               "kind": "toggle",
               "id": "ammo",
-              "title": "daveTheDiver.feature.ammo",
+              "title": "host.control.infiniteAmmo",
               "help": "daveTheDiver.feature.ammo.help",
               "icon": "charges",
               "shortcut": true,
@@ -1102,7 +1102,7 @@
             {
               "kind": "speed",
               "id": "gameSpeed",
-              "title": "daveTheDiver.metric.gameSpeed",
+              "title": "host.control.gameSpeed",
               "help": "daveTheDiver.metric.gameSpeed.help",
               "icon": "speedometer",
               "percent": {
@@ -1133,7 +1133,7 @@
             {
               "kind": "toggle",
               "id": "stealth",
-              "title": "daveTheDiver.feature.stealth",
+              "title": "host.control.stealthMode",
               "help": "daveTheDiver.feature.stealth.help",
               "icon": "eyeOff",
               "shortcut": true,
@@ -1430,7 +1430,7 @@
           "kind": "resourceEditor",
           "editor": {
             "id": "ownedItems",
-            "title": "daveTheDiver.metric.ownedItems",
+            "title": "host.control.ownedItems",
             "icon": "chest",
             "catalog": "dave_the_diver.item_catalog.json",
             "count": {

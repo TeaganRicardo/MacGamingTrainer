@@ -86,7 +86,7 @@
     "maintenance": [
       {
         "id": "prepareSigning",
-        "title": "hades2.manage.prepareSigning",
+        "title": "host.control.prepareDebugSignature",
         "icon": "signature",
         "action": {
           "command": "prepare"
@@ -94,7 +94,7 @@
       },
       {
         "id": "restoreSigning",
-        "title": "hades2.manage.restoreSigning",
+        "title": "host.control.restoreOriginalSignature",
         "icon": "undo",
         "action": {
           "command": "restore"
@@ -277,11 +277,11 @@
           "metrics": [
             {
               "id": "damageMultiplier",
-              "title": "hades2.feature.damageMultiplier",
+              "title": "host.control.damageMultiplier",
               "icon": "burst",
               "tint": "impact",
               "style": "percent",
-              "resetTitle": "hades2.stat.resetMultiplier",
+              "resetTitle": "host.control.reset",
               "edit": {
                 "action": {
                   "command": "set_desired",
@@ -345,7 +345,7 @@
             },
             {
               "id": "attackSpeed",
-              "title": "hades2.stat.attackSpeed",
+              "title": "host.control.attackSpeed",
               "icon": "slashes",
               "tint": "tempo",
               "style": "stat",
@@ -378,7 +378,7 @@
               },
               "relative": {
                 "measurement": "hades2.stat.measurement",
-                "resetTitle": "hades2.stat.resetMultiplier",
+                "resetTitle": "host.control.reset",
                 "clearTitle": "hades2.stat.clearMultiplier",
                 "clear": {
                   "id": "attackSpeedClear",
@@ -527,7 +527,7 @@
               },
               "relative": {
                 "measurement": "hades2.stat.measurement",
-                "resetTitle": "hades2.stat.resetMultiplier",
+                "resetTitle": "host.control.reset",
                 "clearTitle": "hades2.stat.clearMultiplier",
                 "clear": {
                   "id": "castRadiusClear",
@@ -576,7 +576,7 @@
             },
             {
               "id": "moveSpeed",
-              "title": "hades2.stat.moveSpeed",
+              "title": "host.control.movementSpeed",
               "icon": "shoe",
               "tint": "mobility",
               "style": "stat",
@@ -609,7 +609,7 @@
               },
               "relative": {
                 "measurement": "hades2.stat.measurement",
-                "resetTitle": "hades2.stat.resetMultiplier",
+                "resetTitle": "host.control.reset",
                 "clearTitle": "hades2.stat.clearMultiplier",
                 "clear": {
                   "id": "moveSpeedClear",
@@ -659,7 +659,7 @@
               },
               "relative": {
                 "measurement": "hades2.stat.measurement",
-                "resetTitle": "hades2.stat.resetMultiplier",
+                "resetTitle": "host.control.reset",
                 "clearTitle": "hades2.stat.clearMultiplier",
                 "clear": {
                   "id": "sprintSpeedClear",
@@ -709,7 +709,7 @@
               },
               "relative": {
                 "measurement": "hades2.stat.measurement",
-                "resetTitle": "hades2.stat.resetMultiplier",
+                "resetTitle": "host.control.reset",
                 "clearTitle": "hades2.stat.clearMultiplier",
                 "clear": {
                   "id": "dashSpeedClear",
@@ -910,7 +910,7 @@
             },
             {
               "id": "enemyProjectileSpeed",
-              "title": "hades2.stat.enemyProjectileSpeed",
+              "title": "host.control.enemyProjectileSpeed",
               "icon": "comet",
               "tint": "tempo",
               "style": "stat",
@@ -976,7 +976,7 @@
             },
             {
               "id": "enemyHealth",
-              "title": "hades2.stat.enemyHealth",
+              "title": "host.control.enemyHealthMultiplier",
               "icon": "enemyHeart",
               "tint": "resistance",
               "style": "stat",
@@ -1076,7 +1076,7 @@
             {
               "kind": "toggle",
               "id": "invincibility",
-              "title": "hades2.feature.invincibility",
+              "title": "host.control.invincibility",
               "icon": "shield",
               "action": {
                 "command": "set_desired",
@@ -1118,7 +1118,7 @@
             {
               "kind": "toggle",
               "id": "infiniteMoney",
-              "title": "hades2.feature.infiniteMoney",
+              "title": "host.control.infiniteGold",
               "icon": "coin",
               "action": {
                 "command": "set_desired",
@@ -1191,7 +1191,7 @@
             {
               "kind": "toggle",
               "id": "infiniteAmmo",
-              "title": "hades2.feature.infiniteAmmo",
+              "title": "host.control.infiniteAmmo",
               "icon": "charges",
               "action": {
                 "command": "set_desired",
@@ -1224,7 +1224,7 @@
             {
               "kind": "speed",
               "id": "gameSpeed",
-              "title": "hades2.gameSpeed.title",
+              "title": "host.control.gameSpeed",
               "icon": "speedometer",
               "action": {
                 "command": "set_desired",
@@ -1319,7 +1319,7 @@
               "action": {
                 "command": "open_sell_traits"
               },
-              "button": "hades2.spawn.open",
+              "button": "host.control.open",
               "shortcut": true,
               "searchTerms": [
                 "hades2.shortcut.openPurgingPool"
@@ -1514,7 +1514,7 @@
               {
                 "kind": "choice",
                 "id": "exactRarity",
-                "title": "hades2.acquisition.rarity",
+                "title": "host.control.rarity",
                 "param": "rarity",
                 "dependsOn": "exactReward",
                 "retainChoice": true,
@@ -1524,7 +1524,7 @@
               {
                 "kind": "number",
                 "id": "exactLevel",
-                "title": "hades2.acquisition.level",
+                "title": "host.control.level",
                 "param": "level",
                 "dependsOn": "exactReward",
                 "count": {
@@ -1549,7 +1549,7 @@
               {
                 "kind": "choice",
                 "id": "chaosRarity",
-                "title": "hades2.acquisition.rarity",
+                "title": "host.control.rarity",
                 "param": "rarity",
                 "dependsOn": "chaosBlessing",
                 "retainChoice": true,
@@ -1559,7 +1559,7 @@
               {
                 "kind": "number",
                 "id": "chaosLevel",
-                "title": "hades2.acquisition.level",
+                "title": "host.control.level",
                 "param": "level",
                 "dependsOn": "chaosBlessing",
                 "count": {
@@ -1574,7 +1574,7 @@
               {
                 "id": "acquireExactBoon",
                 "repeatable": true,
-                "button": "hades2.spawn.acquire",
+                "button": "host.control.acquire",
                 "action": {
                   "command": "spawn_reward",
                   "params": {
@@ -1611,7 +1611,7 @@
               },
               {
                 "id": "acquireChaosPair",
-                "button": "hades2.spawn.acquire",
+                "button": "host.control.acquire",
                 "action": {
                   "command": "acquire_chaos_pair"
                 },
@@ -1677,7 +1677,7 @@
               {
                 "kind": "number",
                 "id": "traitLevel",
-                "title": "hades2.traits.levelLabel",
+                "title": "host.control.level",
                 "param": "targetLevel",
                 "dependsOn": "currentRunTrait",
                 "count": {
@@ -1689,7 +1689,7 @@
               {
                 "kind": "choice",
                 "id": "traitRarity",
-                "title": "hades2.traits.targetRarity",
+                "title": "host.control.rarity",
                 "param": "rarity",
                 "dependsOn": "currentRunTrait"
               },
@@ -1710,7 +1710,7 @@
             "actions": [
               {
                 "id": "set_trait_level",
-                "button": "hades2.traits.applyLevel",
+                "button": "host.control.setLevel",
                 "action": {
                   "command": "set_trait_level"
                 },
@@ -1728,7 +1728,7 @@
               },
               {
                 "id": "set_trait_rarity",
-                "button": "hades2.traits.applyRarity",
+                "button": "host.control.setRarity",
                 "action": {
                   "command": "set_trait_rarity"
                 },
@@ -1743,7 +1743,7 @@
               },
               {
                 "id": "set_trait_remaining_uses",
-                "button": "hades2.traits.apply",
+                "button": "host.control.apply",
                 "action": {
                   "command": "set_trait_remaining_uses"
                 },
@@ -1758,7 +1758,7 @@
               },
               {
                 "id": "expire_trait",
-                "button": "hades2.traits.expireNow",
+                "button": "host.control.expireNow",
                 "action": {
                   "command": "expire_trait"
                 },
@@ -1780,7 +1780,7 @@
               },
               {
                 "id": "remove_trait",
-                "button": "hades2.traits.remove",
+                "button": "host.control.remove",
                 "action": {
                   "command": "remove_trait"
                 },
@@ -1832,7 +1832,7 @@
             {
               "kind": "toggle",
               "id": "moneyMultiplierEnabled",
-              "title": "hades2.feature.moneyMultiplier",
+              "title": "host.control.goldGainMultiplier",
               "icon": "coinStacks",
               "action": {
                 "command": "set_desired",
@@ -1947,7 +1947,7 @@
               },
               "pairedAction": {
                 "id": "generateFlora",
-                "button": "hades2.gathering.generate",
+                "button": "host.control.generate",
                 "help": "hades2.gathering.generateHelp",
                 "action": {
                   "command": "generate_gathering",
@@ -1986,7 +1986,7 @@
               },
               "pairedAction": {
                 "id": "generateMining",
-                "button": "hades2.gathering.generate",
+                "button": "host.control.generate",
                 "help": "hades2.gathering.generateHelp",
                 "action": {
                   "command": "generate_gathering",
@@ -2021,7 +2021,7 @@
               },
               "pairedAction": {
                 "id": "generateDigging",
-                "button": "hades2.gathering.generate",
+                "button": "host.control.generate",
                 "help": "hades2.gathering.generateHelp",
                 "action": {
                   "command": "generate_gathering",
@@ -2056,7 +2056,7 @@
               },
               "pairedAction": {
                 "id": "generateShades",
-                "button": "hades2.gathering.generate",
+                "button": "host.control.generate",
                 "help": "hades2.gathering.generateHelp",
                 "action": {
                   "command": "generate_gathering",
@@ -2091,7 +2091,7 @@
               },
               "pairedAction": {
                 "id": "generateFishing",
-                "button": "hades2.gathering.generate",
+                "button": "host.control.generate",
                 "help": "hades2.gathering.generateHelp",
                 "action": {
                   "command": "generate_gathering",
@@ -2135,7 +2135,7 @@
               "action": {
                 "command": "apply_world_exit"
               },
-              "button": "hades2.worldActions.apply",
+              "button": "host.control.apply",
               "shortcut": true,
               "inputs": [
                 {
@@ -2164,7 +2164,7 @@
               "action": {
                 "command": "apply_world_occurrence"
               },
-              "button": "hades2.worldActions.apply",
+              "button": "host.control.apply",
               "shortcut": true,
               "inputs": [
                 {
@@ -2186,7 +2186,7 @@
               "action": {
                 "command": "generate_chamber_facility"
               },
-              "button": "hades2.facility.generate",
+              "button": "host.control.generate",
               "help": "hades2.facility.help",
               "shortcut": true,
               "inputs": [
@@ -2218,7 +2218,7 @@
               },
               "pairedAction": {
                 "id": "generateChaosGate",
-                "button": "hades2.chaosGate.generate",
+                "button": "host.control.generate",
                 "help": "hades2.chaosGate.generateHelp",
                 "action": {
                   "command": "generate_chaos_gate"
@@ -2243,7 +2243,7 @@
                   "packGroup": "olympian"
                 }
               },
-              "button": "hades2.spawn.generate",
+              "button": "host.control.generate",
               "shortcut": true,
               "retainsSelection": true,
               "inputs": [
@@ -2270,7 +2270,7 @@
                   "packGroup": "pickup"
                 }
               },
-              "button": "hades2.spawn.generate",
+              "button": "host.control.generate",
               "shortcut": true,
               "retainsSelection": true,
               "inputs": [
@@ -2297,7 +2297,7 @@
                   "packGroup": "special"
                 }
               },
-              "button": "hades2.spawn.generate",
+              "button": "host.control.generate",
               "shortcut": true,
               "retainsSelection": true,
               "inputs": [
