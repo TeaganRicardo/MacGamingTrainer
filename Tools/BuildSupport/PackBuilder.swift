@@ -89,21 +89,15 @@ enum BuildPackBuilder {
         }
 
         let nativeLibs = try MGTBuildManifest.normalizedNativeLibraries(raw, module: moduleDir)
-        let rawResources = try MGTModuleManifestContract.array(raw["appResources"], "appResources")
-        let supported = raw["supportedBuild"] as? MGTBuildManifest.Object
-        var destinations = [GamePackManifest.fileName, "worker/\(id)-worker"]
+        let resources = try MGTBuildManifest.appResources(raw)
+        var destinations = [GamePackManifest.fileName, "worker/\(id)-worker"] + resources.map(\.destination)
         var stagedResources: [(source: URL, destination: String)] = []
-        for item in rawResources {
-            let r = try MGTModuleManifestContract.object(item, "appResource")
-            let sourceRel = try MGTBuildManifest.resourceSource(r["source"], build: supported)
-            let destRel = try MGTModuleManifestContract.relative(r["destination"], "appResources.destination")
-            let rawSource = moduleDir.appendingPathComponent(sourceRel)
+        for resource in resources {
+            let rawSource = moduleDir.appendingPathComponent(resource.source)
             guard GamePackValidator.nodeKind(atPath: rawSource.path) == .regular else {
-                throw BuildToolError("appResources source must be a regular non-symlink file: \(sourceRel)")
+                throw BuildToolError("appResources source must be a regular non-symlink file: \(resource.source)")
             }
-            let srcURL = try MGTBuildManifest.resolved(moduleDir, sourceRel, "appResource source")
-            stagedResources.append((srcURL, destRel))
-            destinations.append(destRel)
+            stagedResources.append((try resource.resolve(in: moduleDir), resource.destination))
         }
         destinations += MGTBuildManifest.nativeResourceDestinations(nativeLibs, processTimeWarp: needsTimeWarp)
         try MGTBuildManifest.validateDestinations(destinations)
