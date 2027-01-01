@@ -1074,8 +1074,15 @@ private func verifyPopupRefresh() {
     waitWindow(host, message: "an open menu refuses an item that is gone") { !child.isEnabled }
     check(submenu.items.first === child && top.isEnabled, "an open menu lost its items")
     check(root.items.last?.isEnabled == false, "an open menu offers a submenu with nothing left in it")
-    child.isEnabled = true
-    coordinator.selectItem(child)
+    // Simulate a retained AppKit sender without leaving a forged native
+    // availability behind for the subsequent presentation checks.
+    func tryRetired(_ item: NSMenuItem) {
+        check(!item.isEnabled, "a retired item still looks available")
+        item.isEnabled = true
+        defer { item.isEnabled = false }
+        coordinator.selectItem(item)
+    }
+    tryRetired(child)
     check(selections == ["second"], "an item that is gone was picked")
     // The same opening goes on following: a new reading and a refusal. What was gone waits for the next one.
     let renamed = TrainerPopupMenuEntry.item(id: "first", label: .init(primary: "First", metadata: ["3"]), enabled: false, selected: true)
@@ -1085,16 +1092,13 @@ private func verifyPopupRefresh() {
     host.rootView = control("back", entries: [first, more([noted])])
     waitWindow(host, message: "the item that stayed") { top.isEnabled && top.state == .off }
     check(root.items.first === top && submenu.items.first === child && child.state == .off, "an open menu lost its items or an old checkmark stayed")
-    child.isEnabled = true
-    coordinator.selectItem(child)
+    tryRetired(child)
     check(selections == ["second"] && root.items.last?.isEnabled == false, "a retired item came back with its ID")
     host.rootView = control("another owner", owner: 2, entries: [first, more([noted])])
     waitWindow(host, message: "another owner of the open menu") { button.descriptionHover?.closedText == "another owner" }
     check(!child.isEnabled && !top.isEnabled, "an open menu still offers an earlier owner's items")
-    child.isEnabled = true
-    top.isEnabled = true
-    coordinator.selectItem(child)
-    coordinator.selectItem(top)
+    tryRetired(child)
+    tryRetired(top)
     submenu.delegate?.menuDidClose?(submenu)
     root.delegate?.menuDidClose?(root)
     check(selections == ["second"] && button.openedItems.first !== top && root.items.last?.submenu?.items.first?.isEnabled == true,
