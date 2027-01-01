@@ -747,6 +747,78 @@ extension MountedPackParity {
         return found
     }
 
+    /// Every card of the pack shows the largest value its declaration allows with all its digits,
+    /// and a computed reading without what single precision leaves behind.
+    func checkMetricValues(_ source: TrainerPackModel) {
+        let metrics = source.workbench.sections.flatMap(\.groups).flatMap { group -> [GamePackWorkbench.Metric] in
+            if case .metrics(let metrics, _, _) = group { return metrics.filter { $0.style != .clock } }
+            return []
+        }
+        guard !metrics.isEmpty else { return }
+        let model = TrainerPackModel(workbench: source.workbench, commands: source.commands, services: source.services)
+        model.expandedSections = Set(source.workbench.sections.map(\.id))
+        let store = layoutLocalization(.en), window = layoutWindow()
+        let host = NSHostingView(rootView: page(model, width: 760, localization: store))
+        host.sizingOptions = []
+        window.contentView = host
+        defer { window.contentView = nil; window.close() }
+
+        /// A limit past any real number means the pack sets none.
+        func largest(_ count: GamePackWorkbench.Count?) -> Double {
+            count.map(\.maximum).flatMap { $0 <= 1e15 ? $0 : nil } ?? Double(Int32.max)
+        }
+        func check(_ name: String, _ value: (GamePackWorkbench.Metric) -> (reported: Double, shown: String)?,
+                   maximum: (GamePackWorkbench.Metric) -> Double) {
+            var controls: [String: Any] = [:], expected: [(id: String, text: String)] = []
+            for metric in metrics {
+                guard let value = value(metric) else { continue }
+                var control: [String: Any] = ["value": value.reported]
+                let title = store.string(metric.title)
+                switch metric.style {
+                case .vital:
+                    expected.append((title + ".current", value.shown))
+                    if let edit = metric.maximumEdit {
+                        controls[edit.id] = ["value": maximum(metric)]
+                        expected.append((title + ".maximum", BackendValue(number: maximum(metric)).numberText!))
+                    } else { control["maximum"] = maximum(metric) }
+                case .count: expected.append((title, value.shown))
+                case .percent, .stat, .clock: expected.append(("trainer.metric." + metric.id, value.shown))
+                }
+                controls[metric.id] = control
+            }
+            var report: [String: Any] = ["connected": false, "controls": controls]
+            if source.workbench.session.observedReadiness { report["connectionMode"] = "attachable" }
+            model.applyBackendPayload([WorkbenchState.payloadKey: report])
+            require(model.state?.controls.count == controls.count, "Core refused the report with \(name)")
+            var missing: [String] = []
+            wait("\(name) on every card", layout: host, details: { missing.joined(separator: "\n") }) {
+                let fields = self.descendants(NSTextField.self, in: host) { _ in true }
+                missing = expected.compactMap { id, text in
+                    let matches = fields.filter { $0.accessibilityIdentifier() == id }
+                    return matches.contains { showsEveryDigit($0, showing: text) } ? nil
+                        : "\(id): \(text) not in full, shows \(matches.map { "\($0.stringValue) at \(Int($0.bounds.width))" })"
+                }
+                return missing.isEmpty
+            }
+        }
+        check("the largest declared value", { metric in
+            switch metric.edit?.bounds {
+            case .percent(let percent)?:
+                let largest = percent.field.encodedBounds.upperBound
+                return (largest, percent.field.editable(largest))
+            case .count(let count)?: return (largest(count), BackendValue(number: largest(count)).numberText!)
+            case nil: return (largest(nil), BackendValue(number: largest(nil)).numberText!)
+            }
+        }, maximum: { largest($0.maximumEdit?.count) })
+        check("a computed reading", { metric in
+            switch metric.edit?.bounds {
+            case .percent(let percent)?: return percent.field.unit == .factor ? (1.8499999046325684, "185") : (184.99997, "185")
+            case .count(let count)?: return count.whole ? nil : (184.99997, "185")
+            case nil: return nil
+            }
+        }, maximum: { _ in 200 })
+    }
+
     private func layoutWindow() -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 4000),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -955,6 +1027,7 @@ struct FourPackParityJourney {
             let context = journey.select(entry.id)
             journey.mark("shared pack checks")
             journey.checkStandardPackBaseline(context)
+            journey.checkMetricValues(context.model)
             journey.mark("journey begins")
             try autoreleasepool { try entry.run(journey) }
             journey.reportLayouts()

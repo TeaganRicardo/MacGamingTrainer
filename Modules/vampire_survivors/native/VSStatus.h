@@ -5,7 +5,7 @@
 /* Readings and the numeric values a player can edit. One table names each
  * value's owner, field and managed type for both directions. */
 
-typedef enum { VS_FROM_CHARACTER, VS_FROM_STATS, VS_FROM_MANAGER, VS_FROM_CONFIG, VS_FROM_MAIN_CONFIG } VSOwner;
+typedef enum { VS_FROM_CHARACTER, VS_FROM_STATS, VS_FROM_MAGNET, VS_FROM_MANAGER, VS_FROM_CONFIG, VS_FROM_MAIN_CONFIG } VSOwner;
 typedef struct { const char *id; VSOwner owner; const char *field, *type; bool readOnly; } VSValueSpec;
 
 #define VS_STAT(id, name) {id, VS_FROM_STATS, "<" name ">k__BackingField", "EggFloat", false}
@@ -24,7 +24,9 @@ static const VSValueSpec kVSRunValues[] = {
     VS_STAT("might", "Power"), VS_STAT("area", "Area"), VS_STAT("projectileSpeed", "Speed"),
     VS_STAT("duration", "Duration"), VS_STAT("amount", "Amount"), VS_STAT("cooldown", "Cooldown"),
     VS_STAT("armor", "Armor"), VS_STAT("recovery", "Regen"), VS_STAT("moveSpeed", "MoveSpeed"),
-    VS_STAT("magnet", "Magnet"), VS_STAT("luck", "Luck"), VS_STAT("growth", "Growth"),
+    /* The stat called Magnet only adds up bonuses. Pickups, and the number on
+     * the pause screen, follow the zone's own radius. */
+    {"magnet", VS_FROM_MAGNET, "Radius", "EggFloat", false}, VS_STAT("luck", "Luck"), VS_STAT("growth", "Growth"),
     VS_STAT("greed", "Greed"), VS_STAT("curse", "Curse"),
     {"charm", VS_FROM_STATS, "<Charm>k__BackingField", "Int32", false},
     {"defang", VS_FROM_STATS, "<Defang>k__BackingField", "Single", false},
@@ -47,12 +49,33 @@ static bool vsFindValue(const VSLive *live, const VSValueSpec *spec, VSValue *va
     switch (spec->owner) {
     case VS_FROM_CHARACTER: owner = live->character; type = vsClass.character; break;
     case VS_FROM_STATS: owner = live->stats; type = vsClass.playerStats; break;
+    case VS_FROM_MAGNET:
+        owner = vsGetObject(live->character, vsField.characterMagnet, vsClass.magnetZone);
+        type = vsClass.magnetZone;
+        break;
     case VS_FROM_MANAGER: owner = live->manager; type = vsClass.gameManager; break;
     case VS_FROM_CONFIG: owner = live->config; type = vsClass.config; break;
     case VS_FROM_MAIN_CONFIG: owner = live->mainConfig; type = vsClass.config; break;
     }
     *value = (VSValue){owner, owner ? vsFindField(type, spec->field, spec->type, false) : NULL, spec->type};
     return value->owner && value->field;
+}
+
+/* The zone's Radius is its requested circle, while Phaser's body owns the
+ * applied collision range. The getter converts the body's radius back to the
+ * same units the player sees. */
+static Object *vsMagnetBody(Object *zone) {
+    return vsGetObject(zone, vsField.phaserBody, vsClass.baseBody);
+}
+
+static bool vsReadMagnetRange(Object *body, double *actual) {
+    uint8_t circle = 0;
+    float radius = 0;
+    if (!vsGet(body, vsField.bodyIsCircle, &circle) || !circle ||
+        !vsCallValue(vsMethod.phaserRadius, body, NULL, &radius, sizeof(radius)) ||
+        !isfinite(radius) || radius <= 0) return false;
+    *actual = radius;
+    return true;
 }
 
 /* EggFloat and EggDouble hold the run's own amount and the golden-egg bonus
@@ -80,6 +103,12 @@ static bool vsReadValue(const VSValue *value, double *out, double *eggs) {
         *out = raw + *eggs;
     }
     return isfinite(*out);
+}
+
+static bool vsObservedValue(const VSValueSpec *spec, const VSValue *value, double *out) {
+    double eggs = 0;
+    if (spec->owner == VS_FROM_MAGNET) return vsReadMagnetRange(vsMagnetBody(value->owner), out);
+    return vsReadValue(value, out, &eggs);
 }
 
 static bool vsWriteValue(const VSValue *value, double target) {
@@ -167,8 +196,8 @@ static void vsPutValues(VSText *out, const VSLive *live, const VSValueSpec *spec
     vsPut(out, "{");
     for (int i = 0; i < count; ++i) {
         VSValue value;
-        double actual = 0, eggs = 0;
-        if (!vsFindValue(live, &specs[i], &value) || !vsReadValue(&value, &actual, &eggs)) continue;
+        double actual = 0;
+        if (!vsFindValue(live, &specs[i], &value) || !vsObservedValue(&specs[i], &value, &actual)) continue;
         vsPut(out, "%s\"%s\":%.9g", first ? "" : ",", specs[i].id, actual);
         first = false;
     }

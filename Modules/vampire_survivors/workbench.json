@@ -367,14 +367,13 @@
             },
             {
               "id": "magnet",
-              "style": "percent",
+              "style": "stat",
               "title": "vampireSurvivors.stat.magnet",
               "help": "vampireSurvivors.stat.magnet.help",
-              "resetTitle": "vampireSurvivors.stat.resetMultiplier",
               "icon": "field",
               "tint": "reach",
               "edit": {
-                "percent": {"meaning": "relativeScale", "minimum": 10, "maximum": 10000, "step": 1, "factor": true, "reset": 1},
+                "count": {"minimum": 1, "maximum": 9999, "whole": false},
                 "action": {"command": "set_run_value", "params": {"field": "magnet"}, "valueParam": "value"}
               }
             },

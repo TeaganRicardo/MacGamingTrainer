@@ -265,6 +265,77 @@ static void test_removal(void) {
     assert(list->cells[LIST_SIZE].whole == 1 && list->cells[LIST_ITEMS].object->cells[ARRAY_ITEMS].object == second);
 }
 
+static VSResult setValue(const VSLive *live, const char *field, const char *number, int expected) {
+    char id[16], text[16];
+    VSResult result = {0};
+    snprintf(id, sizeof(id), "%s", field);
+    snprintf(text, sizeof(text), "%s", number);
+    assert(vsRunRunValue(live, (char *[]){id, text}, &result) == expected);
+    return result;
+}
+
+static double readRunValue(const VSLive *live, const char *field) {
+    for (int i = 0; i < VS_RUN_VALUES; ++i) {
+        VSValue value;
+        double shown = 0;
+        if (strcmp(kVSRunValues[i].id, field)) continue;
+        assert(vsFindValue(live, &kVSRunValues[i], &value) && vsObservedValue(&kVSRunValues[i], &value, &shown));
+        return shown;
+    }
+    assert(!"unknown value");
+    return 0;
+}
+
+/* Two ranks and a character bonus took the base of 30 to 93.75, as the game
+ * shows on its pause screen, while the stat reads 1.5. */
+static void test_magnet(void) {
+    VSLive live = startGame();
+    gameWorks = true;
+    game.bonus->cells[0].single = 1.5f;
+    game.radius->cells[0].single = 93.75f;
+    game.radius->cells[1].single = 2;
+    resizeZone(live.character, NULL);
+    assert(approx((float)readRunValue(&live, "magnet"), 95.75f));
+    VSResult result = setValue(&live, "magnet", "200", VS_DONE);
+    assert(result.started && result.confirmed && readRunValue(&live, "magnet") == 200);
+    /* The body uses game units (1/100), and the Golden Egg share is untouched. */
+    assert(game.body->cells[1].single == 2 && game.radius->cells[0].single == 198 && game.radius->cells[1].single == 2);
+    assert(game.bonus->cells[0].single == 1.5f);
+
+    /* A returning UpdateMagnet that never changed the body is not a receipt. */
+    gameWorks = false;
+    result = setValue(&live, "magnet", "100", VS_DONE);
+    assert(result.started && !result.confirmed && game.radius->cells[0].single == 98);
+    assert(readRunValue(&live, "magnet") == 200);
+    gameWorks = true;
+
+    /* The effective range can only prove the same physical body. */
+    game.replaceMagnetBody = true;
+    result = setValue(&live, "magnet", "100", VS_DONE);
+    assert(result.started && !result.confirmed && readRunValue(&live, "magnet") == 100);
+    game.replaceMagnetBody = false;
+    assert(setValue(&live, "magnet", "200", VS_DONE).confirmed);
+
+    /* A stale numeric radius without an actual circle cannot prove a receipt. */
+    game.body->cells[0].flag = 0;
+    gameWorks = false;
+    result = setValue(&live, "magnet", "200", VS_DONE);
+    assert(result.started && !result.confirmed);
+    gameWorks = true;
+    assert(setValue(&live, "magnet", "200", VS_DONE).confirmed);
+
+    /* Without the body or the zone there is nothing to change. */
+    game.zone->cells[1].object = NULL;
+    assert(!setValue(&live, "magnet", "100", VS_REFUSED).started && game.radius->cells[0].single == 198);
+    game.zone->cells[1].object = game.body;
+    game.character->cells[1].object = NULL;
+    assert(!setValue(&live, "magnet", "100", VS_REFUSED).started && game.body->cells[1].single == 2);
+
+    /* Every other stat takes effect where it is kept. */
+    assert(setValue(&live, "might", "2", VS_DONE).confirmed && game.stats->cells[1].object->cells[0].single == 2);
+    assert(game.body->cells[1].single == 2);
+}
+
 static VSResult addEggs(const VSLive *live, float before, const char *amount, int expected) {
     char character[] = "ANTONIO", text[16];
     VSResult result = {0};
@@ -315,6 +386,7 @@ int main(void) {
     test_commands();
     test_action_receipts();
     test_removal();
+    test_magnet();
     test_eggs();
     test_collection();
 #endif

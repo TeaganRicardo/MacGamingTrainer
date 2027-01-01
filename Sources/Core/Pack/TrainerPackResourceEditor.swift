@@ -27,7 +27,7 @@ struct TrainerPackResourceEditor: View {
     }
     private func label(_ item: Item) -> TrainerPopupLabel {
         let reading = model.resourceReading(editor, item: item.id)
-        let count = reading?.value?.numberText
+        let count = reading?.value?.readingText
         let locked = reading?.locked == true ? editor.lockedText.map { localization.string($0) } : nil
         return .init(primary: item.names[localization.language.rawValue]!, metadata: [count, locked].compactMap { $0 })
     }

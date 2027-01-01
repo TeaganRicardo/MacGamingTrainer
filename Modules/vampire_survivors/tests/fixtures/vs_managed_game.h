@@ -166,8 +166,9 @@ static Object *yes(Object *owner, void **arguments) { (void)owner; (void)argumen
 static struct {
     Object *manager, *stage, *events, *finger, *fever, *data, *options, *config, *character, *weapons, *facade, *eggs;
     Object *screens, *coins, *pickups, *lights, *enemies, *gem;
+    Object *stats, *bonus, *zone, *radius, *body;
     float eggCount, eggGain;
-    bool dropsCoins;
+    bool dropsCoins, replaceMagnetBody;
 } game;
 
 static Object *openScreen(Object *owner, void **arguments) {
@@ -247,8 +248,35 @@ static Object *unlockItem(Object *owner, void **arguments) {
     return gameWorks ? listAdd(game.config->cells[1].object, arguments) : NULL;
 }
 
+/* Pickups follow the zone's own radius. The stat of the same name only adds up
+ * the bonuses collected, and the game reads no radius from it. */
+static Object *resizeZone(Object *owner, void **arguments) {
+    (void)owner; (void)arguments;
+    if (gameWorks) {
+        if (game.replaceMagnetBody) {
+            game.body = gameObject(game.body->type);
+            game.zone->cells[1].object = game.body;
+        }
+        game.body->cells[0].flag = 1;
+        game.body->cells[1].single = (game.radius->cells[0].single + game.radius->cells[1].single) * 0.01f;
+    }
+    return NULL;
+}
+
+static Object *readPhaserRadius(Object *owner, void **arguments) {
+    (void)arguments;
+    return boxed((Cell){.single = owner->cells[1].single / 0.01f});
+}
+
 CLASS(stageType, "Stage", .parent = &unityType);
 CLASS(managerType, "GameManager", .parent = &unityType);
+CLASS(eggFloatType, "EggFloat", .fields = (Field[]){
+    FIELD("_val", floatType, 0, single), FIELD("_eggVal", floatType, 1, single), {0}});
+CLASS(statsType, "PlayerModifierStats", .fields = (Field[]){
+    FIELD("<Magnet>k__BackingField", eggFloatType, 0, object), FIELD("<Power>k__BackingField", eggFloatType, 1, object), {0}});
+CLASS(bodyType, "BaseBody");
+CLASS(phaserType, "PhaserGameObject", .parent = &unityType);
+CLASS(zoneType, "MagnetZone", .parent = &phaserType, .fields = (Field[]){FIELD("Radius", eggFloatType, 0, object), {0}});
 CLASS(characterType, "CharacterController", .parent = &unityType);
 CLASS(eventsType, "StageEventManager", .methods = (const Method[]){
     {"fnCandybox", &voidType.type, {0}, eventPickup}, {"fnGoldFever", &voidType.type, {0}, startFever},
@@ -304,6 +332,12 @@ static VSLive startGame(void) {
     game.enemies = gameList(&enemyArray);
     game.gem = gameObject(&pickupType);
     game.eggGain = 1;
+    game.stats = gameObject(&statsType);
+    game.stats->cells[0].object = game.bonus = gameObject(&eggFloatType);
+    game.stats->cells[1].object = gameObject(&eggFloatType);
+    game.zone = gameObject(&zoneType);
+    game.zone->cells[0].object = game.radius = gameObject(&eggFloatType);
+    game.zone->cells[1].object = game.body = gameObject(&bodyType);
 
     Object *enemy = gameObject(&enemyType), *gems = gameObject(&setType), *slots = gameObject(&slotArray);
     enemy->cells[0].single = 20;
@@ -336,9 +370,12 @@ static VSLive startGame(void) {
         vsClass.eggManager = vsClass.pickupManager = vsClass.treasure = &plainType;
     vsClass.enemy = &enemyType; vsClass.pickup = &pickupType; vsClass.equipment = &equipmentType;
     vsClass.weaponType = &weaponEnum; vsClass.itemType = &itemEnum; vsClass.characterType = &characterEnum;
+    vsClass.character = &characterType; vsClass.playerStats = &statsType; vsClass.magnetZone = &zoneType;
+    vsClass.eggFloat = &eggFloatType;
+    vsClass.baseBody = &bodyType; vsClass.phaserGameObject = &phaserType;
     vsClass.dataManager = &dataType; vsClass.playerOptions = &optionsType; vsClass.config = &configType;
 
-    static Field fields[32];
+    static Field fields[42];
     int field = 0;
 #define BIND(member, kind, index, part) \
     (fields[field] = (Field)FIELD(#member, kind, index, part), vsField.member = &fields[field++])
@@ -355,26 +392,34 @@ static VSLive startGame(void) {
     BIND(stageEnemyTypes, listType, 3, object); BIND(characterWeapons, plainType, 0, object);
     BIND(activeEquipment, listType, 0, object); BIND(equipmentType, intType, 0, whole);
     BIND(equipmentLevel, intType, 1, whole); BIND(equipmentLevels, intType, 2, whole);
+    BIND(characterMagnet, zoneType, 1, object); BIND(floatValue, floatType, 0, single);
+    BIND(floatEggs, floatType, 1, single);
+    BIND(phaserBody, bodyType, 1, object); BIND(bodyIsCircle, boolType, 0, flag);
     BIND(eggCount, dictionaryType, 2, object); BIND(treasureChances, listType, 0, object);
     BIND(treasurePrizes, listType, 1, object);
     BIND(feverCurrent, plainType, 0, object)->fixed.object = game.fever;
     BIND(pickupItems, listType, 0, object)->fixed.object = game.pickups;
 #undef BIND
+    assert(field <= (int)(sizeof(fields) / sizeof(*fields)));
     game.stage->cells[0].object = game.enemies;
     game.stage->cells[1].object = game.events;
     game.stage->cells[3].object = gameList(&anyArray);
     game.character->cells[0].object = game.weapons;
+    game.character->cells[1].object = game.zone;
 
     static const Method alive = {.body = yes}, screen = {.body = openScreen}, vacuum = {.body = pullGems},
         rosary = {.body = hurtEnemies}, fever = {.body = startFever}, finger = {.body = startFinger},
         pickup = {.body = makePickup}, lights = {.body = activeLights}, position = {.body = standAt},
-        drop = {.body = dropWeapon}, egg = {.body = lightEgg}, quiet = {.body = nothing};
+        drop = {.body = dropWeapon}, egg = {.body = lightEgg}, zone = {.body = resizeZone}, quiet = {.body = nothing},
+        radius = {.body = readPhaserRadius};
     vsMethod.unityAlive = vsMethod.unityId = &alive;
     vsMethod.enterShop = vsMethod.openArcana = vsMethod.openSurvarots = &screen;
     vsMethod.vacuum = &vacuum; vsMethod.rosary = &rosary; vsMethod.goldFever = &fever; vsMethod.goldFinger = &finger;
     vsMethod.makePickup = vsMethod.makeTreasure = &pickup; vsMethod.activeDestructibles = &lights;
     vsMethod.position = &position; vsMethod.removeWeapon = &drop; vsMethod.lightEgg = &egg;
+    vsMethod.updateMagnet = &zone;
+    vsMethod.phaserRadius = &radius;
     vsMethod.save = vsMethod.treasureInit = vsMethod.treasureLevel = &quiet;
     return (VSLive){.manager = game.manager, .options = game.options, .config = game.config,
-                    .character = game.character, .online = VS_ONLINE_NO};
+                    .character = game.character, .stats = game.stats, .online = VS_ONLINE_NO};
 }

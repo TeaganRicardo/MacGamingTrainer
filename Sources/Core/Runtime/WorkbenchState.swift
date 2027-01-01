@@ -321,7 +321,7 @@ struct WorkbenchState: Codable, Equatable {
         var list: String?
         /// What an input starts with when there is no `value` it would change.
         var selected: BackendValue?
-        /// The most a vital can hold, a number with every digit the Worker reported.
+        /// The most a vital can hold, exactly as the Worker reported it.
         var maximum: BackendValue?
         /// Current lower bound in command units. Independent of the displayed value.
         var minimum: BackendValue?

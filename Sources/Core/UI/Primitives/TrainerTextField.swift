@@ -134,8 +134,9 @@ package struct TrainerTextField: NSViewRepresentable {
     var style: Style = .rounded
     var alignment: NSTextAlignment = .left
     var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
+    var roundNumericReading = false
 
-    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)) {
+    package init(title: String, text: Binding<String>, accessibilityIdentifier: String? = nil, helpText: String? = nil, onEditingChanged: @escaping (Bool) -> Void = { _ in }, onCommit: @escaping (TrainerTextField.Completion) -> String = { $0.text }, onCancel: (() -> Void)? = nil, focusOnAppear: Bool = false, style: TrainerTextField.Style = .rounded, alignment: NSTextAlignment = .left, font: NSFont = .systemFont(ofSize: NSFont.systemFontSize), roundNumericReading: Bool = false) {
         self.title = title
         self._text = text
 
@@ -148,6 +149,7 @@ package struct TrainerTextField: NSViewRepresentable {
         self.style = style
         self.alignment = alignment
         self.font = font
+        self.roundNumericReading = roundNumericReading
     }
 
     package final class Coordinator: NSObject, NSTextFieldDelegate {
@@ -405,7 +407,75 @@ package struct TrainerTextField: NSViewRepresentable {
         }
     }
 
+    /// Draws a card's value smaller when it outgrows the field, so no digit is
+    /// cut off. The editor keeps its full size and scrolls.
+    final class FittingCell: NSTextFieldCell {
+        var roundNumericReading = false
+
+        override func drawInterior(withFrame frame: NSRect, in view: NSView) {
+            guard !isBezeled, !stringValue.isEmpty, let font,
+                  (view as? NSTextField)?.currentEditor() == nil else {
+                super.drawInterior(withFrame: frame, in: view)
+                return
+            }
+            // AppKit keeps this much free on either side of the text.
+            let inset: CGFloat = 2
+            // Only the unfocused presentation is rounded. AppKit's value and
+            // field editor retain the exact text, including the edit baseline.
+            let rounds = roundNumericReading && (view as? Field)?.validationMessage == nil
+            let shown = rounds ? TrainerJSONNumericInput.readingText(stringValue) : stringValue
+            if !rounds && cellSize.width <= frame.width {
+                super.drawInterior(withFrame: frame, in: view)
+                return
+            }
+            // A scaled font can have different glyph advances from its source
+            // (optical sizing). Measure the actual run at each size, with one
+            // physical pixel to spare. Do not send a fitted line through a
+            // second layout engine that may round its width and truncate it.
+            let available = max(0, frame.width - 2 * inset - 1 / (view.window?.backingScaleFactor ?? 1))
+            let minimum = font.pointSize * TrainerTextField.minimumScale
+            let color = isEnabled ? textColor ?? .labelColor : .disabledControlTextColor
+            func line(_ value: String, size: CGFloat) -> NSAttributedString {
+                NSAttributedString(string: value, attributes: [
+                    .font: NSFont(descriptor: font.fontDescriptor, size: size) ?? font,
+                    .foregroundColor: color,
+                ])
+            }
+            var size = font.pointSize
+            var text = line(shown, size: size)
+            let width = text.size().width
+            if width > available {
+                size = max(minimum, size * available / width)
+                text = line(shown, size: size)
+                while text.size().width > available && size > minimum {
+                    size = max(minimum, size - 0.25)
+                    text = line(shown, size: size)
+                }
+            }
+            if text.size().width > available {
+                var shortened = shown[...]
+                repeat {
+                    shortened = shortened.dropLast()
+                    text = line(String(shortened) + "…", size: size)
+                } while text.size().width > available && !shortened.isEmpty
+                guard text.size().width <= available else { return }
+            }
+            let dimensions = text.size()
+            let x: CGFloat = switch alignment {
+                case .right: frame.maxX - inset - dimensions.width
+                case .center: frame.midX - dimensions.width / 2
+                default: frame.minX + inset
+            }
+            text.draw(at: NSPoint(x: x, y: frame.midY - dimensions.height / 2))
+        }
+    }
+
     final class Field: NSTextField {
+        override class var cellClass: AnyClass? {
+            get { FittingCell.self }
+            set {}
+        }
+
         enum Presentation: Equatable { case idle, hovered, focused, invalid, disabled }
         var focusOnAppear = false
         var onFocus: (() -> Void)?
@@ -635,6 +705,10 @@ package struct TrainerTextField: NSViewRepresentable {
         if field.font != font {
             field.font = font
         }
+        if let cell = field.cell as? FittingCell, cell.roundNumericReading != roundNumericReading {
+            cell.roundNumericReading = roundNumericReading
+            field.needsDisplay = true
+        }
         if field.alignment != alignment {
             field.alignment = alignment
         }
@@ -670,6 +744,9 @@ package struct TrainerTextField: NSViewRepresentable {
             else if focus.wrappedValue == field { focus.wrappedValue = nil }
         }
     }
+
+    /// The smallest a card draws its value. Two 32-bit numbers fit one card at this size.
+    static let minimumScale: CGFloat = 0.5
 
     static func metricFont(size: CGFloat) -> NSFont {
         let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)

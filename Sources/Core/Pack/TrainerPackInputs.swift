@@ -841,6 +841,9 @@ extension BackendValue {
         default: nil
         }
     }
+
+    /// What a card or a list shows for a reading.
+    var readingText: String? { numberText.map(TrainerJSONNumericInput.readingText) }
 }
 
 extension GamePackWorkbench.Count {
@@ -896,6 +899,9 @@ extension TrainerPercentField {
         }
         return (unit == .factor ? Self.hundredfold(digits) : digits, false)
     }
+
+    /// What a card shows for a reported value, without the percent sign.
+    func readingText(_ value: BackendValue) -> String? { reading(value).map { TrainerJSONNumericInput.readingText($0.text) } }
 
     /// Move the decimal point, because no number type here holds every digit.
     private static func hundredfold(_ digits: String) -> String {
