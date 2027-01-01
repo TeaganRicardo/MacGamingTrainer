@@ -1,7 +1,7 @@
 import Foundation
 
 private struct ExitDuringCapture: SaveProvider {
-    // The initial capture has finished, but no live write has been armed.
+    // The initial capture and its backup copy have finished, but no live write has been armed.
     func describeSnapshot(files: [SaveFile], createdAt: String) throws -> SaveObject? { _exit(74) }
 }
 
@@ -59,8 +59,9 @@ func exerciseSaveOwnership(home: URL, action: String) throws {
         try edit(new, to: 37)
         try SaveTransactionJourney.require(try service.live(new).data() == bytes(37), "unrelated save was blocked")
         let left = try service.leftovers()
-        try SaveTransactionJourney.require(left.count == 1 && left[0].kind == .interruptedCapture, "killed capture was not reported")
-        _ = try service.deleteLeftover(left[0].url.lastPathComponent)
+        try SaveTransactionJourney.require(left.count == 2 && left.allSatisfy { $0.kind == .interruptedCapture },
+                                           "killed capture and backup were not reported")
+        for item in left { _ = try service.deleteLeftover(item.url.lastPathComponent) }
         try SaveTransactionJourney.require(try service.leftovers().isEmpty, "killed capture was not removed")
     case "ownership-staged":
         let a = try service.backup(name: "A")
