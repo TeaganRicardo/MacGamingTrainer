@@ -4,7 +4,6 @@ import SwiftUI
 /// selected page is started, even when the entire rail is visible.
 struct TrainerGameRail: View {
     @Environment(\.trainerTheme) private var theme
-    @Environment(\.displayScale) private var scale
     let application: TrainerApplicationCoordinator
     let width: CGFloat
 
@@ -19,8 +18,7 @@ struct TrainerGameRail: View {
             ScrollView(.vertical) {
                 VStack(spacing: 10) {
                     ForEach(application.sidebarGames) { game in
-                        icon(game, selected: game.id == selected)
-                            .trainerOrderableGame(game, in: application)
+                        TrainerRailIcon(application: application, game: game, selected: game.id == selected)
                             .disabled(game.id == application.stoppingGameID)
                             .id(ObjectIdentifier(game))
                     }
@@ -46,10 +44,27 @@ struct TrainerGameRail: View {
         .frame(width: width)
         .trainerSurface(.sidebar)
     }
+}
 
-    private func icon(_ game: TrainerGameContext, selected: Bool) -> some View {
-        Button { [weak game] in
-            if let game { application.selectFromSidebar(game) }
+/// The first click only selects a game. Open its controls on a separate
+/// activation, keeping the status dot and the entire icon one drag target.
+private struct TrainerRailIcon: View {
+    let application: TrainerApplicationCoordinator
+    let game: TrainerGameContext
+    let selected: Bool
+    @Environment(\.trainerTheme) private var theme
+    @Environment(\.displayScale) private var scale
+    @Environment(\.isEnabled) private var enabled
+    @EnvironmentObject private var localization: TrainerLocalizationStore
+    @State private var showingActions = false
+
+    private func toggleActions() { showingActions.toggle() }
+
+    var body: some View {
+        let name = game.descriptor.displayName
+        let help = selected ? name + "\n" + localization.localized("host.sidebar.gameActionsHelp") : name
+        Button {
+            application.selectFromSidebar(game, onReselect: toggleActions)
         } label: {
             ZStack(alignment: .bottomTrailing) {
                 Group {
@@ -65,7 +80,7 @@ struct TrainerGameRail: View {
                 .scaledToFit()
                 .frame(width: 48, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: theme.controlCornerRadius))
-                .help(game.descriptor.displayName)
+                .help(help)
                 TrainerGameStatusIndicator(context: game)
                     .frame(width: 12, height: 12)
                     .background(theme.sidebarBackground, in: Circle())
@@ -84,8 +99,24 @@ struct TrainerGameRail: View {
         .focusable(true, interactions: .activate)
         .focusEffectDisabled()
         .trainerGameOrderActions()
-        .accessibilityLabel(game.descriptor.displayName)
+        .accessibilityLabel(name)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("host.game.icon." + game.id)
+        .trainerOrderableGame(game, in: application, onReselect: toggleActions)
+        .popover(isPresented: $showingActions, arrowEdge: .trailing) {
+            VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
+                Text(name)
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+                TrainerSidebarConnectionControls(context: game)
+                    .buttonStyle(.plain)
+            }
+            .padding(theme.sidebarCardPadding)
+            .frame(width: theme.sidebarWidth - 2 * theme.sidebarPadding)
+            .onExitCommand { showingActions = false }
+        }
+        .onChange(of: selected && enabled) { _, active in
+            if !active { showingActions = false }
+        }
     }
 }
