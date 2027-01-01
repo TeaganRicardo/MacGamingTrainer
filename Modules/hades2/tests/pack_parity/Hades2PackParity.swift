@@ -130,7 +130,13 @@ enum Hades2PackParity: MountedPackParityOwner {
     private static func numeric(_ journey: MountedPackParity, model: TrainerPackModel,
                                 settled: (String, () -> Bool) -> Void) throws {
         let previous = journey.window.contentView!.frame.size
-        journey.window.setContentSize(NSSize(width:760,height:previous.height))
+        // The narrowest regular page beside an open sidebar. A narrower one
+        // wraps these cards.
+        let theme = TrainerTheme.standard
+        let scroller = NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        let width = theme.sidebarWidth + 1 + theme.contentRegularWidth + 2 * theme.pagePadding + scroller
+        journey.window.setContentSize(NSSize(width: width, height: previous.height))
         defer { journey.window.setContentSize(previous) }
         for language in [TrainerPresentationLanguage.en,.zhCN] {
             journey.changeLanguage(language)
