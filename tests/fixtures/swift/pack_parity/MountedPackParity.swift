@@ -505,8 +505,17 @@ extension MountedPackParity {
         wait("native sheet protects its unsent draft") { save.hasUnsavedDrafts }
         var quitApproved: Bool?
         context.toolWindows.approveApplicationClose(keeping: [:]) { quitApproved = $0 != nil }
-        wait("close approval requires a typed-draft decision") { save.confirmingClose }
-        answer("host.saveEditor.discardPrompt.keep", on: sheet)
+        wait("close approval requires a typed-draft decision") {
+            save.confirmingClose && sheet.attachedSheet?.isVisible == true
+        }
+        let discardAlert = sheet.attachedSheet!
+        require(discardAlert.defaultButtonCell?.title != localization.string("host.saveEditor.discardPrompt.discard"),
+                "Discard Changes became the native default")
+        FixtureSheetGesture.returnKey.send(toSheetOf: sheet)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        require(sheet.attachedSheet === discardAlert && save.confirmingClose && quitApproved == nil,
+                "Return silently resolved the unsaved-document decision")
+        FixtureSheetGesture.escape.send(toSheetOf: sheet)
         wait("quit refusal keeps original native typed sheet and draft") {
             quitApproved == false && !save.confirmingClose && tool.attachedSheet === sheet &&
                 sheet.firstResponder === invalid && invalid.selectedRange() == selection && invalid.string == "invalid JSON draft"
@@ -1013,7 +1022,7 @@ struct FourPackParityJourney {
     @MainActor static func main() throws {
         guard CommandLine.arguments.count >= 3 else { throw CocoaError(.fileReadUnknown) }
         NSApplication.shared.setActivationPolicy(.accessory)
-        enableNativeAccessibility()
+        prepareNativeFixture()
         let scope = CommandLine.arguments[2]
         let home = URL(fileURLWithPath: CommandLine.arguments[1])
         if scope == "compatibility-upgrade" {

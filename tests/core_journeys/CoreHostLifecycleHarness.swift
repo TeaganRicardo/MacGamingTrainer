@@ -498,7 +498,7 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     let warning = localization.localized("host.hotkeys.profileLayoutInvalid")
     var calls: [String] = []
     var exportReply: ((String?, Bool) -> Void)?
-    func sheet(_ entries: [TrainerProfileEntry] = []) -> some View {
+    func sheet(_ entries: [TrainerProfileEntry] = [], dismiss: @escaping () -> Void = {}) -> some View {
         TrainerProfileManagerView(
             labels: TrainerProfileManagerLabels(localization: localization, explanation: "Instructions"),
             entries: entries, busy: false, enabled: true, warning: warning,
@@ -509,7 +509,7 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
                     calls.append(action.rawValue + " " + id)
                     if action == .export { exportReply = done } else { done(nil, false) }
                 },
-                dismiss: {}
+                dismiss: dismiss
             )
         ).environmentObject(localization).trainerTheme(.standard)
     }
@@ -628,6 +628,53 @@ private func verifyProfileManager(_ localization: TrainerLocalizationStore) {
     waitUntil(message: "load exact saved profile") { calls.count == 4 }
     check(calls[2].utf8.elementsEqual(("save " + decomposed).utf8)
           && calls[3].utf8.elementsEqual(("load " + decomposed).utf8), "Saved and loaded profile names diverged")
+
+    // The actual native modal has a local name draft and no implicit Save.
+    let keyboardSheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 460),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
+    keyboardSheet.isReleasedWhenClosed = false
+    let keyboardHost = NSHostingView(rootView: sheet(dismiss: { window.endSheet(keyboardSheet) }))
+    keyboardSheet.contentView = keyboardHost
+    window.beginSheet(keyboardSheet)
+    defer { keyboardSheet.contentView = nil; keyboardSheet.close() }
+    func nameField(_ view: NSView) -> NSTextField? {
+        if let field = view as? NSTextField, field.isEditable { return field }
+        return view.subviews.lazy.compactMap(nameField).first
+    }
+    waitWindow(keyboardHost, message: "native Profile name sheet") {
+        window.attachedSheet === keyboardSheet && keyboardSheet.isVisible && nameField(keyboardHost) != nil
+    }
+    let field = nameField(keyboardHost)!
+    let callsBefore = calls
+    check(keyboardSheet.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
+          "Profile sheet does not use the shipped App appearance")
+    func typeName(_ value: String) {
+        check(keyboardSheet.makeFirstResponder(field), "could not edit real Profile field")
+        guard let editor = field.currentEditor() as? NSTextView else { fail("missing native Profile field editor") }
+        editor.selectAll(nil)
+        editor.insertText(value, replacementRange: editor.selectedRange())
+    }
+    typeName("Retained Name")
+    FixtureSheetGesture.returnKey.send(toSheetOf: window)
+    waitWindow(keyboardHost, message: "Return commits only the profile name field") {
+        window.attachedSheet === keyboardSheet && field.currentEditor() == nil && field.stringValue == "Retained Name"
+    }
+    FixtureSheetGesture.returnKey.send(toSheetOf: window)
+    pump()
+    check(window.attachedSheet === keyboardSheet && calls == callsBefore,
+          "Return outside the field saved or closed the Profile sheet")
+    typeName("Unsubmitted Name")
+    FixtureSheetGesture.parentClick.send(toSheetOf: window)
+    pump()
+    check(window.attachedSheet === keyboardSheet && (field.currentEditor()?.string ?? field.stringValue) == "Unsubmitted Name",
+          "blocked parent click discarded the Profile draft")
+    FixtureSheetGesture.escape.send(toSheetOf: window)
+    waitWindow(keyboardHost, message: "Escape cancels only the active Profile name edit") {
+        window.attachedSheet === keyboardSheet && field.currentEditor() == nil && field.stringValue == "Retained Name"
+    }
+    FixtureSheetGesture.escape.send(toSheetOf: window)
+    waitUntil(message: "Escape outside editing dismisses the Profile sheet") { window.attachedSheet == nil }
+    check(calls == callsBefore, "keyboard navigation saved or loaded a profile")
 }
 
 @MainActor
@@ -787,7 +834,7 @@ struct Runner {
         recordPhase("startup.localization")
         let app = TestHostApplication.shared as! TestHostApplication
         app.setActivationPolicy(.accessory)
-        enableNativeAccessibility()
+        prepareNativeFixture()
         check(!NSApp.isActive, "Headless lifecycle fixture must start with NSApp.isActive == false")
 
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())

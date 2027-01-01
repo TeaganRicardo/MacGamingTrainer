@@ -678,7 +678,7 @@ struct DeclaredPackJourney {
     @MainActor
     static func main() throws {
         NSApplication.shared.setActivationPolicy(.accessory)
-        enableNativeAccessibility()
+        prepareNativeFixture()
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults(), defaultLanguage: .en)
         localization.language = .en
         var log: [String] = []

@@ -662,7 +662,7 @@ private struct DavePackHost {
     private static func verifyNativeWorkbench(_ probe: DavePackProbe, _ strings: TrainerLocalizationStore,
                                               step: (Int32) -> Int32, log: URL) throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        enableNativeAccessibility()
+        prepareNativeFixture()
         let model = probe.actual
         let logSink = probe.context.services.logSink
         waitForPack("actual native Pack page disconnected with verified target") {

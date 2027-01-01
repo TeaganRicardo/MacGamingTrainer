@@ -84,7 +84,7 @@ import AppKit
         // Invoke the actual declared pack action with the fake peer only. No target monitor
         // or live/game worker is constructed. The shared Save Editor title belongs to Core.
         NSApplication.shared.setActivationPolicy(.accessory)
-        enableNativeAccessibility()
+        prepareNativeFixture()
         try mark("module-options")
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en

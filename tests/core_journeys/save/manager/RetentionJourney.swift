@@ -140,7 +140,7 @@ enum RetentionJourney {
     static func run(_ args: [String]) throws {
         check(args.count == 3, "expected Swift worker and module manifest")
         _ = NSApplication.shared
-        enableNativeAccessibility()
+        prepareNativeFixture()
         let session = TrainerBackendSession(client: BackendClient(process: BackendProcess(
             executableURL: URL(fileURLWithPath: args[1]), argumentsPrefix: [], forceKillDelay: 0.1)))
         let descriptor = GameModuleDescriptor(id: "reference_fixture", displayName: "Fixture",
@@ -150,19 +150,18 @@ enum RetentionJourney {
                           applyPayload: { _ in }, resetGameState: {}, log: { _ in })
         defer { session.stop(suppressTerminationError: true) }
         let model = TrainerSaveManagerModel(session: session)
-        model.refresh()
-        wait("initial real Save state did not arrive") { !model.busy && model.snapshots.count == 1 }
-        check(model.error.isEmpty && model.storageUsage?.automaticCount == 1, "fixture backup was not automatic")
         let log = URL(fileURLWithPath: args[2]).deletingLastPathComponent().appendingPathComponent("commands.jsonl")
         let localization = TrainerLocalizationStore(defaults: InMemoryDefaults())
         localization.language = .en
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 830, height: 1000),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: TrainerSaveManagerView(model: model)
-            .environmentObject(localization).trainerTheme(.standard))
-        window.contentView = host
-        window.orderFront(nil)
+        let tools = TrainerToolWindowStore()
+        let window = tools.open(id: "manager", title: localization.localized("host.saveManagement"),
+                                localization: localization, theme: .standard) {
+            model.windowContent()
+        }
+        window.setContentSize(NSSize(width: 830, height: 1000))
+        let host = window.contentView!
+        wait("initial real Save state did not arrive") { !model.busy && model.snapshots.count == 1 }
+        check(model.error.isEmpty && model.storageUsage?.automaticCount == 1, "fixture backup was not automatic")
         pump()
         host.layoutSubtreeIfNeeded()
         let initialBytes = ByteCountFormatter.string(fromByteCount: Int64(model.storageUsage!.snapshotBytes), countStyle: .binary)
@@ -193,20 +192,45 @@ enum RetentionJourney {
         let observed = model.retention
         for gesture in [FixtureSheetGesture.returnKey, .escape, .parentClick] {
             let draft = openPolicy()
+            let sheet = window.attachedSheet!
+            check(sheet.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
+                  "retention sheet does not use the shipped App appearance")
             let count = fields(in: draft).first { $0.placeholderString == localization.localized("host.save.retention.count") }!
-            edit(count, in: window.attachedSheet!, text: "3", submit: false)
+            let original = count.stringValue
+            edit(count, in: sheet, text: "3", submit: false)
             check(count.currentEditor() != nil, "missing active policy editor")
             gesture.send(toSheetOf: window)
-            wait("editing policy did not close on \(gesture)") { window.attachedSheet == nil }
+            switch gesture {
+            case .returnKey:
+                wait("Return did not commit the field without dismissing the policy") {
+                    window.attachedSheet === sheet && count.currentEditor() == nil && count.stringValue == "3"
+                }
+            case .escape:
+                wait("Escape did not cancel only the active field") {
+                    window.attachedSheet === sheet && count.currentEditor() == nil && count.stringValue == original
+                }
+            case .parentClick:
+                pump()
+                check(window.attachedSheet === sheet && (count.currentEditor()?.string ?? count.stringValue) == "3",
+                      "blocked parent click dismissed or discarded the policy draft")
+            }
             check(!model.busy && model.retention == observed && requests("core.save.set_retention", log: log).isEmpty,
                   "\(gesture) saved a policy draft")
+            if gesture == .escape {
+                FixtureSheetGesture.escape.send(toSheetOf: window)
+            } else {
+                press(draft, title: localization.localized("host.cancel"))
+            }
+            wait("explicit Cancel did not close the policy") { window.attachedSheet == nil }
+            check(model.retention == observed && requests("core.save.set_retention", log: log).isEmpty,
+                  "explicit Cancel saved policy")
         }
         let abandonedPolicy = openPolicy()
         let abandonedCount = fields(in: abandonedPolicy).first { $0.placeholderString == localization.localized("host.save.retention.count") }!
         edit(abandonedCount, in: window.attachedSheet!, text: "3", submit: true)
         let abandonedSave = namedNativeControl(abandonedPolicy, role: "AXButton", name: saveTitle)!
         check(abandonedSave.enabled, "policy draft could not be saved")
-        press(abandonedPolicy, title: localization.localized("host.done"))
+        press(abandonedPolicy, title: localization.localized("host.cancel"))
         wait("abandoned policy did not close") { window.attachedSheet == nil }
         let sheetContent = openPolicy()
         _ = abandonedSave.press()
@@ -499,8 +523,19 @@ enum RetentionJourney {
         let cancelledRestore = openRestore()
         let oldRestore = namedNativeControl(cancelledRestore, role: "AXButton", name: localization.localized("host.restore"))!
         let oldPreserve = namedNativeControl(cancelledRestore, role: "AXCheckBox", name: localization.localized("host.save.preserveCurrent"))!
-        FixtureSheetGesture.returnKey.send(toSheetOf: window)
-        wait("Restore cancellation did not close") { window.attachedSheet == nil }
+        let restoreSheet = window.attachedSheet!
+        check(restoreSheet.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
+              "Restore sheet does not use the shipped App appearance")
+        check(restoreSheet.defaultButtonCell?.title != localization.localized("host.cancel"),
+              "Cancel retains the native default-button appearance")
+        for gesture in [FixtureSheetGesture.returnKey, .parentClick] {
+            gesture.send(toSheetOf: window)
+            pump()
+            check(window.attachedSheet === restoreSheet && !model.busy && requests("core.save.restore", log: log).isEmpty,
+                  "\(gesture) dismissed or submitted the Restore review without an explicit decision")
+        }
+        FixtureSheetGesture.escape.send(toSheetOf: window)
+        wait("Escape did not cancel Restore review") { window.attachedSheet == nil }
         _ = oldRestore.press()
         press(openRestore(), title: localization.localized("host.cancel"))
         wait("Restore Cancel button did not close") { window.attachedSheet == nil }

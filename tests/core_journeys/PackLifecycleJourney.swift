@@ -760,7 +760,7 @@ private func withPacksSheet(_ app: Journey, retainingRemoveID: String? = nil,
     // This journey simulates multiple process restarts in one run. Drain
     // the dismissed AppKit sheet before retiring its library and copy leases.
     try autoreleasepool {
-        enableNativeAccessibility()
+        prepareNativeFixture()
         let host = NSHostingView(rootView: Color.clear
             .modifier(TrainerPacksPresentation(library: app.library))
             .trainerTheme(.standard).environmentObject(app.localization))
@@ -789,7 +789,7 @@ private func withPacksSheet(_ app: Journey, retainingRemoveID: String? = nil,
                   let notice = app.library.notice else { fail("Missing original Modules controls or notice") }
             app.library.isPresented = false
             app.wait("externally dismissed Modules sheet") { window.attachedSheet == nil }
-            for gesture in [FixtureSheetGesture.returnKey, .escape, .parentClick] {
+            for gesture in [FixtureSheetGesture.returnKey, .escape] {
                 _ = open()
                 gesture.send(toSheetOf: window)
                 app.wait("Modules dismissal by \(gesture)") {
@@ -797,6 +797,15 @@ private func withPacksSheet(_ app: Journey, retainingRemoveID: String? = nil,
                 }
                 guard app.library.notice == notice else { fail("Modules dismissal removed a folder") }
             }
+            let blocked = open()
+            FixtureSheetGesture.parentClick.send(toSheetOf: window)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+            guard app.library.isPresented, window.attachedSheet?.contentView === blocked,
+                  app.library.notice == notice else { fail("Blocked parent click dismissed Modules or removed a folder") }
+            guard namedNativeControl(blocked, role: "AXButton", name: done)?.press() == true else {
+                fail("Missing Modules Done button after blocked click")
+            }
+            app.wait("explicit Modules dismissal") { !app.library.isPresented && window.attachedSheet == nil }
             sheet = open()
             _ = remove.press()
             _ = dismiss.press()
