@@ -1529,9 +1529,13 @@ func verifyRetainedHostPages() {
         secondPopup.descriptionHover?.visibleFrame != nil && reachableHelp(in: host) == [b + ".help"]
     }
     // Relayout must not reveal the retained page again.
+    let parkedSize = firstScroll.bounds.size
     window.setContentSize(NSSize(width: 1200, height: 820))
     pump(0.1)
     host.layoutSubtreeIfNeeded()
+    check(firstScroll.bounds.size == parkedSize, "resizing relaid out the hidden workbench")
+    check(secondScroll.bounds.width == host.bounds.width - wide - 1,
+          "the active viewport did not fill the space beside the sidebar")
     check(reachableHelp(in: host) == [b + ".help"], "resizing revealed an unselected page's help")
     check(window.makeFirstResponder(second), "could not edit the second page")
     guard let secondEditor = second.currentEditor() as? NSTextView else { fail("missing second native editor") }
