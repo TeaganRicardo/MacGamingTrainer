@@ -107,9 +107,34 @@ final class HadesColdConnect {
             case invalidValue, staleRoom, staleDoor, staleTrait, staleTarget, worldUnavailable, runtimeNotReady, unsupportedTrait
             case resourcesNotReady, traitSlotOccupied, traitWeaponRequired, cancelledBeforeStart
             case chamberObjectExists, chamberObjectPlacement, chamberObjectData
+            case sellDataUnavailable, sellScreenBusy
         }
         let id: String
         let reason: Reason
+
+        /// What runtime/hades.lua asserts in each command before it changes anything.
+        /// Not listed, because the same text can also follow a native call:
+        /// worldUnavailable from generate_chaos_gate, and sellScreenNotOpened.
+        private static let beforeEffect: [String: Set<Reason>] = [
+            "spawn_reward": [.staleRoom, .staleTarget, .worldUnavailable],
+            "generate_fishing": [.staleRoom, .worldUnavailable],
+            "generate_chaos_gate": [.staleRoom],
+            "generate_chamber_object": [.staleRoom, .worldUnavailable, .chamberObjectExists,
+                                        .chamberObjectPlacement, .chamberObjectData],
+            "apply_world_exit": [.staleRoom, .staleDoor, .worldUnavailable],
+            "cancel_world_exit": [.staleRoom, .staleDoor],
+            "apply_world_occurrence": [.staleRoom, .worldUnavailable],
+            "cancel_world_occurrence": [.staleRoom, .staleTarget],
+            "open_sell_traits": [.worldUnavailable, .sellDataUnavailable, .sellScreenBusy],
+        ]
+
+        /// The refusal that a command's complete Lua error proves, or nil when its effect is unknown.
+        /// Lua's own "[string ...]:line: " may precede the text. Anything else around it, such as
+        /// "hades.error.outcomeUnknown: ", reports an error after the command began to change the game.
+        static func reason(_ diagnostic: String, method: String) -> Reason? {
+            let text = diagnostic.replacingOccurrences(of: #"^\[string ".*?"\]:[0-9]+: "#, with: "", options: .regularExpression)
+            return beforeEffect[method]?.first { text.utf8.elementsEqual(("hades.error." + $0.rawValue).utf8) }
+        }
     }
 
     // A verified pre-execution failure may withdraw only its own reservation.
@@ -298,7 +323,8 @@ final class HadesColdConnect {
             // can keep the preceding observation. Do not manufacture a read.
             let retainsOwner: Bool
             switch refusal.reason {
-            case .invalidValue, .unsupportedTrait, .cancelledBeforeStart, .traitSlotOccupied, .traitWeaponRequired:
+            case .invalidValue, .unsupportedTrait, .cancelledBeforeStart, .traitSlotOccupied, .traitWeaponRequired,
+                 .sellDataUnavailable, .sellScreenBusy:
                 retainsOwner = true
             case .staleRoom, .staleDoor, .staleTrait, .staleTarget, .worldUnavailable,
                  .resourcesNotReady, .runtimeNotReady, .chamberObjectExists, .chamberObjectPlacement,

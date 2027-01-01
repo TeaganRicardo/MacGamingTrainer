@@ -70,6 +70,40 @@ REQUESTS = {
     "cancel_world_exit": (dict(doorToken="door-1", leaseToken="exit:lost"), dict(doors=[DOOR])),
 }
 
+# What runtime/hades.lua asserts in each command before it changes anything.
+REFUSALS = {
+    "spawn_reward": ("staleRoom", "staleTarget", "worldUnavailable"),
+    "generate_fishing": ("staleRoom", "worldUnavailable"),
+    "generate_chaos_gate": ("staleRoom",),
+    "generate_chamber_object": ("staleRoom", "worldUnavailable", "chamberObjectExists", "chamberObjectPlacement",
+                                "chamberObjectData"),
+    "apply_world_exit": ("staleRoom", "staleDoor", "worldUnavailable"),
+    "cancel_world_exit": ("staleRoom", "staleDoor"),
+    "apply_world_occurrence": ("staleRoom", "worldUnavailable"),
+    "cancel_world_occurrence": ("staleRoom", "staleTarget"),
+    "open_sell_traits": ("worldUnavailable", "sellDataUnavailable", "sellScreenBusy"),
+}
+LINE = '[string "MacGamingTrainer.Hades"]:3655: '
+REFUSED = [[method, prefix + "hades.error." + reason, reason]
+           for method, reasons in REFUSALS.items() for reason in reasons for prefix in ("", LINE)]
+UNKNOWN = [
+    # The command had begun to change the game.
+    ["generate_chamber_object", "hades.error.outcomeUnknown: hades.error.chamberObjectPlacement"],
+    ["generate_chamber_object", f"hades.error.outcomeUnknown: {LINE}hades.error.chamberObjectPlacement"],
+    ["generate_chamber_object", LINE + "hades.error.outcomeUnknown"],
+    ["spawn_reward", "GiveLoot: hades.error.staleRoom"],
+    ["spawn_reward", '[string "MacGamingTrainer.Hades"]:3580: attempt to call a nil value'],
+    ["spawn_reward", "hades.error.staleRoom\nhades.error.outcomeUnknown"],
+    ["spawn_reward", ""],
+    # The same text can follow a native call in these commands.
+    ["generate_chaos_gate", LINE + "hades.error.worldUnavailable"],
+    ["open_sell_traits", "hades.error.sellScreenNotOpened"],
+    # Another command's refusal, and a command that is not in the list.
+    ["spawn_reward", "hades.error.staleDoor"],
+    ["set_value", "hades.error.staleRoom"],
+    ["gain_resource", "hades.error.worldUnavailable"],
+]
+
 with tempfile.TemporaryDirectory(prefix="mgt-hades-reconnect-") as tmp:
     root = Path(tmp)
     runtime, backend, worker = ROOT / "Sources/Core/Runtime", ROOT / "Sources/Backend", MODULE / "worker"
@@ -88,7 +122,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-reconnect-") as tmp:
     (root / "resource_catalog.json").write_text('{"groups":[],"items":[]}')
     (root / "world_catalog.json").write_text(json.dumps(dict(
         rewards={"GemDrop": {}}, rewardOrder=["GemDrop"], terms={}, descriptions={})))
-    (root / "cases.json").write_text(json.dumps(dict(receipts=PROVEN | UNPROVEN, requests={
+    (root / "cases.json").write_text(json.dumps(dict(
+        receipts=PROVEN | UNPROVEN, diagnostics=[row[:2] for row in REFUSED + UNKNOWN], requests={
         method: dict(params=dict(params, target=dict(heroId="first"), roomId="A"),
                      state=receipt("status", world=world)["receipt"]["result"])
         for method, (params, world) in REQUESTS.items()})))
@@ -98,6 +133,11 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-reconnect-") as tmp:
         assert records[name] == dict(method=case["method"], requestId="lost", connected=True, heroId="first"), name
     assert {name for name, record in records.items() if record is None} == set(UNPROVEN), records
     assert result["keyed"] == {method: method in {case["method"] for case in PROVEN.values()} for method in REQUESTS}
+    assert result["reasons"] == [reason for _, _, reason in REFUSED] + [None] * len(UNKNOWN), result["reasons"]
+    provable = {case["method"] for case in PROVEN.values()}
+    assert result["clean"] == {
+        method: {reason: ["runtime_not_ready", "hades.error." + reason, "settledRefusal" if method in provable else None, True]
+                 for reason in REFUSALS[method]} for method in REQUESTS}, result["clean"]
     assert result["refused"] == {"unknown": ["outcome_unknown", "host.backend.error.targetOutcomeUnknown", True],
                                  "confirmed": ["restart_required", "hades.error.commandResultConnectionLost", False]}
 print("hades_reconnect_recovery_ok")

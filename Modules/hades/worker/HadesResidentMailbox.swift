@@ -78,7 +78,7 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         catch {
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("invalid_value", "hades.error.invalidValue"))
         }
-        return try submit(program, id: id, deadline: deadline)
+        return try submit(program, id: id, method: method, deadline: deadline)
     }
 
     func setSpeed(_ value: Double, journal: RuntimeRecoveryJournal, deadline: ContinuousClock.Instant) throws -> Double {
@@ -88,7 +88,8 @@ final class HadesResidentMailbox: HadesDirectMailbox {
         return try HadesMailboxClock(borrowing: lease, endpoint: endpoint, lifetime: lifetime, journal: journal).setSpeed(value)
     }
 
-    private func submit(_ source: String, id: String, deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
+    private func submit(_ source: String, id: String, method: String? = nil,
+                        deadline: ContinuousClock.Instant) throws -> HadesColdConnect.Receipt {
         let remaining = min(Duration.seconds(8), ContinuousClock.now.duration(to: deadline))
         guard let lease, remaining > .zero else {
             throw HadesColdConnect.NotStarted(id: id, failure: WorkerFailure("not_connected", "hades.error.notConnected"))
@@ -105,7 +106,11 @@ final class HadesResidentMailbox: HadesDirectMailbox {
                     return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady, generationChanged: true))
                 case MGT_LUA_STACK_UNAVAILABLE:
                     return .refusal(HadesColdConnect.NotStarted(id: id, failure: notReady))
-                default: return .unknown(diagnostic)
+                default:
+                    guard let method, let reason = HadesColdConnect.Refusal.reason(diagnostic, method: method) else {
+                        return .unknown(diagnostic)
+                    }
+                    return .refusal(HadesColdConnect.Refusal(id: id, reason: reason))
                 }
             }
         } catch let failure as MailboxUnconfirmed {

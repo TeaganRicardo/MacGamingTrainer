@@ -96,6 +96,8 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     def install_checks(reply):
         checks = {row["id"]: row for row in assert_diagnostic_report(reply)["checks"]}
         build = checks["gameBuild"]
+        # An installation that was not found is no failed check.
+        assert checks["install"].get("status") == (None if checks["install"]["ok"] else "unknown"), checks["install"]
         return checks["install"]["ok"], build["ok"], build.get("status"), build["detail"]
 
     unread_build = (False, "unknown", "host.diagnostics.detail.unavailable")
@@ -215,6 +217,19 @@ with tempfile.TemporaryDirectory(prefix="mgt-hades-worker-") as temporary:
     (unreadable / launcher.relative_to(home)).write_bytes(b"not an executable image")
     unread, = invoke(unreadable, host, diagnose)["replies"]
     assert install_checks(unread) == (True, *unread_build), unread
+    # Only an effect that stayed unconfirmed needs no restart. The player never reads a command's raw name.
+    unknown_outcome = "host.backend.error.targetOutcomeUnknown"
+    for outcome, status, detail in (("unconfirmed", "warning", unknown_outcome), ("unknown", None, unknown_outcome),
+                                    ("confirmed", None, "hades.error.commandResultConnectionLost")):
+        earlier = root / ("recovery-" + outcome)
+        marker = earlier / "Library/Application Support/MacGamingTrainer/hades/runtime-request.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text(json.dumps(dict(schemaVersion=5, pid=42, identity="fixture-owner", requests=[
+            dict(id="1", method="set_feature", requestId="earlier", outcome=outcome, receipt=None)])))
+        reply, = invoke(earlier, host, diagnose)["replies"]
+        row, = (check for check in assert_diagnostic_report(reply)["checks"] if check["id"] == "recovery")
+        assert (row["ok"], row.get("status"), row["detail"]) == (False, status, detail), row
+        assert "detailArguments" not in row, row
     # The emitted standalone declaration uses the same real Worker and a
     # synthetic, uniquely compatible install; never rely on a real game.
     metric_manifest = renamed.with_name("metric-fixture.json")

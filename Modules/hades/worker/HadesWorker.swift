@@ -547,8 +547,11 @@ final class HadesWorker: WorkerAdapter {
         return try recovery.recoverOutcome(target.lifetime, requestID: requestID, acquire: { _ in
             try HadesWorkerRuntime.direct(target, game: game).recoveryLease()
         }, mayReleaseUnconfirmed: { row, receipt in
-            guard receipt.status == 0 else { return false }
-            // Require the exact resident envelope, never an arbitrary Lua
+            // A command that changed nothing leaves the route usable.
+            guard receipt.status == 0 else {
+                return HadesColdConnect.Refusal.reason(String(decoding: receipt.bytes, as: UTF8.self), method: row.method) != nil
+            }
+            // Otherwise require the exact resident envelope, never an arbitrary Lua
             // diagnostic or another command's response.
             return (try? HadesColdConnect.Observation(receipt.bytes, id: requestID,
                 read: .command(row.method), pid: target.lifetime.pid)) != nil

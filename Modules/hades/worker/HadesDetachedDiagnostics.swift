@@ -26,7 +26,7 @@ extension HadesPresence.Observation {
         ])
         add("backend", "Swift · " + ProcessInfo.processInfo.operatingSystemVersionString + " · " + CommandLine.arguments[0],
             ok: true, name: "backend")
-        add("install", build?.bundle.path ?? "hades.diagnostics.detail.notInstalled", ok: build != nil, labels: display)
+        add("install", build?.bundle.path ?? "hades.diagnostics.detail.notInstalled", ok: build == nil ? nil : true, labels: display)
         if let build, build.uuid != nil {
             if let mismatch = build.mismatch {
                 add("gameBuild", "hades.diagnostics.detail.gameBuildMismatch", ok: false, arguments: [mismatch])
@@ -124,13 +124,9 @@ extension HadesPresence.Observation {
             add("profiles", "hades.error.profileReadFailed", ok: false)
         }
         if let recovery = reply.payload["recovery"] as? [String: Any] {
-            if recovery["outcome"] as? String == "unavailable" {
-                add("recovery", "hades.error.recoveryFailed", ok: false)
-            } else {
-                add("recovery", "hades.diagnostics.detail.recoveryPending", ok: false,
-                    arguments: [recovery["outcome"] as? String ?? "unknown", recovery["method"] as? String ?? "-",
-                                (recovery["pid"] as? NSNumber)?.stringValue ?? "-"])
-            }
+            // An unconfirmed effect needs no restart. The report's state keeps the record itself.
+            let outcome = recovery["outcome"] as? String
+            add("recovery", HadesPackReadings.recoveryText(outcome), ok: false, status: outcome == "unconfirmed" ? "warning" : nil)
         } else {
             add("recovery", "hades.diagnostics.detail.recoveryClean", ok: true)
         }
