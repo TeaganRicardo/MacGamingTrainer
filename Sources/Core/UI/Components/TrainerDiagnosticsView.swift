@@ -186,10 +186,10 @@ package struct TrainerDiagnosticsView: View {
                 Spacer()
                 TrainerPrimaryActionButton(title: localization.localized("host.done"), enabled: !busy,
                                            widthRole: .sheet) { dismiss(presentationID) }
+                    .keyboardShortcut(.defaultAction)
             }
         }
-        .trainerSheetKeyboard(enabled: lifetime.accepts(presentationID) && !busy,
-                              onReturn: { dismiss(presentationID) }, onEscape: { dismiss(presentationID) })
+        .trainerSheetEscape(enabled: lifetime.accepts(presentationID) && !busy) { dismiss(presentationID) }
         .onAppear { lifetime.appear() }
         .onDisappear { lifetime.invalidate() }
     }

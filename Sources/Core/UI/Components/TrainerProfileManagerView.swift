@@ -243,8 +243,9 @@ package struct TrainerProfileManagerView: View {
                                            widthRole: .sheet) { dismiss(presentationID) }
             }
         }
-        .trainerSheetKeyboard(enabled: lifetime.accepts(presentationID) && !busy && !selection.saving,
-                              onEscape: { dismiss(presentationID) })
+        .trainerSheetEscape(enabled: lifetime.accepts(presentationID) && !busy && !selection.saving) {
+            dismiss(presentationID)
+        }
         .onChange(of: entries, initial: true) { _, _ in reconcileSelection() }
         .onChange(of: selection.savedNameToSelect) { _, _ in reconcileSelection() }
         // Replace native buttons and retire retained callbacks even if the

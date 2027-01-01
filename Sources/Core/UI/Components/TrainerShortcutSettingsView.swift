@@ -116,12 +116,11 @@ package struct TrainerShortcutSettingsView: View {
                 TrainerPrimaryActionButton(title: localization.localized("host.done"),
                                            enabled: capture.capturingActionID == nil,
                                            widthRole: .sheet, action: finishSheet)
+                    .keyboardShortcut(.defaultAction)
             }
         }
-        .trainerSheetKeyboard(
-            enabled: lifetime.accepts(presentationID) && isPresented && capture.capturingActionID == nil,
-            onReturn: finishSheet, onEscape: finishSheet
-        )
+        .trainerSheetEscape(enabled: lifetime.accepts(presentationID) && isPresented && capture.capturingActionID == nil,
+                            perform: finishSheet)
         .onAppear { lifetime.appear() }
         .onDisappear { lifetime.invalidate(); capture.cancel() }
         .onExitCommand {

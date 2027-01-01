@@ -100,7 +100,7 @@ struct TrainerSaveRetentionSettings: View {
         .onAppear(perform: refreshDrafts)
         .onChange(of: model.retention) { _, _ in refreshDrafts() }
         .interactiveDismissDisabled(model.busy || saving)
-        .trainerSheetKeyboard(enabled: !model.busy && !saving, onEscape: onClose)
+        .trainerSheetEscape(enabled: !model.busy && !saving, perform: onClose)
     }
 
     private func setEditing(_ field: String, _ active: Bool) {
