@@ -115,6 +115,15 @@ enum BuildFixtureWorkers {
         ])
     }
 
+    static func physicalDirectory(_ path: URL) throws -> URL {
+        try fm.createDirectory(at: path, withIntermediateDirectories: true)
+        guard let physicalPath = realpath(path.path, nil) else {
+            throw BuildToolError("Cannot resolve Worker cache: \(path.path)")
+        }
+        defer { free(physicalPath) }
+        return URL(fileURLWithPath: String(cString: physicalPath), isDirectory: true)
+    }
+
     static func acquireLock(_ url: URL) throws -> Int32 {
         let descriptor = open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o666)
         guard descriptor >= 0 else { throw BuildToolError("Cannot open Worker build lock") }
@@ -381,12 +390,7 @@ enum BuildFixtureWorkers {
         // On macOS, standardizing a not-yet-created directory can retain
         // /private/var until it exists, then spell the same path /var.
         // Compile paths and cache records must use one physical identity.
-        try fm.createDirectory(at: scratchPath, withIntermediateDirectories: true)
-        guard let physicalPath = realpath(scratchPath.path, nil) else {
-            throw BuildToolError("Cannot resolve fixture Worker cache: \(scratchPath.path)")
-        }
-        defer { free(physicalPath) }
-        let scratch = URL(fileURLWithPath: String(cString: physicalPath), isDirectory: true)
+        let scratch = try physicalDirectory(scratchPath)
         guard fm.changeCurrentDirectoryPath(root.path) else { throw BuildToolError("Cannot enter checkout: \(root.path)") }
         try build(root: root, id: args[1], output: output, mode: args[3], scratch: scratch, sourceOverrides: overrides)
         return true
