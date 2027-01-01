@@ -236,7 +236,6 @@
     "hades.diagnostics.detail.speedDesired": "Target {0}× · Current speed unavailable",
     "hades.diagnostics.detail.profileCount": "Saved profiles · {0}",
     "hades.diagnostics.detail.recoveryClean": "No pending recovery",
-    "hades.diagnostics.detail.recoveryPending": "Pending restart ({0} · {1} · PID {2})",
     "hades.scene.house": "House of Hades",
     "hades.scene.courtyard": "Courtyard",
     "hades.scene.run": "In a Run",

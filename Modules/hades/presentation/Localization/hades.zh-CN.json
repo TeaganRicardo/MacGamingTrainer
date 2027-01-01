@@ -236,7 +236,6 @@
     "hades.diagnostics.detail.speedDesired": "目标 {0}× · 暂时无法读取当前速度",
     "hades.diagnostics.detail.profileCount": "{0} 个已保存配置",
     "hades.diagnostics.detail.recoveryClean": "没有待处理的恢复记录",
-    "hades.diagnostics.detail.recoveryPending": "需重启游戏（{0} · {1} · PID {2}）",
     "hades.scene.house": "冥王圣殿",
     "hades.scene.courtyard": "庭院",
     "hades.scene.run": "本局进行中",
