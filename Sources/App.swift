@@ -38,9 +38,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, Obse
         return false
     }
 
+    // Change the title bar before each transition, then follow the window: a
+    // transition can fail, and a failed exit can still leave full screen.
     func windowWillEnterFullScreen(_ notification: Notification) { fullScreen = true }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { fullScreen = false }
     func windowWillExitFullScreen(_ notification: Notification) { fullScreen = false }
+    func windowDidEnterFullScreen(_ notification: Notification) { followFullScreen(notification.object as? NSWindow) }
+    func windowDidExitFullScreen(_ notification: Notification) { followFullScreen(notification.object as? NSWindow) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { followFullScreen(window) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { followFullScreen(window) }
+
+    private func followFullScreen(_ window: NSWindow?) {
+        guard let active = window?.styleMask.contains(.fullScreen), active != fullScreen else { return }
+        fullScreen = active
+    }
 }
 
 /// An empty toolbar gives the window its taller unified title bar. Without it,
