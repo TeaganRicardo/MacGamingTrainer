@@ -525,6 +525,10 @@ if __MacGamingTrainerV1 == nil then
   function M.runtimeOwners.vitalAvailable(vital)
     if vital == "health" then return M.runtimeOwners.healthAvailable() end
     if vital == "mana" then return M.runtimeOwners.manaAvailable() end
+    if vital == "primedMana" then
+      return M.runtimeOwners.manaAvailable() and type(GetHeroMaxAvailableMana) == "function"
+        and type(UpdateWeaponMana) == "function" and type(UpdateManaMeterUI) == "function"
+    end
     if vital == "armor" then return M.runtimeOwners.heroAvailable() end
     return false
   end
@@ -638,6 +642,7 @@ if __MacGamingTrainerV1 == nil then
         inventory and inventory.gameState, inventory and inventory.resources)
       local hero = witness("hero", owner ~= nil, SessionState, GameState, owner and owner.run, owner and owner.hero, CurrentHubRoom)
       if hero ~= nil then
+        hero.primedManaSupported = type(GetHeroMaxAvailableMana) == "function" and type(UpdateWeaponMana) == "function" and type(UpdateManaMeterUI) == "function"
         hero.manaSupported = type(UpdateWeaponMana) == "function" and type(UpdateManaMeterUI) == "function"
         hero.biomeActive = owner.run.ActiveBiomeTimer == true
       end
@@ -2439,6 +2444,7 @@ if __MacGamingTrainerV1 == nil then
         failure = tostring(message)
       end
     end
+    attempt(releaseHook, "GetHeroMaxAvailableMana")
     attempt(runtimeState.roomGeneration.release)
     attempt(releaseInvincibility)
     attempt(releaseHealth)
@@ -2793,6 +2799,31 @@ if __MacGamingTrainerV1 == nil then
       if id == "Money" then refreshMoney() end
     end
   end
+  -- Keep native boon reservations intact. An unlocked edit follows changes
+  -- in native capacity, while a lock fixes the primed amount across changes.
+  function M.setPrimedMana(value)
+    local hero = CurrentRun.Hero
+    local name = "GetHeroMaxAvailableMana"
+    local native = owns(name) and M.hooks[name].original or GetHeroMaxAvailableMana
+    local available = native()
+    if not finite(available) then error("Metric capacity unavailable") end
+    local target = math.min(value, hero.MaxMana)
+    local offset = hero.MaxMana - target - available
+    runtimeState.markMutation()
+    if M.vitalLocks.primedMana then M.vitalLocks.primedMana.current = value end
+    M.primedOffset = offset
+    if offset == 0 and not M.vitalLocks.primedMana then
+      releaseHook(name)
+    else
+      installHook(name, function(original, ...)
+        local lock = M.vitalLocks.primedMana
+        if lock then return math.max(0, hero.MaxMana - lock.current) end
+        return math.max(0, math.min(hero.MaxMana, original(...) + M.primedOffset))
+      end)
+    end
+    hero.Mana = math.min(hero.Mana, hero.MaxMana - target)
+    refreshMana()
+  end
   local function enforceVital(vital)
     local lock = M.vitalLocks[vital]
     if type(lock) ~= "table" then return end
@@ -2817,6 +2848,10 @@ if __MacGamingTrainerV1 == nil then
         if hero.Mana ~= current then hero.Mana = current end
       end
       refreshMana()
+    elseif vital == "primedMana" then
+      if not owns("GetHeroMaxAvailableMana") or hero.Mana > math.max(0, hero.MaxMana - lock.current) then
+        M.setPrimedMana(lock.current)
+      end
     elseif vital == "armor" then
       if finite(lock.current) then
         -- Armor has no user-facing maximum.  MaxHealthBuffer is only an engine
@@ -10118,6 +10153,7 @@ if __MacGamingTrainerV1 == nil then
         setHealth = M.runtimeOwners.healthAvailable(),
         setMana = M.runtimeOwners.manaAvailable() and type(UpdateWeaponMana) == "function"
           and type(UpdateManaMeterUI) == "function",
+        setPrimedMana = M.runtimeOwners.vitalAvailable("primedMana") and finite(availableMana),
         setArmor = M.runtimeOwners.heroAvailable(),
         setRerolls = M.runtimeOwners.rerollsAvailable() and type(UpdateRerollUI) == "function"
           and type(ShowRerollUI) == "function",
@@ -10162,6 +10198,9 @@ if __MacGamingTrainerV1 == nil then
       mana = observedNumber(heroOwner and heroOwner.Mana), maxMana = observedNumber(heroOwner and heroOwner.MaxMana),
       manaLocked = M.vitalLocks.mana ~= nil,
       availableMana = availableMana, totalMaxMana = observedNumber(heroOwner and heroOwner.MaxMana),
+      primedMana = heroOwner and finite(heroOwner.MaxMana) and finite(availableMana)
+        and type(GetHeroMaxAvailableMana) == "function" and math.max(0, heroOwner.MaxMana - availableMana) or jsonNull,
+      primedManaLocked = M.vitalLocks.primedMana ~= nil,
       armor = observedNumber(armor), armorLocked = M.vitalLocks.armor ~= nil,
       spellCharge = observedNumber(heroOwner and runOwner.SpellCharge), spellChargeCost = observedNumber(spellChargeCost),
       biomeTime = (type(CurrentRun) == "table" and CurrentRun.ActiveBiomeTimer and finite(CurrentRun.BiomeTime))
@@ -15844,7 +15883,7 @@ if __MacGamingTrainerV1 == nil then
     if id == "Money" then refreshMoney() end
   end
   local function editVital(vital, field, value, exact)
-    if vital ~= "health" and vital ~= "mana" and vital ~= "armor" then error("Unknown vital") end
+    if vital ~= "health" and vital ~= "mana" and vital ~= "armor" and vital ~= "primedMana" then error("Unknown vital") end
     if not M.runtimeOwners.vitalAvailable(vital) then error("Vital owner is unavailable for editing") end
     if not finite(value) or value < 0 or value > 999999 then error("Vital value must be 0..999999") end
     if field ~= "current" and field ~= "max" then error("Unknown vital field") end
@@ -15866,6 +15905,12 @@ if __MacGamingTrainerV1 == nil then
         M.vitalLocks.health = { current = number(hero.Health), max = number(hero.MaxHealth) }
       end
       refreshHealth()
+      return
+    end
+    if vital == "primedMana" then
+      if field ~= "current" then error("Unknown vital field") end
+      if value > hero.MaxMana then error("Metric target exceeds current capacity") end
+      M.setPrimedMana(value)
       return
     end
     if vital == "mana" then
@@ -15941,10 +15986,10 @@ if __MacGamingTrainerV1 == nil then
       end
       for vital, row in pairs(params.vitalLocks) do
         local minimum = vital == "health" and 1 or 0
-        if (vital ~= "health" and vital ~= "mana" and vital ~= "armor")
+        if (vital ~= "health" and vital ~= "mana" and vital ~= "armor" and vital ~= "primedMana")
             or type(row) ~= "table" or not finite(row.current)
             or row.current < minimum or row.current > 999999 then error("Invalid staged vital") end
-        if vital ~= "armor" then
+        if vital ~= "armor" and vital ~= "primedMana" then
           if not finite(row.max) or row.max < minimum or row.max > 999999
               or row.current > row.max then error("Invalid staged vital maximum") end
           vitals[vital] = { current = row.current, max = row.max }
@@ -16018,9 +16063,14 @@ if __MacGamingTrainerV1 == nil then
     end
     if command == "cleanup" or command == "disable_all" then
       M.metricOwnerScope.retire()
-      local hadMana = M.infiniteMana
+      local hadPriming = owns("GetHeroMaxAvailableMana")
+      local hadMana = M.infiniteMana or hadPriming
       runtimeState.markMutation()
       disable()
+      if hadPriming and not M.terminalActionUnknown and M.runtimeOwners.manaAvailable() then
+        local available = GetHeroMaxAvailableMana()
+        if finite(available) then CurrentRun.Hero.Mana = math.min(CurrentRun.Hero.Mana, available) end
+      end
       if not M.terminalActionUnknown and hadMana and M.runtimeOwners.manaAvailable()
           and type(UpdateWeaponMana) == "function" and type(UpdateManaMeterUI) == "function" then refreshMana() end
       return state(params.includeCatalogs)
@@ -16069,7 +16119,7 @@ if __MacGamingTrainerV1 == nil then
       return state(params.includeCatalogs)
     end
     if command == "lock_vital" then
-      if params.vital ~= "health" and params.vital ~= "mana" and params.vital ~= "armor" then error("Unknown vital") end
+      if params.vital ~= "health" and params.vital ~= "mana" and params.vital ~= "armor" and params.vital ~= "primedMana" then error("Unknown vital") end
       if not M.runtimeOwners.vitalAvailable(params.vital) then error("Vital owner is unavailable for locking") end
       if type(params.locked) ~= "boolean" then error("locked must be boolean") end
       runtimeState.markMutation()
@@ -16077,9 +16127,15 @@ if __MacGamingTrainerV1 == nil then
         local hero = CurrentRun.Hero
         if params.vital == "health" then M.vitalLocks.health = { current = number(hero.Health), max = number(hero.MaxHealth) }
         elseif params.vital == "mana" then M.vitalLocks.mana = { current = number(hero.Mana), max = number(hero.MaxMana) }
+        elseif params.vital == "primedMana" then
+          M.vitalLocks.primedMana = { current = math.max(0, hero.MaxMana - GetHeroMaxAvailableMana()) }
         else M.vitalLocks.armor = { current = number(hero.HealthBuffer) } end
         enforceVital(params.vital)
         installGuard()
+      elseif params.vital == "primedMana" and M.vitalLocks.primedMana then
+        local current = M.vitalLocks.primedMana.current
+        M.vitalLocks.primedMana = nil
+        M.setPrimedMana(current)
       else M.vitalLocks[params.vital] = nil end
       if not anyDesired() and not anyRuntimeActive() then releaseGuard() end
       return state(params.includeCatalogs)

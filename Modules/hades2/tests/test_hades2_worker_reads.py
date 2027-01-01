@@ -297,7 +297,7 @@ def check_metric_existing_process(root):
         f'"AppState" {{ "appid" "1145350" "installdir" "Hades II" "buildid" "{supported["steamBuildID"]}" }}')
     frames = root / "scans.json"
     marker = root / "metric-scan-fixture"
-    ordinary = ("health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock", "armor", "armorLock")
+    ordinary = ("health", "maxHealth", "healthLock", "mana", "maxMana", "manaLock", "armor", "armorLock", "primedMana", "primedManaLock")
     owner, replacement = {"4242": str(bundle)}, {"4243": str(bundle)}
 
     def exercise(commands, scans):

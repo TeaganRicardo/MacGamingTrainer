@@ -64,7 +64,7 @@ extension FixtureContracts {
         checkRoute(speed.action.live, command:"set_desired", key:"feature", id:"gameSpeed")
         let gameSpeed = try XCTUnwrap(speed.speedPercent?.editor)
         XCTAssertEqual(Set(metrics.map(\.id)), scale.union(zero).union(absolute).union([
-            "health", "mana", "armor", "spellCharge", "money", "rerolls", "grasp", "biomeTime",
+            "health", "mana", "armor", "primedMana", "spellCharge", "money", "rerolls", "grasp", "biomeTime",
             "castDuration", "dashInterval", "manaRegen", "damageMultiplier"
         ]))
         XCTAssertEqual(Set(metrics.filter { $0.lock != nil }.map(\.id)), Set(metrics.map(\.id)).subtracting(["spellCharge"]))

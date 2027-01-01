@@ -54,10 +54,10 @@ enum Hades2Preferences {
 
     private static func vitalLocks(_ input: Fields) -> Fields {
         var locks = Fields()
-        for key in ["health", "mana", "armor"] {
+        for key in ["health", "mana", "armor", "primedMana"] {
             let bounds = (key == "health" ? 1.0 : 0.0)...999999
             guard let row = input[key] as? Fields, let current = number(row["current"], bounds) else { continue }
-            if key == "armor" { locks[key] = ["current": current] }
+            if key == "armor" || key == "primedMana" { locks[key] = ["current": current] }
             else if let max = number(row["max"], bounds) { locks[key] = ["current": min(current, max), "max": max] }
         }
         return locks
@@ -69,7 +69,7 @@ enum Hades2Preferences {
         for (key, value) in input {
             let bounds = (key == "health" ? 1.0 : 0.0)...999999
             guard let row = value as? Fields else { throw BackendStorageError.invalidPayload }
-            if key == "armor" {
+            if key == "armor" || key == "primedMana" {
                 guard Set(row.keys) == ["current"], let current = number(row["current"], bounds) else {
                     throw BackendStorageError.invalidPayload
                 }
@@ -321,7 +321,7 @@ enum Hades2Preferences {
 
     static let disconnectedCapabilities: [String: Bool] = {
         var capabilities = Dictionary(uniqueKeysWithValues: [
-            "setFeature", "setHealth", "setMana", "setArmor", "setRerolls", "setSpellCharge", "setBiomeTime",
+            "setFeature", "setHealth", "setMana", "setArmor", "setPrimedMana", "setRerolls", "setSpellCharge", "setBiomeTime",
             "setResource", "setStats", "setElements", "matureGarden", "traitInventory", "traitMutation", "roomContext",
             "sellTraits", "specialChoice", "acquireExactReward", "acquireChaosPair", "spawnReward", "hotRestore",
         ].map { ($0, false) })
@@ -350,11 +350,11 @@ enum Hades2Preferences {
         }
         for key in ["stats", "statSupport", "statAvailable", "gatheringTargets", "dormantFeatures",
                     "featureErrors", "featureErrorPresentations"] { state[key] = Fields() }
-        for key in ["health", "mana", "armor", "money", "rerolls", "biomeTime"] { state[key + "Locked"] = false }
+        for key in ["health", "mana", "armor", "primedMana", "money", "rerolls", "biomeTime"] { state[key + "Locked"] = false }
         for key in ["pid", "gardenScopeToken", "facilityReason", "health", "maxHealth", "mana", "maxMana",
-                    "availableMana", "totalMaxMana", "armor", "spellCharge", "spellChargeCost", "biomeTime",
+                    "availableMana", "totalMaxMana", "armor", "primedMana", "spellCharge", "spellChargeCost", "biomeTime",
                     "money", "rerolls", "runCount", "currentRunTraitsReason", "chaosGateTarget", "lastAction",
-                    "runtimeDiagnostics", "healthLock", "manaLock", "armorLock"] { state[key] = NSNull() }
+                    "runtimeDiagnostics", "healthLock", "manaLock", "armorLock", "primedManaLock"] { state[key] = NSNull() }
         return state
     }
 }
