@@ -397,12 +397,36 @@ func verifyRailConnectionActions(_ context: FixtureGameContext<LifecycleStubModu
     check(action("host.connectGame")!.press(), "compact reconnect refused activation")
     waitUntil(message: "compact reconnect reached its owner") { model.manualConnectCount == connects + 1 }
 
-    click(other)
-    waitWindow(host, message: "another game dismissed the compact controls") {
-        icon(other)?.selected == true && action("host.refreshStatus") == nil
+    // Full screen hides the top bar, so the rail itself shows lasting problems.
+    func issues() -> NativeAccessibilityControl? {
+        namedNativeControl(host, role: "AXButton", name: localization.localized("host.feedback.currentIssues"))
     }
+    let iconFrame = icon()?.frame
+    check(issues() == nil, "no current issue reserved a rail button")
+    context.feedback.setIssueProvider {
+        [TrainerCurrentIssue(id: "rail-fixture", text: TrainerTextToken(key: "lifecycleFixture.detail"))]
+    }
+    waitWindow(host, message: "a lasting problem appears in the rail") { issues() != nil && icon()?.frame == iconFrame }
+
+    check(issues()!.press(), "compact Current Issues refused activation")
+    waitUntil(message: "compact Current Issues details open") { context.feedback.detailsPresented }
+
+    // This game's Worker is missing, so it has an issue of its own.
+    click(other)
+    waitWindow(host, message: "another game dismissed the compact controls and details") {
+        icon(other)?.selected == true && action("host.refreshStatus") == nil
+            && !context.feedback.detailsPresented && issues() != nil
+    }
+    check(issues()!.press(), "the other game's issues refused activation")
+    waitUntil(message: "the rail entry follows the selected game") {
+        other.feedback.detailsPresented && !context.feedback.detailsPresented
+    }
+    context.feedback.setIssueProvider { [] }
     click(context)
     waitWindow(host, message: "clicking another icon only selects it") { icon()?.selected == true }
+    waitWindow(host, message: "a game without issues has no rail entry") {
+        issues() == nil && !other.feedback.detailsPresented
+    }
     check(action("host.refreshStatus") == nil && launches == 1 && model.manualConnectCount == connects + 1,
           "switching games activated connection controls")
     let menuEvent = event(.rightMouseDown, at: context)
@@ -1376,6 +1400,7 @@ func verifyRetainedHostPages() {
         @ObservedObject var sidebar: Sidebar
         var body: some View {
             TrainerGamePages(application: application, sidebarVisible: $sidebar.shown).trainerTheme(.standard)
+                .environment(\.trainerUnifiedTopBar, true)
         }
     }
     let sidebar = Sidebar()
@@ -1638,6 +1663,20 @@ func verifyRetainedHostPages() {
     window.setContentSize(originalSize)
     waitWindow(host, message: "wide workbench") { viewport.bounds.width == fullWidth }
     check(shortcut(window, repeatKey: true) && !sidebar.shown, "a held shortcut kept toggling the sidebar")
+    // Full screen takes the top bar's inset away and gives it back.
+    func topEdges() -> [CGFloat] {
+        guard let icon = namedNativeControl(host, role: "AXButton", name: "host.game.icon." + a) else { return [] }
+        let editor = window.convertToScreen(first.convert(first.bounds, to: nil))
+        return [editor.maxY, icon.frame.maxY].map { window.frame.maxY - $0 }
+    }
+    let uncovered = topEdges()
+    window.styleMask.insert(.fullSizeContentView)
+    waitWindow(host, message: "the top bar takes the place of the page and rail margins") {
+        host.safeAreaInsets.top > 0 && zip(uncovered, topEdges()).map { $0 - $1 }
+            == [TrainerTheme.standard.pagePadding, TrainerTheme.standard.sidebarPadding]
+    }
+    window.styleMask.remove(.fullSizeContentView)
+    waitWindow(host, message: "pages keep a top margin without the top bar") { topEdges() == uncovered }
     check(shortcut(window), "the sidebar shortcut did not reach the wide window")
     waitWindow(host, message: "sidebar returned beside the workbench") { viewport.bounds.width == initialWidth }
     check(first.currentEditor() === firstEditor && firstEditor.hasMarkedText() && firstEditor.string == composing,
