@@ -405,6 +405,7 @@ private struct TrainerSectionTarget: NSViewRepresentable {
     let id: String
 
     final class TargetView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
         weak var owner: TrainerSectionScroll?
         var id = ""
         override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); owner?.targetDidLayout(id) }
