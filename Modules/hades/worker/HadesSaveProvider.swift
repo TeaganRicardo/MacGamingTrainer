@@ -33,11 +33,16 @@ struct HadesSaveProvider: SaveProvider {
     }
 
     private func activeSlot(_ file: SaveFile) throws -> String? {
+        Self.activeSlot(try start(of: file, count: 72))
+    }
+
+    /// A backup may hold a file of any size. Never load more of it than its name needs.
+    private func start(of file: SaveFile, count: Int) throws -> Data {
         let directory = try file.directory()
         let source = try directory.openFile(file.url.lastPathComponent)
-        let bytes = try source.read(upToCount: 72) ?? Data()
+        let bytes = try source.read(upToCount: count) ?? Data()
         try directory.verify()
-        return Self.activeSlot(bytes)
+        return bytes
     }
 
     static func activeSlot(_ bytes: Data) -> String? {
@@ -59,7 +64,8 @@ struct HadesSaveProvider: SaveProvider {
         // Describe the save that the game would resume, read from the same captured copy.
         let header = Self.resumeSource(slot: slot, rootID: active.key.rootID, files: files)
             .flatMap { key in files.first { $0.key == key } }
-            .flatMap { try? HadesSaveHeader.read($0.data()).header }
+            // One byte over the largest save is enough for the reader to refuse it.
+            .flatMap { try? HadesSaveHeader.read(start(of: $0, count: HadesSaveHeader.fileLimit + 1)).header }
         let timestamp = saveDisplayTimestamp(createdAt)
         func label(_ language: String) -> [String: Any] {
             let save = BackendFiles.localizedText("hades.worker.saveProvider.save.slot.0", language, [slot])

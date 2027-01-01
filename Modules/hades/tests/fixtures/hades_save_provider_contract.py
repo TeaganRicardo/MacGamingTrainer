@@ -129,6 +129,8 @@ def provider_cases():
     yield case(save(b"Location_Home", "DeathArea", "", version=17))
     yield case(home[:4] + bytes([home[4] ^ 1]) + home[5:])
     yield case(home[:40])
+    # Larger than any Hades save, although its header and checksum are sound.
+    yield case(container(b"", location=b"Location_Home", rooms=("DeathArea", ""), compressed=bytes(0x300000)))
     yield case(None)
     yield case(home, temp=run[:-1], delta=1)
 

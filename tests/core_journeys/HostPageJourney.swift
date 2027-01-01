@@ -2102,7 +2102,7 @@ private func verifyLocalizedMetricLayout() {
     values.shared = 0
     values.cards = 6
     expectColumns(3)
-    values.title = "Movement Speed While Carrying Supplies"
+    values.title = "Movement Speed While Carrying Extra Supplies"
     expectColumns(1)
     values.title = "Fire"
     values.compact = false

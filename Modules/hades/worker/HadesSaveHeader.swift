@@ -38,6 +38,7 @@ struct HadesSaveHeader {
     static let version: UInt32 = 16
     static let limit = 0x4000
     static let blockLimit = 0x2fc000
+    static let fileLimit = limit + blockLimit + 4
 
     var timestamp: UInt64
     var location: Data
@@ -47,7 +48,7 @@ struct HadesSaveHeader {
     var map, nextMap: Data
 
     static func read(_ bytes: Data) throws -> (header: HadesSaveHeader, reader: HadesSaveReader) {
-        guard bytes.count <= limit + blockLimit + 4, bytes.starts(with: "SGB1".utf8)
+        guard bytes.count <= fileLimit, bytes.starts(with: "SGB1".utf8)
         else { throw invalidSave("Invalid Hades container") }
         var reader = HadesSaveReader(bytes: bytes, position: 4)
         guard try reader.number() == bytes.dropFirst(8).hadesAdler else {
