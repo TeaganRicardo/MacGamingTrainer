@@ -793,7 +793,7 @@
       "reason": "Invincibility is a Trainer-owned custom damage-blocking feature distinct from Hades II native God Mode, so it has no official localization. The Trainer owns this bilingual pair."
     },
     "forceEnableRerolls": {
-      "value": "强制重骰",
+      "value": "强制重塑命运",
       "englishValue": "Force Enable Rerolls",
       "status": "trainer_product_label",
       "reason": "Trainer-owned durable control that exposes applicable native in-game reroll controls without granting reroll currency or changing permanent MetaUpgrade progression."
@@ -835,7 +835,7 @@
       "reason": "Trainer mode that prevents ordinary gold consumption while retaining gains and native affordability."
     },
     "infiniteRerolls": {
-      "value": "无限重骰",
+      "value": "无限重塑命运",
       "englishValue": "Infinite Rerolls",
       "status": "trainer_product_label",
       "reason": "Trainer mode that retains the current reroll balance on native spends while accepting gains."
@@ -847,14 +847,14 @@
       "reason": "Explicit Trainer action to mature already-planted crops through the native garden tick without harvesting."
     },
     "unlimitedCast": {
-      "value": "法阵无限使用",
-      "englishValue": "Unlimited Cast",
+      "value": "无限法阵",
+      "englishValue": "Infinite Cast",
       "status": "trainer_product_label",
       "reason": "Trainer control for continuously available native Cast delivery."
     },
     "unlimitedHex": {
-      "value": "巫咒无限使用",
-      "englishValue": "Unlimited Hex",
+      "value": "无限巫咒",
+      "englishValue": "Infinite Hex",
       "status": "trainer_product_label",
       "reason": "Trainer control for native Hex readiness."
     },

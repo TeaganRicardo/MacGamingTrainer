@@ -22,7 +22,7 @@ import time
 home = Path.cwd()
 slot1 = {"rootId": "local", "relativePath": "user_0.dat"}
 slot2 = {"rootId": "local", "relativePath": "user_1.dat"}
-domain = {"id": "progression", "title": "Permanent Progression"}
+domain = {"id": "progression", "title": "Progression"}
 options = {"rootId": "local", "relativePath": "dc_options.json"}
 options_domain = {"id": "options", "title": "Options"}
 field = "progression.deathCells"
@@ -32,8 +32,8 @@ writes = 0
 assist_writes = 0
 assist_fields = {
     "trapDamage": ("Trap damage", "陷阱伤害"),
-    "enemyHealth": ("Enemies’ health", "敌人生命"),
-    "enemyDamage": ("Enemies’ damage", "敌人伤害"),
+    "enemyHealth": ("Enemy Health", "敌人生命值"),
+    "enemyDamage": ("Enemy Damage", "敌人伤害"),
 }
 assist_domains = {
     "assist": ("Saved Assist Mode", "已保存的辅助模式", 0.35, "35%"),

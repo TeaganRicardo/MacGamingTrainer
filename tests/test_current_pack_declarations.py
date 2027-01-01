@@ -44,10 +44,37 @@ class CurrentPackDeclarations(unittest.TestCase):
                                       cwd=root, env=dict(os.environ, MGT_BUILD_ROOT=str(root)),
                                       capture_output=True, text=True)
 
+            workbench = module / "workbench.json"
+            plan = json.loads(workbench.read_bytes())
+            speed = next(row for section in plan["sections"] for group in section["groups"]
+                         for row in group.get("rows", []) if row["kind"] == "speed")
+            power = next(metric for section in plan["sections"] for group in section["groups"]
+                         for metric in group.get("metrics", []) if metric["id"] == "power")
+            original = json.dumps(plan)
             result = check()
             self.assertEqual(result.returncode, 0, result.stderr)
-            workbench = module / "workbench.json"
-            original = workbench.read_bytes()
+
+            # Legacy archives remain admissible, but a newly authored source
+            # cannot repeat a local title for these fixed Core controls.
+            for locale, speed_label, reset_label in (
+                ("en", "Game Speed", "Restore {0} to Default"),
+                ("zh-CN", "游戏速度", "恢复{0}默认值"),
+            ):
+                path = module / f"presentation/Localization/reference_pack.{locale}.json"
+                table = json.loads(path.read_bytes())
+                table["entries"].update({"referencePack.speed": speed_label, "referencePack.resetPower": reset_label})
+                path.write_text(json.dumps(table))
+            speed["title"] = "referencePack.speed"
+            workbench.write_text(json.dumps(plan))
+            result = check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("gameSpeed must use host.control.gameSpeed", result.stderr)
+            speed["title"] = "host.control.gameSpeed"
+            power["resetTitle"] = "referencePack.resetPower"
+            workbench.write_text(json.dumps(plan))
+            result = check()
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("power.resetTitle must use host.control.reset", result.stderr)
             plan = json.loads(original)
             # Built packs may keep the released shortcut order. A source may not declare it again.
             plan["shortcuts"] = {"slots": ["enabled", "addGold", "decreaseGameSpeed", "increaseGameSpeed", "disableAll"],

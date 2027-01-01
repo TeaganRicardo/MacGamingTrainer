@@ -67,7 +67,7 @@
               "id": "power",
               "style": "percent",
               "title": "referencePack.power",
-              "resetTitle": "referencePack.resetPower",
+              "resetTitle": "host.control.reset",
               "help": "referencePack.power.help",
               "icon": "hit",
               "tint": "impact",
@@ -110,7 +110,7 @@
             {
               "kind": "speed",
               "id": "gameSpeed",
-              "title": "referencePack.speed",
+              "title": "host.control.gameSpeed",
               "icon": "speedometer",
               "action": {"command": "set_value", "params": {"field": "gameSpeed"}, "valueParam": "value"}
             }

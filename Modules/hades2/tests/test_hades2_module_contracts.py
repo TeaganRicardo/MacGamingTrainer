@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from command_metadata import load_command_rows  # noqa: E402
-from module_contract_helpers import check_pack_contract, check_supported_build_contract
+from module_contract_helpers import check_pack_contract, check_supported_build_contract, load_strings_table
 from manifest_contract import GameModuleManifest
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
@@ -42,7 +42,8 @@ assert resolved_resource_source("@supportedBuild/ui_terminology.json", hades2_su
 for c_name in ("EffectBlockQuery.c", "CommandMailbox.c"):
     assert "0x35,0xcd,0x2e,0x50" not in (ROOT / "Modules/hades2/native" / c_name).read_text(encoding="utf-8")
 # 3. Localization completeness, backend error keys, and SJSON cleanup.
-assert {lang: tables["hades2"][lang]["hades2.gameSpeed.title"] for lang in ("zh-CN", "en")} == {
+assert {lang: load_strings_table(ROOT / f"Resources/Localization/{lang}.lproj/Host.strings")["host.control.gameSpeed"]
+        for lang in ("zh-CN", "en")} == {
     "zh-CN": "游戏速度",
     "en": "Game Speed",
 }

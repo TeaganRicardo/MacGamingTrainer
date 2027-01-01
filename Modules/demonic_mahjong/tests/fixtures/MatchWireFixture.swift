@@ -343,6 +343,7 @@ enum MatchWireFixture {
                   progPage.controls["unlockCollectionAvailability"]?.subjectActions?["spirit:1"]?.hidden == true &&
                   progPage.controls["unlockCollectionAvailability"]?.allowedSubjects == ["spirit:2", "relic:4"] &&
                   progPage.controls["unlockCollectionAvailability"]?.subjectActions?["pattern:124"]?.hidden == true &&
+                  progPage.controls["unlockCollectionEntry"]?.subjectActions?["pattern:124"]?.button?.key == "host.control.discover" &&
                   progPage.controls["collectionEntry"]?.variants?["tile"]?.choices?[0].detail?.first?.key == "demonicMahjong.choice.tileVariantTag" &&
                   progPage.controls["collectionEntry"]?.variants?["tile"]?.choices?[1].detail?.first?.key == "demonicMahjong.choice.tileSpiritTag",
                   "unified collection card selects incomplete entries, hides inapplicable availability action, and disambiguates Mantra")

@@ -399,7 +399,7 @@ enum DemonicMahjongProgressionWorkbench {
                 detail.append(.init(isUnlocked ? "demonicMahjong.choice.unlocked" : "demonicMahjong.choice.locked"))
                 if firstLocked == nil && !isUnlocked { firstLocked = entryID }
                 if writable { discoverAllowed.append(entryID) }
-                discoverActions[entryID] = .init(button: .init("demonicMahjong.button.unlockCollectionEntry.pattern"))
+                discoverActions[entryID] = .init(button: .init("host.control.discover"))
                 availActions[entryID] = .init(hidden: true)
                 return .init(id: entryID, names: patternNames(id), detail: detail)
             }

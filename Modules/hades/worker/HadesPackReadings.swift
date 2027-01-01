@@ -486,7 +486,7 @@ enum HadesPackReadings {
             }
             var input: Fields = ["choices": choices]
             var binding: Fields = ["target": target, "roomId": roomID]
-            var action: Fields = ["button": ["key": "hades.apply"], "latched": false]
+            var action: Fields = ["button": ["key": "host.control.apply"], "latched": false]
             if let current, let token {
                 input["value"] = current
                 input["inputEnabled"] = false
@@ -657,7 +657,7 @@ enum HadesPackReadings {
         }
         if let features = receipt["features"] as? Fields, let speed = features["gameSpeed"] as? Fields,
            let error = speed["errorPresentation"] as? String {
-            issues.append(["id": "runtime.gameSpeed", "title": ["key": "hades.gameSpeed"], "text":
+            issues.append(["id": "runtime.gameSpeed", "title": ["key": "host.control.gameSpeed"], "text":
                 ["key": error, "arguments": speed["errorArguments"] as? [String] ?? []] as Fields])
         }
         if let recovery = receipt["recovery"] as? Fields,
