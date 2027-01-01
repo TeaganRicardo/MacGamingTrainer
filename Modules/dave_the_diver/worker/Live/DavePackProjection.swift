@@ -379,6 +379,9 @@ struct DavePackProjection {
             report["shortcutFeedback"] = .string(tag)
         } else if command == .disableAll {
             report["shortcutFeedback"] = .string(receipt.target["kind"] as? String == "independent" ? "deferred" : "completed")
+        } else if command == .prepare || command == .restore {
+            // Direct preparation has verified the stopped installation.
+            report["shortcutFeedback"] = .string("completed")
         }
         if let cleanup = payload["localCleanup"] as? String {
             report["shortcutFeedback"] = .string("unconfirmed")

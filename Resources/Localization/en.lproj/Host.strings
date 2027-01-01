@@ -118,6 +118,8 @@
 "host.backend.notice.restarted" = "Backend restarted";
 "host.backend.notice.recovered" = "Backend recovered automatically";
 "host.backend.notice.completed" = "Operation completed";
+"host.backend.notice.deferred" = "Accepted for later application";
+"host.backend.notice.unconfirmed" = "Operation effect could not be confirmed";
 "host.save.openFolder" = "Open Save Folder";
 "host.refresh" = "Refresh";
 "host.save.createBackup" = "Create Backup";

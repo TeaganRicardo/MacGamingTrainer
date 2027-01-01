@@ -118,6 +118,8 @@
 "host.backend.notice.restarted" = "后端已重启";
 "host.backend.notice.recovered" = "后端已自动恢复";
 "host.backend.notice.completed" = "操作完成";
+"host.backend.notice.deferred" = "已接受，将在条件满足后生效";
+"host.backend.notice.unconfirmed" = "无法确认操作已生效";
 "host.save.openFolder" = "打开存档目录";
 "host.refresh" = "刷新";
 "host.save.createBackup" = "创建备份";

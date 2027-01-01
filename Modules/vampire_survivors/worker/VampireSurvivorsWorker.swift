@@ -185,7 +185,7 @@ final class VampireSurvivorsWorker: WorkerAdapter {
         case .prepare, .restore:
             try target.prepare(restore: command == .restore)
             session.close()
-            return reply((target.independentStatus(), nil, .observation))
+            return reply((target.independentStatus(), nil, .observation), shortcutFeedback: .completed)
         case .disconnect, .quit:
             let scope = try session.disconnect(requestID: request.id,
                 until: request.replyDeadline(timeout: command.timeout), resetDesired: command == .quit)
@@ -203,7 +203,7 @@ final class VampireSurvivorsWorker: WorkerAdapter {
         default:
             let edit = try VampireSurvivorsRequest(command, params: request.params, catalog: catalog)
             return reply(try session.mutate(edit, requestID: request.id,
-                                            until: request.replyDeadline(timeout: command.timeout)))
+                                            until: request.replyDeadline(timeout: command.timeout)), shortcutFeedback: .completed)
         }
     }
 

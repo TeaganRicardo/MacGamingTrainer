@@ -77,7 +77,11 @@ enum HadesPackReadings {
         switch command {
         case "apply_world_exit", "cancel_world_exit", "toggle_world_exit", "apply_world_occurrence", "cancel_world_occurrence", "toggle_world_occurrence":
             return "deferred"
-        case "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits":
+        // These routes return only after their native action-specific receipt
+        // has been verified and acknowledged by HadesWorkerSession.change.
+        case "spawn_reward", "generate_fishing", "generate_chaos_gate", "generate_chamber_object", "open_sell_traits",
+             "gain_resource", "add_trait", "update_trait", "remove_trait", "set_trait_level", "set_trait_rarity",
+             "set_trait_uses", "expire_trait", "refresh_trait", "add_chaos_pair":
             return "completed"
         case "disable_all":
             guard connected else { return "deferred" }

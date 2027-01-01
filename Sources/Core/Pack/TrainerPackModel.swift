@@ -875,7 +875,6 @@ final class TrainerPackModel: TrainerHostModel {
                 DispatchQueue.main.async { [weak self] in self?.flushPendingMetricIntents(after: reply) }
             } else {
                 metricReceipt = nil
-                if reply.success, reply.announceSuccess { services.feedback.suppressNextStatus() }
             }
             if let notice = state?.notice, !unreadableState {
                 let tone: TrainerFeedbackTone = switch notice.tone {
@@ -894,6 +893,35 @@ final class TrainerPackModel: TrainerHostModel {
     /// A transport-successful reply is not necessarily an admissible complete workbench receipt.
     func acceptsWorkbenchReceipt(_ reply: BackendReply) -> Bool {
         reply.success && services.session.acceptsCurrentReply(reply) && acceptedWorkbenchReceiptID == reply.requestID
+    }
+
+    func receiptFeedback(_ reply: BackendReply, expecting expectation: WorkbenchState.ReceiptExpectation) -> WorkbenchState.ShortcutFeedback {
+        guard acceptsWorkbenchReceipt(reply) else { return .unconfirmed }
+        let evidence: WorkbenchState.ReceiptExpectation
+        if case .action = expectation, commands.rule(for: reply.command)?.pureObservation == true { evidence = .observation }
+        else { evidence = expectation }
+        return evidence.confirm(reply.result?[WorkbenchState.payloadKey] as? [String: Any],
+            independent: reply.isIndependentTargetReply, awaitingRuntime: following.runtimeReadiness != nil)
+    }
+
+    private func presentOperationFeedback(_ reply: BackendReply, expecting expectation: WorkbenchState.ReceiptExpectation,
+                                          announceSuccess: Bool) {
+        // The receipt's own localized business notice is already visible.
+        guard !acceptsWorkbenchReceipt(reply) || state?.notice == nil else { return }
+        let outcome = receiptFeedback(reply, expecting: expectation)
+        if !announceSuccess {
+            // Speed changes use the same proof, but its normal success is
+            // shown by the slider or the shortcut's specific target notice.
+            guard case .speed = expectation, outcome == .deferred || outcome == .unconfirmed else { return }
+        }
+        switch outcome {
+        case .completed, .enabled, .disabled:
+            services.feedback.present("host.backend.notice.completed", tone: .success)
+        case .deferred:
+            services.feedback.present("host.backend.notice.deferred", tone: .information)
+        case .unconfirmed:
+            services.feedback.present("host.backend.notice.unconfirmed", tone: .warning)
+        }
     }
 
     func applyBackendPayload(_ payload: [String: Any]) {
@@ -1913,7 +1941,7 @@ final class TrainerPackModel: TrainerHostModel {
                                   failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil) {
         let request = TrainerDesiredIntents.enqueue(desired, in: &pendingToggles[id], acknowledged: acknowledged)
         send(action, with: binding(id), value: desired, operation: title, interaction: .queuedEdit,
-             canDispatch: canDispatch, reply: reply, failed: failed, completion: { [weak self] success in
+             receiptExpectation: .toggle(id, expected: desired), canDispatch: canDispatch, reply: reply, failed: failed, completion: { [weak self] success in
             // The reply has been applied; only this request's entry retires.
             if let self { TrainerDesiredIntents.settle(request, in: &self.pendingToggles[id]) }
             completion?(success)
@@ -2011,7 +2039,7 @@ final class TrainerPackModel: TrainerHostModel {
     func select(_ choice: String, in row: Row, generation: UInt64) {
         guard canSelect(choice, in: row, generation: generation), unavailableReason(row) == nil else { return }
         send(row.action, with: binding(row.id), value: choice, operation: row.title,
-             canDispatch: { [weak self] in self?.canSelect(choice, in: row, generation: generation) == true })
+             receiptExpectation: .value(row.id, expected: .string(choice)), canDispatch: { [weak self] in self?.canSelect(choice, in: row, generation: generation) == true })
     }
 
     func reading(_ metric: Metric) -> BackendValue? { reading(metric.id) }
@@ -2331,6 +2359,7 @@ final class TrainerPackModel: TrainerHostModel {
     func send(
         _ action: Action, with fields: BackendFields = [:], value: Any? = nil, inputs: [String: Any] = [:], operation: String,
         interaction: TrainerRequestInteraction = .barrier, announceSuccess: Bool = true,
+        receiptExpectation: WorkbenchState.ReceiptExpectation = .action,
         canDispatch: (() -> Bool)? = nil, started: (() -> Void)? = nil,
         reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
@@ -2342,7 +2371,7 @@ final class TrainerPackModel: TrainerHostModel {
         if let name = request.valueParam { params[name] = value }
         let connects = action == workbench.session.connect
         send(request.command, params: params, operation: operation, interaction: interaction, announceSuccess: announceSuccess,
-             canDispatch: canDispatch, started: started, reply: reply, failed: failed, completion: { [weak self] in
+             receiptExpectation: receiptExpectation, canDispatch: canDispatch, started: started, reply: reply, failed: failed, completion: { [weak self] in
             // Its own answer already says whether the game was ready.
             if connects { self?.following.connects = false }
             completion?($0)
@@ -2352,7 +2381,8 @@ final class TrainerPackModel: TrainerHostModel {
     /// Every command that reads or changes what the page shows answers with the complete state.
     func send(
         _ command: String, params: [String: Any], operation: String, interaction: TrainerRequestInteraction = .barrier,
-        announceSuccess: Bool = true, coalesceKey: String? = nil, canDispatch: (() -> Bool)? = nil,
+        announceSuccess: Bool = true, receiptExpectation: WorkbenchState.ReceiptExpectation = .action,
+        coalesceKey: String? = nil, canDispatch: (() -> Bool)? = nil,
         started: (() -> Void)? = nil, reply: ((BackendReply) -> Void)? = nil, failed: ((BackendFailure) -> Void)? = nil, completion: ((Bool) -> Void)? = nil
     ) {
         let replyCallback = reply
@@ -2364,7 +2394,7 @@ final class TrainerPackModel: TrainerHostModel {
             && command != workbench.session.localDisableAll?.request(connected: connected).command
         services.session.send(
             commandName: command, using: commands, connected: connected, params: params, operation: operation,
-            interaction: interaction, coalesceKey: coalesceKey, announceSuccess: announceSuccess,
+            interaction: interaction, coalesceKey: coalesceKey, announceSuccess: false,
             canDispatch: canDispatch, started: { [weak self] in
                 if let self, self.pendingLocalDisableAll, newDesiredIntent {
                     self.pendingLocalDisableAll = false
@@ -2398,6 +2428,9 @@ final class TrainerPackModel: TrainerHostModel {
                               }) else { return }
                         self.refresh()
                     }
+                }
+                if let self, reply.success, self.services.session.acceptsCurrentReply(reply) {
+                    self.presentOperationFeedback(reply, expecting: receiptExpectation, announceSuccess: announceSuccess)
                 }
                 replyCallback?(reply)
             },

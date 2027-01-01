@@ -98,6 +98,85 @@ struct WorkbenchState: Codable, Equatable {
     }
 
 
+    /// The requested effect travels with its own receipt. A report's settings
+    /// or transport success alone cannot attest an applied value or action.
+    enum ReceiptExpectation {
+        case action, observation
+        case toggle(String, expected: Bool)
+        case value(String, expected: BackendValue)
+        case resource(String, item: String, expected: BackendValue, lock: Bool)
+        case speed(String, requested: Double, singlePrecision: Bool)
+
+        func confirm(_ report: [String: Any]?, independent: Bool, awaitingRuntime: Bool) -> ShortcutFeedback {
+            if case let .speed(id, value, precision) = self {
+                return WorkbenchState.speedShortcutReceipt(report, controlID: id, requested: value,
+                    singlePrecision: precision, independent: independent, awaitingRuntime: awaitingRuntime).feedback
+            }
+            if case let .toggle(id, expected) = self {
+                return ShortcutFeedback.confirm(report, controlID: id, expectedToggle: expected,
+                    independent: independent, awaitingRuntime: awaitingRuntime)
+            }
+            guard let report else { return .unconfirmed }
+            let tag = report["shortcutFeedback"]
+            let declared = (tag as? String).flatMap(ShortcutFeedback.init(rawValue:))
+            guard tag == nil || declared != nil, declared != .unconfirmed else { return .unconfirmed }
+            let connected = report["connected"].flatMap { try? BackendValue($0) }
+            let controls = report["controls"] as? [String: [String: Any]]
+            switch self {
+            case .observation: return .completed
+            case .action:
+                // An action's own explicit outcome (including an independent
+                // verified local action) is the only positive action evidence.
+                let notice = report["notice"] as? [String: Any]
+                if notice?["tone"] as? String == "warning" { return .unconfirmed }
+                if let declared { return awaitingRuntime ? .unconfirmed : declared }
+                if let notice {
+                    switch notice["tone"] as? String {
+                    case "success": return .completed
+                    case "information": return .deferred
+                    case "warning": return .unconfirmed
+                    default: break
+                    }
+                }
+                return .unconfirmed
+            case let .value(id, expected):
+                guard let control = controls?[id], Self.matches(control["value"], expected) else { return .unconfirmed }
+                if independent || connected == .bool(false) || awaitingRuntime || declared == .deferred { return .deferred }
+                guard connected == .bool(true) else { return .unconfirmed }
+                if let readback = control["readback"] as? [String: Any] {
+                    switch readback["kind"] as? String {
+                    case "setting": return .deferred
+                    case "configured":
+                        guard let actual = readback["value"] else { return .deferred }
+                        // Null resets to the native value, not a requested
+                        // coefficient. A command-specific proof may confirm it.
+                        guard expected == .null ? declared == .completed : Self.matches(actual, expected) else { return .unconfirmed }
+                    case "coefficient": break
+                    default: return .unconfirmed
+                    }
+                }
+                return .completed
+            case let .resource(id, item, expected, lock):
+                guard let resource = controls?[id]?["resource"] as? [String: Any],
+                      let items = resource["items"] as? [String: [String: Any]],
+                      let reading = items.first(where: { $0.key.utf8.elementsEqual(item.utf8) })?.value,
+                      Self.matches(reading[lock ? "locked" : "value"], expected) else { return .unconfirmed }
+                if independent || connected == .bool(false) || awaitingRuntime || declared == .deferred { return .deferred }
+                return connected == .bool(true) ? .completed : .unconfirmed
+            case .toggle, .speed: return .unconfirmed // handled above
+            }
+        }
+
+        private static func matches(_ raw: Any?, _ expected: BackendValue) -> Bool {
+            guard let raw, let value = try? BackendValue(raw) else { return false }
+            // Integer and real JSON representations may differ; `number`
+            // exposes only values representable without losing a digit.
+            if let wanted = expected.number, let actual = value.number { return actual.bitPattern == wanted.bitPattern }
+            return value.sameWireIdentity(as: expected)
+        }
+    }
+
+
     enum ConnectionMode: String, Codable { case attachable, launchOwned, offlineOnly }
     enum SessionRole: String, CaseIterable { case refresh, connect, disconnect, launch, disableAll }
 
