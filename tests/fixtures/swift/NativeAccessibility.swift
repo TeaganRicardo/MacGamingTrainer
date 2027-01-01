@@ -109,6 +109,9 @@ enum FixtureSheetGesture {
         let event: NSEvent?
         switch self {
         case .returnKey, .escape:
+            // Let AppKit route a genuine default/cancel key to its own
+            // sheet even when the fixture lives behind an inactive window.
+            if !sheet.isKeyWindow { sheet.makeKey() }
             let value = self == .escape ? "\u{1b}" : "\r"
             event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: timestamp,
                                      windowNumber: target.windowNumber, context: nil, characters: value,
