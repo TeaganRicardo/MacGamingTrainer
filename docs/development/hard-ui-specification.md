@@ -89,7 +89,15 @@ Keep visited pages mounted for drafts/scroll. Hide their native scroll views, no
 
 ### Redraw only what changed
 
-Each section/control reads only its own model state; pass the model, not root-observed values. `TrainerHostView` does not observe the context; only management reads `trainerManagementGroups`. Mark tokens/counters/caches that are not UI state `@ObservationIgnored`.
+A view observes only its own semantic projection; authoritative transaction data never directly drives a broad redraw.
+
+- A complete report or backend status is private authority (`@ObservationIgnored`). Publish the typed parts a view shows, and only when they differ: one `Equatable` property for a page-wide value, `TrainerKeyedFields` for one value per control, editor or item.
+- Each section, control, list item and management action is its own view that reads its own part. Pass the model or source, not values read by the parent. Do not wrap a broad reader in `.equatable()`.
+- `TrainerGameContext.objectWillChange` means that the sidebar shows something else. `lifecycleChanges` means that work settled, for quit, updates, removal and permissions; no view follows it. Only `TrainerManagementGroupSource` resolves the management actions, outside any view; views follow its published list and one permission per action.
+- Search destinations are fixed for a query. Each result row reads its availability, which is resolved again on use.
+- Drafts, disclosure, questions and navigation belong to the control, section or page that owns them, not to the report. Mark tokens, counters and caches that are not UI state `@ObservationIgnored`.
+
+Witness a new projection in the existing journeys: the same report again, and a change to a neighbour, must not reach its readers.
 
 A busy Worker is not a connection change. Only requests sent with `TrainerRequestActivity.connection` (connect, attach, launch, disconnect, a refresh the player asked for) and a Worker replacement may color a game's dot; settings, actions, saves and automatic readings keep the last observed color. Such a request counts from the click, also while it waits for earlier work, and is checked again when it leaves. Never infer this from an operation name, `busy` or `TrainerRequestInteraction`, which only decides queue admission.
 

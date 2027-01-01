@@ -10,12 +10,13 @@ enum TrainerPackGame {
         model.workbench.sections.map { section in
             var item = TrainerWorkbenchSectionItem(id: section.id, titleKey: section.title,
                                                    icon: .declared(section.icon), separatedFromPrevious: section.separated)
-            if section.isExpandable { item.onSelect = { _ = model.expandedSections.insert(section.id) } }
+            if section.isExpandable { item.onSelect = { model.expandedSections.insert(section.id) } }
             return item
         }
     }
 
-    /// Search only navigates, and gives each result the reason its control shows.
+    /// Search only navigates. Its results come from the declaration; each row then
+    /// reads the reason its own control shows.
     static func workbenchSearch(model: TrainerPackModel) -> TrainerWorkbenchSearchCatalog? {
         let management = model.workbench.sections.first { $0.groups.contains(.management) }
         return TrainerWorkbenchSearchCatalog(
@@ -43,31 +44,32 @@ enum TrainerPackGame {
             let declared: [TrainerWorkbenchSearchCatalog.Result] = TrainerPackSearchEntry.matches(
                 query, workbench: model.workbench, index: model.searchIndex, resolving: terms
             ).map { entry in
-                let reason: TrainerTextToken?
-                switch entry.source {
-                case .metric(let value): reason = model.unavailableReason(value)
-                case .maximum(let value): reason = model.maximumIssue(value)
-                case .row(let value): reason = model.unavailableReason(value)
-                case .multiplier(let value): reason = model.multiplierIssue(value)
-                case .paired(let value): reason = model.pairedIssue(value)
-                case .resource(let value): reason = model.resourcePanelIssue(value)
-                case .navigation: reason = nil
+                @MainActor func reason() -> TrainerTextToken? {
+                    switch entry.source {
+                    case .metric(let value): model.unavailableReason(value)
+                    case .maximum(let value): model.maximumIssue(value)
+                    case .row(let value): model.unavailableReason(value)
+                    case .multiplier(let value): model.multiplierIssue(value)
+                    case .paired(let value): model.pairedIssue(value)
+                    case .resource(let value): model.resourcePanelIssue(value)
+                    case .navigation: nil
+                    }
                 }
                 return .init(id: "control." + entry.id, title: breadcrumb([entry.title] + entry.qualifiers),
                              detail: breadcrumb(entry.context), icon: .declared(entry.icon), sectionID: entry.section.id,
                              targetID: entry.targetID, fallbackID: entry.fallbackID,
                              relevance: entry.relevance,
-                             isAvailable: reason == nil, canNavigate: true,
-                             unavailableReason: reason.map { localization.string($0) }, onNavigate: {})
+                             isAvailable: reason() == nil, canNavigate: true,
+                             unavailableReason: reason().map { localization.string($0) }, onNavigate: {})
             }
             let individual = TrainerPackSearchEntry.resources(
                 query, workbench: model.workbench, index: model.searchIndex, catalog: model.resourceCatalog, resolving: terms
             ).map { match -> TrainerWorkbenchSearchCatalog.Result in
-                let reason = model.resourceIssue(match.editor, item: match.item.id)
+                @MainActor func reason() -> TrainerTextToken? { model.resourceIssue(match.editor, item: match.item.id) }
                 return .init(id: match.id, title: match.item.names[localization.language.rawValue]!,
                              detail: breadcrumb([match.section.title, match.editor.title]), icon: .declared(match.item.icon ?? match.editor.icon),
-                             sectionID: match.section.id, targetID: match.editor.id, relevance: 3, isAvailable: reason == nil, canNavigate: true,
-                             unavailableReason: reason.map { localization.string($0) },
+                             sectionID: match.section.id, targetID: match.editor.id, relevance: 3, isAvailable: reason() == nil, canNavigate: true,
+                             unavailableReason: reason().map { localization.string($0) },
                              onNavigate: { model.revealResource(match.editor, item: match.item.id) })
             }
             return declared + individual
@@ -86,7 +88,7 @@ enum TrainerPackGame {
         let maintenance: [TrainerManagementAction] = (offered?.maintenance ?? []).map { entry in
             let generation = model.controlGeneration(entry.id)
             return .init(id: "maintenance." + entry.id, title: localization.string(entry.title), icon: .declared(entry.icon),
-                         searchTitleKey: entry.title, searchUnavailableReason: { model.unavailableReason(entry) },
+                         searchTitleKey: entry.title, generation: generation, searchUnavailableReason: { model.unavailableReason(entry) },
                          enabled: { model.unavailableReason(entry) == nil }) { model.ask(entry, generation: generation) }
         }
         return TrainerManagementCatalog(

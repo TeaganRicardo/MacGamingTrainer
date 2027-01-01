@@ -120,7 +120,7 @@ struct TrainerFeedbackDetails: View {
 }
 
 package struct TrainerHostOperationFeedback: View {
-    @ObservedObject var feedback: TrainerFeedbackCenter
+    let feedback: TrainerFeedbackCenter
 
     package init(feedback: TrainerFeedbackCenter) {
         self.feedback = feedback
@@ -129,7 +129,7 @@ package struct TrainerHostOperationFeedback: View {
     package var body: some View {
         TrainerOperationFeedback(
             notice: feedback.notice,
-            hasCurrentIssues: !feedback.currentIssues.isEmpty,
+            hasCurrentIssues: !feedback.issues.isEmpty,
             detailsNoticeID: feedback.detailsNoticeID,
             onDismiss: feedback.dismiss,
             onShowDetails: { feedback.showDetails(for: $0) }
@@ -137,10 +137,10 @@ package struct TrainerHostOperationFeedback: View {
     }
 }
 
-/// Keep the observer mounted when issues resolve without leaving an empty
-/// child in the section stack's spacing calculation.
+/// The sections and, below them, the entry of the current issues. A toast or an
+/// opened popover does not reach the sections.
 struct TrainerHostSidebarSectionStack<Sections: View>: View {
-    @ObservedObject var feedback: TrainerFeedbackCenter
+    let feedback: TrainerFeedbackCenter
     let diagnostics: TrainerDiagnosticsService
     let sections: Sections
 
@@ -151,21 +151,27 @@ struct TrainerHostSidebarSectionStack<Sections: View>: View {
     }
 
     var body: some View {
-        let issues = feedback.currentIssues
+        let issues = feedback.issues
         VStack(alignment: .leading, spacing: 4) {
             sections
-            if !issues.isEmpty {
-                TrainerCurrentIssuesEntry(
-                    issues: issues,
-                    detailsPresented: feedback.detailsPresented,
-                    onShowDetails: { feedback.showDetails() },
-                    onCloseDetails: feedback.closeDetails,
-                    onOpenLog: diagnostics.openLog
-                )
-            }
+            if !issues.isEmpty { TrainerSidebarIssues(feedback: feedback, diagnostics: diagnostics, issues: issues) }
         }
-        .onChange(of: issues) { _, issues in
-            if issues.isEmpty, feedback.detailsPresented { feedback.closeDetails() }
-        }
+    }
+}
+
+private struct TrainerSidebarIssues: View {
+    let feedback: TrainerFeedbackCenter
+    let diagnostics: TrainerDiagnosticsService
+    /// Handed over, so that closing details keep their text once the issues are gone.
+    let issues: [TrainerCurrentIssue]
+
+    var body: some View {
+        TrainerCurrentIssuesEntry(
+            issues: issues,
+            detailsPresented: feedback.detailsPresented,
+            onShowDetails: { feedback.showDetails() },
+            onCloseDetails: feedback.closeDetails,
+            onOpenLog: diagnostics.openLog
+        )
     }
 }

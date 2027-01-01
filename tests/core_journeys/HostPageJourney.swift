@@ -1510,8 +1510,8 @@ func verifyRetainedHostPages() {
     let beta = FixtureGameContext<ProbeModule<BetaPageProbe>>(
         session: TrainerBackendSession.unavailableFixture())
     let application = TrainerApplicationCoordinator(contexts: [alpha, beta], localization: localization, sidebarDefaults: InMemoryDefaults())
-    // The window follows structural changes. The command menu and library
-    // also follow per-game publications, even from a hidden game.
+    // The window and the App menu follow structural changes alone. The
+    // library also follows what settles in each game, even a hidden one.
     @MainActor final class WindowProbe {
         var changed = false
         var published = false
@@ -1523,8 +1523,10 @@ func verifyRetainedHostPages() {
     } onChange: {
         MainActor.assumeIsolated { probe.changed = true }
     }
-    let subscription = application.objectWillChange.sink { probe.published = true }
+    let structure = application.objectWillChange.sink { probe.changed = true }
+    let subscription = application.lifecycleChanges.sink { probe.published = true }
     beta.objectWillChange.send()
+    beta.lifecycleChanges.send()
     // SwiftUI manages contentMaxSize. Simulate a hard upper bound even
     // when the offscreen test window has no associated display.
     final class LimitedWindow: NSWindow {
@@ -1591,8 +1593,9 @@ func verifyRetainedHostPages() {
     let a = AlphaPageProbe.id, b = BetaPageProbe.id
     waitWindow(host, message: "first page mounted") { field(a, in: host) != nil }
     let first = field(a, in: host)!
-    waitWindow(host, message: "hidden game still updates library and commands") { probe.published }
+    waitWindow(host, message: "hidden game still updates library") { probe.published }
     subscription.cancel()
+    structure.cancel()
     check(!probe.changed, "a game reading invalidated the window structure")
     check(field(b, in: host) == nil && application.mountedGameIDs == [a], "mounted an unselected page at launch")
     check(window.makeFirstResponder(first), "could not edit the first page")

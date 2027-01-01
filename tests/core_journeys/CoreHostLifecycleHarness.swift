@@ -3,7 +3,9 @@ import AppKit
 import Combine
 import Darwin
 import Foundation
+import Observation
 import SwiftUI
+import Synchronization
 
 func fail(_ message: String, file: StaticString = #fileID, line: UInt = #line) -> Never {
     fputs("FAIL (\(file):\(line)): \(message)\n", stderr)
@@ -282,6 +284,13 @@ final class FakeRunningApp: NSRunningApplication, @unchecked Sendable {
     override var bundleIdentifier: String? { _bundle }
     override var executableURL: URL? { executableQueries += 1; return _url }
     override var localizedName: String? { _name }
+}
+
+/// Something a management action depends on, of which it shows only a part.
+@MainActor @Observable
+final class ManagementDependency {
+    var keys = ["first"]
+    var busy = 0
 }
 
 final class LifecycleStubModel: TrainerHostModel {
@@ -1832,6 +1841,56 @@ struct Runner {
                 check(fired.isEmpty, "disabled TrainerManagementAction executed handler")
                 disabledEnabled = true
 
+                // The source looks when the Host says so or something it read
+                // changes. Only a changed list or permission reaches a reader.
+                do {
+                    let ticks = PassthroughSubject<Void, Never>()
+                    let dependency = ManagementDependency()
+                    var allowed = ["a": true, "b": true], titles = ["a", "b"], performed: [String] = []
+                    let source = TrainerManagementGroupSource(changes: ticks) {
+                        [TrainerManagementGroup(id: "group", title: "Group", actions:
+                            (titles + (dependency.keys.isEmpty ? [] : ["keys"])).map { id in
+                                TrainerManagementAction(id: id, title: id, icon: TrainerSemanticIcon.Tool.refreshStatus,
+                                                        enabled: { allowed[id] ?? (dependency.busy < 2) },
+                                                        action: { performed.append(id) })
+                            })]
+                    }
+                    func watch(_ read: () -> Void) -> () -> Bool {
+                        let changed = Mutex(false)
+                        withObservationTracking(read) { changed.withLock { $0 = true } }
+                        return { changed.withLock { $0 } }
+                    }
+                    func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+                    let actions = source.groups[0].actions
+                    let list = watch { _ = source.groups }
+                    let a = watch { _ = source.availability(of: actions[0]) }, b = watch { _ = source.availability(of: actions[1]) }
+                    let keys = watch { _ = source.availability(of: actions[2]) }
+                    ticks.send()
+                    // Another key or another request changes nothing that is shown.
+                    dependency.keys.append("second")
+                    dependency.busy = 1
+                    settle()
+                    check(!list() && !a() && !b() && !keys(), "a change that nobody shows redrew the management actions")
+                    dependency.busy = 2
+                    settle()
+                    check(keys() && !a() && !b() && !list() && !source.availability(of: actions[2]).enabled,
+                          "a dependency did not reach just the action that it refuses")
+                    allowed["a"] = false
+                    actions[0].perform()
+                    check(performed.isEmpty, "a press used the permission that was drawn")
+                    ticks.send()
+                    check(a() && !b() && !list() && !source.availability(of: actions[0]).enabled,
+                          "one changed permission did not reach just its own action")
+                    dependency.keys = []
+                    settle()
+                    check(list() && source.groups[0].actions.count == 2 && !source.availability(of: actions[2]).enabled,
+                          "a changed action list did not reach its reader")
+                    let grown = watch { _ = source.groups }
+                    titles.append("c")
+                    ticks.send()
+                    check(grown() && source.groups[0].actions.count == 3, "a longer action list did not reach its reader")
+                }
+
                 let mgmtWindow = NSWindow(
                     contentRect: NSRect(x: 0, y: 0, width: 1040, height: 420),
                     styleMask: [.titled], backing: .buffered, defer: false
@@ -1839,7 +1898,7 @@ struct Runner {
                 mgmtWindow.isReleasedWhenClosed = false
                 let mgmtHost = NSHostingView(
                     rootView: TrainerManagementGroups(
-                        groups: TrainerManagementGroupSource(changes: ObservableObjectPublisher()) { catalog.groups })
+                        groups: TrainerManagementGroupSource(changes: PassthroughSubject<Void, Never>()) { catalog.groups })
                         .trainerTheme(.standard)
                         .environmentObject(localization)
                 )
