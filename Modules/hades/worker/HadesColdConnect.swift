@@ -132,7 +132,7 @@ final class HadesColdConnect {
         /// Lua's own "[string ...]:line: " may precede the text. Anything else around it, such as
         /// "hades.error.outcomeUnknown: ", reports an error after the command began to change the game.
         static func reason(_ diagnostic: String, method: String) -> Reason? {
-            let text = diagnostic.replacingOccurrences(of: #"^\[string "[^"]*"\]:[0-9]+: "#, with: "", options: .regularExpression)
+            let text = diagnostic.replacingOccurrences(of: #"^\[string ".*?"\]:[0-9]+: "#, with: "", options: .regularExpression)
             return beforeEffect[method]?.first { text.utf8.elementsEqual(("hades.error." + $0.rawValue).utf8) }
         }
     }

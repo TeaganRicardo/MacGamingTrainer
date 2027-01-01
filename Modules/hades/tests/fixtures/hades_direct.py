@@ -568,6 +568,44 @@ def lost_worker(session, binary):
     setup.write_text(world)
 
 
+def refused_rewards(session, binary):
+    """The resident's own assertion refuses a reward on a route that stays usable. Any other Lua error does not."""
+    root, marker, line = session.root, session.marker, session.line
+    setup = root / "setup.lua"
+    world = setup.read_text()
+    setup.write_text(world + '\nConsumableData = {}\nfunction GiveLoot() error("native loot failed") end\n')
+    with session:
+        with session.start(binary) as worker:
+            row, _ = session.request(worker, "connect", "refusal-connect")
+            assert row["ok"] and line().startswith("connected ") and line() == "delivered 1", row
+            gem = {"target": row["result"]["target"], "reward": "GemDrop"}
+            refused, _ = session.request(worker, "spawn_reward", "refused", params=gem)
+            assert line() == "delivered 2"
+            assert (refused["error"]["code"], refused["error"]["presentation"]) == (
+                "runtime_not_ready", "hades.error.worldUnavailable"), refused
+            assert refused["state"]["connected"] and not refused["state"]["heroReady"], refused
+            settled_mailbox_record(marker, session.peer.pid, "refused", outcome="settledRefusal")
+            row, _ = session.request(worker, "status", "refusal-status")
+            assert row["ok"] and row["result"]["heroReady"] and line() == "delivered 3", row
+            (root / "hold").touch()
+            session.send(worker, "spawn_reward", "held", params=gem)
+            assert line() == "delivered 4" and line() == "holding"
+            worker.kill()
+        (root / "hold").unlink()
+        with session.start(binary) as worker:
+            # A later worker finds the refusal in the game's kept receipt. It releases the game without claiming an effect.
+            row, _ = session.request(worker, "core.runtime.recover_outcome", "recover-held", params={"requestId": "held"})
+            assert row["ok"] and not row["result"]["settled"] and row["result"]["releasedUnconfirmed"], row
+            row, _ = session.request(worker, "connect", "refusal-reconnect")
+            assert row["ok"] and row["result"]["heroReady"] and line() == "delivered 5", row
+            failed, _ = session.request(worker, "spawn_reward", "failed", params=dict(gem, reward="ZeusUpgrade"))
+            assert line() == "delivered 6"
+            assert failed["error"]["code"] == "outcome_unknown" and failed["error"]["completedUnconfirmed"], failed
+            assert not failed["state"]["connected"], failed
+        session.assert_running()
+    setup.write_text(world)
+
+
 def alternative_plan(session, worker):
     """Try alternate bootstrap and the real clock guard after a competing reservation."""
     root, marker = session.root, session.marker
@@ -627,6 +665,7 @@ def run(root, target, worker, unavailable, reads=4, variant=None):
     with session:
         reload_world(session, worker)
     lost_worker(session, worker)
+    refused_rewards(session, worker)
     if variant:
         alternative_plan(session, variant)
     signalled(session, worker)
