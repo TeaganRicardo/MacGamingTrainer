@@ -47,7 +47,7 @@ struct TrainerPackResourceEditor: View {
         let catalog = model.resourceCatalog(editor)
         let matching = model.searchIndex.items(matching: .init(catalog: search), editorID: editor.id, catalog: catalog)
         let visible = matching.map(\.id)
-        let reported = editor.preferReported ? visible.filter { model.resourceReading(editor, item: $0)?.value != nil } : []
+        let reported = editor.preferReported ? visible.filter { model.hasAmount($0, in: editor) } : []
         let selected = catalog?.items.first { $0.id == item }
         let observation = model.resourceReading(editor, item: item)
         let observed = observation?.value?.numberText ?? ""

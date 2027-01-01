@@ -45,12 +45,15 @@ package struct TrainerManagementAction: Identifiable {
     /// can resolve them in every language without deriving identity from copy.
     let searchTitleKey: String?
     let searchAliasKeys: [String]
+    /// For an action that refuses a press from before its owner changed. Another
+    /// generation is another action to draw.
+    let generation: UInt64
     private let searchReason: () -> TrainerTextToken?
     private let availability: () -> Bool
     private let handler: () -> Void
 
     package init(id: String, title: String, icon: TrainerSemanticIcon,
-         searchTitleKey: String? = nil, searchAliasKeys: [String] = [],
+         searchTitleKey: String? = nil, searchAliasKeys: [String] = [], generation: UInt64 = 0,
          searchUnavailableReason: @escaping () -> TrainerTextToken? = { nil },
          enabled: @escaping () -> Bool = { true }, action: @escaping () -> Void) {
         self.id = id
@@ -58,6 +61,7 @@ package struct TrainerManagementAction: Identifiable {
         self.icon = icon
         self.searchTitleKey = searchTitleKey
         self.searchAliasKeys = searchAliasKeys
+        self.generation = generation
         searchReason = searchUnavailableReason
         availability = enabled
         handler = action
@@ -226,9 +230,11 @@ package struct TrainerManagementCatalog {
 }
 
 /// The Host's groups behind one stable environment value: a new environment value
-/// makes every control on the page update. Permissions can depend on the game
-/// process or a save, which no model publishes, so the Host says when to look
-/// again. Only what a reader was shown and is different now reaches that reader.
+/// makes every control on the page update. Resolving them reads much more than they
+/// show, so only this source does it, never a view. It looks again when something it
+/// read changes or the Host says so, because permissions can also depend on the game
+/// process or a save, which no model publishes. A reader follows only the published
+/// list or one action's permission. A press checks the live permission again.
 @MainActor @Observable
 package final class TrainerManagementGroupSource {
     struct Availability: Equatable {
@@ -236,71 +242,67 @@ package final class TrainerManagementGroupSource {
         /// Why not, where the action can say so.
         let reason: TrainerTextToken?
 
+        static let notOffered = Availability(enabled: false, reason: nil)
+
+        private init(enabled: Bool, reason: TrainerTextToken?) {
+            self.enabled = enabled
+            self.reason = reason
+        }
+
         @MainActor init(_ action: TrainerManagementAction) {
-            enabled = action.isEnabled
-            reason = enabled ? nil : action.searchUnavailableReason
+            let enabled = action.isEnabled
+            self.init(enabled: enabled, reason: enabled ? nil : action.searchUnavailableReason)
         }
     }
     private struct Entry: Equatable {
         let group, groupTitle, id, title: String
         let icon: TrainerSemanticIcon
+        let generation: UInt64
     }
-    private var revision = 0
-    private let permissions = TrainerKeyedFields<String, UInt64>()
-    @ObservationIgnored private var listed: [Entry]?
-    @ObservationIgnored private var shown: [String: Availability] = [:]
-    // A view can also draw between two looks, and see what the next look will not.
-    @ObservationIgnored private var listedEarly = false
-    @ObservationIgnored private var shownEarly: Set<String> = []
+
+    /// The actions by group, without what they allow now.
+    package private(set) var groups: [TrainerManagementGroup] = []
+    private let permissions = TrainerKeyedFields<String, Availability>()
+    /// Every look follows this too, so the next one ends what the last one followed.
+    private var latestLook = 0
+    @ObservationIgnored private var looks = 0
     @ObservationIgnored private let resolve: () -> [TrainerManagementGroup]
     @ObservationIgnored private var hostChanges: AnyCancellable?
 
-    /// The actions by group, without what they allow now.
-    package var groups: [TrainerManagementGroup] {
-        _ = revision
-        let groups = resolve(), entries = Self.entries(groups)
-        if listed == nil { listed = entries } else if listed != entries { listedEarly = true }
-        return groups
-    }
-
     /// A reader follows only this action.
-    func availability(of action: TrainerManagementAction) -> Availability {
-        _ = permissions[action.id]
-        let now = Availability(action)
-        if let old = shown[action.id] {
-            if now != old { shownEarly.insert(action.id) }
-        } else {
-            shown[action.id] = now
-        }
-        return now
-    }
+    func availability(of action: TrainerManagementAction) -> Availability { permissions[action.id] ?? .notOffered }
 
+    /// Create it outside a view's `body`, which would otherwise follow all that the first look reads.
     package init(changes: some Publisher<Void, Never>, resolve: @escaping () -> [TrainerManagementGroup]) {
         self.resolve = resolve
-        hostChanges = changes.sink { [weak self] _ in self?.lookAgain() }
+        look()
+        hostChanges = changes.sink { [weak self] _ in self?.look() }
     }
 
     private static func entries(_ groups: [TrainerManagementGroup]) -> [Entry] {
         groups.flatMap { group in
-            group.actions.map { .init(group: group.id, groupTitle: group.title, id: $0.id, title: $0.title, icon: $0.icon) }
+            group.actions.map { .init(group: group.id, groupTitle: group.title, id: $0.id, title: $0.title, icon: $0.icon,
+                                      generation: $0.generation) }
         }
     }
 
-    private func lookAgain() {
-        guard let listed else { return }
-        let groups = resolve(), entries = Self.entries(groups)
-        if entries != listed || listedEarly {
-            self.listed = entries
-            listedEarly = false
-            revision += 1
+    private func look() {
+        looks += 1
+        latestLook = looks
+        let number = looks
+        let (found, allowed) = withObservationTracking {
+            // A page without a coordinator creates its source while it draws. It must not follow each look.
+            if number > 1 { _ = latestLook }
+            let found = resolve()
+            return (found, found.flatMap(\.actions).map { ($0.id, Availability($0)) })
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.looks == number else { return }
+                self.look()
+            }
         }
-        for action in groups.flatMap(\.actions) {
-            guard let old = shown[action.id] else { continue }
-            let now = Availability(action)
-            guard shownEarly.remove(action.id) != nil || now != old else { continue }
-            shown[action.id] = now
-            permissions.advance(action.id)
-        }
+        if Self.entries(found) != Self.entries(groups) { groups = found }
+        permissions.replace(with: Dictionary(allowed, uniquingKeysWith: { first, _ in first }))
     }
 }
 

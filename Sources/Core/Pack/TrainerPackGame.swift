@@ -88,7 +88,7 @@ enum TrainerPackGame {
         let maintenance: [TrainerManagementAction] = (offered?.maintenance ?? []).map { entry in
             let generation = model.controlGeneration(entry.id)
             return .init(id: "maintenance." + entry.id, title: localization.string(entry.title), icon: .declared(entry.icon),
-                         searchTitleKey: entry.title, searchUnavailableReason: { model.unavailableReason(entry) },
+                         searchTitleKey: entry.title, generation: generation, searchUnavailableReason: { model.unavailableReason(entry) },
                          enabled: { model.unavailableReason(entry) == nil }) { model.ask(entry, generation: generation) }
         }
         return TrainerManagementCatalog(

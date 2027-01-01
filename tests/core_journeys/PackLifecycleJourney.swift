@@ -1628,6 +1628,15 @@ private func changes(_ app: Journey, game: String) throws {
     var otherRedraws = 0, menuRedraws = 0
     let otherDrawn = unaffected.objectWillChange.sink { otherRedraws += 1 }
     let menuDrawn = app.application.objectWillChange.sink { menuRedraws += 1 }
+    // What the App menu reads once a game is selected.
+    func trackMenu(_ context: TrainerGameContext) -> () -> Bool {
+        let source = context.managementSource(localization: app.localization), told = Mutex(false)
+        withObservationTracking {
+            for action in source.groups.flatMap(\.actions) { _ = source.availability(of: action) }
+        } onChange: { told.withLock { $0 = true } }
+        return { told.withLock { $0 } }
+    }
+    let otherMenuChanged = trackMenu(unaffected), menuChanged = trackMenu(available)
     func colors(_ work: () -> Void, until message: String, _ ready: () -> Bool) -> Set<TrainerGameStatusIndicator.State> {
         var seen: Set<TrainerGameStatusIndicator.State> = [], reserved = false
         let observer = available.session.observeStatus { _, status in
@@ -1670,6 +1679,7 @@ private func changes(_ app: Journey, game: String) throws {
     guard otherRedraws == 0, menuRedraws == 0, TrainerGameStatusIndicator(context: unaffected).state == otherState else {
         fail("one game's work redrew the other game \(otherRedraws) times and the App menu \(menuRedraws) times")
     }
+    guard menuChanged(), !otherMenuChanged() else { fail("a permission did not reach just its own game's menu") }
     otherDrawn.cancel()
     menuDrawn.cancel()
     let writes = count("set_gold")

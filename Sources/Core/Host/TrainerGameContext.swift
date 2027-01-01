@@ -138,6 +138,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     private var backendStartAttempted = false
     private var packVersionLease: TrainerPackStore.VersionLease?
     private let registeredStores = NSHashTable<TrainerLocalizationStore>.weakObjects()
+    private let managementSources = NSMapTable<TrainerLocalizationStore, TrainerManagementGroupSource>.weakToStrongObjects()
 
     init<Model: TrainerHostModel>(
         identity: TrainerGameIdentity,
@@ -511,21 +512,22 @@ package class TrainerGameContext: ObservableObject, Identifiable {
     }
 
     /// The same groups for the page, its search and the App menu. Each of them
-    /// follows this game alone.
-    func managementSource(
-        localization: TrainerLocalizationStore,
-        theme: TrainerTheme = .standard
-    ) -> TrainerManagementGroupSource {
-        TrainerManagementGroupSource(changes: lifecycleChanges) { [weak self] in
-            self?.managementGroups(localization: localization, theme: theme) ?? []
+    /// follows this game alone. `pageVisibilityChanged` creates it before they draw.
+    func managementSource(localization: TrainerLocalizationStore) -> TrainerManagementGroupSource {
+        if let source = managementSources.object(forKey: localization) { return source }
+        let source = TrainerManagementGroupSource(changes: lifecycleChanges.merge(with: localization.languageChanges)) {
+            [weak self, weak localization] in
+            guard let self, let localization else { return [] }
+            return self.managementGroups(localization: localization)
         }
+        managementSources.setObject(source, forKey: localization)
+        return source
     }
 
     package func resolvedWorkbenchSearch(
-        localization: TrainerLocalizationStore,
-        theme: TrainerTheme = .standard
+        localization: TrainerLocalizationStore
     ) -> TrainerWorkbenchSearchCatalog? {
-        resolvedWorkbenchSearch(management: managementSource(localization: localization, theme: theme))
+        resolvedWorkbenchSearch(management: managementSource(localization: localization))
     }
 
     func registerPresentation(_ localization: TrainerLocalizationStore) {
@@ -568,6 +570,7 @@ package class TrainerGameContext: ObservableObject, Identifiable {
         services.logSink.flush()
         guard registeredStores.contains(localization) else { return }
         registeredStores.remove(localization)
+        managementSources.removeObject(forKey: localization)
         localization.unregisterModulePresentation(prefix: identity.presentationKeyPrefix)
     }
 
@@ -774,6 +777,7 @@ extension TrainerGameContext {
     }
 
     func pageVisibilityChanged(_ visible: Bool) {
+        if visible { registeredStores.allObjects.forEach { _ = managementSource(localization: $0) } }
         pageVisibility.setVisible(visible)
         navigation.setVisible(visible)
     }

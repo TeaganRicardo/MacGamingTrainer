@@ -286,6 +286,13 @@ final class FakeRunningApp: NSRunningApplication, @unchecked Sendable {
     override var localizedName: String? { _name }
 }
 
+/// Something a management action depends on, of which it shows only a part.
+@MainActor @Observable
+final class ManagementDependency {
+    var keys = ["first"]
+    var busy = 0
+}
+
 final class LifecycleStubModel: TrainerHostModel {
     var connected: Bool = false
     var connectionStatus: TrainerConnectionStatus = .disconnected
@@ -1834,43 +1841,54 @@ struct Runner {
                 check(fired.isEmpty, "disabled TrainerManagementAction executed handler")
                 disabledEnabled = true
 
-                // The Host says when to look again. Only an action whose
-                // permission changed, or a changed list, reaches a reader.
+                // The source looks when the Host says so or something it read
+                // changes. Only a changed list or permission reaches a reader.
                 do {
                     let ticks = PassthroughSubject<Void, Never>()
-                    var allowed = ["a": true, "b": true], titles = ["a", "b"]
+                    let dependency = ManagementDependency()
+                    var allowed = ["a": true, "b": true], titles = ["a", "b"], performed: [String] = []
                     let source = TrainerManagementGroupSource(changes: ticks) {
-                        [TrainerManagementGroup(id: "group", title: "Group", actions: titles.map { id in
-                            TrainerManagementAction(id: id, title: id, icon: TrainerSemanticIcon.Tool.refreshStatus,
-                                                    enabled: { allowed[id] == true }, action: {})
-                        })]
+                        [TrainerManagementGroup(id: "group", title: "Group", actions:
+                            (titles + (dependency.keys.isEmpty ? [] : ["keys"])).map { id in
+                                TrainerManagementAction(id: id, title: id, icon: TrainerSemanticIcon.Tool.refreshStatus,
+                                                        enabled: { allowed[id] ?? (dependency.busy < 2) },
+                                                        action: { performed.append(id) })
+                            })]
                     }
                     func watch(_ read: () -> Void) -> () -> Bool {
                         let changed = Mutex(false)
                         withObservationTracking(read) { changed.withLock { $0 = true } }
                         return { changed.withLock { $0 } }
                     }
+                    func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
                     let actions = source.groups[0].actions
                     let list = watch { _ = source.groups }
                     let a = watch { _ = source.availability(of: actions[0]) }, b = watch { _ = source.availability(of: actions[1]) }
+                    let keys = watch { _ = source.availability(of: actions[2]) }
                     ticks.send()
-                    check(!list() && !a() && !b(), "a tick without a change redrew the management actions")
+                    // Another key or another request changes nothing that is shown.
+                    dependency.keys.append("second")
+                    dependency.busy = 1
+                    settle()
+                    check(!list() && !a() && !b() && !keys(), "a change that nobody shows redrew the management actions")
+                    dependency.busy = 2
+                    settle()
+                    check(keys() && !a() && !b() && !list() && !source.availability(of: actions[2]).enabled,
+                          "a dependency did not reach just the action that it refuses")
                     allowed["a"] = false
+                    actions[0].perform()
+                    check(performed.isEmpty, "a press used the permission that was drawn")
                     ticks.send()
                     check(a() && !b() && !list() && !source.availability(of: actions[0]).enabled,
                           "one changed permission did not reach just its own action")
-                    // A button that was drawn during a brief refusal is drawn again after it.
-                    allowed["b"] = false
-                    let brief = watch { _ = source.availability(of: actions[1]) }
-                    allowed["b"] = true
-                    ticks.send()
-                    check(brief(), "a button kept a permission that changed back before the Host looked")
-                    let settled = watch { _ = source.availability(of: actions[1]) }
-                    ticks.send()
-                    check(!settled(), "a settled permission was announced again")
+                    dependency.keys = []
+                    settle()
+                    check(list() && source.groups[0].actions.count == 2 && !source.availability(of: actions[2]).enabled,
+                          "a changed action list did not reach its reader")
+                    let grown = watch { _ = source.groups }
                     titles.append("c")
                     ticks.send()
-                    check(list() && source.groups[0].actions.count == 3, "a changed action list did not reach its reader")
+                    check(grown() && source.groups[0].actions.count == 3, "a longer action list did not reach its reader")
                 }
 
                 let mgmtWindow = NSWindow(

@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import Synchronization
 import TrainerCore
 
 private func fail(_ message: String) -> Never {
@@ -796,6 +797,25 @@ struct DeclaredPackJourney {
         }
         model.applyBackendPayload(payload)
         guard hold.ready(), hold.owner() == generation else { fail("a fresh speed press stayed disabled after recovery") }
+        // Management offers shortcut settings. Which keys they hold is not news to it.
+        let offered = context.managementSource(localization: localization)
+        func track(_ read: () -> Void) -> () -> Bool {
+            let told = Mutex(false)
+            withObservationTracking(read) { told.withLock { $0 = true } }
+            return { told.withLock { $0 } }
+        }
+        let keysChanged = track { _ = context.managementGroups(localization: localization) }
+        let managementChanged = track {
+            for action in offered.groups.flatMap(\.actions) where action.id == "shortcuts" {
+                _ = offered.availability(of: action)
+            }
+        }
+        let keys = model.shortcuts.store.chord(entry.action)
+        guard model.setShortcut(entry.action.rawValue, chord: HotkeyChord(keyCode: 105, modifiers: 0, keyLabel: "F13")) == .applied,
+              model.shortcuts.store.chord(entry.action) != keys else { fail("the shortcut kept its keys") }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        guard keysChanged(), !managementChanged() else { fail("a shortcut's keys redrew the management actions") }
+        model.resetShortcuts()
 
         fields["health"]?.removeValue(forKey: "value")
         report["controls"] = fields

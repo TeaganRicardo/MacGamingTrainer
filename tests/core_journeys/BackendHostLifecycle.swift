@@ -967,7 +967,7 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
      "sections":[{"id":"counts","title":"stub.values","icon":"chart","groups":[
        {"kind":"resourceEditor","editor":{"id":"materials","title":"stub.materials","icon":"gift",
         "count":{"minimum":1,"maximum":999},"action":{"command":"fixture_edit","valueParam":"value"},
-        "lock":{"command":"fixture_edit","valueParam":"locked"},"refresh":{"command":"read"}}}
+        "lock":{"command":"fixture_edit","valueParam":"locked"},"refresh":{"command":"read"},"preferReported":true}}
      ]}]}
     """#
     let workbench = try JSONDecoder().decode(GamePackWorkbench.self, from: Data(declaration.utf8))
@@ -1033,6 +1033,23 @@ private func checkQueuedResources(_ session: TrainerBackendSession, commands: Tr
                   edits().dropFirst(started).compactMap({ ($0["value"] as? NSNumber)?.intValue }) == [23, 11] else {
                 fail("resource reversal to the acknowledged amount was lost")
             }
+        }
+        // What the panel reads while it shows the other item.
+        func trackPanel() -> () -> Bool {
+            trackInvalidation {
+                _ = [original, "other"].map { model.hasAmount($0, in: editor) }
+                _ = (model.resourceCatalog(editor), model.resourceReading(editor, item: "other"),
+                     model.resourceGeneration(editor, item: "other"), model.resourceLockGeneration(editor, item: "other"),
+                     model.resourceIssue(editor, item: "other"), model.resourceLockPresentation(editor, item: "other"))
+            }
+        }
+        if change == .counts || change == .missingItem {
+            let panelChanged = trackPanel(), amountChanged = trackInvalidation { _ = model.resourceReading(editor, item: original) }
+            report(change)
+            guard amountChanged(), panelChanged() == (change == .missingItem) else {
+                fail("a resource panel followed another item's amount, or missed that it was lost")
+            }
+            report(nil)
         }
         let before = edits().count
         let generation = model.resourceGeneration(editor, item: original)

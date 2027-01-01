@@ -93,7 +93,7 @@ A view observes only its own semantic projection; authoritative transaction data
 
 - A complete report or backend status is private authority (`@ObservationIgnored`). Publish the typed parts a view shows, and only when they differ: one `Equatable` property for a page-wide value, `TrainerKeyedFields` for one value per control, editor or item.
 - Each section, control, list item and management action is its own view that reads its own part. Pass the model or source, not values read by the parent. Do not wrap a broad reader in `.equatable()`.
-- `TrainerGameContext.objectWillChange` means that the sidebar shows something else. `lifecycleChanges` means that work settled, for quit, updates, removal and permissions; no view follows it. `TrainerManagementGroupSource` compares each action's permission on it and tells only that action's readers.
+- `TrainerGameContext.objectWillChange` means that the sidebar shows something else. `lifecycleChanges` means that work settled, for quit, updates, removal and permissions; no view follows it. Only `TrainerManagementGroupSource` resolves the management actions, outside any view; views follow its published list and one permission per action.
 - Search destinations are fixed for a query. Each result row reads its availability, which is resolved again on use.
 - Drafts, disclosure, questions and navigation belong to the control, section or page that owns them, not to the report. Mark tokens, counters and caches that are not UI state `@ObservationIgnored`.
 

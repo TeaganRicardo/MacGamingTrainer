@@ -88,6 +88,8 @@ final class TrainerPackModel: TrainerHostModel {
     /// A resource panel's readings, apart from the panel itself: one changed
     /// amount concerns only the views that show that item.
     private let resourceReadings = TrainerKeyedFields<ResourceItemID, WorkbenchState.ResourceItem>()
+    /// Which items have an amount, for a panel that starts with one of them.
+    private let reportedResourceItems = TrainerPackFields<Set<String>>()
     private(set) var connected = false
     /// The Worker is attached to a game that is not ready yet.
     private(set) var waiting = false
@@ -111,12 +113,15 @@ final class TrainerPackModel: TrainerHostModel {
         reportedIssues = state?.currentIssues
         var controls = state?.controls ?? [:]
         var readings: [ResourceItemID: WorkbenchState.ResourceItem] = [:]
+        var reported: [String: Set<String>] = [:]
         for editor in workbench.resourceEditors {
             guard let items = controls[editor.id]?.resource?.items else { continue }
             for (item, reading) in items { readings[.init(editor: editor.id, item: item)] = reading }
+            if editor.preferReported { reported[editor.id] = Set(items.lazy.filter { $0.value.value != nil }.map(\.key)) }
             controls[editor.id]?.resource?.items = [:]
         }
         resourceReadings.replace(with: readings)
+        reportedResourceItems.replace(with: reported)
         reports.replace(with: controls)
         lists.replace(with: state?.lists ?? [:])
     }
@@ -1409,6 +1414,10 @@ final class TrainerPackModel: TrainerHostModel {
 
     func resourceReading(_ editor: GamePackWorkbench.ResourceEditor, item: String) -> WorkbenchState.ResourceItem? {
         resourceReadings[.init(editor: editor.id, item: item)]
+    }
+
+    func hasAmount(_ item: String, in editor: GamePackWorkbench.ResourceEditor) -> Bool {
+        reportedResourceItems[editor.id]?.contains(item) == true
     }
 
     func resourcePanelIssue(_ editor: GamePackWorkbench.ResourceEditor) -> TrainerTextToken? {

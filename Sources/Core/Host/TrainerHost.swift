@@ -19,7 +19,7 @@ struct TrainerHostView<Model: TrainerHostModel>: View {
     var body: some View {
         TrainerWorkbenchViewport(navigation: context.navigation) {
             VStack(alignment: .leading, spacing: theme.pageSpacing) {
-                let management = context.managementSource(localization: localization, theme: theme)
+                let management = context.managementSource(localization: localization)
                 TrainerHostSearchRegion(context: context, management: management)
                 context.presentation.content()
                     .environment(\.trainerManagementGroups, management)
