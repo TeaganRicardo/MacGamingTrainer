@@ -131,7 +131,7 @@ def shipping_save_smoke(host, module, root):
     assert darkness["domain"] == "resources", darkness
     assert refused["ok"] is False, refused
     assert (refused["error"]["code"], refused["error"]["presentation"]) == (
-        "save_editor_invalid", "hades.saveEditor.error.operationFailed"
+        "save_not_found", "hades.saveEditor.error.sourceMissing"
     ), refused
 
     backup = request("backup", "core.save.backup")

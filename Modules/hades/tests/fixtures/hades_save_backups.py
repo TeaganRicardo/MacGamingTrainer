@@ -277,6 +277,8 @@ def check_restored_selection(request, run, previous, expected):
         (native["baselineGeneration"], "$generation"),
     )
     assert {req["id"] for req in batch} == expected.keys()
+    # The recorded worker reported a vanished live slot as a failed operation.
+    expected = dict(expected, gone={"code": "save_not_found", "presentation": "hades.saveEditor.error.sourceMissing"})
     for label, recorded in expected.items():
         reply = actual[label]
         if label in ("archived", "staged", "confirmed"):

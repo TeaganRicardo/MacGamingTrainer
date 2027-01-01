@@ -524,10 +524,12 @@ func saveWorkspaceCaptureRace() throws {
 
 private final class HadesActiveMarkerObserver: SaveProvider {
     private var enumerations = 0
+    private(set) var lookups = 0
     var armed = false
     private(set) var removed = false
 
     func resolve(roots: [String: URL], declared: [SaveFile]) throws -> [SaveKey] {
+        lookups += 1
         if armed, let marker = declared.first(where: { $0.key.relativePath == "activeProfile" }) {
             enumerations += 1
             if enumerations == 2 {
@@ -553,6 +555,35 @@ func saveWorkspaceMarkerRotation() throws {
     precondition(initial["defaultSource"] as? [String: String] == key.identity)
     let sources = initial["sources"] as! [[String: String]]
     precondition(sources.contains { $0["relativePath"] == key.relativePath })
+
+    func refusedOpen(_ params: SaveObject) throws -> WorkerFailure? {
+        do {
+            _ = try worker.hades("save_editor_open", params: params)
+            return nil
+        } catch let failure as WorkerFailure { return failure }
+    }
+    // A future contract or an explicit null is not a request for the default slot. Neither may list files.
+    let version = TrainerSaveEditorContract.version
+    let lookups = provider.lookups
+    let future = try refusedOpen(["contract": version + 1])
+    precondition(future?.presentation == "host.saveEditor.unsupportedContract")
+    for field in ["source", "target", "snapshotId"] {
+        let ambiguous = try refusedOpen(["contract": version, field: NSNull()])
+        precondition(ambiguous?.presentation == "hades.saveEditor.error.selectSource")
+    }
+    precondition(provider.lookups == lookups, "A refused request listed the save files.")
+
+    // A selected slot that disappears is missing. Only an omitted source opens the active slot.
+    let vanished = SaveKey(rootID: "main", relativePath: "Profile91.sav")
+    let vanishedURL = base.appendingPathComponent("saves/" + vanished.relativePath)
+    try FileManager.default.copyItem(at: base.appendingPathComponent("saves/" + key.relativePath), to: vanishedURL)
+    let listed = try worker.hades("save_editor_inventory", params: [:])["sources"] as! [[String: String]]
+    precondition(listed.contains { $0["relativePath"] == vanished.relativePath })
+    try FileManager.default.removeItem(at: vanishedURL)
+    let missing = try refusedOpen(["contract": version, "source": vanished.identity])
+    precondition(missing?.code == "save_not_found" && missing?.presentation == "hades.saveEditor.error.sourceMissing")
+    let active = try worker.hades("save_editor_open", params: ["contract": version])
+    precondition((active["source"] as? [String: String])?["relativePath"] == key.relativePath)
 
     provider.armed = true
     let partial = try worker.hades("save_editor_inventory", params: [:])
