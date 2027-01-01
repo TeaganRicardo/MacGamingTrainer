@@ -20,6 +20,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color
+    let labelHelp: String
     let content: Content
     let accessory: Accessory
 
@@ -27,12 +28,14 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
         title: String,
         icon: TrainerSemanticIcon,
         tint: Color,
+        labelHelp: String? = nil,
         @ViewBuilder accessory: () -> Accessory,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.icon = icon
         self.tint = tint
+        self.labelHelp = labelHelp ?? title
         self.accessory = accessory()
         self.content = content()
     }
@@ -51,6 +54,7 @@ struct TrainerMetricCard<Content: View, Accessory: View>: View {
                         .truncationMode(.tail)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(height: TrainerLockSlot.height)
+                        .help(labelHelp)
                 }
                 .font(Size.font)
                 Spacer(minLength: 4)

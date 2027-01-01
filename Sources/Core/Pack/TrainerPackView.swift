@@ -181,15 +181,16 @@ private struct TrainerPackMetric: View {
             let measured = value.flatMap(percent.field.readingText).map { $0 + "%" } ?? "—"
             return localization.string(relative.measurement, arguments: [measured])
         }()
-        return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil, detail: detail)
+        let labelHelp = [localization.string(metric.title), reason ?? detail ?? metric.help.map { localization.string($0) }]
+            .compactMap { $0 }.joined(separator: "\n")
+        return card(metric, generation: generation, editable: metric.edit != nil && editIssue == nil, detail: detail,
+                    labelHelp: labelHelp)
             .environment(\.trainerDraftGeneration, generation)
             .environment(\.trainerUnavailableFieldHelp, editIssue ?? reason)
-            .help([localization.string(metric.title), reason ?? detail ?? metric.help.map { localization.string($0) }]
-                .compactMap { $0 }.joined(separator: "\n"))
     }
 
     @ViewBuilder
-    private func card(_ metric: GamePackWorkbench.Metric, generation: UInt64, editable: Bool, detail: String?) -> some View {
+    private func card(_ metric: GamePackWorkbench.Metric, generation: UInt64, editable: Bool, detail: String?, labelHelp: String) -> some View {
         let control = model.reportedControl(metric.id), observed = model.reading(metric) != nil
         let title = localization.string(metric.title), icon = TrainerSemanticIcon.declared(metric.icon)
         let tint = metric.tint.flatMap(TrainerMetricTint.init(rawValue:)).map(theme.metricTint) ?? theme.accent
@@ -215,7 +216,7 @@ private struct TrainerPackMetric: View {
             let maxIssue = maxEdit.flatMap(model.maximumIssue)
             let maxText = maxEdit.map { maximumText($0.id) }
             TrainerVitalMetricCard(
-                title: title, icon: icon, tint: tint, current: draft,
+                title: title, icon: icon, tint: tint, labelHelp: labelHelp, current: draft,
                 maximum: maxEdit == nil ? .constant(control?.maximum?.readingText ?? "") : $drafts.binding(maxID, default: maxText ?? ""),
                 focus: $focused, currentField: metric.id, onCurrentCommit: commit,
                 onMaximumCommit: { input in
@@ -233,7 +234,7 @@ private struct TrainerPackMetric: View {
             if case .percent(let percent)? = metric.edit?.bounds {
                 let help = metric.help.map { localization.string($0) }
                 TrainerStatMetricCard(
-                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
                     unit: .percent(percent.field), accessibilityIdentifier: "trainer.metric." + metric.id,
                     supported: true, available: true, editable: editable,
                     placeholder: observed ? percent.reset.map(percent.field.editable) ?? "—" : "—",
@@ -250,7 +251,7 @@ private struct TrainerPackMetric: View {
                 }
             }()
             let stat = TrainerStatMetricCard(
-                title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
                 unit: unit, accessibilityIdentifier: "trainer.metric." + metric.id, supported: true, available: observed,
                 editable: editable, accessory: cardAccessory, resetAction: resetAction, onCommit: commit
             )
@@ -272,13 +273,13 @@ private struct TrainerPackMetric: View {
         case .count:
             if let capacity = control?.capacity {
                 TrainerStatMetricCard(
-                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
                     unit: .capacity(capacity), supported: true, available: observed, editable: editable,
                     accessory: cardAccessory, onCommit: commit
                 )
             } else {
                 TrainerCounterMetricCard(
-                    title: title, icon: icon, tint: tint, text: draft, focus: $focused, focusValue: metric.id,
+                    title: title, icon: icon, tint: tint, labelHelp: labelHelp, text: draft, focus: $focused, focusValue: metric.id,
                     accessory: cardAccessory, detail: lockedDetail, onCommit: commit, editable: editable
                 )
             }

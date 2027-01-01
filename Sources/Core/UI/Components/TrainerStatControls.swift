@@ -149,6 +149,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color
+    let labelHelp: String?
     @Binding var current: String
     @Binding var maximum: String
     let focus: Binding<Field?>
@@ -167,6 +168,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         title: String,
         icon: TrainerSemanticIcon,
         tint: Color,
+        labelHelp: String? = nil,
         current: Binding<String>,
         maximum: Binding<String>,
         focus: Binding<Field?>,
@@ -184,6 +186,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
         self.title = title
         self.icon = icon
         self.tint = tint
+        self.labelHelp = labelHelp
         self._current = current
         self._maximum = maximum
         self.focus = focus
@@ -200,7 +203,7 @@ package struct TrainerVitalMetricCard<Field: Hashable>: View {
     }
 
     package var body: some View {
-        TrainerMetricCard(title: title, icon: icon, tint: tint) {
+        TrainerMetricCard(title: title, icon: icon, tint: tint, labelHelp: labelHelp) {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
             let font = TrainerTextField.metricFont(size: 19)
@@ -255,6 +258,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color
+    let labelHelp: String?
     @Binding var text: String
     let focus: Binding<Field?>
     let focusValue: Field
@@ -267,6 +271,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         title: String,
         icon: TrainerSemanticIcon,
         tint: Color,
+        labelHelp: String? = nil,
         text: Binding<String>,
         focus: Binding<Field?>,
         focusValue: Field,
@@ -278,6 +283,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
         self.title = title
         self.icon = icon
         self.tint = tint
+        self.labelHelp = labelHelp
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
@@ -288,7 +294,7 @@ package struct TrainerCounterMetricCard<Field: Hashable>: View {
     }
 
     package var body: some View {
-        TrainerMetricCard(title: title, icon: icon, tint: tint) {
+        TrainerMetricCard(title: title, icon: icon, tint: tint, labelHelp: labelHelp) {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
             HStack(spacing: 4) {
@@ -334,6 +340,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
     let title: String
     let icon: TrainerSemanticIcon
     let tint: Color?
+    let labelHelp: String?
     @Binding var text: String
     let focus: Binding<Field?>
     let focusValue: Field
@@ -355,6 +362,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         title: String,
         icon: TrainerSemanticIcon,
         tint: Color? = nil,
+        labelHelp: String? = nil,
         text: Binding<String>,
         focus: Binding<Field?>,
         focusValue: Field,
@@ -373,6 +381,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
         self.title = title
         self.icon = icon
         self.tint = tint
+        self.labelHelp = labelHelp
         self._text = text
         self.focus = focus
         self.focusValue = focusValue
@@ -393,7 +402,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
 
     package var body: some View {
         let suffix = unit.suffix(using: localization)
-        TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent) {
+        TrainerMetricCard(title: title, icon: icon, tint: tint ?? theme.accent, labelHelp: labelHelp) {
             TrainerMetricAccessoryView(title: title, accessory: accessory)
         } content: {
             TrainerMetricStatField(
@@ -406,6 +415,7 @@ package struct TrainerStatMetricCard<Field: Hashable>: View {
                 enabled: isEditable,
                 placeholder: placeholder,
                 fieldHelp: fieldHelp,
+                labelHelp: labelHelp ?? title,
                 onCommit: onCommit
             )
         }
@@ -428,6 +438,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
     let enabled: Bool
     var placeholder = "—"
     var fieldHelp: String? = nil
+    let labelHelp: String
     var onCommit: (TrainerTextField.Completion) -> String = { $0.text }
 
     var body: some View {
@@ -453,6 +464,7 @@ private struct TrainerMetricStatField<Field: Hashable>: View {
                 Text(suffix)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .help(labelHelp)
                     .lineLimit(1)
                     .allowsTightening(true)
                     .minimumScaleFactor(0.75)
