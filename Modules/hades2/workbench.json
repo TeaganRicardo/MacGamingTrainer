@@ -110,6 +110,7 @@
       "groups": [
         {
           "kind": "metrics",
+          "columns": 5,
           "metrics": [
             {
               "id": "health",
@@ -208,6 +209,37 @@
               }
             },
             {
+              "id": "money",
+              "title": "hades2.vital.runGold",
+              "icon": "coin",
+              "tint": "currency",
+              "style": "count",
+              "edit": {
+                "action": {
+                  "command": "set_resource",
+                  "params": {
+                    "resource": "Money"
+                  },
+                  "valueParam": "amount"
+                },
+                "count": {
+                  "minimum": 0,
+                  "maximum": 999999,
+                  "whole": true
+                }
+              },
+              "lock": {
+                "id": "moneyLock",
+                "action": {
+                  "command": "lock_resource",
+                  "params": {
+                    "resource": "Money"
+                  },
+                  "valueParam": "locked"
+                }
+              }
+            },
+            {
               "id": "armor",
               "title": "hades2.vital.armor",
               "icon": "armor",
@@ -240,31 +272,32 @@
               }
             },
             {
-              "id": "money",
-              "title": "hades2.vital.runGold",
-              "icon": "coin",
-              "tint": "currency",
+              "id": "primedMana",
+              "title": "hades2.vital.primedMana",
+              "icon": "drop",
+              "tint": "energy",
               "style": "count",
               "edit": {
                 "action": {
-                  "command": "set_resource",
+                  "command": "set_vital",
                   "params": {
-                    "resource": "Money"
+                    "vital": "primedMana",
+                    "field": "current"
                   },
-                  "valueParam": "amount"
+                  "valueParam": "value"
                 },
                 "count": {
                   "minimum": 0,
                   "maximum": 999999,
-                  "whole": true
+                  "whole": false
                 }
               },
               "lock": {
-                "id": "moneyLock",
+                "id": "primedManaLock",
                 "action": {
-                  "command": "lock_resource",
+                  "command": "lock_vital",
                   "params": {
-                    "resource": "Money"
+                    "vital": "primedMana"
                   },
                   "valueParam": "locked"
                 }

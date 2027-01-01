@@ -7,7 +7,7 @@ enum Hades2CommandValidation {
 
     static let maxAmount = 999_999
     static let maxTraitLevel = 999_999
-    static let vitals: Set<String> = ["health", "mana", "armor"]
+    static let vitals: Set<String> = ["health", "mana", "armor", "primedMana"]
     static let elements: Set<String> = ["Fire", "Water", "Earth", "Air", "Aether"]
     private static let traitRarityTargets: Set<String> = ["Common", "Rare", "Epic", "Heroic", "Legendary"]
     static let gatheringFamilies: Set<String> = ["flora", "mining", "digging", "shades", "fishing"]
@@ -61,6 +61,9 @@ enum Hades2CommandValidation {
               let field = params["field"] as? String, field == "current" || field == "max"
         else {
             throw WorkerFailure("invalid_request", "hades2.error.vitalField", diagnostic: "Invalid current-run vital field.")
+        }
+        if vital == "primedMana" && field != "current" {
+            throw WorkerFailure("invalid_request", "hades2.error.vitalField", diagnostic: "Primed Magick has no editable maximum.")
         }
         if vital == "armor" && field != "current" {
             throw WorkerFailure("invalid_request", "hades2.error.armorNoMaximum", diagnostic: "Armor has a current value but no editable maximum.")

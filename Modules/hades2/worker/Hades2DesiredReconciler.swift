@@ -20,11 +20,12 @@ enum Hades2DesiredReconciler {
         let normalizedVitalLocks: [String: Object]
     }
 
-    private static let vitalOrder = ["health", "mana", "armor"]
+    private static let vitalOrder = ["health", "mana", "armor", "primedMana"]
     private static let vitalCapability: [String: String] = [
         "health": "setHealth",
         "mana": "setMana",
         "armor": "setArmor",
+        "primedMana": "setPrimedMana",
     ]
 
     static func number(_ value: Any?) -> Double? {
@@ -48,7 +49,7 @@ enum Hades2DesiredReconciler {
             guard let row = input[vital] as? Object, let current = number(row["current"]) else { continue }
             let minimum = vital == "health" ? 1.0 : 0.0
             guard current >= minimum && current <= Double(Hades2CommandValidation.maxAmount) else { continue }
-            if vital == "armor" {
+            if (vital == "armor" || vital == "primedMana") {
                 result[vital] = ["current": row["current"]!]
             } else {
                 guard let maximum = number(row["max"]),
@@ -63,7 +64,7 @@ enum Hades2DesiredReconciler {
     static func observedVitalValues(_ vital: String, in observed: Object) -> Object? {
         guard vitalOrder.contains(vital), let current = observed[vital] else { return nil }
         var row: Object = ["current": current]
-        if vital != "armor" {
+        if vital != "armor" && vital != "primedMana" {
             let maxKey = "max" + vital.prefix(1).uppercased() + vital.dropFirst()
             guard let maxVal = observed[maxKey] else { return nil }
             row["max"] = maxVal
@@ -83,7 +84,7 @@ enum Hades2DesiredReconciler {
               var expectedCurrent = number(wanted["current"]),
               let actualCurrent = number(actual["current"])
         else { return nil }
-        if vital != "armor" {
+        if vital != "armor" && vital != "primedMana" {
             guard let expectedMax = number(wanted["max"]),
                   let actualMax = number(actual["max"]),
                   abs(actualMax - expectedMax) <= 1e-6
@@ -284,7 +285,7 @@ enum Hades2DesiredReconciler {
         for vital in vitalOrder {
             guard let row = wantedVitals[vital] as? Object else { continue }
             for field in ["max", "current"] {
-                if field == "max" && vital == "armor" { continue }
+                if field == "max" && (vital == "armor" || vital == "primedMana") { continue }
                 guard let value = row[field] else { continue }
                 let stateKey = field == "current" ? vital : ("max" + vital.prefix(1).uppercased() + vital.dropFirst())
                 if forceFull || !numberEqual(observed[stateKey], value) {

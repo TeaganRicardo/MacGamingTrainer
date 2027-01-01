@@ -703,7 +703,8 @@ do
   CurrentRun = newTrainingRun(303, 30, 80, 1, 2)
   CurrentRun.CurrentRoom = CurrentHubRoom
   CurrentRun.Hero.Mana, CurrentRun.Hero.MaxMana = 20, 60
-  GetHeroMaxAvailableMana = function() return CurrentRun.Hero.MaxMana - 10 end
+  local nativePrimed = 10
+  GetHeroMaxAvailableMana = function() return CurrentRun.Hero.MaxMana - nativePrimed end
   local ready = observe().metricOwnerScope
   local owner = ready.hero.token
   CurrentRun.Hero.Health = nil
@@ -726,6 +727,31 @@ do
   eq(vital("mana", "current", 80, owner).mana, 80, "current respects reserved mana")
   check(not pcall(function() vital("mana", "current", 81, owner) end) and CurrentRun.Hero.Mana == 80,
         "scoped reserved mana silently clamped")
+  eq(observe().primedMana, 10, "native priming")
+  eq(vital("primedMana", "current", 30, owner).mana, 60, "priming caps current Magick")
+  eq(vital("primedMana", "current", 90, owner).availableMana, 0, "fully primed")
+  eq(vital("primedMana", "current", 0, owner).availableMana, 90, "clear priming")
+  check(not pcall(function() vital("primedMana", "current", 91, owner) end), "accepted excess priming")
+  check(not pcall(function() vital("primedMana", "max", 10, owner) end), "accepted priming maximum")
+  local function lockPrime(enabled)
+    return M.dispatch("lock_vital", {vital="primedMana",locked=enabled,expectedMetricOwner=owner,includeCatalogs=false})
+  end
+  check(lockPrime(true).primedManaLocked, "lock priming")
+  nativePrimed = 20
+  eq(GetHeroMaxAvailableMana(), 90, "native reservation cannot override lock")
+  nativePrimed = 10
+  eq(vital("primedMana", "current", 10, owner).primedMana, 10, "edit priming lock")
+  check(not lockPrime(false).primedManaLocked, "unlock priming")
+  nativePrimed = 20
+  eq(GetHeroMaxAvailableMana(), 70, "native reservation follows unlock")
+  nativePrimed = 10
+  eq(vital("mana", "current", 80, owner).mana, 80, "restore current Magick")
+  vital("primedMana", "current", 0, owner)
+  vital("mana", "current", 90, owner)
+  local disabled = M.dispatch("disable_all", {includeCatalogs=false})
+  eq(disabled.primedMana, 10, "disable restores native reservations")
+  eq(disabled.mana, 80, "disable restores native capacity")
+  owner = observe().metricOwnerScope.hero.token
   GetHeroMaxAvailableMana = function() error("capacity temporarily unavailable") end
   check(M.json(observe()):find('"availableMana":null', 1, true) ~= nil, "unavailable reserved mana was inferred from total")
   check(not pcall(function() vital("mana", "current", 70, owner) end) and CurrentRun.Hero.Mana == 80,

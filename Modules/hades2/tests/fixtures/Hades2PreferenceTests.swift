@@ -8,7 +8,7 @@ extension FixtureContracts {
         let raw: Fields = [
             "statLocks": ["grasp": 30.0, "enemyHealth": 175.5, "dodge": 101, "unknown": 5, "crit": Double.nan],
             "vitalLocks": ["health": ["current": 120, "max": 160, "ignored": 1], "mana": ["current": 0, "max": 90],
-                           "armor": ["current": 25, "max": 999], "broken-health": ["current": 1, "max": 1]],
+                           "armor": ["current": 25, "max": 999], "primedMana": ["current": 0], "broken-health": ["current": 1, "max": 1]],
             "resourceLocks": ["Money": 999, "MetaCurrency": 12.0, "bad-string": "oops", "bad-float": 2.5,
                               "bad-negative": -1, "bad-bool": true, "": 4] as Fields,
             "rerollsLock": 7.0, "elementLocks": ["Fire": 8, "Aether": 3.0, "Void": 2, "Water": "oops"] as Fields,
@@ -19,7 +19,7 @@ extension FixtureContracts {
         XCTAssertTrue(Set(stats.keys) == ["grasp", "enemyHealth"] && stats["grasp"] as? Int == 30
                      && stats["enemyHealth"] as? Double == 175.5, "\(stats)")
         XCTAssertTrue(clean["vitalLocks"] as? [String: [String: Double]] == [
-            "health": ["current": 120, "max": 160], "mana": ["current": 0, "max": 90], "armor": ["current": 25],
+            "health": ["current": 120, "max": 160], "mana": ["current": 0, "max": 90], "armor": ["current": 25], "primedMana": ["current": 0],
         ])
         XCTAssertTrue(clean["resourceLocks"] as? [String: Int] == ["Money": 999, "MetaCurrency": 12])
         XCTAssertTrue(clean["rerollsLock"] as? Int == 7)
@@ -65,6 +65,7 @@ extension FixtureContracts {
             ["statLocks": ["enemyHealth": 9]],
             ["vitalLocks": ["health": ["current": 50, "max": 40]]],
             ["vitalLocks": ["health": ["current": 50]]],
+            ["vitalLocks": ["primedMana": ["current": 5, "max": 10]]],
             ["resourceLocks": ["": 1]],
             ["resourceLocks": ["Money": 1_000_000]],
             ["elementLocks": ["Void": 1]],
