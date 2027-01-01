@@ -31,7 +31,7 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
 
         for id in ["damageMultiplier", "xpMultiplier", "coinMultiplier", "enemySpeedMultiplier", "stageTimerSpeed"] {
             let card = metric(id)
-            journey.require(card.style == .percent && card.resetTitle == "vampireSurvivors.stat.resetMultiplier" &&
+            journey.require(card.style == .percent && card.resetTitle == "host.control.reset" &&
                             value(id)?.number == 1 && model.state?.controls[id]?.readback?.kind == .setting &&
                             model.state?.controls[id]?.readback?.value == nil,
                             "detached multiplier card lost resetTitle or setting readback: " + id)

@@ -98,7 +98,8 @@ enum DeadCellsPackOfflineNumeric {
             for (id, input, factor, invalid) in multipliers {
                 let before = starts, mark = notices.count
                 setMetric(id, "", 1)
-                let expectedTitle = localization.string("deadcells.field." + id)
+                let expectedTitle = localization.string(
+                    id == "cellsMultiplier" ? "deadcells.field.cellsMultiplier" : "host.control." + id)
                 let pending = localization.string("deadcells.multiplierReceipt.waiting", arguments: [expectedTitle, "100%"])
                 let saved = localization.string("deadcells.multiplierReceipt.saved", arguments: [expectedTitle, "100%"])
                 let events = Array(notices.dropFirst(mark))

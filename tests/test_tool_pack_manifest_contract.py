@@ -586,6 +586,25 @@ done
             if sys.platform == "linux":
                 receipt = json.loads(self.run_tool("verify-pack", pack, "--module-dir", source).stdout)
                 self.assertEqual(receipt["minimumMacOS"], "26.1")
+            # Emission uses declared paths and staged resource bytes, not a complete source export.
+            emitted = (pack / "pack.json").read_bytes()
+            items = source / "items.json"
+            items.unlink()
+            self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                          "--worker", "worker/reference_pack-worker")
+            self.assertEqual((pack / "pack.json").read_bytes(), emitted)
+            self.run_tool("verify-pack", pack)
+            missing = self.run_tool("verify-pack", pack, "--module-dir", source, check=False)
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("items.json", missing.stderr)
+            for bad in ({"source": "../items.json", "destination": "items.json"},
+                        {"source": "items.json", "destination": "items.json", "extra": True}):
+                resources = [bad if r["destination"] == "items.json" else r for r in raw["appResources"]]
+                declaration.write_text(json.dumps({**raw, "appResources": resources}))
+                refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                        "--worker", "worker/reference_pack-worker", check=False)
+                self.assertEqual(refused.returncode, 2)
+                self.assertEqual((pack / "pack.json").read_bytes(), emitted)
             for bad in ({"architectures": ["arm64", "arm64"]}, {"minimumMacOS": "bad"}):
                 declaration.write_text(json.dumps({**raw, "buildRequirements": {**raw["buildRequirements"], **bad}}))
                 refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
@@ -597,6 +616,67 @@ done
                                     "--worker", "worker/reference_pack-worker", check=False)
             self.assertIn("Bundled frontend is no longer supported", refused.stderr)
             self.assertEqual(json.loads((pack / "pack.json").read_text()), value)
+
+    def test_shared_control_text_negotiates_core_capability(self) -> None:
+        capability = "shared_control_titles_v1"
+        with tempfile.TemporaryDirectory(prefix="mgt-shared-control-text-") as td:
+            root = Path(td)
+            source = root / "source"
+            shutil.copytree(MODULE_DIRS["reference_pack"], source)
+            pack = root / "pack"
+            declaration = source / "module.json"
+            workbench = source / "workbench.json"
+
+            # Recreate the earlier published vocabulary in the temporary copy.
+            # Old packs keep their own titles and mount on the new Core.
+            plan = json.loads(workbench.read_bytes())
+            next(row for section in plan["sections"] for group in section["groups"]
+                 for row in group.get("rows", []) if row["kind"] == "speed")["title"] = "referencePack.speed"
+            next(metric for section in plan["sections"] for group in section["groups"]
+                 for metric in group.get("metrics", []) if metric["id"] == "power")["resetTitle"] = "referencePack.resetPower"
+            workbench.write_text(json.dumps(plan))
+            for locale, speed_label, reset_label in (
+                ("en", "Game Speed", "Restore {0} to Default"),
+                ("zh-CN", "游戏速度", "恢复{0}默认值"),
+            ):
+                path = source / f"presentation/Localization/reference_pack.{locale}.json"
+                table = json.loads(path.read_bytes())
+                table["entries"].update({"referencePack.speed": speed_label, "referencePack.resetPower": reset_label})
+                path.write_text(json.dumps(table))
+            original = workbench.read_bytes()
+            manifest_path = self.stage_pack_tree("reference_pack", source, pack)
+            old = json.loads(manifest_path.read_bytes())
+            self.assertNotIn(capability, old["requiredCoreCapabilities"])
+            self.run_tool("verify-pack", pack)
+
+            for row_id, field, key in (("gameSpeed", "title", "host.control.gameSpeed"),
+                                       ("addGold", "button", "host.refresh")):
+                with self.subTest(field=field):
+                    plan = json.loads(original)
+                    row = next(r for section in plan["sections"] for group in section["groups"]
+                               for r in group.get("rows", []) if r["id"] == row_id)
+                    row[field] = key  # No Pack table entry for a Host key.
+                    workbench.write_text(json.dumps(plan))
+                    self.stage_pack_tree("reference_pack", source, pack)
+                    emitted = manifest_path.read_bytes()
+                    shared = json.loads(emitted)
+                    self.assertEqual(shared["requiredCoreCapabilities"].count(capability), 1)
+                    self.run_tool("verify-pack", pack)
+
+                    # Older Core cannot supply the key: the declared capability
+                    # must not be silently removed to mount the new pack.
+                    shared["requiredCoreCapabilities"].remove(capability)
+                    manifest_path.write_text(json.dumps(shared))
+                    refusal = self.run_tool("verify-pack", pack, check=False)
+                    self.assertIn("omits a capability", refusal.stderr)
+                    manifest_path.write_bytes(emitted)
+
+                    row[field] = "host.control.unknown"
+                    (pack / "workbench.json").write_text(json.dumps(plan))
+                    refused = self.run_tool("emit-pack-manifest", "--manifest", declaration, "--pack-dir", pack,
+                                            "--worker", "worker/reference_pack-worker", check=False)
+                    self.assertIn("is not a Host text that packs may use", refused.stderr)
+                    self.assertEqual(manifest_path.read_bytes(), emitted)
 
     @unittest.skipUnless(sys.platform == "linux", "real signed candidate probe runs in macOS pack journey")
     def test_independent_pack_source_and_hello_contract(self) -> None:

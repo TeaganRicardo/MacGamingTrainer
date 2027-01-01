@@ -2212,18 +2212,21 @@ final class TrainerPackModel: TrainerHostModel {
                         && self.connected == live && self.services.targetObservation == target
                 }
                 let arguments = [metric.title, percent.field.display(value)]
+                func notice(_ key: String) -> TrainerTextToken {
+                    TrainerTextToken(key: key, arguments: arguments).resolvingSharedControlArgument(at: 0)
+                }
                 var waitingNotice: UUID?
                 set(metric.id, edit.action, to: value, operation: metric.title, announceSuccess: false,
                     canDispatch: { valid() && current() }, started: { [weak self] in
                         guard let self, current() else { return }
-                        self.services.feedback.present(feedback.waiting, arguments: arguments, tone: .information)
+                        self.services.feedback.present(notice(feedback.waiting), tone: .information)
                         waitingNotice = self.services.feedback.notice?.id
                     }, reply: { [weak self] result in
                         reply?(result)
                         guard let self, current(), self.acceptsWorkbenchReceipt(result),
                               !live || !result.isIndependentTargetReply,
                               self.number(metric.id) == value else { return }
-                        self.services.feedback.present(live ? feedback.applied : feedback.saved, arguments: arguments, tone: .success)
+                        self.services.feedback.present(notice(live ? feedback.applied : feedback.saved), tone: .success)
                     }, completion: { [weak self] success in
                         if let waitingNotice { self?.services.feedback.dismiss(waitingNotice) }
                         completion?(success)

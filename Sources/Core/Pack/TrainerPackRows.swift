@@ -618,7 +618,7 @@ private struct TrainerPackPercentRow: View {
             input: Binding(get: { draft ?? reading }, set: { draft = $0 }),
             hasOverride: !reading.isEmpty, enabled: reason == nil,
             nativeLabel: value == nil && model.reportedControl(row.id)?.value != .null ? "—" : localization.localized("host.percent.native"),
-            resetLabel: localization.localized("host.percent.restoreNative"),
+            resetLabel: localization.localized("host.control.reset"),
             probabilityHelp: reason ?? row.help.map { localization.string($0) } ?? "",
             onEditingChanged: { active in
                 editing = active

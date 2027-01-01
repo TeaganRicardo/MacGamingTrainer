@@ -163,8 +163,8 @@ import AppKit
                 wait("Assist domain changed") { !assist.busy && !assist.queryLoading && assist.rows.count == 3
                     && assist.rows.allSatisfy { $0.domain == domain } }
                 for (key, english, chinese) in [("trapDamage", "Trap damage", "陷阱伤害"),
-                                                ("enemyHealth", "Enemies’ health", "敌人生命"),
-                                                ("enemyDamage", "Enemies’ damage", "敌人伤害")] {
+                                                ("enemyHealth", "Enemy Health", "敌人生命值"),
+                                                ("enemyDamage", "Enemy Damage", "敌人伤害")] {
                     let title = language == .en ? english : chinese
                     let id = domain + "." + key
                     let row = assist.rows.first { $0.id == id }!

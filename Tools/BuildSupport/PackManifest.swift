@@ -52,13 +52,9 @@ enum BuildPackManifest {
         let source = manifestURL.deletingLastPathComponent()
         let raw = try MGTBuildManifest.json(manifestURL)
         let id = try MGTBuildManifest.string(raw["id"], "id")
-        let resources = try MGTBuildManifest.array(raw["appResources"], "appResources")
         var sources: [String: URL] = [:]
-        for entry in resources {
-            let resource = try MGTBuildManifest.object(entry, "appResource")
-            let name = try MGTBuildManifest.relative(resource["destination"], "appResources.destination")
-            let path = try MGTBuildManifest.resourceSource(resource["source"], build: raw["supportedBuild"] as? [String: Any])
-            sources[name] = try MGTBuildManifest.resolved(source, path, "appResource source")
+        for resource in try MGTBuildManifest.appResources(raw) {
+            sources[resource.destination] = try resource.resolve(in: source)
         }
         func readResource(_ name: String) throws -> Data {
             guard let url = sources[name] else { throw BuildToolError("Missing declared source resource: \(name)") }
@@ -67,8 +63,26 @@ enum BuildPackManifest {
         let declaration = try project(manifestURL: manifestURL, workerRelativePath: "worker/\(id)-worker",
                                       architectures: [], collectFiles: nil, resource: readResource)
         _ = try GamePackValidator.validateDeclaration(declaration)
+        guard let workbench = try GamePackWorkbench.load(for: declaration, resource: readResource) else { return }
+        // Fixed Core semantics use the same vocabulary in every new source.
+        // Published archives keep their declared labels and remain readable.
+        func sharedTitle(_ title: String?, _ expected: String, _ control: String) throws {
+            if let title, title != expected { throw BuildToolError("\(id): \(control) must use \(expected).") }
+        }
+        if let speed = workbench.speed {
+            try sharedTitle(speed.title, "host.control.gameSpeed", speed.id)
+        }
+        for multiplier in workbench.rows.compactMap(\.multiplier) {
+            try sharedTitle(multiplier.resetTitle, "host.control.reset", multiplier.id + ".resetTitle")
+        }
+        for case .metrics(let metrics, _, _) in workbench.sections.flatMap(\.groups) {
+            for metric in metrics {
+                try sharedTitle(metric.resetTitle, "host.control.reset", metric.id + ".resetTitle")
+                try sharedTitle(metric.relative?.resetTitle, "host.control.reset", metric.id + ".relative.resetTitle")
+            }
+        }
         // Released archives keep these fields, so only the current sources refuse them.
-        guard let shortcuts = try GamePackWorkbench.load(for: declaration, resource: readResource)?.shortcuts else { return }
+        guard let shortcuts = workbench.shortcuts else { return }
         guard shortcuts.slots == nil, shortcuts.storageVersion == nil, shortcuts.actionPrefix == nil else {
             throw BuildToolError("\(id): remove shortcuts.slots, storageVersion and actionPrefix. Core orders shortcuts by the page.")
         }
@@ -111,11 +125,7 @@ enum BuildPackManifest {
         // Validate command rules before writing pack.json.
         _ = try TrainerCommandAdmissionTable(packCommands: commandRules)
 
-        let rawResources = try MGTModuleManifestContract.array(raw["appResources"], "appResources")
-        let appDestinations = try rawResources.map { item in
-            let entry = try MGTModuleManifestContract.object(item, "appResource")
-            return try MGTModuleManifestContract.relative(entry["destination"], "appResources.destination")
-        }
+        let appDestinations = try MGTBuildManifest.appResources(raw).map(\.destination)
         let requirements = try MGTModuleManifestContract.object(raw["buildRequirements"] ?? [:], "buildRequirements")
         let timeWarp = try MGTModuleManifestContract.bool(requirements["processTimeWarp"], false, "processTimeWarp")
         let nativeLibraries = try MGTBuildManifest.normalizedNativeLibraries(raw, module: manifestURL.deletingLastPathComponent())
@@ -182,8 +192,9 @@ enum BuildPackManifest {
         )
 
         let workbench = try capabilities.workbench.map { path in
-            try JSONDecoder().decode(GamePackWorkbench.self,
-                                     from: resource(try MGTModuleManifestContract.relative(path, "workbench path")))
+            try GamePackWorkbench.readDeclaration(
+                path: MGTModuleManifestContract.relative(path, "workbench path"), id: id, resources: resources,
+                commands: Set(commandRules.map(\.name)), prefix: capabilities.presentationKeyPrefix, resource: resource)
         }
         return GamePackManifest(
             packSchemaVersion: GamePackManifest.currentSchemaVersion,

@@ -755,13 +755,17 @@ private struct DavePackHost {
         }
 
         let theme = TrainerTheme.standard
-        let width = theme.contentRegularWidth - 2 * theme.pagePadding
-        let view = TrainerPackGame.makeContent(model: model).frame(width: width)
-            .trainerTheme(theme).environmentObject(strings)
-            .environment(\.trainerGamePageVisibility, probe.context.pageVisibility)
-        let collapsedSize = NSHostingView(rootView: view).fittingSize
+        // The regular viewport adds pagePadding outside its content width.
+        let width = theme.contentRegularWidth
+        let narrowWidth = width - 2 * theme.pagePadding
+        func content(at width: CGFloat) -> some View {
+            TrainerPackGame.makeContent(model: model).frame(width: width)
+                .trainerTheme(theme).environmentObject(strings)
+                .environment(\.trainerGamePageVisibility, probe.context.pageVisibility)
+        }
+        let collapsedSize = NSHostingView(rootView: content(at: width)).fittingSize
         model.expandedSections.insert("values")
-        let expanded = NSHostingView(rootView: view)
+        let expanded = NSHostingView(rootView: content(at: width))
         let size = expanded.fittingSize
         precondition(abs(size.width - width) < 1 && size.height > collapsedSize.height)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -826,28 +830,46 @@ private struct DavePackHost {
         let amounts = probe.metrics.compactMap(\.lock).map(\.id)
         precondition(amounts.count == 19 && probe.metrics.count == 27)
         let lockIDs = Set((features + amounts).map { "trainer.lock." + $0 })
-        for language in TrainerPresentationLanguage.allCases {
+        func resize(to width: CGFloat) {
+            expanded.rootView = content(at: width)
+            window.setContentSize(expanded.fittingSize)
+        }
+        func verifyMetrics(language: TrainerPresentationLanguage, width: CGFloat, rows: [Int]) {
             strings.language = language
             let metricIDs = Set(DavePackProbe.Field.allCases.filter { $0 != .gameSpeed }.map(fieldID))
-            waitForPack("native metric and padlock inventory in " + language.rawValue) {
+            waitForPack("native metric layout in \(language.rawValue) at \(width)") {
                 expanded.layoutSubtreeIfNeeded()
                 let nodes = nativeAccessibilityControls(expanded)
                 let locks = nodes.filter { $0.role == "AXButton" }.compactMap(\.identifier).filter { $0.hasPrefix("trainer.lock.") }
                 let toggles = nodes.filter { ["AXCheckBox", "AXSwitch"].contains($0.role ?? "") }.compactMap(\.identifier)
                 let declared = Set(model.workbench.rows.filter { $0.kind == .toggle }.map { "trainer.toggle." + $0.id })
                 let metrics = fields().filter { input in metricIDs.contains(where: { $0 == input.accessibilityIdentifier() }) }
-                return locks.count == lockIDs.count && Set(locks) == lockIDs &&
-                    Set(toggles) == declared && toggles.count == declared.count && metrics.count == 29
-            }
-            let numeric = fields().filter { input in metricIDs.contains(where: { $0 == input.accessibilityIdentifier() }) }
-            let centers = numeric.map { $0.convert($0.bounds, to: expanded).midY }.sorted()
-            var index = 0
-            for count in [6, 4, 4, 4, 4, 4, 3] {
-                precondition(centers[index + count - 1] - centers[index] <= 1, "Misaligned Dave metric fields")
-                index += count
+                guard abs(expanded.bounds.width - width) < 1, locks.count == lockIDs.count, Set(locks) == lockIDs,
+                      Set(toggles) == declared, toggles.count == declared.count, metrics.count == 29 else { return false }
+                let frames = metrics.map { $0.convert($0.bounds, to: expanded) }.sorted { $0.midY < $1.midY }
+                guard frames.allSatisfy({ $0.width > 0 && $0.minX >= -1 && $0.maxX <= width + 1 })
+                else { return false }
+                var index = 0
+                for count in rows {
+                    let end = index + count - 1
+                    guard frames[end].midY - frames[index].midY <= 1,
+                          index == 0 || frames[index].midY - frames[index - 1].midY > 1 else { return false }
+                    index = end + 1
+                }
+                return index == frames.count
             }
         }
-        strings.language = .en
+        let standardRows = [6, 4, 4, 4, 4, 4, 3]
+        for language in TrainerPresentationLanguage.allCases {
+            verifyMetrics(language: language, width: width, rows: standardRows)
+        }
+        resize(to: narrowWidth)
+        // The longer English duration caption needs three columns at this
+        // narrower width. Chinese retains four; both keep every row aligned.
+        verifyMetrics(language: .zhCN, width: narrowWidth, rows: standardRows)
+        verifyMetrics(language: .en, width: narrowWidth, rows: [6, 3, 3, 3, 3, 3, 3, 3, 2])
+        precondition(field(fieldID(.gold))?.stringValue == "100",
+                     "Dave's narrowed workbench lost the readable gold value")
         verifyPaint(in: expanded, identifier: "trainer.lock.oxygen", expected: .neutral)
         press("trainer.lock.oxygen")
         waitForPack("actual oxygen protection") { probe.active.contains("oxygen") && probe.ready }
@@ -857,6 +879,8 @@ private struct DavePackHost {
         verifyPaint(in: expanded, identifier: "trainer.lock.goldLock", expected: .purple)
         press("trainer.lock.goldLock")
         waitForPack("gold unlocked") { probe.locked.isEmpty && probe.ready }
+        resize(to: width)
+        verifyMetrics(language: .en, width: width, rows: standardRows)
         let writesBefore = step(41)
         let requestsBeforeInvalid = try requestCount(log, "set_value", sink: logSink)
         for invalid in ["598.5", "598.0", "598.00000000000000001", "1e2", "10000000", "inf", "150%"] {

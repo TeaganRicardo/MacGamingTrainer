@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "Tools"), str(ROOT / "tests")]
 
 from command_metadata import load_command_rows  # noqa: E402
-from module_contract_helpers import check_pack_contract, check_supported_build_contract
+from module_contract_helpers import check_pack_contract, check_supported_build_contract, load_strings_table
 from manifest_contract import GameModuleManifest
 from supported_build import resolved_resource_source, supported_reference_directory  # noqa: E402
 
@@ -42,7 +42,8 @@ assert resolved_resource_source("@supportedBuild/ui_terminology.json", hades2_su
 for c_name in ("EffectBlockQuery.c", "CommandMailbox.c"):
     assert "0x35,0xcd,0x2e,0x50" not in (ROOT / "Modules/hades2/native" / c_name).read_text(encoding="utf-8")
 # 3. Localization completeness, backend error keys, and SJSON cleanup.
-assert {lang: tables["hades2"][lang]["hades2.gameSpeed.title"] for lang in ("zh-CN", "en")} == {
+assert {lang: load_strings_table(ROOT / f"Resources/Localization/{lang}.lproj/Host.strings")["host.control.gameSpeed"]
+        for lang in ("zh-CN", "en")} == {
     "zh-CN": "游戏速度",
     "en": "Game Speed",
 }
@@ -83,19 +84,21 @@ def check_feature_bindings_codegen():
     generator = "tools/generate_hades2_feature_bindings.py"
     data = "data/feature_bindings.json"
     lua = "runtime/hades.lua"
+    swift = "worker/Hades2Preferences.swift"
     with tempfile.TemporaryDirectory(prefix="mgt-hades2-feature-bindings-") as temporary:
         isolated = Path(temporary)
         module = isolated / "Modules/hades2"
-        for relative in (generator, data, lua):
+        for relative in (generator, data, lua, swift):
             staged = module / relative
             staged.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / relative, staged)
         subprocess.run(
             [sys.executable, "-I", "-B", "-S", str(module / generator),
-             "--lua-source", str(module / lua)],
+             "--lua-source", str(module / lua), "--swift-source", str(module / swift)],
             cwd=isolated, check=True,
         )
-        assert (module / lua).read_bytes() == (source / lua).read_bytes(), lua
+        for relative in (lua, swift):
+            assert (module / relative).read_bytes() == (source / relative).read_bytes(), relative
 
 
 check_feature_bindings_codegen()

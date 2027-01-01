@@ -207,7 +207,7 @@ enum Hades2PackScenes {
                     section: reward.map { .init(gods.contains($0) ? "hades2.worldActions.gods" : "hades2.worldActions.rewards") }, latched: undo,
                     menu: nested ? roomNames(room) : nil, warnings: (allowed || undo) && !notes.isEmpty ? notes : nil)
                 if let reward, unnamedRewards.contains(reward), unnamedRewards.count > 1 { choice.detailNames = ["en": [reward], "zh-CN": [reward]] }
-                choice.button = .init(undo ? "hades2.worldActions.undo" : "hades2.worldActions.apply")
+                choice.button = .init(undo ? "hades2.worldActions.undo" : "host.control.apply")
                 doorChoices.append(choice)
                 guard allowed || undo else { return }
                 if undo { installed = id }
@@ -255,7 +255,7 @@ enum Hades2PackScenes {
             plans[pending] = native("cancel_world_occurrence",params:["leaseToken":.string(lease)],generation:generation)
         }
         c["worldOccurrenceTarget"] = .init(value:lease == nil ? nil : pending.map(BackendValue.string),choices:options,selected:lease == nil ? options.first.map{.string($0.id)} : nil,inputEnabled:lease == nil)
-        c["applyNextOccurrence"] = action(plans,reason:available ? "hades2.worldActions.noTarget" : "hades2.error.worldActionUnavailable",button:.init(lease == nil ? "hades2.worldActions.apply" : "hades2.worldActions.cancel"),latched:lease != nil)
+        c["applyNextOccurrence"] = action(plans,reason:available ? "hades2.worldActions.noTarget" : "hades2.error.worldActionUnavailable",button:.init(lease == nil ? "host.control.apply" : "host.cancel"),latched:lease != nil)
         return c
     }
     private static func isBrowsable(group: String, mode: String, kind: String) -> Bool {
@@ -285,7 +285,7 @@ enum Hades2PackScenes {
         for (rowID,inputID,items) in [("spawnOlympian","olympianReward",raw.filter{$0["group"] == .string("olympian")}), ("spawnPickup","pickupReward",raw.filter{$0["group"] == .string("pickup")}), ("spawnSpecial","specialReward",ordered(special))] {
             var options:[Choice]=[], targets:BackendFields=[:]
             for row in items {guard let id=text(row["id"]) else{continue};let modal=row["kind"] == .string("native_choice"), admitted=ready && generation != nil && cap[modal ? "specialChoice" : "spawnReward"] == .bool(true)
-                var choice=Choice(id:id,names:names{lang in text(row[lang == "en" ? "englishName":"name"]) ?? text(row[lang == "en" ? "name":"englishName"]) ?? localized("hades2.spawn.rewardChoice",lang)},enabled:!ready || browseOnly || admitted,help:description(row));choice.button = .init(modal ? "hades2.spawn.open":"hades2.spawn.generate");choice.repeatable = admitted && !modal
+                var choice=Choice(id:id,names:names{lang in text(row[lang == "en" ? "englishName":"name"]) ?? text(row[lang == "en" ? "name":"englishName"]) ?? localized("hades2.spawn.rewardChoice",lang)},enabled:!ready || browseOnly || admitted,help:description(row));choice.button = .init(modal ? "host.control.open":"host.control.generate");choice.repeatable = admitted && !modal
                 choice.browsable = (modal ? text(row["sourceId"]).map(staticSources.contains) == true : isBrowsable(row)) ? true : nil
                 options.append(choice)
                 if admitted { targets[id] = native(modal ? "open_special_choice":"spawn_reward",params:modal ? ["source":row["sourceId"]!] : ["reward":.string(id)],generation:generation,prior:state["catalogRevision"]) }

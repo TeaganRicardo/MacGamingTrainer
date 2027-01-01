@@ -119,6 +119,17 @@ struct LocalizationBehaviorTest {
             missingValue.string(TrainerTextToken(key: "fixture.count", arguments: ["4"])) == "共 4 项",
             "a module token must fill its arguments"
         )
+        // The same receipt follows a language change. A raw runtime string
+        // identical to a shared key, and an arbitrary Host key, stay literal.
+        let sharedTitle = "host.control.movementSpeed"
+        let literal = TrainerTextToken(key: "fixture.count", arguments: [sharedTitle])
+        let nested = literal.resolvingSharedControlArgument(at: 0)
+        let privateHostLiteral = TrainerTextToken(key: "fixture.count", arguments: ["host.modules.title"])
+        let nestedAction = TrainerTextToken(key: "fixture.ready").about(nested)
+        precondition(missingValue.string(nested) == "共 移动速度 项")
+        precondition(missingValue.string(nestedAction) == "共 移动速度 项：夹具就绪")
+        precondition(missingValue.string(literal) == "共 host.control.movementSpeed 项")
+        precondition(missingValue.string(privateHostLiteral.resolvingSharedControlArgument(at: 0)) == "共 host.modules.title 项")
         precondition(
             missingValue.presentation("fixture.ready") == "夹具就绪",
             "module-owned keys must route through the module resolver"
@@ -177,6 +188,10 @@ struct LocalizationBehaviorTest {
         var emitted: [TrainerPresentationLanguage] = []
         let subscription = missingValue.$language.sink { emitted.append($0) }
         missingValue.language = .en
+        precondition(missingValue.string(nested) == "Movement Speed Items")
+        precondition(missingValue.string(nestedAction) == "Movement Speed Items: Fixture Ready")
+        precondition(missingValue.string(literal) == "host.control.movementSpeed Items")
+        precondition(missingValue.string(privateHostLiteral.resolvingSharedControlArgument(at: 0)) == "host.modules.title Items")
         precondition(defaults.string(forKey: TrainerLocalizationStore.userDefaultsKey) == "en", "selection must persist")
         precondition(missingValue.localized("host.modules.title") == "Game Modules", "live selection must update lookup")
         precondition(missingValue.localized("host.language") == "Language", "live language menu must update")

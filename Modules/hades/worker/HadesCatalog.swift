@@ -395,7 +395,7 @@ struct HadesPackTraitCatalog {
             }
             subjectActions["removeTrait"]![id] = remove
             subjectActions["expireTrait"]![id] = ["hidden": !canExpire,
-                "button": Self.text(trait["blessing"] is String ? "hades.activateBlessing" : "hades.expireEffect")]
+                "button": Self.text(trait["blessing"] is String ? "hades.activateBlessing" : "host.control.expireNow")]
             subjectActions["refreshTrait"]![id] = ["hidden": !canRefresh]
             if let amount = trait["remainingUses"] as? Int {
                 let canSet = trait["canSetUses"] as? Bool == true

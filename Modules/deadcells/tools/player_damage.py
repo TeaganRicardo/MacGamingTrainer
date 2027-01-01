@@ -5,6 +5,7 @@ from opcode_patch import OpcodeBlock, expect, splice
 ATTACK_UPDATE_DAMAGE = 35956
 ENTITY_APPLY_ATTACK = 852
 _BEFORE_CRITICAL = 269
+_AFTER_SHIELDS = 133
 _UNCAPPED = 200
 
 
@@ -55,6 +56,7 @@ def _player_hit(block, attack, target, secondary):
     block.jump("JNull", "stock", reg=skill)
     block.jump("JNotEq", "stock", a=block.field(323, skill, 0), b=hero)
     block.mark("owned")
+    return hero
 
 
 def install_multiplier(code, encode, percent_global, hundred_ptr, secondary):
@@ -101,30 +103,168 @@ def install_multiplier(code, encode, percent_global, hundred_ptr, secondary):
     return code.functions.index(function)
 
 
+def _cast_member(block, object_reg, instance_type, class_type, class_global, absent):
+    block.jump("JFalse", absent, cond=block.call(7, 6007, object_reg, block.global_(class_type, class_global)))
+    instance = block.reg(instance_type)
+    block.emit("SafeCast", dst=instance, src=object_reg)
+    return instance
+
+
+def _phase_life(block, hero, life):
+    """Produce the next stock encounter boundary, not an artificial death."""
+    zero, one = block.const(3, 1), block.const(3, 13)
+    four = block.const(3, 3)
+    floor = block.reg(3)
+    block.emit("Mov", dst=floor, src=zero)
+    ratio = block.reg(6)
+    strict = block.reg(7)
+    block.emit("Bool", dst=strict, value=True)
+
+    # Giant Eye is a Mob rather than a Boss: the native phase table belongs to
+    # the eye and its index belongs to the Giant. The hands and tentacles
+    # remain ordinary lethal targets with their native death/owner callbacks.
+    eye = _cast_member(block, 0, 1484, 1486, 1575, "boss")
+    giant = block.field(1476, eye, 222)
+    block.jump("JNull", "stock", reg=giant)
+    steps, level = block.reg(37), block.reg(3)
+    block.emit("Field", dst=steps, obj=eye, field=227)
+    block.emit("Field", dst=level, obj=giant, field=222)
+    block.jump("JAlways", "steps")
+
+    block.mark("boss")
+    boss = _cast_member(block, 0, 526, 889, 341, "phaseDone")
+    # Collector uses health-triggered potion phases, and the real terminal hit
+    # requires a living Hero who drank the potion (7683). Do not make each
+    # early lethal hit bounce back to oldLife, or synthesize the potion effect.
+    collector = _cast_member(block, boss, 1465, 1463, 1564, "hand")
+    phase = block.field(3, collector, 235)
+    block.jump("JNotEq", "collectorDrink", a=phase, b=four)
+    block.jump("JNotEq", "collectorDrink", a=block.field(171, 1, 7), b=hero)
+    block.jump("JSGte", "collectorDrink", a=zero, b=block.field(3, hero, 51))
+    block.jump("JTrue", "collectorDrink", cond=block.field(7, hero, 91))
+    block.jump("JTrue", "phaseDone", cond=block.call(7, 873, hero, block.const(3, 161)))
+    block.mark("collectorDrink")
+    block.emit("Bool", dst=strict, value=False)
+    drink = block.field(3, collector, 248)
+    block.emit("Float", dst=ratio, ptr=28)  # 90%, fourth and later drinks
+    for number, value in ((1, 49), (2, 35), (3, 2)):
+        next_label = f"drinkAfter{number}"
+        block.jump("JNotEq", next_label, a=drink, b=block.const(3, (13, 14, 15)[number - 1]))
+        block.emit("Float", dst=ratio, ptr=value)  # 40%, 55%, 70%
+        block.jump("JAlways", "threshold")
+        block.mark(next_label)
+    # In the fourth drink stage, health cannot trigger the potion before
+    # phase 4. Let the native timer transition and the next real hit progress.
+    block.jump("JSLt", "waitPhase", a=phase, b=four)
+    block.jump("JAlways", "threshold")
+
+    # Hand of the King uses its own health thresholds (10454), not levelUpSteps.
+    block.mark("hand")
+    hand = _cast_member(block, boss, 1790, 1788, 2860, "gardener")
+    action = block.field(1791, hand, 239)
+    for action_global in (10113, 10114):
+        block.jump("JEq", "waitPhase", a=action, b=block.global_(1791, action_global))
+    phase = block.field(3, hand, 237)
+    block.emit("Bool", dst=strict, value=False)
+    block.emit("Float", dst=ratio, ptr=120)  # 85%
+    block.jump("JEq", "threshold", a=phase, b=zero)
+    block.emit("Float", dst=ratio, ptr=49)  # 40%
+    block.jump("JEq", "threshold", a=phase, b=one)
+    block.jump("JAlways", "phaseDone")
+
+    # Scarecrow's onDamage advances quarter counters and schedules the next
+    # phase, so repeated damage must not jump a pending phase boundary.
+    block.mark("gardener")
+    gardener = _cast_member(block, boss, 1721, 1719, 2526, "bossSteps")
+    block.jump("JTrue", "waitPhase", cond=block.field(7, gardener, 292))
+    quarter = block.field(3, gardener, 293)
+    block.jump("JSGte", "phaseDone", a=one, b=quarter)
+    block.emit("Decr", dst=quarter)
+    numerator, denominator = block.reg(6), block.reg(6)
+    block.emit("ToSFloat", dst=numerator, src=quarter)
+    block.emit("ToSFloat", dst=denominator, src=block.field(3, gardener, 294))
+    block.emit("SDiv", dst=ratio, a=numerator, b=denominator)
+    block.jump("JAlways", "threshold")
+
+    # Boss.checkForLevelUp (4456) reads the actual phase table, including
+    # Boss Rush variants. Respect gaps (Queen cut-screen / Beholder tentacles)
+    # and do not invoke any conditions or transition callbacks ourselves.
+    block.mark("bossSteps")
+    block.emit("Field", dst=steps, obj=boss, field=223)
+    block.emit("Field", dst=level, obj=boss, field=222)
+    block.mark("steps")
+    block.jump("JNull", "stock", reg=steps)
+    count = block.field(3, steps, 0)
+    array = block.field(11, steps, 1)
+    index, future = block.reg(3), block.reg(7)
+    block.emit("Mov", dst=index, src=zero)
+    block.emit("Bool", dst=future, value=False)
+    block.mark("nextStep")
+    block.jump("JSGte", "noStep", a=index, b=count)
+    raw, row = block.reg(9), block.reg(12598)
+    block.emit("GetArray", dst=raw, array=array, index=index)
+    block.emit("ToVirtual", dst=row, src=raw)
+    row_level = block.field(3, row, 1)
+    block.emit("Incr", dst=index)
+    block.jump("JSLt", "nextStep", a=row_level, b=level)
+    block.jump("JEq", "currentStep", a=row_level, b=level)
+    block.emit("Bool", dst=future, value=True)
+    block.jump("JAlways", "nextStep")
+    block.mark("currentStep")
+    block.emit("Field", dst=ratio, obj=row, field=2)
+    block.jump("JAlways", "threshold")
+    block.mark("noStep")
+    block.jump("JFalse", "phaseDone", cond=future)
+    block.mark("waitPhase")
+    block.emit("Mov", dst=floor, src=life)
+    block.jump("JAlways", "phaseDone")
+
+    block.mark("threshold")
+    # Match native life/maxLife inequality exactly, retaining positive HP for
+    # the stock phase transition. For strict '<', decrement an exact boundary.
+    max_life = block.reg(6)
+    block.emit("ToSFloat", dst=max_life, src=block.field(3, 0, 53))
+    block.emit("ToInt", dst=floor, src=block.binary("Mul", 6, max_life, ratio))
+    block.jump("JFalse", "positiveFloor", cond=strict)
+    floor_float = block.reg(6)
+    block.emit("ToSFloat", dst=floor_float, src=floor)
+    block.jump("JNotGte", "positiveFloor", a=block.binary("SDiv", 6, floor_float, max_life), b=ratio)
+    block.emit("Decr", dst=floor)
+    block.mark("positiveFloor")
+    block.jump("JSGte", "phaseDone", a=floor, b=one)
+    block.emit("Mov", dst=floor, src=one)
+    block.mark("phaseDone")
+    return floor, zero
+
+
 def install_one_hit_guard(code, encode, enabled_global, secondary):
     function = code.fn(ENTITY_APPLY_ATTACK)
     if len(function.ops) != 227 or code.full_func_name(function) != "Entity.applyAttackResult":
-        raise ValueError("The pinned Dead Cells uncapped damage branch changed.")
+        raise ValueError("The pinned Dead Cells damage settlement changed.")
+    expect(function, 132, "JSGte", a=14, b=11, offset=77)  # fully absorbed: no life debit
+    expect(function, _AFTER_SHIELDS, "Mov", dst=13, src=11)
     expect(function, 180, "Call2", dst=14, fun=854, arg0=0, arg1=13)
     expect(function, _UNCAPPED, "GetThis", dst=14, field=51)
     expect(function, 208, "Sub", dst=14, a=14, b=11)
 
-    # r11 is already positive after shields. The capped branch bypasses us.
+    # Every real HP-debit path shares this point before the native soft cap.
+    # Keep blocked/missed hits, immunity, the 1-HP protected branch, and fully
+    # absorbed hits stock. Preserve native damage accounting and callbacks.
     block = OpcodeBlock(function, encode)
     block.jump("JFalse", "stock", cond=block.global_(7, enabled_global))
     block.jump("JFalse", "stock", cond=block.call(7, 1814, 1))  # AttackData.isSuccess
-    _player_hit(block, 1, 0, secondary)
-    block.jump("JTrue", "stock", cond=block.call(7, 6007, 0, block.global_(889, 341)))  # Boss
-    # Small hits can still reach this branch on a soft-capped target.
-    zero = block.const(6, 1)
-    block.jump("JSLt", "lethal", a=block.field(6, 0, 55), b=zero)
-    block.jump("JSLte", "stock", a=zero, b=block.field(6, 0, 56))
-    block.mark("lethal")
+    hero = _player_hit(block, 1, 0, secondary)
     life = block.field(3, 0, 51)
-    block.jump("JSLte", "stock", a=life, b=11)
-    block.emit("Mov", dst=11, src=life)
+    floor, zero = _phase_life(block, hero, life)
+    block.emit("Sub", dst=11, a=life, b=floor)
+    block.jump("JSGte", "settle", a=11, b=zero)
+    block.emit("Mov", dst=11, src=zero)  # already below a pending phase threshold
+    block.mark("settle")
+    block.jump("JAlways", "uncapped")
     block.mark("stock")
-    splice(function, _UNCAPPED, block.finish())
+    # Relative to the inserted body, land on the unmodified native branch.
+    block.labels["uncapped"] = len(block.ops) + _UNCAPPED - _AFTER_SHIELDS
+    splice(function, _AFTER_SHIELDS, block.finish())
     return code.functions.index(function)
 
 

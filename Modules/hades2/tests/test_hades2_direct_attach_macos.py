@@ -366,7 +366,7 @@ def _prepare(root: Path) -> dict[str, Any]:
         directory.mkdir()
     prod_manifest = json.loads((MODULE / "module.json").read_text(encoding="utf-8"))
     assert build_process_time_warp(
-        {"buildRequirements": {"processTimeWarp": True}, "modules": [prod_manifest]},
+        prod_manifest,
         ROOT / "Native/ProcessTimeWarp",
         prod_stage,
         output_dir=prod_tw,

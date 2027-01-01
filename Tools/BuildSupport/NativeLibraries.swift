@@ -8,7 +8,7 @@ enum BuildNative {
         return true
     }
 
-    // The App shell consumes the deferred paths. Nested pack builds own their stdout.
+    // Standalone pack builds own their stdout; fixture callers may report deferred paths.
     static func build(_ arguments: [String], reportDeferredPath: ((String) -> Void)? = nil) throws {
         guard arguments.count >= 3 else { throw BuildToolError("build-native MANIFEST MODULE STAGING [OPTIONS]") }
         let manifest = try BuildIO.json(arguments[0])
@@ -27,7 +27,8 @@ enum BuildNative {
             guard index < arguments.count else { throw BuildToolError("Missing value for \(option)") }
             values[option] = arguments[index]; index += 1
         }
-        guard let clang = values["--clang"], let sdk = values["--sdk"], let minimum = values["--minimum-macos"], !architectures.isEmpty else { throw BuildToolError("Missing native compiler settings") }
+        guard let clang = values["--clang"], let sdk = values["--sdk"], let minimum = values["--minimum-macos"],
+              timeWarp || !architectures.isEmpty else { throw BuildToolError("Missing native compiler settings") }
         var libraries = manifest["nativeLibraries"] as? [[String: Any]] ?? []
         let requirements = manifest["buildRequirements"] as? [String: Any] ?? [:]
         var generatedHeader: URL?
@@ -35,18 +36,11 @@ enum BuildNative {
         if timeWarp {
             if requirements["processTimeWarp"] as? Bool != true { return }
             guard values["--output-dir"] != nil else { throw BuildToolError("Process Time Warp needs --output-dir") }
-            architectures = []
-            for selected in (manifest["modules"] as? [[String: Any]]) ?? [manifest] {
-                let r = selected["buildRequirements"] as? [String: Any] ?? [:]
-                if r["processTimeWarp"] as? Bool != true { continue }
-                guard let supported = selected["supportedBuild"] as? [String: Any], let arch = supported["architecture"] as? String, ["arm64", "x86_64"].contains(arch) else { throw BuildToolError("Process Time Warp requires a supported target architecture") }
-                if !architectures.contains(arch) { architectures.append(arch) }
-            }
-            guard !architectures.isEmpty else { throw BuildToolError("Process Time Warp has no selected target architecture") }
+            architectures = [try MGTBuildManifest.timeWarpArchitecture(manifest)]
             libraries = [MGTProductInputPaths.timeWarpLibrary]
         } else if !libraries.isEmpty && requirements["processTimeWarp"] as? Bool == true {
-            guard let helper = values["--process-time-warp-helper"], let supported = manifest["supportedBuild"] as? [String: Any], let arch = supported["architecture"] as? String else { throw BuildToolError("Build the Process Time Warp helper before native consumers") }
-            let uuid = try nativeUUID(URL(fileURLWithPath: helper), arch: arch)
+            guard let helper = values["--process-time-warp-helper"] else { throw BuildToolError("Build the Process Time Warp helper before native consumers") }
+            let uuid = try nativeUUID(URL(fileURLWithPath: helper), arch: MGTBuildManifest.timeWarpArchitecture(manifest))
             let generated = staging.appendingPathComponent(module.lastPathComponent + "-native-include")
             try FileManager.default.createDirectory(at: generated, withIntermediateDirectories: true)
             try ("#define MGT_PROCESS_TIME_WARP_UUID_BYTES " + uuid.map { String(format: "0x%02x", $0) }.joined(separator: ", ") + "\n").write(to: generated.appendingPathComponent("ProcessTimeWarpIdentity.h"), atomically: true, encoding: .ascii)

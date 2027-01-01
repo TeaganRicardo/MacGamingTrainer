@@ -12,6 +12,9 @@ import Foundation
 public struct TrainerTextToken: Hashable {
     public let key: String
     public let arguments: [String]
+    /// Only an admitted declaration's shared title may be marked for late
+    /// Host resolution. Ordinary Worker/runtime arguments stay literal.
+    package private(set) var sharedControlArguments: Set<Int> = []
     /// The action this message is about. The rendered text starts with its
     /// name, so "do not repeat it" says what not to repeat.
     package private(set) var action: Action?
@@ -19,6 +22,7 @@ public struct TrainerTextToken: Hashable {
     package struct Action: Hashable {
         package let key: String
         package let arguments: [String]
+        package let sharedControlArguments: Set<Int>
     }
 
     public init(key: String, arguments: [String] = []) {
@@ -26,10 +30,18 @@ public struct TrainerTextToken: Hashable {
         self.arguments = arguments
     }
 
+    package func resolvingSharedControlArgument(at index: Int) -> TrainerTextToken {
+        guard GamePackWorkbench.sharedControlTexts.contains(arguments[index]) else { return self }
+        var token = self
+        token.sharedControlArguments.insert(index)
+        return token
+    }
+
     package func about(_ operation: TrainerTextToken?) -> TrainerTextToken {
         guard let operation, !operation.key.isEmpty else { return self }
         var token = self
-        token.action = Action(key: operation.key, arguments: operation.arguments)
+        token.action = Action(key: operation.key, arguments: operation.arguments,
+                              sharedControlArguments: operation.sharedControlArguments)
         return token
     }
 }

@@ -97,7 +97,6 @@ enum BuildManifest {
                 _ = try commands(url.deletingLastPathComponent().appendingPathComponent("commands.json"),
                                  manifest: MGTBuildManifest.json(url))
             }
-            try MGTBuildManifest.validateOutputIdentities(root: root, module: manifest)
         }
         if arguments.contains("--json") { try output(all ? manifests as Any : manifests[0]) }
         else { for id in ids { print("\(id): ok") } }
@@ -118,20 +117,41 @@ enum BuildManifest {
                 i += 1
             }
             try output(MGTBuildManifest.normalizedSelection(root: root(), selection: selection, swiftWorker: worker))
+        case "host-protocol":
+            try MGTBuildManifest.check(args.isEmpty, "host-protocol takes no arguments.")
+            try output(["minimum": MGTBuildManifest.minimumHostProtocolVersion,
+                        "maximum": MGTBuildManifest.hostProtocolVersion])
+        case "supported-build":
+            try MGTBuildManifest.check(args.count == 1 || (args.count == 2 && args[1] == "--allow-stale-header"),
+                                       "supported-build requires module.json and optional --allow-stale-header.")
+            let path = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath()
+            let raw = try MGTBuildManifest.json(path)
+            try MGTBuildManifest.validateSupportedBuild(raw, module: path.deletingLastPathComponent(), verifyGenerated: args.count == 1)
+            try output(["supportedBuild": raw["supportedBuild"] ?? NSNull()])
+        case "supported-reference-directory":
+            try MGTBuildManifest.check(args.count == 1, "supported-reference-directory requires module.json.")
+            let path = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath()
+            let raw = try MGTBuildManifest.json(path)
+            let build = try MGTBuildManifest.object(raw["supportedBuild"], "supportedBuild")
+            try output(["path": MGTBuildManifest.supportedReferenceDirectory(build, module: path.deletingLastPathComponent()).path])
+        case "supported-build-header", "resource-source":
+            try MGTBuildManifest.check(args.isEmpty, "\(command) takes a JSON object on stdin.")
+            let input = try MGTBuildManifest.object(MGTBuildManifest.decodeJSON(FileHandle.standardInput.readDataToEndOfFile()), "input")
+            if command == "supported-build-header" {
+                let build = try MGTBuildManifest.object(input["supportedBuild"], "supportedBuild")
+                let header = try MGTBuildManifest.supportedBuildHeader(build, game: MGTBuildManifest.string(input["displayName"], "displayName"))
+                FileHandle.standardOutput.write(Data(header.utf8))
+            } else {
+                try output(["source": MGTBuildManifest.resourceSource(input["source"], build: input["supportedBuild"] as? MGTBuildManifest.Object)])
+            }
         case "module-metadata":
             // Portable test/developer adapters use the actual native contract.
             try MGTBuildManifest.check(args.count == 1, "module-metadata requires module.json.")
             let raw = try MGTBuildManifest.json(URL(fileURLWithPath: args[0]))
             let metadata = try MGTModuleManifestContract.publicMetadata(raw: raw)
-            var resources: [[String: String]] = []
-            for item in try MGTBuildManifest.array(raw["appResources"], "appResources") {
-                let object = try MGTBuildManifest.object(item, "appResource")
-                try MGTBuildManifest.check(Set(object.keys) == ["source", "destination"], "Invalid appResource fields.")
-                resources.append(["source": try MGTBuildManifest.resourceSource(object["source"], build: raw["supportedBuild"] as? [String: Any]),
-                                  "destination": try MGTBuildManifest.relative(object["destination"], "appResource destination")])
-            }
-            try MGTBuildManifest.validateDestinations(resources.map { $0["destination"]! })
-            var result: [String: Any] = ["metadata": metadata, "resources": resources]
+            let resources = try MGTBuildManifest.appResources(raw)
+            try MGTBuildManifest.validateDestinations(resources.map(\.destination))
+            var result: [String: Any] = ["metadata": metadata, "resources": resources.map { ["source": $0.source, "destination": $0.destination] }]
             result["hostCapabilities"] = try MGTModuleManifestContract.hostCapabilities(raw: raw)
             result["steamAppId"] = raw["steamAppId"]
             if let save = raw["saveManagement"] as? [String: Any] { result["saveRoots"] = save["roots"] }
@@ -150,32 +170,5 @@ enum BuildManifest {
         default: return false
         }
         return true
-    }
-}
-
-extension MGTBuildManifest {
-    static func validateOutputIdentities(root: URL, module: Object) throws {
-        let id = module["id"] as! String, application = module["app"] as! Object
-        let executable = application["executable"] as! String
-        let productURL = root.appendingPathComponent("app.json")
-        if fm.fileExists(atPath: productURL.path) {
-            let product = try json(productURL)
-            try validateProductSchema(product)
-            try check(!(product["modules"] as? [String] ?? []).contains(id), "\(id): standalone pack has no bundled App frontend.")
-            let p = try app(product, id: "product", displayName: "Product", executable: executable)
-            for field in ["displayName", "bundleIdentifier"] { try check(folded(p[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with product.") }
-        }
-        for entry in try fm.contentsOfDirectory(at: root.appendingPathComponent("Modules"), includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) {
-            let dir = entry.resolvingSymlinksInPath()
-            if dir.lastPathComponent == id { continue }
-            let manifest = dir.appendingPathComponent("module.json")
-            guard manifest.path == manifest.resolvingSymlinksInPath().path,
-                  let sibling = try? json(manifest), let sid = sibling["id"] as? String, sid == dir.lastPathComponent else { continue }
-            if let name = sibling["displayName"] as? String, !trimmed(name).isEmpty,
-               let app = try? app(sibling, id: sid, displayName: trimmed(name), executable: executable) {
-                for field in ["displayName", "bundleIdentifier"] { try check(folded(app[field] as! String) != folded(application[field] as! String), "Selected module App identity conflicts with \(sid).") }
-            }
-
-        }
     }
 }

@@ -39,7 +39,7 @@ Multiplier resets use stored units (1 for a 100% factor); editable percentage ca
 
 Show one language; search matches both. Use official game terms and existing descriptions as choice help, never invented descriptions or suffixes. Levels, counts, rarity and status belong in muted `detail`. Explain outcomes and limitations plainly, not hooks, leases or symbols; build/version/UUID can help diagnose launch and compatibility failures. Sentences end with punctuation; labels/buttons do not. Join brief facts with ` · `.
 
-Use short verbs and shared terms: Game Speed / 游戏速度, Apply / 应用, Cancel / 取消, Undo / 撤销, Generate / 生成, Acquire / 获取, Remove / 移除. Reuse [Host texts](../../Resources/Localization/en.lproj/Host.strings). Distinguish scales (100% unchanged), probability and added points; a setting is not final measured damage, price or speed.
+Use short verbs and shared terms: Game Speed / 游戏速度, Apply / 应用, Cancel / 取消, Undo / 撤销, Generate / 生成, Acquire / 获取, Remove / 移除, Reset / 重置. Reuse the [published Core terminology](game-pack-workbench.md#shared-terminology), not module-local synonyms. Distinguish scales (100% unchanged), probability and added points; a setting is not final measured damage, price or speed.
 
 ### Icons and tints
 

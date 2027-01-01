@@ -267,7 +267,7 @@ extension Router {
                 packs.formUnion(modules)
             } else if path.hasPrefix(inputs.mailboxHeaders + "/") || path.hasPrefix(inputs.timeWarpSources + "/") {
                 nativePaths.insert(path)
-            } else if path == "Native/Package.swift" || path.hasPrefix(inputs.linuxWorkerHeaders + "/") {
+            } else if path.hasPrefix(inputs.linuxWorkerHeaders + "/") {
                 // Portable fixtures only, not an independently shipped Mach-O.
                 continue
             } else {
