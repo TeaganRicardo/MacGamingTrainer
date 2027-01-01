@@ -13,7 +13,7 @@ Declarations contain no expressions; the Worker decides game-dependent behavior.
 
 ## Declare the page
 
-Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship it and both `<id>.en.json` and `<id>.zh-CN.json` as `appResources`. Top-level fields: `workbenchVersion`, [`session`](#session), `sections`, optional [`management`](#management), [`shortcuts`](#shortcuts). A section has `id`, `title`, `icon`, `groups`, optional `separated` (sidebar divider). Use pack text keys (except `GamePackWorkbench.hostTexts`) and [`TrainerSemanticIcon`](../../Sources/Core/UI/TrainerSemanticIcon.swift) names.
+Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship it and both `<id>.en.json` and `<id>.zh-CN.json` as `appResources`. Top-level fields: `workbenchVersion`, [`session`](#session), `sections`, optional [`management`](#management), [`shortcuts`](#shortcuts). A section has `id`, `title`, `icon`, `groups`, optional `separated` (sidebar divider). Use pack text keys (except `GamePackWorkbench.hostTexts`) and [`TrainerSemanticIcon`](../../Sources/Core/UI/TrainerSemanticIcon.swift) names. Common control names and short verbs are owned by the Core Host tables; use the exact shared keys in `GamePackWorkbench.sharedControlTexts` when the meaning matches. Keep game-specific terminology and effect help in the Pack. The emitter advertises `shared_control_titles_v1` only when a declaration refers to these keys. Publish the supporting Core before such Packs; previously published Packs with their own text keys remain compatible.
 
 | Group `kind` | Fields |
 | --- | --- |

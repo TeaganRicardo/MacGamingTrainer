@@ -182,8 +182,9 @@ enum BuildPackManifest {
         )
 
         let workbench = try capabilities.workbench.map { path in
-            try JSONDecoder().decode(GamePackWorkbench.self,
-                                     from: resource(try MGTModuleManifestContract.relative(path, "workbench path")))
+            try GamePackWorkbench.readDeclaration(
+                path: MGTModuleManifestContract.relative(path, "workbench path"), id: id, resources: resources,
+                commands: Set(commandRules.map(\.name)), prefix: capabilities.presentationKeyPrefix, resource: resource)
         }
         return GamePackManifest(
             packSchemaVersion: GamePackManifest.currentSchemaVersion,
