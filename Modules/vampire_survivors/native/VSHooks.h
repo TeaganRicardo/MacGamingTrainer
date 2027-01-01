@@ -1,6 +1,6 @@
 #ifndef MGT_VS_HOOKS_H
 #define MGT_VS_HOOKS_H
-#include "VSSpeed.h"
+#include "UnityTimeScaleHook.h"
 #include "VSState.h"
 #include "VSManaged.h"
 #include "MailboxPinnedEntry.h"
@@ -34,105 +34,36 @@ static bool vsEffectsActive(void) {
 }
 
 /* ---------- Game Speed (icall data-slot swap, zero code patch) ---------- */
-static VSSpeed vsSpeedState = {.points = 100};
-static _Atomic uintptr_t *vsSpeedGetSlot, *vsSpeedSetSlot;
-static bool vsSpeedInstalled;
+static float vsHookedSpeedGet(void);
+static void vsHookedSpeedSet(float stock);
+static MGTUnitySpeedHook vsSpeedHook = {
+    .speed = {.points = 100}, .hookedGet = vsHookedSpeedGet, .hookedSet = vsHookedSpeedSet,
+    .minimum = VS_SPEED_MIN_POINTS, .maximum = VS_SPEED_MAX_POINTS
+};
 
 static float vsHookedSpeedGet(void) {
-    return pthread_main_np() ? vsGameSpeedGet(&vsSpeedState) : vsSpeedState.get();
+    return pthread_main_np() ? mgtUnitySpeedGet(&vsSpeedHook.speed) : vsSpeedHook.speed.get();
 }
-
 static void vsHookedSpeedSet(float stock) {
+    MGTUnitySpeed *speed = &vsSpeedHook.speed;
     if (pthread_main_np()) {
-        bool neutral = (vsSpeedState.points == 100 && !vsSpeedState.owned && !vsSpeedState.resetPending);
-        vsGameSpeedSetForLease(&vsSpeedState, stock, neutral || vsEffectsActive());
+        bool neutral = speed->points == 100 && !speed->owned && !speed->resetPending;
+        mgtUnitySpeedSetForLease(speed, stock, neutral || vsEffectsActive());
     } else {
-        vsSpeedState.set(stock);
+        speed->set(stock);
     }
 }
-
-static bool vsSameSpeedEngine(void *getter, void *setter) {
+static void vsBindSpeed(void *assembly, uintptr_t base) {
     static const uint8_t expected[16] = {
         0x3a,0x61,0x91,0x9f,0xa9,0x94,0x3a,0x1d,0xb4,0xdc,0xb1,0x62,0x8b,0xde,0x65,0x8f
     };
-    Dl_info g, s;
-    uint8_t uuid[16];
-    return getter && setter && dladdr(getter, &g) && dladdr(setter, &s) &&
-           g.dli_fbase == s.dli_fbase &&
-           mgtRdvReadImageUuid((uintptr_t)g.dli_fbase, uuid) &&
-           !memcmp(uuid, expected, sizeof(uuid));
-}
-
-static bool vsSpeedSlotsCurrent(void) {
-    if (!vsSpeedGetSlot || !vsSpeedSetSlot) return false;
-    uintptr_t g = atomic_load_explicit(vsSpeedGetSlot, memory_order_acquire);
-    uintptr_t s = atomic_load_explicit(vsSpeedSetSlot, memory_order_acquire);
-    return vsSpeedInstalled
-        ? (g == (uintptr_t)vsHookedSpeedGet && s == (uintptr_t)vsHookedSpeedSet)
-        : ((!g || g == (uintptr_t)vsSpeedState.get) && (!s || s == (uintptr_t)vsSpeedState.set));
-}
-
-static void vsBindSpeed(void *assembly, uintptr_t base) {
-    void *(*resolve)(const char *) = dlsym(assembly, "il2cpp_resolve_icall");
-    if (!base || !resolve ||
-        !prefixMatches(base + 0x6e55434, "f44fbea9fd7b01a9fd430091d39301b0") ||
-        !prefixMatches(base + 0x6e55444, "60a642f9800000b4fd7b41a9f44fc2a8") ||
-        !prefixMatches(base + 0x6e55474, "e923bd6df44f01a9fd7b02a9fd830091") ||
-        !prefixMatches(base + 0x6e55484, "d39301b060aa42f9a00000b4fd7b42a9")) {
-        return;
-    }
-    void *getter = resolve("UnityEngine.Time::get_timeScale()");
-    void *setter = resolve("UnityEngine.Time::set_timeScale(System.Single)");
-    if (!vsSameSpeedEngine(getter, setter)) return;
-    MGTPatchPages pages;
-    uintptr_t slot = base + 0xa0ce548;
-    if (!mgtPatchPages(slot, 2 * sizeof(uintptr_t), &pages) ||
-        pages.protection != (VM_PROT_READ | VM_PROT_WRITE)) return;
-    vsSpeedState.get = (float (*)(void))getter;
-    vsSpeedState.set = (void (*)(float))setter;
-    vsSpeedGetSlot = (_Atomic uintptr_t *)slot;
-    vsSpeedSetSlot = vsSpeedGetSlot + 1;
-}
-
-static bool vsInstallSpeedHooks(void) {
-    if (!vsSpeedSlotsCurrent()) return false;
-    if (vsSpeedInstalled) return true;
-    uintptr_t g = atomic_load_explicit(vsSpeedGetSlot, memory_order_acquire);
-    uintptr_t s = atomic_load_explicit(vsSpeedSetSlot, memory_order_acquire);
-    if (mgtPatchDataSlot((uintptr_t)vsSpeedGetSlot, g, (uintptr_t)vsHookedSpeedGet)) return false;
-    if (mgtPatchDataSlot((uintptr_t)vsSpeedSetSlot, s, (uintptr_t)vsHookedSpeedSet)) {
-        (void)mgtPatchDataSlot((uintptr_t)vsSpeedGetSlot, (uintptr_t)vsHookedSpeedGet, (uintptr_t)vsSpeedState.get);
-        return false;
-    }
-    vsSpeedInstalled = true;
-    return true;
-}
-
-static VSSpeedOutcome vsExecuteSpeed(int32_t points, int32_t *actual, bool *hasActual) {
-    *hasActual = false;
-    if (!vsSpeedState.get || !vsSpeedState.set || !vsSpeedSlotsCurrent()) return VS_SPEED_NOT_STARTED;
-    if (points != 100) {
-        float stock = vsGameSpeedGet(&vsSpeedState);
-        if (!vsValidSpeedStock(stock) || stock == 0.0f || !vsInstallSpeedHooks()) return VS_SPEED_NOT_STARTED;
-    }
-    return vsChangeSpeed(&vsSpeedState, points, actual, hasActual);
-}
-
-static bool vsClearSpeed(void) {
-    if (vsSpeedState.get && vsSpeedState.set &&
-        (vsSpeedState.points != 100 || vsSpeedState.owned || vsSpeedState.resetPending)) {
-        return vsNeutralSpeed(&vsSpeedState);
-    }
-    return true;
-}
-
-static void vsFormatSpeed(bool *available, char value[24]) {
-    int32_t points = 100;
-    *available = vsSpeedSlotsCurrent() && vsValidSpeedStock(vsSpeedState.get());
-    memcpy(value, "null", 5);
-    if (*available && vsActualSpeed(&vsSpeedState, &points)) {
-        snprintf(value, 24, "%d.%02d", points / 100, points % 100);
-    }
+    static const MGTUnitySpeedWitness witnesses[] = {
+        {0x6e55434, "f44fbea9fd7b01a9fd430091d39301b0"},
+        {0x6e55444, "60a642f9800000b4fd7b41a9f44fc2a8"},
+        {0x6e55474, "e923bd6df44f01a9fd7b02a9fd830091"},
+        {0x6e55484, "d39301b060aa42f9a00000b4fd7b42a9"}
+    };
+    mgtUnitySpeedBind(&vsSpeedHook, assembly, base, witnesses, sizeof witnesses / sizeof *witnesses, 0xa0ce548, expected);
 }
 
 /* ---------- Pinned arm64 entries ---------- */
@@ -400,7 +331,7 @@ static bool vsInstallHooks(uint32_t needed) {
 
 static bool vsClearAllEffects(void) {
     vsResetEffects(&vsEffects);
-    return vsClearSpeed();
+    return mgtUnitySpeedClear(&vsSpeedHook);
 }
 
 #endif

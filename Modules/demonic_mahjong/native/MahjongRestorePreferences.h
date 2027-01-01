@@ -56,9 +56,9 @@ static RestoreResult executeRestoreEntry(const RestoreEntry *entry) {
     case RESTORE_SPEED:{
         int32_t req=entry->request.speed;
         result.command="speed";result.owner="process";result.requested=req;
-        SpeedOutcome speedResult=executeSpeed(req,&actual,&result.hasActual);
-        outcome=speedResult==SPEED_CONFIRMED?MATCH_CONFIRMED:
-            speedResult==SPEED_NOT_STARTED?MATCH_NOT_STARTED:MATCH_UNCONFIRMED;break;
+        MGTUnitySpeedOutcome speedResult=mgtUnitySpeedExecute(&speedHook, req,&actual,&result.hasActual);
+        outcome=speedResult==MGT_UNITY_SPEED_CONFIRMED?MATCH_CONFIRMED:
+            speedResult==MGT_UNITY_SPEED_NOT_STARTED?MATCH_NOT_STARTED:MATCH_UNCONFIRMED;break;
     }
     case RESTORE_HEALTH:case RESTORE_SOUL:{
         GuardRequest req=entry->request.guard;
