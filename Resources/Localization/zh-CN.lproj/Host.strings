@@ -441,7 +441,7 @@
 "host.saveEditor.recovery.acknowledgeReview" = "我已检查存档槽和备份";
 "host.saveEditor.error.recoveryPendingEdits" = "恢复存档前，请先完成或舍弃未保存的编辑。";
 "host.control.health" = "生命值";
-"host.control.infiniteHealth" = "无限生命值";
+"host.control.infiniteHealth" = "无限生命";
 "host.control.invincibility" = "无敌模式";
 "host.control.infiniteAmmo" = "无限弹药";
 "host.control.infiniteGold" = "无限金币";
