@@ -699,44 +699,28 @@ private struct TrainerPackOptionToggleRow: View {
         let pickerIssue = model.unavailableReason(picker).map { localization.string($0) }
         let generation = model.controlGeneration(row.id), pickerGeneration = model.controlGeneration(picker.id)
         let help = row.help.map { localization.string($0) } ?? ""
-        let controls = Group {
-            TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
-                              selected: model.reportedControl(picker.id)?.value,
-                              identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
-                model.select(choice, in: picker, generation: pickerGeneration)
-            }
-            .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
-            TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
-            TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
-                                 helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
-                model.toggle(row, generation: generation)
-            }
-        }
-        if compact {
-            // The options continue below the title instead of squeezing it.
-            TrainerRow(opacity: state.opacity) {
-                VStack(alignment: .leading, spacing: theme.compactControlSpacing) {
-                    HStack(spacing: theme.rowContentSpacing) {
-                        TrainerIconLabel(title: title, icon: .declared(row.icon), tint: state.indicatorColor, emphasized: state.isOn)
-                            .help(help)
-                            .layoutPriority(1)
-                        Spacer(minLength: 8)
-                        controls
-                    }
-                    HStack(spacing: theme.rowContentSpacing) { ForEach(toggles, content: checkbox) }
-                        .padding(.leading, theme.rowIconSize + theme.rowIconSpacing)
+        // One set of children, including the AppKit picker, survives a width
+        // change. The layout places the options below the title when compact.
+        TrainerRow(opacity: state.opacity) {
+            TrainerInlineWrapLayout(pinsFirst: true, lowerLine: compact ? 1..<(1 + toggles.count) : nil,
+                                    spacing: theme.rowContentSpacing) {
+                TrainerIconLabel(title: title, icon: .declared(row.icon), tint: state.indicatorColor, emphasized: state.isOn)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .help(help)
+                ForEach(toggles, content: checkbox)
+                TrainerPackPicker(title: pickerTitle, choices: model.choices(picker.id), sorted: picker.sorted,
+                                  selected: model.reportedControl(picker.id)?.value,
+                                  identifier: "trainer.select.\(picker.id)", generation: pickerGeneration, reason: pickerIssue) { choice in
+                    model.select(choice, in: picker, generation: pickerGeneration)
                 }
-                .padding(.vertical, theme.inlineRowVerticalPadding)
-            }
-        } else {
-            TrainerLabeledControlRow(title: title, icon: .declared(row.icon), tint: state.indicatorColor,
-                                     emphasized: state.isOn, opacity: state.opacity, helpText: help) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { ForEach(toggles, content: checkbox) }
-                    VStack(alignment: .leading, spacing: 4) { ForEach(toggles, content: checkbox) }
+                .trainerPicker(.compactValue, state: pickerIssue == nil ? .interactive : .unavailable)
+                TrainerShortcutBadgeSlot(text: model.shortcutText(row.id))
+                TrainerToggleControl(title: title, isOn: state.isOn, enabled: state.isInteractive,
+                                     helpText: state.helpText, tint: state.indicatorColor, identifier: "trainer.toggle.\(row.id)") {
+                    model.toggle(row, generation: generation)
                 }
-                controls
             }
+            .padding(.vertical, compact ? theme.inlineRowVerticalPadding : 0)
         }
     }
 }

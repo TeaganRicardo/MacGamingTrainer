@@ -12,7 +12,7 @@ struct TrainerShortcutLane: LayoutValueKey {
 ///
 /// When the row is too narrow for its smallest lane, the Pickers and any value
 /// beside them continue below the label. The action and its shortcut stay on
-/// the first line.
+/// the first line whenever they fit; otherwise they get their own lines.
 struct TrainerPickerActionLayout: Layout {
     let labelWidth: CGFloat
     let minimumPickerWidth: CGFloat
@@ -91,18 +91,32 @@ struct TrainerPickerActionLayout: Layout {
         }
     }
 
-    /// The smallest width on one line, and on two.
-    private func minimums(_ sizes: [CGSize], _ subviews: Subviews) -> (line: CGFloat, stacked: CGFloat) {
-        let trailing = trailingIndices(in: sizes), (ends, values) = split(trailing, subviews)
-        return (labelWidth + minimumLabelGap + spacing + minimumPickerWidth + occupied(trailing, sizes: sizes),
-                max(labelWidth + minimumLabelGap + occupied(ends, sizes: sizes),
-                    indent + minimumPickerWidth + occupied(values, sizes: sizes)))
+    private func oneLineMinimum(_ trailing: [Int], sizes: [CGSize]) -> CGFloat {
+        labelWidth + minimumLabelGap + spacing + minimumPickerWidth + occupied(trailing, sizes: sizes)
+    }
+
+    /// A legal shortcut can be wider than the room beside its label. Keep
+    /// controls whole, and put each further group on a right-aligned line.
+    private func wrapped(_ indices: [Int], width: CGFloat, sizes: [CGSize]) -> [[Placement]] {
+        var groups: [[Int]] = []
+        var used: CGFloat = 0
+        for index in indices {
+            let next = used + spacing + sizes[index].width
+            if !groups.isEmpty && next <= width + 0.5 {
+                groups[groups.count - 1].append(index)
+                used = next
+            } else {
+                groups.append([index])
+                used = sizes[index].width
+            }
+        }
+        return groups.map { place($0, from: width - occupied($0, sizes: sizes), sizes: sizes) }
     }
 
     private func lines(in width: CGFloat, sizes: [CGSize], subviews: Subviews) -> [[Placement]] {
         let trailing = trailingIndices(in: sizes), label = Placement(index: 0, x: 0, width: labelWidth)
         // Always preserve the label column; surplus belongs before the Picker.
-        if width + 0.5 >= minimums(sizes, subviews).line {
+        if width + 0.5 >= oneLineMinimum(trailing, sizes: sizes) {
             let picker = TrainerPickerActionSizing.width(
                 rowWidth: width, labelWidth: labelWidth, trailingWidths: trailing.map { sizes[$0].width },
                 minimumWidth: minimumPickerWidth, maximumWidth: maximumPickerWidth,
@@ -111,11 +125,19 @@ struct TrainerPickerActionLayout: Layout {
             let end = width - occupied(trailing, sizes: sizes)
             return [[label] + lane(from: end - picker, width: picker) + place(trailing, from: end, sizes: sizes)]
         }
+
         let (ends, values) = split(trailing, subviews)
-        let end = width - occupied(values, sizes: sizes)
-        let picker = max(minimumPickerWidth, min(maximumPickerWidth, end - indent))
-        return [[label] + place(ends, from: width - occupied(ends, sizes: sizes), sizes: sizes),
-                lane(from: end - picker, width: picker) + place(values, from: end, sizes: sizes)]
+        let endsFit = labelWidth + minimumLabelGap + occupied(ends, sizes: sizes) <= width + 0.5
+        let first = [label] + (endsFit ? place(ends, from: width - occupied(ends, sizes: sizes), sizes: sizes) : [])
+        let pickerIndent = min(indent, max(0, width - minimumPickerWidth))
+        let valuesFit = pickerIndent + minimumPickerWidth + occupied(values, sizes: sizes) <= width + 0.5
+        let besidePicker = valuesFit ? values : []
+        let end = width - occupied(besidePicker, sizes: sizes)
+        let picker = max(minimumPickerWidth, min(maximumPickerWidth, end - pickerIndent))
+        let second = lane(from: end - picker, width: picker) + place(besidePicker, from: end, sizes: sizes)
+        return [first, second]
+            + (valuesFit ? [] : wrapped(values, width: width, sizes: sizes))
+            + (endsFit ? [] : wrapped(ends, width: width, sizes: sizes))
     }
 
     private func height(of line: [Placement], sizes: [CGSize], subviews: Subviews) -> CGFloat {
@@ -128,12 +150,12 @@ struct TrainerPickerActionLayout: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGSize]) -> CGSize {
         guard subviews.count > pickers else { return .zero }
-        let sizes = laneSizes(cache), minimums = minimums(sizes, subviews)
-        let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimums.line
-        let width = max(proposed, min(minimums.line, minimums.stacked))
+        let sizes = laneSizes(cache), trailing = trailingIndices(in: sizes)
+        let proposed = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? oneLineMinimum(trailing, sizes: sizes)
+        let width = max(proposed, max(labelWidth, minimumPickerWidth, trailing.map { sizes[$0].width }.max() ?? 0))
         let heights = lines(in: width, sizes: sizes, subviews: subviews).map { height(of: $0, sizes: sizes, subviews: subviews) }
         // One line is centered in the row's own minimum height.
-        let wrapped = heights.count > 1 ? lineSpacing + 2 * verticalPadding : 0
+        let wrapped = heights.count > 1 ? lineSpacing * CGFloat(heights.count - 1) + 2 * verticalPadding : 0
         return CGSize(width: width, height: heights.reduce(0, +) + wrapped)
     }
 

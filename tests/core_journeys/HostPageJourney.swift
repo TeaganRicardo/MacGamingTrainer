@@ -707,6 +707,7 @@ private struct PageHelpLabelProbe: NSViewRepresentable {
 
 private struct PageProbeContent: View {
     let id: String
+    @Environment(\.trainerWorkbenchCompact) private var compact
     @State private var draft = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -720,6 +721,7 @@ private struct PageProbeContent: View {
                 ])
             ], menuTitle: id + ".popup", toolTip: id + ".description", onSelect: { _ in })
                 .frame(width: 200)
+            Text(compact ? "compact" : "regular").accessibilityIdentifier(id + ".widthMode")
             Color.clear.frame(height: 3000)
         }
     }
@@ -1679,6 +1681,19 @@ func verifyRetainedHostPages() {
     waitWindow(host, message: "sidebar returned beside the workbench") { viewport.bounds.width == initialWidth }
     check(first.currentEditor() === firstEditor && firstEditor.hasMarkedText() && firstEditor.string == composing,
           "narrow presentation lost an edit")
+    // An overlay scroll bar consumes no page width; a permanent one does.
+    let regularWidth = wide + 1 + TrainerTheme.standard.contentRegularWidth + 2 * TrainerTheme.standard.pagePadding
+        + (viewport.scrollerStyle == .legacy ? scroller : 0)
+    for width in [regularWidth - 1, regularWidth] {
+        window.setContentSize(NSSize(width: width, height: originalSize.height))
+        waitWindow(host, message: "regular breakpoint uses actual scroller style") {
+            namedNativeControl(host, role: "AXStaticText", name: a + ".widthMode")?.text
+                == (width == regularWidth ? "regular" : "compact")
+        }
+    }
+    window.setContentSize(originalSize)
+    check(first.currentEditor() === firstEditor && firstEditor.hasMarkedText(), "breakpoint change replaced the editor")
+
     firstEditor.unmarkText()
     firstEditor.insertText("draft A", replacementRange: NSRange(location: 0, length: firstEditor.string.utf16.count))
     guard let game = namedNativeControl(host, role: "AXButton", name: "host.game." + b) else {

@@ -111,6 +111,13 @@ func verifyMeasuredLayoutReflow() {
         let picker = frame("single")
         return picker.minX == 54 && picker.maxX == 400 && picker.minY > initial[0].maxY
     }
+    let beforeWrapped = frame("grid.0").minY
+    values.badge = 360
+    waitWindow(host, message: "a long shortcut and action receive additional lines without widening the row") {
+        let picker = frame("single")
+        return picker.minX >= 0 && picker.maxX <= 400 && find("single", in: host) === controls["single"]
+            && frame("grid.0").minY != beforeWrapped
+    }
     values.width = 620
     values.badge = 0
     values.header = 240

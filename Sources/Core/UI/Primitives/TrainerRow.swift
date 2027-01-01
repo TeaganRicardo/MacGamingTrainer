@@ -109,12 +109,10 @@ package struct TrainerLabeledControlRow<Controls: View>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                HStack(spacing: theme.rowContentSpacing) {
-                    // Flexible controls give way before the title wraps.
+                TrainerInlineWrapLayout(pinsFirst: true, spacing: theme.rowContentSpacing) {
                     TrainerIconLabel(title: title, icon: icon, tint: tint, emphasized: emphasized)
+                        .fixedSize(horizontal: true, vertical: false)
                         .help(helpText)
-                        .layoutPriority(1)
-                    Spacer(minLength: 8)
                     controls
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

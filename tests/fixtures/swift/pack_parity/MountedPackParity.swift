@@ -19,6 +19,17 @@ final class MountedPackParity {
     private let logs: LogBook
     private var layoutViolations: [String] = []
 
+    private struct Shell: View {
+        let application: TrainerApplicationCoordinator
+        @State private var preferred = true
+        @State private var room = TrainerSidebarRoom()
+
+        var body: some View {
+            TrainerGamePages(application: application,
+                             sidebarVisible: TrainerSidebarRoom.sidebar($preferred, in: $room), room: $room)
+        }
+    }
+
     init(home: URL, defaults: InMemoryDefaults) {
         self.home = home
         let localization = TrainerLocalizationStore(defaults: defaults, defaultLanguage: .en)
@@ -28,7 +39,7 @@ final class MountedPackParity {
         let book = LogBook()
         logs = book
         library = TrainerPackLibrary(application: application) { book.lines.append($0) }
-        let hosted = NSHostingView(rootView: TrainerGamePages(application: application)
+        let hosted = NSHostingView(rootView: Shell(application: application)
             .trainerTheme(.standard).environmentObject(localization))
         // Enforce the shell's real minimum width without recomputing intrinsic
         // and maximum window constraints on every Worker status tick.
@@ -596,6 +607,103 @@ extension MountedPackParity {
         }
     }
 
+    /// Check the production Pack page, not a substitute row: even a saved
+    /// 16-character shortcut must fit the smallest supported native viewport.
+    func checkNarrowControls(_ model: TrainerPackModel) {
+        let originalSize = host.bounds.size, expanded = model.expandedSections
+        let originalProfile = model.shortcuts.store.payload()
+        let originalLanguage = localization.language
+        model.expandedSections = Set(model.workbench.sections.map(\.id))
+
+        let optionIDs = model.workbench.rows.compactMap { row -> String? in
+            guard let picker = row.options?.last else { return nil }
+            return "trainer.select." + picker.id
+        }
+        let speedID = "trainer.speed.gameSpeed.field"
+        wait("real workbench controls mounted") {
+            self.field(speedID)?.enclosingScrollView != nil
+                && optionIDs.allSatisfy { self.popup($0) != nil }
+                && self.window.contentMinSize.width > 0
+        }
+        let speed = field(speedID)!
+        let retainedPickers = optionIDs.map { popup($0)! }
+        let viewport = speed.enclosingScrollView!
+        let clip = viewport.contentView
+        let minimum = window.contentMinSize.width
+        require(minimum <= 720, "workbench minimum does not fit half a laptop desktop")
+
+        var profile = originalProfile
+        let editable = model.shortcuts.entries.filter { !model.shortcuts.isFixed($0) }
+        let longLabel = String(repeating: "界", count: 16)
+        for entry in editable {
+            var chord = model.shortcuts.store.chord(entry.action).payload
+            chord["keyLabel"] = longLabel
+            require(HotkeyChord(payload: chord) != nil, "test shortcut is not a legal saved chord")
+            profile[entry.action.rawValue] = chord
+        }
+        require(!editable.isEmpty && model.shortcuts.applyProfile(profile) == .applied, "cannot load legal long shortcuts")
+        model.shortcutsChanged()
+        require(editable.allSatisfy { model.shortcutText($0.action.rawValue)?.hasSuffix(longLabel) == true },
+                "saved shortcuts did not reach the real workbench")
+
+        func retained() -> Bool {
+            field(speedID) === speed && zip(optionIDs, retainedPickers).allSatisfy { popup($0.0) === $0.1 }
+        }
+        func receivesClicks(_ control: NSView) -> Bool {
+            let point = control.convert(NSPoint(x: control.bounds.midX, y: control.bounds.midY), to: host.superview)
+            guard let hit = host.hitTest(point) else { return false }
+            return hit === control || hit.isDescendant(of: control)
+        }
+        window.setContentSize(NSSize(width: minimum, height: 430))
+        for language in TrainerPresentationLanguage.allCases {
+            changeLanguage(language)
+            speed.scrollToVisible(speed.bounds)
+            var overflow: [NSRect] = []
+            wait("real narrow controls in " + language.rawValue, details: { "overflow: \(overflow)" }) {
+                guard self.host.bounds.width == minimum, let document = viewport.documentView,
+                      !viewport.hasHorizontalScroller, clip.documentRect.width == clip.bounds.width,
+                      retained() else { return false }
+                let frame = clip.convert(clip.bounds, to: self.host)
+                let controls = self.descendants(NSControl.self, in: document) {
+                    $0 is NSPopUpButton || $0 is NSTextField
+                }
+                overflow = controls.map { $0.convert($0.bounds, to: self.host) }.filter {
+                    !$0.isEmpty && ($0.minX < frame.minX - 1 || $0.maxX > frame.maxX + 1)
+                }
+                let screen = self.window.convertToScreen(clip.convert(clip.bounds, to: nil))
+                let accessibility = nativeAccessibilityControls(document)
+                let badges = accessibility.filter { $0.role == "AXStaticText" && $0.text?.hasSuffix(longLabel) == true }
+                overflow += accessibility.filter {
+                    if $0.role == "AXStaticText" && $0.text?.hasSuffix(longLabel) == true { return true }
+                    guard let id = $0.identifier else { return false }
+                    return id.hasPrefix("trainer.action.") || id.hasPrefix("trainer.toggle.")
+                        || id.hasPrefix("trainer.option.") || id.hasPrefix("trainer.lock.")
+                        || id.hasSuffix(".slider")
+                }.map(\.frame).filter {
+                    !$0.isEmpty && ($0.minX < screen.minX - 1 || $0.maxX > screen.maxX + 1)
+                }
+                return !controls.isEmpty && badges.contains { !$0.frame.isEmpty } && overflow.isEmpty
+            }
+
+            for picker in retainedPickers where picker.isEnabled {
+                picker.scrollToVisible(picker.bounds)
+                wait("narrow option picker receives clicks") { receivesClicks(picker) }
+            }
+            speed.scrollToVisible(speed.bounds)
+            wait("narrow speed editor receives clicks") { receivesClicks(speed) }
+            require(window.makeFirstResponder(speed) && speed.currentEditor() is NSTextView,
+                    "narrow speed editor cannot be edited")
+            require(window.makeFirstResponder(nil), "cannot leave narrow speed editor")
+        }
+
+        require(model.shortcuts.applyProfile(originalProfile) == .applied, "cannot restore original shortcuts")
+        model.shortcutsChanged()
+        model.expandedSections = expanded
+        changeLanguage(originalLanguage)
+        window.setContentSize(originalSize)
+        wait("restored regular workbench retains native controls") { self.host.bounds.size == originalSize && retained() }
+    }
+
     static func checkManagementSearch(_ search: TrainerWorkbenchSearchCatalog, context: TrainerPackContext,
                                       localization: TrainerLocalizationStore, alternate: TrainerPresentationLanguage,
                                       expected: [String]) {
@@ -1028,6 +1136,7 @@ struct FourPackParityJourney {
             journey.mark("shared pack checks")
             journey.checkStandardPackBaseline(context)
             journey.checkMetricValues(context.model)
+            journey.checkNarrowControls(context.model)
             journey.mark("journey begins")
             try autoreleasepool { try entry.run(journey) }
             journey.reportLayouts()

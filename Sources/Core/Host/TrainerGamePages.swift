@@ -29,6 +29,7 @@ package struct TrainerGamePages: View {
     @State private var topBarHidden = false
     @State private var short = false
     @State private var compact = false
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
     @State private var railWidth = TrainerSidebarDivider.standardRailWidth
     private let minimumHeight: CGFloat = 360
 
@@ -63,7 +64,7 @@ package struct TrainerGamePages: View {
         // has one minimum in every scroll bar setting.
         let scroller = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
         let pageMinimum = theme.contentMinWidth + 2 * theme.compactPagePadding + scroller
-        let pageRegular = theme.contentRegularWidth + 2 * theme.pagePadding + scroller
+        let pageRegular = theme.contentRegularWidth + 2 * theme.pagePadding + (scrollerStyle == .legacy ? scroller : 0)
         let required = theme.sidebarWidth + 1 + pageMinimum
         ZStack(alignment: .leading) {
             ZStack(alignment: .topLeading) {
@@ -119,6 +120,9 @@ package struct TrainerGamePages: View {
         .background(TrainerSidebarWindow(requiredWidth: required, requests: room.requests)
             .allowsHitTesting(false))
         .onGeometryChange(for: Bool.self) { $0.size.height < theme.contentMinHeight } action: { short = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            scrollerStyle = NSScroller.preferredScrollerStyle
+        }
         .trainerSurface(.canvas)
         .background(TrainerGameSelectionFocus(gameID: application.selectedGameID)
             .allowsHitTesting(false))
