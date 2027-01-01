@@ -5,6 +5,8 @@ private struct TrainerSectionNavigationKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var trainerWorkbenchConstrained = false
+
     package var trainerNavigateToSection: (String) -> Void {
         get { self[TrainerSectionNavigationKey.self] }
         set { self[TrainerSectionNavigationKey.self] = newValue }
@@ -16,6 +18,7 @@ extension EnvironmentValues {
 struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
     @Environment(\.trainerTheme) private var theme
     @Environment(\.trainerUnifiedTopBar) private var unifiedTopBar
+    @Environment(\.trainerWorkbenchConstrained) private var constrained
     @Environment(\.trainerGamePageVisibility) private var pageVisibility
 
     @StateObject private var sectionScroll = TrainerSectionScroll()
@@ -31,9 +34,12 @@ struct TrainerWorkbenchViewport<Content: View, Feedback: View>: View {
     }
 
     var body: some View {
-        ScrollView {
+        // Keep the same scroll view and native field editors when the window
+        // cannot grow to the combined sidebar and workbench minimum.
+        ScrollView(constrained ? [.horizontal, .vertical] : .vertical) {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(width: constrained ? theme.contentMinWidth : nil)
                 .padding(.horizontal, theme.pagePadding)
                 .padding(.bottom, theme.pagePadding)
                 .padding(.top, unifiedTopBar ? 0 : theme.pagePadding)

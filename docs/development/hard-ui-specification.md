@@ -53,6 +53,7 @@ These changes affect all games. Check the App in both languages at minimum width
 
 - Dark only, `NSApp.appearance` at the App root (view color schemes miss AppKit).
 - No page status banner; connection and lasting issues are in the sidebar. One status dot, no header focus ring, purple marker on selected section.
+- Keep the sidebar docked when expanded. Widen a narrow window only as needed, and allow horizontal workbench scrolling when the display limits its width. Keep the divider neutral during hover and drag.
 - Verb buttons have no icons; padlocks have no border. Consistent picker/action widths use `TrainerPickerWidthRole`/`TrainerActionWidthRole`.
 
 ### Rows keep their height
