@@ -12,7 +12,7 @@ extension HadesPresence.Observation {
         var checks = [[String: Any]]()
         func add(_ id: String, _ detail: String, ok: Bool?, name: String? = nil,
                  labels: [String] = [], arguments: [String] = []) {
-            var row: [String: Any] = ["id": id, "name": "hades.diagnostics." + (name ?? "check." + id),
+            var row: [String: Any] = ["id": id, "name": name == "speed" ? "host.control.gameSpeed" : "hades.diagnostics." + (name ?? "check." + id),
                                       "ok": ok ?? false, "detail": detail]
             if ok == nil { row["status"] = "unknown" }
             if !labels.isEmpty { row["nameArguments"] = labels }

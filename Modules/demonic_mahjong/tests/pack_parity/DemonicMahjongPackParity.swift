@@ -28,7 +28,7 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
                         "declared section ordering changed")
         for id in ["coinMultiplier", "scoreMultiplier", "independentMultiplier", "finalScoreMultiplier"] {
             let card = metric(id)
-            journey.require(card.style == .percent && card.resetTitle == "demonicMahjong.stat.resetMultiplier" &&
+            journey.require(card.style == .percent && card.resetTitle == "host.control.reset" &&
                             value(id)?.number == 1 && model.state?.controls[id]?.readback?.kind == .setting &&
                             model.state?.controls[id]?.readback?.value == nil,
                             "detached multiplier card lost resetTitle or setting readback: " + id)

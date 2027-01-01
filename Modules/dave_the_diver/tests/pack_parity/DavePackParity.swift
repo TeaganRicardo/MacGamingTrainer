@@ -162,7 +162,7 @@ enum DavePackParity: MountedPackParityOwner {
                 journey.require(results.filter { $0.sectionID == section }.map(\.id) == controls.map { "control." + $0 },
                                 "Dave search section layout changed: " + section)
             }
-            let goldKey = "daveTheDiver.metric.gold"
+            let goldKey = "host.control.gold"
             let query = localization.string(goldKey, language: alternate) + " " + localization.string("host.section.values")
             let gold = search.search(query, localization).first { $0.id == "control.gold" }
             journey.require(gold?.title == localization.string(goldKey) && gold?.isAvailable == false &&

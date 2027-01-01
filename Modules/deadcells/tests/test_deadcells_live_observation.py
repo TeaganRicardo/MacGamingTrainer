@@ -225,6 +225,13 @@ def mutation_choice(identifier, category, can_add):
 
 def expected_rows(omit=(), area_kills=None):
     rows = []
+    shared_titles = {
+        "lifeLock": "host.control.infiniteHealth",
+        "damageMultiplier": "host.control.damageMultiplier",
+        "gameSpeed": "host.control.gameSpeed",
+        "movementSpeed": "host.control.movementSpeed",
+        "infiniteAmmo": "host.control.infiniteAmmo",
+    }
     for identifier, category, kind, minimum, maximum in FIELDS:
         if identifier == "runeProfileGeneration" or any(identifier.startswith(f"{rune}.") for rune in RUNES):
             continue
@@ -233,7 +240,7 @@ def expected_rows(omit=(), area_kills=None):
         token = VALUES[identifier]
         value = token == "true" if kind == "boolean" else float(token) if kind == "number" else int(token)
         rows.append({
-            "id": identifier, "category": category, "titleKey": f"deadcells.field.{identifier}",
+            "id": identifier, "category": category, "titleKey": shared_titles.get(identifier, f"deadcells.field.{identifier}"),
             "nativeName": None, "kind": kind, "minimum": minimum, "maximum": maximum,
             "value": value, "editable": identifier in EDITABLE,
         })

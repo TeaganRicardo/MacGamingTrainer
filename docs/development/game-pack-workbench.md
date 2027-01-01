@@ -24,6 +24,12 @@ Set `module.json:hostCapabilities.workbench` to the workbench destination. Ship 
 | `resourceEditor` | Resource `editor` |
 | `management` | Core management, exactly once |
 
+### Shared terminology
+
+Common control names and short verbs belong to the Core [Host tables](../../Resources/Localization/en.lproj/Host.strings). Reuse an exact allowed key in `GamePackWorkbench.sharedControlTexts` for the same meaning; a Pack must not redefine or duplicate it. Retain genuine game terminology and specific effect explanations in the Pack. A shared name describes the player-facing outcome, not the native implementation; keep actual units, scope and limitations in Pack-specific declarations and help.
+
+`shared_control_titles_v1` owns a fixed, published allowlist and meanings. Do not remove, rename or repurpose its keys; wording corrections must preserve their meaning. Before adding a token, reuse an existing equivalent if possible. A genuinely new token requires a new negotiated capability, derived from the declaration that actually uses it, rather than expanding v1 in place. Publish the supporting Core before Packs that require it. Previously published Packs with local text keys stay compatible. The current-source declaration gate requires the common game-speed title and, wherever an actual numeric reset is offered, the common reset label. A Worker may emit a token from the new vocabulary dynamically only when its workbench already requires that vocabulary capability; otherwise use its own localized key. Existing dynamic Host tokens retain their existing contract.
+
 ### Actions
 
 `action: {command, params?, valueParam?, offline?}`. `params` constants: integers, strings, Booleans. `valueParam` names the value parameter; omit for valueless actions. `offline` overrides selected fields while not connected. Worker validates everything regardless of declared bounds. Keep control IDs unique and stable; rename via [shortcut aliases](#shortcuts).

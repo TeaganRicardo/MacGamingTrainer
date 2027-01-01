@@ -291,7 +291,7 @@ final class HadesPreferenceTests: XCTestCase {
         let issues = current["currentIssues"] as! [[String: Any]]
         XCTAssertEqual(issues.compactMap { $0["id"] as? String }, ["release-metadata", "runtime.gameSpeed", "recovery"])
         XCTAssertEqual((issues[0]["text"] as? [String: Any])?["arguments"] as? [String], ["steam-build"])
-        XCTAssertEqual((issues[1]["title"] as? [String: Any])?["key"] as? String, "hades.gameSpeed")
+        XCTAssertEqual((issues[1]["title"] as? [String: Any])?["key"] as? String, "host.control.gameSpeed")
         XCTAssertEqual((issues[2]["text"] as? [String: Any])?["key"] as? String, "hades.error.commandResultConnectionLost")
         receipt["recovery"] = ["outcome": "confirmed", "pid": 456]
         let retired = try XCTUnwrap(HadesPackReadings.report(receipt, rewards: [:]))
@@ -709,7 +709,7 @@ final class HadesPreferenceTests: XCTestCase {
                 actions[multiplier.id] = multiplier.action
                 actualToggles[multiplier.id] = row.id
                 XCTAssertEqual(multiplier.preset, 2)
-                XCTAssertEqual(multiplier.resetTitle, "hades.percent.restoreOriginal")
+                XCTAssertEqual(multiplier.resetTitle, "host.control.reset")
             }
         }
         XCTAssertEqual(actualToggles, expectedToggles)

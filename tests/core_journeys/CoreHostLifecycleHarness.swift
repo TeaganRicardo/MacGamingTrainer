@@ -1703,7 +1703,7 @@ struct Runner {
                 )
                 let prepare = TrainerManagementAction(
                     id: "prepareSigning",
-                    title: language == .en ? "Prepare Connection Signature" : "准备连接签名",
+                    title: language == .en ? "Prepare Debug Signature" : "准备调试签名",
                     icon: .signature,
                     action: {}
                 )
