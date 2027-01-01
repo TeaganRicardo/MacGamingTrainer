@@ -3,7 +3,8 @@ import SwiftUI
 import AppKit
 import TrainerCore
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
+    @Published private(set) var fullScreen = false
     var application: TrainerApplicationCoordinator?
     private var terminationInFlight = false
 
@@ -37,26 +38,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
-    // This delegate replaces SwiftUI's own, so windowToolbarFullScreenVisibility
-    // has no effect on the main window.
-    func window(_ window: NSWindow,
-                willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions)
-        -> NSApplication.PresentationOptions {
-        // Respect AppKit's proposed menu-bar policy and only request toolbar
-        // auto-hide for the compatible full-screen presentation.
-        guard proposedOptions.contains([.fullScreen, .autoHideMenuBar]) else { return proposedOptions }
-        return proposedOptions.union(.autoHideToolbar)
+    // Change the title bar before each transition, then follow the window: a
+    // transition can fail, and a failed exit can still leave full screen.
+    func windowWillEnterFullScreen(_ notification: Notification) { fullScreen = true }
+    func windowWillExitFullScreen(_ notification: Notification) { fullScreen = false }
+    func windowDidEnterFullScreen(_ notification: Notification) { followFullScreen(notification.object as? NSWindow) }
+    func windowDidExitFullScreen(_ notification: Notification) { followFullScreen(notification.object as? NSWindow) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { followFullScreen(window) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { followFullScreen(window) }
+
+    private func followFullScreen(_ window: NSWindow?) {
+        guard let active = window?.styleMask.contains(.fullScreen), active != fullScreen else { return }
+        fullScreen = active
+    }
+}
+
+/// An empty toolbar gives the window its taller unified title bar. Without it,
+/// full screen reveals the standard title bar together with the menu bar.
+private struct UnifiedTitleBar: ViewModifier {
+    @ObservedObject var delegate: AppDelegate
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                if !delegate.fullScreen {
+                    ToolbarItem(placement: .navigation) {
+                        Color.clear.frame(width: 1, height: 1).allowsHitTesting(false)
+                    }
+                    .sharedBackgroundVisibility(.hidden)
+                }
+            }
+            .toolbarBackground(.hidden, for: .windowToolbar)
     }
 }
 
 private struct WindowCloseBridge: NSViewRepresentable {
     let delegate: AppDelegate
     let application: TrainerApplicationCoordinator
-    let title: String
 
     final class HookView: NSView {
         weak var closeDelegate: AppDelegate?
-        var title = ""
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             configureWindow()
@@ -64,7 +85,6 @@ private struct WindowCloseBridge: NSViewRepresentable {
 
         func configureWindow() {
             window?.delegate = closeDelegate
-            window?.title = title
             // Setting the same colour again still redraws every view in the window.
             if window?.backgroundColor != .clear { window?.backgroundColor = .clear }
         }
@@ -74,14 +94,12 @@ private struct WindowCloseBridge: NSViewRepresentable {
         delegate.application = application
         let view = HookView()
         view.closeDelegate = delegate
-        view.title = title
         return view
     }
 
     func updateNSView(_ view: HookView, context: Context) {
         delegate.application = application
         view.closeDelegate = delegate
-        view.title = title
         view.configureWindow()
     }
 }
@@ -104,10 +122,10 @@ private struct WindowTitleBridge: View {
     let appDisplayName: String
 
     var body: some View {
-        WindowCloseBridge(
-            delegate: delegate, application: application,
-            title: application.context(id: application.selectedGameID).map { "\($0.descriptor.displayName) · \(appDisplayName)" } ?? appDisplayName
-        )
+        // SwiftUI sets the window title again when the toolbar changes.
+        WindowCloseBridge(delegate: delegate, application: application)
+            .navigationTitle(application.context(id: application.selectedGameID)
+                .map { "\($0.descriptor.displayName) · \(appDisplayName)" } ?? appDisplayName)
     }
 }
 
@@ -139,7 +157,7 @@ private struct WindowTitleBridge: View {
                 .trainerTheme(.standard)
                 .environmentObject(localization)
                 .environment(\.trainerUnifiedTopBar, true)
-                .toolbarBackground(.hidden, for: .windowToolbar)
+                .modifier(UnifiedTitleBar(delegate: delegate))
                 .background(WindowTitleBridge(delegate: delegate, application: application, appDisplayName: appDisplayName)
                     .frame(width: 0, height: 0))
                 .onAppear { delegate.application = application }
