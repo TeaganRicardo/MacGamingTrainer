@@ -671,7 +671,7 @@
               "id": "infiniteMoney",
               "title": "host.control.infiniteGold",
               "icon": "coin",
-              "help": "hades.noConsumptionHelp",
+              "help": "hades.infiniteMoneyHelp",
               "shortcut": true,
               "action": {
                 "command": "set_feature",
@@ -686,7 +686,7 @@
               "id": "infiniteRerolls",
               "title": "hades.infiniteRerolls",
               "icon": "dice",
-              "help": "hades.noConsumptionHelp",
+              "help": "hades.infiniteRerollsHelp",
               "shortcut": true,
               "action": {
                 "command": "set_feature",
