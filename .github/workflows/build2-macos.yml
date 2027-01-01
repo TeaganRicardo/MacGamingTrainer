@@ -43,6 +43,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Restore Lua 5.2
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ci-prerequisites
+          key: mgt-lua52-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Tools/ci_prerequisites/lua52.sh') }}
+      - name: Install Lua 5.2
+        run: bash Tools/ci_prerequisites/lua52.sh
       - name: Prewarm native build tool
         run: |
           echo "Experiment source $(git rev-parse HEAD) tree $(git show -s --format=%T HEAD)"
