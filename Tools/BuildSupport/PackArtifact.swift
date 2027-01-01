@@ -99,13 +99,8 @@ enum BuildPackArtifact {
         try BuildVerify.check(Set(regularFiles.map { BuildVerify.relative($0, pack) }) == declared.union([GamePackManifest.fileName]),
                               "Pack contains extra files not declared by its source module.")
 
-        let supported = raw["supportedBuild"] as? [String: Any]
-        for item in try MGTBuildManifest.array(raw["appResources"], "appResources") {
-            let resource = try MGTBuildManifest.object(item, "appResource")
-            let path = try MGTBuildManifest.resourceSource(resource["source"], build: supported)
-            let destination = try MGTBuildManifest.relative(resource["destination"], "destination")
-            let original = try MGTBuildManifest.resolved(source, path, "appResource source")
-            try BuildVerify.equalFile(original, pack.appendingPathComponent(destination))
+        for resource in try MGTBuildManifest.appResources(raw) {
+            try BuildVerify.equalFile(resource.resolve(in: source), pack.appendingPathComponent(resource.destination))
         }
         let requirements = try MGTModuleManifestContract.object(raw["buildRequirements"] ?? [:], "buildRequirements")
         let needsTimeWarp = try MGTModuleManifestContract.bool(requirements["processTimeWarp"], false, "processTimeWarp")
@@ -140,7 +135,7 @@ enum BuildPackArtifact {
                                            minimum: minimum, sdk: sdk)
         var native = try MGTBuildManifest.normalizedNativeLibraries(raw, module: source)
         if needsTimeWarp {
-            guard let arch = supported?["architecture"] as? String else { throw BuildToolError("Process Time Warp requires a target architecture.") }
+            guard let arch = (raw["supportedBuild"] as? [String: Any])?["architecture"] as? String else { throw BuildToolError("Process Time Warp requires a target architecture.") }
             native.append(["filename": "libMGTTimeWarp.dylib", "architectures": [arch]])
         }
         for library in native {

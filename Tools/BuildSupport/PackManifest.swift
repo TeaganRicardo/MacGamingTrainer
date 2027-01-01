@@ -52,13 +52,9 @@ enum BuildPackManifest {
         let source = manifestURL.deletingLastPathComponent()
         let raw = try MGTBuildManifest.json(manifestURL)
         let id = try MGTBuildManifest.string(raw["id"], "id")
-        let resources = try MGTBuildManifest.array(raw["appResources"], "appResources")
         var sources: [String: URL] = [:]
-        for entry in resources {
-            let resource = try MGTBuildManifest.object(entry, "appResource")
-            let name = try MGTBuildManifest.relative(resource["destination"], "appResources.destination")
-            let path = try MGTBuildManifest.resourceSource(resource["source"], build: raw["supportedBuild"] as? [String: Any])
-            sources[name] = try MGTBuildManifest.resolved(source, path, "appResource source")
+        for resource in try MGTBuildManifest.appResources(raw) {
+            sources[resource.destination] = try resource.resolve(in: source)
         }
         func readResource(_ name: String) throws -> Data {
             guard let url = sources[name] else { throw BuildToolError("Missing declared source resource: \(name)") }
@@ -111,11 +107,7 @@ enum BuildPackManifest {
         // Validate command rules before writing pack.json.
         _ = try TrainerCommandAdmissionTable(packCommands: commandRules)
 
-        let rawResources = try MGTModuleManifestContract.array(raw["appResources"], "appResources")
-        let appDestinations = try rawResources.map { item in
-            let entry = try MGTModuleManifestContract.object(item, "appResource")
-            return try MGTModuleManifestContract.relative(entry["destination"], "appResources.destination")
-        }
+        let appDestinations = try MGTBuildManifest.appResources(raw).map(\.destination)
         let requirements = try MGTModuleManifestContract.object(raw["buildRequirements"] ?? [:], "buildRequirements")
         let timeWarp = try MGTModuleManifestContract.bool(requirements["processTimeWarp"], false, "processTimeWarp")
         let nativeLibraries = try MGTBuildManifest.normalizedNativeLibraries(raw, module: manifestURL.deletingLastPathComponent())
