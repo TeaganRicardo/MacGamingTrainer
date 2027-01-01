@@ -3,6 +3,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import sys
 
 MODULE = Path(__file__).resolve().parents[2]
 DIRECT_KEY = re.compile(r'"(liesOfP(?:\.[A-Za-z][A-Za-z0-9_]*)+)"')
@@ -108,6 +109,12 @@ def verify(module=MODULE):
     directory = module / "presentation" / "Localization"
     en = load_catalog(directory / "lies_of_p.en.json")
     zh = load_catalog(directory / "lies_of_p.zh-CN.json")
+    root = module.parents[1]
+    sys.path.insert(0, str(root / "tests"))
+    from module_contract_helpers import load_strings_table
+    host_en = load_strings_table(root / "Resources/Localization/en.lproj/Host.strings")
+    host_zh = load_strings_table(root / "Resources/Localization/zh-CN.lproj/Host.strings")
+    workbench = (module / "workbench.json").read_text()
     assert en.keys() == zh.keys(), f"Locale keys differ: EN-only {en.keys() - zh.keys()}, zh-only {zh.keys() - en.keys()}"
     for key in en:
         parts = key.split(".")
@@ -149,9 +156,10 @@ def verify(module=MODULE):
     assert zh["liesOfP.vital.stamina"] == "精力"
     assert zh["liesOfP.vital.fable"] == "虚构" and zh["liesOfP.vital.legion"] == "军团"
     assert zh["liesOfP.metric.ergo"] == "自我素" and zh["liesOfP.metric.humanity"] == "人性"
-    assert zh["liesOfP.manage.prepareSigning"] == "准备连接签名"
+    assert host_zh["host.control.prepareDebugSignature"] == "准备调试签名"
+    assert '"host.control.prepareDebugSignature"' in workbench
     assert zh["liesOfP.status.signatureRequired"] == "需要连接签名"
-    assert en["liesOfP.manage.prepareSigning"] == "Prepare Connection Signature"
+    assert host_en["host.control.prepareDebugSignature"] == "Prepare Debug Signature"
     assert en["liesOfP.status.signatureRequired"] == "Connection Signature Required"
     labels = {
         "gameSpeed": ("游戏速度", "Game Speed"),
@@ -166,7 +174,7 @@ def verify(module=MODULE):
         "ergoGain": ("自我素获取倍率", "Ergo Gain Multiplier"),
         "damageMultiplier": ("伤害倍率", "Damage Multiplier"),
         "defenseMultiplier": ("防御倍率", "Defense Multiplier"),
-        "movementSpeedMultiplier": ("移动速度", "Move Speed"),
+        "movementSpeedMultiplier": ("移动速度", "Movement Speed"),
         "attackSpeedMultiplier": ("攻击速度", "Attack Speed"),
         "perfectGuardMultiplier": ("完美防御窗口", "Perfect Guard Window"),
         "removeWeightPenalty": ("无负重惩罚", "No Weight Penalty"),
@@ -177,16 +185,27 @@ def verify(module=MODULE):
         "preventEnvironmentalBuildup": ("免疫环境异常", "Environmental Immunity"),
         "holdConsumableBuffs": ("无限增益时长", "Infinite Buff Duration"),
         "ordinaryStagger": ("快速失衡", "Instant Stagger"),
-        "keepReinforcementMaterials": ("强化材料不减", "Keep Upgrade Materials"),
+        "keepReinforcementMaterials": ("无限强化材料", "Infinite Upgrade Materials"),
         "keepSpecialGrindstone": ("无限特殊研磨石", "Infinite Special Grindstone"),
         "enemyAnimationMultiplier": ("敌人动画速度", "Enemy Animation Speed"),
         "criticalRate": ("暴击率", "Critical Chance"),
         "flight": ("自由飞行", "Free Flight"),
         "dropRate100": ("100% 掉落率", "100% Drop Rate"),
     }
+    shared = {
+        "gameSpeed": "gameSpeed", "preventDamage": "invincibility", "keepHealth": "infiniteHealth",
+        "damageMultiplier": "damageMultiplier", "movementSpeedMultiplier": "movementSpeed",
+        "attackSpeedMultiplier": "attackSpeed", "visualConcealment": "stealthMode",
+        "oneHitOrdinary": "oneHitKill",
+    }
     for feature, expected in labels.items():
         key = f"liesOfP.feature.{feature}"
-        assert (zh[key], en[key]) == expected, key
+        if feature in shared:
+            token = "host.control." + shared[feature]
+            assert json.dumps(token) in workbench and key not in zh and key not in en, key
+            assert (host_zh[token], host_en[token]) == expected, token
+        else:
+            assert (zh[key], en[key]) == expected, key
     assert "一击破防" in zh["liesOfP.feature.ordinaryStagger.search"]
     for feature in ("damageMultiplier", "defenseMultiplier", "oneHitOrdinary", "ordinaryStagger", "enemyAnimationMultiplier"):
         key = f"liesOfP.feature.{feature}.help"

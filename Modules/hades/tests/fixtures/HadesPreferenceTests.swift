@@ -709,7 +709,7 @@ final class HadesPreferenceTests: XCTestCase {
                 actions[multiplier.id] = multiplier.action
                 actualToggles[multiplier.id] = row.id
                 XCTAssertEqual(multiplier.preset, 2)
-                XCTAssertEqual(multiplier.resetTitle, "hades.percent.restoreOriginal")
+                XCTAssertEqual(multiplier.resetTitle, "host.control.reset")
             }
         }
         XCTAssertEqual(actualToggles, expectedToggles)

@@ -49,7 +49,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
         for id in ["ergoGainMultiplier", "damageMultiplier", "defenseMultiplier",
                    "movementSpeedMultiplier", "attackSpeedMultiplier", "perfectGuardMultiplier", "enemyAnimationMultiplier"] {
             let card = metric(id)
-            journey.require(card.style == .percent && card.resetTitle == "liesOfP.stat.resetMultiplier" &&
+            journey.require(card.style == .percent && card.resetTitle == "host.control.reset" &&
                             value(id)?.number == 1 && model.state?.controls[id]?.readback?.value == nil &&
                             model.unavailableReason(card) == nil,
                             "the detached desired setting became a confirmed native coefficient: " + id)
@@ -176,7 +176,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                 ("damageMultiplier", "Damage Multiplier"),
                 ("defenseMultiplier", "Defense Multiplier"),
                 ("attackSpeedMultiplier", "Attack Speed"),
-                ("movementSpeedMultiplier", "Move Speed"),
+                ("movementSpeedMultiplier", "Movement Speed"),
                 ("perfectGuardMultiplier", "Perfect Guard Window"),
                 ("enemyAnimationMultiplier", "Enemy Animation Speed"),
                 ("ergoGainMultiplier", "Ergo Gain Multiplier"),
@@ -201,7 +201,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                 ("retainDeathErgo", "Keep Ergo on Death"),
                 ("holdConsumableBuffs", "Infinite Buff Duration"),
                 ("keepSpecialGrindstone", "Infinite Special Grindstone"),
-                ("keepReinforcementMaterials", "Keep Upgrade Materials"),
+                ("keepReinforcementMaterials", "Infinite Upgrade Materials"),
                 ("querySelectedItem", "Selected Item"),
                 ("setSelectedItemCount", "Amount Held"),
                 ("queryHumanity", "Humanity Increase"),
@@ -236,7 +236,7 @@ enum LiesOfPPackParity: MountedPackParityOwner {
                 ("retainDeathErgo", "死亡保留自我素"),
                 ("holdConsumableBuffs", "无限增益时长"),
                 ("keepSpecialGrindstone", "无限特殊研磨石"),
-                ("keepReinforcementMaterials", "强化材料不减"),
+                ("keepReinforcementMaterials", "无限强化材料"),
                 ("querySelectedItem", "选中物品"),
                 ("setSelectedItemCount", "携带数量"),
                 ("queryHumanity", "人性增加量"),

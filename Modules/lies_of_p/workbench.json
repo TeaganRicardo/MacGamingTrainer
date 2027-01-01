@@ -14,11 +14,11 @@
   "management": {
     "maintenance": [
       {
-        "id": "prepareSignature", "title": "liesOfP.manage.prepareSigning", "icon": "shield",
+        "id": "prepareSignature", "title": "host.control.prepareDebugSignature", "icon": "shield",
         "action": {"command": "prepare"}, "confirm": "liesOfP.manage.prepareSigningConfirm"
       },
       {
-        "id": "restoreSignature", "title": "liesOfP.manage.restoreSigning", "icon": "shield",
+        "id": "restoreSignature", "title": "host.control.restoreOriginalSignature", "icon": "shield",
         "action": {"command": "restore"}, "confirm": "liesOfP.manage.restoreSigningConfirm"
       }
     ],
@@ -33,7 +33,7 @@
           "kind": "metrics",
           "metrics": [
             {
-              "id": "health", "style": "vital", "title": "liesOfP.vital.health", "icon": "heart", "tint": "vitality",
+              "id": "health", "style": "vital", "title": "host.control.health", "icon": "heart", "tint": "vitality",
               "feature": "keepHealth", "help": "liesOfP.feature.keepHealth.help",
               "searchTerms": ["liesOfP.vital.health.search"]
             },
@@ -57,14 +57,14 @@
           "kind": "metrics", "collapsed": true,
           "metrics": [
             {
-              "id": "damageMultiplier", "style": "percent", "title": "liesOfP.feature.damageMultiplier", "icon": "hit",
+              "id": "damageMultiplier", "style": "percent", "title": "host.control.damageMultiplier", "icon": "hit",
               "tint": "impact", "help": "liesOfP.feature.damageMultiplier.help",
               "edit": {
                 "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
                 "action": {"command": "set_damage_multiplier", "valueParam": "factor"}
               },
               "lock": {"id": "damageMultiplierLock", "action": {"command": "lock_multiplier", "params": {"metric": "damageMultiplier"}, "valueParam": "locked"}},
-              "resetTitle": "liesOfP.stat.resetMultiplier", "searchTerms": ["liesOfP.feature.damageMultiplier.search"]
+              "resetTitle": "host.control.reset", "searchTerms": ["liesOfP.feature.damageMultiplier.search"]
             },
             {
               "id": "defenseMultiplier", "style": "percent", "title": "liesOfP.feature.defenseMultiplier", "icon": "shield",
@@ -74,27 +74,27 @@
                 "action": {"command": "set_defense_multiplier", "valueParam": "factor"}
               },
               "lock": {"id": "defenseMultiplierLock", "action": {"command": "lock_multiplier", "params": {"metric": "defenseMultiplier"}, "valueParam": "locked"}},
-              "resetTitle": "liesOfP.stat.resetMultiplier", "searchTerms": ["liesOfP.feature.defenseMultiplier.search"]
+              "resetTitle": "host.control.reset", "searchTerms": ["liesOfP.feature.defenseMultiplier.search"]
             },
             {
-              "id": "attackSpeedMultiplier", "style": "percent", "title": "liesOfP.feature.attackSpeedMultiplier",
+              "id": "attackSpeedMultiplier", "style": "percent", "title": "host.control.attackSpeed",
               "icon": "slashes", "tint": "tempo", "help": "liesOfP.feature.attackSpeedMultiplier.help",
               "edit": {
                 "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
                 "action": {"command": "set_attack_speed_multiplier", "valueParam": "factor"}
               },
               "lock": {"id": "attackSpeedMultiplierLock", "action": {"command": "lock_multiplier", "params": {"metric": "attackSpeedMultiplier"}, "valueParam": "locked"}},
-              "resetTitle": "liesOfP.stat.resetMultiplier", "searchTerms": ["liesOfP.feature.attackSpeedMultiplier.search"]
+              "resetTitle": "host.control.reset", "searchTerms": ["liesOfP.feature.attackSpeedMultiplier.search"]
             },
             {
-              "id": "movementSpeedMultiplier", "style": "percent", "title": "liesOfP.feature.movementSpeedMultiplier",
+              "id": "movementSpeedMultiplier", "style": "percent", "title": "host.control.movementSpeed",
               "icon": "shoe", "tint": "mobility", "help": "liesOfP.feature.movementSpeedMultiplier.help",
               "edit": {
                 "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
                 "action": {"command": "set_movement_multiplier", "valueParam": "factor"}
               },
               "lock": {"id": "movementSpeedMultiplierLock", "action": {"command": "lock_multiplier", "params": {"metric": "movementSpeedMultiplier"}, "valueParam": "locked"}},
-              "resetTitle": "liesOfP.stat.resetMultiplier",
+              "resetTitle": "host.control.reset",
               "searchTerms": ["liesOfP.feature.movementSpeedMultiplier.search"]
             },
             {
@@ -105,7 +105,7 @@
                 "action": {"command": "set_perfect_guard_multiplier", "valueParam": "factor"}
               },
               "lock": {"id": "perfectGuardMultiplierLock", "action": {"command": "lock_multiplier", "params": {"metric": "perfectGuardMultiplier"}, "valueParam": "locked"}},
-              "resetTitle": "liesOfP.stat.resetMultiplier",
+              "resetTitle": "host.control.reset",
               "searchTerms": ["liesOfP.feature.perfectGuardMultiplier.search"]
             },
             {
@@ -116,7 +116,7 @@
                 "action": {"command": "set_enemy_animation_multiplier", "valueParam": "factor"}
               },
               "lock": {"id": "enemyAnimationMultiplierLock", "action": {"command": "lock_multiplier", "params": {"metric": "enemyAnimationMultiplier"}, "valueParam": "locked"}},
-              "resetTitle": "liesOfP.stat.resetMultiplier",
+              "resetTitle": "host.control.reset",
               "searchTerms": ["liesOfP.feature.enemyAnimationMultiplier.search"]
             },
             {
@@ -127,7 +127,7 @@
                 "action": {"command": "set_ergo_gain", "valueParam": "factor"}
               },
               "lock": {"id": "ergoGainMultiplierLock", "action": {"command": "lock_multiplier", "params": {"metric": "ergoGainMultiplier"}, "valueParam": "locked"}},
-              "resetTitle": "liesOfP.stat.resetMultiplier", "searchTerms": ["liesOfP.feature.ergoGain.search"]
+              "resetTitle": "host.control.reset", "searchTerms": ["liesOfP.feature.ergoGain.search"]
             },
             {
               "id": "durability", "style": "vital", "title": "liesOfP.metric.durability", "icon": "anvil",
@@ -140,7 +140,7 @@
               "lock": {"id": "ergoLock", "action": {"command": "lock_ergo", "valueParam": "locked"}},
               "edit": {"count": {"minimum": 0, "maximum": 999999999}, "action": {"command": "set_ergo", "valueParam": "value"}}
             },
-            {"id": "level", "title": "liesOfP.metric.level",
+            {"id": "level", "title": "host.control.level",
              "help": "liesOfP.metric.level.help", "icon": "level", "tint": "tempo"},
             {"id": "nextLevelErgo", "title": "liesOfP.metric.nextLevelErgo",
              "help": "liesOfP.metric.nextLevelErgo.help", "icon": "coinStacks", "tint": "economy"},
@@ -183,13 +183,13 @@
           "kind": "rows",
           "rows": [
             {
-              "kind": "toggle", "id": "preventDamage", "title": "liesOfP.feature.preventDamage",
+              "kind": "toggle", "id": "preventDamage", "title": "host.control.invincibility",
               "help": "liesOfP.feature.preventDamage.help", "icon": "shield", "shortcut": true,
               "searchTerms": ["liesOfP.feature.preventDamage.search"],
               "action": {"command": "set_feature", "params": {"feature": "invulnerability"}, "valueParam": "enabled"}
             },
             {
-              "kind": "toggle", "id": "keepHealth", "title": "liesOfP.feature.keepHealth",
+              "kind": "toggle", "id": "keepHealth", "title": "host.control.infiniteHealth",
               "help": "liesOfP.feature.keepHealth.help", "icon": "heart", "shortcut": true,
               "searchTerms": ["liesOfP.vital.health.search"],
               "action": {"command": "set_feature", "params": {"feature": "health"}, "valueParam": "enabled"}
@@ -231,7 +231,7 @@
               "searchTerms": ["liesOfP.feature.keepConsumables.search"]
             },
             {
-              "kind": "toggle", "id": "oneHitOrdinary", "title": "liesOfP.feature.oneHitOrdinary",
+              "kind": "toggle", "id": "oneHitOrdinary", "title": "host.control.oneHitKill",
               "help": "liesOfP.feature.oneHitOrdinary.help", "icon": "slashes",
               "action": {"command": "set_feature", "params": {"feature": "oneHitOrdinary"}, "valueParam": "enabled"},
               "shortcut": true, "searchTerms": ["liesOfP.feature.oneHitOrdinary.search"]
@@ -248,7 +248,7 @@
           "kind": "rows",
           "rows": [
             {
-              "kind": "speed", "id": "gameSpeed", "title": "liesOfP.feature.gameSpeed",
+              "kind": "speed", "id": "gameSpeed", "title": "host.control.gameSpeed",
               "help": "liesOfP.feature.gameSpeed.help", "icon": "speedometer",
               "percent": {"meaning": "relativeScale", "minimum": 25, "maximum": 300, "step": 1, "factor": true, "reset": 1},
               "action": {"command": "set_game_speed", "valueParam": "speed"}
@@ -288,7 +288,7 @@
               "shortcut": true, "searchTerms": ["liesOfP.feature.lightDash.search"]
             },
             {
-              "kind": "toggle", "id": "visualConcealment", "title": "liesOfP.feature.visualConcealment",
+              "kind": "toggle", "id": "visualConcealment", "title": "host.control.stealthMode",
               "help": "liesOfP.feature.visualConcealment.help", "icon": "eyeOff",
               "action": {"command": "set_feature", "params": {"feature": "visualConcealment"}, "valueParam": "enabled"},
               "shortcut": true, "searchTerms": ["liesOfP.feature.visualConcealment.search"]

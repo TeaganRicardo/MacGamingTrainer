@@ -78,10 +78,12 @@ struct VampireSurvivorsCatalog: Decodable {
         let name = String(id.drop { $0 != "." }.dropFirst())
         if id.hasPrefix("WeaponType.") {
             let weapon = weaponChoice(name)
-            return .init(id: id, names: weapon.names, help: weapon.help, section: weapon.section)
+            return .init(id: id, names: weapon.names, help: weapon.help, section: weapon.section,
+                         button: .init("vampireSurvivors.button.collectEntry"))
         }
         let section = "vampireSurvivors.section." + (name.contains("RELIC_") ? "relics" : "pickups")
-        return .init(id: id, names: pickups[name]?.names, help: pickups[name]?.help, section: .init(section))
+        return .init(id: id, names: pickups[name]?.names, help: pickups[name]?.help, section: .init(section),
+                     button: .init("vampireSurvivors.button.collectEntry"))
     }
 
     /// Every list the page shares between its pickers.

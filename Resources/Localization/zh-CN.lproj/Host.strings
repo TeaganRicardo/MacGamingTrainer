@@ -52,7 +52,7 @@
 "host.percent.rangeStep" = "请输入 {0}% 至 {1}%，步进为 {2} 个百分点。";
 "host.percent.points" = "个百分点";
 "host.percent.native" = "默认";
-"host.percent.restoreNative" = "恢复默认";
+"host.percent.restoreNative" = "重置";
 "host.count.range" = "请输入 {0} 至 {1} 之间的整数。";
 "host.number.range" = "请输入 {0} 至 {1} 之间的数值。";
 "host.clock.range" = "请输入 0 至 {0} 秒的整数，或使用 分:秒 格式。";

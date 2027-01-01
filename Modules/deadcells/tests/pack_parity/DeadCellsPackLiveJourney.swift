@@ -47,7 +47,7 @@ enum DeadCellsPackLiveJourney {
             if let text = root as? NSTextField, text.accessibilityIdentifier() == id { return text }
             return root.subviews.lazy.compactMap { field($0, id) }.first
         }
-        let healthField = localization.string("deadcells.vital.health") + ".current"
+        let healthField = localization.string("host.control.health") + ".current"
         let cellsField = localization.string("deadcells.metric.cells")
         let goldField = localization.string("deadcells.metric.gold")
         let malaiseField = localization.string("deadcells.metric.malaise")
