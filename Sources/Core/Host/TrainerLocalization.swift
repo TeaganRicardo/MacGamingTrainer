@@ -11,8 +11,11 @@ public final class TrainerLocalizationStore: ObservableObject {
             // Store only a real choice, so an App without one keeps following macOS.
             guard language != oldValue else { return }
             defaults.set(language.rawValue, forKey: Self.userDefaultsKey)
+            languageChanges.send()
         }
     }
+    /// After the change, where `objectWillChange` is before it: for text that is resolved ahead of a view.
+    let languageChanges = PassthroughSubject<Void, Never>()
 
     private let defaults: UserDefaults
     private var moduleResolvers: [String: (String, [String], TrainerPresentationLanguage) -> String] = [:]

@@ -521,8 +521,8 @@ extension TrainerPackModel {
         for id in [id] + (declaredRows.first { $0.id == id }?.inputs.map(\.id) ?? []) {
             drafts[id] = nil
             searches[id] = nil
-            if adjustedInputs.contains(id) { adjustedInputs.remove(id) }
-            if reviewedAdjustments.contains(id) { reviewedAdjustments.remove(id) }
+            adjustedInputs.remove(id)
+            reviewedAdjustments.remove(id)
         }
     }
 
@@ -575,9 +575,9 @@ extension TrainerPackModel {
     }
 
     func retireEditorDrafts() {
-        editorSettingsSubjects = [:]
-        adjustedInputs = []
-        reviewedAdjustments = []
+        editorSettingsSubjects.removeAll()
+        adjustedInputs.removeAll()
+        reviewedAdjustments.removeAll()
         retainedChoiceValues.replace(with: [:])
         // Input revisions are monotonic across owner retirement. Resetting
         // one would alias a captured callback after the global epoch advances.

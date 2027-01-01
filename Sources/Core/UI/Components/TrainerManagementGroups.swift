@@ -45,12 +45,15 @@ package struct TrainerManagementAction: Identifiable {
     /// can resolve them in every language without deriving identity from copy.
     let searchTitleKey: String?
     let searchAliasKeys: [String]
+    /// For an action that refuses a press from before its owner changed. Another
+    /// generation is another action to draw.
+    let generation: UInt64
     private let searchReason: () -> TrainerTextToken?
     private let availability: () -> Bool
     private let handler: () -> Void
 
     package init(id: String, title: String, icon: TrainerSemanticIcon,
-         searchTitleKey: String? = nil, searchAliasKeys: [String] = [],
+         searchTitleKey: String? = nil, searchAliasKeys: [String] = [], generation: UInt64 = 0,
          searchUnavailableReason: @escaping () -> TrainerTextToken? = { nil },
          enabled: @escaping () -> Bool = { true }, action: @escaping () -> Void) {
         self.id = id
@@ -58,6 +61,7 @@ package struct TrainerManagementAction: Identifiable {
         self.icon = icon
         self.searchTitleKey = searchTitleKey
         self.searchAliasKeys = searchAliasKeys
+        self.generation = generation
         searchReason = searchUnavailableReason
         availability = enabled
         handler = action
@@ -225,23 +229,80 @@ package struct TrainerManagementCatalog {
     }
 }
 
-/// The Host's groups behind one stable environment value. The Host rebuilds
-/// them several times per setting edit, and a new environment value makes every
-/// control on the page update. Only the view that lists them follows the Host.
+/// The Host's groups behind one stable environment value: a new environment value
+/// makes every control on the page update. Resolving them reads much more than they
+/// show, so only this source does it, never a view. It looks again when something it
+/// read changes or the Host says so, because permissions can also depend on the game
+/// process or a save, which no model publishes. A reader follows only the published
+/// list or one action's permission. A press checks the live permission again.
 @MainActor @Observable
 package final class TrainerManagementGroupSource {
-    private var revision = 0
+    struct Availability: Equatable {
+        let enabled: Bool
+        /// Why not, where the action can say so.
+        let reason: TrainerTextToken?
+
+        static let notOffered = Availability(enabled: false, reason: nil)
+
+        private init(enabled: Bool, reason: TrainerTextToken?) {
+            self.enabled = enabled
+            self.reason = reason
+        }
+
+        @MainActor init(_ action: TrainerManagementAction) {
+            let enabled = action.isEnabled
+            self.init(enabled: enabled, reason: enabled ? nil : action.searchUnavailableReason)
+        }
+    }
+    private struct Entry: Equatable {
+        let group, groupTitle, id, title: String
+        let icon: TrainerSemanticIcon
+        let generation: UInt64
+    }
+
+    /// The actions by group, without what they allow now.
+    package private(set) var groups: [TrainerManagementGroup] = []
+    private let permissions = TrainerKeyedFields<String, Availability>()
+    /// Every look follows this too, so the next one ends what the last one followed.
+    private var latestLook = 0
+    @ObservationIgnored private var looks = 0
     @ObservationIgnored private let resolve: () -> [TrainerManagementGroup]
     @ObservationIgnored private var hostChanges: AnyCancellable?
 
-    package var groups: [TrainerManagementGroup] {
-        _ = revision
-        return resolve()
+    /// A reader follows only this action.
+    func availability(of action: TrainerManagementAction) -> Availability { permissions[action.id] ?? .notOffered }
+
+    /// Create it outside a view's `body`, which would otherwise follow all that the first look reads.
+    package init(changes: some Publisher<Void, Never>, resolve: @escaping () -> [TrainerManagementGroup]) {
+        self.resolve = resolve
+        look()
+        hostChanges = changes.sink { [weak self] _ in self?.look() }
     }
 
-    package init(changes: ObservableObjectPublisher, resolve: @escaping () -> [TrainerManagementGroup]) {
-        self.resolve = resolve
-        hostChanges = changes.sink { [weak self] in self?.revision += 1 }
+    private static func entries(_ groups: [TrainerManagementGroup]) -> [Entry] {
+        groups.flatMap { group in
+            group.actions.map { .init(group: group.id, groupTitle: group.title, id: $0.id, title: $0.title, icon: $0.icon,
+                                      generation: $0.generation) }
+        }
+    }
+
+    private func look() {
+        looks += 1
+        latestLook = looks
+        let number = looks
+        let (found, allowed) = withObservationTracking {
+            // A page without a coordinator creates its source while it draws. It must not follow each look.
+            if number > 1 { _ = latestLook }
+            let found = resolve()
+            return (found, found.flatMap(\.actions).map { ($0.id, Availability($0)) })
+        } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.looks == number else { return }
+                self.look()
+            }
+        }
+        if Self.entries(found) != Self.entries(groups) { groups = found }
+        permissions.replace(with: Dictionary(allowed, uniquingKeysWith: { first, _ in first }))
     }
 }
 
@@ -265,34 +326,15 @@ package struct TrainerManagementGroups: View {
         self.source = source
     }
 
-    private func button(_ action: TrainerManagementAction) -> some View {
-        TrainerSecondaryActionButton(title: action.title,
-                                     enabled: action.isEnabled,
-                                     action: action.perform)
-            .accessibilityIdentifier("trainer.management.\(action.id)")
-            .trainerControlTarget("management." + action.id)
-    }
-
-    private func buttons(_ group: TrainerManagementGroup) -> some View {
+    private func buttons(_ group: TrainerManagementGroup, source: TrainerManagementGroupSource) -> some View {
         let logs = group.groupedLogs
         let groupedIDs = logs.count > 1 ? Set(logs.dropFirst().map(\.id)) : []
         return ForEach(group.pageActions.filter { !groupedIDs.contains($0.id) }) { action in
             if logs.count > 1 && action.id == logs[0].id {
-                Menu {
-                    ForEach(logs) { item in
-                        Button(action: item.perform) { Label(item.title, trainerIcon: item.icon) }
-                            .disabled(!item.isEnabled)
-                    }
-                } label: {
-                    Label(localization.localized("host.manage.logs"), trainerIcon: action.icon)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .disabled(!logs.contains(where: \.isEnabled))
-                .accessibilityIdentifier("trainer.management.\(action.id)")
-                .trainerControlTarget(group.pageTargetID(for: action.id))
+                TrainerManagementLogMenu(title: localization.localized("host.manage.logs"), logs: logs,
+                                         targetID: group.pageTargetID(for: action.id), source: source)
             } else {
-                button(action)
+                TrainerManagementButton(action: action, source: source)
             }
         }
     }
@@ -308,13 +350,56 @@ package struct TrainerManagementGroups: View {
                         Text(group.title).font(.subheadline.weight(.semibold))
                     }
                     TrainerManagementActionLayout(spacing: theme.compactControlSpacing) {
-                        buttons(group)
+                        if let source { buttons(group, source: source) }
                     }
                 }
                 .trainerControlTarget("management.group." + group.id)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TrainerManagementButton: View {
+    let action: TrainerManagementAction
+    let source: TrainerManagementGroupSource
+
+    var body: some View {
+        TrainerSecondaryActionButton(title: action.title,
+                                     enabled: source.availability(of: action).enabled,
+                                     action: action.perform)
+            .accessibilityIdentifier("trainer.management.\(action.id)")
+            .trainerControlTarget("management." + action.id)
+    }
+}
+
+private struct TrainerManagementLogMenu: View {
+    let title: String
+    let logs: [TrainerManagementAction]
+    let targetID: String
+    let source: TrainerManagementGroupSource
+
+    var body: some View {
+        Menu {
+            ForEach(logs) { TrainerManagementMenuItem(action: $0, source: source) }
+        } label: {
+            Label(title, trainerIcon: logs[0].icon)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(!logs.contains { source.availability(of: $0).enabled })
+        .accessibilityIdentifier("trainer.management.\(logs[0].id)")
+        .trainerControlTarget(targetID)
+    }
+}
+
+private struct TrainerManagementMenuItem: View {
+    let action: TrainerManagementAction
+    let source: TrainerManagementGroupSource
+
+    var body: some View {
+        Button(action: action.perform) { Label(action.title, trainerIcon: action.icon) }
+            .disabled(!source.availability(of: action).enabled)
     }
 }
 
@@ -353,7 +438,8 @@ private struct TrainerManagementActionLayout: Layout {
     }
 }
 
-/// The App menu of the selected game: the same groups its page shows.
+/// The App menu of the selected game: the same groups its page shows. It follows
+/// the selection, and then that game alone.
 package struct TrainerSelectedGameCommands: Commands {
     @ObservedObject private var application: TrainerApplicationCoordinator
     @ObservedObject private var localization: TrainerLocalizationStore
@@ -364,34 +450,23 @@ package struct TrainerSelectedGameCommands: Commands {
     }
 
     package var body: some Commands {
-        let groups = application.terminationRequested ? nil
-            : application.context(id: application.selectedGameID)?.managementGroups(localization: localization)
-        if let groups, !groups.isEmpty {
-            TrainerManagementCommandMenu(title: localization.localized("host.trainerMenu"), groups: groups)
+        let context = application.terminationRequested ? nil : application.context(id: application.selectedGameID)
+        if let context {
+            CommandMenu(localization.localized("host.trainerMenu")) {
+                TrainerManagementMenuItems(source: context.managementSource(localization: localization))
+            }
         }
     }
 }
 
-package struct TrainerManagementCommandMenu: Commands {
-    let title: String
-    let groups: [TrainerManagementGroup]
+private struct TrainerManagementMenuItems: View {
+    let source: TrainerManagementGroupSource
 
-    package init(title: String, groups: [TrainerManagementGroup]) {
-        self.title = title
-        self.groups = groups
-    }
-
-    package var body: some Commands {
-        CommandMenu(title) {
-            ForEach(groups.indices, id: \.self) { index in
-                if index > 0 { Divider() }
-                ForEach(groups[index].actions) { action in
-                    Button(action: action.perform) {
-                        Label(action.title, trainerIcon: action.icon)
-                    }
-                    .disabled(!action.isEnabled)
-                }
-            }
+    var body: some View {
+        let groups = source.groups
+        ForEach(groups.indices, id: \.self) { index in
+            if index > 0 { Divider() }
+            ForEach(groups[index].actions) { TrainerManagementMenuItem(action: $0, source: source) }
         }
     }
 }

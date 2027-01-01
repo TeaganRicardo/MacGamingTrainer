@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// What the Worker last answered for Core's own sheets.
-@MainActor
-struct TrainerPackManagement {
+/// Each sheet, and the page that presents them, reads only its own part.
+@MainActor @Observable
+final class TrainerPackManagement {
     var profilesPresented = false
     fileprivate(set) var profiles: [TrainerProfileEntry] = []
     /// Why a loaded profile left the shortcuts alone, or where a damaged one was kept.
@@ -236,13 +237,12 @@ struct TrainerPackProfiles: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
-        let status = model.status
         TrainerProfileManagerView(
             labels: .init(localization: localization, explanation: localization.string(help)),
-            entries: model.management.profiles, busy: status.busy, enabled: model.transportActionsEnabled,
+            entries: model.management.profiles, busy: model.isBusy, enabled: model.transportActionsEnabled,
             issues: model.profileIssues.mapValues { localization.string($0) },
             warning: model.management.profileWarning.map { localization.string($0) } ?? "",
-            error: status.error.isEmpty ? "" : localization.string(status.errorText),
+            error: model.requestError.map { localization.string($0) } ?? "",
             actions: model.profileActions
         )
     }
@@ -254,7 +254,6 @@ struct TrainerPackDiagnostics: View {
     @EnvironmentObject private var localization: TrainerLocalizationStore
 
     var body: some View {
-        let status = model.status
         let issue = model.management.diagnosticReport == nil
             ? localization.localized("host.diagnostics.unreadable") : ""
         TrainerDiagnosticsView(
@@ -262,8 +261,8 @@ struct TrainerPackDiagnostics: View {
             checks: model.management.checks.map {
                 TrainerDiagnosticEntry(check: $0, localization: localization, replacesNativeDetailOnChange: true)
             },
-            busy: status.busy, canRefresh: model.issue(.diagnostics) == nil, canExport: model.issue(.diagnostics) == nil,
-            error: status.error.isEmpty ? issue : localization.string(status.errorText),
+            busy: model.isBusy, canRefresh: model.issue(.diagnostics) == nil, canExport: model.issue(.diagnostics) == nil,
+            error: model.requestError.map { localization.string($0) } ?? issue,
             actions: .init(refresh: model.runDiagnostics, export: { model.exportDiagnostics() },
                            dismiss: { model.management.diagnosticsPresented = false })
         )

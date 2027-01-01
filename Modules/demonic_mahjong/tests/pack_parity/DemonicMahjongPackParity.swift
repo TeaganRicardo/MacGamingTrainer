@@ -128,9 +128,9 @@ enum DemonicMahjongPackParity: MountedPackParityOwner {
         guard let path = ProcessInfo.processInfo.environment["MGT_MAHJONG_CAPTURE_DIR"] else { return }
         let root = URL(fileURLWithPath: path, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let previous = model.expandedSections
-        model.expandedSections.formUnion(model.workbench.sections.map(\.id))
-        defer { model.expandedSections = previous; journey.changeLanguage(.en) }
+        let previous = model.expandedSections.members
+        model.expandedSections.members = Set(model.workbench.sections.map(\.id))
+        defer { model.expandedSections.members = previous; journey.changeLanguage(.en) }
         for (language, name) in [(TrainerPresentationLanguage.en, "en"), (.zhCN, "zh-CN")] {
             journey.changeLanguage(language)
             let width: CGFloat = 843

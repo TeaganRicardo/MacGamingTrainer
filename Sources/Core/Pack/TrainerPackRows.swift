@@ -72,7 +72,7 @@ struct TrainerPackRow: View {
 
     private func action(_ intent: TrainerPackModel.ActionIntent, enabled: Bool, hint: String) -> some View {
         let generation = model.controlGeneration(row.id)
-        let question = model.actionQuestion.flatMap { $0.row.id == row.id ? $0 : nil }
+        let question = model.actionQuestion(for: row)
         return TrainerSecondaryActionButton(title: localization.string(intent.button), enabled: enabled, latched: intent.latched,
                                             subduedLatched: true, helpText: hint, role: intent.role) {
             if row.confirmation == nil { model.perform(row, intent: intent, generation: generation) }

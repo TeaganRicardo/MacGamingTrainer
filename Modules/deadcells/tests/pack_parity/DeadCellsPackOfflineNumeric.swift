@@ -24,9 +24,19 @@ enum DeadCellsPackOfflineNumeric {
             if !previous.busy && next.busy { starts += 1 }
         }
         defer { context.session.removeStatusObserver(observer) }
-        var notices: [TrainerFeedbackNotice] = []
-        let feedback = model.services.feedback.$notice.compactMap { $0 }.sink { notices.append($0) }
-        defer { feedback.cancel() }
+        // Also a notice that another one replaces at once.
+        let center = model.services.feedback
+        var replaced: [TrainerFeedbackNotice] = []
+        var notices: [TrainerFeedbackNotice] { replaced + [center.notice].compactMap { $0 } }
+        func followNotices() {
+            withObservationTracking { _ = center.notice } onChange: {
+                MainActor.assumeIsolated {
+                    if let notice = center.notice { replaced.append(notice) }
+                    followNotices()
+                }
+            }
+        }
+        followNotices()
 
         func wait(_ message: String, _ condition: () -> Bool) {
             let deadline = Date().addingTimeInterval(10)

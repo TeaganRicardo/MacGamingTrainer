@@ -188,7 +188,7 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
             journey.wait("question for " + id) { model.actionQuestion?.row.id == id && journey.window.attachedSheet != nil }
             return model.workbench.rows.first { $0.id == id }!
         }
-        let expanded = model.expandedSections
+        let expanded = model.expandedSections.members
         model.expandedSections.insert("progression")
         // No game runs here. The page gets the owner it has once a profile is
         // loaded, so its real buttons and questions can be used.
@@ -220,7 +220,7 @@ enum VampireSurvivorsPackParity: MountedPackParityOwner {
         journey.wait("the agreed change is sent once") { !context.session.currentStatus.busy && sent() == 1 }
         model.refreshFromHost()
         journey.wait("detached page again") { !context.session.currentStatus.busy && !model.connected }
-        model.expandedSections = expanded
+        model.expandedSections.members = expanded
     }
 
     private static func save(_ journey: MountedPackParity, context: TrainerPackContext,

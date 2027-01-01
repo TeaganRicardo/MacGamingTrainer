@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import Synchronization
 import TrainerCore
 
 private func fail(_ message: String) -> Never {
@@ -796,6 +797,25 @@ struct DeclaredPackJourney {
         }
         model.applyBackendPayload(payload)
         guard hold.ready(), hold.owner() == generation else { fail("a fresh speed press stayed disabled after recovery") }
+        // Management offers shortcut settings. Which keys they hold is not news to it.
+        let offered = context.managementSource(localization: localization)
+        func track(_ read: () -> Void) -> () -> Bool {
+            let told = Mutex(false)
+            withObservationTracking(read) { told.withLock { $0 = true } }
+            return { told.withLock { $0 } }
+        }
+        let keysChanged = track { _ = context.managementGroups(localization: localization) }
+        let managementChanged = track {
+            for action in offered.groups.flatMap(\.actions) where action.id == "shortcuts" {
+                _ = offered.availability(of: action)
+            }
+        }
+        let keys = model.shortcuts.store.chord(entry.action)
+        guard model.setShortcut(entry.action.rawValue, chord: HotkeyChord(keyCode: 105, modifiers: 0, keyLabel: "F13")) == .applied,
+              model.shortcuts.store.chord(entry.action) != keys else { fail("the shortcut kept its keys") }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        guard keysChanged(), !managementChanged() else { fail("a shortcut's keys redrew the management actions") }
+        model.resetShortcuts()
 
         fields["health"]?.removeValue(forKey: "value")
         report["controls"] = fields
@@ -1012,7 +1032,19 @@ struct DeclaredPackJourney {
         // Settings, actions and saves reserve the Worker, but none of them
         // changes the connection. Check every status this real Worker causes.
         func keepsSidebarSteady(_ work: String, _ request: () -> Void, until settled: @escaping () -> Bool) {
-            var reserved = 0
+            var reserved = 0, settledSignals = 0, redraws = 0
+            // The end of earlier work is announced on a later turn of the main queue.
+            var drained = false
+            DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+            wait("earlier announcements") { drained }
+            let signals = context.lifecycleChanges.sink { settledSignals += 1 }
+            let drawn = context.objectWillChange.sink { redraws += 1 }
+            defer { signals.cancel(); drawn.cancel() }
+            // The sections and the issues below them. The work may show a toast.
+            let issuesDrawn = Mutex(false)
+            withObservationTracking {
+                _ = TrainerHostSidebarSectionStack(feedback: context.feedback, diagnostics: context.services.diagnostics) { EmptyView() }.body
+            } onChange: { issuesDrawn.withLock { $0 = true } }
             let observer = context.session.observeStatus { _, status in
                 guard status.busy else { return }
                 reserved += 1
@@ -1024,7 +1056,11 @@ struct DeclaredPackJourney {
             request()
             wait(work) { settled() && context.session.hasNothingPending }
             context.session.removeStatusObserver(observer)
-            guard reserved > 0 else { fail("\(work) never reached the Worker") }
+            drained = false
+            DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
+            wait("the announcements of " + work) { drained }
+            guard reserved > 0, settledSignals > 0 else { fail("\(work) never reached the Worker or the Host") }
+            guard redraws == 0, !issuesDrawn.withLock({ $0 }) else { fail("\(work) redrew the sidebar \(redraws) times, or its issues") }
         }
         func enabled() -> BackendValue? { model.state?.controls["enabled"]?.value }
         keepsSidebarSteady("the Worker's switch receipt", { press("trainer.toggle.enabled") }) { enabled() == .bool(true) }
@@ -1081,7 +1117,35 @@ struct DeclaredPackJourney {
             }
         }
         keepsSidebarSteady("the next switch", { press("trainer.toggle.enabled") }) { enabled() == .bool(false) }
-        keepsSidebarSteady("the last switch", { press("trainer.toggle.enabled") }) { enabled() == .bool(true) }
+        // A setting leaves a field that is being edited, and the page around
+        // it, as they are. Search finds the same destinations too.
+        do {
+            let gold = field("Gold", in: host)!
+            gold.scrollToVisible(gold.bounds)
+            guard window.makeFirstResponder(gold), let draft = gold.currentEditor() as? NSTextView,
+                  let viewport = gold.enclosingScrollView else { fail("Could not edit gold beside a setting") }
+            draft.insertText("73", replacementRange: NSRange(location: 0, length: draft.string.utf16.count))
+            let caret = NSRange(location: 1, length: 0)
+            draft.setSelectedRange(caret)
+            let place = gold.convert(gold.bounds, to: nil), offset = viewport.contentView.bounds
+            @MainActor final class Search { var changed = false }
+            let search = Search()
+            withObservationTracking {
+                _ = catalog.search("Game Speed", localization)
+            } onChange: {
+                MainActor.assumeIsolated { search.changed = true }
+            }
+            keepsSidebarSteady("a switch beside an edit", {
+                model.toggle(switchRow, generation: model.controlGeneration(switchRow.id))
+            }) { enabled() == .bool(true) }
+            guard field("Gold", in: host) === gold, gold.currentEditor() === draft, draft.string == "73", draft.selectedRange() == caret,
+                  gold.convert(gold.bounds, to: nil) == place, viewport.contentView.bounds == offset else {
+                fail("A setting replaced or moved a field that was being edited")
+            }
+            guard !search.changed else { fail("A setting made the search find its destinations again") }
+            draft.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            wait("the cancelled draft beside a setting") { gold.currentEditor() == nil && shows(gold: "125", gifts: "1") }
+        }
 
         // The actual Worker rejects stale input instead of changing the page;
         // this is also a small witness that its manifest protocol is used.
