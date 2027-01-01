@@ -1,32 +1,36 @@
 import Combine
 import Foundation
+import Observation
 
 /// Persistent per-context feedback center shared between Host chrome and the
 /// active game model.
 ///
 /// The center holds transient page notices, details popover presentation state,
 /// backend-status error/notice transitions, and merged current issues from Core
-/// and the module.
-@MainActor
-package final class TrainerFeedbackCenter: ObservableObject {
-    @Published package private(set) var notice: TrainerFeedbackNotice?
-    @Published package private(set) var detailsPresented = false
-    @Published package private(set) var detailsNoticeID: UUID?
+/// and the module. Each view follows only what it shows: a notice comes and goes
+/// without the sidebar, which shows `issues`.
+@MainActor @Observable
+package final class TrainerFeedbackCenter {
+    package private(set) var notice: TrainerFeedbackNotice?
+    package private(set) var detailsPresented = false
+    package private(set) var detailsNoticeID: UUID?
+    /// What views show of `currentIssues`, published only when it differs.
+    private(set) var issues: [TrainerCurrentIssue] = []
 
-    private var backendStatus: TrainerBackendStatus
-    private var issueProvider: @MainActor () -> [TrainerCurrentIssue] = { [] }
-    private var issueSubscription: AnyCancellable?
-    private var lastSyncedIssues: [TrainerCurrentIssue] = []
-    private var suppressNextStatusNotice = false
-    private var suppressNextStatusError = false
-    private var suppressStatusErrorPredicate: (@MainActor (TrainerBackendStatus) -> Bool)?
-    private var suppressTransientErrorIssue = false
-    private var transientBackendError: TrainerTextToken?
-    private var unconfirmedLaunch = false
+    @ObservationIgnored private var backendStatus: TrainerBackendStatus
+    @ObservationIgnored private var issueProvider: @MainActor () -> [TrainerCurrentIssue] = { [] }
+    @ObservationIgnored private var issueSubscription: AnyCancellable?
+    @ObservationIgnored private var suppressNextStatusNotice = false
+    @ObservationIgnored private var suppressNextStatusError = false
+    @ObservationIgnored private var suppressStatusErrorPredicate: (@MainActor (TrainerBackendStatus) -> Bool)?
+    @ObservationIgnored private var suppressTransientErrorIssue = false
+    @ObservationIgnored private var transientBackendError: TrainerTextToken?
+    @ObservationIgnored private var unconfirmedLaunch = false
     private static let launchWarning = TrainerTextToken(key: "host.launchUnconfirmed")
 
     package init(initialStatus: TrainerBackendStatus = TrainerBackendStatus()) {
         self.backendStatus = initialStatus
+        syncCurrentIssues()
     }
 
     package func setIssueProvider(_ provider: @escaping @MainActor () -> [TrainerCurrentIssue]) {
@@ -49,21 +53,14 @@ package final class TrainerFeedbackCenter: ObservableObject {
     }
 
     package func syncCurrentIssues() {
-        let snapshot = currentIssues
-        let changed = snapshot != lastSyncedIssues
-        lastSyncedIssues = snapshot
-        if detailsPresented, snapshot.isEmpty {
-            detailsPresented = false
-            detailsNoticeID = nil
-        }
-        if changed {
-            objectWillChange.send()
-        }
+        issues = currentIssues
+        if detailsPresented, issues.isEmpty { closeDetails() }
     }
 
     /// Core owns the target admission blockers for every module (including
     /// ones without a Current Issues implementation). Keep them independently
-    /// of transient errors or a later successful read-only operation.
+    /// of transient errors or a later successful read-only operation. This is
+    /// the current answer for a decision. Views read `issues`.
     package var currentIssues: [TrainerCurrentIssue] {
         var issues = issueProvider()
         func appendCore(_ id: String, _ token: TrainerTextToken) {

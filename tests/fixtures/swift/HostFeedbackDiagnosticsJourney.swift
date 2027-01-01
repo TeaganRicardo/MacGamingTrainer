@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import Foundation
 import SwiftUI
+import Synchronization
 
 @MainActor
 final class StubModuleModel: TrainerHostModel, ObservableObject {
@@ -170,25 +171,38 @@ struct HostFeedbackDiagnosticsTest {
             targetObservation: TrainerTargetObservation(isRunning: false, launchGeneration: 0, processIdentifier: nil)
         )
         let cleanModel = StubModuleModel(services: cleanServices)
-        var cleanUpdates = 0
-        let cleanSub = cleanServices.feedback.objectWillChange.sink { _ in cleanUpdates += 1 }
+        // The sidebar below the sections follows the issues, never a toast.
+        func sidebarChange() -> () -> Bool {
+            let told = Mutex(false)
+            withObservationTracking {
+                _ = TrainerHostSidebarSectionStack(feedback: cleanServices.feedback, diagnostics: cleanServices.diagnostics) { EmptyView() }.body
+            } onChange: { told.withLock { $0 = true } }
+            return { told.withLock { $0 } }
+        }
         cleanServices.feedback.setIssueProvider(observing: cleanModel) { [weak cleanModel] in
             cleanModel?.hostCurrentIssues ?? []
         }
+        let issueAppeared = sidebarChange()
+        cleanServices.feedback.present("stub.oneShot", tone: .success)
+        cleanServices.feedback.clearNotice()
+        cleanServices.feedback.present("stub.oneShot", tone: .information)
+        cleanServices.feedback.syncCurrentIssues()
+        precondition(cleanServices.feedback.notice != nil && !issueAppeared(), "a toast redrew the sidebar")
         cleanModel.hostIssues = [
             TrainerCurrentIssue(id: "runtime.clean", text: TrainerTextToken(key: "stub.runtimeError")),
         ]
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        precondition(issueAppeared(), "a new module issue must reach the sidebar")
+        let issueCleared = sidebarChange()
         cleanServices.feedback.showDetails()
         precondition(cleanServices.feedback.detailsPresented, "clean module issue should open details")
-        let beforeClearUpdates = cleanUpdates
+        precondition(!issueCleared(), "opening the details redrew the sidebar sections")
         cleanModel.hostIssues = []
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         precondition(
-            !cleanServices.feedback.detailsPresented && cleanUpdates > beforeClearUpdates,
-            "resolving observed module issues must notify feedback center and retire details"
+            !cleanServices.feedback.detailsPresented && issueCleared(),
+            "resolving observed module issues must reach the sidebar and retire details"
         )
-        withExtendedLifetime(cleanSub) {}
 
         // Core must expose target admission even for modules without their own
         // Current Issues provider, and retain it across a successful read.

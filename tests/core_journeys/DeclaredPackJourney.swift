@@ -1040,6 +1040,11 @@ struct DeclaredPackJourney {
             let signals = context.lifecycleChanges.sink { settledSignals += 1 }
             let drawn = context.objectWillChange.sink { redraws += 1 }
             defer { signals.cancel(); drawn.cancel() }
+            // The sections and the issues below them. The work may show a toast.
+            let issuesDrawn = Mutex(false)
+            withObservationTracking {
+                _ = TrainerHostSidebarSectionStack(feedback: context.feedback, diagnostics: context.services.diagnostics) { EmptyView() }.body
+            } onChange: { issuesDrawn.withLock { $0 = true } }
             let observer = context.session.observeStatus { _, status in
                 guard status.busy else { return }
                 reserved += 1
@@ -1055,7 +1060,7 @@ struct DeclaredPackJourney {
             DispatchQueue.main.async { DispatchQueue.main.async { drained = true } }
             wait("the announcements of " + work) { drained }
             guard reserved > 0, settledSignals > 0 else { fail("\(work) never reached the Worker or the Host") }
-            guard redraws == 0 else { fail("\(work) redrew the sidebar \(redraws) times") }
+            guard redraws == 0, !issuesDrawn.withLock({ $0 }) else { fail("\(work) redrew the sidebar \(redraws) times, or its issues") }
         }
         func enabled() -> BackendValue? { model.state?.controls["enabled"]?.value }
         keepsSidebarSteady("the Worker's switch receipt", { press("trainer.toggle.enabled") }) { enabled() == .bool(true) }
