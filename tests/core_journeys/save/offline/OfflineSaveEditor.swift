@@ -444,6 +444,7 @@ import Synchronization
         assertRetiredChoice(currentBeta, target: currentTarget, action: currentAction)
         currentMenu.delegate?.menuDidClose?(currentMenu)
         // The search field is disabled while the target changes.
+        wait("The search field after the retarget") { search.isEnabled }
         precondition(search.window === window && window.makeFirstResponder(search) && search.currentEditor() === editor)
         // A field editor keeps the completion captured when editing began.
         // Changing only the label must still validate its draft on focus loss.

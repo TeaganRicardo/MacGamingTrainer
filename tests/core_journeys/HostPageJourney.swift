@@ -1261,7 +1261,10 @@ private func verifyDeclaredPickerOwner() {
     func report(_ second: String, extra: Bool = false, first: String = "First", legacyDoor: String = "A", selectedFamily: String = "A",
                 terms: [String]? = nil) {
         var choices = [option("a", name: first), option("b", name: second)]
-        if let terms { choices[0]["searchTerms"] = terms }
+        if let terms {
+            choices[0]["searchTerms"] = terms
+            choices[0]["button"] = ["key": "stub.apply"]
+        }
         if extra { choices.append(option("c", name: "Third")) }
         let grouped = ["A", "B"].flatMap { group in
             [("a", "first"), ("b", "second")].map { id, name -> [String: Any] in
@@ -1323,7 +1326,7 @@ private func verifyDeclaredPickerOwner() {
     waitWindow(host, message: "closed projection settled an unrelated label") { drained }
     check(model.inputGeneration(grade, in: row) != revision && !probe.changed
           && readout.value.owner == owner && original.title == "Second",
-          "an unselected label or a search term invalidated the closed picker or its owner")
+          "an unselected label, a search term or an action's title invalidated the closed picker or its owner")
 
     // Opening sees the new label; ordinary membership changes do not retire
     // the item or its exact group. The menu uses the newest edit revision.

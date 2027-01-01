@@ -210,11 +210,11 @@ extension TrainerPackModel {
         let owner = pickerOwner(row, input: input)
         let choices = pickerChoices(row, input: input)
         let selected = pickerSelected(row, input: input)
-        var current = choices.named(by: selected, in: owner.group)
-        // Only the menu and its search use these.
-        current?.searchTerms = nil
-        current?.section = nil
-        current?.sectionNames = nil
+        // Its name, notes and help. Only the menu, its search and the action use the rest.
+        let current = choices.named(by: selected, in: owner.group).map {
+            Choice(id: $0.id, names: $0.names, title: $0.title, detail: $0.detail, detailNames: $0.detailNames, group: $0.group,
+                   help: $0.help, count: $0.count, menu: $0.menu, warnings: $0.warnings)
+        }
         let reason = unavailableReason(row)
         return .init(owner: owner, choice: current, hasChoices: !choices.isEmpty,
                      canChoose: input.map { canChoose($0, in: row) } ?? (reason == nil), reason: reason)
