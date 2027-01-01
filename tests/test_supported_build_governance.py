@@ -140,6 +140,24 @@ with tempfile.TemporaryDirectory(prefix="mgt-supported-build-") as name:
     assert validate_supported_build(module) == build
     should_reject(header_value="#define MGT_SUPPORTED_GAME_UUID_BYTES 0x00\n")
     write()
+    # The native owner permits regeneration when just the header is missing,
+    # but still rejects any other build mismatch before writing a header.
+    generated.unlink()
+    assert validate_supported_build(module, verify_generated=False) == build
+    try:
+        validate_supported_build(module)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("missing generated native header was accepted")
+    write(build_value={**build, "uuid": "BAD"})
+    try:
+        validate_supported_build(module, verify_generated=False)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid supported-build was accepted during generation")
+    write()
     assert validate_supported_build(module) == build
 
 with tempfile.TemporaryDirectory(prefix="mgt-nonsteam-build-") as nonsteam_tmp:
