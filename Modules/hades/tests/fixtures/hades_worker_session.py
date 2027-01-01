@@ -167,6 +167,7 @@ def check_worker_session(root, launcher, invoke, metric_manifest=None):
     ]
     replies = invoke(other, launcher, requests, worker=worker)["replies"]
     assert all(row["ok"] for row in replies[:4])
+    assert replies[3]["result"]["loadedProfile"] == "Fast"
     assert replies[2]["result"]["features"]["gameSpeed"]["desired"] == 1
     speed = dict(desired=2.5, actual=None, active=None, errorPresentation=None, errorArguments=[])
     assert replies[3]["result"]["features"]["gameSpeed"] == speed

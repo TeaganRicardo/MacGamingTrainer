@@ -431,7 +431,8 @@ def live_changes(session, binary, *, loading=False):
         assert send("set_fishing_chance", chance=0)["fishingChance"] == 0
         assert send("set_chaos_gate_chance", chance=None)["chaosGateChance"] is None
         assert not send("disable_all")["features"]["invincibility"]
-        assert send("load_profile", name="Direct")["features"]["invincibility"]
+        loaded = send("load_profile", name="Direct")
+        assert loaded["features"]["invincibility"] and loaded["loadedProfile"] == "Direct"
         send("set_feature", feature="damageMultiplier", value=2)
         send("lock_vital", target=target, vital="health", locked=True)
         send("lock_resource", target=target, resource="Money", locked=True)
